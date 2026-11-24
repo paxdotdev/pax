@@ -2,18 +2,9 @@
 <!-- summary: Derive interface values from state with PAXEL formulas, units, helpers, and reactive bindings. -->
 <!-- tags: paxel, bindings, expressions, reactivity -->
 
-A label might show a name, a bar might show progress, and a color might signal
-that something is ready. PAXEL connects those visible values to the state they
-describe. It is Pax's expression language, written inside `{...}` in templates.
-
-Think of each expression as a spreadsheet formula: it describes how to obtain
-a value from its inputs. Rust supplies application state and changes it in
-response to events; the formulas let the interface follow along.
-
-This chapter builds on the panel from [Templates](template-language.md).
-It covers the values a template can derive. [State and Properties](state-properties.md)
-explains how to manage those values in Rust, including computed properties and
-subscriptions.
+PAXEL is Pax's expression language, written inside `{...}` in templates.
+Like spreadsheet formulas, expressions derive values from their inputs.
+When Rust updates application state, the interface follows automatically.
 
 <a id="bindings"></a>
 ## Reactive bindings
@@ -25,10 +16,9 @@ Start with a literal, then replace it with a property read:
 <Text>{self.title}</Text>
 ```
 
-The first element always displays the same words. The second reads `title`
-from the component that owns the template. That component exposes the value
-through a Rust `Property<T>` field. Here is a complete declaration with a title
-and a progress value:
+The second element reads `title` from the component's Rust `Property<T>` field.
+Building on the panel from [Templates & UI Structure](template-language.md),
+give `Notes` a title and a progress value:
 
 ```rust
 use pax_kit::*;
@@ -50,9 +40,8 @@ impl Notes {
 }
 ```
 
-Pax calls `on_mount` when the component mounts. These initial values give the
-template something to display. In `lib.pax`, the same progress value can drive
-several properties:
+`on_mount` sets the initial values. In `lib.pax`, one progress value can drive
+the slider, label, bar width, and color:
 
 ```pax
 <Group x=24px y=24px width=320px height=220px>
@@ -83,10 +72,8 @@ the foreground rectangle reads it to choose a percentage width and a color.
 At `0.25`, the bar fills a quarter of its container. At `0.5`, it fills half
 and turns green.
 
-Each formula reading `progress` is a derived value with a dependency on that
-property. A write marks those derived values for reevaluation. Pax computes
-them when they are next needed and caches their results between changes.
-There is no separate redraw call in this example.
+Pax tracks the properties each formula reads and updates its result when those
+inputs change.
 
 ### Reading versus writing
 
@@ -97,22 +84,16 @@ also write back through `bind:`:
 <Textbox text=bind:title />
 ```
 
-Typing updates the same `title` property that the heading reads. `bind:` names
-a property to share with the control; it does not accept a formula for a
-derived result. Use `{...}` for labels, dimensions, colors, and other calculated
-values. See [Accessibility and Native Controls](accessibility-native-controls.md) for control
-behavior, and [Events and Rust](event-handling-rust.md) for updates that need
-application logic.
+Typing updates the `title` property that the heading reads. `bind:` takes a
+property name. Use `{...}` for calculated values and [Rust event handlers](event-handling-rust.md)
+for updates that need application logic.
 
-In this panel, `self.title` and `title` read the same property. This chapter
-uses the explicit `self` form when referring to component state.
+In expressions, `self.title` and `title` read the same component property.
 
 ## Literals
 
-The receiving property supplies the expected type. A `Text` needs a string for
-`text`; a `Rectangle` needs a fill for `fill` and a size for `width`. Pax converts
-compatible values to that type. A value with the wrong shape or type is an
-error.
+The receiving property determines the expected type: `Text.text` takes a string,
+while `Rectangle.width` takes a size. Pax converts compatible values to that type.
 
 | Kind | Examples |
 | --- | --- |
@@ -127,31 +108,28 @@ error.
 | Contextual object | `{font_size: 16px, fill: BLUE}` |
 | Empty option | `None` |
 
-Some literals have a property-specific meaning. For example, the entries in
-a Stacker's `sizes` list describe its cells, while entries in a rectangle's
-`corner_radius` list describe its corners. The receiving type defines those
-positions; see the [shape reference](#shape-value-reference) below.
+List entries have meanings specific to the property. A Stacker's `sizes` list
+describes its cells; a rectangle's `corner_radius` list describes its corners.
 
 ### Units in formulas
 
-Units remain useful inside expressions:
+Combine units with arithmetic:
 
 ```pax
 <Rectangle width={100% - 48px} />
 <Rectangle width={(self.progress * 100)%} />
 ```
 
-The first width leaves 48 pixels out of the available parent width. The second
-turns a numeric fraction into a percentage. Layout determines what a dimension
-is relative to; [Layout and Responsiveness](layout-responsiveness.md) develops
-that relationship in more detail.
+The first width is the parent's width minus 48 pixels. The second turns a
+numeric fraction into a percentage. See [Layout & Responsiveness](layout-responsiveness.md)
+for how sizes and positions relate to their container.
 
 Write a unit immediately after its number or parenthesized expression:
 `24px` and `(self.progress * 100)%`. A space between the value and the unit
 breaks that form. `%` means percent; the modulo operator is `%%`.
 
 Time suffixes follow the same pattern: `(100 + self.delay)ms` produces a
-duration if `delay` is numeric. [Animation and Motion](animation-motion.md)
+duration if `delay` is numeric. [Animation & Motion](animation-motion.md)
 covers durations, frame counts, and clocks.
 
 ## Choosing values
@@ -162,11 +140,9 @@ A ternary selects a value using a boolean condition:
 <Text>{self.progress >= 1.0 ? "Ready" : "In progress"}</Text>
 ```
 
-The form is `condition ? when_true : when_false`. Pax evaluates the chosen
-branch. Both alternatives should produce values compatible with the receiving
-property. A ternary changes a value on an existing element; use
-[conditional content](components-composition.md#conditional-content) when the condition should determine
-which elements exist.
+The form is `condition ? when_true : when_false`. Pax evaluates only the chosen
+branch. Use [conditional content](components-composition.md#conditional-content)
+when a condition should add or remove elements.
 
 For optional data, `??` supplies a fallback. If the component declares
 `maybe_title: Property<Option<String>>`, its template can use:
@@ -175,23 +151,18 @@ For optional data, `??` supplies a fallback. If the component declares
 <Text>{self.maybe_title ?? "Untitled"}</Text>
 ```
 
-An option contains either `Some(value)` or `None`. `??` unwraps a present
-value, and evaluates its right side only when the left side is `None`. A
-non-option value passes through unchanged: `false`, zero, and an empty string
-all remain valid values. The fallback does not catch an error in the expression
-on its left.
+`??` unwraps `Some(value)` or evaluates the fallback for `None`. Other values,
+including `false`, zero, and an empty string, pass through unchanged. It does
+not catch expression errors.
 
-When assigning to an `Option<T>` property, an ordinary compatible value can be
-lifted into the option automatically. Write `None` for the empty case; there is
-no need to wrap a present template literal in `Some(...)`.
+When assigning to an `Option<T>` property, use a compatible value directly or
+`None` for the empty case.
 
 ## Structured values
 
 Use `.` to read a field and square brackets to read a zero-based list entry.
-For example, if `items` is a nonempty `Property<Vec<String>>`, `self.items[0]`
-reads its first string. The index must be within the list's bounds. Update
-application data through the owning Rust property so its dependent values can
-be invalidated.
+For a nonempty `Property<Vec<String>>`, `self.items[0]` reads the first string.
+The index must be within the list's bounds.
 
 A list can itself be derived. Given `first_size: Property<Size>`, this Stacker
 uses it for the first cell and leaves the second flexible:
@@ -203,9 +174,8 @@ uses it for the first cell and leaves the second flexible:
 </Stacker>
 ```
 
-The outer braces make the whole list an expression. Use this form when list
-entries read state; a literal list such as `[120px, None]` is convenient for
-fixed values.
+The outer braces make the list an expression. Use a literal list such as
+`[120px, None]` for fixed values.
 
 Contextual objects can hold individual bindings. With
 `heading_size: Property<Size>`, a text style can keep its color fixed while
@@ -218,10 +188,27 @@ reading the font size:
 }>Field notes</Text>
 ```
 
-Here the outer braces describe the style's fields, and the braces around
-`self.heading_size` mark that field's expression. An expression can also
-produce a whole object; the receiving property still determines which fields
-and types are meaningful.
+The outer braces describe the style's fields. The inner braces bind
+`font_size` to `self.heading_size`.
+
+### Appearance values
+
+Vector `fill` and `stroke` properties accept a single paint or a list of layers:
+
+```pax
+<Rectangle width=240px height=120px fill=[
+    Fill {paint: {self.accent}, opacity: 50%},
+    @gradient {0%: CYAN, 100%: FUCHSIA}
+]/>
+```
+
+Layer fields can bind to state, as `paint` does here. Rust bindings such as
+`Property<Vec<Stroke>>` also track changes to the layers' nested properties.
+
+These lists must be flat and cannot contain `None`. `@gradient` works in
+template lists, but not inside arbitrary PAXEL expressions. An invalid dynamic
+list becomes an empty paint stack. See [Paint layers](drawing-styling.md#paint-layers)
+for layer fields, defaults, and ordering.
 
 ### Loops
 
@@ -234,24 +221,20 @@ for i in 0..3 {
 }
 ```
 
-The template repeats the element; PAXEL supplies its values. Continue with
-[Data-driven components](components-composition.md#data-driven-components) for iteration over data, keys, and item identity.
+See [Data-driven components](components-composition.md#data-driven-components)
+for iteration over data and keyed lists.
 
 ## Function calls
 
-Built-in functions can express a calculation more clearly than a longer
-formula. `Math::min` and `Math::max` choose between two values; `Math::len`
-returns a list's length. For example, a numeric `desired_width` can become a
-width with an 80-pixel minimum:
+`Math::min` and `Math::max` choose between two values. `Math::len` returns a
+list's length. Here, `Math::max` gives a numeric `desired_width` an 80-pixel minimum:
 
 ```pax
 <Rectangle width={(Math::max(80, self.desired_width))px} />
 ```
 
-Function calls use a registered `Type::function(...)` name. Enum constructors
-also use path syntax, such as `StackerDirection::Horizontal`. PAXEL's call
-syntax reaches the functions and constructors exposed to it; arbitrary Rust
-methods are not automatically available.
+Functions use `Type::function(...)` syntax. Enum values use paths too, such as
+`StackerDirection::Horizontal`. To expose your own Rust functions, declare helpers.
 
 ### A small Rust helper
 
@@ -274,33 +257,16 @@ Call it with the changing value as an explicit argument:
 <Text>{Notes::progress_label(self.progress)}</Text>
 ```
 
-`#[helpers]` exposes public associated functions in that implementation; they
-have no `self` receiver. `#[has_helpers]` tells the Pax type declaration to use
-that helper implementation. Keep lifecycle methods such as `on_mount` in the
-ordinary `impl` block shown earlier.
+Helpers are public associated functions without a `self` receiver. Keep
+lifecycle methods such as `on_mount` in a separate, ordinary `impl` block.
 
-The formula can track `self.progress` because it appears in the arguments.
-Hidden reads of external state inside a helper cannot supply that connection.
-Helpers should return a value without changing application state, reading
-files, or performing other side effects. Rust event handlers and subscriptions
-provide those capabilities. See [State and Properties](state-properties.md)
-when a derived value needs to be shared beyond one template.
+Pass changing inputs as arguments so Pax can track their dependencies. Keep
+helpers free of side effects; use Rust event handlers for state changes and I/O.
 
 ## Built-in globals
 
-Built-in values use an `@` prefix. They describe the running app and its
-environment. The same sigil marks Pax language features such as `@settings`,
-`@click`, and `@gradient`; their position determines their meaning. Rust helpers
-keep ordinary `Type::function(...)` calls, including custom helpers and built-in
-functions such as `Math::max`.
-
-When migrating older templates, change contextual references such as `$viewport`,
-`$gpu`, and `$base` to `@viewport`, `@gpu`, and `@base`. The `$` expression prefix
-is no longer accepted. Keep expression braces in attributes—for example,
-`width={@viewport.width}`—and leave helper calls and literal display text unchanged.
-Update Rust code that constructs PAXEL expressions or resolves contextual symbols
-by name as well. Rebuild the app, including release cartridges, after migrating
-its sources.
+Built-in values describe the running app and its environment. They use an `@`
+prefix and can appear in expressions, such as `width={(@viewport.width / 2)px}`.
 
 | Value | What it provides |
 | --- | --- |
@@ -308,7 +274,7 @@ its sources.
 | `@target` | Boolean platform and operating-system facts, such as `web`, `native`, `macos`, `ios`, `iphone`, and `ipad`. |
 | `@gpu`, `@cpu` | Complementary booleans identifying the renderer selected before app mount. |
 | `@frames`, `@millis` | Runtime frame count and elapsed time in milliseconds. |
-| `@loading` | Structured startup state, only inside a host-installed [loading scope](components-composition.md#loading-context-components-experimental). Experimental; ordinary application trees have no loading scope. |
+| `@loading` | Startup state inside an experimental [loading scope](components-composition.md#loading-context-components-experimental). Unavailable in ordinary application templates. |
 | `@gyro`, `@accel` | Device orientation and acceleration readings, where supplied by the target and permitted by the user. |
 
 Viewport orientation and shape fields also have short aliases, including
@@ -319,17 +285,13 @@ Viewport orientation and shape fields also have short aliases, including
 <Rectangle width={(@viewport.width / 2)px} />
 ```
 
-The viewport dimensions are numbers. Attach a unit when using them to produce
-a size. A parent-relative percentage is often more useful for nested content.
+Viewport dimensions are numbers. Attach a unit to produce a size, or use
+parent-relative percentages for nested content.
 
-Each `@target` field likewise has an alias: `@web` means `@target.web`, for
-example. Platform and operating-system facts can overlap: an app in a browser
-on macOS can have both `@web` and `@macos` set. The remaining fields are
-`android`, `windows`, `linux`, `mobile`, and `desktop`. These describe runtime
-facts, including browser hosts; they do not select a build target. See the
-[Windows/Linux alpha](targets-build-deploy.md#windows-and-linux-desktop-alpha)
-and [experimental Android](targets-build-deploy.md#experimental-android) guides
-for those native targets and their current limits.
+Each `@target` field also has an alias: `@web` means `@target.web`. The remaining
+fields are `android`, `windows`, `linux`, `mobile`, and `desktop`. Facts can
+overlap: a browser app on macOS has both `@web` and `@macos` set. These values
+describe where the app is running; they do not select a build target.
 
 Use `@gpu` and `@cpu` to customize an appearance for the selected renderer:
 
@@ -343,23 +305,16 @@ if @gpu {
 }
 ```
 
-`GaussianBlur` requires the `shaders` Cargo feature. The booleans also work in
-property expressions and `@settings` conditionals, such as `if @cpu { ... }`.
-They stay fixed for the mounted session, in debug and baked release builds.
-They describe the selected backend, not individual effect support or whether
-WebGPU is hardware accelerated. Native Apple apps currently select GPU;
-web apps can select either backend. See
-[Rendering backends](how-pax-runs.md#rendering-backends) for selection and
-[CPU effect fallbacks](compositing-effects.md#cpu-effect-fallbacks) for defaults.
+See [CPU effect fallbacks](compositing-effects.md#cpu-effect-fallbacks) for
+supported effects and [Rendering backends](how-pax-runs.md#rendering-backends)
+for backend selection.
 
-The sensor values expose `x`, `y`, and `z`. Orientation is in degrees and
-acceleration is in meters per second squared; web acceleration includes gravity
-when that reading is available. Mobile WebKit requires a user gesture before
-sensors can stream. A web app can request access by invoking
-`window.paxRequestDeviceSensorPermissions()` from an app-owned JavaScript
-button handler. This is a web integration call, separate from PAXEL. See
-[Accessibility and Native Controls](accessibility-native-controls.md) for input behavior and
-[Animation and Motion](animation-motion.md) for using clocks.
+Sensor values expose `x`, `y`, and `z`: orientation in degrees and acceleration
+in meters per second squared. Web acceleration includes gravity when available.
+On Mobile WebKit, request sensor access by calling
+`window.paxRequestDeviceSensorPermissions()` from a JavaScript button handler
+in response to a user gesture.
+
 
 ## `@base`
 
@@ -376,21 +331,18 @@ its settings. It lets a later assignment build on what an earlier one supplied:
 }
 ```
 
-The class supplies a width of 240 pixels. The inline expression adds 24, so
-this rectangle is 264 pixels wide. If the class width changes, the inline
-formula continues to build on it.
+The class supplies 240 pixels and the inline expression adds 24, producing a
+width of 264 pixels. If the class width changes, the formula follows it.
 
-`@base` is contextual to the property being resolved. It does not read a parent
-element's property or the previous animation frame. See
-[Templates](template-language.md#imported-settings) for ordinary settings
-layers and [Animation and Motion](animation-motion.md) for timeline-relative
-values.
+`@base` refers to this property's earlier settings layer, not a parent element
+or the previous animation frame. See [Imported settings](template-language.md#imported-settings)
+for layer order and [relative animation values](animation-motion.md#relative-values-and-property-ownership)
+for its use in timelines.
 
 <a id="common-gotchas"></a>
 ## Operators
 
-This is a syntax lookup, grouped by purpose. Parentheses make the intended
-grouping explicit in formulas that mix different operations.
+Use parentheses to make grouping explicit when mixing operations.
 
 | Purpose | Operators | Example |
 | --- | --- | --- |
@@ -410,18 +362,13 @@ label. `^` is exponentiation. The unit suffixes are `px`, `%`, `deg`, `rad`,
 
 ### Raw string literals
 
-PAXEL accepts Rust-style raw strings such as `r"literal \n"` or
-`r#"a "quote" and <markup>"#`. Add matching hashes when the text contains a
-closing delimiter. Backslashes, references, newlines, and indentation inside
-the delimiters remain literal. The formatter preserves the payload. See
-[exact text with raw strings](template-language.md#exact-text-with-raw-strings)
-for a multiline example and the distinction from ordinary text bodies.
+Raw strings such as `r"literal \n"` and `r#"a "quote" and <markup>"#` preserve
+their contents exactly. See [raw strings](template-language.md#exact-text-with-raw-strings)
+for delimiters and multiline examples.
 
 ## Shape value reference
 
-The following forms are useful when assigning structured values to drawing
-properties. Their syntax and visual use now live together in
-[Drawing and Styling](drawing-styling.md).
+See [Drawing & Styling](drawing-styling.md) for structured drawing values.
 
 ### Corner radii
 
@@ -441,9 +388,8 @@ understanding when an inline assignment overrides an ordinary timeline track.
 
 ## Evaluating expressions from Rust
 
-Tools using `pax-language` can evaluate an expression against a
-`HashMap<String, PaxValue>` without mounting an app or entering a
-`PropertyGraph`. With the crate's default `parser` feature enabled:
+Use `pax-language` to evaluate a formula against a map of values without
+running a Pax app. This requires the crate's default `parser` feature:
 
 ```rust
 use pax_language::interpreter::compute_paxel;
@@ -456,45 +402,13 @@ let result = compute_paxel("count * 2", Rc::new(values)).unwrap();
 assert_eq!(result, PaxValue::Numeric(Numeric::I64(6)));
 ```
 
-The map resolver creates local snapshots of its entries. It does not subscribe
-to shared application state. Custom resolvers that bind shared `Property<T>`
-values still need an entered graph; see
-[State and Properties](state-properties.md#shared-state-and-local-views) for local
-computations and the shared-state boundary.
+This evaluates a snapshot of the supplied values. For reactive calculations
+in application code, see [State & Properties](state-properties.md).
 
 ## Read more
 
-[State and Properties](state-properties.md) is the next step for the Rust side
-of reactivity. [Events and Rust](event-handling-rust.md) connects user actions
+[State & Properties](state-properties.md) is the next step for the Rust side
+of reactivity. [Events & Rust](event-handling-rust.md) connects user actions
 to state changes. For a larger template, continue with
-[Components and Composition](components-composition.md), including conditional
+[Components & Composition](components-composition.md), including conditional
 content, lists, and keyed identity.
-
-## Appearance values
-
-Vector `fill` and `stroke` properties normalize a Color or Paint to one default
-layer, and a single layer to one stack entry. This promotion is specific to
-appearance types; ordinary `Vec<T>` properties still require lists.
-
-```pax
-<Rectangle width=240px height=120px fill=[
-    Fill {paint: {self.accent}, opacity: 50%},
-    @gradient {0%: CYAN, 100%: FUCHSIA}
-]/>
-```
-
-Each entry can be shorthand paint, a typed or untyped layer object, or a bound
-value. Fields stay reactive when nested in a list. Binding a Rust
-`Property<Vec<Stroke>>` also observes edits to the layers' nested Properties;
-you do not have to replace the outer vector to change paint or width.
-The same behavior applies in debug and baked release cartridges.
-
-Template lists accept `@gradient` entries; this does not introduce `@gradient`
-inside arbitrary PAXEL expressions. Lists must be flat and cannot contain
-`None`. Wrong explicit layer types, unknown fields, and obsolete `color`
-fields are errors, with a zero-based entry index for a failing list entry.
-Statically known inline and matching settings values are validated during
-compilation; values selected by dynamic expressions are checked when evaluated.
-An invalid dynamic stack follows the existing property-error policy and falls
-back to an empty stack as a whole, never a partially accepted prefix. See
-[Paint layers](drawing-styling.md#paint-layers) for defaults and ordering.

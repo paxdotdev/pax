@@ -10,7 +10,7 @@ caveats = "Logo and shader come from pax-std; the scene owns choreography and co
 name = "living-quilt"
 description = "A monochrome geometric tapestry with the animated Pax logo, organic feathered color waves, and sliding panels."
 source = "examples/living-quilt"
-caveats = "Requires the WGPU renderer for painted alpha masks. Web verified; Apple target validation remains separate."
+caveats = "Color-reveal masks work on GPU and CPU renderers; lighting requires WGPU. Apple target validation remains separate."
 
 [[examples]]
 name = "ink-and-light"

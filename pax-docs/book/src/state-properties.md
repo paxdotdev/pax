@@ -4,22 +4,13 @@
 <!-- summary: Initialize and update reactive Rust state, share property handles, and derive values with computed properties and subscriptions. -->
 <!-- tags: state, properties, reactivity, dag -->
 
-A progress value can feed a label, a bar, and a color. In
-[PAXEL](data-binding-expressions.md), we described those relationships with
-template formulas. Here we turn to the Rust side: where the value lives, how
-an action changes it, and how to build relationships between properties in
-Rust.
+Pax represents reactive state with `Property<T>`, where `T` is the value's Rust
+type. Updating a property updates the template expressions and computed values
+that depend on it.
 
-Pax represents reactive state with `Property<T>`, where `T` is the value's
-Rust type. `Property<T>` holds transferable application state. `LocalProperty<T>`
-holds values and computations owned by the UI thread. Shared values enter the
-same reactive graph as local computations and template expressions; nodes and
-rendering remain on the UI thread.
-
-This chapter continues the small Field notes panel from
-[Templates](template-language.md). It includes the component declaration and
-template needed to try the first example in a project from
-[Getting Started](getting-started.md).
+This chapter continues the Field notes panel from
+[Data Binding & Expressions](data-binding-expressions.md), adding a button and
+computed state in Rust.
 
 <a id="properties-and-computed-values"></a>
 ## State in a component
@@ -40,15 +31,9 @@ pub struct Notes {
 }
 ```
 
-Rust accesses these values through methods such as `self.progress.get()`.
-The template reads the value directly with `{self.progress}`. PAXEL connects
-that read to the property so subsequent writes can update the interface.
-
-Use a property for state that other reactive values need to observe. Ordinary
-Rust data is useful for calculations and data structures, but changing a
-plain field alone does not notify the graph. Fields on a `#[pax]` type also
-participate in generated serialization and value-conversion code; they must
-meet that generated code's type requirements.
+Rust reads a property with `self.progress.get()`; a template reads it with
+`{self.progress}`. Use properties for values the interface should observe.
+Changing a plain Rust field does not trigger a reactive update.
 
 ## Initial values
 
@@ -70,30 +55,12 @@ impl Default for Notes {
 }
 ```
 
-`#[custom(Default)]` tells the macro to use your implementation in place of
-its generated one. Each call creates properties for that component instance.
-`Property::new` also works outside a component, including on a worker thread.
-
-The preceding PAXEL example set these same values in `on_mount`. With the
-custom default above, remove those initialization writes. Mount remains a
-useful place for setup that needs `NodeContext` or the component's established
-property connections, as the computed-property example below will show.
-See [Events and Rust](event-handling-rust.md) for lifecycle behavior and
-[Components and Composition](components-composition.md) for values supplied
-by a parent component.
-
-Expression scopes retain their original property handles. Exact typed forwarding
-can use those handles directly; dynamic reads use a cached value-conversion
-adapter. Before mount handlers run, the runtime prepares common properties such
-as `width` and `opacity` through typed reads, without creating their conversion
-adapters. A later PAXEL read creates the adapter from the then-current value.
-Component-defined properties still use their conversion path during preparation,
-including custom conversions and nested-field observers. This applies in both
-development and release builds and does not delay component mounting or change
-property ownership.
-A change to a nested `Property` refreshes readers of its container without
-reconstructing that container. Its own evaluator runs again only when its
-dependencies change or it is explicitly invalidated.
+Each component instance receives its own properties. If you're continuing
+from the PAXEL example, remove the initialization writes from `on_mount`.
+Use `on_mount` for setup that needs `NodeContext` or established bindings, as
+the computed-property example below does. See [Events & Rust](event-handling-rust.md)
+for lifecycle methods and [Components & Composition](components-composition.md)
+for values supplied by a parent.
 
 ## Reading and updating state
 
@@ -133,11 +100,8 @@ and bar:
 </Group>
 ```
 
-The handler reads the current value, calculates the next one, and writes it
-with `set`. The label and width then follow the new progress. Event wiring is
-covered in [Events and Rust](event-handling-rust.md); the state operation
-itself is the same whether an update begins with a button, a data-loading
-result, or another application action.
+Clicking **Advance** changes progress from 0.25 to 0.5. The label and bar follow
+the new value. Further clicks advance it to 0.75, then 1.0.
 
 ### Collections and value snapshots
 
@@ -158,40 +122,31 @@ entries.update(|items| items.push("Add an interaction".to_string()));
 assert_eq!(entries.get().len(), 3);
 ```
 
-The first `push` changes the local vector. `set` publishes that vector through
-the property. `update` serializes mutation of this one property: it clones the
-current value, invokes your closure exactly once, and commits the result.
-Concurrent updates do not lose increments. A panic leaves the previous published
-value intact. Use a plain struct-valued property when several fields need one
-coherent publication; separate properties are not a transaction.
-
-The access methods have these roles:
+The first `push` changes only the copy. `set` writes it back to the property.
+`update` performs the read, edit, and write atomically, so concurrent updates
+do not overwrite one another. Use one struct-valued property when several
+fields must change together.
 
 | Method | Behavior |
 | --- | --- |
-| `get()` | Clone the latest published snapshot; never evaluate UI code. |
-| `read(f)` | Lend an immutable snapshot to `f`, without holding a storage lock. |
-| `set(value)` | Publish immediately and notify attached UI graphs. |
+| `get()` | Clone the current value. |
+| `read(f)` | Read the value inside a closure without cloning it. |
+| `set(value)` | Write a new value and notify dependents. |
 | `set_if_neq(value)` | Set only when the value differs from the current one; return whether a write occurred. |
-| `update(f)` | Atomically edit and publish a private draft, invoking `f` once. |
+| `update(f)` | Atomically edit the value, invoking `f` once. |
 
-`set` and `update` invalidate dependents even if the resulting value is equal
-to the previous one. Use `set_if_neq` when unchanged writes are common and
-equality is inexpensive; it requires `T: PartialEq`. The button above could
-use it to avoid another invalidation when progress is already at one.
+`set` and `update` notify dependents even when the value is unchanged.
+Use `set_if_neq` to skip those writes when equality is inexpensive. It requires
+`T: PartialEq`; the button above could use it once progress reaches one.
 
-For an inspection that does not need a copy, `entries.read(|items| items.len())`
-returns the count without cloning the vector. Shared `read` callbacks may
-reenter reads or writes: their borrowed snapshot stays unchanged. Mutation
-callbacks, including cloning/equality invoked by `update` or `set_if_neq`, must
-not recursively mutate another shared property. Pax diagnoses that case with a
-panic before acquiring a second write lock. Keep mutations short; do not wait
-for another thread or perform I/O inside them.
+For example, `entries.read(|items| items.len())` returns a count without cloning
+the vector. Keep mutation closures short. Do not perform I/O, wait for another
+thread, or mutate another shared property inside them.
 
 ## Property handles
 
-Cloning a `Property<T>` gives you another handle to the same shared allocation. A
-write through either handle changes the value both observe:
+Cloning a `Property<T>` gives you another handle to the same state. Writing
+through either handle changes the value both observe:
 
 ```rust
 let progress = Property::new(0.25_f64);
@@ -203,37 +158,26 @@ assert_eq!(progress.get(), 0.5);
 assert_eq!(earlier_value, 0.25);
 ```
 
-This is useful when a closure needs access to a property after the method
-that created it returns. Move a cloned handle into the closure; later reads
-still obtain the property's current value.
+Move a cloned handle into a closure when it needs access to the current value.
+Cloning a whole component also shares its property handles. Use `Property::new`
+when you need independent state.
 
-The depth of a value copy follows `T`'s own `Clone` implementation. If a value
-contains other property handles or shared pointers, cloning that value can
-still share the objects inside it. In particular, cloning an entire component
-does not produce independent copies of its property values.
+Update an existing field with `set` or `update`. Reassigning it with
+`self.progress = Property::new(0.5)` leaves existing template bindings and
+closures connected to the old handle. To change how a field is computed, use
+`replace_with`, shown below.
 
-To change an existing component field's value, call `set` or `update`. An
-assignment such as `self.progress = Property::new(0.5)` gives the field a new
-handle; any templates or closures holding the previous handle keep their
-old connection. The next section introduces `replace_with` for changing how
-an existing field is computed while keeping its graph identity.
-
-Shared handles are also useful across components. Continue with
-[Components and Composition](components-composition.md) for ownership,
-parent/child bindings, and
-[stores shared within a subtree](components-composition.md#shared-state-farther-down-the-tree).
-A store locates shared handles by Rust type; the properties provide reactivity.
-Final unmount clears a component's local state and store registrations.
-Explicitly retained handles still refer to the old state, not a later mount.
+See [Components & Composition](components-composition.md) for parent/child
+bindings and [shared stores](components-composition.md#shared-state-farther-down-the-tree).
 
 ## Shared state and local views
 
-Shared values meet `Default + Clone + Interpolatable + Send + Sync + 'static`.
-A cloned shared handle can be moved into an ordinary Rust worker or a native
-async task. `set` publishes immediately, and `get` reads the latest snapshot on
-any thread. Template expressions and local views observe that publication at a
-UI settlement boundary. Repeated writes may coalesce; a property represents
-latest state, not a lossless stream of events.
+`Property<T>` can be shared across threads. `set` publishes a value immediately,
+and `get` reads the latest published value. The UI receives changes during its
+next reactive update. Several writes may become one visible update, so use a
+channel when every event must be delivered.
+
+For example, a native worker can update a shared count:
 
 ```rust
 let count = Property::new(0_usize);
@@ -241,40 +185,24 @@ let worker_count = count.clone();
 std::thread::spawn(move || worker_count.update(|count| *count += 1));
 ```
 
-Starting an untracked thread does not give it automatic cancellation or a node
-lifetime. A retained shared value can outlive its view; unmount detaches the
-view's graph connections. Publishing that retained value cannot remount it.
+Manage the worker's lifetime explicitly. A property handle can outlive its
+view, and unmounting a component does not stop a thread you started.
+See [asynchronous work](event-handling-rust.md#asynchronous-work) for managed tasks.
 
-When the last shared owner disappears (even on a worker), the graph is notified
-to release its local binding at the next UI import boundary. Suspended bindings
-also retire when their retained local view disappears. Cleanup follows those
-lifetime notifications rather than scanning every live property on each import;
-it does not defer component mounting or evaluate discarded UI computations.
+Use `LocalProperty<T>` for computations and values that stay on the UI thread,
+including `Rc` and node handles. A local `get()` evaluates any outdated inputs
+before returning. Shared `get()` only reads the last published value.
 
-Normal imports process these notifications within the
-same finite FIFO budget as value updates; a large batch of drops can therefore
-take several settlement turns. Low-level embedders can call
-`PropertyGraph::collect()` to drain all pending lifetime notifications, or `close()` to detach all
-bindings when the graph shuts down.
-
-Use `LocalProperty<T>` for `Rc`/node values and local computations. It and its
-untyped dependency handles cannot cross threads, even inside `Arc<Mutex<_>>`.
-A local `get` evaluates dirty dependencies before returning. Its `read` closure
-runs under a local table borrow and must not reenter that table.
-
-Within a Pax handler or mount callback, `shared.local()` obtains the current
-application's local view. Capture that view in computed evaluators so every read
-uses the UI's imported snapshot. Pax selects the graph for handlers; low-level
-embedders must enter a `PropertyGraph` themselves. Easing also uses this view:
-`self.progress.local().ease_to(...)`. Shared `get` never becomes a lazy computed
-read simply because the caller is on the UI thread.
+Inside a handler or mount callback, `property.local()` gives you the current
+application's local view. Capture it in computed evaluators, as below. Easing
+also uses this view: `self.progress.local().ease_to(...)`. See
+[Animation & Motion](animation-motion.md) for transitions and the
+[properties API](api/pax-runtime-api/properties.md) for type requirements.
 
 ## Computed properties
 
-A computed property derives its value from other properties. A PAXEL formula
-already does this for a template. Rust's `LocalProperty::computed` is useful when
-the derived value should be available to Rust code as well, or when you want
-to assemble the dependency relationship in Rust.
+A computed property derives its value from other properties. Use PAXEL for
+template formulas and `LocalProperty::computed` for calculations in Rust.
 
 For example, the panel can expose its formatted progress label as a property.
 Add `pub progress_label: Property<String>` to `Notes` and
@@ -306,48 +234,29 @@ The initial label reads “25% complete.” Pressing Advance changes the source
 property and the label becomes “50% complete.” The bar still reads progress
 through its PAXEL formula.
 
-`LocalProperty::computed` takes an evaluator and an explicit dependency list.
-`.untyped()` provides a handle suitable for that list, allowing properties
-with different value types to be dependencies of one computation. Include
-every input whose changes should trigger reevaluation. A `.get()` inside a
-Rust evaluator does not automatically register a dependency.
+`LocalProperty::computed` takes an evaluator and a dependency list. Include
+every input whose changes should trigger recalculation, using `.untyped()` to
+combine different property types. Reads inside a Rust evaluator do not register
+dependencies automatically.
 
-`replace_with` installs the new evaluator and dependencies on the existing
-`progress_label` field. The field keeps the outgoing connections already
-established by its template and any other consumers. For a new local
-property, you can use the handle returned by `LocalProperty::computed` directly.
+`replace_with` installs the computation on `progress_label` while preserving its
+existing template bindings. For a standalone local value, use the handle returned
+by `LocalProperty::computed` directly.
 
-Change derived state by updating its source inputs. Writing to a computed
-property with `set` changes its stored value but leaves the evaluator in
-place; a later dependency change can compute the value again. Keep the
-dependency graph acyclic, and avoid an evaluator that reads the very field
-it is replacing, directly or through another computed property.
+Update a computed value by changing its inputs. Writing to it with `set` leaves
+the evaluator in place, so a later input change can overwrite that value.
+Keep evaluators free of side effects, and avoid dependency cycles, including
+reading the property being computed.
 
-Computed evaluators should be deterministic and free of side effects. Their
-execution follows demand for a local value. Bindings installed on a shared
-field also have a local observer that publishes accepted computed results. Use a subscription for work that must
-respond to a change independently of a value being read.
-
-Use `property.published()` when a consumer should only read computed results.
-`Published<T>` can cross threads and exposes `get`, `read`, and `revision`, but
-no mutation API. Its local view is an independent computed proxy; changing that
-proxy does not grant access to the producer. A regular component `Property<T>`
-remains writable, including expression-bound fields used by two-way bindings.
-
-Nested drawing records also have an explicit boundary. Custom primitives should
-call `stroke.resolve_in_graph()` and `material.resolve_in_graph()` on the UI
-owner before passing values to `RenderContext`. These return plain
-`ResolvedStroke` and `ResolvedMaterial` records, so a backend cannot observe a
-worker's newer publication halfway through recording a draw. `snapshot()` reads
-the latest shared fields without entering a graph and is intended for non-UI
-consumers. Neither operation makes independent properties a transaction.
+Use `property.published()` to give a consumer a read-only handle to published
+results. The returned `Published<T>` can cross threads and provides `get`,
+`read`, and `revision` without mutation methods.
 
 ## Subscriptions and effects
 
-A subscription runs a callback in response to reactive dependencies. Use it
-for a bounded side effect, such as notifying an application service that a
-selection changed. A pure derived value is usually simpler as a computed
-property or PAXEL formula.
+A subscription runs a callback when reactive dependencies change. Use it for
+side effects, such as notifying an application service of a new selection.
+Use computed properties or PAXEL for derived values.
 
 For a small observable example, log the panel's progress. Rename `_ctx` to
 `ctx` in the mount method above and add the following after its computed
@@ -366,23 +275,16 @@ On the web, append `?pax_log=info` to the running app's URL and reload to see
 these messages in the browser console. Informational logs are hidden at the
 default logging level.
 
-The callback is scheduled once after registration to observe the initial
-state. It is then scheduled when a dependency dirties. `subscribe` does not
-call it immediately inside the registration call, and several writes before
-the reactive work is drained can produce one callback observing the latest
-value. A subscription is therefore useful for observing current state; it
-does not provide a record of every intermediate write.
+Pax schedules the callback once for the initial state, then when dependencies
+change. Several writes can produce one callback observing the latest value.
+Registration itself does not call the callback immediately.
 
-`NodeContext` retains subscriptions for its node and clears them when the
-node unmounts. `ctx.clear_subscriptions()` removes all subscriptions registered
-on that node. `subscribe` returns no individual cancellation handle.
+Subscriptions end when their node unmounts. `ctx.clear_subscriptions()` removes
+all subscriptions on that node; there is no individual cancellation handle.
 
-Callbacks run synchronously as Pax drains reactive work during runtime
-updates. They may set another property and enqueue further work. Keep them
-short, move blocking I/O outside the callback, and avoid effects that
-continually dirty one another. For actions that should happen specifically
-because a user pressed a button, put the action in the event handler; see
-[Events and Rust](event-handling-rust.md).
+Callbacks run on the UI thread. Keep them short, move blocking I/O elsewhere,
+and avoid effects that continually trigger one another. Put actions tied to a
+specific button press in its [event handler](event-handling-rust.md).
 
 <a id="the-property-graph"></a>
 ## How updates travel
@@ -396,33 +298,19 @@ progress ----> bar width (PAXEL)
     +--------> progress_label (Rust) ----> text (PAXEL)
 ```
 
-Setting progress marks its ordinary computed dependents *dirty*: their
-cached values may be out of date. This invalidation travels through those
-dependents before their new values are calculated.
+An input change marks dependent computed values *dirty*, meaning their cached
+results may be out of date. Pax recalculates them when they are needed. Until
+another input changes, repeated reads reuse the cached result.
 
-A later `get` or `read`, including a read needed to update the interface,
-recomputes the required dirty values. As each evaluator reads its inputs,
-those inputs are brought up to date too. Repeated reads of a clean computed
-property use its cached value. Multiple writes can coalesce before a read,
-and an ordinary computed value with no observers need not run just because
-an input changed.
-
-This is eager invalidation with on-demand evaluation. Subscriptions are
-explicit observers: the runtime schedules them when they become dirty.
-Propagation cutoffs, described next, also schedule work so they can decide
-whether a change should travel farther through the graph.
+Subscriptions observe changes even when no template reads the value. This is
+why side effects belong in subscriptions rather than computed evaluators.
 
 ## Propagation cutoffs
 
-Cutoffs are an advanced tool for a graph whose frequently changing inputs
-produce comparatively stable outputs. The ordinary properties above are
-enough for the panel; consider a cutoff when measurement points to expensive
-downstream work that often produces the same result.
-
-Ordinary invalidation travels through a computed property before Pax knows
-whether its output has changed. `LocalProperty::computed_with_cutoff` creates a
-boundary: when an input changes, Pax evaluates this property before deciding
-whether to invalidate its downstream dependents.
+Use `LocalProperty::computed_with_cutoff` when a frequently changing input
+produces a mostly stable result and its dependents are expensive to update.
+Pax compares each new result with the last accepted value before notifying
+those dependents.
 
 For example, a pointer position might select one bucket for every 20 units:
 
@@ -445,38 +333,18 @@ The predicate compares the last accepted output with the new candidate:
 | `true` | Discard the candidate, retain the last accepted value, and stop invalidation at the cutoff. |
 | `false` | Accept the candidate and invalidate downstream dependents. |
 
-The first evaluation is always accepted because there is no prior accepted
-value to compare. After a candidate is suppressed, the next comparison still
-uses the last accepted value. Equality is common; approximate or domain-specific
-predicates are also possible, with that same retention behavior.
+The first result is always accepted. Later comparisons use the last accepted
+value, even after a candidate is discarded. You can use equality or a custom
+predicate, such as an approximate comparison.
 
-Cutoffs settle as part of the runtime's synchronous reactive work, before
-queued effects. A direct local `get` or `read` of a dirty cutoff can settle it
-earlier. The cutoff still evaluates its own function; the saved work is the
-invalidation and reevaluation beyond it when the output is equivalent.
+The cutoff still runs its own calculation. It saves work in its dependents,
+so measure before adding one and keep both callbacks inexpensive and free of
+side effects.
 
-Use a cutoff where inputs change frequently, the result often remains
-equivalent, and downstream work is materially more expensive than evaluating
-the cutoff and its predicate. Keep both callbacks inexpensive and free of
-side effects. `computed_with_cutoff_and_name` adds a diagnostic name; the
-other named property constructors can also help identify a large graph's
-values during diagnosis.
-
-<a id="performance-guidelines"></a>
-## Choosing a pattern
-
-| Need | Start with |
-| --- | --- |
-| A value derived for a template | A PAXEL formula; the compiler supplies its dependency edges. |
-| Application state changed by an action | A property written by the Rust handler. |
-| Derived reactive state used from Rust | `LocalProperty::computed`, with every dependency listed explicitly. |
-| A short side effect observing state | `NodeContext::subscribe`, with its node-scoped lifetime. |
-| Fewer unchanged writes | `set_if_neq`, when equality is inexpensive. |
-| A stable output between a busy input and expensive consumers | A measured use of `computed_with_cutoff`. |
 
 For the complete method surface and value-type requirements, see
 [the properties API](api/pax-runtime-api/properties.md). Continue with
-[Events and Rust](event-handling-rust.md) to connect more kinds of actions to
-state, [Components and Composition](components-composition.md) to organize
-shared state, or [Animation and Motion](animation-motion.md) to change values
+[Events & Rust](event-handling-rust.md) to connect more kinds of actions to
+state, [Components & Composition](components-composition.md) to organize
+shared state, or [Animation & Motion](animation-motion.md) to change values
 over time.

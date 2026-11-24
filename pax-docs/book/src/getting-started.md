@@ -2,18 +2,15 @@
 <!-- summary: Create a Pax project and run it in the browser with pax-cli on macOS, Linux, or Windows. -->
 <!-- tags: foundations, cargo, cli, build -->
 
-Pax is a UI framework for Rust, with targets for web, macOS, iOS, and iPadOS.
-Start with `pax-cli` and the web target on macOS, Linux, or Windows. This gives
-every workstation the same first project, development server, and template
-reload workflow. Native Apple targets are an optional next step and require a
-macOS workstation with full Xcode.
-Experimental [Android](targets-build-deploy.md#experimental-android) and
-alpha [Windows and Linux desktop hosts](targets-build-deploy.md#experimental-windows-and-linux-desktop)
-are also available, with narrower control support and specific GPU requirements.
+The web target gives macOS, Linux, and Windows users the same starting point.
+You can then explore [native Apple applications](targets-build-deploy.md#build-for-apple-platforms), including macOS and iOS, as well as
+[experimental Android](targets-build-deploy.md#experimental-android), or
+[alpha Windows and Linux desktop applications](targets-build-deploy.md#experimental-windows-and-linux-desktop).
 
 ## Quick start
 
-Install Rust and your workstation's [web prerequisites](#prepare-your-workstation), then run:
+With Rust and your workstation's [web prerequisites](#prepare-your-workstation)
+installed, run:
 
 ```sh
 cargo install pax-cli
@@ -22,11 +19,14 @@ cd my-first-project
 pax-cli run --target web
 ```
 
-Open the local URL printed by the last command. The CLI builds, packages, and
-serves the application. Installing the CLI compiles the development tools once;
-the first project build also compiles its dependencies. Your application needs
-no `build.rs` or Cargo runner configuration. `.pax` edits reload in the running
-session. On a Mac, Pax Portal Agent rebuilds active managed previews after Rust edits. For a direct run, rebuild and restart after changing Rust.
+Open the local URL printed by the last command. You should see an animated Pax
+logo with a slider and replay controls. The CLI builds and serves the application,
+then reloads `.pax` edits as you save them. On a Mac, Pax Portal Agent rebuilds
+active managed previews after Rust edits. For a direct run, rebuild and restart
+the app, then refresh the browser.
+
+Installing the CLI and building your first project can take a while because
+Cargo compiles their dependencies. Later builds reuse that work.
 
 Choose a web port or see the available development options:
 
@@ -35,11 +35,6 @@ pax-cli run --target web --port 8080
 pax-cli run --help
 ```
 
-Web development does not build the Apple SDK. Once the browser app is running,
-you can [run it natively on macOS](#run-it-natively-on-macos) or try an
-[iOS simulator](targets-build-deploy.md#ios-and-ipados-development).
-
-Need the prerequisites? Start with [Prepare your workstation](#prepare-your-workstation).
 Already running? Continue to [Project anatomy](#project-anatomy).
 
 <a id="development-environment-setup"></a>
@@ -50,11 +45,8 @@ You can develop Pax web applications on macOS, Debian/Ubuntu Linux, or Windows.
 Native macOS, iOS, and iPadOS development requires a macOS workstation with full
 Xcode. For native Linux or Windows work, follow the separate
 [alpha desktop prerequisites](targets-build-deploy.md#experimental-windows-and-linux-desktop).
-The web setup below does not install those native dependencies.
 
-Choose the instructions for your workstation below. If Rust is already
-installed, you can skip its installation commands. The WebAssembly target and
-`wasm-pack` are needed only for web builds.
+The installed CLI includes a web development server, so this setup does not require Node.js or npm.
 
 ### macOS
 
@@ -203,7 +195,8 @@ The version command confirms that your shell can find the installed CLI.
 Installing it compiles Pax and its dependencies, so expect compilation output
 before the command finishes.
 
-If you completed the Quick Start, continue to [Project anatomy](#project-anatomy).
+If you already ran the quick-start commands, continue to
+[Project anatomy](#project-anatomy).
 
 ## Create a project
 
@@ -213,17 +206,9 @@ From the directory where you keep your projects, run:
 pax-cli create my-first-project
 ```
 
-Choose a destination that does not already exist. The CLI creates Pax Logo:
-a small scene with an animation-position slider, Replay, and a light/dark
-background toggle. It starts with a radiant treatment on a dark background;
-**Disable radiance** selects the plain logo. Its three source files contain the
-scene, controls, light choreography, and native entry point. The logo itself comes from `pax-std`, re-exported by `pax_kit`;
-its geometry and animation sources stay out of your project. The starter is
-bundled with your CLI version; no repository checkout is needed.
-
 For a smaller starting point, use `pax-cli create my-counter --example=increment`.
 The curated alternatives and their purpose are covered in
-[Developer Workflow](developer-workflow.md#create-from-a-bundled-example).
+[Developer Workflow & Tools](developer-workflow.md#create-from-a-bundled-example).
 
 ## Run it on the web
 
@@ -254,35 +239,20 @@ Use a browser with WebAssembly SIMD support, such as Safari 16.4 or newer.
 See [web build profiles](developer-workflow.md#web-build-profiles) for the
 scalar build option and custom compiler flags.
 
-Your first-run checkpoint is the animated Pax logo. Drag the slider to choose
-an animation position; click **Replay** or the logo to play it again. The button
-at the top switches between light and dark backgrounds. On WGPU, the light
-follows the unfurl, returns left, and settles into a quieter 12-second idle
-cycle. CPU renders the plain animation. Set `radiance_enabled` to false in
-`Example::default` to start with the shader disabled.
-A blank page or a build error means there's still something to resolve;
-see [When something goes wrong](#when-something-goes-wrong).
-
 Leave the command running while you use the app. To stop the development session,
 press **Ctrl-C** in its terminal. You can start it again with
 `pax-cli run --target web` from the project directory.
-On macOS and Linux, cancellation terminates the command's tracked child process
-groups without signaling other development sessions.
 
 ## Run it natively on macOS
 
-Enter the project directory and start a native development session:
+With full Xcode installed, run this from your project directory:
 
 ```sh
-cd my-first-project
 pax-cli run --target macos
 ```
 
 The window displays the same logo scene and controls. Drag the slider to scrub
-the animation, replay it, and try the background toggle.
-Template edits reload during this development session; Rust changes require
-rebuilding and restarting. Alternatively, `cargo run` runs the native app without
-a development server. Use `cargo build` to compile without launching.
+the animation, replay it, and try the background toggle. Use `cargo build` to compile without launching.
 [Distribution bundles](targets-build-deploy.md#run-build-and-release) are a
 separate packaging step, even when Cargo builds optimized artifacts.
 
@@ -299,8 +269,6 @@ Open the project in your editor. These are the main roles to recognize:
 | `src/main.rs` | Calls `pax_kit::init!()?.run()` to initialize and run the UI in the native application process. |
 | `src/lib.rs` | The scene's state and event handlers, plus `pax_kit::runnable! { root: crate::Example }`. An optional `init` callback customizes root construction. |
 | `src/lib.pax` | The starter's layout, logo instance, slider, and buttons. |
-| Rust source (`.rs`) | Component definitions, application state, event handlers, and other application logic. |
-| Pax templates (`.pax`) | UI elements, layout, styles, expressions, and bindings to event handlers. Templates can also be embedded in Rust source. |
 | `assets/`, when present | Application media such as images and fonts. |
 | `.pax/` | Generated build and development files, created by Pax's packaging tools. Make application changes in the source files above. |
 
@@ -308,48 +276,44 @@ Pax templates describe the interface. Rust holds the state and behavior behind
 it. Expressions inside templates connect property values to what you see on
 screen. You'll work with these parts together as you build an interface.
 
-The library builds as both `rlib` and `cdylib`. Its macros compile the Pax
-program during ordinary Rust compilation; your application needs no `build.rs`.
-The native executable has its own `[[bin]]` target, gated by
-`required-features = ["standalone"]`, and starters enable `standalone` and
-`designtime` by default. On macOS, `cargo run` runs the native application.
-`pax-cli run` adds packaging, a development server, and template reload on the
-selected target. Xcode is required for Apple targets.
-
-`init!` and `init_with!` initialize in the current native process; they do not
-parse application arguments or launch development tools. The `designtime`
-feature enables runtime inspection and template changes but does not start a
-server. Depending on a UI library never auto-launches it.
-See [application setup](event-handling-rust.md#application-setup) for typed root
-construction and [entry and mounting](targets-build-deploy.md#entry-and-mounting)
-for platform details. Components can live in a nested `ui/` module or a separate
-workspace library; see [declare a runnable UI](components-composition.md#declare-a-runnable-ui).
+Pax compiles the templates during Rust compilation. The generated Cargo
+configuration is ready to use, with no application `build.rs` needed.
+As your application grows, add components with their own Rust state and Pax
+templates. See [Components & Composition](components-composition.md) for
+organizing them and [application setup](event-handling-rust.md#application-setup)
+for customizing initialization.
 
 ## Make a first edit
 
-Open `src/lib.pax` and find the Text element with `id=replay_label`. Change:
+### Change a label
+
+With `pax-cli run` still running, open `src/lib.pax` and find the `Text` element
+with `id=replay_label`:
 
 ```pax
-text="Replay"
+<Text id=replay_label x=50% y=50% width=100px height=20px anchor=50% selectable=false>Replay</Text>
 ```
 
-to:
+Change the text between its tags:
 
 ```pax
-text="Play again"
+<Text id=replay_label x=50% y=50% width=100px height=20px anchor=50% selectable=false>Play again</Text>
 ```
 
-Save to see the label update in your running `pax-cli run` session. The label is
-part of your scene; the animation behind `AnimatedPaxLogo` is a standard-library
-component. Follow `@click=self.replay` on its enclosing Group into `src/lib.rs`
+Save the file. The running app should now show **Play again**. Your edit changes
+the label; the click still replays the animation.
+
+### Follow the interaction
+
+Find `@click=self.replay` on the enclosing `Group`, then open `src/lib.rs`
 to see how the button resets the shared `playhead_ms` clock. The `logo_light`
 timeline maps that clock to `logo_progress`, light position, and brightness.
-The slider displays logo progress; dragging it pauses and scrubs the reveal
-and light together.
+Dragging the slider pauses and scrubs the reveal and light together. The scene
+controls this state while `AnimatedPaxLogo` draws the standard-library animation.
 
-Bare `cargo run` requires rebuilding after source edits. Rust changes require
-rebuilding and restarting on either path. See
-[Hot reloading](developer-workflow.md#hot-reloading).
+If you change the Rust handler, stop and rerun the app, then refresh the browser.
+Direct `cargo run` also requires rebuilding after template edits because it does
+not start a reload server. See [Hot reloading](developer-workflow.md#hot-reloading).
 
 ## When something goes wrong
 
@@ -368,21 +332,20 @@ error, your workstation OS, and the output of `pax-cli --version`.
 
 ## Where to go next
 
-Continue with [Template Language](template-language.md) to learn how to describe
-an interface. [Data Binding and Expressions](data-binding-expressions.md) explains
-how values flow into that interface, and [Event Handling with Rust](event-handling-rust.md)
+Continue with [Templates & UI Structure](template-language.md) to learn how to describe
+an interface. [Data Binding & Expressions](data-binding-expressions.md) explains
+how values flow into that interface, and [Events & Rust](event-handling-rust.md)
 covers responding to input.
 
 For hot reload, inspection, screenshots, and local reference, continue with
-[Developer Workflow and Tools](developer-workflow.md).
+[Developer Workflow & Tools](developer-workflow.md).
 
 To choose another target or ship a release, see
-[Targets, Build, and Deployment](targets-build-deploy.md).
+[Targets, Build & Deployment](targets-build-deploy.md).
 
 ## Further reference
 
-The links below preserve earlier reference locations. Detailed workflow and
-packaging guidance lives in the linked chapters.
+These guides cover common tasks as you continue building.
 
 ### Formatting Pax source
 

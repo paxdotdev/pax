@@ -4,16 +4,12 @@
 <!-- summary: Build reusable components, compose caller-provided content, preserve identity, and share state. -->
 <!-- tags: components, composition, control-flow, slots, stores -->
 
-A panel becomes more useful when it can appear in several places, with a
-different title or progress value each time. A component gives that panel a
-name and an interface: the values it accepts, the actions it offers, and the
-content its caller can supply.
+A component gives a reusable view a name and an interface: the values it
+accepts, the actions it offers, and the content its caller supplies.
 
-This chapter extracts the Field notes panel from [Properties](state-properties.md)
-and [Events and Rust](event-handling-rust.md) into a small reusable card. It
-then builds on the same boundary to explain conditional views, lists, slots,
-and shared state. If you are new to Pax source, start with
-[Templates](template-language.md#reading-a-template).
+This chapter turns the Field notes panel from [State & Properties](state-properties.md)
+and [Events & Rust](event-handling-rust.md) into a reusable card, then adds
+conditional views, lists, slots, and shared state.
 
 To display an independently built macOS application inside a component, use
 `<InlineFrame session="project" />` with a session registered by the launcher.
@@ -55,11 +51,8 @@ impl Default for NoteCard {
 }
 ```
 
-The type has `#[pax]` and an associated template, like any root component.
-A separate `runnable!` declaration selects the application root. Public properties form the card's
-value interface; here progress uses a zero-to-one range. The custom default
-provides useful values when a caller omits an input. Each new card instance
-gets its own initial properties.
+Public properties form the card's interface. Defaults apply when the caller omits an input, and each card gets its
+own initial properties.
 
 Give `src/note_card.pax` the display portion of the panel:
 
@@ -81,10 +74,9 @@ Give `src/note_card.pax` the display portion of the panel:
 />
 ```
 
-The card uses the layout area supplied by its caller. The percentage widths
-follow that area; the fixed offsets give this example its padding. Its
-background remains last so the text and bar render in front. For sizing and
-container choices, read [Layout and Responsiveness](layout-responsiveness.md).
+The card fills the area supplied by its caller. Its background stays last so
+the text and bar render in front. See [Layout & Responsiveness](layout-responsiveness.md)
+for sizing and containers.
 
 ### Receiving text content
 
@@ -105,13 +97,12 @@ In `notice.pax`, display it with
 `<Notice width=320px height=40px>Changes saved.</Notice>` or
 `<Notice width=320px height=40px>{self.status}</Notice>`.
 
-The annotation is optional; components without it accept structural children
-but reject scalar bodies. It requires exactly one `Property<String>` receiver
-and cannot be combined with `#[pax(rust)]` or applied to a struct-only value.
-It does not add children or a runtime wrapper. A receiver can coexist with a
-slot-based template, but each invocation supplies either scalar content or
-structural children. [Text bodies](template-language.md#text-bodies) defines
-whitespace, character references, and raw strings.
+Without `#[pax(content)]`, a component accepts structural children but rejects
+scalar bodies. The receiver must be a single `Property<String>` field on a
+component or primitive, and cannot also use `#[pax(rust)]`.
+
+A component can support both text content and slots. See
+[Text bodies](template-language.md#text-bodies) for whitespace and raw strings.
 
 ### Use the card
 
@@ -149,10 +140,8 @@ impl Notes {
 }
 ```
 
-`pub mod` includes the Rust module, and `pub use` makes `NoteCard` available
-at the crate root. This is a straightforward pattern for a project's reusable
-components. The `.pax` file is associated through `#[file(...)]`; it needs no
-separate Rust module declaration.
+`pub mod` includes the Rust module, and `pub use` exposes `NoteCard` at the crate
+root. `#[file(...)]` associates its template.
 
 Template paths are looked up from the package root, with a `src/` fallback.
 If you move the pair into a deeper directory, update that path explicitly,
@@ -171,27 +160,20 @@ In `src/lib.pax`, place two cards and an application-level button:
 />
 ```
 
-The first card starts at 25 percent and follows the application's progress.
-The second displays 75 percent independently. Pressing Advance changes only
-the first card. Remove the second card's title and progress attributes to try
-its defaults: “Untitled note” and zero progress.
+Advance changes the first card's progress; the second stays at 75 percent.
+Remove the second card's title and progress attributes to try its defaults:
+“Untitled note” and zero progress.
 
-Restart the app after adding the Rust files and declarations. The default
-hot-reload lane updates template edits; see
-[Developer Workflow](developer-workflow.md#hot-reloading) for the application-logic
-reload options.
+Rebuild and restart after adding Rust files. Subsequent template edits use
+[hot reload](developer-workflow.md#hot-reloading).
 
 <a id="select-a-cartridge-root"></a>
 
 ### Declare a runnable UI
 
-`runnable!` declares a Pax UI that can be launched as an application or embedded
-in a host. It selects an ordinary component as the root, connects its optional
-initializer, and generates the host-facing entry functions. The component can
-also be used as a subtree in another application. The declaration itself runs
-no initialization and mounts no UI; a host invokes those entry functions later.
-The compiled UI remains a cartridge with a separate linkage boundary.
-`src/main.rs` remains the native process entry and does not need to contain UI.
+`runnable!` selects a root component and an optional initializer. The same
+component can also be used as a child in another application.
+`src/main.rs` remains the native process entry.
 
 For a nested layout, put this in `src/lib.rs`:
 
@@ -215,60 +197,28 @@ pub fn init(_: &InitContext) -> AppResult<App> {
 ```
 
 `src/ui/app.pax` can contain `<Text text={title} width=100% height=100%/>`.
-Template paths remain relative to the package root, with a `src/` fallback;
-they are **not relative to the Rust module**. Nested inline and file modules
-are discovered statically. Use an ordinary Rust path or explicit `use`/`pub use`
-for the selected type. A public re-export can expose a component from a private
-module. Generated descriptors use an accessible qualified path and preserve one
-type identity across imports in the cartridge.
+Use ordinary Rust module paths and public re-exports to make components
+available. Reusable libraries must expose the component and value types their
+templates use, including types from dependencies.
 
-When publishing a reusable component library, expose every component and value
-type that its templates need to the consuming cartridge. For a transitive library,
-an explicit `pub use controls::Counter;` in your library's public API lets code
-generation reach that type through your library. Alternatively, the consuming
-cartridge can depend directly on `controls`. Generated descriptors follow normal
-Rust visibility; they cannot reach private, unexported component internals.
+Without `init:`, the root uses `Default::default()`. An initializer accepts
+`&InitContext` and returns `AppResult<App>`. It runs when that root is mounted,
+not when the component is used as a child. Keep slow work asynchronous; see
+[Application setup](event-handling-rust.md#application-setup).
 
-`init:` is optional and defaults to `App::default()`. When supplied, Rust checks
-that the function accepts `&InitContext` and returns `AppResult<App>`. The compiler
-does not run `main` or `init` to discover UI. Multiple `runnable!` declarations
-share one catalog of component definitions. Repeated declarations of a root are
-deduplicated; a root must have one unambiguous initializer. With several distinct
-roots, choose a canonical path through `InitOptions::entry`, such as
-`Some("crate::ui::App".into())`, or `entry` in the browser mount options.
-Initializers run only for the selected mount, not when a runnable is used as a
-child component. One active native mount is supported at a time.
+With several runnable roots, select one through `InitOptions::entry`, such as
+`Some("crate::ui::App".into())`, or the browser's `entry` mount option. One active
+native mount is supported at a time. See [Entry and mounting](targets-build-deploy.md#entry-and-mounting).
 
-Rust selects `cfg` and `cfg_attr` in each owning crate, including dependency
-features, target conditions, tests, and custom build-script cfgs. Disabled
-modules and templates are not loaded. Definitions produced by arbitrary Rust
-macros are not source-discoverable; keep component and runnable declarations
-in ordinary modules. Compilation caches parsed source and shares the catalog
-across runnable declarations.
-Keep slow work asynchronous after returning the initial root; see
-[application setup](event-handling-rust.md#application-setup).
+Keep component and runnable declarations in ordinary Rust modules. Cargo
+features and `cfg` control which definitions are included; arbitrary macros
+that generate these declarations are not supported.
 
-Migration: remove `#[main]` and `#[init(path)]` from the component, then add
-`pax_kit::runnable! { root: YourRoot, init: path }` beside the module declarations.
-The old `#[main]` plus optional `#[init(path)]` remains a compatibility shorthand
-when no explicit declaration exists. Mixing the legacy shorthand with explicit declarations produces an error.
-Its custom initializer can remain private to the library and runs only when that
-program is selected, including when another application reuses the component.
-Library use does not initialize or mount the application; each cartridge keeps
-its own platform entrypoints and immutable program definitions.
-Pax generates distinct native linker names automatically when runnable libraries
-are composed. No extra launcher crate or changes to a reused library are needed;
-see [entry and mounting](targets-build-deploy.md#entry-and-mounting) for the
-rebuild and shared-runtime requirements.
-
-For a lightweight embedded bundle, also separate **compilation** from mounting.
-A dependency's exported runnable entrypoints can retain application code even
-when that application is never mounted. Put application-only modules, runnable
-declarations, optional dependencies, and capabilities such as `pax-kit/shaders`
-behind a Cargo feature; leave shared components available without it. A host can
-then use `default-features = false`. That setting does not disable unconditional
-dependencies or features explicitly requested by another dependency. Check the
-resolved feature graph and measure the release bundle, not just the mounted tree.
+When sharing a library between a standalone app and an embedded UI, put
+application-only modules, runnable declarations, and dependencies behind a
+Cargo feature. The host can then use `default-features = false` to include
+only the shared components. Check the resolved feature graph: other dependencies
+can still enable those features.
 
 ### Use a separate UI package
 
@@ -285,48 +235,32 @@ package = "my-ui"
 lib = "my_ui"
 ```
 
-`package` is the Cargo package name. Optional `lib` checks the selected library
-target name (including a custom `[lib].name`); Cargo permits one library target
-per package. Without the table, Pax selects the host package's own library.
-The UI library needs `crate-type = ["rlib", "cdylib"]` and its Pax dependencies.
-The host needs the [native launcher target](targets-build-deploy.md#entry-and-mounting)
-when building for Apple, Windows, or Linux. The direct dependency lets Cargo schedule the UI
-artifacts; metadata alone does not add a Cargo dependency. `init!()` selects
-that library through its metadata helper, including renamed dependencies,
-while preserving the separate native cartridge boundary.
+`package` is the UI's Cargo package name. Optional `lib` checks its library
+target name. Without this metadata, Pax uses the host's own library. The UI
+library needs `crate-type = ["rlib", "cdylib"]` and its Pax dependencies; the
+host needs a direct dependency on it and a
+[native launcher](targets-build-deploy.md#entry-and-mounting) for native targets.
 
-Run from the host, or use `pax-cli run --path path/to/host --target web`. Pax reads
-platform metadata and web `public/` from the host and writes generated `.pax/`
-output there. It compiles the selected UI library using Cargo's workspace target
-directory, including a configured `CARGO_TARGET_DIR`. UI template paths and
-`assets/` resolve from the UI package. Assets from referenced component packages
-are included too; give differing files distinct paths under `assets/` to avoid
-collisions. Identical shared files may use the same path.
+Run from the host, or use `pax-cli run --path path/to/host --target web`.
+Platform metadata, web `public/`, and generated `.pax/` output belong to the
+host. Templates and `assets/` resolve from the UI package. Referenced component
+packages contribute assets too; use distinct asset paths for differing files.
 
-Debug sessions watch the host, selected UI package, and referenced template and
-asset directories. Template reload and dev inspection use their real source
-paths. Rust changes still require rebuilding and restarting. Debug and release
-use the same root selection and qualified component identities. The repository
-fixture `tests/src/cartridge-layouts` exercises this layout, including a reused
-legacy root exposed through a public re-export.
+Debug sessions watch the host, UI package, and referenced templates and assets.
+Rust changes require rebuilding and restarting. See the
+[cartridge-layouts fixture](https://github.com/paxdotdev/pax/tree/main/tests/src/cartridge-layouts)
+for a complete workspace.
 
 ## Inputs and state ownership
 
-In `lib.pax`, `{self.title}` reads `Notes.title`. Inside `note_card.pax`, the
-same expression reads that particular `NoteCard.title`. The attribute on the
-invocation connects the two scopes. A child template can use its own fields
-without knowing the containing application's type or variable names.
+In `lib.pax`, `{self.title}` reads `Notes.title`; in `note_card.pax`, it reads
+that card's `NoteCard.title`. The invocation connects the two scopes.
+Caller-supplied inputs replace the child's defaults, so avoid overwriting
+them unconditionally in a mount handler.
 
-Values supplied by the caller take the place of the child's defaults for
-those inputs. Use defaults for fallback state, and avoid unconditionally
-writing caller-supplied inputs in a mount handler. Such a write can replace
-the displayed value even though the parent is meant to own it.
-
-An ordinary binding such as `progress={self.progress}` derives the child's
-input from the parent. It does not provide write-through to the parent.
-When the parent owns progress, have application actions update that source.
-The card's label and bar then follow its input. [Properties](state-properties.md#computed-properties)
-explains what happens if Rust writes directly to a computed field.
+`progress={self.progress}` derives the child's input from the parent.
+Writing that input from the child does not update the parent. When the parent
+owns progress, its actions should update the source property.
 
 For a component designed to edit a shared value, `bind:` explicitly connects
 the same property handle at both ends:
@@ -337,128 +271,30 @@ the same property handle at both ends:
 />
 ```
 
-The read-only card looks the same. If it gains an editing handler that calls
-`self.progress.set(...)`, that handler can now update `Notes.progress` too.
-Both fields must have compatible property types; `bind:` takes a property
-identifier, not an arbitrary formula. Use it when editing that value is part
-of the component's intended interface. See
-[PAXEL](data-binding-expressions.md#bindings) for the binding syntax and
-[property handles](state-properties.md#property-handles) for the Rust model.
+A card handler that calls `self.progress.set(...)` can now update
+`Notes.progress` too. Both properties must have compatible types, and `bind:`
+takes a property identifier rather than a formula. See
+[Bindings](data-binding-expressions.md#bindings) and
+[Property handles](state-properties.md#property-handles).
 
-For example, ExampleHost's source tabs bind to their own host's
-`selected_source` property. Clicking a tab changes that drawer only; sibling
-hosts keep independent selections. They do not need a local store for this
-direct parent/child connection. Callers can deliberately bind multiple hosts
-to the same selection property when synchronized selection is wanted.
-Changing the selected source resets the code pane to its top-left corner, so a
-previous file's scroll offset cannot hide the new file. Changing the Solarized
-theme or selecting the already-active tab preserves the current scroll position.
+For example, ExampleHost's source tabs edit its `selected_source` property.
+Separate hosts keep independent selections. Bind them to the same parent
+property when their selections should stay synchronized. Choosing a different
+source resets its scroll position; changing theme or reselecting the current
+tab preserves it.
 
-ExampleHost's VIEW SOURCE tab attaches to the drawer's leading edge. Its white,
-stroke-free shape has semibold black lettering. VIEW SOURCE has a convex,
-left-pointing tip that animates through a flat edge into a concave notch when
-opened, reversing on close. The 8px-deep tip and notch stay within the tab's bounds;
-its leftmost edge does not drift during the shape morph. The tab follows
-the drawer as it opens, closes, or resizes, shrinking to a compact
-× tab while open; there is no separate close button inside the header. The native
-tab button supports keyboard focus and activation.
+Set `drawer_width=50%` for an even split, or use a pixel width (430px by default).
+Dragging the divider saves a pixel width for that mounted host. The layout
+keeps at least 280px for code and 320px for the preview; below 600px, the inline
+drawer replaces the preview. The preview retains its layout width while the
+drawer opens, then reserves the drawer's width after the animation. Closing
+restores its full width immediately. Dragging the settled divider resizes it live.
+The drawer's moving overflow does not contribute to the host's measured extent.
 
-Set `source_tab_rim=true` on an `ExampleHost` or a separately mounted
-`ExampleSourceViewer` to highlight the moving tab outline with a scoped point
-or strip light. The effect requires the `pax-kit/shaders` feature and a GPU
-renderer. To customize the face independently of the rim, supply
-`source_tab_fill` on the host or viewer, for example
-`source_tab_fill=rgb(217, 220, 221)`. A material-bearing `Fill` works too.
-It follows the animated outline in both states; keep its color readable behind
-the chrome's existing label. CPU rendering keeps the paint without the lighting.
-To give another control
-the same one-pixel CMY rim, wrap its painted face in `ButtonRim` and place
-the native label and input control alongside it.
-
-```pax
-<ButtonRim width=120px height=40px enabled=true>
-    <Rectangle width=100% height=100% corner_radius=6 fill=BLACK/>
-</ButtonRim>
-```
-
-For a water-filled tab, set `source_tab_rim=true`,
-`source_tab_pool_density={Some(1.7)}` and `source_tab_fill=rgb(238,238,238)`.
-You can also project a painted shape into `ButtonRim`.
-
-```pax
-<ButtonRim width=120px height=40px enabled=true pool_density={Some(1.5)}>
-    <Rectangle width=100% height=100% corner_radius=6 fill=rgb(238,238,238)/>
-</ButtonRim>
-```
-
-The pool uses the projected paint as the floor, full-amplitude waves by default,
-and a two-pixel scene-lit rim. For a dark face with a white label, try a near-black
-fill with `pool_density={Some(0.95)}` and `pool_amplitude={Some(0.18)}`.
-Lowering amplitude softens the reflected light without dimming the rim or label.
-To keep the moving water but omit the contour, set `surface_only=true`.
-The pool preserves the projected fill's opacity; keep the label outside the
-effect to make a translucent face with fully opaque text.
-Provide a `ButtonSurfacePhase` store on an ancestor
-to animate visible faces from a shared phase in seconds. Holding the phase
-freezes the waves. `pool_density` takes precedence if cloud glass is also enabled.
-
-For a cloud-filled tab, combine `source_tab_rim=true` with
-`source_tab_cloud_density=Some(3.4)` and an opaque face. On another button,
-set `cloud_density=Some(2.9)` on `ButtonRim`. Both use the 2 px cloud bevel
-by default; `surface_only=true` on `ButtonRim` omits it.
-A Rust ancestor can provide `ButtonCloudPhase` with a shared
-`LocalProperty<f64>` in drift seconds. Visible cloud buttons subscribe to
-that phase and disconnect offscreen. With no clock the clouds hold still.
-See [CloudGlass](compositing-effects.md#cloudglass) for direct control over the gas.
-
-On desktop, set `drawer_width=50%` on `ExampleHost` for an even split, or use a
-pixel width (the default is 430px). Percentages follow the host's width until
-the user drags the divider, which saves the chosen width in pixels for that
-mounted host. The layout keeps at least 280px for code and 320px for the
-preview; below 600px, the inline drawer replaces the preview.
-
-On desktop, the preview keeps its layout width while the fixed-width drawer
-slides open. The moving divider clips the preview, including 3D content and
-native controls. One UI tick after the drawer arrives, the host reserves its
-width in a single layout update. Closing restores the full layout width at
-once and reveals the preview as the divider retreats. A responsive example
-can change the section's height when its layout width changes. The delay is
-not a native/GPU presentation-readiness guarantee. Dragging
-the divider is available once the split settles and still resizes the preview
-live. Pointer moves are coalesced to the latest requested width per UI tick;
-the drawer and preview reservation change together. The divider captures the
-primary mouse gesture, suppressing browser text selection only during that drag,
-and cancels cleanly on focus loss. No full-preview input overlay is mounted for
-dragging. Compact and separately mounted full-screen viewers do not reserve a
-side-by-side preview column.
-
-The drawer, divider, and tab use `LayoutRole::Breakout`: their moving overflow
-does not contribute to the host's measured content extent. They retain normal
-rendering, input, and ancestor clipping; only the preview reservation changes
-the example's layout.
-
-A smaller moon/sun pill
-switch aligns with the header's right gutter and the center of its first text line.
-The extra-bold title wraps as needed; the
-tabs and code pane follow its measured height. Filenames are shown in the tabs, without
-a duplicate subheading. The horizontally scrollable tab strip reserves space
-below the tabs for the platform scrollbar, keeping it clear of their click targets.
-That scrollbar lane shares the code pane's background. The switch changes only
-the code pane and its scrollbar lane between Solarized Light (the default) and
-Solarized Dark; the surrounding chrome is dark by default. Set
-`source_light_mode=false` on a host to start in Dark mode, or use
-`source_light_mode=bind:theme_light` when several hosts should deliberately share
-a parent's Boolean property (initialize it to `true` for Light). This updates
-every bound viewer, including separately mounted mobile presentations; it does
-not couple their selected tabs or open state. Otherwise each host keeps its own choice while
-mounted, including closing and reopening the drawer; the choice is not saved
-across page reloads.
-
-For an app-wide theme, set `show_theme_toggle=false` to omit the local switch
-and give the heading its space back. Drive `source_light_mode` from the parent
-and optionally set `chrome_light_mode` to the same value to theme the drawer,
-tabs and edge handle too. Both properties work independently of whether a
-switch is visible. For example:
+`source_light_mode` selects Solarized Light or Dark for the code pane.
+`chrome_light_mode` themes the surrounding drawer, tabs, and handle separately.
+Each host keeps its theme while mounted. To share an app-wide theme, hide the
+local toggle and bind the palette to a parent property:
 
 ```pax
 <ThemeToggle width=72px height=44px light_mode=bind:self.light_mode
@@ -469,25 +305,23 @@ switch is visible. For example:
 </ExampleHost>
 ```
 
-Place the `ThemeToggle` in your navigation and the host in your content layout.
-The switch centers its moon/sun artwork inside the button's hit area. The optional
-`label` overrides its accessible action name. `chrome_light_mode` controls icon
-contrast independently, for example if a dark toolbar hosts a light editor.
-Apply the same palette settings to a separately mounted `ExampleSourceViewer`.
-The palettes use the
-[canonical Solarized colors](https://ethanschoonover.com/solarized/), including
-their deliberately subdued comments, rather than a high-contrast variant.
-Only the selected source file is syntax-highlighted. Switching tabs or palettes
-prepares that file on demand instead of highlighting every hidden tab on open.
-The tabs and code surface fill the panel width, and the code surface reaches
-its bottom edge with square corners; the text inside retains reading padding.
-The divider has a narrow silver gradient grip with a wider invisible drag target.
+Place the toggle in navigation and the host in the content layout. The toggle's
+optional `label` supplies its accessible action name. These palette properties
+also work on a separately mounted `ExampleSourceViewer`; sharing a theme does
+not couple selected tabs or open state.
 
-The inline drawer fills its host, which may be a short section inside a
-Scroller rather than the whole screen. To present source full-screen, mount
-`ExampleSourceViewer` at the page root, above and outside the Scroller. Set the
-section host's `inline_source_viewer=false`, and bind both presentations to the
-same open, selected-source, and theme state:
+For a lit source-tab outline, set `source_tab_rim=true` with `pax-kit/shaders`
+and the GPU renderer. Customize its face with `source_tab_fill`. Add
+`source_tab_pool_density={Some(1.7)}` for water or
+`source_tab_cloud_density={Some(3.4)}` for clouds. Keep text outside the effect.
+[ButtonRim](api/pax-std/reference/button_rim.md) provides the same effect for
+other controls, including amplitude, surface-only, and shared phase controls.
+See [CloudGlass](compositing-effects.md#cloudglass) for the cloud surface.
+CPU rendering retains the face paint without its lighting.
+
+To show source full-screen, place `ExampleSourceViewer` above and outside the
+page's Scroller. Disable the host's inline drawer and bind both views to the
+same open, selection, and theme properties:
 
 ```pax
 <Group width=100% height=100%>
@@ -506,29 +340,17 @@ same open, selected-source, and theme state:
 </Group>
 ```
 
-The owning component declares `sources: Property<Vec<ExampleSource>>`,
+The owner declares `sources: Property<Vec<ExampleSource>>`,
 `source_open: Property<bool>`, `source_index: Property<usize>`, and
-`source_light: Property<bool>`. The viewer's opaque native backdrop absorbs
-pointer input over the page; this is explicit composition, not a portal or a
-general keyboard-focus-trapping modal. Keep any fixed navigation below the
-viewer or hide it while source is open. Bindings preserve theme and selection
-when a responsive layout moves between inline and full-screen presentations.
-The standalone viewer supplies its own close tab at the top-right screen edge,
-above the header so it remains reachable in a full-screen presentation. Set
-`show_close_tab=false` only when supplying an external `ExampleSourceToggle`
-bound to the same open state (as the inline host does).
-To animate a full-screen viewer, wrap it in an ordinary component with
-[`@in` and `@out` timelines](animation-motion.md#structural-transitions).
-Move the viewer and its opaque backdrop together. If the underlying page must
-remain non-interactive while the sheet is moving, place a transparent
-`EventBlocker` behind the sheet and retain it through actual unmount, including
-the exit interval. Routing is only needed if opening source should also change
-the application location or browser history.
+`source_light: Property<bool>`. Initialize `source_light` to `true` for the
+light theme. The viewer blocks pointer input behind it but does not trap
+keyboard focus. Keep fixed navigation below it or hide it while source is open.
+See the [ExampleHost reference](api/pax-std/reference/example_host.md) for its
+presentation options.
 
-State used only inside one card can stay on that card. State shared by several
-cards usually belongs in their common owner. For an action such as “advance
-this note,” a named event can let the owner decide how state should change;
-we will build that connection [below](#component-actions).
+State used only inside one card can stay there. Shared state usually belongs
+in the cards' common owner. A [named action](#component-actions) lets that owner
+decide how the state should change.
 
 <a id="control-flow-and-identity"></a>
 ## Data-driven components
@@ -560,11 +382,8 @@ content. An `else if` chain can choose among several states, and `else` is
 optional. Pax uses the first true branch, or the final `else` when present.
 Each branch can contain several elements.
 
-When a condition's inputs change but its Boolean result does not, Pax keeps
-the branch and suppresses downstream structural invalidation. Reactive bindings
-inside that branch still update independently—for example, the card's
-`progress` above continues changing before the condition switches branches.
-This behavior applies to development and release builds.
+While the condition stays true, the same card remains mounted and its
+bindings continue updating.
 
 Changing branches removes the old content and mounts the new content. Local
 state belongs to those component instances: if a card is removed and later
@@ -589,7 +408,7 @@ for i in 0..3 {
 }
 ```
 
-This produces positions 0, 1, and 2; the upper bound is excluded. A loop
+This produces positions 0, 1, and 2. The upper bound is excluded. A loop
 receives each value as its item. With `for (item, i) in ...`, the second
 binding is its current zero-based index. Bindings are available inside that
 loop's body; nested loops can give their own items and indices distinct names.
@@ -615,15 +434,9 @@ entries: Property::new(vec![
 ]),
 ```
 
-The record's plain fields describe one value in the collection. The outer
-property publishes changes to the collection; use `set` or `update` as
-described in [Properties](state-properties.md#collections-and-value-snapshots).
-Replacing a collection updates the item bindings whose values changed. An
-unchanged item does not invalidate its body's geometry or paint merely because
-a sibling changed. This applies to keyed and unkeyed loops in debug and release;
-it does not defer mounting, and changes to other dependencies still propagate.
-Item comparison preserves exact value representations, including small numeric
-changes, rather than using PAXEL's approximate numeric equality.
+The outer property publishes collection changes. Use `set` or `update` as
+shown in [Collections and value snapshots](state-properties.md#collections-and-value-snapshots).
+Replacing the collection updates the item bindings whose values changed.
 
 ### Keyed lists
 
@@ -660,18 +473,14 @@ Layout remains a separate choice: this example uses explicit row positions;
 [Stacker](layout-responsiveness.md) and [Scroller](scrolling-viewports.md) can
 arrange or reveal a larger collection.
 
-Explore [Transition Grid](animation-motion.md#try-it-transition-grid) to see
-a keyed list being inserted into, removed from, and reversed. Its child
-components animate while Stacker owns their placement. The tile counters
-are stored in the parent collection; the child's animated color is local
-component state.
+[Transition Grid](animation-motion.md#try-it-transition-grid) demonstrates
+insertion, removal, and reordering with animated child components.
 
 ## Slots
 
-Sometimes the reusable part is a frame around content its caller supplies.
-A card frame might reserve a header area while accepting text, controls, or
-another component in its body. Slots specify where that caller-provided
-content appears inside the frame's template.
+Slots place caller-provided content inside a component's template. A card
+frame, for example, can reserve a header and a body while letting its caller
+supply text, controls, or other components.
 
 Add a component declaration to `lib.rs`:
 
@@ -734,43 +543,27 @@ sites or a changing slot index can change which children reach the remainder.
 Likewise, `if` and `for` in caller content can change the currently available
 projected children. Wrap several elements in one Group when they should be
 supplied together as one child. The
-[`slot-projection-resolver` example](https://github.com/paxproject/pax/tree/dev/examples/fixtures/slot-projection-resolver)
+[`slot-projection-resolver` example](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/slot-projection-resolver)
 explores these dynamic cases.
 
-The frame's private background and layout structure stay inside its template.
-Caller content and private implementation structure serve different roles;
-container code should use `NodeContext::received_children` for its semantic
-content rather than treating all runtime descendants as supplied children.
-Its structural subscriptions follow insertions, removals, reorders, moves, and
-fresh mount or parent bindings. Reconciliation that leaves those facts unchanged
-does not notify consumers again. Subscribe to each child's geometry separately
-when layout also depends on changes to its size or position.
-Custom container internals are beyond this chapter.
+For custom container implementations, `NodeContext::received_children`
+provides the supplied content independently of private template structure.
+See [Primitives](primitives.md) for runtime-level authoring.
 
 ## Component actions
 
-A reusable component can name an action without prescribing the application's
-response. For example, an Advance control can ask its owner to advance a note.
-The owner may update progress, validate some data, or choose another note.
+A reusable component can report an action such as “advance” while its caller
+decides how to respond. The [custom-event example](event-handling-rust.md#dispatch-custom-events)
+builds an `AdvanceButton` that dispatches `advance` to Notes.
 
-The complete [custom-event example in Events](event-handling-rust.md#dispatch-custom-events)
-builds an `AdvanceButton` that dispatches `advance` to a handler on Notes.
-Use that pattern when the component should express an intent and leave the
-state change to its caller. Use an input for a value the component reads,
-and an explicit `bind:` when editing the shared value is part of its interface.
-
-Custom events carry a name only, so design their data interface alongside
-the component's properties or shared state. Keep the action's required or
-optional binding explicit. Events owns the sender/receiver code, context,
-delivery timing, and error behavior; this chapter's component boundary is
-what makes that connection reusable.
+Custom events carry a name only. Pass associated data through properties or
+shared state, and make required bindings part of the component's interface.
 
 ## Shared state farther down the tree
 
-Explicit inputs and actions keep a small component easy to reuse. For state
-needed throughout a larger subtree, a store lets descendants find a shared
-value without passing it through every intermediate component. The provider
-owns that registration for its mounted lifetime.
+A store shares state throughout a subtree without passing it through every
+intermediate component. Its provider owns the registration for its mounted
+lifetime.
 
 ### Provide and borrow a store
 
@@ -827,25 +620,19 @@ Place two instances in the `Notes` template, wherever the layout has room:
 </Group>
 ```
 
-Both find the same `NotesStore` registration and clone the same progress
-handle. Either button resets the owner's progress, including the existing
-label and bar bound to it. Intermediate components need no forwarding code.
+Both buttons share the same progress handle and reset the owner's label and
+bar. Intermediate components need no forwarding code.
 
-Keep the borrowed-store closure short. It exclusively borrows that store
-until it returns; cloning a property inside the closure lets later reads,
-writes, and callbacks happen after the borrow ends. To display store state
-in another component, connect the handle to one of that component's fields
-using a [computed property](state-properties.md#computed-properties), as the
-[store-ownership example](https://github.com/paxproject/pax/tree/dev/examples/fixtures/store-ownership)
-does in `CounterConsumer::mount`. Stores are looked up from Rust, not directly
-from PAXEL. Plain Rust fields in a store do not become reactive automatically.
+Keep `with_store` closures short: they exclusively borrow the store. Clone the
+property inside the closure, then read or write it after the borrow ends.
+To display store state, connect that handle to a component field with a
+[computed property](state-properties.md#computed-properties). Stores are accessed
+from Rust; plain fields in a store do not become reactive automatically.
 
 ### Types, sharing, and shadowing
 
-The concrete Rust type is the lookup key: the `&mut NotesStore` annotation
-selects the provider. No string ID, child position, or traversal path is
-needed. A store's contents can use your own enums, record IDs, or maps; they
-are not tied to indices in the rendered tree.
+The Rust type is the lookup key. Here, the `&mut NotesStore` annotation
+selects the store.
 
 Lookup starts at the context's node and walks its logical ancestors. The
 nearest provider of the requested type wins. It never searches siblings or
@@ -858,9 +645,8 @@ children. That gives these composition rules:
 | A Notes provider nested inside another | The inner provider shadows `NotesStore` for its subtree. The outer state is unchanged. |
 | An ancestor provides a different store type | It remains available through the inner provider. |
 
-Shadowing makes a reusable subtree independent without making its consumers
-know where it is placed. For example, each editor panel can provide its own
-selection store, while all panels still find a shared application theme.
+For example, each editor panel can provide its own selection store while
+still finding an application-wide theme store above it.
 
 Use distinct structs or newtypes when two roles need separate stores with
 the same payload. A Rust `type` alias does not create a different lookup key:
@@ -872,12 +658,9 @@ impl Store for PrimaryProgress {}
 impl Store for ComparisonProgress {}
 ```
 
-Providing the same type again on the **same owner** replaces its entry for
-future lookups. Already cloned handles still refer to their original state;
-replacement does not retarget consumers. Prefer publishing once at mount
-and updating properties inside that stable store. If two providers should
-intentionally share state, give them the same handle through `bind:` or Rust
-before publishing it.
+Providing the same type again on the same owner replaces the entry for future
+lookups. Existing handles still refer to their original state. Prefer providing
+once at mount and updating properties inside that stable store.
 
 ### Context and projected children
 
@@ -898,24 +681,19 @@ intended interface itself.
 
 ### Lifetime and lookup errors
 
-Stores follow component identity. In a [keyed list](#keyed-lists), reordering
-an item preserves its provider and state; an unkeyed list reuses positions.
-Final unmount clears the owner's providers and local state. A later mount
-starts fresh. Exit transitions retain providers until final unmount, and a
-return before the exit completes can reuse that instance. Unmount handlers
-can still access the departing scope before it is cleared.
+In a [keyed list](#keyed-lists), reordering preserves the item's provider and
+state. Final unmount clears the registration; a later mount starts fresh.
+Exit transitions retain providers until final unmount, and unmount handlers
+can still access them.
 
-A cloned property handle can keep its old state alive after unmount, but it
-does not connect to a new instance. A saved `NodeContext` cannot access a
-later mount's providers. For state that should outlive a view, own it in a
-longer-lived component above that view or in application-managed persistence.
+A cloned property handle can outlive its provider but does not connect to a
+new instance. Own state that must survive a view in a longer-lived component
+or application persistence.
 
-During template hot reload, a reused provider with stable property handles
-keeps its registration. A changed property alias, such as changing a
-`bind:` target, remounts the affected provider subtree so its consumers
-receive the new handles. Recreated regions and a full application restart
-start fresh stores. These development rules are not a persistence API;
-see [Hot reloading](developer-workflow.md#hot-reloading).
+Template hot reload preserves stores on reused providers with stable property
+handles. Changing a `bind:` target remounts the affected provider subtree so
+consumers receive the new handles. Recreated regions and application restarts
+start fresh.
 
 Both APIs return `Result`; [`StoreError`](api/pax-runtime-api/store.md#storeerror)
 distinguishes these failures:
@@ -926,26 +704,16 @@ distinguishes these failures:
 | `ExpiredScope` | The context is not mounted, its mount ended, or its provider ancestry expired. |
 | `BorrowConflict { type_name }` | The chosen provider is already borrowed by a `with_store` closure. |
 
-`provide_store` can report expiration or a conflict when replacing an entry.
-A conflict or expired scope does not fall back to a different outer provider.
-The reset example uses `expect` because its provider is required; a component
-that also works independently should handle `Missing` explicitly. Keep
-expiration and conflicting borrows distinct from optional absence.
+An expired scope or borrow conflict does not fall back to an outer provider.
+The reset example uses `expect` because its provider is required. A component
+that also works independently should handle `Missing` explicitly.
 
-Try the [store-ownership example](https://github.com/paxproject/pax/tree/dev/examples/fixtures/store-ownership)
-for shared private/projected consumers, sibling isolation, nested shadowing,
-keyed reorder, and remove/remount controls. The
-[router-playground example](https://github.com/paxproject/pax/tree/dev/examples/fixtures/router-playground)
-uses a store for mobile-menu state. Read
-[Property handles](state-properties.md#property-handles) for sharing and thread
-constraints, and the [`NodeContext` reference](api/internal/pax-runtime/api.md#nodecontext)
-for the method signatures.
-
-Application-wide dependencies are ordinary root fields created by the
-[typed initializer](event-handling-rust.md#application-setup). Pass them explicitly
-or provide a lexical store from a component that owns them. Remounting a child
-does not repeat initialization. Local `Rc` handles stay on the UI thread; only
-explicitly transferable clients and shared property values cross threads.
+See the [store-ownership example](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/store-ownership)
+for sharing, shadowing, and lifetime behavior, or the
+[`NodeContext` reference](api/internal/pax-runtime/api.md#nodecontext) for method
+signatures. Application-wide dependencies can be created in the
+[root initializer](event-handling-rust.md#application-setup) and shared through
+inputs or stores.
 
 <a id="authoring-primitives"></a>
 <a id="declare-and-connect-a-runtime-node"></a>
@@ -957,14 +725,10 @@ For an advanced alternative that implements an element directly through the
 Rust runtime, read [Primitives](primitives.md). That chapter covers when to
 use a primitive, how to author one, and its rendering and lifecycle responsibilities.
 
-## Loading-context components (experimental)
+## Loading Screens
 
-`DefaultLoadingScreen` is an ordinary Pax component: a still Pax logo and an
-unlabeled progress bar on black. It consumes the same scoped state as a custom
-loading component. The normal screen uses vectors; failure and retry controls
-use native text with a system font. Its optional `@replay` event lets a preview
-restart its simulation when the logo is clicked. It does not restart a real
-application download by itself.
+`DefaultLoadingScreen` shows a Pax logo and progress bar while a web application
+loads. A custom Pax component can use the same scoped progress and retry state.
 
 Web applications opt in through the selected UI library's `Cargo.toml`:
 
@@ -973,13 +737,10 @@ Web applications opt in through the selected UI library's `Cargo.toml`:
 loader = true # false (the default), true, or "crate::BootScreen"
 ```
 
-`true` selects `DefaultLoadingScreen`. A component path selects a templated Pax
-component initialized through `Default`; it does not need its own `runnable!`.
-There is at most one configured loader per UI library. The CLI emits a bootstrap
-Wasm containing the runtime and loader, and a second `split_application.wasm`
-containing the application code and definitions. Both files come from the same
-build and must be deployed together, with the generated JavaScript and assets.
-This is not a stable ABI between independently versioned runtime cartridges.
+`true` selects `DefaultLoadingScreen`. A component path selects a custom
+loader initialized through `Default`; it needs no separate `runnable!`.
+Pax emits a bootstrap Wasm and `split_application.wasm`. Deploy both from the
+same build with their generated JavaScript and assets.
 
 This experimental packaging uses the upstream Leptos/Yew splitter. Install
 `wasm_split_cli_support` 0.2.4 with its binary feature and a `wasm-bindgen-cli`
@@ -1010,33 +771,18 @@ must finish loading before a Pax component can render; progress covers the
 second Wasm download. Append `?pax_loader_ms=5000` to a preview URL to artificially
 slow that stream for inspection. Remove it to observe real loading behavior.
 
-The host compiles the application stream, then installs the compiled module
-asynchronously. This also supports large application modules in browsers that
-limit synchronous Wasm instantiation on the UI thread. Download and compilation
-can be cancelled and retried. Once installation begins, it must finish because
-Wasm cannot roll back writes to the shared runtime's memory or function table.
-Closing a view still prevents that view from mounting or revealing its
-application; another view using the same runtime waits for the same installation
-or reuses its completed result. An installation failure requires recreating the
-runtime, rather than retrying against potentially modified memory.
+The loader remains active while the application downloads and mounts. Download
+and compilation can be cancelled and retried. Installation must finish once
+started; a failed installation requires recreating the runtime.
 
-The web host mounts the loader in its own application lifetime and keeps it
-active while the main application prepares in a hidden, inert surface. Native
-controls retain layout for font and measurement feedback, but cannot receive
-input or appear in the accessibility tree. The first reveal waits for the
-initial viewport's mounting requirements, native measurements, and submission
-of its visible canvas surfaces. This includes dependencies such as a Mask's
-complete source. Viewport selection uses the conservative, approximate
-[startup rules](how-pax-runs.md#resumable-startup-on-web); some
-layouts require more content before they can settle.
+The main application prepares in a hidden, inert surface. It first appears
+beneath the loader after its viewport has settled, including native measurements
+and visible canvas submission. Late resize or measurement changes delay that
+reveal until the updated viewport is ready.
 
-The prepared canvas and native elements become visible together beneath the
-loader. If a late resize or text measurement invalidates a held viewport, the
-host waits for the updated measurements and visible pixels before revealing it.
-By default, `loader_exit = "full_mount"` keeps the loader active until
-mounting completes and the main animation clock can advance. The loader then
-runs its `@out`; the default loader fades over 250 ms. The main application's
-`@in` starts underneath that exit.
+By default, `loader_exit = "full_mount"` waits for mounting to finish, then
+runs the loader's `@out` while the application's `@in` starts underneath.
+The default loader fades out over 250 ms.
 
 To end the loading screen as soon as the first viewport is settled, configure:
 
@@ -1045,60 +791,31 @@ To end the loading screen as soon as the first viewport is settled, configure:
 loader_exit = "first_viewport" # default: "full_mount"
 ```
 
-This starts the loader's `@out` at the first settled viewport, after native
-measurement and visible surface submission. Once the exit finishes, the host
-hides the loader even if background mounting is still pending. On the WebGPU
-presentation path, the prepared viewport can animate during the loader exit.
-Scrolling, application input, and accessibility become available when the
-exit finishes. The host uses spare frame time to mount additional branches
-and gives newly visible content priority when the user scrolls. On WebGPU,
-a card title can appear before its illustration, and artwork can appear while
-native text waits for fonts and sizing. If the card uses a separate link over
-its contents, that link can become interactive after the title appears. Pointer
-events use the geometry of the displayed frame. A pending focus request runs
-in the ordinary post-draw step.
-When an earlier section obtains a new intrinsic height, later sections move
-with it. Reserving the known height of a responsive illustration helps a jump
-land closer to its final content while native text is being measured. The fallback
-renderer starts the main animation clock after full mounting. This
-option works in debug and release web builds with a configured loader; it does
-not affect Apple targets or applications without a loader. Rebuild after changing
-metadata. A custom JavaScript host can override it with
-`init_web({..., loaderExit: "first_viewport"})` or `"full_mount"`.
+With `"first_viewport"`, the loader exits after the initial viewport has
+settled. On WebGPU, that viewport can animate during the exit. Input, scrolling,
+and accessibility become available after the exit while offscreen branches
+continue mounting, with newly visible content taking priority.
 
-The `init_web` promise resolves after the full mounting and input handoff under
-either policy. This does not wait for every offscreen asset or
-application-defined async task. A failure during the remaining mount closes the
-partial application and displays the error and any retry action in the active
-loader. If that loader has started exiting or has disappeared, the host prepares
-a fresh loader for the error and retry.
+A title, its artwork, and its interactive link can become ready separately.
+Pointer events follow the displayed geometry. Later text measurements can move
+following content; reserving a known illustration height helps reduce those
+shifts. The fallback renderer waits for full mounting before starting the main
+animation clock.
 
-During remaining mount work, viewport resize and native layout/asset feedback
-pause background admission for another viewport checkpoint. The mounted graph
-and any newly required content settle before native measurement and visible
-surface submission release the background queue again. A resize therefore need
-not wait for unrelated offscreen mounts. This still uses the shared reactive
-graph: reactive work already admitted before the feedback must drain, even when
-it concerns offscreen content. That backlog, complex measurement dependencies,
-or an indivisible callback can delay a checkpoint. A resize retains the previous
-canvas presentation while that work settles; a late resize on a large tree can
-therefore still be slow.
+Rebuild after changing metadata. A custom JavaScript host can override it with
+`init_web({..., loaderExit: "first_viewport"})` or `"full_mount"`. The
+`init_web` promise resolves after full mounting and input handoff under either
+policy; it does not wait for every offscreen asset or application async task.
+A failure during mounting closes the partial app and shows the loader's error
+and available retry controls.
 
-Mount and render continuations share a soft work budget across hosted
-applications. Drawing that exhausts an allowance continues across display
-frames; input or property changes first return through normal settlement.
-A synchronous Rust initializer, event handler, work inside a Wasm start function,
-or indivisible browser/GPU operation can still block the UI thread; a loader
-cannot make arbitrary synchronous work preemptible. Move expensive application
-work into yielding tasks where appropriate.
-
-This integration currently targets web, in development and release builds.
-Native chassis still initialize the main application directly. The loading-state
-API is portable, but native preparation and coordinated publication need chassis
-integration before they can use this metadata. Invoking a loading component in
-an ordinary application tree does not create the host loading scope.
-See the [custom loading-screen fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/loading-screen)
-for a complete component with cancellation and exit/entry timelines.
+This integration is experimental and web-only, in debug and release. Native
+apps initialize directly, and placing a loading component in an ordinary
+component tree does not create a loading scope. Synchronous initializers and
+handlers can still block the UI thread. See
+[Web startup](how-pax-runs.md#experimental-resumable-startup-on-web) for startup
+limits and the [loading-screen fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/loading-screen)
+for a custom loader.
 
 Within a loading scope, a custom component can bind progress without polling:
 
@@ -1129,23 +846,14 @@ the exit and any remaining wait for full mounting, including time after the
 loader disappears and input is enabled. `active` means full mounting has
 finished. On the WebGPU first-viewport path the main clock is already running.
 
-A completed download is not a ready application. There is no overall percentage
-for compilation, mounting or rendering. The default screen dedicates the first
-67% of its bar to download progress and the remaining 33% to initialization.
-Without a known positive total, the same fill gradually approaches 62%.
-During initialization it advances from 67% toward 95%, slowing as it approaches
-that limit and never moving backward within an attempt. This is visual activity,
-not a measured initialization percentage;
-it does not change `@loading.download.fraction`. Once ready, the loader's 250 ms
-exit timeline fills the remaining width to 100% as the entire screen fades away.
-A retry or preview replay starts a new progress cycle.
+Download completion does not mean the application is ready. There is no
+measured overall percentage for compilation, mounting, and rendering. The
+default bar uses simulated progress during initialization.
 
-Rust handlers access the same state through `ctx.loading()`. This returns `None`
-outside the loading scope, after node unmount, or after the host closes loading.
-Use `snapshot()` for an optional current `LoadingState`, or `observe()` for a
-one-way reactive property that can be passed to `ctx.subscribe`. Editing a
-snapshot or the observation does not mutate host state. Closing the loading
-experience changes the observation to `None`.
+Rust handlers access the scope through `ctx.loading()`, which returns `None`
+outside a live loading scope. `snapshot()` reads its current state; `observe()`
+provides a reactive property for subscriptions. Neither lets you mutate host
+state directly.
 
 For example, a custom Retry button can call:
 
@@ -1157,24 +865,16 @@ pub fn retry(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
 }
 ```
 
-`retry()` and `cancel()` return whether the request was accepted. Requests are
-queued for the host, not executed reentrantly from the handler. Only one action
-can be pending; the capabilities become false until the host publishes its next
-state. A Cancel accepted during preparation still takes effect if mounting
-finishes before the host drains the request: that attempt is closed without
-revealing the application, and an available Retry starts a fresh attempt.
-A saved handle does not keep the host alive. Async completions from a retired
-attempt cannot update a new attempt's state.
+`retry()` and `cancel()` report whether the host accepted the request.
+Use `can_retry` and `can_cancel` to enable controls: some preparation phases
+cannot be cancelled safely, and only one action can be pending.
 
 ## Read more
 
-You can now give a reusable view its own interface, choose the owner of its
-state, and assemble instances from data and caller-provided content. Continue
-with [Layout and Responsiveness](layout-responsiveness.md) to make those
-components fit different spaces. [Scrolling](scrolling-viewports.md) covers
-larger collections, [Routing](routing.md) organizes screens, and
-[Motion](animation-motion.md) adds transitions as content enters, leaves, or
-changes position.
+Continue with [Primitives](primitives.md) for custom runtime elements, or
+[Layout & Responsiveness](layout-responsiveness.md) to arrange your components.
+[Routing](routing.md), [Scrolling](scrolling-viewports.md), and
+[Motion](animation-motion.md) cover screens, larger collections, and transitions.
 
 <a id="document-extraction-contracts"></a>
 

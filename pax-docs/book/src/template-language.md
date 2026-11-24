@@ -3,13 +3,7 @@
 <!-- tags: templates, syntax -->
 
 A Pax template describes a component's interface: the elements it contains,
-their properties, and their connections to state and events. Reading the tree
-gives you its structure; reading the values on each element tells you how that
-structure becomes a visible interface.
-
-This chapter starts with a small panel, then introduces the settings mechanisms
-you can use as an interface grows. If you haven't run a Pax project yet,
-[Getting Started](getting-started.md) covers installation and the first run.
+their properties, and their connections to state and events.
 
 ## Reading a template
 
@@ -42,25 +36,18 @@ application's root, and `#[file("lib.pax")]` names its template. Here is that te
 </Group>
 ```
 
-Tags name components, using PascalCase: `Group`, `Text`, and `Rectangle` here.
-The `Group` has an opening and closing tag because it contains other elements.
-The `Text` elements receive words between their tags. This assigns each Text's
-`text` property. The `Rectangle` uses a self-closing tag.
+Tags name components in PascalCase. Elements can contain children, receive
+text between their tags, or use a self-closing tag such as `<Rectangle />`.
+Here, the `Group` gives its children a shared 320-by-160-pixel layout area.
+Each child's position and percentage dimensions are relative to that area.
+A template can also have several root elements.
 
-The group is the parent of these three elements, and they are siblings of one
-another. Each child's position and percentage dimensions are relative to its
-container. The group supplies a shared 320-by-160-pixel area for this panel.
-A template can also contain several root elements; add a container when you
-need them to share a layout area.
+Keep comments between elements or settings. Pax accepts `//`, `/* ... */`,
+and `<!-- ... -->` comments.
 
-Comments such as the `//` line above help explain the intent of a template.
-Keep them between elements or settings. Pax also accepts block comments and
-HTML-style comments in those positions.
-
-Components can use templates embedded in Rust with `#[inlined(...)]` as well.
-Separate `.pax` files keep the interface easy to find and edit. See
-[Components and Composition](components-composition.md) for defining and
-organizing reusable components.
+Templates can also be embedded in Rust with `#[inlined(...)]`. See
+[Components & Composition](components-composition.md) for defining reusable
+components.
 
 ## Static page text on the web
 
@@ -86,20 +73,13 @@ The shape of the value tells you how it is supplied:
 | Event binding | `@click=self.activate` | Invoke the component's `activate` handler when the event occurs. |
 | Read/write binding | `text=bind:title` | Connect a supporting control's value to the component's property in both directions. |
 
-The last three examples assume the Rust component exposes the named property
-or handler. In a template expression, `self` refers to that containing
-component. It gives a child element access to the state of the component whose
-template you are reading.
+`self` refers to the component whose template you are editing. Declare its
+properties and handlers in Rust. When `title` changes, `text={self.title}`
+updates the text. `<Textbox text=bind:title />` also writes edits back to `title`.
 
-Braces mark PAXEL expressions. When `title` changes, a `Text` element using
-`text={self.title}` updates from that value. A control such as
-`<Textbox text=bind:title />` can also write edits back to `title`.
-See [Data Binding and Expressions](data-binding-expressions.md) for expression
-syntax and [State and Properties](state-properties.md) for the Rust side.
-
-Event bindings connect the tree to application behavior. The handler's body
-lives in Rust; [Event Handling and Rust Logic](event-handling-rust.md) covers
-its signature, event data, and state updates.
+See [Data Binding & Expressions](data-binding-expressions.md) for expression
+syntax, [State & Properties](state-properties.md) for declaring properties,
+and [Events & Rust](event-handling-rust.md) for writing handlers.
 
 ## Text bodies
 
@@ -112,26 +92,21 @@ between their opening and closing tags:
 <Text width=240px height=40px>{"Hello, " + self.name}</Text>
 ```
 
-A body is either literal text or one complete `{...}` expression. Expressions
-read the containing component's state. Inline interpolation such as
+A body is either literal text or one complete `{...}` expression. Interpolation such as
 `Hello {self.name}` is not supported; put the entire string expression in braces.
-A scalar body cannot be mixed with child elements or template control flow.
-Structural children and slots retain their existing behavior.
+Text bodies cannot be mixed with child elements or template control flow.
 
 Bodies assign an ordinary property: `Text.text`, `Button.label`,
 `Handwriter.text`, `Toast.message`, `ConfirmationDialog.text`, or a custom
 component's [content receiver](components-composition.md#receiving-text-content).
-The attribute forms still work, including `text=bind:note` for editable text.
-Do not supply both a body and its receiving attribute on the same tag. A body
-has the same precedence as an inline attribute over shared settings.
+Attribute forms still work. Use either the body or its receiving attribute on
+a tag, not both. Like an inline attribute, a body overrides shared settings.
 
 ### Whitespace and literal characters
 
-Inline bodies preserve spaces. For a multiline body whose first and last lines
-contain only spaces or tabs, Pax removes those two framing lines and the shared
-space/tab prefix of the nonblank content lines. Additional indentation, blank
-lines, and trailing spaces remain; ordinary body line endings normalize to LF.
-The formatter may indent a framed block without changing its value:
+Inline bodies preserve spaces. For multiline text, put the opening and closing
+tags on their own lines. Pax removes the first and last blank lines and the
+common indentation, preserving extra indentation and line breaks:
 
 ```pax
 <Text width=320px height=80px>
@@ -144,33 +119,25 @@ The formatter may indent a framed block without changing its value:
 An empty or whitespace-only ordinary body supplies no value, leaving defaults
 and settings in effect. Use `{""}` to assign an empty string explicitly.
 
-Literal `<`, `{`, `}`, and `&` need character references in ordinary bodies.
-Use `&lt;`, `&#123;`, `&#125;`, and `&amp;`. Pax also accepts `&gt;`, `&quot;`,
-`&apos;`, and decimal or hexadecimal Unicode scalar references such as
-`&#233;` or `&#x1F680;`. References decode once, after whitespace handling;
-decoded characters never become template syntax. Unknown references and bare
-ampersands are errors. Quotes, apostrophes, backticks, and backslashes otherwise
-remain ordinary text. A body consisting of template comments or `slot(...)`
-is structural; use a string expression when those characters are intended text.
+Write literal `<`, `{`, `}`, and `&` as `&lt;`, `&#123;`, `&#125;`, and `&amp;`.
+Pax also accepts `&gt;`, `&quot;`, `&apos;`, and Unicode references such as
+`&#233;` or `&#x1F680;`. Quotes, apostrophes, and backslashes need no escaping
+in ordinary text bodies.
 
 ### Exact text with raw strings
 
 Use a raw string expression for exact whitespace, literal markup, or embedded
-code. The formatter leaves the string payload unchanged, including a first or
-last newline, tabs, CRLF, and intentional indentation:
+code. The formatter leaves its contents unchanged:
 
 ```pax
 <Text width=320px height=80px>{r#"  Keep these two spaces.
     Keep these four, too. <Text>{name}</Text> & \n"#}</Text>
 ```
 
-`r"..."`, `r#"..."#`, and forms with more hashes are PAXEL string literals.
-Choose enough hashes that the matching closing quote/hash sequence does not
-occur in the text. Raw strings do not decode references or backslash escapes.
-They can also be used in attributes and other PAXEL expressions. Existing quoted
-strings retain their existing escape behavior. Prefer a raw string expression
-inside `#[inlined(...)]` when prose contains punctuation that Rust would parse
-as tokens; `.pax` files accept ordinary prose directly.
+Raw strings leave character references and backslashes literal. Add hashes
+to the delimiters (`r##"..."##`, for example) if the text contains `"#`.
+They also work in attributes and are useful inside `#[inlined(...)]` when
+prose contains punctuation Rust would otherwise parse as tokens.
 
 Text bodies do not enable Markdown. See
 [Markdown content](text-fonts-images.md#markdown-content) for the explicit switch
@@ -178,22 +145,15 @@ and target limitations.
 
 ## Element order
 
-Earlier siblings appear in front of later siblings. In the panel above, both
+Earlier siblings appear in front of later siblings. "The top element is on top." In the panel above, both
 text elements are in front of the rectangle. Moving the rectangle before the
 text would put its opaque fill over the words.
 
-This makes a template read like a stack of layers: foreground details first,
-background last. It is worth checking source order whenever an element seems
-to have disappeared behind another.
-
-Nesting, draw order, and spatial layout each answer a different question.
-Nesting gives elements a shared container; sibling order determines which is
-in front; properties such as `x`, `y`, `width`, and `height` determine their
-geometry. A `Group` lets you place children in its area. Flow containers such
-as `Stacker` can arrange children for you. Continue with
-[Layout and Responsiveness](layout-responsiveness.md) for those layout tools,
-or [Compositing and Effects](compositing-effects.md) for clipping, masks, and
-native-element layering.
+Think of the template as a stack of layers: foreground first, background last.
+Use `x`, `y`, `width`, and `height` to position and size elements, or a container
+such as `Stacker` to arrange them. See [Layout & Responsiveness](layout-responsiveness.md)
+for layout tools and [Compositing & Effects](compositing-effects.md) for clipping
+and masks.
 
 ## IDs and classes
 
@@ -258,10 +218,8 @@ listed on the element. Later classes can override earlier ones, matching ID
 settings apply after those classes, and inline values apply last. If several
 blocks use the same selector, their source order decides which comes later.
 
-For example, an inline `fill=WHITE` wins over a `fill` supplied by `.surface`,
-`.selected`, or a local ID selector. Put a value inline when it should remain
-specific to that element; put it in a class when another class or a theme should
-be able to vary it.
+For example, inline `fill=WHITE` wins over a `fill` from `.surface`, `.selected`,
+or an ID selector. Use a class for values a theme should be able to change.
 
 Class bindings can be reactive too. If the containing component exposes a
 boolean `selected` property, it can choose the class list:
@@ -270,29 +228,14 @@ boolean `selected` property, it can choose the class list:
 <Rectangle class={self.selected ? ["surface", "selected"] : "surface"} />
 ```
 
-An expression may return a string or a list of strings. It can read a Rust
-component property of type `Property<String>` or `Property<Vec<String>>`.
+An expression may return a string or a list of strings. An empty string or list
+means no classes. A string names one class: use `["surface", "selected"]`,
+not `"surface selected"`, for two. Duplicate names keep their final position.
 
-There are a few precise rules worth keeping nearby:
-
-- An empty string or empty list means no classes. A class may have no matching
-  selector.
-- A string names one class and is never split on whitespace. Write
-  `["surface", "selected"]` for two classes.
-- Duplicate names keep their final position in the list.
-- Class names start with an ASCII letter or underscore, followed by ASCII
-  letters, digits, underscores, or hyphens. Invalid names and non-string
-  values are ignored with a runtime warning.
-- An element has one `class` attribute. The formatter writes a one-item
-  literal list as a single string.
-
-`class` selects settings; it cannot itself be assigned inside a selector,
-settings, or timeline block. Give every inline property a single assignment.
-
-A top-level `@camera { ... }` block configures the mounted root's orthographic
-view without adding an element to its scene. The same declaration is dormant
-when its component is embedded. See [Controlling the root camera](layout-responsiveness.md#controlling-the-root-camera)
-for reactive position, rotations, zoom, and current limits.
+Class names start with an ASCII letter or underscore and may contain ASCII
+letters, digits, underscores, or hyphens. Invalid names are ignored with a
+runtime warning. Give an element one `class` attribute; `class` cannot be set
+inside `@settings` or `@timeline`.
 
 ## Conditional settings
 
@@ -321,23 +264,21 @@ a 24-pixel margin on each side in a narrow one:
 }
 ```
 
-The condition is a PAXEL expression that evaluates to a boolean. Pax updates
-the affected settings when its inputs change. Here, the conditional width
-overrides the earlier `.panel` width while the viewport is under 600 pixels;
-the earlier width applies again when the condition becomes false.
+The condition is a boolean PAXEL expression. Below a 600-pixel viewport width,
+the conditional setting overrides the earlier `.panel` width. At 600 pixels
+or wider, the panel returns to 320 pixels.
 
 Use `else if` and `else` for additional branches. Conditions can also use
 component state or built-in globals such as `@ios`, `@macos`, and `@landscape`.
 The viewport describes the application window; percentages in the assigned
 width still resolve against the element's parent. See
-[Layout and Responsiveness](layout-responsiveness.md) for choosing responsive
+[Layout & Responsiveness](layout-responsiveness.md) for choosing responsive
 rules for nested components.
 
-Place these conditions around selector blocks inside `@settings`. They may
-contain nested conditions. Inside an individual selector, use a PAXEL expression
-for a conditional property value. An `if` among the template's elements instead
-controls which elements exist; [Conditional content](components-composition.md#conditional-content)
-explains that structural form.
+Place conditions around selector blocks. Inside a selector, use an expression
+such as `width: {self.expanded ? 320px : 160px}`. To add or remove elements,
+use [structural `if`](components-composition.md#conditional-content) in the
+template tree.
 
 ## Imported settings
 
@@ -391,33 +332,19 @@ For ordinary settings, the layers are applied in this order:
 2. Imported providers, in provider order.
 3. Inline values on the element.
 
-Later layers override earlier ones for the same property. Within each provider,
-the same class-list and ID ordering rules apply. A class in an imported provider
-can therefore override a local ID setting; layer order is considered before
-selector order. When providers are direct siblings inside one `ImportSettings`,
-their order in the template is their layer order.
+Later layers override earlier ones. Within a provider, the same class-list and
+ID ordering applies. An imported class can therefore override a local ID setting.
+List providers in the order you want them applied.
 
-The provider can expose reactive properties of its own. Expressions in its
-settings use that provider's `self` and state, so a shared palette can change
-reactively. Stable imports reuse their provider layers on unchanged frames;
-provider-property updates continue through the existing reactive bindings.
-A component observes the ordered branches that can supply its imports. A slot
-can supply an import from its caller. A nested component owns the imports in
-its own template. An `if` or `for` that changes the active providers updates the
-layers in their new order. Changing a color or switching a provider's palette
-updates the bound properties directly.
-
-For ordinary template nodes, import changes retain bindings whose prepared
-definitions and provider scopes are unchanged. Added or changed settings replace
-only their affected property bindings; removed settings fall back to the remaining
-layers or the property's default. This applies in both development and release
-builds and does not change when mount handlers run. See
-[How Pax Runs](how-pax-runs.md#from-templates-to-running-instances) for the runtime
-and compatibility paths.
-
-See [Drawing and Styling](drawing-styling.md) for visual design
-choices and [PAXEL's `@base`](data-binding-expressions.md#base) for building on
-an earlier property value.
+A provider can have reactive properties. Expressions in its settings use its
+own `self`, so changing the provider's state updates the shared palette.
+A slot can supply imports from its caller, while a nested component owns its
+internal imports. Changing an `if` or `for` updates the active providers in order.
+Unchanged settings retain their bindings; removed settings fall back to the
+remaining layers or the property's default. Import changes do not rerun mount
+handlers, in either debug or release builds.
+See [PAXEL's `@base`](data-binding-expressions.md#base) for building on an earlier
+property value.
 
 Add a transition to ease changes to the effective imported settings:
 
@@ -427,21 +354,18 @@ Add a transition to ease changes to the effective imported settings:
 </ImportSettings>
 ```
 
-All changed settings use that duration and curve. The initial appearance is
-immediate; subsequent provider changes animate from each receiver's current
-value. Omitting `transition` (or using `SettingsTransition::None`) preserves
-immediate updates. Inline values still win over imported settings. See
+The initial appearance is immediate. Subsequent changes animate from each
+element's current values. Without `transition`, updates are immediate. See
 [Automatic settings transitions](animation-motion.md#automatic-settings-transitions)
-for interruption, supported types, and ownership rules. Imported providers do
-not currently export named timeline tracks.
+for supported properties and interruption behavior.
 
 ## Read more
 
 Templates also support structural `if` and `for` blocks, child projection with
 `slot(...)`, and motion with `@timeline`. Continue with
-[Components and Composition](components-composition.md)
-and [Animation and Motion](animation-motion.md) as you encounter those needs.
+[Components & Composition](components-composition.md)
+and [Animation & Motion](animation-motion.md) as you encounter those needs.
 
-For working with values, [Data Binding and Expressions](data-binding-expressions.md)
+For working with values, [Data Binding & Expressions](data-binding-expressions.md)
 is the next step. To keep source formatting consistent as you edit, use
 [`pax-cli fmt`](developer-workflow.md#format-pax-source).
