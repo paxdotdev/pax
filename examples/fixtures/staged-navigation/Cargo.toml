@@ -1,0 +1,19 @@
+[package]
+name = "staged-navigation"
+version = "0.39.1"
+edition = "2021"
+publish = false
+
+[package.metadata.pax]
+title = "Staged navigation"
+loader = true
+
+[package.metadata.pax.web]
+yield_mount = true
+loader_exit = "first_viewport"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pax-kit = { version = "0.39.1", path = "../../../pax-kit" }

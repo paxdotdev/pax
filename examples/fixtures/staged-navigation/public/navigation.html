@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Order navigation test</title>
+    <style>
+        body { max-width: 36rem; margin: 1rem auto; font: 1rem system-ui; }
+        #order { position: relative; height: 22rem; margin: .75rem 0; }
+    </style>
+</head>
+<body>
+    <a id="before" href="#after">Before order</a>
+    <main id="order" aria-label="Order"></main>
+    <a id="after" href="#before">After order</a>
+    <script src="pax-interface-web.js"></script>
+    <script>
+        Pax.init_web({
+            element: document.getElementById('order'),
+            cartridgeUrl: new URL('pax-cartridge', document.baseURI).href,
+            yieldMount: true,
+            loaderExit: new URLSearchParams(location.search).get('exit') || 'first_viewport'
+        }).catch(error => { document.getElementById('order').textContent = String(error); });
+    </script>
+</body>
+</html>

@@ -1,0 +1,8 @@
+<Scroller width=100% height=100% scroll_height=1920px>
+    <NavigationSection x=16px y=16px width={100% - 32px} height=160px
+        heading="## Contact" instruction="Check who will receive the order." action="Edit contact" />
+    <NavigationSection x=16px y=1216px width={100% - 32px} height=160px
+        heading="## Delivery" instruction="Check where the order will go." action="Edit delivery" delivery=true />
+    <NavigationSection x=16px y=1616px width={100% - 32px} height=160px
+        heading="## Review" instruction="Check the order before submitting." action="Review order" />
+</Scroller>
