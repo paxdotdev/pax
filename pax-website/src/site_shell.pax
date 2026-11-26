@@ -1,4 +1,4 @@
-///#ignore
+///@reader.ignore
 if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
     <Group width=0px height=0px @tick=self.advance_nav_light/>
 }
@@ -7,7 +7,7 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
     <DynamicIslandSpacer edge=SafeAreaEdge::Bottom inset=bind:self.safe_bottom/>
     <DynamicIslandSpacer edge=SafeAreaEdge::Left inset=bind:self.safe_left/>
     <DynamicIslandSpacer edge=SafeAreaEdge::Right inset=bind:self.safe_right/>
-    ///#ignore
+    ///@reader.ignore
     <Overlay>
         <Group x={(self.safe_left)px} width={100% - (self.safe_left + self.safe_right)px} height=100%>
             // This fixed clip has no scroll range. Park it offscreen only when fully hidden,

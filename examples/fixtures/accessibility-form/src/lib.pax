@@ -1,0 +1,48 @@
+<Overlay>
+    <Group id=overlay_row class="column" y=235px height=56px />
+</Overlay>
+<Group class="column" y=36px height=474px>
+    ///@reader.h1
+    <Text class="title" width=100% height=48px>Profile preferences</Text>
+    <Text class="body" y=54px width=100% height=52px>Enter a display name, choose whether to receive email updates, and save.</Text>
+
+    <Text class="body" y=118px width=100% height=24px>Display name</Text>
+    <Textbox id=display_name_field class="body" y=148px width=100% height=44px
+        text=bind:self.display_name />
+    <Frame y=199px width=100% height=56px>
+        <Checkbox id=email_checkbox x=4px y=6px width=44px height=44px checked=bind:self.email_updates />
+    </Frame>
+    <Text class="body" x=60px y=206px width={100% - 60px} height=40px>Email updates</Text>
+    <Button id=save_button class="primary" y=272px width=132px height=46px @button_click=self.save>Save</Button>
+    <Text class="body" y=326px width=100% height=50px>{self.message}</Text>
+    ///@reader.ignore
+    <Group y=380px width=100% height=92px>
+        <Text class="body" width=100% height=44px>Repeat the Tab sequence after moving the checkbox.</Text>
+        <Button class="secondary" y=48px width=100% height=44px @button_click=self.change_layer
+            label={self.in_overlay ? "Return checkbox to frame" : "Move checkbox to overlay"} />
+    </Group>
+</Group>
+<Rectangle width=100% height=100% fill=rgb(250, 249, 246) />
+
+@settings {
+    .column {
+        x: 50%
+        width: {@viewport.width > 500 ? 452px : 100% - 48px}
+    }
+    .body {
+        style: { font: "Arial", font_size: 17px, fill: rgb(24, 47, 45), align_vertical: TextAlignVertical::Center }
+    }
+    .title {
+        style: { font: "Georgia", font_size: 32px, fill: rgb(24, 47, 45) }
+    }
+    .primary {
+        color: rgb(23, 71, 65)
+        hover_color: rgb(13, 53, 46)
+        style: { font: "Arial", font_size: 17px, fill: WHITE, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center }
+    }
+    .secondary {
+        color: rgb(232, 239, 235)
+        hover_color: rgb(217, 229, 221)
+        style: { font: "Arial", font_size: 16px, fill: rgb(24, 47, 45), align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center }
+    }
+}

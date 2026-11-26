@@ -15,11 +15,25 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 
 // Connected moves can preserve focus, selection and embedded browsing state.
 // Initial attachments still use appendChild; older browsers lack atomic moves.
-function appendPreservingState(parent: Element, child: Element) {
+function movePreservingState(parent: Element, child: Element) {
+    let reference: ChildNode | null = null;
+    if (child.parentElement && parent.contains(child)) {
+        // A control promoted out of a Frame/Scroller belongs beside its old
+        // branch in DOM traversal. Appending it would put it after later fields.
+        let branch = child;
+        let hasFollowingSibling = false;
+        while (branch.parentElement && branch.parentElement !== parent) {
+            hasFollowingSibling ||= branch.nextElementSibling != null;
+            branch = branch.parentElement;
+        }
+        reference = hasFollowingSibling ? branch : branch.nextSibling;
+    }
     const destination = parent as Element & { moveBefore?: (node: Node, reference: Node | null) => void };
     if (destination.moveBefore && child.isConnected && parent.isConnected
         && child.ownerDocument === parent.ownerDocument) {
-        destination.moveBefore(child, null);
+        destination.moveBefore(child, reference);
+    } else if (reference) {
+        parent.insertBefore(child, reference);
     } else {
         parent.appendChild(child);
     }
@@ -120,7 +134,7 @@ export class RenderLayerManager {
         }
         let attach_point = this.getOrCreateContainer(parent_container, renderLayerId);
         if (element.parentElement !== attach_point) {
-            appendPreservingState(attach_point, element);
+            movePreservingState(attach_point, element);
         }
         refreshLeafOpacities(element);
         return ownershipChanged;
@@ -425,7 +439,7 @@ export class RenderLayerManager {
             if (currentElement) {
                 const newParentElement = this.getOrCreateContainer(new_parent_id, layerIndex);
                 if (currentElement.parentElement !== newParentElement) {
-                    appendPreservingState(newParentElement, currentElement);
+                    movePreservingState(newParentElement, currentElement);
                     refreshLeafOpacities(currentElement);
                 }
             }

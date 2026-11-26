@@ -1,34 +1,34 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.hero_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Build user interfaces" sources={self.hero_sources} open=bind:self.hero_source_open
                 selected_source=bind:self.hero_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.runtime_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Paxflix" sources={self.runtime_sources} open=bind:self.runtime_source_open
                 selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.authoring_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Increment Cube" sources={self.authoring_sources} open=bind:self.authoring_source_open
                 selected_source=bind:self.authoring_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.steerable_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Delightfully steerable" sources={self.steerable_sources} open=bind:self.steerable_source_open
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.gallery_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Simple meets powerful" sources={self.feature_gallery_sources}
@@ -36,7 +36,7 @@
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.open_source_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="A love letter to the pixel" sources={self.open_source_sources}
@@ -44,14 +44,14 @@
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.compact_sources && self.resource_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
             <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Get started" sources={self.resource_sources} open=bind:self.resource_source_open
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
-    ///#ignore
+    ///@reader.ignore
     if self.source_overlay_open {
         <EventBlocker width=100% height=100%/>
     }

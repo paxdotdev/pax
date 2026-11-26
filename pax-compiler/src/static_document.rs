@@ -893,10 +893,10 @@ mod tests {
                 "App",
                 r#"
             <Card title="A & B">
-                ///#h2
+                ///@reader.h2
                 // still attached through projection
                 <Text>Projected title</Text>
-                ///#ignore
+                ///@reader.ignore
                 <Text>Hidden demo</Text>
                 <Text>Tail</Text>
             </Card>
@@ -918,11 +918,22 @@ mod tests {
         assert_eq!(d.diagnostics.len(), 1, "{:?}", d.diagnostics);
     }
     #[test]
+    fn reader_directives_preserve_legacy_article_html() {
+        let old = "///#h1\n<Text>Title</Text>\n///#ignore\n<Group><Text>Demo</Text></Group>";
+        let new = old.replace("///#", "///@reader.");
+        let before = extract(&fixture(&[("App", old)]), "/").unwrap();
+        let after = extract(&fixture(&[("App", &new)]), "/").unwrap();
+        assert!(after.html.contains("<h1>Title</h1>"));
+        assert!(!after.html.contains("Demo"));
+        assert_eq!(after.html, before.html);
+    }
+
+    #[test]
     fn numbered_slots_do_not_count_comments() {
         let m = fixture(&[
             (
                 "App",
-                "<Card>\n///#h3\n<Text>First</Text><Text>Second</Text></Card>",
+                "<Card>\n///@reader.h3\n<Text>First</Text><Text>Second</Text></Card>",
             ),
             ("Card", "slot(1) slot(0)"),
         ]);
@@ -1037,7 +1048,7 @@ mod tests {
     }
     #[test]
     fn heading_on_a_container_is_an_error_even_if_ignored_by_another_route() {
-        let m = fixture(&[("App", "///#h2\n<Group><Text>Wrong target</Text></Group>")]);
+        let m = fixture(&[("App", "///@reader.h2\n<Group><Text>Wrong target</Text></Group>")]);
         assert!(extract(&m, "/")
             .unwrap_err()
             .to_string()
@@ -1077,7 +1088,7 @@ mod tests {
     }
     #[test]
     fn document_contracts_and_directives_do_not_enter_baked_programs() {
-        let m = fixture(&[("App", "///#h1\n<Text>Title</Text>")]);
+        let m = fixture(&[("App", "///@reader.h1\n<Text>Title</Text>")]);
         let program = pax_manifest::program_ir::ProgramIR::from(&m);
         let encoded = pax_manifest::program_ir::binary::to_vec(&program).unwrap();
         let decoded = pax_manifest::program_ir::binary::from_slice(&encoded).unwrap();

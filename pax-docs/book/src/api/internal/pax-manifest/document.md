@@ -15,7 +15,8 @@ A reserved standalone comment affecting only generated document content.
 ##### `parse`
 <pre><code class="api-signature language-rust ignore">pub fn parse(comment: &amp;str) -&gt; Result&lt;Option&lt;Self&gt;, String&gt;</code></pre>
 
-Ordinary comments have no directive. The exact `///#` namespace is reserved.
+Parses a standalone `///@reader.` directive for the static web article.
+The original `///#` spelling is also accepted.
 
 ---
 

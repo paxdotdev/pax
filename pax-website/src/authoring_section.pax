@@ -4,13 +4,13 @@
     <Stacker id=authoring_content width=100% autosize=true gutter=0px>
         <Group id=authoring_intro width=100% autosize=true>
             <Stacker class="authoring_copy" autosize=true gutter=24px>
-                ///#h2
+                ///@reader.h2
                 <Text class="editorial_title" width=100%>A declarative language for interactive graphics</Text>
                 <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
                 <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/accessibility-native-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
             </Stacker>
         </Group>
-        ///#ignore
+        ///@reader.ignore
         <Stacker id=cube_stage width=100% autosize=true gutter=0px>
             if self.compact {
                 <IncrementCube width=100% height=360px count=bind:self.cube_count/>

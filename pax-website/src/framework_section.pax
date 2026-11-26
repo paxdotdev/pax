@@ -3,7 +3,7 @@
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
     <Stacker id=framework_content width=100% autosize=true gutter=0px>
-        ///#ignore
+        ///@reader.ignore
         <Group width=100% height={(self.scope_height)px} @viewport_proximity_change=self.approach>
             <FramedStudy light_mode={self.light_mode} width=100% height={(self.scope_height)px} content_height=bind:self.scope_height
                 url="/oscilloscope/"

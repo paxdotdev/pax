@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Embedded profile preferences</title>
+    <style>
+        body { margin: 0 auto; max-width: 44rem; font: 1rem system-ui; }
+        #form { position: relative; height: 33rem; }
+        a { display: inline-block; margin: 0.75rem; }
+    </style>
+</head>
+<body>
+    <a id="before" href="#after">Before form</a>
+    <main id="form"></main>
+    <a id="after" href="#before">After form</a>
+    <script src="../pax-interface-web.js"></script>
+    <script>
+        Pax.init_web({
+            element: document.getElementById("form"),
+            cartridgeUrl: new URL("../pax-cartridge", document.baseURI).href
+        }).catch(error => {
+            document.getElementById("form").textContent = "Could not load the form: " + error.message;
+        });
+    </script>
+</body>
+</html>

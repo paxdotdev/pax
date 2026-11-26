@@ -899,7 +899,7 @@ HTML as a semantic article for assistive technology and browser reading modes.
 There is no visible reading-mode button. Reader availability is browser-dependent;
 the article is also exposed for printing, without JavaScript, and on link focus.
 Website
-`///#h1`–`///#h3` comments declare heading levels; `///#ignore` excludes interactive
+`///@reader.h1`–`///@reader.h3` comments declare heading levels; `///@reader.ignore` excludes interactive
 demos and source overlays. The gallery's document contract visits its authored
 cards once, retaining descriptions and documentation links without initializing
 its live carousel. Check `Static document [...]` build diagnostics for unresolved

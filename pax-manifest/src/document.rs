@@ -35,15 +35,25 @@ pub enum DocumentDirective {
 }
 
 impl DocumentDirective {
-    /// Ordinary comments have no directive. The exact `///#` namespace is reserved.
+    /// Parses a standalone `///@reader.` directive for the static web article.
+    /// The original `///#` spelling is also accepted.
     pub fn parse(comment: &str) -> Result<Option<Self>, String> {
-        let Some(value) = comment.trim().strip_prefix("///#") else {
+        let comment = comment.trim();
+        let Some(value) = comment
+            .strip_prefix("///@reader.")
+            .or_else(|| comment.strip_prefix("///#"))
+        else {
             return Ok(None);
         };
         match value {
             "ignore" => Ok(Some(Self::Ignore)),
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => Ok(Some(Self::Heading(value.as_bytes()[1] - b'0'))),
-            _ => Err(format!("unknown documentation directive `///#{value}`; expected ignore or h1–h6 (no expressions or arguments)")),
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
+                Ok(Some(Self::Heading(value.as_bytes()[1] - b'0')))
+            }
+            _ => Err(format!(
+                "unknown reader directive `{comment}`. Expected `///@reader.ignore` or \
+                 `///@reader.h1` through `///@reader.h6` without arguments"
+            )),
         }
     }
 }
@@ -198,16 +208,30 @@ mod tests {
         validate_directives(pair, source)
     }
     #[test]
+    fn legacy_directives_have_the_same_meaning() {
+        for name in ["ignore", "h1", "h2", "h3", "h4", "h5", "h6"] {
+            assert_eq!(
+                DocumentDirective::parse(&format!("///#{name}")).unwrap(),
+                DocumentDirective::parse(&format!("///@reader.{name}")).unwrap()
+            );
+        }
+        assert!(DocumentDirective::parse("///#h7").is_err());
+        assert_eq!(DocumentDirective::parse("///@other.ignore"), Ok(None));
+    }
+
+    #[test]
     fn directives_are_narrow_and_scope_bound() {
-        assert!(validate("///#h2\n// explanation\n<Text>Title</Text>").is_ok());
+        assert!(validate("///@reader.h2\n// explanation\n<Text>Title</Text>").is_ok());
         assert!(validate("//#anything\n/// prose\n<Text/>").is_ok());
         for source in [
-            "///#h7\n<Text/>",
-            "///#h2\n///#ignore\n<Text/>",
-            "<Group>\n///#ignore\n</Group><Text/>",
-            "///#ignore\n@settings {}\n<Text/>",
-            "<Text/> ///#ignore\n<Text/>",
-            "@settings {\n///#ignore\n}",
+            "///@reader.h7\n<Text/>",
+            "///@reader.ignore {self.hide}\n<Text/>",
+            "///#h1\n///@reader.ignore\n<Text/>",
+            "///@reader.h2\n///@reader.ignore\n<Text/>",
+            "<Group>\n///@reader.ignore\n</Group><Text/>",
+            "///@reader.ignore\n@settings {}\n<Text/>",
+            "<Text/> ///@reader.ignore\n<Text/>",
+            "@settings {\n///@reader.ignore\n}",
         ] {
             assert!(validate(source).is_err(), "{source}");
         }
@@ -215,10 +239,10 @@ mod tests {
     #[test]
     fn formatting_keeps_directives_with_their_nodes() {
         let source =
-            "<Group>\n///#h2\n<Text>Title</Text>\n///#ignore\n<Text>Example</Text>\n</Group>";
+            "<Group>\n///@reader.h2\n<Text>Title</Text>\n///@reader.ignore\n<Text>Example</Text>\n</Group>";
         let formatted = pax_language::formatting::format_pax_template(source.into()).unwrap();
         assert!(validate(&formatted).is_ok());
-        assert!(formatted.find("///#h2").unwrap() < formatted.find("Title").unwrap());
-        assert!(formatted.find("///#ignore").unwrap() < formatted.find("Example").unwrap());
+        assert!(formatted.find("///@reader.h2").unwrap() < formatted.find("Title").unwrap());
+        assert!(formatted.find("///@reader.ignore").unwrap() < formatted.find("Example").unwrap());
     }
 }

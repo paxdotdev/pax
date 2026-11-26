@@ -328,12 +328,21 @@ be useful for a deliberate editing action; avoid taking focus automatically
 from someone already navigating the page. On a mobile device, focusing a
 field can also bring up the software keyboard.
 
-In the web chassis, native controls participate in browser keyboard
-navigation. The current implementation derives their tab indices from
-visual stacking order; Pax does not yet offer an independent public
-tab-order property. Changes to element order, conditional content, or
-compositing can therefore affect the path through the form. Walk that path
-with a keyboard in the actual application.
+Web form controls participate in the browser's sequential focus navigation.
+For a form, declare the Textbox, Checkbox and Save button in the order someone
+uses them. Pax applies paint depth to the visual layer independently. The
+browser follows the resulting DOM structure, including clipping containers
+and native scrollers. A control moving out of a clipped branch stays beside
+that branch in the DOM. Moving between unrelated containers can change its
+position among other controls. Pax has no public cross-container tab-order
+setting. If a focused control moves, also check whether it retains focus.
+Browsers with atomic DOM moves can preserve it. In an embedded mount, walk
+both directions through the form and its neighboring controls on the host page.
+
+Keyboard focus and screen-reader navigation answer different questions. Tab
+visits interactive controls. A reader can also visit instructions, labels,
+and other static text between controls. Walk the form once using Tab and
+Shift-Tab, then again using VoiceOver's next and previous commands.
 
 On web and the alpha Windows/Linux hosts, a focused native control keeps
 its keyboard input instead of also dispatching canvas shortcuts. A component's
@@ -377,20 +386,43 @@ custom-drawn control has no automatically generated semantic counterpart.
 Native backing alone also does not establish that every state is announced
 correctly on every platform.
 
-For an application, check the actual tasks a person must complete:
+### Test a task from start to finish
 
-- Navigate the whole interaction with a keyboard, including opening and
-  dismissing transient UI. Check where focus goes afterward.
-- Use the target's screen reader to inspect names, values, selected states,
-  and reading order. Check whether validation messages are discoverable.
-- Keep instructions and errors visible in text, and check that zoomed or
-  larger text still fits the layout. Avoid communicating a state through
-  color alone.
+The [accessibility form](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/accessibility-form)
+lets you type a display name, opt into email updates, and save. Its final
+button moves the same checkbox between a clipped frame and an overlay.
+Repeat the task in both positions.
 
-These checks can reveal a requirement that needs additional engine work.
-If your product depends on a particular accessibility contract, verify it
-early against the current implementation. This chapter makes no blanket
-screen-reader or standards-conformance claim.
+- **Keyboard.** Look for visible focus at each stop. Enter a name, toggle
+  the checkbox with Space and activate Save. Verify one save and read the
+  result. Walk backward and check that you can leave the form.
+- **Screen reader.** On Mac, navigate with VoiceOver. On iPhone or iPad,
+  swipe between items, explore by touch and double-tap to activate. Listen
+  for the instructions, control purpose, role, state, and result.
+  Try saving an empty name and finding the error. A visible label or
+  validation message alone does not establish a spoken association or
+  announcement.
+- **Overlays and scrolling.** For a modal dialog, check where keyboard and
+  accessibility focus land, whether either can reach the background, and
+  where they return after dismissal. Check that offscreen controls in
+  scrollers remain reachable. An Overlay provides presentation and placement.
+- **Text and visual preferences.** Try larger text, browser zoom, and a narrow
+  viewport. The form's fixed font sizes do not scale with iPadOS Dynamic Type.
+  Use Increase Contrast, Reduce Transparency, or forced colors
+  where supported. In a light forced-colors palette, the web Checkbox's
+  white checkmark can disappear against its background. Check whether the
+  selected and unselected states are visibly distinct. Inspect focus and
+  text over the actual artwork. For moving content,
+  provide a way to pause it and retain its meaning. See
+  [motion choices](animation-motion.md#paths-interaction-and-motion-choices).
+- **Other input.** With a composing keyboard, select a candidate and check
+  that Return confirms it before a later Return submits the field. Scroll
+  while editing and check the candidate position and selection. Try touch
+  and Switch Control on a device, including an alternative to any drag.
+
+Record the target, OS, browser or native host, assistive technology and
+task outcome. An accessibility tree can help explain a skipped control.
+Listening to the announcement and completing the action checks the experience.
 
 ## PhotoPicker
 
@@ -640,14 +672,81 @@ For more detail, see the [forms API](api/pax-std/forms.md),
 
 ## Reading static web content
 
-Web builds include a semantic HTML article for statically extractable content,
-without adding a visible reading-mode button. Screen readers can traverse its
-headings and links before or after the live scene initializes. The article is
-visually clipped during normal use and revealed when a contained link receives
-keyboard focus, so focus is not invisible. It is also shown without JavaScript
-and when printing. Browser reading modes can extract this HTML when their
-heuristics accept the page; Pax cannot force Reader availability or activation.
-[Documentation directives](template-language.md#static-page-text-on-the-web)
-provide headings and exclude demonstrations from this article. This is a reading
-alternative for source-known text, not a complete accessibility representation
-of interactive controls or runtime state.
+A web build writes a source-derived HTML article for crawlers, assistive
+technology and browser reading modes. Give the article a heading and leave
+out a demo's instructions with reader directives in your template:
+
+```pax
+///@reader.h1
+<Text>A place for your ideas</Text>
+<Text>Capture a thought and follow where it leads.</Text>
+<Link url="/about"><Text>About this project</Text></Link>
+///@reader.ignore
+<Group>
+    <Text>Drag the sample card to rotate it.</Text>
+</Group>
+```
+
+The article contains a level-one heading, a paragraph and an About link.
+The live interface still displays the drag instruction. Reader directives
+describe initial HTML. A live control's accessible name, actions, state and
+focus come from its runtime representation.
+
+Place each directive on its own line before the next node in the same scope.
+`///@reader.h1` through `///@reader.h6` require a text component.
+`///@reader.ignore` omits the following node and its descendants from the
+article. Ordinary comments may intervene. Conflicting, unattached, or unknown
+reader directives are compile errors, as are arguments or expressions.
+A directive cannot cross a closing tag or an `@settings` boundary. Existing
+templates using `///#ignore` or `///#h1` through `///#h6` keep their meaning.
+Upgrade the web build toolchain before replacing the `///#` prefix with
+`///@reader.`. Older compilers read the namespaced lines as ordinary comments.
+
+The browser can read the article before Pax starts. It is visually clipped
+during ordinary use, revealed when one of its links receives focus, and shown
+when printing or when JavaScript is disabled. Browser Reader availability and
+search indexing depend on the reader or crawler. Review both the article and
+the live scene, including the transition between their links and controls.
+
+### What gets extracted
+
+Extraction follows authored source order, inputs and projected children.
+It handles known literals, lists, object fields, string concatenation,
+boolean conditions, ternaries and bounded repeats. A literal `markdown=true`
+uses Markdown for that Text. Raw HTML and unsafe link schemes are omitted.
+The compiler does not run Rust defaults, lifecycle handlers or arbitrary
+functions to guess the value of a binding. Two-way bindings, viewport-dependent
+values and unresolved branches can therefore be absent. Review build
+diagnostics and pass essential stable copy through known template inputs.
+
+Local selectors follow type, class-list, ID and inline precedence. A field
+that imported settings could override stays unknown unless resolved inline.
+Numeric slot indices require a projection without control-flow expansion.
+Traversal is bounded to 64 levels, 50,000 nodes and 256 entries per repeat,
+with a 1 MiB limit per text value. Rebuild to refresh the article after a
+template edit. Pax hot reload refreshes the live interface. See
+[extracted route text](routing.md#extracted-route-text) for route-specific HTML.
+
+### Component contracts for reader content
+
+The extractor normally follows the component template and slots. If a
+component arranges projected children through Rust, it can declare that
+visiting each authored child once in source order gives its reading content:
+
+```rust
+#[pax]
+#[file("carousel.pax")]
+#[pax_document(children)]
+pub struct Carousel {}
+```
+
+Use this only when all those children belong in the document.
+`Stacker`, `Scroller`, `LightFrame` and `ExampleHost` use this contract.
+Unresolved runtime projection produces a build diagnostic. A template-less
+primitive without a contract omits its children.
+
+The standard library's `text` contract reads the scalar content receiver
+(or `text`) and Markdown mode. `link` reads the URL and projects children.
+`mask` visits the first content child. `settings` identifies a non-rendering
+provider subtree. The compiler uses these declarations while generating
+the article in debug and release builds.

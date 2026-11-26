@@ -772,7 +772,7 @@ for the hosting configuration and its verification checklist.
 
 ### Extracted route text
 
-Web entry documents include the [static page text](template-language.md#static-page-text-on-the-web)
+Web entry documents include the [static page text](accessibility-native-controls.md#reading-static-web-content)
 selected for each concrete route, plus the root entry for applications without
 route metadata. Extraction follows the first matching explicit branch, then the
 fallback, and passes catch-all tails to nested routers. It does not enumerate

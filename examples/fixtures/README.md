@@ -72,6 +72,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [native-text-layout](native-text-layout) | Native text measurement, wrapping, autosized parents, and accessibility text-size probe |
 | [native-text-style](native-text-style) | Text block/line alignment, underline, reactive typography, native editor and form surfaces |
 | [native-navigation](native-navigation) | Native route resolution, declarative links, packaged default fonts, and receiving-package probe |
+| [accessibility-form](accessibility-form) | Keyboard traversal, VoiceOver, and a native control moving between clipping and overlay layers |
 | [native-controls](native-controls) | Native selection/range bindings, dynamic options, and standalone rounded Scroller probe |
 | [group-compositing](group-compositing) | Mixed native/canvas group opacity acceptance fixture |
 | [gyro-helper](gyro-helper) | Device sensor integration probe |

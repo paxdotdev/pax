@@ -1,0 +1,24 @@
+[package]
+name = "accessibility-form"
+version = "0.39.1"
+edition = "2021"
+publish = false
+default-run = "accessibility-form"
+
+[package.metadata.pax]
+title = "Profile preferences"
+
+[dependencies]
+pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[features]
+default = ["standalone", "designtime"]
+standalone = ["pax-kit/host"]
+designtime = ["pax-kit/designtime"]
+
+[[bin]]
+name = "accessibility-form"
+required-features = ["standalone"]

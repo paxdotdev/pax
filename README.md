@@ -164,8 +164,9 @@ accessible technical toolkit. We wish to empower art, to help make computing mor
 Build for web browsers, macOS, iOS, and iPadOS from the same `.pax` templates
 and Rust application logic. Pax uses platform-native text, form controls, and
 scrolling where native behavior matters, then composites those elements with
-rendered content into one cohesive scene. Native text and controls, selection
-and editing, and image alternatives provide accessibility foundations. Broader
+rendered content into one cohesive scene. Native text and controls supply
+platform editing and selection. `Image` and `NativeImage` currently have no
+alternative-text property. Broader
 accessibility work, including reading order, tab order, annotation, and audit
 work, remains ongoing.
 

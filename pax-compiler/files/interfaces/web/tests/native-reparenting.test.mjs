@@ -12,20 +12,25 @@ vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
 });
 const {RenderLayerManager} = module.exports;
 
-function harness(atomic = true) {
+function harness(atomic = true, hasFollowingSibling = false) {
     const document = {};
+    const save = {};
     const root = {ownerDocument: document, isConnected: true, moves: 0, appends: 0,
         contains(node) { return node === leaf || node === scroller; },
-        appendChild(node) { this.appends++; node.parentElement = this; },
+        insertBefore(node, reference) {
+            assert.equal(reference, hasFollowingSibling ? scroller : save);
+            this.appends++;
+            node.parentElement = this;
+        },
     };
     if (atomic) root.moveBefore = function(node, before) {
-        assert.equal(before, null);
+        assert.equal(before, hasFollowingSibling ? scroller : save);
         assert.equal(node.parentElement, scroller);
         this.moves++;
         node.parentElement = this;
     };
-    const scroller = {parentElement: root};
-    const leaf = {parentElement: scroller, ownerDocument: document, isConnected: true,
+    const scroller = {parentElement: root, nextSibling: save};
+    const leaf = {parentElement: scroller, nextElementSibling: hasFollowingSibling ? {} : null, ownerDocument: document, isConnected: true,
         querySelectorAll: () => [],
     };
     const manager = Object.create(RenderLayerManager.prototype);
@@ -43,6 +48,12 @@ test('a leaf moves out of a scroller into its ancestor root layer atomically', (
     assert.equal(root.appends, 0);
     manager.addElement(leaf, undefined, 0);
     assert.equal(root.moves, 1, 'unchanged placement must not disturb native state');
+});
+
+test('promoting the first field preserves its place before the remaining fields', () => {
+    const {manager, root, leaf} = harness(true, true);
+    manager.addElement(leaf, undefined, 0);
+    assert.equal(root.moves, 1);
 });
 
 test('older browsers and disconnected leaves use normal attachment', () => {

@@ -1,6 +1,6 @@
 <Group width=100% height=100%>
     // Keep the prefix's selectable hitbox out of the animated word beside it.
-    ///#h1
+    ///@reader.h1
     <Text class="headline" width={(self.font_px * 2.75)px} height={(self.font_px * 1.3)px} wrap=false>Build</Text>
     // Keep both static lines above the moving artwork. Their line boxes overlap
     // the effect bounds even when their visible ink is separated.
@@ -9,7 +9,7 @@
     <Group width=100% height={(self.font_px * 1.3)px}>
         // Keep animated descendants out of the autosized ancestor's layout hull.
         // The fixed signboard and normal headline text determine the paragraph position.
-        ///#ignore
+        ///@reader.ignore
         <Frame x={(self.font_px * 2.75)px} y={(self.font_px * -0.1)px} width={100% - (self.font_px * 2.75)px}
             height={(self.font_px * 1.5)px} layout_role=LayoutRole::Breakout>
             <Group x={(self.word_x * self.font_px)px} y={(self.font_px * (0.75 + self.word_y))px} anchor_y=50% width=100% height=100%

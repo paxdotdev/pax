@@ -2,7 +2,7 @@
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
     <Stacker id=gallery_content y=80px width=100% autosize=true gutter=30px>
         <Stacker x=50% width={self.compact ? (100% - 48px) : 88%} autosize=true gutter=18px anchor_x=50%>
-            ///#h2
+            ///@reader.h2
             <Text class="gallery_title" width=100%>Simple meets powerful</Text>
             <Text class="editorial_lead" width=100%>Designed from the ground up for expressiveness, modularity, and creative control, Pax offers a broad creative toolkit for making the interface you imagine:</Text>
         </Stacker>

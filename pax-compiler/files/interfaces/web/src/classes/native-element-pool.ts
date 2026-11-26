@@ -413,10 +413,6 @@ export class NativeElementPool {
         }
         if (patch.zIndex != null) {
             leaf.style.zIndex = patch.zIndex.toString();
-            const focusableElements = leaf.querySelectorAll('input, button, select, textarea, a[href]');
-            focusableElements.forEach((element) => {
-                element.setAttribute('tabindex', (1000000 - patch.zIndex!).toString());
-            });
         }
     }
 

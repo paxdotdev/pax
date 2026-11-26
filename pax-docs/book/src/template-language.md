@@ -64,67 +64,10 @@ organizing reusable components.
 
 ## Static page text on the web
 
-Web builds extract a bounded text document into the initial HTML, in debug and
-release builds. It contains semantic HTML headings, paragraphs, and links for
-assistive technology and browser reading modes, without adding a visible button
-to the application. The article is visually clipped during normal use, not
-removed from the accessibility tree. Focusing one of its links reveals it;
-without JavaScript, or when printing, it is shown as ordinary page text.
-Browser Reader availability depends on the browser's content heuristics, so
-an extracted document does not guarantee a Reader toolbar action.
-This is a source-derived reading view, not a server-rendered copy of the
-running scene or a guarantee of search indexing.
-
-Use reserved documentation comments to mark headings and omit demonstrations:
-
-```pax
-///#h1
-<Text>A place for your ideas</Text>
-<Text>Capture a thought and follow where it leads.</Text>
-<Link url="/about"><Text>About this project</Text></Link>
-///#ignore
-<Group>
-    <Text>Text inside an interactive demonstration</Text>
-</Group>
-```
-
-`///#h1` through `///#h6` make the next text component a heading in the extracted
-document. `///#ignore` omits the next node and its descendants from extraction;
-it does not change the live interface. Each directive occupies its own line
-before a node in the same template scope. Ordinary comments may intervene.
-Directives cannot cross a closing tag or an `@settings` boundary. Unknown names,
-arguments (including PAXEL), conflicting directives, and unattached directives
-are compile errors. A heading must target a text component, not a container.
-`//#h2` and `/// ordinary prose` remain ordinary comments.
-
-Extraction follows source order, declared component inputs, and projected
-children. It recognizes `Text`, `Link`, standard layout containers, and the
-content child of `Mask`. A literal `markdown=true` on Text uses Markdown for
-that text; raw HTML is omitted and unsafe link schemes are not emitted.
-This does not add a separate Markdown metadata field.
-
-Only provable source values are used: literals, passed inputs, lists and object
-fields, string concatenation, boolean logic/equality, ternaries, known conditions,
-and bounded repeats. Rust defaults, lifecycle handlers, arbitrary helper calls,
-two-way bindings, viewport/layout measurements, and dynamic imported settings
-are not evaluated. Local selectors follow type, class-list, id, and inline
-precedence; fields that imported providers could override remain unknown unless
-an inline value resolves them. Unknown content or structural branches are
-omitted with build diagnostics, rather than guessing which runtime state wins.
-Numeric slot indices require a projection without control-flow expansion.
-Traversal is bounded to 64 levels, 50,000 nodes, and 256 entries per repeat;
-individual extracted text values are limited to 1 MiB.
-
-Rebuild to refresh the extracted HTML after template edits; Pax hot reload updates
-the live scene, not this build-time snapshot.
-
-Review the built HTML and diagnostics, especially when essential copy comes
-from Rust. Pass stable copy as template inputs where appropriate, and use
-`///#ignore` for intentionally non-documentary subtrees. These declarations do
-not add reactive properties or enter release-baked programs. See
-[component document contracts](components-composition.md#document-extraction-contracts)
-for components that project children through runtime machinery, and
-[routing](routing.md) for route-specific HTML.
+Use `///@reader.h1` through `///@reader.h6` to mark headings in the generated
+web article, and `///@reader.ignore` to omit a subtree. See
+[Reading static web content](accessibility-native-controls.md#reading-static-web-content)
+for an example, component contracts, and extraction limits.
 
 ## Setting values
 

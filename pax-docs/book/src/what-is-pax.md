@@ -145,10 +145,9 @@ evolve, some areas are still limited, and feature or backend maturity can vary
 by target. “Ready for builders” is a transition in project maturity, not a
 claim that every application is production-ready without its own evaluation.
 
-Rust is the current application language. Native text and controls, selection
-and editing, and image alternatives provide accessibility foundations, but
-broader work such as reading order, tab order, annotations, and comprehensive
-audits is still in progress.
+Rust is the current application language. Native text and controls supply platform
+editing and selection. See [Accessibility and Native Controls](accessibility-native-controls.md)
+for current keyboard behavior, image-alternative limitations and reader annotations.
 
 The framework, language, compiler, runtime, CLI, hot reload, source mapping,
 inspection, screenshots, and event-driving infrastructure ship as open source
