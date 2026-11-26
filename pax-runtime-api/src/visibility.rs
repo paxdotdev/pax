@@ -26,6 +26,13 @@ pub struct RelationKey {
     pub chart: u64,
 }
 
+impl RelationKey {
+    // Tile teardown supplies a numeric node ID, irrespective of its role or mount epoch.
+    fn chart_nodes(&self) -> [(u64, u32); 2] {
+        [(self.chart, self.occluder.0), (self.chart, self.support.0)]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,6 +87,59 @@ mod tests {
         assert_eq!(cache.borrow().residency().0, 1);
         cache.borrow_mut().remove(2);
         assert_eq!(cache.borrow().residency(), (0, 0));
+    }
+
+    #[test]
+    fn chart_membership_matches_resident_relations_through_retirement_and_eviction() {
+        let store = Rc::new(RefCell::new(Relations::with_budget(5, 8192)));
+        let tile = RelationChart::new(store.clone());
+        let other = RelationChart::new(store.clone());
+        let solid = ConvexMesh::cube().projected(
+            MeshProjection::new(Transform3::<Generic>::identity().coeffs(), false).unwrap(),
+            None,
+        );
+        let check = || {
+            let cache = store.borrow();
+            let mut expected = HashMap::new();
+            for key in cache.records.keys() {
+                *expected.entry((key.chart, key.occluder.0)).or_default() += 1usize;
+                *expected.entry((key.chart, key.support.0)).or_default() += 1usize;
+            }
+            assert_eq!(cache.chart_nodes, expected);
+        };
+        let insert = |chart, occluder, support, epoch| {
+            let key = RelationKey {
+                chart,
+                domain: 0,
+                occluder: (occluder, epoch),
+                support: (support, epoch),
+            };
+            store
+                .borrow_mut()
+                .front_coverage(key, &solid, DepthPlane::default());
+            check();
+        };
+        insert(tile.id, 1, 2, 1);
+        insert(tile.id, 1, 2, 2);
+        insert(tile.id, 2, 2, 2);
+        insert(other.id, 1, 2, 1);
+        insert(0, 1, 2, 1);
+        tile.remove_node(99);
+        assert_eq!(store.borrow().records.len(), 5);
+        tile.remove_node(2);
+        check();
+        assert_eq!(store.borrow().records.len(), 2);
+        for id in 10..20 {
+            insert(tile.id, id, 1, 3);
+        }
+        assert!(store.borrow().stats.evictions > 0);
+        drop(tile);
+        check();
+        insert(other.id, 7, 8, 4);
+        insert(0, 8, 9, 5);
+        store.borrow_mut().remove(8);
+        check();
+        assert_eq!(store.borrow().residency(), (0, 0));
     }
 
     #[test]
@@ -178,6 +238,9 @@ pub struct RelationStats {
 /// caller-owned copies are separate from this auxiliary cache budget.
 pub struct Relations {
     records: HashMap<RelationKey, Relation>,
+    // A support may still be referenced by another drawable on the same tile.
+    // Count both ends of every resident relation, including shared or identical ends.
+    chart_nodes: HashMap<(u64, u32), usize>,
     bytes: usize,
     clock: u64,
     max_entries: usize,
@@ -201,6 +264,7 @@ impl Relations {
     pub fn with_budget(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             records: HashMap::new(),
+            chart_nodes: HashMap::new(),
             bytes: 0,
             clock: 0,
             max_entries,
@@ -248,8 +312,10 @@ impl Relations {
                 .into_boxed_slice()
                 .into_vec(),
         );
+        // Charge even shared index entries to each record to keep the existing byte ceiling.
         let bytes = std::mem::size_of::<Relation>()
             + std::mem::size_of::<RelationKey>()
+            + 2 * std::mem::size_of::<((u64, u32), usize)>()
             + path.elements().len() * std::mem::size_of::<PathEl>();
         let path = Rc::new(path);
         if bytes > self.max_bytes || self.max_entries == 0 {
@@ -267,6 +333,9 @@ impl Relations {
             self.stats.evictions += 1;
         }
         self.bytes += bytes;
+        for node in key.chart_nodes() {
+            *self.chart_nodes.entry(node).or_default() += 1;
+        }
         self.records.insert(
             key,
             Relation {
@@ -285,6 +354,19 @@ impl Relations {
     fn remove_key(&mut self, key: RelationKey) {
         if let Some(old) = self.records.remove(&key) {
             self.bytes -= old.bytes;
+            Self::release_chart_nodes(&mut self.chart_nodes, &key);
+        }
+    }
+
+    fn release_chart_nodes(chart_nodes: &mut HashMap<(u64, u32), usize>, key: &RelationKey) {
+        for node in key.chart_nodes() {
+            let count = chart_nodes
+                .get_mut(&node)
+                .expect("resident relation endpoint");
+            *count -= 1;
+            if *count == 0 {
+                chart_nodes.remove(&node);
+            }
         }
     }
 
@@ -299,6 +381,7 @@ impl Relations {
                 true
             } else {
                 self.bytes -= record.bytes;
+                Self::release_chart_nodes(&mut self.chart_nodes, key);
                 false
             }
         });
@@ -340,9 +423,12 @@ impl RelationChart {
 
     /// Tile eviction removes only this chart's dependence on a mounted node.
     pub fn remove_node(&self, node: u32) {
-        self.relations.borrow_mut().retain(|key| {
-            key.chart != self.id || (key.occluder.0 != node && key.support.0 != node)
-        });
+        let mut cache = self.relations.borrow_mut();
+        if cache.chart_nodes.contains_key(&(self.id, node)) {
+            cache.retain(|key| {
+                key.chart != self.id || (key.occluder.0 != node && key.support.0 != node)
+            });
+        }
     }
 }
 
