@@ -994,6 +994,100 @@ fn displayed_capture_reuses_equal_geometry_and_honors_other_changes_in_the_same_
 }
 
 #[test]
+fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
+    use crate::conditional::{ConditionalInstance, ConditionalProperties};
+    use crate::properties::input_capture::InputPublisher;
+    use pax_runtime_api::pax_value::ToFromPaxAny;
+
+    let shown = LocalProperty::new(true);
+    let condition = shown.clone();
+    let leaf = HitNode::new(vec![], true, false, None, Default::default());
+    let mut arguments = args(vec![leaf]);
+    arguments.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, node| {
+        node.is_none().then(|| {
+            Rc::new(RefCell::new(
+                ConditionalProperties {
+                    boolean_expression: condition.clone(),
+                    conditional_branches: vec![],
+                }
+                .to_pax_any(),
+            ))
+        })
+    }));
+    let host = HitNode::new(
+        vec![ConditionalInstance::instantiate(arguments)],
+        true,
+        true,
+        None,
+        Default::default(),
+    );
+    let (mut engine, root) = fixture(vec![host]);
+    let host = root.children.get()[0].clone();
+    let branch = host.children.get()[0].clone();
+    let mut publisher = InputPublisher::default();
+    let offsets = HashMap::new();
+    for (x, width, visible) in [
+        (40., 60., true),
+        (115., 60., true),
+        (65., 25., false),
+        (65., 25., true),
+        (40., 60., true),
+    ] {
+        place(&host, x, 50., width, 60.);
+        place(&branch, 10., 0., width + 30., 40.);
+        shown.set(visible);
+        engine.tick();
+        let child = branch.children.get().first().map(|n| n.id.to_u32());
+        assert_eq!(child.is_some(), visible);
+        let ctx = &engine.runtime_context;
+        let displayed = publisher.capture(ctx).unwrap();
+        let fresh = InputPublisher::default().capture(ctx).unwrap();
+        // Include the structural record itself, which ordinary pointer queries skip.
+        for point in [
+            (x + 15., 65.),
+            (x + width - 1., 65.),
+            (x + width + 1., 65.),
+            (55., 65.),
+        ] {
+            let ids = |view: &crate::properties::input_capture::CapturedInputView| {
+                view.hit_targets(point.into(), &offsets, true)
+                    .unwrap()
+                    .into_iter()
+                    .map(|target| (target.identity.id, target.identity.mount_epoch))
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(ids(&displayed), ids(&fresh));
+        }
+        let hits = displayed
+            .hit_targets((x + 15., 65.).into(), &offsets, true)
+            .unwrap();
+        let target = hits
+            .iter()
+            .find(|hit| hit.identity.id == branch.id.to_u32())
+            .unwrap();
+        let captured = displayed
+            .event_context(ctx, *target, &offsets)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            captured.bounds_self.get(),
+            branch.transform_and_bounds.get().bounds
+        );
+        assert_eq!(
+            captured.subtree_layout_hull.get(),
+            branch.subtree_layout_hull.get()
+        );
+        if let Some(child) = child {
+            assert!(hits.iter().any(|hit| hit.identity.id == child));
+            let outside = displayed
+                .hit_targets((x + width + 1., 65.).into(), &offsets, true)
+                .unwrap();
+            assert!(outside.iter().all(|hit| hit.identity.id != child));
+        }
+    }
+}
+
+#[test]
 fn displayed_local_shapes_follow_parent_poses_and_match_fresh_capture() {
     use crate::properties::input_capture::{CapturedInputView, InputPublisher};
     let calls = Rc::new(Cell::new(0));

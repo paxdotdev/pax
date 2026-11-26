@@ -32,6 +32,8 @@ pub(super) struct EffectNode {
     pub(super) visible: bool,
     pub(super) z_index: i32,
     pub(super) bounds: Box2D,
+    #[cfg(feature = "3d")]
+    pub(super) paint_bounds: Box2D,
     pub(super) clip_stack: Vec<ClipReference>,
 }
 
@@ -138,6 +140,8 @@ impl WgpuRenderer<'_> {
                 visible: false,
                 z_index: z,
                 bounds: layout,
+                #[cfg(feature = "3d")]
+                paint_bounds: layout,
                 clip_stack: clips.clone(),
             }),
         );
@@ -484,6 +488,11 @@ impl WgpuRenderer<'_> {
         self.effect_captures.get_mut(&id).unwrap().signature = signature;
         if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&id) {
             node.visible = true;
+            #[cfg(feature = "3d")]
+            {
+                // The output quad is aligned to the coarsest sampling grid.
+                node.paint_bounds = Box2D::new(point(min_x, min_y), point(max_x, max_y));
+            }
         }
     }
 }

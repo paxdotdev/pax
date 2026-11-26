@@ -435,6 +435,8 @@ pub struct WgpuRenderer<'w> {
     resource_churn_stats: ResourceChurnStats,
     #[cfg(test)]
     pub(crate) split_opaque_batches: bool,
+    #[cfg(all(test, feature = "3d"))]
+    pub(crate) full_tile_solid_masks: bool,
     #[cfg(test)]
     pub(crate) opaque_batch_flushes: usize,
 }
@@ -711,6 +713,7 @@ enum ClipReference {
 struct ClipArenaEntry {
     geometry_signature: u64,
     geometry: VertexBuffers<stencil::Vertex, u16>,
+    raster_bounds: Option<ScissorRect>,
 }
 
 struct ClipArena {
@@ -799,6 +802,7 @@ impl ClipArena {
                     ClipArenaEntry {
                         geometry_signature,
                         geometry,
+                        raster_bounds: None,
                     },
                 );
                 self.dirty = true;
@@ -951,6 +955,8 @@ impl<'w> WgpuRenderer<'w> {
             resource_churn_stats: ResourceChurnStats::default(),
             #[cfg(test)]
             split_opaque_batches: false,
+            #[cfg(all(test, feature = "3d"))]
+            full_tile_solid_masks: false,
             #[cfg(test)]
             opaque_batch_flushes: 0,
         }
@@ -3702,25 +3708,30 @@ fn compute_vector_node_extent(ops: &[PendingVectorOp]) -> (Box2D, SpatialCoverag
         let Some(path_bounds) = op.path_bounds else {
             continue;
         };
-        let op_bounds = if let Some(plane) = op.projection {
-            let local_bounds = match op.kind {
-                PendingVectorOpKind::Stroke(width, _, _) => expand_box(path_bounds, width * 0.5),
-                _ => path_bounds,
-            };
-            projected_box(local_bounds, plane)
+        // Smoothed cubic controls extend by at most one sixth of the input span.
+        let mut local = if op.smoothing == PathSmoothing::None {
+            path_bounds
         } else {
-            let bounds = transform_box(path_bounds, &op.transform);
-            match op.kind {
-                PendingVectorOpKind::Stroke(width, _, _) => expand_box(bounds, width * 0.5),
-                _ => bounds,
-            }
+            path_bounds.inflate(path_bounds.width() / 6., path_bounds.height() / 6.)
+        };
+        if let PendingVectorOpKind::Stroke(width, cap, join) = op.kind {
+            // Lyon expands the stroke in local space, before scale, shear or projection.
+            let reach = if join == StrokeJoin::Miter {
+                StrokeOptions::DEFAULT_MITER_LIMIT
+            } else if cap == StrokeCap::Square {
+                std::f32::consts::SQRT_2
+            } else {
+                1.
+            };
+            local = expand_box(local, width.abs() * 0.5 * reach);
+        }
+        let op_bounds = if let Some(plane) = op.projection {
+            projected_box(local, plane)
+        } else {
+            transform_box(local, &op.transform)
         };
         #[cfg(feature = "3d")]
         if let Some(plane) = op.projection {
-            let local = match op.kind {
-                PendingVectorOpKind::Stroke(width, _, _) => expand_box(path_bounds, width * 0.5),
-                _ => path_bounds,
-            };
             coverage.extend(
                 plane
                     .footprint(
@@ -3742,7 +3753,7 @@ fn compute_vector_node_extent(ops: &[PendingVectorOp]) -> (Box2D, SpatialCoverag
             } else {
                 // Preserve the projected parallelogram instead of its screen-aligned box.
                 // A near-edge-on plane extrapolates to enormous false depths in that box.
-                for p in spatial::box_polygon(path_bounds) {
+                for p in spatial::box_polygon(local) {
                     let p = op
                         .transform
                         .transform_point(point(p[0] as f32, p[1] as f32));
@@ -4397,7 +4408,7 @@ fn clip_stack_sync<'a>(
     current_clip_stack: &[u32],
     desired_clip_stack: &[ClipReference],
     clip_arena: &'a ClipArena,
-) -> (usize, Vec<stencil::ClipDraw<'a>>) {
+) -> (usize, Vec<stencil::SceneClipDraw<'a>>) {
     let desired_stencil_clip_ids: Vec<u32> = desired_clip_stack
         .iter()
         .filter_map(|clip| match clip {
@@ -4416,10 +4427,13 @@ fn clip_stack_sync<'a>(
             log::error!("missing clip arena entry for clip {}", clip_id);
             continue;
         };
-        clip_draws.push(stencil::ClipDraw {
-            clip_id: *clip_id,
-            geometry_signature: entry.geometry_signature,
-            geometry: &entry.geometry,
+        clip_draws.push(stencil::SceneClipDraw {
+            draw: stencil::ClipDraw {
+                clip_id: *clip_id,
+                geometry_signature: entry.geometry_signature,
+                geometry: &entry.geometry,
+            },
+            raster_bounds: entry.raster_bounds,
         });
     }
     (shared_prefix, clip_draws)
@@ -4428,10 +4442,10 @@ fn clip_stack_sync<'a>(
 fn update_current_clip_stack(
     current_clip_stack: &mut Vec<u32>,
     shared_prefix: usize,
-    clip_draws: &[stencil::ClipDraw<'_>],
+    clip_draws: &[stencil::SceneClipDraw<'_>],
 ) {
     current_clip_stack.truncate(shared_prefix);
-    current_clip_stack.extend(clip_draws.iter().map(|clip| clip.clip_id));
+    current_clip_stack.extend(clip_draws.iter().map(|clip| clip.draw.clip_id));
 }
 
 fn push_primitive_segment<'a>(
@@ -5077,7 +5091,7 @@ mod tests {
         let mut draws = Vec::new();
         for segment in segments {
             stencil.truncate(segment.stencil_depth as usize);
-            stencil.extend(segment.clips.iter().map(|clip| clip.clip_id));
+            stencil.extend(segment.clips.iter().map(|clip| clip.draw.clip_id));
             assert_eq!(segment.run.stencil_index, stencil.len() as u32);
             draws.push(stencil.clone());
         }
@@ -5515,6 +5529,56 @@ mod tests {
             .vertices
             .iter()
             .any(|vertex| vertex.path_progress > 0.0 && vertex.path_progress < 1.0));
+    }
+
+    #[test]
+    fn paint_bounds_contain_transformed_strokes_and_smoothed_paths() {
+        let mut path = Path::builder();
+        path.begin(point(-3., 11.));
+        path.line_to(point(12., -8.));
+        path.line_to(point(5., 14.));
+        path.line_to(point(19., 8.));
+        path.end(false);
+        let path = path.build();
+        for (kind, smoothing) in [
+            (
+                PendingVectorOpKind::Stroke(8., StrokeCap::Butt, StrokeJoin::Miter),
+                PathSmoothing::None,
+            ),
+            (
+                PendingVectorOpKind::Stroke(8., StrokeCap::Square, StrokeJoin::Bevel),
+                PathSmoothing::None,
+            ),
+            (PendingVectorOpKind::Fill, PathSmoothing::Strong),
+        ] {
+            let op = PendingVectorOp {
+                path_bounds: path_control_bounds(&path),
+                #[cfg(feature = "3d")]
+                lighting_surface: None,
+                geometry_signature: hash_vector_path(&path, kind, smoothing),
+                path: path.clone(),
+                fill: Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+                material: Material::default(),
+                light_mask: 0,
+                transform: Transform2D::new(-2., 0.375, 0.625, 3., 75.5, -20.25),
+                projection: None,
+                opacity: 1.,
+                kind,
+                draw_range: DrawRange::disabled(),
+                smoothing,
+            };
+            let (bounds, _) = compute_vector_node_extent(std::slice::from_ref(&op));
+            let mesh = tessellate_vector_geometry(DEFAULT_TESSELLATION_TOLERANCE, &op);
+            assert!(!mesh.vertices.is_empty());
+            for vertex in mesh.vertices {
+                let [x, y] = vertex.position;
+                let point = op.transform.transform_point(point(x, y));
+                assert!(
+                    bounds.contains_inclusive(point),
+                    "{point:?} outside {bounds:?}"
+                );
+            }
+        }
     }
 
     #[test]

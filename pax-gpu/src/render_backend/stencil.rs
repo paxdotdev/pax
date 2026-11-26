@@ -1,6 +1,7 @@
 use super::attachments::{Attachment, AttachmentUses};
-use super::data::GpuTransform;
+use super::data::{GpuGlobals, GpuTransform};
 use super::transform_pages::{self, TransformPages, TRANSFORMS_PER_PAGE};
+use super::{physical_scissor_rect, ScissorRect};
 use bytemuck::{Pod, Zeroable};
 use lyon::tessellation::VertexBuffers;
 use std::cell::RefCell;
@@ -34,6 +35,8 @@ struct CachedStencilGeometry {
 struct StencilStackEntry {
     clip_id: u32,
     geometry_signature: u64,
+    // Pop must undo exactly the samples touched by push, even after a receiver moves.
+    scissor: Option<(u32, u32, u32, u32)>,
 }
 
 #[derive(Default)]
@@ -53,6 +56,11 @@ pub struct ClipDraw<'a> {
     pub clip_id: u32,
     pub geometry_signature: u64,
     pub geometry: &'a VertexBuffers<Vertex, u16>,
+}
+
+pub(crate) struct SceneClipDraw<'a> {
+    pub draw: ClipDraw<'a>,
+    pub raster_bounds: Option<ScissorRect>,
 }
 
 /// Maintains the stencil stack used to render nested vector clips.
@@ -419,6 +427,9 @@ impl StencilRenderer {
         });
         self.width = width;
         self.height = height;
+        // The replacement attachment has no increments to undo.
+        self.stencil_geometry_stack.clear();
+        self.stencil_layer = 0;
     }
 
     fn create_cached_geometry(
@@ -488,7 +499,16 @@ impl StencilRenderer {
         depth: u32,
         clips: &[ClipDraw<'_>],
     ) {
-        let prepared = self.prepare_stencil_stack_sync(device, depth, clips);
+        let surface = Some((0, 0, self.width, self.height));
+        let prepared = self.prepare_stack(device, depth, clips.iter().map(|clip| (clip, surface)));
+        self.encode_stencil_pass(encoder, &prepared);
+    }
+
+    pub(crate) fn encode_stencil_pass(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        prepared: &PreparedStencilSync,
+    ) {
         if prepared.is_empty() {
             return;
         }
@@ -509,7 +529,7 @@ impl StencilRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            self.encode_prepared_stencil_sync(&mut render_pass, &prepared, false);
+            self.encode_prepared_stencil_sync(&mut render_pass, prepared, false);
         }
     }
 
@@ -517,7 +537,31 @@ impl StencilRenderer {
         &mut self,
         device: &Device,
         depth: u32,
-        clips: &[ClipDraw<'_>],
+        clips: &[SceneClipDraw<'_>],
+        globals: GpuGlobals,
+    ) -> PreparedStencilSync {
+        let (width, height) = (self.width, self.height);
+        self.prepare_stack(
+            device,
+            depth,
+            clips.iter().map(|clip| {
+                let scissor = physical_scissor_rect(
+                    clip.raster_bounds,
+                    globals.dpr,
+                    globals.origin,
+                    width,
+                    height,
+                );
+                (&clip.draw, scissor)
+            }),
+        )
+    }
+
+    fn prepare_stack<'a>(
+        &mut self,
+        device: &Device,
+        depth: u32,
+        clips: impl Iterator<Item = (&'a ClipDraw<'a>, Option<(u32, u32, u32, u32)>)>,
     ) -> PreparedStencilSync {
         let mut prepared = PreparedStencilSync::default();
         while self.stencil_layer > depth {
@@ -529,15 +573,13 @@ impl StencilRenderer {
             self.stencil_layer = self.stencil_layer.saturating_sub(1);
         }
 
-        for clip in clips {
+        for (clip, scissor) in clips {
             self.ensure_cached_geometry(device, clip.geometry_signature, clip.geometry);
             self.ensure_cached_clip_instance(device, clip.clip_id);
-        }
-
-        for clip in clips {
             let entry = StencilStackEntry {
                 clip_id: clip.clip_id,
                 geometry_signature: clip.geometry_signature,
+                scissor,
             };
             self.stencil_geometry_stack.push(entry);
             self.stencil_layer += 1;
@@ -589,6 +631,9 @@ impl StencilRenderer {
         render_pass: &mut wgpu::RenderPass<'pass>,
         entry: &StencilStackEntry,
     ) {
+        let Some((x, y, width, height)) = entry.scissor else {
+            return;
+        };
         let Some(cached_geometry) = self.cached_geometry.get(&entry.geometry_signature) else {
             log::error!(
                 "missing cached stencil geometry for signature {}",
@@ -623,6 +668,7 @@ impl StencilRenderer {
             cached_geometry.indices_buffer.slice(..),
             wgpu::IndexFormat::Uint16,
         );
+        render_pass.set_scissor_rect(x, y, width, height);
         render_pass.draw_indexed(0..cached_geometry.index_count, 0, 0..1);
     }
 
@@ -638,7 +684,11 @@ impl StencilRenderer {
     }
 
     pub fn needs_stack_sync(&self, depth: u32, clips: &[ClipDraw<'_>]) -> bool {
-        self.stencil_layer > depth || !clips.is_empty()
+        self.has_stack_change(depth, clips.len())
+    }
+
+    pub(super) fn has_stack_change(&self, depth: u32, pushes: usize) -> bool {
+        self.stencil_layer > depth || pushes > 0
     }
 
     pub fn retain_cached_resources(

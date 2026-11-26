@@ -8115,6 +8115,257 @@ fn spatial_fade_reuses_opacity_but_invalidates_camera_projection_and_clip_planes
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn receiver_bounded_solid_masks_match_full_tile_on_crossings_and_reversals() {
+    use crate::{Stroke, StrokeCap, StrokeJoin, Transform2D};
+    use pax_runtime_api::{
+        mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw},
+        DepthPlane,
+    };
+
+    let render = |full_tile: bool, mirror: bool| {
+        let layer = MetalLayer::new();
+        let mut backend = pollster::block_on(unsafe {
+            RenderBackend::to_core_animation_layer(
+                layer.0.cast(),
+                RenderConfig::new(true, 128, 96, [1., 1.]),
+            )
+        })
+        .unwrap();
+        if mirror {
+            backend.surface_config.usage.remove(TextureUsages::COPY_SRC);
+        }
+        let device = backend.device.clone();
+        let mut renderer = WgpuRenderer::new(backend);
+        renderer.force_ordered_spatial = true;
+        renderer.full_tile_solid_masks = full_tile;
+        let mesh = ConvexMesh::sphere(24, 12);
+        for (id, x, color) in [
+            (1, 42., Color::rgba(1., 0., 0., 1.)),
+            (2, 79., Color::rgba(0., 1., 0., 1.)),
+        ] {
+            let pose = [
+                32., 0., 0., 0., 0., 24., 0., 0., 0., 0., 18., 0., x, 48., 0., 1.,
+            ];
+            renderer.begin_node(id, id as i32, 0);
+            renderer.draw_convex_mesh(
+                &OpaqueMeshDraw {
+                    mesh: mesh.clone(),
+                    world: pose,
+                    surface: MeshProjection::new(pose, false).unwrap(),
+                    color: pax_runtime_api::Color::RED,
+                    material: pax_runtime_api::ResolvedMaterial::Unlit,
+                },
+                color,
+                crate::Material::unlit(),
+            );
+            renderer.end_node(id);
+        }
+        let mut frames = Vec::new();
+        let mut reuses = 0;
+        for (frame, x) in [-21.25, 18.375, 52.25, 91.875, 18.375, -21.25]
+            .into_iter()
+            .enumerate()
+        {
+            // Two coplanar siblings have different paint footprints on the same pair of solids.
+            for id in [3, 4] {
+                renderer.begin_node(id, id as i32, 0);
+                renderer.set_node_depth_plane(id, Some(DepthPlane::default()));
+                renderer.save();
+                if id == 3 {
+                    renderer.transform(Transform2D::new(2., 0.375, -0.625, 1.5, x, 28.75));
+                    let mut path = Path::builder();
+                    path.begin(point(-4., 12.));
+                    path.line_to(point(12., -3.));
+                    path.line_to(point(5., 15.));
+                    path.end(false);
+                    renderer.stroke_path(
+                        path.build(),
+                        Stroke {
+                            fill: Fill::Solid(Color::rgba(0., 0., 1., 1.)),
+                            weight: 6.,
+                            cap: StrokeCap::Square,
+                            join: StrokeJoin::Miter,
+                        },
+                    );
+                } else {
+                    renderer.fill_path(
+                        rect(81.1 - x * 0.5, 50.4, 20.5, 21.75),
+                        Fill::Solid(Color::rgba(1., 1., 0., 0.8)),
+                    );
+                }
+                renderer.restore();
+                renderer.end_node(id);
+            }
+            #[cfg(feature = "shaders")]
+            {
+                use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+                static PROGRAM: ShaderProgram = ShaderProgram {
+                    label: "aligned receiver",
+                    passes: &[ShaderPass {
+                        label: "constant output",
+                        source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+                        parameters: &[],
+                        inputs: [ShaderInput::SolidColor([255, 0, 255, 255]); 2],
+                        downsample: 4,
+                    }],
+                };
+                // A nonintegral layout extent paints to the next coarse sample.
+                renderer.begin_shader_effect(
+                    5,
+                    5,
+                    &ShaderEffect {
+                        program: &PROGRAM,
+                        parameters: vec![vec![]],
+                        lighting: None,
+                        outset: 0.,
+                    },
+                    Transform2D::translation(x + 10.25, 40.5),
+                    (23.5, 17.5),
+                    &[],
+                    &[],
+                );
+                renderer.end_shader_effect();
+                renderer.set_node_depth_plane(5, Some(DepthPlane::default()));
+            }
+            renderer.request_screenshot_capture(frame as u32);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            frames.push(renderer.take_screenshot_capture(frame as u32).unwrap().rgba);
+            reuses += renderer.take_resource_churn_stats().solid_clip_reuses;
+        }
+        assert!(
+            reuses > 0,
+            "receiver motion must exercise cached stencil geometry"
+        );
+        frames
+    };
+    for mirror in [false, true] {
+        let reference = render(true, mirror);
+        assert!(
+            reference[1] != reference[2],
+            "motion must change visible pixels"
+        );
+        assert!(
+            reference[1] == reference[4],
+            "the reverse must revisit the same pose"
+        );
+        for (frame, (actual, expected)) in render(false, mirror).iter().zip(reference).enumerate() {
+            let differences = actual
+                .chunks_exact(4)
+                .zip(expected.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert_eq!(differences, 0, "frame {frame}, capture mirror {mirror}");
+        }
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn contained_solid_masks_return_on_motion_clip_changes_and_removal() {
+    use pax_runtime_api::{
+        mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw},
+        DepthPlane,
+    };
+    let render = |reference: bool| {
+        let layer = MetalLayer::new();
+        let backend = pollster::block_on(unsafe {
+            RenderBackend::to_core_animation_layer(
+                layer.0.cast(),
+                RenderConfig::new(true, 96, 64, [1., 1.]),
+            )
+        })
+        .unwrap();
+        let device = backend.device.clone();
+        let mut renderer = WgpuRenderer::new(backend);
+        renderer.force_ordered_spatial = true;
+        renderer.full_tile_solid_masks = reference;
+        let mesh = ConvexMesh::cube();
+        renderer.begin_node(3, 3, 0);
+        renderer.set_node_depth_plane(3, Some(DepthPlane::default()));
+        renderer.fill_path(
+            rect(0., 0., 96., 64.),
+            Fill::Solid(Color::rgba(0., 0., 1., 1.)),
+        );
+        renderer.end_node(3);
+        let mut frames = Vec::new();
+        for frame in 0..9 {
+            let small_x = if frame == 1 { 81.25 } else { 54.25 };
+            let large_z = if frame == 7 { -10. } else { 10. };
+            for (id, x, rx, ry, z, color) in [
+                (1, 48., 30., 22., large_z, Color::rgba(1., 0., 0., 1.)),
+                (2, small_x, 5., 4., 20., Color::rgba(0., 1., 0., 1.)),
+            ] {
+                if id == 1 && frame == 5 {
+                    renderer.remove_node(id);
+                    continue;
+                }
+                let pose = [
+                    rx, 0., 0., 0., 0., ry, 0., 0., 0., 0., 1., 0., x, 32., z, 1.,
+                ];
+                renderer.begin_node(id, id as i32, 0);
+                renderer.save();
+                if id == 1 && frame == 3 {
+                    // The smaller box lies in a cutout of the larger box's silhouette.
+                    let mut clip = Path::builder();
+                    clip.begin(point(0., 0.));
+                    for (x, y) in [(96., 0.), (96., 18.), (36., 18.), (36., 64.), (0., 64.)] {
+                        clip.line_to(point(x, y));
+                    }
+                    clip.close();
+                    renderer.clip(clip.build());
+                }
+                renderer.draw_convex_mesh(
+                    &OpaqueMeshDraw {
+                        mesh: mesh.clone(),
+                        world: pose,
+                        surface: MeshProjection::new(pose, false).unwrap(),
+                        color: pax_runtime_api::Color::RED,
+                        material: pax_runtime_api::ResolvedMaterial::Unlit,
+                    },
+                    color,
+                    crate::Material::unlit(),
+                );
+                renderer.restore();
+                renderer.end_node(id);
+            }
+            renderer.request_screenshot_capture(frame);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let image = renderer.take_screenshot_capture(frame).unwrap();
+            assert_pixel(&image, small_x as usize, 32, [0, 255, 0, 255]);
+            let beside_small = if matches!(frame, 3 | 5 | 7) {
+                [0, 0, 255, 255]
+            } else {
+                [255, 0, 0, 255]
+            };
+            assert_pixel(&image, 48, 26, beside_small);
+            let stats = renderer.take_resource_churn_stats();
+            let masks = stats.solid_clip_preparations + stats.solid_clip_reuses;
+            let expected = if matches!(frame, 5 | 7) {
+                1
+            } else if reference || frame == 1 || frame == 3 {
+                2
+            } else {
+                1
+            };
+            assert_eq!(masks, expected, "frame {frame}, reference {reference}");
+            frames.push(image.rgba);
+        }
+        frames
+    };
+    for (frame, (reference, actual)) in render(true).iter().zip(render(false)).enumerate() {
+        assert!(
+            reference == &actual,
+            "mask pruning changed pixels at frame {frame}"
+        );
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn shared_solid_relations_reuse_stencils_and_retire_tile_dependencies() {
     use pax_runtime_api::{
         mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw},

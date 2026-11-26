@@ -385,6 +385,13 @@ dropping a tile retires its relations. The GPU retains only weak coverage
 dependencies beside its stencil resources, so unchanged geometric plans avoid
 retessellation during paint and opacity updates. Plane partitioning, stencil
 execution, and bounded fade composition remain backend responsibilities.
+When a solid occludes part of a planar element, WGPU restricts stencil writes
+to the element's paint bounds on each tile. The same projected silhouette
+determines occlusion on both sides of a tile boundary. Within a tile, WGPU
+checks larger solid masks first. It can skip a second mask when that solid's
+projected bounds miss every region where the first mask still lets the element
+paint. The check uses the current clipped triangles, including openings that
+appear when a camera, mesh, or hard clip moves.
 Projected solid bounds and depth ranges are retained with each immutable
 projection. Unclipped silhouettes use unique indexed vertices; camera or
 viewport cuts still use the surviving surface triangles. Small orthographic

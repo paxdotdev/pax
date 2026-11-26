@@ -1056,7 +1056,7 @@ pub(crate) struct RetainedBatchRun<'a> {
 pub(crate) struct RetainedBatchSegment<'a> {
     pub run: RetainedBatchRun<'a>,
     pub stencil_depth: u32,
-    pub clips: Vec<stencil::ClipDraw<'a>>,
+    pub clips: Vec<stencil::SceneClipDraw<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1075,7 +1075,7 @@ pub(crate) struct PrimitiveBatch<'a> {
 pub(crate) struct PrimitiveBatchSegment<'a> {
     pub alpha_mask: Option<u32>,
     pub stencil_depth: u32,
-    pub clips: Vec<stencil::ClipDraw<'a>>,
+    pub clips: Vec<stencil::SceneClipDraw<'a>>,
     pub scissor: Option<ScissorRect>,
     pub index_start: u32,
     pub index_count: u32,
@@ -2901,6 +2901,7 @@ impl<'w> RenderBackend<'w> {
                 &self.device,
                 segment.stencil_depth,
                 &segment.clips,
+                self.globals,
             ));
             runs.push(segment.run);
         }
@@ -2987,14 +2988,6 @@ impl<'w> RenderBackend<'w> {
 
             for (index, (run, scissor)) in runs.iter().zip(physical_scissors.iter()).enumerate() {
                 if let Some(sync) = syncs.get(index).filter(|sync| !sync.is_empty()) {
-                    // Stencil mutations cover their full geometry, independent of the
-                    // preceding drawable's scissor. Color and clips stay in one pass.
-                    render_pass.set_scissor_rect(
-                        0,
-                        0,
-                        self.surface_config.width.max(1),
-                        self.surface_config.height.max(1),
-                    );
                     self.stencil_renderer.encode_prepared_stencil_sync(
                         &mut render_pass,
                         sync,
@@ -3198,13 +3191,19 @@ impl<'w> RenderBackend<'w> {
         self.retained_encoder = Some(encoder);
     }
 
-    pub(crate) fn sync_stencil_stack(&mut self, depth: u32, clips: &[stencil::ClipDraw<'_>]) {
-        if !self.stencil_renderer.needs_stack_sync(depth, clips) {
+    pub(crate) fn sync_stencil_stack(&mut self, depth: u32, clips: &[stencil::SceneClipDraw<'_>]) {
+        if !self.stencil_renderer.has_stack_change(depth, clips.len()) {
             return;
         }
         let mut encoder = self.take_retained_encoder();
+        let prepared = self.stencil_renderer.prepare_stencil_stack_sync(
+            &self.device,
+            depth,
+            clips,
+            self.globals,
+        );
         self.stencil_renderer
-            .encode_stencil_stack_sync(&self.device, &mut encoder, depth, clips);
+            .encode_stencil_pass(&mut encoder, &prepared);
         self.retained_encoder = Some(encoder);
     }
 
@@ -3460,12 +3459,13 @@ impl<'w> RenderBackend<'w> {
             for segment in &batch.segments {
                 let stencil_sync = if self
                     .stencil_renderer
-                    .needs_stack_sync(segment.stencil_depth, &segment.clips)
+                    .has_stack_change(segment.stencil_depth, segment.clips.len())
                 {
                     self.stencil_renderer.prepare_stencil_stack_sync(
                         &self.device,
                         segment.stencil_depth,
                         &segment.clips,
+                        self.globals,
                     )
                 } else {
                     stencil::PreparedStencilSync::default()
@@ -3525,22 +3525,8 @@ impl<'w> RenderBackend<'w> {
                     multiview_mask: None,
                 });
 
-                let full_surface_scissor = (
-                    0,
-                    0,
-                    self.surface_config.width.max(1),
-                    self.surface_config.height.max(1),
-                );
                 for plan in &plans {
                     if !plan.stencil_sync.is_empty() {
-                        // Scissor state is sticky within a render pass. Stencil syncs must cover
-                        // their full geometry, then drawable segments can restore their own scissor.
-                        render_pass.set_scissor_rect(
-                            full_surface_scissor.0,
-                            full_surface_scissor.1,
-                            full_surface_scissor.2,
-                            full_surface_scissor.3,
-                        );
                         self.stencil_renderer.encode_prepared_stencil_sync(
                             &mut render_pass,
                             &plan.stencil_sync,
@@ -3603,14 +3589,16 @@ impl<'w> RenderBackend<'w> {
                 let segment = &batch.segments[segment_index];
                 if self
                     .stencil_renderer
-                    .needs_stack_sync(segment.stencil_depth, &segment.clips)
+                    .has_stack_change(segment.stencil_depth, segment.clips.len())
                 {
-                    self.stencil_renderer.encode_stencil_stack_sync(
+                    let prepared = self.stencil_renderer.prepare_stencil_stack_sync(
                         &self.device,
-                        &mut encoder,
                         segment.stencil_depth,
                         &segment.clips,
+                        self.globals,
                     );
+                    self.stencil_renderer
+                        .encode_stencil_pass(&mut encoder, &prepared);
                 }
                 let stencil_reference = self.stencil_renderer.get_stencil().1;
                 let run_start = segment_index;
@@ -3619,7 +3607,7 @@ impl<'w> RenderBackend<'w> {
                     let next = &batch.segments[segment_index];
                     if self
                         .stencil_renderer
-                        .needs_stack_sync(next.stencil_depth, &next.clips)
+                        .has_stack_change(next.stencil_depth, next.clips.len())
                     {
                         break;
                     }

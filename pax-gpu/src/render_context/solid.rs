@@ -248,6 +248,30 @@ impl WgpuRenderer<'_> {
         let mut keys = Vec::new();
         let viewport = self.viewport_bounds();
         let planar = self.visible_main_nodes();
+        // Mask intersections commute. Try large occluders first without changing
+        // the mesh draw order or the shared depth range used by fade captures.
+        let mut occluders: Vec<_> = solids
+            .iter()
+            .filter_map(|id| {
+                self.scene[id]
+                    .bounds()
+                    .intersection(&viewport)
+                    .map(|b| (*id, b))
+            })
+            .collect();
+        occluders.sort_by(|(_, a), (_, b)| b.area().total_cmp(&a.area()));
+        let [dx, dy] = self.render_backend.globals.dpr;
+        // Include a device pixel for rasterization and f32 rounding at the chart origin.
+        let chart_extent = [
+            viewport.min.x,
+            viewport.min.y,
+            viewport.max.x,
+            viewport.max.y,
+        ]
+        .into_iter()
+        .map(f32::abs)
+        .fold(0., f32::max);
+        let sample_margin = dx.min(dy).recip() + 8. * f32::EPSILON * chart_extent;
         // Standalone renderer users have no runtime facade. They use the same
         // bounded service, scoped to this renderer rather than per mesh/pose.
         if !solids.is_empty() && self.coverage_chart.is_none() {
@@ -257,12 +281,47 @@ impl WgpuRenderer<'_> {
         }
         for id in planar {
             let plane = self.depth_planes.get(&id).copied().unwrap_or_default();
-            for solid_id in &solids {
+            let receiver_bounds = match &self.scene[&id] {
+                #[cfg(feature = "shaders")]
+                RetainedNode::Effect(effect) => effect.paint_bounds,
+                node => node.bounds(),
+            };
+            let raster_bounds = Some(ScissorRect {
+                min_x: receiver_bounds.min.x,
+                min_y: receiver_bounds.min.y,
+                max_x: receiver_bounds.max.x,
+                max_y: receiver_bounds.max.y,
+            });
+            #[cfg(test)]
+            let raster_bounds = raster_bounds.filter(|_| !self.full_tile_solid_masks);
+            let mut outside_first_mask = None;
+            for (solid_id, solid_bounds) in &occluders {
                 let RetainedNode::Solid(s) = &self.scene[solid_id] else {
                     unreachable!()
                 };
-                if !boxes_intersect(&self.scene[&id].bounds(), &s.bounds) {
+                if receiver_bounds.intersection(solid_bounds).is_none() {
                     continue;
+                }
+                let first = self
+                    .spatial
+                    .solid_clips
+                    .get(&id)
+                    .and_then(|clips| clips.first());
+                #[cfg(test)]
+                let first = first.filter(|_| !self.full_tile_solid_masks);
+                if let Some(ClipReference::Stencil { clip_id }) = first {
+                    // The inverse clip's actual triangles include every camera cut and
+                    // hard clip. Only their samples can reach the receiver. A solid
+                    // missing all of them cannot further restrict this intersection.
+                    let remaining = outside_first_mask.get_or_insert_with(|| {
+                        solid_mask_regions(
+                            &self.clip_arena.entries[clip_id].geometry,
+                            sample_margin,
+                        )
+                    });
+                    if !remaining.iter().any(|r| boxes_intersect(r, solid_bounds)) {
+                        continue;
+                    }
                 }
                 let chart = self.coverage_chart.as_ref().unwrap();
                 let receiver = self.coverage_nodes.get(&id);
@@ -291,6 +350,12 @@ impl WgpuRenderer<'_> {
                         && plan.tolerance == self.tolerance
                         && self.clip_arena.key_to_id.get(&key) == Some(&plan.clip_id)
                     {
+                        // Coplanar leaves can move without changing the shared front contour.
+                        self.clip_arena
+                            .entries
+                            .get_mut(&plan.clip_id)
+                            .unwrap()
+                            .raster_bounds = raster_bounds;
                         keys.push(key);
                         self.spatial.solid_clips.entry(id).or_default().push(
                             ClipReference::Stencil {
@@ -358,6 +423,11 @@ impl WgpuRenderer<'_> {
                     self.clip_arena
                         .sync_key(key, signature, geometry, Transform2D::identity())
                 {
+                    self.clip_arena
+                        .entries
+                        .get_mut(&clip_id)
+                        .unwrap()
+                        .raster_bounds = raster_bounds;
                     self.spatial.solid_clip_plans.insert(
                         key,
                         SolidClipPlan {
@@ -395,6 +465,24 @@ impl WgpuRenderer<'_> {
             self.draw_retained_nodes(&solids);
         }
     }
+}
+
+fn solid_mask_regions(geometry: &VertexBuffers<stencil::Vertex, u16>, margin: f32) -> Vec<Box2D> {
+    // Bound the cost of each rejection even for a finely tessellated clip.
+    // Grouping triangles or padding by a sample can only keep extra candidates.
+    const MAX_REGIONS: usize = 32;
+    let per_region = 3 * geometry.indices.len().div_ceil(3 * MAX_REGIONS).max(1);
+    geometry
+        .indices
+        .chunks(per_region)
+        .map(|indices| {
+            let bounds = Box2D::from_points(indices.iter().map(|&i| {
+                let [x, y] = geometry.vertices[i as usize].position;
+                point(x, y)
+            }));
+            expand_box(bounds, margin)
+        })
+        .collect()
 }
 
 fn append_polygon(builder: &mut lyon::path::path::Builder, p: &[[f64; 2]]) {
