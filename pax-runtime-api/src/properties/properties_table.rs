@@ -2,6 +2,7 @@ use std::{
     any::Any,
     cell::RefCell,
     collections::{HashMap, HashSet},
+    num::NonZeroU64,
     rc::Rc,
 };
 
@@ -41,7 +42,7 @@ thread_local! {
 
 // The main collection of data associated with a specific property id
 pub struct PropertyData {
-    owner_graph: Option<u64>,
+    owner_graph: Option<NonZeroU64>,
     owner_scope: Option<std::rc::Weak<super::shared_graph::BindingScopeInner>>,
     // typed data for this property,
     // can always be downcast to TypedPropertyData<T>
@@ -357,7 +358,7 @@ impl PropertyTable {
                 ref_count: 1,
                 data: Some(PropertyData {
                     invalidation_events: None,
-                    owner_graph: super::shared_graph::current_graph_id(),
+                    owner_graph: super::shared_graph::current_graph_owner(),
                     owner_scope: super::shared_graph::current_binding_scope(),
                     inbound,
                     dirty: true,
@@ -649,7 +650,7 @@ impl PropertyTable {
         self.with_property_data_mut(id, |data| {
             data.inbound.clear();
             data.inbound.extend(dependencies.iter().map(|p| p.get_id()));
-            data.owner_graph = super::shared_graph::current_graph_id();
+            data.owner_graph = super::shared_graph::current_graph_owner();
             data.owner_scope = super::shared_graph::current_binding_scope();
             data.dirty = !literal;
             data.presentation_listener = None;
@@ -1069,7 +1070,12 @@ impl PropertyTable {
             .borrow()
             .get(id)
             .and_then(|entry| entry.data.as_ref())
-            .map(|data| (data.owner_graph, data.presentation_effect))
+            .map(|data| {
+                (
+                    data.owner_graph.map(NonZeroU64::get),
+                    data.presentation_effect,
+                )
+            })
             .unwrap_or_default()
     }
 
@@ -1134,7 +1140,7 @@ impl PropertyTable {
     pub(crate) fn enqueue_cutoff(&self, id: PropertyId) {
         let (owner, listener, presentation_only) = self.with_property_data(id, |data| {
             (
-                data.owner_graph,
+                data.owner_graph.map(NonZeroU64::get),
                 data.presentation_listener,
                 data.presentation_listener.is_some_and(|listener| {
                     data.outbound.iter().all(|&observer| observer == listener)

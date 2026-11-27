@@ -7,6 +7,7 @@ use std::{
     any::Any,
     cell::{Cell, RefCell},
     collections::{HashMap, HashSet, VecDeque},
+    num::NonZeroU64,
     rc::Rc,
     sync::{Arc, Mutex, Weak},
 };
@@ -130,6 +131,10 @@ pub(super) fn register_clock(prop: &LocalProperty<u64>, millis: bool) -> bool {
 }
 
 pub(super) fn current_graph_id() -> Option<u64> {
+    current_graph_owner().map(NonZeroU64::get)
+}
+
+pub(super) fn current_graph_owner() -> Option<NonZeroU64> {
     ACTIVE_GRAPH.with(|active| active.borrow().as_ref().map(|graph| graph.inner.id))
 }
 
@@ -257,7 +262,7 @@ impl<T: SharedPropertyValue> DormantAttachment for Dormant<T> {
         let local = LocalProperty::new_from_untyped(untyped);
         let property = Property { cell };
         graph.inner.inbox.attach(property.cell.id);
-        property.cell.subscribe(graph.inner.id, &graph.inner.inbox);
+        property.cell.subscribe(graph.id(), &graph.inner.inbox);
         let snapshot = property.cell.snapshot();
         PROPERTY_TABLE.with(|table| table.import_shared(self.local, (*snapshot.value).clone()));
         PROPERTY_TABLE.with(|table| table.invalidate(self.local));
@@ -328,7 +333,7 @@ impl<T: SharedPropertyValue> Drop for TypedAttachment<T> {
 }
 
 struct GraphInner {
-    id: u64,
+    id: NonZeroU64,
     diagnostic_names: Cell<bool>,
     inbox: Arc<GraphInbox>,
     attachments: RefCell<HashMap<u64, Box<dyn Attachment>>>,
@@ -382,7 +387,7 @@ impl PropertyGraph {
     pub fn new(wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             inner: Rc::new(GraphInner {
-                id: next_id(),
+                id: NonZeroU64::new(next_id()).expect("graph identities start at one"),
                 diagnostic_names: Cell::new(false),
                 inbox: Arc::new(GraphInbox {
                     state: Mutex::new(InboxState::default()),
@@ -403,7 +408,7 @@ impl PropertyGraph {
     /// Unique attachment identity for host scheduling. It never identifies an
     /// engine pointer and is not reused after this graph closes.
     pub fn id(&self) -> u64 {
-        self.inner.id
+        self.inner.id.get()
     }
 
     /// Retain diagnostic property names, including in release builds. Enable
@@ -493,7 +498,7 @@ impl PropertyGraph {
         // Subscribe before sampling: a racing writer is either in the initial
         // snapshot or leaves a pending notification for the next import.
         self.inner.inbox.attach(id);
-        property.cell.subscribe(self.inner.id, &self.inner.inbox);
+        property.cell.subscribe(self.id(), &self.inner.inbox);
         let snapshot = property.cell.snapshot();
         let local = LocalProperty::new((*snapshot.value).clone());
         self.insert(property, local.clone(), snapshot.revision, None);
@@ -539,7 +544,7 @@ impl PropertyGraph {
         let property = Property::new(local.get());
         self.record_owner(property.cell.id);
         self.inner.inbox.attach(property.cell.id);
-        property.cell.subscribe(self.inner.id, &self.inner.inbox);
+        property.cell.subscribe(self.id(), &self.inner.inbox);
         self.insert(&property, local, 0, None);
         property
     }
@@ -555,7 +560,7 @@ impl PropertyGraph {
         let weak = Arc::downgrade(&property.cell);
         let weak_writer = weak.clone();
         let writer_seen = seen.clone();
-        let graph = self.inner.id;
+        let graph = self.id();
         PROPERTY_TABLE.with(|table| {
             table.set_shared(
                 local.untyped.get_id(),
