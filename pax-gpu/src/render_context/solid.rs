@@ -407,20 +407,7 @@ impl WgpuRenderer<'_> {
                 if pieces.is_empty() {
                     continue;
                 }
-                let mut path = Path::builder();
-                let outer = [
-                    [viewport.min.x as f64, viewport.min.y as f64],
-                    [viewport.max.x as f64, viewport.min.y as f64],
-                    [viewport.max.x as f64, viewport.max.y as f64],
-                    [viewport.min.x as f64, viewport.max.y as f64],
-                ];
-                append_polygon(&mut path, &outer);
-                for mut p in pieces {
-                    p.reverse();
-                    append_polygon(&mut path, &p);
-                }
-                let path = path.build();
-
+                let path = inverse_solid_mask(viewport, pieces, sample_margin);
                 let geometry = tessellate_clip_with(&mut tessellator, &path, self.tolerance);
                 let signature = hash_clip_geometry(&geometry);
                 if let Some((key, clip_id)) =
@@ -487,6 +474,29 @@ fn solid_mask_regions(geometry: &VertexBuffers<stencil::Vertex, u16>, margin: f3
             expand_box(bounds, margin)
         })
         .collect()
+}
+
+fn inverse_solid_mask(viewport: Box2D, pieces: Vec<Polygon>, sample_margin: f32) -> Path {
+    // The attachment clips rasterization to the tile. Enclose both the tile and
+    // the holes so nearly coincident mesh and tile edges never enter the fill
+    // tessellator as overlapping boundaries of the exterior and a hole.
+    let enclosed = Box2D::from_points(
+        pieces
+            .iter()
+            .flatten()
+            .map(|p| point(p[0] as f32, p[1] as f32))
+            .chain([viewport.min, viewport.max]),
+    );
+    let mut path = Path::builder();
+    path.add_rectangle(
+        &expand_box(enclosed, sample_margin),
+        lyon::path::Winding::Positive,
+    );
+    for mut hole in pieces {
+        hole.reverse();
+        append_polygon(&mut path, &hole);
+    }
+    path.build()
 }
 
 fn append_polygon(builder: &mut lyon::path::path::Builder, p: &[[f64; 2]]) {
@@ -589,4 +599,40 @@ fn coverage_contours(path: &kurbo::BezPath) -> Vec<Polygon> {
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverse_solid_mask_keeps_clipped_faces_opaque_at_tile_edge() {
+        // Two projected faces meet the left tile edge from opposite sides of
+        // zero after clipping. The background must not paint across either face.
+        let epsilon = 2f64.powi(-45);
+        let faces = vec![
+            vec![[-epsilon, 440.], [-epsilon, 400.], [500., 400.]],
+            vec![[epsilon, 440.], [500., 400.], [500., 402.]],
+        ];
+        let viewport = Box2D::new(point(0., 0.), point(808., 1152.));
+        let path = inverse_solid_mask(viewport, faces, 0.5);
+        let geometry = tessellate_clip_geometry(&path, 0.1);
+        let paints = |sample| {
+            geometry.indices.chunks_exact(3).any(|tri| {
+                let [a, b, c] = std::array::from_fn(|i| {
+                    geometry.vertices[tri[i] as usize].position.map(f64::from)
+                });
+                let edges = [
+                    cross(a, b, sample),
+                    cross(b, c, sample),
+                    cross(c, a, sample),
+                ];
+                edges.iter().all(|v| *v > 0.) || edges.iter().all(|v| *v < 0.)
+            })
+        };
+        assert!(!paints([77., 404.]));
+        assert!(!paints([100., 420.]));
+        assert!(paints([77., 399.]));
+        assert!(paints([501., 404.]));
+    }
 }
