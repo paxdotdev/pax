@@ -583,7 +583,7 @@ impl RuntimeContext {
             self.import_settings_node_count
                 .set(self.import_settings_node_count.get() + 1);
         }
-        self.mark_occlusion_dirty_for_attachment(node.id, node);
+        self.mark_occlusion_dirty_for_branch(node.id, node);
     }
 
     /// Remove a node from runtime lookup caches.
@@ -1561,17 +1561,17 @@ impl RuntimeContext {
     }
 
     #[track_caller]
-    pub(crate) fn mark_occlusion_dirty_for_attachment(
+    pub(crate) fn mark_occlusion_dirty_for_branch(
         &self,
         origin: ExpandedNodeIdentifier,
-        added: &ExpandedNode,
+        branch: &ExpandedNode,
     ) {
-        // Both compositing and displayed input walk presentation children. Opening
-        // a group invalidates its root and parent together. Sibling layout changes
-        // and transfers keep their independent notifications.
+        // New membership behind a parked presentation root enters the displayed
+        // tree when the group opens. A node with an existing record can have
+        // left a displayed parent and still needs reconciliation.
         if self.visible_groups.borrow().may_have_parked_nodes()
-            && !self.occlusion_state.borrow().contains_node(added.id.to_u32())
-            && self.behind_parked_presentation(added)
+            && !self.occlusion_state.borrow().contains_node(branch.id.to_u32())
+            && self.behind_parked_presentation(branch)
         {
             return;
         }

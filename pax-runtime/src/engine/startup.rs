@@ -2458,7 +2458,14 @@ mod tests {
             vec![
                 text(),
                 canvas(),
-                box_at(1200., vec![text(), Output::<false, true>::instantiate(output_args())]),
+                box_at(
+                    1200.,
+                    vec![
+                        text(),
+                        Output::<false, true>::instantiate(output_args()),
+                        component(vec![canvas()]),
+                    ],
+                ),
             ],
         )]));
         assert!(reach_checkpoint(&mut engine).pending);
@@ -2488,9 +2495,18 @@ mod tests {
         }
         let mut publisher = crate::properties::input_capture::InputPublisher::default();
         let mut parked_view = None;
+        let mut parked_structure = None;
         for _ in 0..32 {
             let more = engine.service_background_mounts(0., || 0.);
             engine.tick();
+            let stats = ctx.occlusion_stats();
+            let structure = (stats.rebuilds, stats.structural_reconciliations);
+            if let Some(previous) = parked_structure.replace(structure) {
+                assert_eq!(
+                    previous, structure,
+                    "parked children changed displayed topology"
+                );
+            }
             let view = publisher.capture(&ctx).unwrap();
             if let Some(previous) = parked_view.replace(view.clone()) {
                 assert!(
@@ -2513,7 +2529,7 @@ mod tests {
         let hidden = later.current_attached_children()[0].clone();
         assert!(ctx.behind_parked_presentation(&hidden));
         assert!(!ctx.take_occlusion_dirty());
-        ctx.mark_occlusion_dirty_for_attachment(later.id, &hidden);
+        ctx.mark_occlusion_dirty_for_branch(later.id, &hidden);
         ctx.mark_node_occlusion_placement_dirty(hidden.id.to_u32());
         assert!(
             !ctx.take_occlusion_dirty(),

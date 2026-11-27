@@ -1851,7 +1851,7 @@ impl ExpandedNode {
         context.authored_order_changed(self);
         child.trigger_bound_enter_transitions_for_mounted_sources_recursive(context);
         self.mark_non_reactive_update_subtree_dirty();
-        context.mark_occlusion_dirty_for_attachment(self.id, child);
+        context.mark_occlusion_dirty_for_branch(self.id, child);
     }
 
     fn has_child(children: &[Rc<ExpandedNode>], target: &Rc<ExpandedNode>) -> bool {
@@ -3406,7 +3406,7 @@ impl ExpandedNode {
                     // and rebound leaves still notify their slots below. Empty
                     // lists on both sides cannot change displayed membership.
                     if node.attached.get() > 0 && (had_children || has_children()) {
-                        context.mark_occlusion_dirty_for_node(node.id.to_u32());
+                        context.mark_occlusion_dirty_for_branch(node.id, &node);
                     }
 
                     let (is_slot, is_component) = {
