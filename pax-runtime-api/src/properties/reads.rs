@@ -9,9 +9,32 @@ use std::{
 
 struct Reads {
     parent: Option<Rc<RefCell<Reads>>>,
-    ids: HashSet<PropertyId>,
+    ids: Vec<PropertyId>,
+    many: Option<HashSet<PropertyId>>,
     limit: usize,
     overflow: bool,
+}
+
+impl Reads {
+    fn record(&mut self, id: PropertyId) {
+        if self.overflow {
+            return;
+        }
+        // Most preparations finish before this buffer fills. Record reads in
+        // order and deduplicate once. Larger scopes switch to bounded hashing.
+        if self.many.is_none() && self.ids.len() < self.limit.min(64) {
+            self.ids.push(id);
+            return;
+        }
+        let ids = self
+            .many
+            .get_or_insert_with(|| self.ids.drain(..).collect());
+        if ids.len() < self.limit {
+            ids.insert(id);
+        } else if !ids.contains(&id) {
+            self.overflow = true;
+        }
+    }
 }
 
 thread_local! {
@@ -35,7 +58,8 @@ impl PropertyReadScope {
         let reads = ACTIVE.with(|active| {
             let reads = Rc::new(RefCell::new(Reads {
                 parent: active.borrow().clone(),
-                ids: Default::default(),
+                ids: Vec::new(),
+                many: None,
                 limit,
                 overflow: false,
             }));
@@ -49,14 +73,26 @@ impl PropertyReadScope {
     /// Overflow records no more than `limit` identities and returns that limit.
     /// Properties retired inside the scope cannot be future dependencies.
     pub fn finish(self) -> Result<Vec<UntypedProperty>, usize> {
-        let (ids, overflow, limit) = {
+        let (mut ids, many, overflow, limit) = {
             let mut reads = self.reads.borrow_mut();
-            (std::mem::take(&mut reads.ids), reads.overflow, reads.limit)
+            (
+                std::mem::take(&mut reads.ids),
+                reads.many.take(),
+                reads.overflow,
+                reads.limit,
+            )
         };
         drop(self);
         if overflow {
             Err(limit)
+        } else if let Some(unique) = many {
+            Ok(unique
+                .into_iter()
+                .filter_map(UntypedProperty::try_from_id)
+                .collect())
         } else {
+            ids.sort_unstable();
+            ids.dedup();
             Ok(ids
                 .into_iter()
                 .filter_map(UntypedProperty::try_from_id)
@@ -88,13 +124,7 @@ pub(super) fn record(id: PropertyId) {
     let mut current = ACTIVE.with(|active| active.borrow().clone());
     while let Some(reads) = current {
         let mut reads = reads.borrow_mut();
-        if !reads.ids.contains(&id) {
-            if reads.ids.len() == reads.limit {
-                reads.overflow = true;
-            } else {
-                reads.ids.insert(id);
-            }
-        }
+        reads.record(id);
         current = reads.parent.clone();
     }
 }
@@ -148,6 +178,29 @@ mod tests {
         assert!(queue.is_empty());
         b.set(5);
         assert_eq!(queue.pop(), Some(7));
+    }
+
+    #[test]
+    fn repeated_and_retired_reads_respect_the_distinct_property_limit() {
+        let properties: Vec<_> = (0..70).map(LocalProperty::new).collect();
+        let outer = PropertyReadScope::enter(71);
+        let inner = PropertyReadScope::enter(70);
+        for _ in 0..3 {
+            for property in &properties {
+                property.get();
+            }
+        }
+        assert_eq!(inner.finish().unwrap().len(), 70);
+        let retired = LocalProperty::new(0);
+        retired.get();
+        drop(retired);
+        assert_eq!(outer.finish().unwrap().len(), 70);
+
+        let short = PropertyReadScope::enter(1);
+        for _ in 0..100 {
+            properties[0].get();
+        }
+        assert_eq!(short.finish().unwrap().len(), 1);
     }
 
     #[test]
