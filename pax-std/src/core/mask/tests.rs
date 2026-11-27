@@ -95,7 +95,7 @@ struct RecordingRenderer {
     captures: Vec<(usize, Affine, usize)>,
     fills: usize,
     #[cfg(feature = "3d")]
-    solids: usize,
+    solid_materials: Vec<ResolvedMaterial>,
 }
 
 #[test]
@@ -342,11 +342,13 @@ fn projected_conditional_source_keeps_its_role_and_balances_lifetimes() {
 }
 
 impl RenderContext for RecordingRenderer {
-    fn is_gpu(&self) -> bool { self.capture_enabled }
+    fn is_gpu(&self) -> bool {
+        self.capture_enabled
+    }
     #[cfg(feature = "3d")]
-    fn draw_convex_mesh(&mut self, layer: usize, _: pax_runtime_api::mesh3::OpaqueMeshDraw) {
+    fn draw_convex_mesh(&mut self, layer: usize, mesh: pax_runtime_api::mesh3::OpaqueMeshDraw) {
         assert_eq!(self.alpha_source_layer(), Some(layer));
-        self.solids += 1;
+        self.solid_materials.push(mesh.material);
     }
     fn supports_alpha_source_capture(&self) -> bool {
         self.capture_enabled
@@ -1068,8 +1070,122 @@ fn opaque_solid_sources_are_independent_of_consumer_alpha_masks() {
     borrow!(mask.instance_node).handle_pre_render(&mask, &context, &mut renderer);
     borrow!(mask.instance_node).handle_post_render(&mask, &context, &mut renderer);
     assert_eq!(
-        renderer.solids, 1,
+        renderer.solid_materials.len(),
+        1,
         "source replay is independent of visible-node dirtiness"
     );
+    root.recurse_unmount(&context);
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn detached_solid_paints_follow_nested_edits_and_stack_replacement() {
+    use crate::drawing::cuboid_mesh::{CuboidMesh, CuboidMeshInstance};
+    use crate::drawing::ellipsoid::{Ellipsoid, EllipsoidInstance};
+    use pax_runtime::api::{Fill, Material, Size};
+
+    let context = context();
+    let _graph = context.property_graph.enter();
+    let solid_args = || {
+        let mut props = args();
+        props.prototypical_common_properties = CommonPropertiesInit::Factory(Box::new(|_, _| {
+            Some(Rc::new(RefCell::new(CommonProperties {
+                width: LocalProperty::new(Some(Size::Pixels(50.into()))),
+                height: LocalProperty::new(Some(Size::Pixels(30.into()))),
+                ..Default::default()
+            })))
+        }));
+        props
+    };
+    let mut cube_args = solid_args();
+    cube_args.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
+        Some(Rc::new(RefCell::new(CuboidMesh::default().to_pax_any())))
+    }));
+    let cube = CuboidMeshInstance::instantiate(cube_args);
+    let mut sphere_args = solid_args();
+    sphere_args.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
+        Some(Rc::new(RefCell::new(Ellipsoid::default().to_pax_any())))
+    }));
+    let sphere = EllipsoidInstance::instantiate(sphere_args);
+    let mut source = solid_args();
+    source.component_template = Some(RefCell::new(vec![cube.clone(), sphere, cube]));
+    let mut mask_args = args();
+    mask_args.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
+        Some(Rc::new(RefCell::new(
+            Mask {
+                alpha: Property::new(true),
+                ..Default::default()
+            }
+            .to_pax_any(),
+        )))
+    }));
+    mask_args.children = Some(RefCell::new(vec![
+        CountingSource::instantiate(args()),
+        ComponentInstance::instantiate(source),
+    ]));
+    let mut root_args = args();
+    root_args.component_template = Some(RefCell::new(vec![MaskInstance::instantiate(mask_args)]));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &context);
+    root.recurse_update(&context);
+    let mask = root.children.get()[0].clone();
+    let source = mask.sidecar_children.borrow()[0].clone();
+    let nodes = source.children.get();
+    let fills = nodes[0].with_properties_unwrapped(|p: &mut CuboidMesh| p.fill.local());
+    let sphere_material =
+        nodes[1].with_properties_unwrapped(|p: &mut Ellipsoid| p.material.clone());
+    let sibling_paint =
+        nodes[2].with_properties_unwrapped(|p: &mut CuboidMesh| p.fill.get()[0].material.clone());
+    let cube_material = fills.get()[0].material.clone();
+    let render = || {
+        root.recurse_update(&context);
+        let mut recorder = RecordingRenderer {
+            capture_enabled: true,
+            ..Default::default()
+        };
+        mask.instance_node
+            .borrow()
+            .handle_pre_render(&mask, &context, &mut recorder);
+        mask.instance_node
+            .borrow()
+            .handle_post_render(&mask, &context, &mut recorder);
+        let mut frost: Vec<_> = recorder
+            .solid_materials
+            .into_iter()
+            .map(|material| match material {
+                ResolvedMaterial::Lit(params) => params.frosted,
+                ResolvedMaterial::Unlit => -1.,
+            })
+            .collect();
+        frost.sort_by(f64::total_cmp);
+        frost
+    };
+    for (material, value) in [
+        (&cube_material, 0.1),
+        (&sphere_material, 0.2),
+        (&sibling_paint, 0.3),
+    ] {
+        material.set(Material::frosted(value));
+    }
+    assert_eq!(render(), [0.1, 0.2, 0.3]);
+    assert_eq!(render(), [0.1, 0.2, 0.3]);
+    for (material, value) in [(&cube_material, 0.4), (&sphere_material, 0.5)] {
+        let Material::Lit(params) = material.get() else {
+            panic!("expected lit paint")
+        };
+        params.frosted.set(value);
+    }
+    assert_eq!(render(), [0.3, 0.4, 0.5]);
+    let replace = Fill {
+        material: Property::new(Material::frosted(0.8)),
+        ..Default::default()
+    };
+    fills.set(vec![replace]);
+    sphere_material.set(Material::Unlit);
+    assert_eq!(render(), [-1., 0.3, 0.8]);
+    let Material::Lit(previous) = cube_material.get() else {
+        panic!("expected lit paint")
+    };
+    previous.frosted.set(0.9);
+    assert_eq!(render(), [-1., 0.3, 0.8]);
     root.recurse_unmount(&context);
 }

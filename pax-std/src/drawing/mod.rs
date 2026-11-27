@@ -11,6 +11,8 @@ pub mod ellipse;
 pub mod handwriter;
 pub mod lighting;
 pub mod line;
+#[cfg(feature = "3d")]
+mod mesh_paint;
 pub mod path;
 pub mod pax_logo;
 pub mod rectangle;

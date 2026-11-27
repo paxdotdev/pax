@@ -8,7 +8,7 @@ use pax_runtime::{
 };
 use pax_runtime_api::{
     math::{Generic, Transform3},
-    mesh3::{ConvexMesh, OpaqueMeshDraw, PosedConvexMesh},
+    mesh3::{ConvexMesh, PosedConvexMesh},
     use_RefCell,
 };
 use std::collections::HashMap;
@@ -43,22 +43,17 @@ type Matrix = Transform3<Generic>;
 pub struct CuboidMeshInstance {
     base: BaseInstance,
     gpu: std::cell::Cell<bool>,
+    paint: super::mesh_paint::MeshPaint,
     // A template instance can serve several expanded nodes (for example in a
     // repeat). Each mounted solid owns its pose; unmount retires that entry.
     poses: RefCell<HashMap<u32, Rc<PosedConvexMesh>>>,
 }
 
-fn supported(node: &ExpandedNode) -> bool {
-    let opaque = node.with_properties_unwrapped(|p: &mut CuboidMesh| {
-        super::cuboid::mesh_fill(&p.fill.local().get()).is_some()
+fn opaque_color(node: &ExpandedNode) -> Option<pax_runtime_api::Color> {
+    let color = node.with_properties_unwrapped(|p: &mut CuboidMesh| {
+        super::cuboid::mesh_fill(&p.fill.local().get())
     });
-    if !opaque {
-        return false;
-    }
-    if !node.permits_opaque_mesh_content() {
-        return false;
-    }
-    true
+    color.filter(|_| node.permits_opaque_mesh_content())
 }
 fn polygon_path(points: &[[f64; 2]]) -> kurbo::BezPath {
     let mut p = kurbo::BezPath::new();
@@ -100,6 +95,7 @@ impl InstanceNode for CuboidMeshInstance {
                 },
             ),
             gpu: std::cell::Cell::new(false),
+            paint: Default::default(),
             poses: RefCell::new(HashMap::new()),
         })
     }
@@ -140,6 +136,7 @@ impl InstanceNode for CuboidMeshInstance {
         ));
     }
     fn handle_unmount(&self, node: &Rc<ExpandedNode>, _: &Rc<RuntimeContext>) {
+        self.paint.remove(node.id.to_u32());
         self.poses.borrow_mut().remove(&node.id.to_u32());
     }
     fn occlusion_is_mesh_silhouette(&self) -> bool {
@@ -147,7 +144,7 @@ impl InstanceNode for CuboidMeshInstance {
     }
     fn resolve_convex_mesh(&self, node: &ExpandedNode) -> Option<Rc<PosedConvexMesh>> {
         let id = node.id.to_u32();
-        if !self.gpu.get() || !supported(node) {
+        if !self.gpu.get() || opaque_color(node).is_none() {
             self.poses.borrow_mut().remove(&id);
             return None;
         }
@@ -195,7 +192,7 @@ impl InstanceNode for CuboidMeshInstance {
             .map(|s| polygon_path(&s.silhouette()))
     }
     fn resolve_coverage_opacity(&self, node: &ExpandedNode) -> f64 {
-        if supported(node) {
+        if opaque_color(node).is_some() {
             node.computed_opacity.get().clamp(0., 1.)
         } else {
             0.
@@ -207,52 +204,21 @@ impl InstanceNode for CuboidMeshInstance {
             .unwrap_or_default()
     }
     fn render(&self, node: &ExpandedNode, ctx: &Rc<RuntimeContext>, rc: &mut dyn RenderContext) {
-        if rc.alpha_source_layer().is_none() && !ctx.is_canvas_node_dirty(&node.id) {
-            return;
-        }
-        let Some(scope) = crate::common::begin_bounded_canvas_node(rc, node, ctx) else {
-            return;
-        };
-        if !rc.is_gpu() || !supported(node) {
-            if node.computed_opacity.get() != 0. {
+        self.paint.render(
+            node,
+            ctx,
+            rc,
+            || opaque_color(node),
+            || {
+                node.with_properties_unwrapped(|p: &mut CuboidMesh| {
+                    p.fill.local().get()[0].material.local().get().resolve_in_graph()
+                })
+            },
+            || {
                 static WARN: std::sync::Once = std::sync::Once::new();
                 WARN.call_once(|| log::warn!("CuboidMesh requires the GPU renderer, opaque surface color, and hard clips; translucent materials and alpha-masked solid content are not supported yet"));
-            }
-        } else if let Some(solid) = &ctx.canvas_geometry_for_node(node).solid {
-            let surface = if node.is_render_source() && node.has_perspective_camera() {
-                ctx.canvas_mesh_projection_on_layer(node, scope.layer_id, solid.transform)
-            } else {
-                ctx.canvas_geometry_for_node(node).solid_projection
-            };
-            let Some(surface) = surface else {
-                rc.end_node(scope.layer_id, scope.node_id);
-                return;
-            };
-            node.with_properties_unwrapped(|p: &mut CuboidMesh| {
-                rc.set_node_depth_plane(
-                    scope.layer_id,
-                    scope.node_id,
-                    ctx.depth_plane_in_presentation(node, None),
-                );
-                rc.draw_convex_mesh(
-                    scope.layer_id,
-                    OpaqueMeshDraw {
-                        mesh: solid.mesh.clone(),
-                        world: solid.transform,
-                        surface,
-                        color: super::cuboid::mesh_fill(&p.fill.local().get()).unwrap(),
-                        material: p.fill.local().get()[0]
-                            .material
-                            .local()
-                            .get()
-                            .resolve_in_graph(),
-                    },
-                );
-            });
-        }
-        if rc.end_node(scope.layer_id, scope.node_id) {
-            ctx.clear_canvas_node_dirty(&node.id);
-        }
+            },
+        );
     }
 }
 
