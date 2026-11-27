@@ -47,12 +47,28 @@ impl ScrollActivityTracker {
     /// evidence. An unchanged idle observation preserves the last direction for
     /// opportunistic coverage, without refreshing its movement timestamp.
     pub fn observe(&mut self, id: u32, offset: [f64; 2], now: f64, geometry: &str) {
+        self.observe_viewport(id, offset, [f64::INFINITY; 2], now, geometry);
+    }
+
+    /// Records a local scroll offset for a viewport with known extents. A
+    /// displacement greater than one viewport on either axis starts a new
+    /// motion sample. The next incremental offset establishes direction again.
+    pub fn observe_viewport(
+        &mut self,
+        id: u32,
+        offset: [f64; 2],
+        viewport: [f64; 2],
+        now: f64,
+        geometry: &str,
+    ) {
         if !now.is_finite() || !offset.iter().all(|v| v.is_finite()) {
             self.samples.remove(&id);
             return;
         }
         let reset = self.samples.get(&id).map_or(true, |old| {
             old.geometry != geometry
+                || (0..2)
+                    .any(|axis| (offset[axis] - old.offset[axis]).abs() > viewport[axis].max(1.0))
                 || now < old.at
                 || (now - old.at > 1000.0 && old.offset != offset)
         });
@@ -896,6 +912,25 @@ mod tests {
         assert_eq!(t.get(2, 300.0).direction[0], 0.0);
         t.observe(1, [0.0, 400.0], 5000.0, "a");
         assert_eq!(t.get(1, 5000.0).direction[1], 0.0);
+    }
+
+    #[test]
+    fn nonoverlapping_scroll_samples_restart_prediction_only_for_the_moving_host() {
+        let mut t = ScrollActivityTracker::default();
+        let viewport = [200.0, 100.0];
+        for id in [1, 2] {
+            t.observe_viewport(id, [0., 0.], viewport, 0., "host");
+            t.observe_viewport(id, [10., 100.], viewport, 16., "host");
+            assert_eq!(t.get(id, 16.).direction, [1., 1.]);
+        }
+        t.observe_viewport(1, [11., 201.], viewport, 24., "host");
+        assert_eq!(t.get(1, 24.), ScrollActivity::default());
+        assert_eq!(t.recent(1, 24., 1000.), ScrollActivity::default());
+        assert_eq!(t.get(2, 24.).direction, [1., 1.]);
+        t.observe_viewport(1, [9., 198.], viewport, 32., "host");
+        assert_eq!(t.get(1, 32.).direction, [-1., -1.]);
+        t.observe_viewport(1, [250., 198.], viewport, 40., "host");
+        assert_eq!(t.get(1, 40.), ScrollActivity::default());
     }
 
     #[test]

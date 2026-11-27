@@ -9,7 +9,7 @@ pub(super) struct Gesture {
 pub(super) struct Activity {
     pub tail_ms: f64,
     tracker: ScrollActivityTracker,
-    prior: BTreeMap<Id, ([f64; 2], [f64; 2])>,
+    prior: BTreeMap<Id, [f64; 2]>,
     owned: BTreeMap<Id, f64>,
     pub active: Domain,
 }
@@ -47,7 +47,7 @@ impl Activity {
                 samples
                     .get(id)
                     .zip(self.prior.get(id))
-                    .is_some_and(|(s, (p, _))| (s[axis] - p[axis]) * sign > 0.1)
+                    .is_some_and(|(s, p)| (s[axis] - p[axis]) * sign > 0.1)
             };
             let mut cursor = g.host;
             let mut consumed = None;
@@ -75,22 +75,17 @@ impl Activity {
         for (&id, h) in &scene.hosts {
             let pos = *samples.get(&id).unwrap_or(&h.offset);
             let geometry = format!("{:?}:{:?}:{:?}", h.viewport, h.origin, h.basis);
-            let jump = self.prior.get(&id).is_some_and(|(p, _)| {
-                (0..2).any(|i| (pos[i] - p[i]).abs() > h.viewport[i].max(1.))
-            });
-            if jump {
-                self.tracker.observe(id, pos, at, "discontinuous offset");
-            }
-            self.tracker.observe(id, pos, at, &geometry);
+            self.tracker
+                .observe_viewport(id, pos, h.viewport, at, &geometry);
             if self.owned.get(&id).is_some_and(|t| at - *t <= self.tail_ms)
                 && self
                     .prior
                     .get(&id)
-                    .is_some_and(|(p, _)| (0..2).any(|i| (pos[i] - p[i]).abs() > 0.1))
+                    .is_some_and(|p| (0..2).any(|i| (pos[i] - p[i]).abs() > 0.1))
             {
                 self.owned.insert(id, at);
             }
-            self.prior.insert(id, (pos, h.viewport));
+            self.prior.insert(id, pos);
         }
         if self.active.is_none_or(|id| !scene.hosts.contains_key(&id)) {
             self.active = scene

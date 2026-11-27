@@ -989,6 +989,9 @@ allowance. Paused reserves drop in priority, with a further downgrade after
 Unchanged observations across a long idle sampling gap preserve this remembered
 direction without refreshing urgent motion. Reversal immediately switches the
 reserve direction, and new moving branches precede paused reserves.
+On the web, a single observed displacement greater than the scroller's viewport
+on either axis resets its direction. Canvas preparation and staged mounting use
+the landing viewport's stationary margins until the next incremental scroll.
 An offscreen child inherits the ancestor's exposure,
 not additional independent-axis overscan. The opposite direction uses the
 one-viewport reverse buffer rather than the six-viewport forward reserve. These are capacity-limited candidate

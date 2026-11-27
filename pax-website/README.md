@@ -10,10 +10,9 @@ Web previews enable the experimental loading screen. Install the qualified
 Wasm splitter and matching wasm-bindgen CLI described in
 [loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
 before running; both the bootstrap and application Wasm are emitted by the same build.
-The website sets `loader_exit = "full_mount"` under `[package.metadata.pax.web]`:
-the loading screen stays over the prepared hero until mounting finishes and the
-main animation clock can run. Its 250 ms exit overlaps the hero's startup settling
-interval, instead of exposing a stationary logo while the rest of the site mounts.
+The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
+Once the hero and its required surfaces are ready, the loader begins its exit.
+On WebGPU the hero can animate during the fade while lower sections continue mounting.
 
 ## Local development
 
@@ -427,20 +426,14 @@ runs the usual reveal. Long startup frames restart that settling interval;
 a five-second ceiling prevents a persistently slow frame rate from suppressing
 the logo indefinitely. There is no fixed delay added to every page load.
 
-The website enables `package.metadata.pax.loader`,
-`package.metadata.pax.web.yield_mount`, and `loader_exit = "full_mount"` in
-the web metadata. The loading screen stays visible while the main application's
-initial viewport mounts in a hidden, inert region. Once its required content,
-native measurements, and visible surface submissions are ready, the page is prepared
-beneath the opaque loader. Remaining content mounts cooperatively before the loader
-begins its exit. Full mounting releases the main animation clock, allowing the
-hero's 100 ms settling interval and logo reveal to begin during the loader's
-250 ms fade. Slow frames can still extend that settling interval; this is not a
-guarantee of a particular first animation frame. Input is enabled once the loader
-exit completes. This handoff trades a longer loading screen for avoiding a frozen
-hero; it does not reduce the total mounting cost. See
-[loading screens](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
-for the build requirements and publication contract.
+The website enables `package.metadata.pax.loader`, `package.metadata.pax.web.yield_mount`,
+and `loader_exit = "first_viewport"`. The main application prepares its initial
+viewport behind the opaque loading screen. The loader starts its 250 ms fade
+once required content, native measurements, and visible surface submissions are
+ready. On WebGPU the hero's clock advances during the fade, and remaining
+sections mount between foreground frames. Other renderers hold the prepared
+hero pose until mounting completes. Input becomes available when the fade ends.
+See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
 
 Resize and native measurement feedback temporarily pause background mounting
 to settle and present the current viewport, then resume the remaining queue.

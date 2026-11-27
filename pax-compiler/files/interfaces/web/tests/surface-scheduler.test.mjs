@@ -62,6 +62,19 @@ test('batched observations preserve activity across snapshots and expire it', ()
     assert.equal(results[2].ranks[0].coverage,4);
 });
 
+test('a viewport jump resets canvas prediction and the next scroll establishes it again', () => {
+    const prepare = (now, y) => ({version: 1, now, viewport: [0,0,100,100], hosts: [{
+        id: 1, parent: null, bounds: [0,0,100,100], visible: [0,0,100,100],
+        viewport: [100,100], content: [100,3000], offset: [0,y], observed: [0,y],
+        basis: [1,0,0,1], active: true, geometry: 'root',
+    }]});
+    const [,,landing,next] = sharedSurfaceDecisions([
+        prepare(0,0), prepare(16,50), prepare(32,900), prepare(48,925),
+    ]);
+    assert.deepEqual(landing, sharedSurfaceDecisions([prepare(32,900)])[0]);
+    assert.ok(next[0].prepared[3] > landing[0].prepared[3] + 25);
+});
+
 test('recursive preparation and admission use the same immutable observation transaction', () => {
     const hosts=(y)=>[
         {id:1,parent:null,bounds:[0,0,400,300],visible:[0,0,400,300],viewport:[400,300],content:[400,5000],

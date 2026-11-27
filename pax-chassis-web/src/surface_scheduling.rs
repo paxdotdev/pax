@@ -127,7 +127,7 @@ pub(crate) fn prepare(
     }
     let mut hosts = BTreeMap::new();
     for h in snapshot.hosts {
-        activity.observe(h.id, h.observed, snapshot.now, &h.geometry);
+        activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
         let content = h.content.ok_or("missing preparation content extent")?;
         let content_origin = h.content_origin;
         let clip = h.intermediate_clip.map(rect);
@@ -280,7 +280,7 @@ pub(crate) fn schedule(
     // when that transaction has already quarantined a malformed branch.
     for h in snapshot.hosts.into_iter().filter(|_| snapshot.version == 1) {
         validate_host(&h)?;
-        activity.observe(h.id, h.observed, snapshot.now, &h.geometry);
+        activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
         if hosts
             .insert(
                 h.id,
