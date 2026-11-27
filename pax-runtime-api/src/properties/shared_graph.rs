@@ -791,18 +791,30 @@ impl PropertyGraph {
     fn record_owner(&self, id: u64) {
         let scope =
             ACTIVE_SCOPE.with(|scope| scope.borrow().as_ref().and_then(std::rc::Weak::upgrade));
-        let mut owners = self.inner.owners.borrow_mut();
-        let owners = owners.entry(id).or_default();
-        if let Some(scope) = scope.filter(|scope| scope.graph.ptr_eq(&Rc::downgrade(&self.inner))) {
+        if let Some(scope) = scope.filter(|scope| scope.graph.as_ptr() == Rc::as_ptr(&self.inner)) {
             assert!(
                 !scope.closed.get(),
                 "cannot attach properties for an unmounted view"
             );
-            scope.properties.borrow_mut().insert(id);
-            owners.insert(scope.id);
-        } else if owners.is_empty() {
-            owners.insert(0);
+            if scope.properties.borrow_mut().insert(id) {
+                self.add_scoped_owner(id, scope.id);
+            }
+        } else {
+            let mut owners = self.inner.owners.borrow_mut();
+            let owners = owners.entry(id).or_default();
+            if owners.is_empty() {
+                owners.insert(0);
+            }
         }
+    }
+
+    fn add_scoped_owner(&self, property: u64, owner: u64) {
+        self.inner
+            .owners
+            .borrow_mut()
+            .entry(property)
+            .or_default()
+            .insert(owner);
     }
 
     fn release_owner(&self, scope: &BindingScopeInner) {
@@ -915,7 +927,9 @@ impl BindingScope {
             });
             let properties: Vec<_> = self.inner.properties.borrow().iter().copied().collect();
             for id in properties {
-                graph.record_owner(id);
+                // Closing removed this graph edge while preserving the scope's
+                // membership for remount.
+                graph.add_scoped_owner(id, self.inner.id);
                 graph.restore(id);
             }
         }
@@ -1020,6 +1034,38 @@ mod retirement_tests {
         assert_eq!(graph.import(), 1);
         assert_eq!(retained_local.get(), 2);
         assert!(!graph.has_pending());
+    }
+
+    #[test]
+    fn remounted_scope_keeps_its_shared_projection_when_another_owner_closes() {
+        let graph = PropertyGraph::new(|| {});
+        let _graph = graph.enter();
+        let value = Property::new(1_u32);
+        let first = graph.binding_scope();
+        let second = graph.binding_scope();
+        let local = first.with_graph(|| value.local());
+        second.with_graph(|| value.local());
+        first.close();
+        first.resume();
+        second.close();
+        // The first scope has not read the property since resuming.
+        let worker = value.clone();
+        std::thread::spawn(move || worker.set(2)).join().unwrap();
+        assert_eq!(graph.import(), 1);
+        assert_eq!(local.get(), 2);
+        first.close();
+        assert!(graph.inner.attachments.borrow().is_empty());
+        assert_eq!(graph.inner.dormant.borrow().len(), 1);
+        value.set(3);
+        first.resume();
+        assert_eq!(local.get(), 3);
+        drop(first);
+        drop(second);
+        drop(local);
+        drop(value);
+        graph.collect();
+        assert!(graph.inner.attachments.borrow().is_empty());
+        assert!(graph.inner.dormant.borrow().is_empty());
     }
 
     #[test]
