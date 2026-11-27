@@ -4386,6 +4386,14 @@ fn hash_clip_geometry(geometry: &VertexBuffers<stencil::Vertex, u16>) -> u64 {
 }
 
 fn tessellate_clip_geometry(path: &Path, tolerance: f32) -> VertexBuffers<stencil::Vertex, u16> {
+    tessellate_clip_with(&mut FillTessellator::new(), path, tolerance)
+}
+
+fn tessellate_clip_with(
+    tessellator: &mut FillTessellator,
+    path: &Path,
+    tolerance: f32,
+) -> VertexBuffers<stencil::Vertex, u16> {
     // A Mask combines every coverage contour from its source subtree into one
     // compound clip path. Non-zero winding preserves their documented union;
     // even-odd fill would cancel regions covered by an even number of shapes.
@@ -4395,8 +4403,7 @@ fn tessellate_clip_geometry(path: &Path, tolerance: f32) -> VertexBuffers<stenci
         BuffersBuilder::new(&mut geometry, |vertex: FillVertex| stencil::Vertex {
             position: vertex.position().to_array(),
         });
-    if let Err(err) = FillTessellator::new().tessellate_path(path, &options, &mut geometry_builder)
-    {
+    if let Err(err) = tessellator.tessellate_path(path, &options, &mut geometry_builder) {
         log::warn!("{:?}", err);
     }
     geometry

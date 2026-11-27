@@ -279,6 +279,8 @@ impl WgpuRenderer<'_> {
                 RefCell::new(Default::default()),
             )));
         }
+        // Lyon can reuse its sweep buffers across the masks in this submission.
+        let mut tessellator = FillTessellator::new();
         for id in planar {
             let plane = self.depth_planes.get(&id).copied().unwrap_or_default();
             let receiver_bounds = match &self.scene[&id] {
@@ -380,7 +382,8 @@ impl WgpuRenderer<'_> {
                     for contour in &contours {
                         append_polygon(&mut union, contour);
                     }
-                    let geometry = tessellate_clip_geometry(&union.build(), self.tolerance);
+                    let geometry =
+                        tessellate_clip_with(&mut tessellator, &union.build(), self.tolerance);
                     geometry
                         .indices
                         .chunks_exact(3)
@@ -417,7 +420,7 @@ impl WgpuRenderer<'_> {
                 }
                 let path = path.build();
 
-                let geometry = tessellate_clip_geometry(&path, self.tolerance);
+                let geometry = tessellate_clip_with(&mut tessellator, &path, self.tolerance);
                 let signature = hash_clip_geometry(&geometry);
                 if let Some((key, clip_id)) =
                     self.clip_arena
