@@ -20,15 +20,22 @@ function harness(onApply = () => {}, groups) {
         dataset = {surfaceGeneration: '1', surfaceContentRevision: '1'};
         style = {removeProperty() {}};
         ownerDocument = {createElement: () => new Canvas()};
-        after(front) { this.front = front; }
-        remove() { this.isConnected = false; }
+        after(front) {
+            this.front = front;
+            front.parentElement = this.parentElement;
+            this.parentElement?.children.push(front);
+        }
+        remove() {
+            this.isConnected = false;
+            if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this);
+        }
         addEventListener(name, handler) { this.retirement = handler; }
         removeEventListener() { this.retirement = undefined; }
         retire() { this.retirement({target:this}); this.retirement = undefined; }
         closest() { return root; }
         getContext() { return {transferFromImageBitmap: image => log.push('draw ' + image.name)}; }
         submit(name) {
-            const image = {name, close() { log.push('close ' + name); }};
+            const image = {name, width: 80, height: 40, close() { log.push('close ' + name); }};
             listeners.get('pax-tile-submission')({target: this, detail: image, preventDefault() {}});
         }
     }
@@ -297,4 +304,93 @@ test('a recycled submission endpoint keeps its outgoing bitmap visible through a
     assert.equal(outgoing.isConnected, false);
     assert.ok(canvas.front.isConnected);
     assert.deepEqual(log.slice(-2), ['draw incoming', 'input']);
+});
+
+function shelf(beforeRetire = () => {}) {
+    const {canvas, owner, state, log} = harness();
+    const host = {isConnected: true, dataset: {role: 'scroller-canvas-host', scrollerId: '12'}, children: []};
+    function install(source, layer) {
+        source.id = 'layer-' + layer + '-cell-0-0';
+        Object.assign(source.dataset, {paxBitmapFront: '', layerId: String(layer), tileKey: '0:0',
+            hostSignature: 'scroller:12', surfaceSignature: 'cell', transformSignature: '0,0',
+            tileOriginX: '0', tileOriginY: '0', logicalWidth: '40', logicalHeight: '20',
+            expectedBackingWidth: '80', expectedBackingHeight: '40', surfaceGeneration: String(layer)});
+        source.parentElement = host;
+        host.children.push(source);
+        return source;
+    }
+    install(canvas, 2).submit('original');
+    owner.settled();
+    state.complete = 1n;
+    owner.publish();
+    const front = canvas.front;
+    beforeRetire(canvas);
+    canvas.retire();
+    canvas.remove();
+    const next = install(new canvas.constructor(), 3);
+    return {owner, state, log, host, front, next, install};
+}
+
+test('a renumbered warm shelf keeps its displayed pixels and publishes an edited poster with the new fence', () => {
+    const {owner, state, log, host, front, next, install} = shelf();
+    owner.settled();
+    assert.ok(owner.publish());
+    assert.ok(front.isConnected);
+    assert.equal(front.dataset.paxDisplayedTile, next.id);
+    assert.equal(next.dataset.surfaceSubmittedRevision, undefined);
+    assert.equal(next.dataset.surfaceConfiguredGeneration, undefined);
+    next.submit('superseded edit');
+    state.coverage = 'forward';
+    state.fence = 2n;
+    owner.receive([{TextUpdate: {content: 'new title'}}]);
+    owner.settled();
+    next.retire();
+    next.remove();
+    const back = install(new next.constructor(), 2);
+    back.dataset.surfaceGeneration = '4';
+    state.coverage = 'reversal';
+    state.complete = 2n;
+    assert.equal(owner.publish(), false);
+    assert.ok(front.isConnected);
+    assert.equal(log.includes('TextUpdate'), false);
+    back.submit('edited poster');
+    state.fence = 3n;
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    state.complete = 3n;
+    assert.ok(owner.publish());
+    assert.equal(front.dataset.paxDisplayedTile, back.id);
+    assert.deepEqual(host.children, [front, back]);
+    assert.deepEqual(log.slice(-4), ['close superseded edit', 'TextUpdate', 'draw edited poster', 'input']);
+    owner.dispose();
+    assert.equal(front.isConnected, false);
+});
+
+test('a new owner, different raster, missing cell or ambiguous layer releases the outgoing picture', () => {
+    for (const invalidate of [
+        ({host, next}) => { host.dataset.scrollerId = '13'; next.dataset.hostSignature = 'scroller:13'; },
+        ({host}) => { host.isConnected = false; },
+        ({next}) => { next.closest = () => ({}); },
+        ({next}) => { next.dataset.tileKey = '1:0'; },
+        ({next}) => { next.dataset.tileOriginX = '0.25'; },
+        ({next}) => { next.dataset.logicalWidth = '41'; },
+        ({next}) => { next.dataset.expectedBackingWidth = '81'; },
+        ({next}) => { next.dataset.layerId = '2'; },
+        ({next}) => { next.remove(); },
+        ({next, install}) => { install(new next.constructor(), 4); },
+    ]) {
+        const fixture = shelf();
+        invalidate(fixture);
+        fixture.owner.settled();
+        assert.ok(fixture.owner.publish());
+        assert.equal(fixture.front.isConnected, false);
+    }
+});
+
+test('an unpublished move on the outgoing source cannot authorize bitmap reuse at its new position', () => {
+    const {owner, front, next} = shelf(source => { source.dataset.tileOriginX = '10'; });
+    next.dataset.tileOriginX = '10';
+    owner.settled();
+    assert.ok(owner.publish());
+    assert.equal(front.isConnected, false);
 });

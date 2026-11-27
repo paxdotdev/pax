@@ -57,7 +57,18 @@ type DisplayedTile = {
     element: HTMLCanvasElement;
     output: ImageBitmapRenderingContext;
     content?: string;
+    placement?: string;
 };
+
+// Capture the placement of the bitmap that actually reached the display. The
+// private source may already describe an unpublished resize when it retires.
+function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
+    const d = source.dataset;
+    if (!d.hostSignature?.startsWith('scroller:') || !d.tileKey || !d.surfaceSignature
+        || !d.transformSignature) return;
+    return JSON.stringify([d.hostSignature, d.tileKey, d.surfaceSignature, d.transformSignature,
+        d.tileOriginX, d.tileOriginY, d.logicalWidth, d.logicalHeight, d.densityClamped, source.style.zIndex]);
+}
 
 // The ordinary renderer determines which tiles need new pixels. An image is
 // transferred out of its private swap chain at submission, before another turn
@@ -81,17 +92,12 @@ export class WebPresentation {
             const output = element.getContext('bitmaprenderer');
             if (!output) throw new Error('Missing bitmap presentation context');
             element.className = source.className;
-            element.dataset.paxDisplayedTile = source.id;
-            element.dataset.layerId = source.dataset.layerId;
-            element.dataset.tileKey = source.dataset.tileKey;
             element.style.position = 'absolute';
             element.style.pointerEvents = 'none';
             element.style.zIndex = source.style.zIndex;
             source.after(element);
-            // A native delete can disconnect the host before its lease retires.
-            source.addEventListener('pax-tile-retirement', this.retire, {once: true});
             front = {element, output};
-            this.fronts.set(source, front);
+            this.bindFront(source, front);
         }
         const {element, output} = front;
         if (front.content !== tile.content) {
@@ -101,10 +107,40 @@ export class WebPresentation {
             element.style.width = logicalWidth + 'px';
             element.style.height = logicalHeight + 'px';
             front.content = tile.content;
+            front.placement = scrollerTilePlacement(source);
         }
         if (element.width !== tile.image.width) element.width = tile.image.width;
         if (element.height !== tile.image.height) element.height = tile.image.height;
         output.transferFromImageBitmap(tile.image);
+    }
+
+    private bindFront(source: HTMLCanvasElement, front: DisplayedTile) {
+        const d = front.element.dataset;
+        d.paxDisplayedTile = source.id;
+        d.layerId = source.dataset.layerId;
+        d.tileKey = source.dataset.tileKey;
+        // A native delete can disconnect the host before its lease retires.
+        source.addEventListener('pax-tile-retirement', this.retire, {once: true});
+        this.fronts.set(source, front);
+    }
+
+    private renumberedSource(front: DisplayedTile): HTMLCanvasElement | undefined {
+        const {element, placement} = front;
+        const host = element.parentElement;
+        if (!placement || !host?.isConnected || host.dataset.role !== 'scroller-canvas-host') return;
+        let source: HTMLCanvasElement | undefined;
+        for (const child of Array.from(host.children)) {
+            if (!(child instanceof HTMLCanvasElement) || child.dataset.paxBitmapFront === undefined
+                || child.dataset.tileKey !== element.dataset.tileKey) continue;
+            if (source) return;
+            source = child;
+        }
+        if (source && source.dataset.layerId !== element.dataset.layerId && !this.fronts.has(source)
+            && source.closest('[data-pax-private-tiles]') === this.root
+            && source.dataset.hostSignature === 'scroller:' + host.dataset.scrollerId
+            && Number(source.dataset.expectedBackingWidth) === element.width
+            && Number(source.dataset.expectedBackingHeight) === element.height
+            && scrollerTilePlacement(source) === placement) return source;
     }
 
     private retire = (event: Event) => {
@@ -251,13 +287,24 @@ export class WebPresentation {
         flushObservations(sealed.batch);
         this.apply(sealed.batch.messages);
         if (sealed.hidden) this.groups?.publish(sealed.hidden);
+        // An admitted island cell can acquire a new physical lease solely
+        // because another scroller was inserted. Keep its displayed bitmap in
+        // the same host. The incoming lease still owes its own GPU submission.
+        for (const front of this.retired) {
+            const source = this.renumberedSource(front);
+            if (source) {
+                front.content = undefined;
+                this.bindFront(source, front);
+            } else {
+                front.element.remove();
+            }
+        }
+        this.retired.clear();
         // Structural native work can retire an island and release its canvas.
         for (const tile of sealed.batch.tiles.values()) {
             if (current(tile)) this.display(tile);
             else tile.image.close();
         }
-        for (const front of this.retired) front.element.remove();
-        this.retired.clear();
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
         return true;

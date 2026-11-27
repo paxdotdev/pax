@@ -773,7 +773,10 @@ replacement bitmap is ready. The browser can clip the old scene to a smaller
 viewport while the engine prepares the new layout. When removing a scroller
 renumbers the canvas layers, the renderer prepares each tile for its incoming
 scroller. The outgoing scroller keeps its displayed pixels and hit targets until
-the browser publishes the replacement scene.
+the browser publishes the replacement scene. When a scroller keeps an
+installed tile and only its layer number changes, its displayed bitmap stays
+in place. A subsequent edit to the tile appears with the native updates and
+hit geometry for that frame.
 
 While visible drawing is pending, the host can settle changes raised by drawing
 or input at the current animation time. When repeated input changes a scene
