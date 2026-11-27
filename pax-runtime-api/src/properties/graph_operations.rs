@@ -3,13 +3,13 @@ use super::{private::PropertyId, properties_table::PropertyTable};
 impl PropertyTable {
     // marks dependencies of self dirty recursively
     pub fn dirtify_outbound(&self, id: PropertyId) {
-        let mut to_dirtify = self.with_property_data_mut(id, |data| {
+        let mut to_dirtify = self.with_invalidation_metadata(id, |data| {
             data.notify_readers();
             data.outbound.clone()
         });
 
         while let Some(dep_id) = to_dirtify.pop() {
-            let (needs_queue, is_cutoff) = self.with_property_data_mut(dep_id, |dep_data| {
+            let (needs_queue, is_cutoff) = self.with_invalidation_metadata(dep_id, |dep_data| {
                 if dep_id == id {
                     unreachable!("property cycle");
                 }

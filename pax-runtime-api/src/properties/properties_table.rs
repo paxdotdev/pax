@@ -479,6 +479,19 @@ impl PropertyTable {
         return_value
     }
 
+    // Dirtiness and dependency notifications contain only IDs and weak queues.
+    // Keep their updates in the slot. Evaluators, typed values and their destructors
+    // must still run outside the table borrow.
+    pub(super) fn with_invalidation_metadata<R>(
+        &self,
+        id: PropertyId,
+        update: impl FnOnce(&mut PropertyData) -> R,
+    ) -> R {
+        self.with_entry_mut(id, |entry| {
+            update(entry.data.as_mut().expect("property data is in use"))
+        })
+    }
+
     // Allows mutable access to the data associated with a property id.
     // WARNING while this method is being run, the entry corresponding to id
     // is not present in the table, and methods such as .get(), .set(), and
