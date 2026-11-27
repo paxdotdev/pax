@@ -479,6 +479,13 @@ pub trait RenderContext {
         false
     }
 
+    /// Certifies that ordinary drawing left no visible initialization, replay, or
+    /// submission to service. A backend can conservatively require another turn.
+    #[doc(hidden)]
+    fn ordinary_surface_work_drained(&self) -> bool {
+        false
+    }
+
     /// Submit one retained dirty surface against current host demand. A visible
     /// opportunity admits only tiles required by the current viewport.
     fn submit_deferred_surface(&mut self, _visible_only: bool) -> bool {

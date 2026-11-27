@@ -2801,6 +2801,25 @@ impl RenderContext for PaxGpuRenderer {
         self.flush_layer(layer, dirty_canvases, SurfaceFlush::Retain);
     }
 
+    fn ordinary_surface_work_drained(&self) -> bool {
+        // A host or asynchronous initializer can introduce a tile whose first
+        // replay has not been selected yet. Leave classification to the planner
+        // whenever it has outstanding assignments (including speculative ones).
+        self.prepare_surface_content
+            && self.changed_layers.borrow().is_empty()
+            && self.ready_layers.borrow().is_empty()
+            && self.replay_layers.borrow().is_empty()
+            && self.pending_layer_initializations.borrow().is_empty()
+            && self.layer_initializations_in_flight.get() == 0
+            && self
+                .backends
+                .borrow()
+                .iter()
+                .all(|state| matches!(state, RenderLayerState::Ready(_)))
+            && self.can_retain_visible_frame()
+            && self.visible_submissions_drained()
+    }
+
     fn visible_submissions_drained(&self) -> bool {
         Self::next_deferred_surface(&self.backends.borrow(), true).is_none()
     }
@@ -3882,6 +3901,23 @@ mod tests {
             replay_identity_priority(&layout, [("resident", "old")].into_iter()),
             i32::MAX
         );
+    }
+
+    #[test]
+    fn ordinary_completion_waits_for_initialization_and_replay() {
+        let renderer =
+            PaxGpuRenderer::new(|_, _| panic!("no GPU needed")).with_surface_content_preparation();
+        assert!(renderer.ordinary_surface_work_drained());
+        for state in [RenderLayerState::Pending, RenderLayerState::Failed] {
+            renderer.backends.borrow_mut().push(state);
+            assert!(!renderer.ordinary_surface_work_drained());
+            renderer.backends.borrow_mut().clear();
+        }
+        renderer.layer_initializations_in_flight.set(1);
+        assert!(!renderer.ordinary_surface_work_drained());
+        renderer.layer_initializations_in_flight.set(0);
+        renderer.replay_layers.borrow_mut().push(0);
+        assert!(!renderer.ordinary_surface_work_drained());
     }
 
     #[test]

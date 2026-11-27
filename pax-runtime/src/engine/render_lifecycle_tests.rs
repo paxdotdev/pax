@@ -151,6 +151,13 @@ impl RenderContext for RecordingRenderer {
         self.events.push(("retain", layer));
         self.retained_submissions.push(layer);
     }
+    fn ordinary_surface_work_drained(&self) -> bool {
+        self.cold_preparation
+            && self.jobs.is_empty()
+            && self.in_flight.is_empty()
+            && self.initializations.is_empty()
+            && self.visible_submissions_drained()
+    }
     fn visible_submissions_drained(&self) -> bool {
         self.retained_submissions
             .iter()
@@ -919,6 +926,34 @@ fn visible_completion_does_not_wait_for_a_failed_warm_flush() {
         !retry.visible_pending,
         "a warm retry cannot close the visible gate"
     );
+}
+
+#[test]
+fn ordinary_slice_reports_the_last_visible_draw_and_waits_for_its_followup() {
+    for (followup, failed) in [(false, false), (true, false), (false, true)] {
+        let (mut engine, mut renderer, nodes) = dirty_render_probe();
+        engine.render(&mut renderer);
+        renderer.cold_preparation = true;
+        renderer.ordinary_priorities.insert(1, 0);
+        if followup {
+            renderer.followups.insert(1, 1);
+        }
+        if failed {
+            renderer.failed_flushes.insert(1);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        engine.runtime_context.mark_canvas_node_dirty(nodes[0].id);
+        engine.runtime_context.set_canvas_dirty(1);
+        let mut state = surface_work::RenderWorkState::default();
+        state.begin(1);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 2.0, || clock.get());
+        assert_eq!(report.ordinary_layers, 1);
+        assert!(report.pending, "optional work still yields to the host");
+        assert_eq!(report.visible_pending, followup || failed);
+    }
 }
 
 #[test]

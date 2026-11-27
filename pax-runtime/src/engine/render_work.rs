@@ -502,8 +502,13 @@ impl PaxEngine {
         }
         // A failed warm flush must not hold publication of an already-drawn
         // viewport. Failed visible (or unclassified fallback) layers still do.
+        let finished_draw = state.yield_after_visible_draw
+            && report.pending
+            && report.units != 0
+            && report.preparation.visible_wait.is_none()
+            && self.runtime_context.can_present_settled_surfaces();
         report.visible_pending = report.blocker.is_some()
-            || !state.urgent_complete
+            || !(state.urgent_complete || finished_draw)
             || self
                 .runtime_context
                 .dirty_canvas_layers()
@@ -512,7 +517,14 @@ impl PaxEngine {
                 .any(|layer| {
                     rcs.ordinary_layer_priority(layer)
                         .is_none_or(|rank| rank <= 0)
-                });
+                })
+            || (!state.urgent_complete && !rcs.ordinary_surface_work_drained());
+        if !report.visible_pending && !state.urgent_complete {
+            // The last visible draw consumed the slice. Keep the host boundary
+            // before optional work without asking for an empty completion turn.
+            state.urgent_complete = true;
+            state.yield_after_visible_draw = false;
+        }
         report.elapsed_ms = now_ms() - start;
         report
     }
