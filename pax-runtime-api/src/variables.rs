@@ -107,12 +107,8 @@ impl Variable {
     pub(crate) fn new_from_common_property<T: CommonPropertyValue>(
         property: LocalProperty<T>,
     ) -> Self {
-        fn prepare_value<T: PropertyValue>(property: &UntypedProperty) {
-            LocalProperty::<T>::new_from_untyped(property.clone()).read(|_| ());
-        }
-
         let mut variable = Self::new_from_typed_property(property);
-        variable.prepare_value = Some(prepare_value::<T>);
+        variable.prepare_value = Some(UntypedProperty::prepare_value::<T>);
         variable
     }
 
@@ -126,7 +122,7 @@ impl Variable {
         if let Some(prepare_value) = self.prepare_value {
             prepare_value(&self.untyped_property);
         } else {
-            self.read_pax_value_ref(|_| ());
+            LazyCell::force(&self.converted_to_pax_value).prepare_value();
         }
     }
 

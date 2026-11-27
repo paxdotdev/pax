@@ -240,6 +240,13 @@ impl UntypedProperty {
         self.id
     }
 
+    // A preparation read still participates in dependency capture and publication.
+    // No caller needs to borrow the settled payload.
+    pub(crate) fn prepare_value<T: PropertyValue>(&self) {
+        super::reads::record(self.id);
+        PROPERTY_TABLE.with(|table| table.update_value::<T>(self.id));
+    }
+
     // Inspect storage as well as the adapter's declared type before rewrapping.
     pub(crate) fn has_value_type<T: PropertyValue>(&self) -> bool {
         PROPERTY_TABLE.with(|table| table.has_value_type::<T>(self.id))

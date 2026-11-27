@@ -235,6 +235,10 @@ impl<T: PropertyValue> LocalProperty<T> {
         PROPERTY_TABLE.with(|t| t.cancel_transitions::<T>(self.untyped.id));
     }
 
+    pub(crate) fn prepare_value(&self) {
+        self.untyped.prepare_value::<T>();
+    }
+
     /// Gets the currently stored value. Might be computationally
     /// expensive in a large reactivity network since this triggers
     /// re-evaluation of dirty property chains

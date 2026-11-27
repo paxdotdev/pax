@@ -578,7 +578,7 @@ impl PropertyGraph {
         let observed = local.clone();
         let effect = LocalProperty::computed_with_name(
             move || {
-                observed.read(|_| ());
+                observed.prepare_value();
             },
             &[local.untyped()],
             "shared property publication",

@@ -301,7 +301,14 @@ fn prepare_common_scope_evaluates_values_without_allocating_conversion_adapters(
         );
 
         input.set(60.0);
+        let observer = crate::properties::PropertyReadScope::enter(8);
         width.prepare();
+        let observed = observer.finish().unwrap();
+        for expected in [common.width.untyped(), input.untyped()] {
+            assert!(observed
+                .iter()
+                .any(|read| read.get_id() == expected.get_id()));
+        }
         assert_eq!(evaluations.get(), 2);
         assert_eq!(count(), slots);
         input.set(80.0);
