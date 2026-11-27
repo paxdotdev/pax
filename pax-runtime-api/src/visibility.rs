@@ -295,7 +295,6 @@ impl Relations {
                 return old.path.clone();
             }
         }
-        self.remove_key(key);
         self.stats.evaluations += 1;
         let contours = solid.compute_front_contours(plane);
         // Charge exactly one element per vertex and a closing element per contour.
@@ -315,24 +314,11 @@ impl Relations {
             + path.elements().len() * std::mem::size_of::<PathEl>();
         let path = Rc::new(path);
         if bytes > self.max_bytes || self.max_entries == 0 {
+            self.remove_key(key);
             self.stats.oversized += 1;
             return path;
         }
-        while self.records.len() >= self.max_entries || self.bytes + bytes > self.max_bytes {
-            let key = *self
-                .records
-                .iter()
-                .min_by_key(|(_, value)| value.used)
-                .unwrap()
-                .0;
-            self.remove_key(key);
-            self.stats.evictions += 1;
-        }
-        self.bytes += bytes;
-        for node in key.chart_nodes() {
-            *self.chart_nodes.entry(node).or_default() += 1;
-        }
-        self.records.insert(
+        let previous = self.records.insert(
             key,
             Relation {
                 mesh: Rc::downgrade(&solid.mesh),
@@ -344,6 +330,26 @@ impl Relations {
                 bytes,
             },
         );
+        if let Some(previous) = previous {
+            self.bytes -= previous.bytes;
+        } else {
+            for node in key.chart_nodes() {
+                *self.chart_nodes.entry(node).or_default() += 1;
+            }
+        }
+        self.bytes += bytes;
+        // The newest revision fits by itself. Evicting after replacement keeps
+        // both endpoint counts intact while this pair remains resident.
+        while self.records.len() > self.max_entries || self.bytes > self.max_bytes {
+            let key = *self
+                .records
+                .iter()
+                .min_by_key(|(_, value)| value.used)
+                .unwrap()
+                .0;
+            self.remove_key(key);
+            self.stats.evictions += 1;
+        }
         path
     }
 
