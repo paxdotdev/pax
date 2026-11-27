@@ -199,16 +199,17 @@ impl WgpuRenderer<'_> {
             };
             let bytes = bytemuck::bytes_of(&uniform);
             if let Some(resource) = &s.resource {
-                if s.last_uniform != bytes {
-                    self.render_backend.update_solid(resource, &uniform);
-                    self.resource_churn_stats.solid_uniform_updates += 1;
+                if s.last_uniform == bytes {
+                    continue;
                 }
+                self.render_backend.update_solid(resource, &uniform);
+                self.resource_churn_stats.solid_uniform_updates += 1;
             } else {
                 let (resource, bytes) = self.render_backend.create_solid(&s.pose.mesh, &uniform);
                 self.resource_churn_stats.solid_geometry_upload_bytes += bytes as u64;
                 s.resource = Some(resource);
             }
-            s.last_uniform = bytes.to_vec();
+            bytes.clone_into(&mut s.last_uniform);
         }
     }
 
