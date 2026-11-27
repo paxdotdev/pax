@@ -297,21 +297,17 @@ impl Relations {
         }
         self.remove_key(key);
         self.stats.evaluations += 1;
-        let mut path = BezPath::new();
-        // Coverage retention belongs here, not in per-mesh or per-pose histories.
-        for contour in solid.compute_front_contours(plane) {
+        let contours = solid.compute_front_contours(plane);
+        // Charge exactly one element per vertex and a closing element per contour.
+        let count = contours.iter().map(|points| points.len() + 1).sum();
+        let mut path = BezPath::with_capacity(count);
+        for contour in contours {
             path.move_to((contour[0][0], contour[0][1]));
             for p in &contour[1..] {
                 path.line_to((p[0], p[1]));
             }
             path.close_path();
         }
-        let path = BezPath::from_vec(
-            path.into_iter()
-                .collect::<Vec<_>>()
-                .into_boxed_slice()
-                .into_vec(),
-        );
         // Charge even shared index entries to each record to keep the existing byte ceiling.
         let bytes = std::mem::size_of::<Relation>()
             + std::mem::size_of::<RelationKey>()
