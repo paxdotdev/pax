@@ -271,6 +271,7 @@ impl<T: SharedPropertyValue> DormantAttachment for Dormant<T> {
             local,
             snapshot.revision,
             self.lifetime.borrow_mut().take(),
+            false,
         );
     }
 }
@@ -501,7 +502,7 @@ impl PropertyGraph {
         property.cell.subscribe(self.id(), &self.inner.inbox);
         let snapshot = property.cell.snapshot();
         let local = LocalProperty::new((*snapshot.value).clone());
-        self.insert(property, local.clone(), snapshot.revision, None);
+        self.insert(property, local.clone(), snapshot.revision, None, true);
         local
     }
 
@@ -545,7 +546,7 @@ impl PropertyGraph {
         self.record_owner(property.cell.id);
         self.inner.inbox.attach(property.cell.id);
         property.cell.subscribe(self.id(), &self.inner.inbox);
-        self.insert(&property, local, 0, None);
+        self.insert(&property, local, 0, None, false);
         property
     }
 
@@ -555,6 +556,7 @@ impl PropertyGraph {
         local: LocalProperty<T>,
         revision: u64,
         lifetime: Option<AttachmentLifetime<T>>,
+        from_current_snapshot: bool,
     ) {
         let seen = Rc::new(Cell::new(revision));
         let weak = Arc::downgrade(&property.cell);
@@ -583,7 +585,13 @@ impl PropertyGraph {
             &[local.untyped()],
             "shared property publication",
         );
-        super::register_effect_property(&effect);
+        if from_current_snapshot {
+            // The fresh literal already contains the cell's subscribed snapshot.
+            // Its publication observer first needs service after a real change.
+            PROPERTY_TABLE.with(|t| t.register_current_publication(effect.untyped.get_id()));
+        } else {
+            super::register_effect_property(&effect);
+        }
         self.inner.attachments.borrow_mut().insert(
             property.cell.id,
             Box::new(TypedAttachment {

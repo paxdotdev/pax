@@ -155,6 +155,34 @@ fn startup_profile_names_follow_rebinding_and_remain_graph_local() {
 }
 
 #[test]
+fn a_new_projection_publishes_on_its_first_change() {
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let shared = Property::new(7_u32);
+    let local = shared.local();
+    assert_eq!(local.get(), 7);
+    assert_eq!(pending_effect_count(), 0);
+    let source = LocalProperty::new(13_u32);
+    let input = source.clone();
+    local.replace_with_computed(move || input.get(), &[source.untyped()], None);
+    assert!(has_pending_effects());
+    drain_effects(16);
+    assert_eq!(shared.get(), 13);
+    source.set(21);
+    drain_effects(16);
+    let worker = shared.clone();
+    thread::spawn(move || {
+        assert_eq!(worker.get(), 21);
+        worker.set(34);
+    })
+    .join()
+    .unwrap();
+    assert_eq!(graph.import(), 1);
+    assert_eq!(local.get(), 34);
+    graph.close();
+}
+
+#[test]
 fn worker_publication_uses_shared_storage_and_only_owner_evaluates() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<Property<u32>>();

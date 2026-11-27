@@ -884,6 +884,15 @@ impl PropertyTable {
         self.property_map.borrow().len()
     }
 
+    // Called only for a new publication observer whose input was just copied
+    // from the shared cell. A clean observer queues normally on invalidation.
+    pub(super) fn register_current_publication(&self, id: PropertyId) {
+        self.with_entry_mut(id, |entry| {
+            entry.registered_effect = true;
+            entry.data.as_mut().expect("new publication observer").dirty = false;
+        });
+    }
+
     pub(crate) fn register_effect(&self, id: PropertyId) {
         self.register_effect_with_name(id, None);
     }
