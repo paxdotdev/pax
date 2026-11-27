@@ -462,6 +462,13 @@ after submitting each slice, using the same `RenderFrame` identity for every
 slice of that application frame. Standalone low-level submissions
 do not automatically acquire a runtime frame budget.
 
+When the last visible surface consumes the remaining budget, the WGPU backend
+can finish submission in that same turn. Outstanding initialization, replay,
+or visible drawing keeps ordinary rendering pending. The web host waits for
+GPU completion before publishing the frame’s canvas pixels, native updates,
+and hit geometry together. Custom backends can resume on the next turn to
+establish that their visible work has finished.
+
 The amount of work is therefore related to the dependencies and surfaces
 affected by a change. A single property write can still have a broad effect:
 resizing a container, removing an overlapping element, or changing a clip
