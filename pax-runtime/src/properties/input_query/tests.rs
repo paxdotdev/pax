@@ -1141,6 +1141,13 @@ fn displayed_local_shapes_follow_parent_poses_and_match_fresh_capture() {
         if step == 5 {
             native_scroll(&engine.runtime_context, &other, 5.);
         }
+        // An unrelated structural change can arrive in the same tick as a
+        // rigid pose, a custom shape change or a resize.
+        if (1..=3).contains(&step) {
+            engine
+                .runtime_context
+                .invalidate_input_topology(Some(other.id.to_u32()));
+        }
         engine.tick();
         calls.set(0);
         let next = publisher.capture(&engine.runtime_context).unwrap();

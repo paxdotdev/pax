@@ -792,9 +792,10 @@ fallback presents its raster updates directly through Canvas2D.
 An ordinary redraw on a tiled WebGPU layer
 submits visible tiles first. An offscreen tile retains its drawing and becomes urgent
 if scrolling exposes it. Moving a primitive with a local hit shape can reuse
-that shape at its new projected position. Resizing the primitive or changing
-its shape refreshes its hit geometry. Structural changes can take a full
-input-geometry capture, which can cause visible pauses on a complex page.
+that shape at its new projected position, including when another branch mounts
+in the same frame. The engine checks the new hit order and both parent
+relationships when the tree changes. Resizing a primitive or changing its
+shape refreshes its hit geometry.
 
 On macOS, native scene updates are applied during the chassis frame cycle,
 before that frame's GPU submission. Animated native controls therefore receive

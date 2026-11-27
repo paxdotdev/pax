@@ -1088,6 +1088,13 @@ impl Node {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TopologyReuse<'a> {
+    front: &'a CapturedInputView,
+    dirty: &'a HashSet<u32>,
+    geometry: &'a HashSet<u32>,
+}
+
 impl RuntimeContext {
     /// Captures a settled application's input shapes, clipping policy, order,
     /// scroll axes and mounted identities. No event callbacks run. Native
@@ -1097,7 +1104,7 @@ impl RuntimeContext {
         &self,
         limits: InputCaptureLimits,
         producer: &mut InputPublisher,
-        reuse: Option<(&CapturedInputView, &HashSet<u32>)>,
+        reuse: Option<TopologyReuse<'_>>,
     ) -> Result<CapturedInputView, InputCaptureError> {
         let _graph = self.property_graph.enter();
         if matches!(
@@ -1118,7 +1125,7 @@ impl RuntimeContext {
         let view = NEXT_VIEW
             .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .map_err(|_| InputCaptureError::IdentityExhausted)?;
-        let front = reuse.map(|(front, _)| front);
+        let front = reuse.map(|reuse| reuse.front);
         let mut nodes = front.map(|v| v.nodes.clone()).unwrap_or_default();
         let mut children = front.map(|v| v.children.clone()).unwrap_or_default();
         let mut scroll_indices = imbl::OrdSet::new();
@@ -1178,16 +1185,29 @@ impl RuntimeContext {
             let id = node.id.to_u32();
             // Subscriptions cover reactive inputs. Incarnation and both parent
             // relationships also govern the meaning of a retained record.
-            let retained = reuse.and_then(|(front, dirty)| {
-                let old = front.nodes.get(id as usize)?;
-                (!dirty.contains(&id)
-                    && old.mounted.as_ptr() == Rc::as_ptr(&node)
-                    && old.identity.mount_epoch == node.mount_epoch.get()
-                    && old.parent == parent_key
-                    && old.template_parent == template_key
-                    && old.retained_exit == retained_exit
-                    && producer.watches.get(&id)?.geometry.same_parent(&node))
-                .then(|| old.clone())
+            let retained = reuse.and_then(|reuse| {
+                let old = reuse.front.nodes.get(id as usize)?;
+                if reuse.dirty.contains(&id)
+                    || old.mounted.as_ptr() != Rc::as_ptr(&node)
+                    || old.identity.mount_epoch != node.mount_epoch.get()
+                    || old.parent != parent_key
+                    || old.template_parent != template_key
+                    || old.retained_exit != retained_exit
+                {
+                    return None;
+                }
+                let geometry = &mut producer.watches.get_mut(&id)?.geometry;
+                if !geometry.same_parent(&node) {
+                    return None;
+                }
+                if reuse.geometry.contains(&id) {
+                    let record = geometry.reuse_record(&node, old)?;
+                    if !Rc::ptr_eq(&record, old) {
+                        nodes.0.insert(id as usize, record.clone());
+                    }
+                    return Some(record);
+                }
+                Some(old.clone())
             });
             let record = match retained {
                 Some(record) => record,
@@ -1352,6 +1372,14 @@ impl GeometryInputs {
             next.geometry = node.presentation_geometry.get();
         }
         Some(next)
+    }
+
+    // Call only when every notification came from the checked geometry inputs.
+    fn reuse_record(&mut self, node: &Rc<ExpandedNode>, front: &Rc<Node>) -> Option<Rc<Node>> {
+        if self.unchanged(node, front) {
+            return Some(front.clone());
+        }
+        self.local_pose(node, front).map(Rc::new)
     }
 
     fn unchanged(&self, node: &Rc<ExpandedNode>, front: &Node) -> bool {
@@ -1627,8 +1655,8 @@ impl InputPublisher {
         // (slots, overlays, retained exits). Rediscover edges from the live tree;
         // only invalidated or newly related bodies need new property reads.
         if topology == TopologyChange::KnownOrigins {
-            dirty.extend(geometry);
-            return self.capture_topology(ctx, limits, Some(&dirty));
+            let geometry = geometry.into_iter().collect();
+            return self.capture_topology(ctx, limits, Some((&dirty, &geometry)));
         }
         if let Some(previous) = self
             .latest
@@ -1657,11 +1685,10 @@ impl InputPublisher {
                     && old.identity.mount_epoch == node.mount_epoch.get()
                 {
                     if let Some(watches) = self.watches.get_mut(&id) {
-                        if watches.geometry.unchanged(&node, old) {
-                            continue;
-                        }
-                        if let Some(updated) = watches.geometry.local_pose(&node, old) {
-                            poses.push((id, Rc::new(updated)));
+                        if let Some(record) = watches.geometry.reuse_record(&node, old) {
+                            if !Rc::ptr_eq(&record, old) {
+                                poses.push((id, record));
+                            }
                             continue;
                         }
                     }
@@ -1723,10 +1750,17 @@ impl InputPublisher {
         &mut self,
         ctx: &RuntimeContext,
         limits: InputCaptureLimits,
-        dirty: Option<&HashSet<u32>>,
+        changes: Option<(&HashSet<u32>, &HashSet<u32>)>,
     ) -> Result<Rc<CapturedInputView>, InputCaptureError> {
-        let previous = self.latest.take().filter(|_| dirty.is_some());
-        let reuse = previous.as_deref().zip(dirty);
+        let previous = self.latest.take().filter(|_| changes.is_some());
+        let reuse = previous
+            .as_deref()
+            .zip(changes)
+            .map(|(front, (dirty, geometry))| TopologyReuse {
+                front,
+                dirty,
+                geometry,
+            });
         if reuse.is_none() {
             self.watches.clear();
             self.changes = Default::default();
