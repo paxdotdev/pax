@@ -163,10 +163,19 @@ impl ToPaxValue for PaxValue {
     }
 }
 
+fn append_field_dependencies<T: ToPaxValue + crate::properties::SharedPropertyValue>(
+    field: &Property<T>,
+    dependencies: &mut Vec<crate::properties::UntypedProperty>,
+) {
+    let local = field.local();
+    dependencies.push(local.untyped());
+    dependencies.extend(local.get().nested_properties());
+}
+
 impl<T: ToPaxValue + crate::properties::SharedPropertyValue> ToPaxValue for Property<T> {
     fn nested_properties(&self) -> Vec<crate::properties::UntypedProperty> {
-        let mut dependencies = vec![self.local().untyped()];
-        dependencies.extend(self.local().get().nested_properties());
+        let mut dependencies = Vec::with_capacity(1);
+        append_field_dependencies(self, &mut dependencies);
         dependencies
     }
     fn to_pax_value(self) -> PaxValue {
@@ -284,7 +293,9 @@ macro_rules! layer_pax_value {
     ($ty:ident, $($field:ident),+) => {
         impl ToPaxValue for $ty {
             fn nested_properties(&self) -> Vec<crate::properties::UntypedProperty> {
-                let mut properties = Vec::new(); $(properties.extend(self.$field.nested_properties());)+ properties
+                let mut dependencies = Vec::new();
+                $(append_field_dependencies(&self.$field, &mut dependencies);)+
+                dependencies
             }
             fn to_pax_value(self) -> PaxValue {
                 PaxValue::Enum(Box::new((stringify!($ty).into(), "__layer".into(), vec![
