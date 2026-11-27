@@ -644,6 +644,28 @@ fn shared_cutoff_outputs_publish_only_accepted_values() {
 }
 
 #[test]
+fn replacing_the_last_queued_cutoff_releases_the_graphs_wait() {
+    let graph = PropertyGraph::new(|| {});
+    let _graph = graph.enter();
+    for copy_binding in [false, true] {
+        let input = LocalProperty::new(1_u32);
+        let read = input.clone();
+        let slot =
+            LocalProperty::computed_with_cutoff(move || read.get(), &[input.untyped()], u32::eq);
+        assert_eq!(slot.get(), 1);
+        input.set(2);
+        assert!(super::has_pending_effects());
+        if copy_binding {
+            slot.replace_with(LocalProperty::new(17));
+        } else {
+            slot.replace_with_literal(17, None);
+        }
+        assert!(!super::has_pending_effects());
+        assert_eq!(slot.get(), 17);
+    }
+}
+
+#[test]
 fn literal_replacement_disconnects_queued_cutoff_and_publishes_synchronously() {
     let graph = PropertyGraph::new(|| {});
     let _graph = graph.enter();

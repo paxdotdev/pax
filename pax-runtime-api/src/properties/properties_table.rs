@@ -567,7 +567,8 @@ impl PropertyTable {
         self.disconnect_inbound(source_id);
 
         // copy necessary internal state from target to source
-        self.with_property_data_mut(source_id, |source_property_data| {
+        let was_cutoff = self.with_property_data_mut(source_id, |source_property_data| {
+            let was_cutoff = source_property_data.cutoff_settler.is_some();
             self.with_property_data_mut(target_id, |target_property_data| {
                 // Copy over inbound, dirty state, and current value to source
                 source_property_data
@@ -605,9 +606,10 @@ impl PropertyTable {
                     }
                 }
             });
+            was_cutoff
         });
 
-        self.reconnect_replacement::<T>(source_id, defer_unobserved_cutoff);
+        self.reconnect_replacement::<T>(source_id, defer_unobserved_cutoff, was_cutoff);
 
         #[cfg(debug_assertions)]
         {
@@ -643,7 +645,8 @@ impl PropertyTable {
     ) {
         let literal = matches!(binding, PropertyType::Literal);
         self.disconnect_inbound(id);
-        self.with_property_data_mut(id, |data| {
+        let was_cutoff = self.with_property_data_mut(id, |data| {
+            let was_cutoff = data.cutoff_settler.is_some();
             data.inbound.clear();
             data.inbound.extend(dependencies.iter().map(|p| p.get_id()));
             data.owner_graph = super::shared_graph::current_graph_owner();
@@ -655,8 +658,9 @@ impl PropertyTable {
             let typed = data.typed_data::<T>();
             typed.value = value;
             typed.property_type = binding;
+            was_cutoff
         });
-        self.reconnect_replacement::<T>(id, false);
+        self.reconnect_replacement::<T>(id, false, was_cutoff);
         #[cfg(debug_assertions)]
         {
             let mut names = self.debug_names.borrow_mut();
@@ -679,27 +683,42 @@ impl PropertyTable {
         &self,
         id: PropertyId,
         defer_unobserved_cutoff: bool,
+        was_cutoff: bool,
     ) {
-        let (owner, presentation) = self.work_schedule(id);
-        if presentation {
-            self.queued_effects.borrow_mut().remove(&id);
-            self.queued_presentation_effects
-                .borrow_mut()
-                .reassign(id, owner);
-        } else {
-            self.queued_presentation_effects.borrow_mut().remove(&id);
-            self.queued_effects.borrow_mut().reassign(id, owner);
+        let registered = self.is_registered_effect(id);
+        let cutoff = self.is_cutoff(id);
+        if registered || was_cutoff {
+            let (owner, presentation) = self.work_schedule(id);
+            if registered {
+                if presentation {
+                    self.queued_effects.borrow_mut().remove(&id);
+                    self.queued_presentation_effects
+                        .borrow_mut()
+                        .reassign(id, owner);
+                } else {
+                    self.queued_presentation_effects.borrow_mut().remove(&id);
+                    self.queued_effects.borrow_mut().reassign(id, owner);
+                }
+            }
+            if was_cutoff {
+                // A property that loses its cutoff cannot settle pending work.
+                // Keeping its old entry can hold a presentation until the next drain.
+                if cutoff {
+                    self.queued_cutoffs.borrow_mut().reassign(id, owner);
+                } else {
+                    self.queued_cutoffs.borrow_mut().remove(&id);
+                }
+                self.queued_presentation_cutoffs.borrow_mut().remove(&id);
+            }
         }
-        self.queued_cutoffs.borrow_mut().reassign(id, owner);
-        self.queued_presentation_cutoffs.borrow_mut().remove(&id);
 
         // Reconnect the new dependencies and enqueue any dirty upstream cutoffs.
         self.connect_inbound(id);
 
-        if self.is_registered_effect(id) && self.is_cutoff(id) {
+        if registered && cutoff {
             panic!("cutoff properties cannot be registered as effects");
         }
-        if self.is_cutoff(id) && self.is_dirty(id) {
+        if cutoff && self.is_dirty(id) {
             let defer = defer_unobserved_cutoff
                 && self.with_property_data_mut(id, |p| {
                     p.outbound.is_empty()
@@ -716,7 +735,9 @@ impl PropertyTable {
         // know that something has changed
         self.dirtify_outbound(id);
 
-        self.enqueue_effect_if_registered(id);
+        if registered {
+            self.enqueue_effect(id);
+        }
     }
 
     // re-computes the value if dirty
@@ -818,8 +839,10 @@ impl PropertyTable {
         self.diagnostic_names.borrow_mut().remove(&id);
         let res = {
             self.unregister_effect(id);
-            self.queued_cutoffs.borrow_mut().remove(&id);
-            self.queued_presentation_cutoffs.borrow_mut().remove(&id);
+            if self.is_cutoff(id) {
+                self.queued_cutoffs.borrow_mut().remove(&id);
+                self.queued_presentation_cutoffs.borrow_mut().remove(&id);
+            }
             self.disconnect_outbound(id);
             self.disconnect_inbound(id);
             let Ok(mut sm) = self.property_map.try_borrow_mut() else {
