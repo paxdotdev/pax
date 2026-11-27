@@ -89,7 +89,7 @@ pub struct TypedPropertyData<T> {
     value: T,
     shared: Option<std::sync::Weak<super::shared_property::SharedCell<T>>>,
     publisher: Option<Rc<dyn Fn(T)>>,
-    transition_manager: Option<TransitionManager<T>>,
+    transition_manager: Option<Box<TransitionManager<T>>>,
     // Specialization data (computed/literal etc)
     property_type: PropertyType<T>,
 }
@@ -405,7 +405,11 @@ impl PropertyTable {
         self.with_property_data_mut(id, |property_data: &mut PropertyData| {
             let typed_data = property_data.typed_data::<T>();
             let transition_manager = typed_data.transition_manager.get_or_insert_with(|| {
-                TransitionManager::new(typed_data.value.clone(), curr_time, curr_millis)
+                Box::new(TransitionManager::new(
+                    typed_data.value.clone(),
+                    curr_time,
+                    curr_millis,
+                ))
             });
             if overwrite {
                 transition_manager.reset_transitions(curr_time, curr_millis);
