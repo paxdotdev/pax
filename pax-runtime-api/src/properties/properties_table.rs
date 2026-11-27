@@ -1,10 +1,4 @@
-use std::{
-    any::Any,
-    cell::RefCell,
-    collections::{HashMap, HashSet},
-    num::NonZeroU64,
-    rc::Rc,
-};
+use std::{any::Any, cell::RefCell, collections::HashMap, num::NonZeroU64, rc::Rc};
 
 use slotmap::SlotMap;
 #[cfg(debug_assertions)]
@@ -166,7 +160,6 @@ pub(crate) struct PropertyTable {
     debug_names: RefCell<SparseSecondaryMap<PropertyId, String>>,
     effect_debug_names: RefCell<HashMap<PropertyId, String>>,
     diagnostic_names: RefCell<HashMap<PropertyId, (u64, Rc<str>)>>,
-    effect_properties: RefCell<HashSet<PropertyId>>,
     queued_effects: RefCell<super::work_queue::WorkQueue>,
     queued_cutoffs: RefCell<super::work_queue::WorkQueue>,
     queued_presentation_cutoffs: RefCell<super::work_queue::WorkQueue>,
@@ -178,6 +171,8 @@ pub(crate) struct PropertyTable {
 
 // Reference-counted slotmap entry for one property id.
 pub struct Entry {
+    // Membership stays available while an evaluator temporarily owns the payload.
+    registered_effect: bool,
     ref_count: usize,
     data: Option<PropertyData>,
 }
@@ -355,6 +350,7 @@ impl PropertyTable {
                 panic!("couldn't create new property - table already borrowed");
             };
             let entry = Entry {
+                registered_effect: false,
                 ref_count: 1,
                 data: Some(PropertyData {
                     invalidation_events: None,
@@ -878,8 +874,8 @@ impl PropertyTable {
                 .borrow_mut()
                 .insert(id, debug_name.to_owned());
         }
-        self.effect_properties.borrow_mut().insert(id);
-        self.enqueue_effect_if_registered(id);
+        self.with_entry_mut(id, |entry| entry.registered_effect = true);
+        self.enqueue_effect(id);
     }
 
     pub(crate) fn has_pending_effects(&self) -> bool {
@@ -1169,14 +1165,19 @@ impl PropertyTable {
     }
 
     fn unregister_effect(&self, id: PropertyId) {
-        self.effect_properties.borrow_mut().remove(&id);
+        if !self.with_entry_mut(id, |entry| std::mem::take(&mut entry.registered_effect)) {
+            return;
+        }
         self.effect_debug_names.borrow_mut().remove(&id);
         self.queued_presentation_effects.borrow_mut().remove(&id);
         self.queued_effects.borrow_mut().remove(&id);
     }
 
     fn is_registered_effect(&self, id: PropertyId) -> bool {
-        self.effect_properties.borrow().contains(&id)
+        self.property_map
+            .borrow()
+            .get(id)
+            .is_some_and(|entry| entry.registered_effect)
     }
 
     pub(crate) fn is_cutoff(&self, id: PropertyId) -> bool {
