@@ -1552,12 +1552,12 @@ impl RuntimeContext {
 
     #[track_caller]
     pub fn mark_occlusion_dirty(&self) {
-        self.mark_occlusion_dirty_with_origin(None, true);
+        self.mark_occlusion_dirty_with_origin(None);
     }
 
     #[track_caller]
     pub(crate) fn mark_occlusion_dirty_for_node(&self, id: u32) {
-        self.mark_occlusion_dirty_with_origin(Some(id), true);
+        self.mark_occlusion_dirty_with_origin(Some(id));
     }
 
     #[track_caller]
@@ -1566,20 +1566,21 @@ impl RuntimeContext {
         origin: ExpandedNodeIdentifier,
         added: &ExpandedNode,
     ) {
-        // A newly attached child behind a closed presentation boundary cannot
-        // add a displayed hit or change its visible siblings' order. Opening
-        // the boundary invalidates the parent and subtree together. Reparenting,
-        // teardown, and geometry changes keep their own invalidations.
-        let changes_input = !self.visible_groups.borrow().may_have_parked_nodes()
-            || !self.behind_parked_presentation(added);
-        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()), changes_input);
+        // Both compositing and displayed input walk presentation children. Opening
+        // a group invalidates its root and parent together. Sibling layout changes
+        // and transfers keep their independent notifications.
+        if self.visible_groups.borrow().may_have_parked_nodes()
+            && !self.occlusion_state.borrow().contains_node(added.id.to_u32())
+            && self.behind_parked_presentation(added)
+        {
+            return;
+        }
+        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()));
     }
 
     #[track_caller]
-    fn mark_occlusion_dirty_with_origin(&self, node: Option<u32>, changes_input: bool) {
-        if changes_input {
-            self.invalidate_input_topology(node);
-        }
+    fn mark_occlusion_dirty_with_origin(&self, node: Option<u32>) {
+        self.invalidate_input_topology(node);
         self.occlusion_dirty.set(true);
         let mut state = self.occlusion_state.borrow_mut();
         state.structural = true;
@@ -1655,7 +1656,7 @@ impl RuntimeContext {
     }
 
     pub(crate) fn mark_node_occlusion_placement_dirty(&self, mut id: u32) {
-        loop {
+        let owner = loop {
             let Some(node) = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) else {
                 return;
             };
@@ -1668,10 +1669,18 @@ impl RuntimeContext {
             // so source animation does not look like a missing scene node.
             borrow_mut!(self.scene_geometry).invalidate_existing(id);
             let Some(owner) = node.render_source_owner() else {
-                break;
+                break node;
             };
             id = owner.to_u32();
             self.invalidate_clip_input(id);
+        };
+        // No current or previously displayed pixels depend on a new parked
+        // owner. Local geometry remains invalidated for synchronous reads.
+        if self.visible_groups.borrow().may_have_parked_nodes()
+            && !self.occlusion_state.borrow().contains_node(id)
+            && self.behind_parked_presentation(&owner)
+        {
+            return;
         }
         self.occlusion_dirty.set(true);
         self.occlusion_state.borrow_mut().dirty.insert(id);

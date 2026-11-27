@@ -2508,6 +2508,20 @@ mod tests {
         assert_eq!(ready.len(), 1);
         assert_eq!(ready[0].0, later.id.to_u32());
         assert_eq!(ready[0].2.len(), 1);
+        // Replay the attachment and placement notices while the child is still parked.
+        // Other work during a mount grant can legitimately move a displayed sibling.
+        let hidden = later.current_attached_children()[0].clone();
+        assert!(ctx.behind_parked_presentation(&hidden));
+        assert!(!ctx.take_occlusion_dirty());
+        ctx.mark_occlusion_dirty_for_attachment(later.id, &hidden);
+        ctx.mark_node_occlusion_placement_dirty(hidden.id.to_u32());
+        assert!(
+            !ctx.take_occlusion_dirty(),
+            "a parked child dirtied displayed occlusion"
+        );
+        crate::engine::occlusion::assert_full_rebuild_matches(&root, &ctx);
+        engine.tick(); // The full-rebuild oracle explicitly dirties the scene.
+
         assert!(ctx.collect_scene_lighting_for_layer(0).lights.is_empty());
         assert!(shell
             .mounted_presentation_children(&ctx)
@@ -2516,6 +2530,8 @@ mod tests {
         assert!(ctx.open_visible_group(ready[0].0, ready[0].1));
         engine.tick();
         assert_eq!(ctx.collect_scene_lighting_for_layer(0).lights.len(), 1);
+        crate::engine::occlusion::assert_full_rebuild_matches(&root, &ctx);
+        engine.tick(); // The full-rebuild oracle explicitly dirties the scene.
         let displayed = publisher.capture(&ctx).unwrap();
         {
             let _displayed = displayed.enter(&ctx, &HashMap::new()).unwrap();

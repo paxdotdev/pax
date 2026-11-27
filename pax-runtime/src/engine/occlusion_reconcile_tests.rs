@@ -1082,7 +1082,7 @@ fn occlusion_reads_mounted_branches_while_a_responsive_switch_is_pending() {
     }
 }
 
-fn assert_full_rebuild_matches(root: &Rc<ExpandedNode>, ctx: &RuntimeContext) {
+pub(in crate::engine) fn assert_full_rebuild_matches(root: &Rc<ExpandedNode>, ctx: &RuntimeContext) {
     let membership = |state: &OcclusionState| {
         let pairs = |map: &HashMap<u32, Vec<u32>>| {
             let mut pairs: Vec<_> = map

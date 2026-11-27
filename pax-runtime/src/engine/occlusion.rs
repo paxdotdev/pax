@@ -20,6 +20,8 @@ mod plan;
 #[cfg(test)]
 #[path = "occlusion_reconcile_tests.rs"]
 mod reconcile_tests;
+#[cfg(test)]
+pub(super) use reconcile_tests::assert_full_rebuild_matches;
 use plan::{Contribution, Mapping, PathInput};
 pub(crate) use plan::{MaskOutput, MaskPlan, MaskPlans};
 
