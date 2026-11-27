@@ -717,6 +717,9 @@ heading and background can appear while an embedded demo prepares its first
 frame. Content passed between the component's tags stays with its enclosing
 presentation, so a label projected onto a vector face appears with its backing.
 
+A measured change in a nested scroller's position gives newly exposed branches
+viewport priority, including when code sets the scroll position. The host can
+keep its existing animation allowance while the order of mount work changes.
 With the experimental indexed web admission policy, equally near visible work
 in different scrollers takes turns. For example, when both a gallery and an
 embedded shelf are visible, each can start mounting content during a short

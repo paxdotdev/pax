@@ -8,7 +8,7 @@ const source = readFileSync(new URL('../src/utils/background-admission.ts', impo
 
 test('a held submission lends bounded time across refreshes and settlement repays the debt', () => {
     const grants = [], module = {exports: {}};
-    let now = 0, pendingInput = false, legal = true, extra = 0;
+    let now = 0, pendingInput = false, legal = true, extra = 0, viewportRequests = 0;
     const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, require: () => ({sharedWorkBudget}),
@@ -16,15 +16,21 @@ test('a held submission lends bounded time across refreshes and settlement repay
         navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() {},
+        configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() { viewportRequests++; },
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         service_background_mounts(n) { grants.push(n); now += n + extra; return true; },
     };
     const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), false, () => {}, false, true);
-    admission.begin(); admission.enableInput(); admission.frame(1, now);
+    admission.begin();
+    admission.observedScroll(17, false);
+    assert.equal(viewportRequests, 0);
+    admission.enableInput(); admission.frame(1, now);
+    admission.observedScroll(17, false); admission.observedScroll(18, false);
+    assert.equal(viewportRequests, 1, 'a nested offset change enables viewport order without a gesture');
     admission.waitingForSubmission();
-    assert.deepEqual(grants, [], 'first reveal keeps its animation allowance');
+    assert.deepEqual(grants, [], 'programmatic movement keeps the foreground animation allowance');
     admission.observedScroll(4, true);
+    assert.equal(viewportRequests, 1);
     const wait = epoch => {admission.frame(epoch, now); admission.waitingForSubmission();};
     wait(1); wait(1); wait(2); wait(3);
     assert.deepEqual(grants, [1, 1], 'one unit per refresh and at most two milliseconds before settlement');

@@ -15,7 +15,7 @@ function inputPending() {
 export class BackgroundAdmission {
     private phase: 'prepared' | 'draining' | 'settling' | 'finished' = 'prepared';
     private input = false;
-    private spatial = false;
+    private viewportOrder: 'initial' | 'observed' | 'interactive' = 'initial';
     private previouslyServed = -1;
     private ticks = 0;
     private lastGrantTick = 0;
@@ -81,11 +81,18 @@ export class BackgroundAdmission {
         return true;
     }
     enableInput() { this.input = true; }
+    private get hasScrollInput() { return this.viewportOrder === 'interactive'; }
     observedScroll(id: number, page: boolean) {
-        if (!this.input || this.spatial || this.phase !== 'draining') return;
-        if (!page && (id !== this.gestureHost || performance.now()-this.gestureAt > 500)) return;
-        this.spatial = true;
-        this.chassis.prioritize_background_owners();
+        if (!this.input || this.hasScrollInput || this.phase !== 'draining') return;
+        // Any moved viewport can expose unmounted content, including a nested
+        // scrollbar jump. Gesture ownership separately controls the work allowance.
+        if (this.viewportOrder === 'initial') {
+            this.chassis.prioritize_background_owners();
+            this.viewportOrder = 'observed';
+        }
+        if (page || (id === this.gestureHost && performance.now() - this.gestureAt <= 500)) {
+            this.viewportOrder = 'interactive';
+        }
     }
     frame(epoch: number, timestamp: number) {
         this.epoch = epoch;
@@ -103,8 +110,8 @@ export class BackgroundAdmission {
     beforeTick() {
         this.ticks++;
         if (this.phase !== 'draining' || !this.input || this.previouslyServed === this.epoch || inputPending()) return;
-        if (!this.spatial && this.ticks - this.lastGrantTick < 8) return;
-        if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) this.grant(this.spatial ? mountAllowance : 0.5);
+        if (!this.hasScrollInput && this.ticks - this.lastGrantTick < 8) return;
+        if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) this.grant(this.hasScrollInput ? mountAllowance : 0.5);
     }
     afterTick(duration: number) {
         this.foregroundLate = duration >= framePeriod;
@@ -118,7 +125,7 @@ export class BackgroundAdmission {
     // scene stays frozen while detached attachments use spare time on this rAF.
     // Charge actual time until the next tick settles the resulting effects.
     waitingForSubmission() {
-        if (!this.prepareWhileWaiting || this.phase !== 'draining' || !this.input || !this.spatial ||
+        if (!this.prepareWhileWaiting || this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
             document.hidden || this.previouslyServed === this.epoch || inputPending() ||
             !this.chassis.admission_can_continue()) return;
         const cap = Math.min(1, mountAllowance - this.heldPreparationMs, this.slack());
@@ -131,11 +138,11 @@ export class BackgroundAdmission {
         const sameSubmission = fence === this.lastSubmittedFence;
         this.lastSubmittedFence = fence;
         if (this.phase !== 'draining' || !this.input || document.hidden || this.previouslyServed === this.epoch ||
-            fence === undefined || (!this.spatial && this.foregroundLate) || inputPending()) return;
+            fence === undefined || (!this.hasScrollInput && this.foregroundLate) || inputPending()) return;
         if (this.chassis.web_submission_complete(fence)) {
-            // The sealed frame reused finished pixels. Before the first scroll,
+            // The sealed frame reused finished pixels. Without active scroll input,
             // lend its remaining time only after foreground work had first service.
-            if (!this.spatial && sameSubmission && this.slack() > minimumSlack && this.chassis.admission_can_continue()) {
+            if (!this.hasScrollInput && sameSubmission && this.slack() > minimumSlack && this.chassis.admission_can_continue()) {
                 this.grant(mountAllowance);
             }
             return;
