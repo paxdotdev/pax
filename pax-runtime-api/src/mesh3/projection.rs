@@ -160,25 +160,26 @@ impl ConvexMesh {
         projection: MeshProjection,
         viewport: Option<Rect>,
     ) -> ProjectedSurface {
-        let planes = projection.planes(viewport);
-        // Both canonical meshes lie in the unit cube. The minimum of a clip
-        // plane on that cube lies at the corner opposite its normal.
-        let box_inside = planes.iter().enumerate().all(|(i, &(plane, _))| {
-            let corner = std::array::from_fn(|axis| if plane[axis] < 0. { 1. } else { -1. });
-            let minimum = evaluate(plane, corner);
-            if i == 0 {
-                minimum > 0.
-            } else {
-                minimum >= 0.
-            }
+        let mut planes = projection.planes(viewport);
+        let eye = planes[0].0;
+        // Every canonical vertex is in the unit cube. Remove only planes with
+        // strict interior clearance. An on-edge vertex needs its tile-edge tag,
+        // including after interpolation against another plane.
+        planes.retain(|&(plane, _)| {
+            let [x, y, z, offset] = plane;
+            let radius = x.abs() + y.abs() + z.abs();
+            let clearance = offset - radius;
+            // Leave room for roundoff through the sequence of at most eight clips.
+            !(clearance > 64. * f64::EPSILON * (offset.abs() + radius))
         });
-        let cut = !box_inside
+        if !planes.is_empty()
             && self.vertices.iter().any(|v| {
                 let p = v.position.map(f64::from);
-                evaluate(planes[0].0, p) <= 0.
-                    || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
-            });
-        let mut unbounded = false;
+                evaluate(eye, p) <= 0. || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
+            })
+        {
+            return self.clip_surface(projection, viewport, &planes);
+        }
         let vertices = self
             .vertices
             .iter()
@@ -188,68 +189,79 @@ impl ConvexMesh {
                     .unwrap_or([0.; 3])
             })
             .collect();
-        let clipped = cut.then(|| {
-            let mut triangles = Vec::new();
-            // Clipping adjacent faces reuses the same two polygon buffers.
-            let mut polygon = Vec::new();
-            let mut scratch = Vec::new();
-            'faces: for indices in self.indices.chunks_exact(3) {
-                polygon.clear();
-                polygon.extend(indices.iter().map(|i| ClipVertex {
-                    position: self.vertices[*i as usize].position.map(f64::from),
-                    edges: 0,
-                }));
-                for &(plane, edge) in &planes {
-                    clip_polygon(
-                        &polygon,
-                        &mut scratch,
-                        |v| evaluate(plane, v.position),
-                        |a, b, t| ClipVertex {
-                            position: interpolate(a.position, b.position, t),
-                            // A new corner also lies on any edge shared by the segment.
-                            edges: (a.edges & b.edges) | edge,
-                        },
-                    );
-                    std::mem::swap(&mut polygon, &mut scratch);
-                    if polygon.len() < 3 {
-                        break;
-                    }
-                }
-                if polygon.len() < 3 {
-                    continue;
-                }
-                for vertex in &mut polygon {
-                    let Some(mut projected) = projection.project(vertex.position) else {
-                        unbounded = true;
-                        continue 'faces;
-                    };
-                    if let Some(r) = viewport {
-                        for (axis, edge, coord) in [
-                            (0, LEFT, r.x0),
-                            (0, RIGHT, r.x1),
-                            (1, TOP, r.y0),
-                            (1, BOTTOM, r.y1),
-                        ] {
-                            if vertex.edges & edge != 0 {
-                                projected[axis] = coord;
-                            }
-                        }
-                    }
-                    vertex.position = projected;
-                }
-                for i in 1..polygon.len() - 1 {
-                    triangles.push([
-                        polygon[0].position,
-                        polygon[i].position,
-                        polygon[i + 1].position,
-                    ]);
-                }
-            }
-            triangles
-        });
         ProjectedSurface {
             vertices,
-            clipped,
+            clipped: None,
+            unbounded: false,
+        }
+    }
+
+    fn clip_surface(
+        &self,
+        projection: MeshProjection,
+        viewport: Option<Rect>,
+        planes: &[([f64; 4], u8)],
+    ) -> ProjectedSurface {
+        let mut unbounded = false;
+        let mut triangles = Vec::new();
+        // Clipping adjacent faces reuses the same two polygon buffers.
+        let mut polygon = Vec::new();
+        let mut scratch = Vec::new();
+        'faces: for indices in self.indices.chunks_exact(3) {
+            polygon.clear();
+            polygon.extend(indices.iter().map(|i| ClipVertex {
+                position: self.vertices[*i as usize].position.map(f64::from),
+                edges: 0,
+            }));
+            for &(plane, edge) in planes {
+                clip_polygon(
+                    &polygon,
+                    &mut scratch,
+                    |v| evaluate(plane, v.position),
+                    |a, b, t| ClipVertex {
+                        position: interpolate(a.position, b.position, t),
+                        // A new corner also lies on any edge shared by the segment.
+                        edges: (a.edges & b.edges) | edge,
+                    },
+                );
+                std::mem::swap(&mut polygon, &mut scratch);
+                if polygon.len() < 3 {
+                    break;
+                }
+            }
+            if polygon.len() < 3 {
+                continue;
+            }
+            for vertex in &mut polygon {
+                let Some(mut projected) = projection.project(vertex.position) else {
+                    unbounded = true;
+                    continue 'faces;
+                };
+                if let Some(r) = viewport {
+                    for (axis, edge, coord) in [
+                        (0, LEFT, r.x0),
+                        (0, RIGHT, r.x1),
+                        (1, TOP, r.y0),
+                        (1, BOTTOM, r.y1),
+                    ] {
+                        if vertex.edges & edge != 0 {
+                            projected[axis] = coord;
+                        }
+                    }
+                }
+                vertex.position = projected;
+            }
+            for i in 1..polygon.len() - 1 {
+                triangles.push([
+                    polygon[0].position,
+                    polygon[i].position,
+                    polygon[i + 1].position,
+                ]);
+            }
+        }
+        ProjectedSurface {
+            vertices: Vec::new(),
+            clipped: Some(triangles),
             unbounded,
         }
     }
@@ -578,10 +590,13 @@ mod tests {
                                 evaluate(planes[0].0, p) <= 0.
                                     || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
                             });
-                            assert_eq!(
-                                mesh.project_surface(projection, viewport).clipped.is_some(),
-                                cut
-                            );
+                            let pruned = mesh.project_surface(projection, viewport);
+                            assert_eq!(pruned.clipped.is_some(), cut);
+                            if cut {
+                                let full = mesh.clip_surface(projection, viewport, &planes);
+                                assert_eq!(pruned.clipped, full.clipped);
+                                assert_eq!(pruned.unbounded, full.unbounded);
+                            }
                         }
                     }
                 }
