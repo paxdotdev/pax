@@ -115,6 +115,60 @@ fn camera_clipped_mesh_depth_and_occlusion_match_local_triangle_rays() {
 }
 
 #[test]
+fn cut_faces_share_exact_chart_edges_and_keep_nearby_mesh_vertices() {
+    let mesh = ConvexMesh::cube();
+    let pose = Matrix::translate(Vector3::new(17.3, 13.7, 2.))
+        * Matrix::rotate_y(0.31)
+        * Matrix::rotate_z(0.29)
+        * Matrix::scale(Vector3::new(120., 80., 4.));
+    let projection = MeshProjection::new(pose.coeffs(), false).unwrap();
+    let behind = DepthPlane {
+        coefficients: [0., 0., -1000.],
+        ..Default::default()
+    };
+    for tile in [
+        Rect::new(0., -21.75, 32.5, 0.),
+        Rect::new(0., 0., 32.5, 21.75),
+    ] {
+        let faces = mesh
+            .projected(projection, Some(tile))
+            .front_contours(behind);
+        let points: Vec<_> = faces.iter().flatten().copied().collect();
+        for (axis, edge) in [(0, tile.x0), (0, tile.x1), (1, tile.y0), (1, tile.y1)] {
+            let on_edge: Vec<_> = points
+                .iter()
+                .filter(|p| (p[axis] - edge).abs() < 1e-10)
+                .collect();
+            assert!(!on_edge.is_empty());
+            assert!(
+                on_edge.iter().all(|p| p[axis] == edge),
+                "{axis} {edge}: {on_edge:?}"
+            );
+        }
+        for x in [tile.x0, tile.x1] {
+            for y in [tile.y0, tile.y1] {
+                assert!(points.contains(&[x, y]));
+            }
+        }
+    }
+
+    let gap = 2f64.powi(-40);
+    let shifted = Matrix::translate(Vector3::new(1. + gap, 0., 0.));
+    let projection = MeshProjection::new(shifted.coeffs(), false).unwrap();
+    let faces = mesh
+        .projected(projection, Some(Rect::new(0., 0., 2., 1.)))
+        .front_contours(behind);
+    assert_eq!(
+        faces
+            .iter()
+            .flatten()
+            .map(|p| p[0])
+            .fold(f64::INFINITY, f64::min),
+        gap
+    );
+}
+
+#[test]
 fn clipping_does_not_invent_an_occluding_cap() {
     let mesh = ConvexMesh::sphere(32, 16);
     // The near plane removes the front half. The surviving back is behind the

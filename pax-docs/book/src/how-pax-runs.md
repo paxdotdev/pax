@@ -391,10 +391,11 @@ determines occlusion on both sides of a tile boundary. Within a tile, WGPU
 checks larger solid masks first. It can skip a second mask when that solid's
 projected bounds miss every region where the first mask still lets the element
 paint. The check uses the current clipped triangles, including openings that
-appear when a camera, mesh, or hard clip moves. The renderer builds the mask's
-outer contour beyond both the tile and the projected faces. The tile attachment
-clips the result to its actual extent. This keeps rounding at a tile edge from
-exposing background pixels through a rotating solid.
+appear when a camera, mesh, or hard clip moves. Projected faces cut by a tile
+share the exact coordinate of that edge, including at corners. The renderer
+builds the mask's outer contour beyond both the tile and the projected faces.
+The tile attachment clips the result to its actual extent. Together these keep
+background pixels covered as a solid rotates across adjoining tiles.
 Projected solid bounds and depth ranges are retained with each immutable
 projection. Unclipped silhouettes use unique indexed vertices; camera or
 viewport cuts still use the surviving surface triangles. Small orthographic

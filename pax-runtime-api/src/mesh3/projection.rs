@@ -11,6 +11,17 @@ use std::rc::Rc;
 type Point = [f64; 3];
 type Triangle = [Point; 3];
 const BARYCENTRIC_EPSILON: f64 = 1e-9;
+const LEFT: u8 = 1;
+const RIGHT: u8 = 2;
+const TOP: u8 = 4;
+const BOTTOM: u8 = 8;
+
+#[derive(Clone, Copy)]
+struct ClipVertex {
+    position: Point,
+    // A cut on a tile edge must project back to that exact chart coordinate.
+    edges: u8,
+}
 
 /// Homogeneous solid projection. Camera clip equations stay in mesh coordinates
 /// when a projected scroller rebases x/y/w into its own canvas chart.
@@ -73,21 +84,21 @@ impl MeshProjection {
         }
     }
 
-    fn planes(self, viewport: Option<Rect>) -> Vec<[f64; 4]> {
+    fn planes(self, viewport: Option<Rect>) -> Vec<([f64; 4], u8)> {
         let w = row(self.matrix, 3);
-        let mut planes = vec![w];
+        let mut planes = vec![(w, 0)];
         if self.clip_depth {
             let [z, camera_w] = self.clip_rows;
-            planes.extend([camera_w, z, subtract(camera_w, z)]);
+            planes.extend([(camera_w, 0), (z, 0), (subtract(camera_w, z), 0)]);
         }
         if let Some(r) = viewport {
             let x = row(self.matrix, 0);
             let y = row(self.matrix, 1);
             planes.extend([
-                subtract(x, w.map(|v| v * r.x0)),
-                subtract(w.map(|v| v * r.x1), x),
-                subtract(y, w.map(|v| v * r.y0)),
-                subtract(w.map(|v| v * r.y1), y),
+                (subtract(x, w.map(|v| v * r.x0)), LEFT),
+                (subtract(w.map(|v| v * r.x1), x), RIGHT),
+                (subtract(y, w.map(|v| v * r.y0)), TOP),
+                (subtract(w.map(|v| v * r.y1), y), BOTTOM),
             ]);
         }
         planes
@@ -156,7 +167,8 @@ impl ConvexMesh {
             .collect();
         let planes = projection.planes(viewport);
         let cut = local.iter().any(|p| {
-            evaluate(planes[0], *p) <= 0. || planes.iter().any(|plane| evaluate(*plane, *p) < 0.)
+            evaluate(planes[0].0, *p) <= 0.
+                || planes.iter().any(|(plane, _)| evaluate(*plane, *p) < 0.)
         });
         let mut unbounded = false;
         let vertices = local
@@ -170,9 +182,21 @@ impl ConvexMesh {
             let mut scratch = Vec::new();
             'faces: for indices in self.indices.chunks_exact(3) {
                 polygon.clear();
-                polygon.extend(indices.iter().map(|i| local[*i as usize]));
-                for plane in &planes {
-                    clip_into(&polygon, *plane, &mut scratch);
+                polygon.extend(indices.iter().map(|i| ClipVertex {
+                    position: local[*i as usize],
+                    edges: 0,
+                }));
+                for &(plane, edge) in &planes {
+                    clip_polygon(
+                        &polygon,
+                        &mut scratch,
+                        |v| evaluate(plane, v.position),
+                        |a, b, t| ClipVertex {
+                            position: interpolate(a.position, b.position, t),
+                            // A new corner also lies on any edge shared by the segment.
+                            edges: (a.edges & b.edges) | edge,
+                        },
+                    );
                     std::mem::swap(&mut polygon, &mut scratch);
                     if polygon.len() < 3 {
                         break;
@@ -181,15 +205,31 @@ impl ConvexMesh {
                 if polygon.len() < 3 {
                     continue;
                 }
-                for point in &mut polygon {
-                    let Some(projected) = projection.project(*point) else {
+                for vertex in &mut polygon {
+                    let Some(mut projected) = projection.project(vertex.position) else {
                         unbounded = true;
                         continue 'faces;
                     };
-                    *point = projected;
+                    if let Some(r) = viewport {
+                        for (axis, edge, coord) in [
+                            (0, LEFT, r.x0),
+                            (0, RIGHT, r.x1),
+                            (1, TOP, r.y0),
+                            (1, BOTTOM, r.y1),
+                        ] {
+                            if vertex.edges & edge != 0 {
+                                projected[axis] = coord;
+                            }
+                        }
+                    }
+                    vertex.position = projected;
                 }
                 for i in 1..polygon.len() - 1 {
-                    triangles.push([polygon[0], polygon[i], polygon[i + 1]]);
+                    triangles.push([
+                        polygon[0].position,
+                        polygon[i].position,
+                        polygon[i + 1].position,
+                    ]);
                 }
             }
             triangles
@@ -466,21 +506,34 @@ fn subtract(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 fn clip_into(points: &[Point], plane: [f64; 4], result: &mut Vec<Point>) {
+    clip_polygon(points, result, |p| evaluate(plane, p), interpolate);
+}
+
+fn interpolate(a: Point, b: Point, t: f64) -> Point {
+    std::array::from_fn(|i| a[i] + t * (b[i] - a[i]))
+}
+
+fn clip_polygon<T: Copy>(
+    points: &[T],
+    result: &mut Vec<T>,
+    distance: impl Fn(T) -> f64,
+    cut: impl Fn(T, T, f64) -> T,
+) {
     result.clear();
     let Some(&last) = points.last() else {
         return;
     };
     let mut previous = last;
-    let mut before = evaluate(plane, previous);
+    let mut before = distance(previous);
     for &point in points {
-        let after = evaluate(plane, point);
-        if (before >= 0.) != (after >= 0.) {
-            let t = before / (before - after);
-            result.push(std::array::from_fn(|i| {
-                previous[i] + t * (point[i] - previous[i])
-            }));
+        let after = distance(point);
+        if (before < 0. && after > 0.) || (before > 0. && after < 0.) {
+            result.push(cut(previous, point, before / (before - after)));
         }
-        if after >= 0. {
+        if after == 0. {
+            // An existing vertex on this plane must inherit the same constraint as a crossing.
+            result.push(cut(point, point, 0.));
+        } else if after > 0. {
             result.push(point);
         }
         previous = point;
