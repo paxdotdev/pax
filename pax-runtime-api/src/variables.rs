@@ -126,7 +126,7 @@ impl Variable {
         if let Some(prepare_value) = self.prepare_value {
             prepare_value(&self.untyped_property);
         } else {
-            self.get_as_pax_value();
+            self.read_pax_value_ref(|_| ());
         }
     }
 
