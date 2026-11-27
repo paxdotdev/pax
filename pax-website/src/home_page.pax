@@ -71,7 +71,7 @@
                 selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height scene_progress={self.runtime_progress}/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(760, self.gallery_height))px} title="Simple meets powerful"
+            <ExampleHost id=gallery_row class="site_source_tab" width=100% height={(Math::max(760, self.gallery_height))px} title="Simple meets powerful"
                 sources={self.feature_gallery_sources} drawer_open=bind:self.gallery_source_open
                 inline_source_viewer={!self.compact_sources} selected_source=bind:self.gallery_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>

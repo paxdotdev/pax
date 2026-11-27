@@ -417,6 +417,8 @@ fn normalize_loop_scroll(scroll_x: f64, content_width: f64) -> f64 {
     }
 }
 
+pub(crate) const HEIGHT_SOURCE: &str = "gallery_content";
+
 /// The content-authored feature heap used on the Pax home page.
 #[pax]
 #[file("feature_gallery/gallery.pax")]
@@ -469,7 +471,7 @@ impl FeatureGallery {
         if !self._height_bound.get() {
             self._height_bound.set(crate::section_layout::bind_height(
                 ctx,
-                "gallery_content",
+                HEIGHT_SOURCE,
                 &self.content_height,
             ));
         }

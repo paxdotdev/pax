@@ -52,6 +52,8 @@ impl HomePage {
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         ctx.declare_projected_height("runtime_row", crate::runtime_section::HEIGHT_SOURCE)
             .expect("Paxflix row projects the runtime content stack");
+        ctx.declare_projected_height("gallery_row", crate::feature_gallery::HEIGHT_SOURCE)
+            .expect("gallery row projects the carousel content stack");
         let viewport = ctx.bounds_self.clone();
         let scroll = self.scroll_y.local();
         let hero = self.hero_height.local();
