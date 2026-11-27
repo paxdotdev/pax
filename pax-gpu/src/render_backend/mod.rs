@@ -3207,15 +3207,10 @@ impl<'w> RenderBackend<'w> {
         self.retained_encoder = Some(encoder);
     }
 
-    pub(crate) fn retain_stencil_resources(
-        &mut self,
-        active_signatures: &HashSet<u64>,
-        active_clip_ids: &HashSet<u32>,
-    ) {
-        self.stencil_renderer
-            .retain_cached_resources(active_signatures, active_clip_ids);
+    pub(crate) fn retain_stencil_resources(&mut self, active_signatures: &HashSet<u64>) {
+        self.stencil_renderer.retain_geometry(active_signatures);
         if let Some(surfaces) = &mut self.retained_surfaces {
-            surfaces.retain_stencil_resources(active_signatures, active_clip_ids);
+            surfaces.retain_stencil_resources(active_signatures);
         }
     }
 

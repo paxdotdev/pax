@@ -1573,17 +1573,16 @@ impl<'w> WgpuRenderer<'w> {
         self.retire_capture_scenes(&active);
         self.render_backend.retain_captures(&active);
         #[cfg_attr(not(feature = "3d"), allow(unused_mut))]
-        let (mut active_clip_signatures, mut active_clip_ids) =
-            collect_active_clip_resources(&self.scene, &self.clip_arena);
+        let mut active_clip_signatures =
+            collect_active_clip_signatures(&self.scene, &self.clip_arena);
         #[cfg(feature = "3d")]
         for key in self.composition_clip_keys() {
             if let Some(id) = self.clip_arena.key_to_id.get(key) {
-                active_clip_ids.insert(*id);
                 active_clip_signatures.insert(self.clip_arena.entries[id].geometry_signature);
             }
         }
         self.render_backend
-            .retain_stencil_resources(&active_clip_signatures, &active_clip_ids);
+            .retain_stencil_resources(&active_clip_signatures);
         self.finish_backend_frame(defer_submit);
         self.scene_dirty = false;
         self.transform_stack.truncate(1);
@@ -2768,17 +2767,16 @@ impl<'w> WgpuRenderer<'w> {
         }
 
         #[cfg_attr(not(feature = "3d"), allow(unused_mut))]
-        let (mut active_clip_signatures, mut active_clip_ids) =
-            collect_active_clip_resources(&self.scene, &self.clip_arena);
+        let mut active_clip_signatures =
+            collect_active_clip_signatures(&self.scene, &self.clip_arena);
         #[cfg(feature = "3d")]
         for key in self.composition_clip_keys() {
             if let Some(id) = self.clip_arena.key_to_id.get(key) {
-                active_clip_ids.insert(*id);
                 active_clip_signatures.insert(self.clip_arena.entries[id].geometry_signature);
             }
         }
         self.render_backend
-            .retain_stencil_resources(&active_clip_signatures, &active_clip_ids);
+            .retain_stencil_resources(&active_clip_signatures);
         self.finish_backend_frame(defer_submit);
     }
 
@@ -4537,24 +4535,22 @@ fn intersect_scissor_rects(left: ScissorRect, right: ScissorRect) -> ScissorRect
     }
 }
 
-fn collect_active_clip_resources(
+fn collect_active_clip_signatures(
     scene: &HashMap<u32, RetainedNode>,
     clip_arena: &ClipArena,
-) -> (HashSet<u64>, HashSet<u32>) {
+) -> HashSet<u64> {
     let mut signatures = HashSet::new();
-    let mut clip_ids = HashSet::new();
     for node in scene.values() {
         for clip in node.clip_stack() {
             let ClipReference::Stencil { clip_id } = clip else {
                 continue;
             };
-            clip_ids.insert(*clip_id);
             if let Some(entry) = clip_arena.get(*clip_id) {
                 signatures.insert(entry.geometry_signature);
             }
         }
     }
-    (signatures, clip_ids)
+    signatures
 }
 
 fn clip_stacks_match(left: &[ClipReference], right: &[ClipReference]) -> bool {

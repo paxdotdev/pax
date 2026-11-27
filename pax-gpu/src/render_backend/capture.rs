@@ -113,13 +113,9 @@ struct Vertex {
 }
 
 impl RetainedSurfaces {
-    pub(super) fn retain_stencil_resources(
-        &mut self,
-        signatures: &HashSet<u64>,
-        ids: &HashSet<u32>,
-    ) {
+    pub(super) fn retain_stencil_resources(&mut self, signatures: &HashSet<u64>) {
         for (_, stencil) in &mut self.stencils {
-            stencil.retain_cached_resources(signatures, ids);
+            stencil.retain_geometry(signatures);
         }
     }
 

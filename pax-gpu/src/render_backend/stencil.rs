@@ -7,27 +7,15 @@ use lyon::tessellation::VertexBuffers;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
-use wgpu::util::DeviceExt;
 use wgpu::{BufferUsages, Device, Queue, RenderPipeline};
-
-fn padded_u16_buffer(data: &[u16]) -> Vec<u16> {
-    if data.len() % 2 == 0 {
-        return data.to_vec();
-    }
-
-    let mut padded = Vec::with_capacity(data.len() + 1);
-    padded.extend_from_slice(data);
-    padded.push(0);
-    padded
-}
 
 fn has_drawable_stencil_geometry(index_count: u32) -> bool {
     index_count > 0
 }
 
 struct CachedStencilGeometry {
-    vertices_buffer: wgpu::Buffer,
-    indices_buffer: wgpu::Buffer,
+    buffer: wgpu::Buffer,
+    index_offset: u64,
     index_count: u32,
 }
 
@@ -76,7 +64,6 @@ pub struct StencilRenderer {
     stencil_layer: u32,
     stencil_geometry_stack: Vec<StencilStackEntry>,
     cached_geometry: HashMap<u64, CachedStencilGeometry>,
-    cached_clip_instances: HashMap<u32, wgpu::Buffer>,
     width: u32,
     height: u32,
     sample_count: u32,
@@ -215,7 +202,6 @@ impl StencilRenderer {
             stencil_layer: 0,
             stencil_geometry_stack: vec![],
             cached_geometry: HashMap::new(),
-            cached_clip_instances: HashMap::new(),
             stencil_bind_group,
             transforms,
         }
@@ -277,18 +263,11 @@ impl StencilRenderer {
                 vertex: wgpu::VertexState {
                     module: shader,
                     entry_point: Some("vs_main"),
-                    buffers: &[
-                        wgpu::VertexBufferLayout {
-                            array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![0 => Float32x2],
-                        },
-                        wgpu::VertexBufferLayout {
-                            array_stride: std::mem::size_of::<u32>() as wgpu::BufferAddress,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &wgpu::vertex_attr_array![1 => Uint32],
-                        },
-                    ],
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as wgpu::BufferAddress,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x2],
+                    }],
                     compilation_options: Default::default(),
                 },
                 fragment: Some(wgpu::FragmentState {
@@ -436,21 +415,30 @@ impl StencilRenderer {
         device: &Device,
         geometry: &VertexBuffers<Vertex, u16>,
     ) -> CachedStencilGeometry {
-        let vertices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Stencil Vertices"),
-            contents: bytemuck::cast_slice(&geometry.vertices),
-            usage: BufferUsages::VERTEX,
+        let vertices: &[u8] = bytemuck::cast_slice(&geometry.vertices);
+        let indices: &[u8] = bytemuck::cast_slice(&geometry.indices);
+        let index_offset = vertices.len() as u64;
+        let size =
+            (index_offset + indices.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+        // Each signature owns one immutable allocation. Earlier encoded draws
+        // can still refer to it after the clip takes on a different shape.
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Stencil geometry"),
+            size,
+            usage: BufferUsages::VERTEX | BufferUsages::INDEX,
+            mapped_at_creation: size != 0,
         });
-        let padded_indices = padded_u16_buffer(&geometry.indices);
-        let indices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Stencil Indices"),
-            contents: bytemuck::cast_slice(&padded_indices),
-            usage: BufferUsages::INDEX,
-        });
-
+        if size != 0 {
+            let mut mapped = buffer.slice(..).get_mapped_range_mut();
+            let (positions, rest) = mapped.split_at_mut(vertices.len());
+            positions.copy_from_slice(vertices);
+            rest[..indices.len()].copy_from_slice(indices);
+            drop(mapped);
+            buffer.unmap();
+        }
         CachedStencilGeometry {
-            vertices_buffer,
-            indices_buffer,
+            buffer,
+            index_offset,
             index_count: geometry.indices.len() as u32,
         }
     }
@@ -464,18 +452,6 @@ impl StencilRenderer {
         self.cached_geometry
             .entry(signature)
             .or_insert_with(|| Self::create_cached_geometry(device, geometry));
-    }
-
-    fn ensure_cached_clip_instance(&mut self, device: &Device, clip_id: u32) {
-        self.cached_clip_instances
-            .entry(clip_id)
-            .or_insert_with(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Stencil Clip Instance Buffer"),
-                    contents: bytemuck::bytes_of(&clip_id),
-                    usage: BufferUsages::VERTEX,
-                })
-            });
     }
 
     pub fn sync_stencil_stack(
@@ -575,7 +551,6 @@ impl StencilRenderer {
 
         for (clip, scissor) in clips {
             self.ensure_cached_geometry(device, clip.geometry_signature, clip.geometry);
-            self.ensure_cached_clip_instance(device, clip.clip_id);
             let entry = StencilStackEntry {
                 clip_id: clip.clip_id,
                 geometry_signature: clip.geometry_signature,
@@ -648,13 +623,6 @@ impl StencilRenderer {
         if !has_drawable_stencil_geometry(cached_geometry.index_count) {
             return;
         }
-        let Some(instance_buffer) = self.cached_clip_instances.get(&entry.clip_id) else {
-            log::error!(
-                "missing cached stencil clip instance for clip {}",
-                entry.clip_id
-            );
-            return;
-        };
         render_pass.set_bind_group(
             1,
             self.transforms
@@ -662,14 +630,17 @@ impl StencilRenderer {
                 .bind_group(entry.clip_id as usize / TRANSFORMS_PER_PAGE),
             &[],
         );
-        render_pass.set_vertex_buffer(0, cached_geometry.vertices_buffer.slice(..));
-        render_pass.set_vertex_buffer(1, instance_buffer.slice(..));
+        render_pass.set_vertex_buffer(
+            0,
+            cached_geometry.buffer.slice(..cached_geometry.index_offset),
+        );
         render_pass.set_index_buffer(
-            cached_geometry.indices_buffer.slice(..),
+            cached_geometry.buffer.slice(cached_geometry.index_offset..),
             wgpu::IndexFormat::Uint16,
         );
         render_pass.set_scissor_rect(x, y, width, height);
-        render_pass.draw_indexed(0..cached_geometry.index_count, 0, 0..1);
+        let slot = (entry.clip_id as usize % TRANSFORMS_PER_PAGE) as u32;
+        render_pass.draw_indexed(0..cached_geometry.index_count, 0, slot..slot + 1);
     }
 
     pub(crate) fn update_transforms(
@@ -694,8 +665,12 @@ impl StencilRenderer {
     pub fn retain_cached_resources(
         &mut self,
         active_signatures: &HashSet<u64>,
-        active_clip_ids: &HashSet<u32>,
+        _active_clip_ids: &HashSet<u32>,
     ) {
+        self.retain_geometry(active_signatures);
+    }
+
+    pub(super) fn retain_geometry(&mut self, active_signatures: &HashSet<u64>) {
         let stack_signatures: HashSet<u64> = self
             .stencil_geometry_stack
             .iter()
@@ -703,14 +678,6 @@ impl StencilRenderer {
             .collect();
         self.cached_geometry.retain(|signature, _| {
             active_signatures.contains(signature) || stack_signatures.contains(signature)
-        });
-        let stack_clip_ids: HashSet<u32> = self
-            .stencil_geometry_stack
-            .iter()
-            .map(|entry| entry.clip_id)
-            .collect();
-        self.cached_clip_instances.retain(|clip_id, _| {
-            active_clip_ids.contains(clip_id) || stack_clip_ids.contains(clip_id)
         });
     }
 

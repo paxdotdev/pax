@@ -16,10 +16,10 @@ struct VertexOutput {
 @vertex
 fn vs_main(
     @location(0) position: vec2<f32>,
-    @location(1) transform_id: u32,
+    @builtin(instance_index) transform_slot: u32,
 ) -> VertexOutput {
 	var out: VertexOutput;
-    let stencil_transform = stencil_transforms.transforms[transform_id % TRANSFORMS_PER_PAGE];
+    let stencil_transform = stencil_transforms.transforms[transform_slot];
     let t_p_x = position.x * stencil_transform.xx + position.y * stencil_transform.yx + stencil_transform.zx;
     let t_p_y = position.x * stencil_transform.xy + position.y * stencil_transform.yy + stencil_transform.zy;
     let h = projected_position(stencil_transform, position, vec2<f32>(t_p_x, t_p_y));
