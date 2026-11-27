@@ -31,10 +31,19 @@ pub struct CircuitSignal {
     pub active: bool,
     pub x: f64,
     pub y: f64,
+}
+
+#[pax]
+pub struct CircuitEmitter {
     pub color: Color,
     pub material: Material,
-    pub casts_light: bool,
 }
+
+const EMITTER_PALETTE: [(&str, Color); 3] = [
+    ("76F8FF", Color::CYAN),
+    ("FF82EA", Color::FUCHSIA),
+    ("FFF475", Color::YELLOW),
+];
 
 /// A retained hardware illustration; signal accents never rebuild its geometry.
 #[pax]
@@ -48,6 +57,8 @@ pub struct CircuitBoard {
     pub chips: Property<Vec<CircuitChip>>,
     pub traces: Property<Vec<CircuitTrace>>,
     pub signals: Property<Vec<CircuitSignal>>,
+    pub channels: Property<Vec<usize>>,
+    pub emitters: Property<Vec<CircuitEmitter>>,
     pub visible: Property<bool>,
     pub rotation_y: Property<f64>,
     pub face_opacity: Property<f64>,
@@ -61,8 +72,6 @@ pub struct CircuitBoard {
     pub tracks: Vec<traffic::Track>,
     #[pax(rust)]
     pub traffic: traffic::Traffic,
-    #[pax(rust)]
-    pub emitters: [Material; 3],
     #[pax(rust)]
     pub last_ms: f64,
     #[pax(rust)]
@@ -116,8 +125,15 @@ impl CircuitBoard {
         );
         self.wiring = wiring;
         self.tracks = routes.into_iter().map(traffic::Track::new).collect();
-        self.emitters =
-            ["76F8FF", "FF82EA", "FFF475"].map(|rgb| Material::emissive(Color::from_hex(rgb), 1.1));
+        let mut emitters: Vec<_> = EMITTER_PALETTE
+            .into_iter()
+            .map(|(rgb, color)| CircuitEmitter {
+                color,
+                material: Material::emissive(Color::from_hex(rgb), 1.1),
+            })
+            .collect();
+        emitters.push(CircuitEmitter::default());
+        self.emitters.set(emitters);
         self.chips.set(chips);
         self.update_signals(0);
     }
@@ -250,21 +266,18 @@ impl CircuitBoard {
             .advance(dt, &self.wiring, &self.tracks, |count| {
                 rand::thread_rng().gen_range(0..count)
             });
-        // Reuse the same ten paint nodes and five lights across emissions.
-        let mut signals: Vec<_> = (0..traffic::PACKET_SLOTS)
-            .map(|slot| CircuitSignal {
-                casts_light: slot % 2 == 0,
-                ..Default::default()
-            })
-            .collect();
+        // Moving a packet changes its position every tick. Its paint changes only
+        // when the slot is assigned a different channel or becomes inactive.
+        let mut signals = vec![CircuitSignal::default(); traffic::PACKET_SLOTS];
+        let mut channels = vec![EMITTER_PALETTE.len(); traffic::PACKET_SLOTS];
         for packet in &self.traffic.packets {
-            let channel = packet.id % 3;
-            let signal = &mut signals[packet.id % traffic::PACKET_SLOTS];
+            let slot = packet.id % traffic::PACKET_SLOTS;
+            let signal = &mut signals[slot];
             (signal.x, signal.y) = self.tracks[packet.route].point(self.traffic.progress(packet));
             signal.active = true;
-            signal.color = [Color::CYAN, Color::FUCHSIA, Color::YELLOW][channel].clone();
-            signal.material = self.emitters[channel].clone();
+            channels[slot] = packet.id % EMITTER_PALETTE.len();
         }
+        self.channels.set_if_neq(channels);
         self.signals.set(signals);
     }
 }

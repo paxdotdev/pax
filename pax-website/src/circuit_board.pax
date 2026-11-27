@@ -52,12 +52,12 @@
             if @gpu {
                 <Group width=100% height=100% @mount=self.enable_motion @tick=self.tick>
                     if self.visible && self.face_opacity > 0 {
-                        for signal in self.signals {
+                        for (signal, i) in self.signals {
                             <Ellipse x={(signal.x)px} y={(signal.y)px} z=2px width={signal.active ? 5px : 0px} height={signal.active ? 5px : 0px} anchor=50%
-                                fill={paint: BLACK, material: {signal.material}}/>
-                            if signal.casts_light {
+                                fill={paint: BLACK, material: {self.emitters[self.channels[i]].material}}/>
+                            if i %% 2 == 0 {
                                 <LightSource enabled={signal.active} x={(signal.x)px} y={(signal.y)px} width=1px height=1px anchor=50% z=6px
-                                    radius={(23.0 * self.board_scale / 100.0)px} intensity=9.0 color={signal.color}/>
+                                    radius={(23.0 * self.board_scale / 100.0)px} intensity=9.0 color={self.emitters[self.channels[i]].color}/>
                             }
                         }
                     }
