@@ -1814,15 +1814,22 @@ export class NativeElementPool {
             readiness.push([`${id}:${d.surfaceGeneration}:${d.surfaceContentRevision}`, Number(d.surfacePreparationLatency)]);
         });
         const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:observations,readiness});
-        if (this.mount && prepared.length) this.mount.dataset.surfacePreparationHorizon = String(prepared[0].horizonMs);
+        if (this.mount && prepared.length) {
+            const horizon = String(prepared[0].horizonMs);
+            if (this.mount.dataset.surfacePreparationHorizon !== horizon) {
+                this.mount.dataset.surfacePreparationHorizon = horizon;
+            }
+        }
         for (const p of prepared) {
             const c = candidates.get(p.id)!;
             const previous = c.hosts.canvasHost.dataset.preparationRejection;
             if (p.unavailableReason) {
-                if (previous !== p.unavailableReason) this.surfaceTrace?.record('preparation-branch-rejected', {
-                    id: p.id, reason: p.unavailableReason,
-                });
-                c.hosts.canvasHost.dataset.preparationRejection = p.unavailableReason;
+                if (previous !== p.unavailableReason) {
+                    this.surfaceTrace?.record('preparation-branch-rejected', {
+                        id: p.id, reason: p.unavailableReason,
+                    });
+                    c.hosts.canvasHost.dataset.preparationRejection = p.unavailableReason;
+                }
             } else if (previous) {
                 delete c.hosts.canvasHost.dataset.preparationRejection;
                 this.surfaceTrace?.record('preparation-branch-recovered', {id: p.id});
@@ -2072,8 +2079,11 @@ export class NativeElementPool {
             }
         }
         for (const host of hosts.values()) {
-            host.hosts.canvasHost.dataset.viewportVisible = String(
-                rectWidth(host.visibleBounds) > 0 && rectHeight(host.visibleBounds) > 0);
+            const visible = String(rectWidth(host.visibleBounds) > 0 && rectHeight(host.visibleBounds) > 0);
+            const canvasHost = host.hosts.canvasHost;
+            if (canvasHost.dataset.viewportVisible !== visible) {
+                canvasHost.dataset.viewportVisible = visible;
+            }
         }
         const pendingLayers = new Set<number>();
         const liveLayers = new Set(layerIds);
