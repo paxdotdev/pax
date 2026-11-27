@@ -764,6 +764,8 @@ contents to the toolbar without introducing a second scroll range. Changing widt
 for example by rotating the phone, measures a new layout viewport.
 You can start a page swipe over painted content. Taps and other pointer events
 use the same viewport coordinates as the visible scene, even far down the page.
+On mobile Safari, hit testing follows document scrolling while tile coverage
+follows the visible area as the browser chrome moves or the page is pinch-zoomed.
 For a drag inside that content, pass the event position directly to
 `ctx.local_point(...)`; do not add the document scroll offset yourself. Fixed
 siblings and the root Scroller's own clip remain in viewport space, and

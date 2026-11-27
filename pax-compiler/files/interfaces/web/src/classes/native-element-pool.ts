@@ -1731,7 +1731,7 @@ export class NativeElementPool {
     private surfaceHostViewportKey() {
         const v = window.visualViewport;
         return [window.innerWidth, window.innerHeight, window.scrollX, window.scrollY,
-            v?.width, v?.height, v?.offsetLeft, v?.offsetTop, v?.scale].join(":");
+            v?.width, v?.height, v?.offsetLeft, v?.offsetTop, v?.pageLeft, v?.pageTop, v?.scale].join(":");
     }
 
     private observeSurfaceHosts(viewportKey: string) {
@@ -1750,7 +1750,7 @@ export class NativeElementPool {
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
         let viewport = [0,0,window.innerWidth,window.innerHeight];
         if (isIOSWebKitBrowser() && this.activePageScrollScrollerId != null) {
-            const v = this.readVisiblePageViewport(), p = this.readPageScrollPosition();
+            const p = this.readPageScrollPosition(), v = this.readVisiblePageViewport(p);
             viewport = [p.scrollX + v.offsetX,p.scrollY + v.offsetY,
                 p.scrollX + v.offsetX + v.width,p.scrollY + v.offsetY + v.height];
         }
@@ -1930,8 +1930,8 @@ export class NativeElementPool {
         measure = (element: HTMLElement) => element.getBoundingClientRect(),
     ): { presentedBounds: AxisAlignedRect; presentedClipBounds: AxisAlignedRect } {
         if (isIOSWebKitBrowser() && this.activePageScrollScrollerId != null) {
-            const visibleViewport = this.readVisiblePageViewport();
             const pageScroll = this.readPageScrollPosition();
+            const visibleViewport = this.readVisiblePageViewport(pageScroll);
             const x = pageScroll.scrollX + visibleViewport.offsetX;
             const y = pageScroll.scrollY + visibleViewport.offsetY;
             const presentedClipBounds = {left: x, top: y,
@@ -2363,35 +2363,26 @@ export class NativeElementPool {
     }
 
     private readPageScrollPosition() {
-        let scrollingElement = document.scrollingElement as HTMLElement | null;
-        let visualViewport = window.visualViewport;
-        if (visualViewport != null) {
-            let pageTop = visualViewport.pageTop;
-            let pageLeft = visualViewport.pageLeft;
-            if (Number.isFinite(pageTop) && Number.isFinite(pageLeft)) {
-                let offsetX = visualViewport.offsetLeft;
-                let offsetY = visualViewport.offsetTop;
-                return {
-                    scrollX: pageLeft - offsetX,
-                    scrollY: pageTop - offsetY,
-                };
-            }
-        }
+        // Use the same document origin as client-coordinate input and DOM rectangles.
         return {
-            scrollX: scrollingElement?.scrollLeft ?? window.scrollX ?? 0,
-            scrollY: scrollingElement?.scrollTop ?? window.scrollY ?? 0,
+            scrollX: window.scrollX ?? document.scrollingElement?.scrollLeft ?? 0,
+            scrollY: window.scrollY ?? document.scrollingElement?.scrollTop ?? 0,
         };
     }
 
-    private readVisiblePageViewport() {
-        let root = document.documentElement;
-        let visualViewport = window.visualViewport;
+    private readVisiblePageViewport(pageScroll: {scrollX: number; scrollY: number}) {
+        const root = document.documentElement;
+        const visualViewport = window.visualViewport;
         if (visualViewport != null) {
             return {
                 width: visualViewport.width,
                 height: visualViewport.height,
-                offsetX: visualViewport.offsetLeft,
-                offsetY: visualViewport.offsetTop,
+                // WebKit can move its reported offset independently of the document.
+                // Anchor the visible tile window to the visual viewport's page position.
+                offsetX: Number.isFinite(visualViewport.pageLeft)
+                    ? visualViewport.pageLeft - pageScroll.scrollX : visualViewport.offsetLeft,
+                offsetY: Number.isFinite(visualViewport.pageTop)
+                    ? visualViewport.pageTop - pageScroll.scrollY : visualViewport.offsetTop,
             };
         }
         return {
@@ -2415,8 +2406,8 @@ export class NativeElementPool {
         // tile window on iOS Safari still follows the browser's visual viewport as toolbars move.
         // Feed that live visible viewport into the tiled root surface host without relaying it
         // through engine viewport updates, which would relayout the scene mid-gesture.
-        let visibleViewport = this.readVisiblePageViewport();
-        let pageScroll = this.readPageScrollPosition();
+        const pageScroll = this.readPageScrollPosition();
+        const visibleViewport = this.readVisiblePageViewport(pageScroll);
         let approvedScrollX = pageScroll.scrollX;
         let approvedScrollY = pageScroll.scrollY;
         if (this.presentedPageScrollY !== approvedScrollY) {
@@ -2598,8 +2589,8 @@ export class NativeElementPool {
             this.activePageScrollScrollerId = undefined;
             this.uninstallPageScrollActivityListeners();
             this.setDocumentPageScrollMode(false);
-            let visibleViewport = this.readVisiblePageViewport();
-            let pageScroll = this.readPageScrollPosition();
+            const pageScroll = this.readPageScrollPosition();
+            const visibleViewport = this.readVisiblePageViewport(pageScroll);
             this.chassis?.interrupt({
                 "VisualViewportUpdate": {
                     "width": visibleViewport.width,

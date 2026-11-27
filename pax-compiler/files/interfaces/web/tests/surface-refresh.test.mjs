@@ -12,7 +12,7 @@ const module = {exports: {}};
 const viewport = {devicePixelRatio: 1, innerWidth: 900, innerHeight: 700, scrollX: 0, scrollY: 0};
 vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
     module, exports: module.exports, require: surfaceRequire,
-    window: viewport, performance,
+    window: viewport, document: {documentElement: {}}, performance,
 });
 const {NativeElementPool} = module.exports;
 
@@ -483,12 +483,42 @@ test('continuations report nested exposure and local scrolling in the same obser
     }
 });
 
+test('delegated input uses the document scroll while tile coverage follows the visual viewport', () => {
+    const pool = Object.create(NativeElementPool.prototype);
+    const saved = {...viewport};
+    try {
+        Object.assign(viewport, {scrollX: 12, scrollY: 3520,
+            visualViewport: {width: 700, height: 887, offsetLeft: 5, offsetTop: 403,
+                pageLeft: 12, pageTop: 3520, scale: 1}});
+        const page = pool.readPageScrollPosition();
+        assert.equal(page.scrollX, 12);
+        assert.equal(page.scrollY, 3520);
+        const visible = pool.readVisiblePageViewport(page);
+        assert.equal(visible.offsetX, 0);
+        assert.equal(visible.offsetY, 0);
+        // A true pan in a zoomed viewport changes the visible tile window only.
+        Object.assign(viewport.visualViewport, {pageLeft: 17, pageTop: 3923, scale: 2});
+        const panned = pool.readVisiblePageViewport(page);
+        assert.equal(page.scrollX + panned.offsetX, 17);
+        assert.equal(page.scrollY + panned.offsetY, 3923);
+        assert.equal(panned.height, 887);
+        assert.equal(pool.readPageScrollPosition().scrollY, 3520);
+        delete viewport.visualViewport;
+        assert.equal(pool.readVisiblePageViewport(page).offsetY, 0);
+        assert.equal(pool.readVisiblePageViewport(page).height, viewport.innerHeight);
+    } finally {
+        delete viewport.visualViewport;
+        Object.assign(viewport, saved);
+    }
+});
+
 test('geometry observations expire on resize, plan/policy changes, and native patches', () => {
     const h = geometryHarness();
     h.pool.syncRenderSurfaceLayouts();
     const invalidations = [
         () => { viewport.innerWidth++; },
         () => { viewport.visualViewport = {width: 600, height: 500, offsetTop: 20, offsetLeft: 0, scale: 1.5}; },
+        () => { viewport.visualViewport.pageTop = 100; },
         () => { h.pool.chassis.layer_canvas_plan_generation = () => 2; },
         () => { h.pool.chassis.surface_policy_revision = () => 1; },
         () => { viewport.devicePixelRatio = 2; },
