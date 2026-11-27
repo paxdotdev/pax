@@ -286,7 +286,8 @@ impl PosedConvexMesh {
 /// Counterclockwise projected hull. Collinear/duplicate vertices are removed.
 pub fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
     points.retain(|p| p.iter().all(|v| v.is_finite()));
-    points.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    // Equal x coordinates, including -0 and +0, must be ordered by y.
+    points.sort_unstable_by(|a, b| a.partial_cmp(b).expect("finite coordinates"));
     points.dedup();
     if points.len() < 3 {
         return Vec::new();
@@ -297,7 +298,10 @@ pub fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
             while hull.len() >= 2 {
                 let a = hull[hull.len() - 2];
                 let b = hull[hull.len() - 1];
-                if (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 1e-12 {
+                // A tiny outward turn between nearly vertical sorted edges can
+                // still be an extreme point of a wide polygon. Applying an area
+                // cutoff at each turn can remove an entire corner.
+                if (b[0] - a[0]) * (p[1] - a[1]) > (b[1] - a[1]) * (p[0] - a[0]) {
                     break;
                 }
                 hull.pop();
@@ -320,6 +324,23 @@ pub fn convex_hull(mut points: Vec<[f64; 2]>) -> Vec<[f64; 2]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn almost_vertical_edges_keep_the_bottom_corner_of_a_wide_hull() {
+        let x = 0.8_f64;
+        let next_x = f64::from_bits(x.to_bits() + 1);
+        let points = vec![[x, -1.], [next_x, -2.], [next_x, -1.], [2., -2.], [3., 0.]];
+        let hull = convex_hull(points);
+        assert!(hull.contains(&[next_x, -2.]));
+    }
+
+    #[test]
+    fn signed_zero_sorts_as_one_vertical_edge() {
+        let hull = convex_hull(vec![[-0., -1.], [0., -2.], [0., -1.], [1., 0.]]);
+        assert_eq!(hull.len(), 3);
+        assert!(hull.contains(&[0., -2.]));
+    }
+
     fn identity() -> [f64; 16] {
         [
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,

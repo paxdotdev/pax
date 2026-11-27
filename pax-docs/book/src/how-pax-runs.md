@@ -397,8 +397,10 @@ builds the mask's outer contour beyond both the tile and the projected faces.
 The tile attachment clips the result to its actual extent. Together these keep
 background pixels covered as a solid rotates across adjoining tiles.
 Projected solid bounds and depth ranges are retained with each immutable
-projection. Unclipped silhouettes use unique indexed vertices; camera or
-viewport cuts still use the surviving surface triangles. Small orthographic
+projection. For an intact convex solid, the mask in front of a receiving plane
+is the convex hull of the front vertices and the mesh edges' intersections with
+that plane. Camera or viewport cuts use the surviving surface triangles so
+openings stay visible. Small orthographic
 ellipsoids can select a lower shared mesh detail level using a bounded geometric
 error estimate; see [opaque curved solids](layout-responsiveness.md#opaque-curved-solids).
 On web, opacity patches update existing SVG paths and clip groups; Apple reuses

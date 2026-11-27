@@ -468,33 +468,39 @@ impl ProjectedConvexMesh {
     pub fn compute_front_contours(&self, plane: DepthPlane) -> Vec<Vec<[f64; 2]>> {
         let [a, b, c] = plane.coefficients;
         let front = [-a, -b, 1., -c - 1e-7];
-        let mut clipped = Vec::new();
-        if self.surface().clipped.is_none() {
-            if self
-                .surface()
-                .vertices
-                .iter()
-                .all(|p| evaluate(front, *p) > 0.)
-            {
+        let surface = self.surface();
+        if surface.clipped.is_none() {
+            let vertices = &surface.vertices;
+            if vertices.iter().all(|p| evaluate(front, *p) > 0.) {
                 let hull = self.silhouette();
                 return if hull.len() < 3 { vec![] } else { vec![hull] };
             }
-            if self
-                .surface()
-                .vertices
-                .iter()
-                .all(|p| evaluate(front, *p) < 0.)
-            {
+            if vertices.iter().all(|p| evaluate(front, *p) < 0.) {
                 return vec![];
             }
+            // Intersecting an intact convex solid with one half-space creates
+            // vertices only on its original edges. Shared triangle edges need
+            // one intersection. Vertices on the plane already supply endpoints.
+            let distances: Vec<_> = vertices.iter().map(|p| evaluate(front, *p)).collect();
             let mut points = Vec::new();
-            for triangle in self.triangles() {
-                clip_into(&triangle, front, &mut clipped);
-                points.extend(clipped.iter().map(|p| [p[0], p[1]]));
+            for &index in &self.mesh.surface_vertices {
+                let i = index as usize;
+                if distances[i] >= 0. {
+                    points.push([vertices[i][0], vertices[i][1]]);
+                }
+            }
+            for &[a, b] in &self.mesh.edges {
+                let (a, b) = (a as usize, b as usize);
+                let (da, db) = (distances[a], distances[b]);
+                if (da < 0. && db > 0.) || (da > 0. && db < 0.) {
+                    let [x, y, _] = interpolate(vertices[a], vertices[b], da / (da - db));
+                    points.push([x, y]);
+                }
             }
             let hull = convex_hull(points);
             return if hull.len() < 3 { vec![] } else { vec![hull] };
         }
+        let mut clipped = Vec::new();
         self.triangles()
             .filter_map(|triangle| {
                 clip_into(&triangle, front, &mut clipped);
@@ -569,6 +575,77 @@ fn clip_polygon<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn intact_front_hull_matches_individually_clipped_triangles() {
+        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+            for tilt in [-0.7_f64, 0., 1.1] {
+                let (s, c) = tilt.sin_cos();
+                for perspective in [0., 0.15] {
+                    let matrix = [
+                        c,
+                        0.,
+                        s,
+                        perspective,
+                        0.,
+                        1.,
+                        0.,
+                        0.,
+                        -s,
+                        0.,
+                        c,
+                        0.,
+                        2.,
+                        -1.,
+                        0.,
+                        1.,
+                    ];
+                    let surface = mesh.projected(MeshProjection::new(matrix, false).unwrap(), None);
+                    assert!(surface.surface().clipped.is_none());
+                    for [a, b, z] in [
+                        [0., 0., -1.],
+                        [0., 0., 0.],
+                        [0., 0., 1.],
+                        [0.3, -0.4, 0.2],
+                        [0., 0., 10.],
+                        [0., 0., -10.],
+                    ] {
+                        let plane = DepthPlane {
+                            presentation_layer: 0,
+                            coefficients: [a, b, z - 1e-7],
+                            backface: false,
+                        };
+                        let front = [-a, -b, 1., -plane.coefficients[2] - 1e-7];
+                        let mut clipped = Vec::new();
+                        let mut points = Vec::new();
+                        for triangle in surface.triangles() {
+                            clip_into(&triangle, front, &mut clipped);
+                            points.extend(clipped.iter().map(|p| [p[0], p[1]]));
+                        }
+                        let reference = convex_hull(points);
+                        let actual = surface.front_contours(plane).pop().unwrap_or_default();
+                        assert_eq!(actual.is_empty(), reference.is_empty());
+                        // Convex polygons agree when their support agrees along every
+                        // edge normal from both polygons, including collinear splits.
+                        for hull in [&reference, &actual] {
+                            for (p, q) in hull.iter().zip(hull.iter().cycle().skip(1)) {
+                                let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
+                                let support = |vertices: &[[f64; 2]]| {
+                                    vertices
+                                        .iter()
+                                        .map(|v| dy * v[0] - dx * v[1])
+                                        .fold(f64::NEG_INFINITY, f64::max)
+                                };
+                                let difference = (support(&actual) - support(&reference)).abs();
+                                assert!(difference <= 1e-9 * dx.hypot(dy),
+                                    "support differs at tilt {tilt}, perspective {perspective}, depth {z}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn whole_mesh_clip_decisions_match_vertex_tests_at_camera_and_tile_edges() {
