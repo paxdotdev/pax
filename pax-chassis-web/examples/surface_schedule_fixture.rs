@@ -19,6 +19,7 @@ fn main() {
                     serde_json::from_value(snapshot).unwrap(),
                     &mut activity,
                     &mut latency,
+                    prepared.as_ref(),
                 )
                 .unwrap();
                 let value = serde_json::to_value(next.summaries()).unwrap();

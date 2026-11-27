@@ -2,8 +2,8 @@ import type {SurfaceCanvasDescriptor, LayerCanvasPlan} from './surface-host-poli
 
 export type SurfaceRank = {
     // Visible, moving-ahead, reversal-near, retained-trailing, stationary-near, forward-reserve,
-    // farther-preparation, outside-preparation. Ordering belongs to Rust.
-    coverage: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+    // farther-preparation, outside-preparation, ready return. Ordering belongs to Rust.
+    coverage: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
     distance: number;
     retained: boolean;
     ready?: boolean;

@@ -53,6 +53,8 @@ impl ScrollActivityTracker {
     /// Records a local scroll offset for a viewport with known extents. A
     /// displacement greater than one viewport on either axis starts a new
     /// motion sample. The next incremental offset establishes direction again.
+    /// Returns whether an existing observation in the same geometry was displaced
+    /// by that amount.
     pub fn observe_viewport(
         &mut self,
         id: u32,
@@ -60,15 +62,19 @@ impl ScrollActivityTracker {
         viewport: [f64; 2],
         now: f64,
         geometry: &str,
-    ) {
+    ) -> bool {
         if !now.is_finite() || !offset.iter().all(|v| v.is_finite()) {
             self.samples.remove(&id);
-            return;
+            return false;
         }
+        let jumped = self.samples.get(&id).is_some_and(|old| {
+            old.geometry == geometry
+                && (0..2)
+                    .any(|axis| (offset[axis] - old.offset[axis]).abs() > viewport[axis].max(1.0))
+        });
         let reset = self.samples.get(&id).map_or(true, |old| {
             old.geometry != geometry
-                || (0..2)
-                    .any(|axis| (offset[axis] - old.offset[axis]).abs() > viewport[axis].max(1.0))
+                || jumped
                 || now < old.at
                 || (now - old.at > 1000.0 && old.offset != offset)
         });
@@ -83,7 +89,7 @@ impl ScrollActivityTracker {
                     activity: ScrollActivity::default(),
                 },
             );
-            return;
+            return jumped;
         }
         let old = self.samples.get_mut(&id).unwrap();
         let dt = (now - old.at).max(1.0);
@@ -107,6 +113,7 @@ impl ScrollActivityTracker {
         }
         old.offset = offset;
         old.at = now;
+        false
     }
 
     pub fn get(&self, id: u32, now: f64) -> ScrollActivity {
@@ -147,6 +154,8 @@ pub enum Coverage {
     ForwardReserve,
     FartherPreparation,
     OutsidePreparation,
+    /// A submitted tile in the last viewport left by a disjoint scroll.
+    ReadyReturn,
 }
 
 #[derive(Clone, Debug)]
@@ -522,9 +531,14 @@ pub fn schedule_surfaces_with_demand(
         Coverage::ReversalNear => 1,
         _ => 2,
     });
+    let mut returns = Vec::new();
     for &index in &admission_order {
         let c = &candidates[index];
         let visible = c.coverage == Coverage::Visible;
+        if c.coverage == Coverage::ReadyReturn {
+            returns.push(index);
+            continue;
+        }
         let reason = if c.coverage == Coverage::OutsidePreparation {
             Some(DenialReason::OutsidePreparation)
         } else if out.admitted.len() >= budget.surfaces || (overloaded && !visible) {
@@ -582,6 +596,49 @@ pub fn schedule_surfaces_with_demand(
             }
             false
         });
+    }
+    // Keep previously visible pixels only after all ordinary work is funded.
+    // Reuse the existing optional allowance and borrowing headroom; these
+    // extra candidates must never allocate a cold surface or displace a grant.
+    let (return_slots, return_pixels) = budget
+        .borrowing_limit
+        .unwrap_or((budget.surfaces, budget.backing_pixels));
+    let mut history_pixels = 0u64;
+    // At equal priority preserve more submitted tiles inside the same allowance.
+    returns.sort_by_key(|&i| candidates[i].backing_pixels);
+    for index in returns {
+        let c = &candidates[index];
+        let cost = c.backing_pixels;
+        let reason = if !c.retained || !c.ready || cost == 0 {
+            Some(DenialReason::OutsidePreparation)
+        } else if overloaded || out.admitted.len() >= return_slots.min(budget.surfaces) {
+            Some(DenialReason::PreparationCapacity)
+        } else if cost
+            > return_pixels
+                .min(budget.backing_pixels)
+                .saturating_sub(out.backing_pixels)
+        {
+            Some(DenialReason::BackingPixels)
+        } else if cost > budget.optional_pixels.saturating_sub(history_pixels)
+            || (budget.borrowing_limit.is_none()
+                && cost > budget.optional_pixels.saturating_sub(out.optional_pixels))
+        {
+            Some(DenialReason::OptionalPixels)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            out.denied.push((index, reason));
+        } else {
+            let available = budget.optional_pixels.saturating_sub(out.optional_pixels);
+            if cost > available {
+                out.borrowed_other_pixels += cost;
+            }
+            out.admitted.push(index);
+            out.backing_pixels += cost;
+            out.optional_pixels += cost;
+            history_pixels += cost;
+        }
     }
     // Residency protection and borrowing change membership, not execution rank.
     let admitted: HashSet<_> = out.admitted.iter().copied().collect();
@@ -912,6 +969,42 @@ mod tests {
         assert_eq!(t.get(2, 300.0).direction[0], 0.0);
         t.observe(1, [0.0, 400.0], 5000.0, "a");
         assert_eq!(t.get(1, 5000.0).direction[1], 0.0);
+    }
+
+    #[test]
+    fn submitted_return_tiles_only_use_capacity_left_after_normal_preparation() {
+        let mut past = candidate("past", 1, Coverage::ReadyReturn);
+        past.retained = true;
+        past.ready = true;
+        past.backing_pixels = 12;
+        let mut input = [
+            candidate("ahead", 1, Coverage::MovingAhead),
+            candidate("visible", 1, Coverage::Visible),
+            candidate("reverse", 1, Coverage::ReversalNear),
+            past.clone(),
+            past.clone(),
+        ];
+        input[..3].iter_mut().for_each(|c| c.backing_pixels = 10);
+        input[4].id = "past2".into();
+        let mut budget = SurfaceBudget {
+            surfaces: 8,
+            backing_pixels: 100,
+            optional_pixels: 20,
+            borrowing_limit: Some((6, 85)),
+        };
+        let room = schedule_surfaces(&input, budget);
+        assert_eq!(room.admitted, [1, 0, 2, 3]);
+        assert_eq!((room.backing_pixels, room.optional_pixels), (42, 32));
+        budget.borrowing_limit = Some((3, 85));
+        assert_eq!(schedule_surfaces(&input, budget).admitted, [1, 0, 2]);
+        budget.borrowing_limit = Some((6, 41));
+        assert_eq!(schedule_surfaces(&input, budget).admitted, [1, 0, 2]);
+        budget.borrowing_limit = None;
+        assert_eq!(schedule_surfaces(&input, budget).admitted, [1, 0, 2]);
+        budget.optional_pixels = 45;
+        input[3].ready = false;
+        input[4].retained = false;
+        assert_eq!(schedule_surfaces(&input, budget).admitted, [1, 0, 2]);
     }
 
     #[test]

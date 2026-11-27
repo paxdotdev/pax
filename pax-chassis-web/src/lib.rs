@@ -2236,6 +2236,7 @@ impl PaxChassisWeb {
             snapshot,
             &mut self.surface_activity.borrow_mut(),
             &mut self.surface_preparation_latency.borrow_mut(),
+            self.surface_preparation.borrow().as_ref(),
         )
         .map_err(JsValue::from_str)?;
         if let Some((viewport, observed)) = mount_inputs {
@@ -2352,17 +2353,40 @@ impl PaxChassisWeb {
                             surfaces: Vec::new(),
                         });
                     }
-                    let coverage = prepared_plan.prepared;
-                    pax_runtime::engine::layer_tiling::scroller_canvas_plan_for_coverage_at_origin(
-                        layer,
-                        host_signature,
-                        host.content,
-                        host.content_origin,
-                        host.geometry.viewport,
-                        coverage,
-                        dpr,
-                        engine.scroller_tiling_policy,
-                    )
+                    use pax_runtime::engine::{
+                        layer_tiling::scroller_canvas_plan_for_coverage_at_origin,
+                        surface_scheduling::CoverageRect,
+                    };
+                    let plan_for = |coverage, signature| {
+                        scroller_canvas_plan_for_coverage_at_origin(
+                            layer,
+                            signature,
+                            host.content,
+                            host.content_origin,
+                            host.geometry.viewport,
+                            coverage,
+                            dpr,
+                            engine.scroller_tiling_policy,
+                        )
+                    };
+                    let returning = prepared
+                        .return_region(scroller_id)
+                        .map(|region| plan_for(region, host_signature.clone()));
+                    let mut plan = plan_for(prepared_plan.prepared, host_signature);
+                    if let Some(returning) = returning {
+                        // Enumerate two small rectangles. A long jump must never
+                        // allocate descriptors for the intervening scroll range.
+                        plan.surfaces
+                            .extend(returning.surfaces.into_iter().filter(|s| {
+                                !prepared_plan.prepared.intersects(CoverageRect {
+                                    left: s.left,
+                                    top: s.top,
+                                    right: s.left + s.width,
+                                    bottom: s.top + s.height,
+                                })
+                            }));
+                    }
+                    plan
                 } else {
                     // A translated pane needs the matching preparation transaction;
                     // the legacy modulo-slot fallback uses a different tile identity.

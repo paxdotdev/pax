@@ -1836,9 +1836,11 @@ export class NativeElementPool {
             }
             const [left,top,right,bottom] = p.visible;
             c.visibleBounds = {left,top,right,bottom};
+            const hasPreparedArea = p.prepared[2] > p.prepared[0] && p.prepared[3] > p.prepared[1];
             c.intent = right > left && bottom > top ? 'active'
-                : p.prepared[2] > p.prepared[0] && p.prepared[3] > p.prepared[1] ? 'prewarm' : 'cold';
+                : hasPreparedArea || p.returnRegion !== undefined ? 'prewarm' : 'cold';
             c.coverageKey = `${p.unavailableReason ?? ''}|${p.prepared.join(',')}`;
+            if (p.returnRegion) c.coverageKey += `|${p.returnRegion.join(',')}`;
         }
         if (this.surfaceTrace) this.recordSurfaceFramePhase("surface.prepare",
             performance.now() - prepareStart);

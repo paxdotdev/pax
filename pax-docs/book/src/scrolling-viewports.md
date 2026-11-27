@@ -992,6 +992,12 @@ reserve direction, and new moving branches precede paused reserves.
 On the web, a single observed displacement greater than the scroller's viewport
 on either axis resets its direction. Canvas preparation and staged mounting use
 the landing viewport's stationary margins until the next incremental scroll.
+After a jump between disjoint views, the web compositor can retain compatible
+tiles from the previous viewport and its visible nested scrollers for up to
+five seconds. It gives current preparation its full allowance first. Returning
+to a previously drawn shelf can therefore show its existing artwork immediately.
+Pressure on canvas slots or backing pixels, a changed tile, or another jump can
+release that artwork. A first visit to a shelf still needs its content to mount.
 An offscreen child inherits the ancestor's exposure,
 not additional independent-axis overscan. The opposite direction uses the
 one-viewport reverse buffer rather than the six-viewport forward reserve. These are capacity-limited candidate

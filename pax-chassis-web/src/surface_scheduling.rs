@@ -80,6 +80,10 @@ pub(crate) struct PreparedTransaction {
     pub now: f64,
     pub hosts: BTreeMap<u32, PreparationHost>,
     pub plans: BTreeMap<u32, PreparedHost>,
+    // The last nonoverlapping viewport, in this host's content coordinates.
+    // Its rectangle suggests reuse. Current tile descriptors and submission
+    // state decide whether any backing is actually eligible.
+    return_regions: BTreeMap<u32, (CoverageRect, f64)>,
 }
 
 #[derive(Serialize)]
@@ -89,12 +93,79 @@ pub(crate) struct PreparedSummary {
     visible: [f64; 4],
     required: [f64; 4],
     prepared: [f64; 4],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    return_region: Option<[f64; 4]>,
     horizon_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<&'static str>,
 }
 
 impl PreparedTransaction {
+    pub fn return_region(&self, id: u32) -> Option<CoverageRect> {
+        self.return_regions.get(&id).map(|&(region, _)| region)
+    }
+
+    fn remember_returns(&mut self, previous: &Self, mut jumps: HashSet<u32>) {
+        const RETURN_WINDOW_MS: f64 = 5_000.;
+        if (jumps.is_empty() && previous.return_regions.is_empty())
+            || self.now < previous.now
+            || self.now - previous.now > RETURN_WINDOW_MS
+        {
+            return;
+        }
+        jumps.retain(|id| {
+            previous
+                .plans
+                .get(id)
+                .zip(self.plans.get(id))
+                .is_some_and(|(old, new)| {
+                    old.required.has_area()
+                        && new.required.has_area()
+                        && !old.required.intersects(new.required)
+                })
+        });
+        for (&id, plan) in &self.plans {
+            let Some(old_plan) = previous.plans.get(&id) else {
+                continue;
+            };
+            let host = &self.hosts[&id];
+            let old = &previous.hosts[&id];
+            if plan.unavailable_reason.is_some()
+                || old_plan.unavailable_reason.is_some()
+                || host.geometry.parent != old.geometry.parent
+                || host.geometry.viewport != old.geometry.viewport
+                || host.content != old.content
+                || host.content_origin != old.content_origin
+            {
+                continue;
+            }
+            let mut ancestor = Some(id);
+            let mut displaced = false;
+            if !jumps.is_empty() {
+                while let Some(owner) = ancestor {
+                    if jumps.contains(&owner) {
+                        displaced = true;
+                        break;
+                    }
+                    ancestor = self.hosts[&owner].geometry.parent;
+                }
+            }
+            if displaced {
+                // A parent's jump can remove a shelf from view without changing
+                // the shelf's own scroll offset. Its submitted pixels were part
+                // of the same displayed viewport.
+                if old_plan.required.has_area() && !plan.required.intersects(old_plan.required) {
+                    self.return_regions
+                        .insert(id, (old_plan.required, self.now));
+                }
+            } else if let Some(&(region, at)) = previous.return_regions.get(&id) {
+                if self.now - at <= RETURN_WINDOW_MS {
+                    self.return_regions.insert(id, (region, at));
+                }
+            }
+        }
+    }
+
     pub fn summaries(&self) -> Vec<PreparedSummary> {
         self.plans
             .iter()
@@ -103,6 +174,7 @@ impl PreparedTransaction {
                 visible: edges(p.visible),
                 required: edges(p.required),
                 prepared: edges(p.prepared),
+                return_region: self.return_region(id).map(edges),
                 horizon_ms: p.horizon_ms(),
                 unavailable_reason: p.unavailable_reason,
             })
@@ -118,6 +190,7 @@ pub(crate) fn prepare(
     snapshot: PreparationSnapshot,
     activity: &mut ScrollActivityTracker,
     latency: &mut surface_preparation::PreparationLatency,
+    previous: Option<&PreparedTransaction>,
 ) -> Result<PreparedTransaction, &'static str> {
     if snapshot.version != 1
         || !snapshot.now.is_finite()
@@ -126,8 +199,11 @@ pub(crate) fn prepare(
         return Err("invalid preparation observation version/time/viewport");
     }
     let mut hosts = BTreeMap::new();
+    let mut jumps = HashSet::new();
     for h in snapshot.hosts {
-        activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
+        if activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry) {
+            jumps.insert(h.id);
+        }
         let content = h.content.ok_or("missing preparation content extent")?;
         let content_origin = h.content_origin;
         let clip = h.intermediate_clip.map(rect);
@@ -162,12 +238,17 @@ pub(crate) fn prepare(
             .filter_map(|(&id, p)| p.unavailable_reason.is_none().then_some(id))
             .collect(),
     );
-    Ok(PreparedTransaction {
+    let mut prepared = PreparedTransaction {
         demand: None,
+        return_regions: BTreeMap::new(),
         now: snapshot.now,
         hosts,
         plans,
-    })
+    };
+    if let Some(prior) = previous {
+        prepared.remember_returns(prior, jumps);
+    }
+    Ok(prepared)
 }
 
 fn validate_host(h: &Host) -> Result<(), &'static str> {
@@ -333,6 +414,14 @@ pub(crate) fn schedule(
                     let tile = shared::project_surface(rect(c.rect), &host.geometry);
                     (candidate.coverage, candidate.distance) =
                         plan.rank(tile, c.retained && c.ready);
+                    if candidate.coverage == Coverage::OutsidePreparation
+                        && c.retained
+                        && c.ready
+                        && p.return_region(owner)
+                            .is_some_and(|r| r.intersects(rect(c.rect)))
+                    {
+                        candidate.coverage = Coverage::ReadyReturn;
+                    }
                 }
             }
         } else {

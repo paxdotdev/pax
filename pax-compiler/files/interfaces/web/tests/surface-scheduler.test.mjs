@@ -71,8 +71,46 @@ test('a viewport jump resets canvas prediction and the next scroll establishes i
     const [,,landing,next] = sharedSurfaceDecisions([
         prepare(0,0), prepare(16,50), prepare(32,900), prepare(48,925),
     ]);
-    assert.deepEqual(landing, sharedSurfaceDecisions([prepare(32,900)])[0]);
+    assert.deepEqual(landing[0].prepared, sharedSurfaceDecisions([prepare(32,900)])[0][0].prepared);
     assert.ok(next[0].prepared[3] > landing[0].prepared[3] + 25);
+});
+
+test('only current submitted tiles in the last disjoint viewport can survive a return', () => {
+    const prepare = (now, y, width = 100) => ({version: 1, now, viewport: [0,0,width,100], hosts: [{
+        id: 1, parent: null, bounds: [0,0,width,100], visible: [0,0,width,100],
+        viewport: [width,100], content: [width,3000], offset: [0,y], observed: [0,y],
+        basis: [1,0,0,1], active: true, geometry: 'root',
+    }]});
+    const candidates = [[900,true,true], [12,true,true], [12,false,false], [12,true,false], [450,true,true]]
+        .map(([y,retained,ready], i) => ({id: String(i), owner: 1,
+            rect: [0,y,16,y+12], retained, ready, pixels: 192}));
+    const schedule = now => ({version: 2, now, capacity: 20, candidates});
+    const atLanding = [prepare(0,10), prepare(16,900)];
+    const [,,held] = sharedSurfaceDecisions([...atLanding, schedule(16)]);
+    assert.deepEqual(held.ranks.map(r => r.coverage), [0,8,7,7,7]);
+    assert.deepEqual(held.admitted, [0,1]);
+    for (const observation of [prepare(6000,900), prepare(25,900,120), prepare(25,1800)]) {
+        const results = sharedSurfaceDecisions([...atLanding, observation, schedule(observation.now)]);
+        assert.equal(results.at(-1).ranks[1].coverage, 7);
+    }
+});
+
+test('return coverage includes previously exposed nested shelves and releases them on the next jump', () => {
+    const host = (id, parent, top, y) => ({
+        id, parent, bounds: [0,top,100,top+100], visible: [0,0,100,100], viewport: [100,100],
+        content: [100,2400], offset: [0,y], observed: [0,y], basis: [1,0,0,1],
+        active: true, geometry: String(id),
+    });
+    const prepare = (now, y, children = true) => ({version: 1, now, viewport: [0,0,100,100],
+        hosts: [host(1,null,0,y), ...(children ? [host(2,1,-y,3), host(3,1,900-y,7)] : [])]});
+    const moves = [prepare(0,0), prepare(16,900), prepare(32,1800)];
+    const [initial, landing, next, removed] = sharedSurfaceDecisions([...moves, prepare(48,0,false)]);
+    assert.equal(initial[1].returnRegion, undefined);
+    assert.deepEqual(landing[1].returnRegion, initial[1].required);
+    assert.equal(landing[2].returnRegion, undefined);
+    assert.equal(next[1].returnRegion, undefined);
+    assert.deepEqual(next[2].returnRegion, landing[2].required);
+    assert.deepEqual(removed.map(p => p.id), [1]);
 });
 
 test('recursive preparation and admission use the same immutable observation transaction', () => {
