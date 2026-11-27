@@ -707,13 +707,13 @@ impl PropertyTable {
 
     // re-computes the value if dirty
     pub fn update_value<T: PropertyValue>(&self, id: PropertyId) -> CutoffEvaluation {
+        // Only borrow the table for the dirty bit. An evaluator can reenter it.
+        if !self.is_dirty(id) {
+            return CutoffEvaluation::NotCutoff;
+        }
         let mut remove_dep_from_literal = false;
         let mut publish_literal = false;
         let evaluator = self.with_property_data_mut(id, |property_data| {
-            //short circuit if the value is still up to date
-            if property_data.dirty == false {
-                return None;
-            }
             property_data.dirty = false;
             let typed_data = property_data.typed_data::<T>();
             match &mut typed_data.property_type {
@@ -1161,7 +1161,11 @@ impl PropertyTable {
     }
 
     fn is_dirty(&self, id: PropertyId) -> bool {
-        self.with_property_data(id, |data| data.dirty)
+        self.property_map.borrow()[id]
+            .data
+            .as_ref()
+            .expect("property data should not have already been taken")
+            .dirty
     }
 
     fn cutoff_settler(
