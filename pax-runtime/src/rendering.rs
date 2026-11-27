@@ -633,6 +633,11 @@ pub trait InstanceNode {
     fn repeats_admission_items(&self) -> bool {
         false
     }
+    /// Whether self-contained mixed components occupy independent layout cells
+    /// in this container and may publish their first contents separately.
+    fn separates_admission_cells(&self) -> bool {
+        false
+    }
     /// A change to the selected children replaces this node's presentation content.
     fn selects_admission_branch(&self) -> bool {
         false

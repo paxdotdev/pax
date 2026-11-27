@@ -215,20 +215,27 @@ impl VisibleGroups {
         }
         let shape = self.shape(&instance);
         let flags = instance.base().flags();
-        let projects = shape.projects
-            && (!flags.is_component
-                || !instance.base().get_instance_children().borrow().is_empty());
+        let has_payload =
+            flags.is_component && !instance.base().get_instance_children().borrow().is_empty();
+        let projects = shape.projects && (!flags.is_component || has_payload);
         // A repeated card or a wrapper discovering projected cards can publish
         // independently. A single-surface detail belongs to the enclosing item.
-        let separate = parent.instance_node.borrow().repeats_admission_items()
+        let parent_instance = parent.instance_node.borrow();
+        let repeated_item = parent_instance.repeats_admission_items()
             && !flags.is_slot
             && (shape.discovery || projects);
+        // A cell can own both sides of its presentation. Caller-supplied
+        // artwork or labels still belong to the enclosing component.
+        let mixed_component = flags.is_component && shape.native && shape.canvas;
+        let independent_cell =
+            parent_instance.separates_admission_cells() && mixed_component && !has_payload;
+        let separate = repeated_item || independent_cell;
         let inherited = (!separate)
             .then(|| self.membership.get(&parent.id.to_u32()).copied())
             .flatten()
             .filter(|id| self.lanes.contains_key(id));
         let owner = inherited.or_else(|| {
-            if !instance.base().flags().is_component || !shape.native || !shape.canvas {
+            if !mixed_component {
                 return None;
             }
             self.add_lane(child, parent, work.map_or(u32::MAX, |w| w.arrival));

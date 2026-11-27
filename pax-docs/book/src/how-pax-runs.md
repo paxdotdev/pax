@@ -707,6 +707,12 @@ component share its first presentation. Independently presentable siblings
 can open on different frames. The rest of the page stays interactive through
 these publications.
 
+A Stacker cell whose component supplies its own native content and artwork can
+appear independently of the surrounding section. For example, the section's
+heading and background can appear while an embedded demo prepares its first
+frame. Content passed between the component's tags stays with its enclosing
+presentation, so a label projected onto a vector face appears with its backing.
+
 With the experimental indexed web admission policy, equally near visible work
 in different scrollers takes turns. For example, when both a gallery and an
 embedded shelf are visible, each can start mounting content during a short

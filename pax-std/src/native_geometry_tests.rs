@@ -44,6 +44,106 @@ fn child_common() -> CommonProperties {
     common
 }
 
+#[test]
+fn independent_mixed_cells_retain_their_native_content_until_their_ancestors_open() {
+    use crate::layout::stacker::{Stacker, StackerInstance};
+    use pax_runtime::{PaxEngine, Slot, SlotInstance};
+
+    let text = || TextInstance::instantiate(args(Text::default(), child_common()));
+    let canvas = || RectangleInstance::instantiate(args(Rectangle::default(), child_common()));
+    for (cells, passes_content, child_first) in [
+        (true, false, false),
+        (true, false, true),
+        (true, true, false),
+        (false, false, false),
+    ] {
+        let mut item = args(Group::default(), child_common());
+        let mut template: Vec<Rc<dyn InstanceNode>> = vec![text(), canvas()];
+        if passes_content {
+            let mut slot = args(Group::default(), child_common());
+            slot.prototypical_properties = PropertiesInit::Factory(Box::new(|_, existing| {
+                existing
+                    .is_none()
+                    .then(|| Rc::new(RefCell::new(Slot::default().to_pax_any())))
+            }));
+            template.push(SlotInstance::instantiate(slot));
+            item.children = Some(RefCell::new(vec![text()]));
+        }
+        item.component_template = Some(RefCell::new(template));
+        let children: Vec<Rc<dyn InstanceNode>> =
+            vec![text(), canvas(), ComponentInstance::instantiate(item)];
+        let container: Rc<dyn InstanceNode> = if cells {
+            let mut stack = args(Stacker::default(), child_common());
+            stack.children = Some(RefCell::new(children));
+            StackerInstance::instantiate(stack)
+        } else {
+            let mut group = args(Group::default(), child_common());
+            group.children = Some(RefCell::new(children));
+            GroupInstance::instantiate(group)
+        };
+        let common = child_common();
+        common.x.set(Some(Size::Pixels(1200.into())));
+        let mut section = args(Group::default(), common);
+        section.component_template = Some(RefCell::new(vec![container]));
+        let mut root = args(Group::default(), Default::default());
+        root.component_template = Some(RefCell::new(vec![ComponentInstance::instantiate(section)]));
+        let ctx = Rc::new(crate::test_support::runtime_context_with_target(
+            (320., 240.),
+            Platform::Web,
+            OS::Mac,
+        ));
+        let mut engine = PaxEngine {
+            runtime_context: ctx.clone(),
+            root_expanded_node: None,
+            scroller_tiling_policy: Default::default(),
+        };
+        engine.enable_resumable_startup();
+        engine.hold_presentation();
+        ctx.configure_visible_groups(true);
+        let root = engine.mount_root_component(ComponentInstance::instantiate(root));
+        for _ in 0..200 {
+            engine.service_startup(0., || 0.);
+            if engine.accept_startup_measurements() {
+                break;
+            }
+        }
+        assert!(engine.begin_background_mounting());
+        engine.publish_presentation();
+        for _ in 0..100 {
+            let pending = engine.service_background_mounts(0., || 0.);
+            engine.tick();
+            if !pending {
+                break;
+            }
+        }
+        let mut ready = ctx.ready_visible_groups();
+        let section = root.children.get()[0].id.to_u32();
+        ready.sort_by_key(|(id, _, _)| (*id == section) == child_first);
+        let ids: Vec<_> = ready
+            .iter()
+            .flat_map(|(_, _, ids)| ids.iter().copied())
+            .collect();
+        assert_eq!(ids.len(), if passes_content { 3 } else { 2 });
+        assert_eq!(ctx.hidden_native_group_members(&ids), ids);
+        if cells && !passes_content {
+            assert_eq!(ready.len(), 2);
+            assert_eq!(ready[0].2.len(), 1);
+            assert_eq!(ready[1].2.len(), 1);
+            let (id, epoch, _) = &ready[0];
+            assert!(ctx.open_visible_group(*id, *epoch));
+            engine.tick();
+            let expected = if child_first { &ids } else { &ready[1].2 };
+            assert_eq!(&ctx.hidden_native_group_members(&ids), expected);
+            ready.remove(0);
+        }
+        assert_eq!(ready.len(), 1);
+        let (id, epoch, _) = &ready[0];
+        assert!(ctx.open_visible_group(*id, *epoch));
+        engine.tick();
+        assert!(ctx.hidden_native_group_members(&ids).is_empty());
+    }
+}
+
 struct Fixture {
     context: Rc<RuntimeContext>,
     _root: Rc<ExpandedNode>,

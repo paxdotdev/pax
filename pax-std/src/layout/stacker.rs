@@ -88,6 +88,10 @@ pub struct StackerInstance {
 }
 
 impl InstanceNode for StackerInstance {
+    fn separates_admission_cells(&self) -> bool {
+        true
+    }
+
     fn may_supply_clip(&self) -> bool {
         false
     }
