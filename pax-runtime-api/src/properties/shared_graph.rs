@@ -456,6 +456,19 @@ impl PropertyGraph {
         property: &Property<T>,
     ) -> LocalProperty<T> {
         assert!(!self.inner.closed.get(), "property graph is closed");
+        let id = property.cell.id;
+        if let Some(local) = self.attached_local(id) {
+            // Every live projection already has an owner. An unscoped read or
+            // a read by a suspended view cannot extend its lifetime.
+            let scope =
+                ACTIVE_SCOPE.with(|scope| scope.borrow().as_ref().and_then(std::rc::Weak::upgrade));
+            if let Some(scope) =
+                scope.filter(|s| !s.closed.get() && s.graph.as_ptr() == Rc::as_ptr(&self.inner))
+            {
+                self.record_scoped_owner(id, &scope);
+            }
+            return local;
+        }
         let detached = ACTIVE_SCOPE.with(|active| {
             active
                 .borrow()
@@ -465,39 +478,37 @@ impl PropertyGraph {
         if detached {
             // Retained local computations can read their last projection, but
             // cannot re-subscribe a view after unmount. Raw data remains data.
-            if let Some(attachment) = self.inner.attachments.borrow().get(&property.cell.id) {
-                return attachment
-                    .as_any()
-                    .downcast_ref::<TypedAttachment<T>>()
-                    .unwrap()
-                    .local
-                    .clone();
-            }
-            if let Some(dormant) = self.inner.dormant.borrow().get(&property.cell.id) {
+            if let Some(dormant) = self.inner.dormant.borrow().get(&id) {
                 if let Some(local) = super::UntypedProperty::try_from_id(dormant.local_id()) {
                     return LocalProperty::new_from_untyped(local);
                 }
             }
             return LocalProperty::new(property.get());
         }
-        self.record_owner(property.cell.id);
-        self.restore(property.cell.id);
-        if let Some(attachment) = self.inner.attachments.borrow().get(&property.cell.id) {
-            return attachment
-                .as_any()
-                .downcast_ref::<TypedAttachment<T>>()
-                .expect("shared property type changed")
-                .local
-                .clone();
+        self.record_owner(id);
+        self.restore(id);
+        if let Some(local) = self.attached_local(id) {
+            return local;
         }
         // Subscribe before sampling: a racing writer is either in the initial
         // snapshot or leaves a pending notification for the next import.
-        self.inner.inbox.attach(property.cell.id);
+        self.inner.inbox.attach(id);
         property.cell.subscribe(self.inner.id, &self.inner.inbox);
         let snapshot = property.cell.snapshot();
         let local = LocalProperty::new((*snapshot.value).clone());
         self.insert(property, local.clone(), snapshot.revision, None);
         local
+    }
+
+    fn attached_local<T: SharedPropertyValue>(&self, id: u64) -> Option<LocalProperty<T>> {
+        self.inner.attachments.borrow().get(&id).map(|attachment| {
+            attachment
+                .as_any()
+                .downcast_ref::<TypedAttachment<T>>()
+                .expect("shared property type changed")
+                .local
+                .clone()
+        })
     }
 
     pub(super) fn observed_revision<T: SharedPropertyValue>(
@@ -796,15 +807,19 @@ impl PropertyGraph {
                 !scope.closed.get(),
                 "cannot attach properties for an unmounted view"
             );
-            if scope.properties.borrow_mut().insert(id) {
-                self.add_scoped_owner(id, scope.id);
-            }
+            self.record_scoped_owner(id, &scope);
         } else {
             let mut owners = self.inner.owners.borrow_mut();
             let owners = owners.entry(id).or_default();
             if owners.is_empty() {
                 owners.insert(0);
             }
+        }
+    }
+
+    fn record_scoped_owner(&self, id: u64, scope: &BindingScopeInner) {
+        if scope.properties.borrow_mut().insert(id) {
+            self.add_scoped_owner(id, scope.id);
         }
     }
 

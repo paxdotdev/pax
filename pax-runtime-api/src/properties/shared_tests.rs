@@ -792,6 +792,8 @@ fn unmount_detaches_retained_data_and_remount_restores_existing_local_identity()
         shared.local()
     };
     let local_id = local.untyped().get_id();
+    // An unscoped revisit must not pin a mounted view's projection.
+    assert_eq!(shared.local().untyped().get_id(), local_id);
     scope.close();
     let worker = shared.clone();
     thread::spawn(move || worker.set(2)).join().unwrap();
