@@ -3398,34 +3398,86 @@ impl RuntimePropertiesStackFrame {
         self.parent.clone()
     }
 
-    pub fn resolve_symbol_as_variable(&self, symbol: &str) -> Option<Variable> {
-        if let Some(e) = self.symbols_within_frame.get(&clean_symbol(symbol)) {
-            Some(e.clone())
-        } else {
-            self.parent.as_ref()?.resolve_symbol_as_variable(symbol)
+    fn lookup_symbol(&self, symbol: &str) -> Option<&Variable> {
+        let name = clean_symbol(symbol);
+        let mut frame = self;
+        loop {
+            if let Some(value) = frame.symbols_within_frame.get(name.as_ref()) {
+                return Some(value);
+            }
+            frame = frame.parent.as_deref()?;
         }
+    }
+
+    pub fn resolve_symbol_as_variable(&self, symbol: &str) -> Option<Variable> {
+        self.resolve_symbol(symbol)
     }
 
     pub fn resolve_symbol_as_erased_property(&self, symbol: &str) -> Option<UntypedProperty> {
-        if let Some(e) = self.symbols_within_frame.get(&clean_symbol(symbol)) {
-            Some(e.clone().get_untyped_property().clone())
-        } else {
-            self.parent
-                .as_ref()?
-                .resolve_symbol_as_erased_property(symbol)
-        }
+        Some(self.lookup_symbol(symbol)?.get_untyped_property().clone())
     }
 
     pub fn resolve_symbol(&self, symbol: &str) -> Option<Variable> {
-        self.symbols_within_frame
-            .get(&clean_symbol(symbol))
-            .cloned()
-            .or_else(|| self.parent.as_ref()?.resolve_symbol(symbol))
+        self.lookup_symbol(symbol).cloned()
     }
 }
 
-fn clean_symbol(symbol: &str) -> String {
-    symbol.replace("self.", "").replace("this.", "")
+fn clean_symbol(symbol: &str) -> std::borrow::Cow<'_, str> {
+    let name = symbol
+        .strip_prefix("self.")
+        .or_else(|| symbol.strip_prefix("this."))
+        .unwrap_or(symbol);
+    if name.contains("self.") || name.contains("this.") {
+        // Historical stacks also accept repeated and embedded qualifiers.
+        symbol.replace("self.", "").replace("this.", "").into()
+    } else {
+        name.into()
+    }
+}
+
+#[cfg(test)]
+mod symbol_lookup_tests {
+    use super::*;
+
+    #[test]
+    fn qualified_and_unqualified_reads_choose_the_nearest_binding() {
+        let outer = LocalProperty::new(1u32);
+        let inner = LocalProperty::new(2u32);
+        let root = RuntimePropertiesStackFrame::new(HashMap::from([(
+            "value".into(),
+            Variable::new_from_typed_property(outer),
+        )]));
+        let frame = root
+            .push(HashMap::from([(
+                "value".into(),
+                Variable::new_from_typed_property(inner.clone()),
+            )]))
+            .push(HashMap::new());
+        for name in [
+            "value",
+            "self.value",
+            "this.value",
+            "this.self.value",
+            "vself.alue",
+        ] {
+            assert_eq!(
+                frame
+                    .resolve_symbol_as_erased_property(name)
+                    .unwrap()
+                    .get_id(),
+                inner.untyped().get_id()
+            );
+            assert_eq!(
+                frame
+                    .resolve_symbol(name)
+                    .unwrap()
+                    .get_untyped_property()
+                    .get_id(),
+                inner.untyped().get_id()
+            );
+        }
+        assert!(frame.resolve_symbol("self.missing").is_none());
+    }
 }
 
 impl IdentifierResolver for RuntimePropertiesStackFrame {
