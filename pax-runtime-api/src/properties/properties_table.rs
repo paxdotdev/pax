@@ -88,7 +88,7 @@ impl PropertyData {
 pub struct TypedPropertyData<T> {
     value: T,
     shared: Option<std::sync::Weak<super::shared_property::SharedCell<T>>>,
-    publisher: Option<Rc<dyn Fn(&T)>>,
+    publisher: Option<Rc<dyn Fn(T)>>,
     transition_manager: Option<TransitionManager<T>>,
     // Specialization data (computed/literal etc)
     property_type: PropertyType<T>,
@@ -232,7 +232,7 @@ impl PropertyTable {
         &self,
         id: PropertyId,
         shared: std::sync::Weak<super::shared_property::SharedCell<T>>,
-        publisher: Rc<dyn Fn(&T)>,
+        publisher: Rc<dyn Fn(T)>,
     ) {
         let promote = self.with_property_data_mut(id, |data| {
             let typed = data.typed_data::<T>();
@@ -267,7 +267,7 @@ impl PropertyTable {
             Some((typed.publisher.as_ref()?.clone(), typed.value.clone()))
         });
         if let Some((publish, value)) = publication {
-            publish(&value);
+            publish(value);
         }
     }
 

@@ -549,9 +549,9 @@ impl PropertyGraph {
             table.set_shared(
                 local.untyped.get_id(),
                 weak.clone(),
-                Rc::new(move |value: &T| {
+                Rc::new(move |value: T| {
                     if let Some(shared) = weak_writer.upgrade() {
-                        writer_seen.set(shared.publish_local(value.clone(), graph));
+                        writer_seen.set(shared.publish_local(value, graph));
                     }
                 }),
             )
@@ -562,7 +562,7 @@ impl PropertyGraph {
         let observed = local.clone();
         let effect = LocalProperty::computed_with_name(
             move || {
-                observed.get();
+                observed.read(|_| ());
             },
             &[local.untyped()],
             "shared property publication",
