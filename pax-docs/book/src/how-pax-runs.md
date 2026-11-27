@@ -677,6 +677,10 @@ failures permit fallback; slow fonts can delay the first reveal. Native controls
 remain measurable behind the visibility gate.
 
 After the first reveal, all remaining branches mount eagerly in bounded slices.
+On the web GPU backend, a stationary viewport can also use time left after an
+on-time foreground tick when successive presentations reuse an already
+completed GPU submission. This lets an idle page finish mounting before the
+first scroll. Pending input takes priority.
 Background admission pauses when the queued effects and cutoff propagation reach
 an internal threshold. The runtime drains that batch in its existing dependency
 order before admitting more mounts, preserving coalescing within the batch. This

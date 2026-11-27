@@ -36,6 +36,41 @@ test('a held submission lends bounded time across refreshes and settlement repay
     assert.deepEqual(grants, [1, 1, 1], 'charge an indivisible overrun before the next opportunity');
 });
 
+test('a repeated completed submission lends idle time once without needing a scroll', () => {
+    const module = {exports: {}}, grants = [];
+    let pendingInput = false, legal = true, now = 0;
+    const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document: {hidden: false}, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
+    });
+    const chassis = {
+        configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() {},
+        begin_background_mounting: () => true, admission_can_continue: () => legal,
+        web_submission_complete: () => true,
+        service_background_mounts(budget) { grants.push(budget); return true; },
+    };
+    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), false, () => {});
+    admission.begin(); admission.enableInput();
+    const present = (epoch, fence) => {
+        admission.frame(epoch, 0);
+        admission.afterSubmission(fence, () => fence);
+    };
+    present(1, 5n); present(2, 6n);
+    assert.deepEqual(grants, [], 'a new GPU submission gets first service even if already complete');
+    present(3, 6n); present(3, 6n);
+    assert.deepEqual(grants, [2]);
+    pendingInput = true; present(4, 6n); pendingInput = false;
+    legal = false; present(5, 6n); legal = true;
+    admission.afterTick(9); present(6, 6n); admission.afterTick(1);
+    now = 9; present(7, 6n); now = 0;
+    present(8, undefined); present(9, 6n);
+    sharedWorkBudget.remaining = 0.7; present(10, 6n);
+    admission.observedScroll(4, true); present(11, 6n);
+    assert.deepEqual(grants, [2, 0.7]);
+});
+
 test('a reversal consumes the nested scroller or the delegated document at its live offset', () => {
     const module = {exports: {}}, root = new EventTarget(), intents = [];
     const document = {scrollingElement: {scrollTop: 900, scrollHeight: 3000, clientHeight: 600}};

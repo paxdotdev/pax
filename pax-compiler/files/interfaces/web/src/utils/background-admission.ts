@@ -20,6 +20,7 @@ export class BackgroundAdmission {
     private ticks = 0;
     private lastGrantTick = 0;
     private foregroundLate = false;
+    private lastSubmittedFence?: bigint;
     private heldPreparationMs = 0;
     private deadline = 0;
     private epoch = 0;
@@ -127,8 +128,18 @@ export class BackgroundAdmission {
         this.heldPreparationMs += performance.now() - start;
     }
     afterSubmission(fence: bigint | undefined, currentFence: () => bigint | undefined) {
+        const sameSubmission = fence === this.lastSubmittedFence;
+        this.lastSubmittedFence = fence;
         if (this.phase !== 'draining' || !this.input || document.hidden || this.previouslyServed === this.epoch ||
-            fence === undefined || (!this.spatial && this.foregroundLate) || inputPending() || this.chassis.web_submission_complete(fence)) return;
+            fence === undefined || (!this.spatial && this.foregroundLate) || inputPending()) return;
+        if (this.chassis.web_submission_complete(fence)) {
+            // The sealed frame reused finished pixels. Before the first scroll,
+            // lend its remaining time only after foreground work had first service.
+            if (!this.spatial && sameSubmission && this.slack() > minimumSlack && this.chassis.admission_can_continue()) {
+                this.grant(mountAllowance);
+            }
+            return;
+        }
         const epoch = this.epoch, tick = this.ticks, interrupt = this.interrupt;
         if (!this.grant(mountAllowance)) return;
         const next = () => {
