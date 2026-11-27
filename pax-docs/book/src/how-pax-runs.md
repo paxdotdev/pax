@@ -707,6 +707,12 @@ component share its first presentation. Independently presentable siblings
 can open on different frames. The rest of the page stays interactive through
 these publications.
 
+With the experimental indexed web admission policy, equally near visible work
+in different scrollers takes turns. For example, when both a gallery and an
+embedded shelf are visible, each can start mounting content during a short
+grant. A closer visible item still takes precedence, including after a scroll
+reversal. A shared measurement required by both scrollers runs once.
+
 When a hidden component first mounts an `if`, background admission can prepare
 its selected children one at a time. A synchronous read of the child list
 finishes the current selection immediately, including after a condition change.

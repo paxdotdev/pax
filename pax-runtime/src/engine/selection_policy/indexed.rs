@@ -33,8 +33,8 @@ pub(super) struct Indexed {
     dirty: BTreeSet<(Tier, Id)>,
     dirty_band: BTreeMap<Id, Tier>,
     near_owner: BTreeMap<Id, (Tier, u64, Domain)>,
-    tickets: BTreeMap<Id, Choice>,
-    queues: BTreeMap<Resource, BTreeSet<Choice>>,
+    tickets: BTreeMap<Id, Vec<Choice>>,
+    queues: BTreeMap<(Resource, Domain), BTreeSet<Choice>>,
     last: BTreeMap<Resource, (Service, Option<Choice>)>,
     pub stats: Counters,
 }
@@ -231,9 +231,7 @@ impl Indexed {
     }
     pub fn remove_job(&mut self, id: Id) {
         if let Some(old) = self.jobs.remove(&id) {
-            if let Some(c) = self.tickets.remove(&id) {
-                self.queues.get_mut(&old.resource).unwrap().remove(&c);
-            }
+            self.remove_tickets(id, old.resource);
             for o in old.owners {
                 if let Some(ids) = self.consumers.get_mut(&o) {
                     ids.remove(&id);
@@ -261,30 +259,40 @@ impl Indexed {
     pub fn outcome(&self, id: Id) -> Option<Status> {
         self.jobs.get(&id).map(|j| j.status)
     }
-    fn rekey(&mut self, id: Id) {
-        let Some(j) = self.jobs.get(&id) else { return };
-        let q = self.queues.entry(j.resource).or_default();
-        if let Some(old) = self.tickets.remove(&id) {
-            q.remove(&old);
+    fn remove_tickets(&mut self, id: Id, resource: Resource) {
+        if let Some(tickets) = self.tickets.remove(&id) {
+            for c in tickets {
+                let key = (resource, c.host);
+                let queue = self.queues.get_mut(&key).unwrap();
+                queue.remove(&c);
+                if queue.is_empty() {
+                    self.queues.remove(&key);
+                }
+            }
         }
+    }
+    fn rekey(&mut self, id: Id) {
+        let Some(resource) = self.jobs.get(&id).map(|j| j.resource) else {
+            return;
+        };
+        self.remove_tickets(id, resource);
+        let j = &self.jobs[&id];
         if j.status != Status::Runnable {
             return;
         }
-        if let Some(c) = j
-            .owners
-            .iter()
-            .filter_map(|o| self.near_owner.get(o))
-            .map(|&(tier, distance, host)| Choice {
+        // A measurement prerequisite can serve multiple scrollers. Each may
+        // select it, and consuming the job removes every one of its tickets.
+        for &(tier, distance, host) in j.owners.iter().filter_map(|o| self.near_owner.get(o)) {
+            let c = Choice {
                 tier,
                 distance,
                 host,
                 age: j.age,
                 id,
-            })
-            .min()
-        {
-            q.insert(c);
-            self.tickets.insert(id, c);
+            };
+            if self.queues.entry((resource, host)).or_default().insert(c) {
+                self.tickets.entry(id).or_default().push(c);
+            }
         }
     }
     pub fn settle(&mut self, limit: usize) {
@@ -408,7 +416,11 @@ impl Indexed {
         None
     }
     pub fn next(&mut self, resource: Resource, s: &Service) -> Next {
-        let head = self.queues.get(&resource).and_then(|q| q.first()).copied();
+        let head = self
+            .queues
+            .range((resource, None)..=(resource, Some(Id::MAX)))
+            .filter_map(|(_, queue)| queue.first().copied())
+            .min_by_key(|c| s.order(*c));
         if let Some(&(bound, _)) = self.dirty.first() {
             if head.is_none_or(|c| c.tier >= bound) {
                 return Next::Refresh;

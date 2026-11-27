@@ -180,6 +180,7 @@ impl Mounts {
         self.new_scene = true;
     }
     pub(in crate::engine) fn begin_grant(&mut self) {
+        self.meter.begin_grant();
         self.counts.grant_count += 1;
         // Time alone can expire momentum between two identical host observations.
         if self.new_scene

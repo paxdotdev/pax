@@ -234,6 +234,7 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
         .filter_map(|g| Some((g[0].as_f64()?, g[0].as_f64()? + g[1].as_f64()?)))
         .collect();
     let mut at_grant = 0;
+    let mut previous_grant = None;
     let mut meter = Service::default();
     let mut base = Scene::new(Rect::ZERO);
     let mut index = Indexed::new(base.clone());
@@ -259,6 +260,15 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
     let mut mismatch = Vec::new();
     let mut tiers = BTreeMap::<String, u32>::new();
     for (step, d) in choices.iter().enumerate() {
+        while at_grant < grants.len() && grants[at_grant].1 + 0.11 < d.at {
+            at_grant += 1;
+        }
+        let grant = grants.get(at_grant).filter(|g| g.0 <= d.at + 0.11);
+        let grant_id = grant.map(|_| at_grant);
+        if grant_id.is_none() || grant_id != previous_grant {
+            meter.begin_grant();
+        }
+        previous_grant = grant_id;
         while oi < src.observations.len() && src.observations[oi].serial <= d.observation {
             let o = &src.observations[oi];
             let (s, positions) = decode_obs(o);
@@ -420,15 +430,9 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
             // Charge only time actually inside the enclosing mount grant after
             // old-policy selection. The next checked frontier ends this unit.
             if let Some(&start) = actual_times.get(&c.id) {
-                while at_grant < grants.len() && grants[at_grant].1 + 0.11 < start {
-                    at_grant += 1;
-                }
-                let charged = grants
-                    .get(at_grant)
-                    .filter(|g| g.0 <= start + 0.11)
-                    .map(|g| {
-                        (g.1.min(choices.get(step + 1).map_or(g.1, |n| n.at)) - start).max(0.)
-                    });
+                let charged = grant.filter(|g| start <= g.1 + 0.11).map(|g| {
+                    (g.1.min(choices.get(step + 1).map_or(g.1, |n| n.at)) - start).max(0.)
+                });
                 if charged.is_some() {
                     measured_charges += 1;
                 }

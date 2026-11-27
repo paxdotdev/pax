@@ -223,6 +223,7 @@ struct Service {
     balance: i64,
     serial: u64,
     last: BTreeMap<Domain, u64>,
+    visible_turn: Option<Domain>,
     direction: Option<(Domain, [i8; 2])>,
 }
 impl Default for Service {
@@ -239,6 +240,7 @@ impl Service {
             balance: 0,
             serial: 0,
             last: Default::default(),
+            visible_turn: None,
             direction: None,
         }
     }
@@ -256,7 +258,13 @@ impl Service {
             [Tier::Reverse, Tier::Forward]
         }
     }
+    fn begin_grant(&mut self) {
+        self.visible_turn = None;
+    }
     fn charge(&mut self, tier: Tier, host: Domain, micros: u32) {
+        if tier == Tier::Visible {
+            self.visible_turn = Some(host);
+        }
         self.serial += 1;
         self.last.insert(host, self.serial);
         let n = i64::from(micros.max(1));
@@ -275,6 +283,16 @@ impl Service {
 type Order = (u8, u64, u64, u32, Id, Domain);
 impl Service {
     fn order(&self, c: Choice) -> Order {
+        if c.tier == Tier::Visible {
+            // The grant deadline bounds a scroller's turn. On the next grant
+            // a tied scroller that has received less recent service goes first.
+            let turn = if self.visible_turn == Some(c.host) {
+                0
+            } else {
+                1 + self.last.get(&c.host).copied().unwrap_or(0)
+            };
+            return (0, c.distance, turn, c.age, c.id, c.host);
+        }
         let (rank, last) = match c.tier {
             Tier::Forward | Tier::Reverse => (if c.tier == self.far_order()[0] { 5 } else { 6 }, 0),
             Tier::Remote => (7, *self.last.get(&c.host).unwrap_or(&0)),

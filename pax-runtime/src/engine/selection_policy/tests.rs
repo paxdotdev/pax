@@ -325,6 +325,68 @@ fn blocked_work_gpu_revisions_and_runtime_branch_replacement() {
     assert!(r.check(0).is_none());
 }
 #[test]
+fn visible_scrollers_take_bounded_turns_and_share_one_measurement_job() {
+    let mut r = Rig::new(base());
+    r.entry(10, 1, 20., 40.);
+    r.entry(11, 1, 20., 40.);
+    r.entry(20, 3, 20., 40.);
+    r.entry(21, 3, 20., 40.);
+    r.owner(90, None, Some(box_at(20., 40.)));
+    r.job(30, &[90], 0, Status::Runnable);
+    r.job(40, &[10, 20], 0, Status::Runnable);
+
+    let take = |r: &mut Rig, id: Id, host: Domain| {
+        let c = r.check(0).unwrap();
+        assert_eq!((c.id, c.host, c.tier), (id, host, Tier::Visible));
+        r.meter.charge(c.tier, c.host, 100);
+        r.delete(c.id);
+    };
+    r.meter.begin_grant();
+    take(&mut r, 10, Some(1));
+    r.expect(11, Tier::Visible);
+    r.meter.begin_grant();
+    r.expect(20, Tier::Visible);
+    // An interrupted grant that only inspected a ticket spent no turn.
+    r.meter.begin_grant();
+    take(&mut r, 20, Some(3));
+    take(&mut r, 21, Some(3));
+    take(&mut r, 40, Some(3));
+    r.meter.begin_grant();
+    take(&mut r, 30, None);
+    take(&mut r, 11, Some(1));
+    assert!(r.check(0).is_none());
+}
+
+#[test]
+fn visible_turn_rechecks_nested_clip_and_runnable_state_between_choices() {
+    let mut r = Rig::new(base());
+    r.entry(10, 3, 20., 35.);
+    r.entry(11, 3, 22., 35.);
+    r.entry(20, 1, 25., 35.);
+    let c = r.check(0).unwrap();
+    r.meter.charge(c.tier, c.host, 100);
+    r.delete(c.id);
+    r.expect(11, Tier::Visible);
+    let mut next = r.scene.clone();
+    next.hosts.get_mut(&3).unwrap().clip = Some(box_at(45., 52.));
+    r.observe(next);
+    r.expect(20, Tier::Visible);
+    r.update(
+        20,
+        Job {
+            status: Status::Waiting(Wake::Settlement(4)),
+            ..r.jobs[&20].clone()
+        },
+    );
+    assert_ne!(r.check(0).unwrap().tier, Tier::Visible);
+    r.delete(11);
+    assert!(r.check(0).is_none());
+    assert!(r.fast.signal(20, 1, 1, Wake::Settlement(4)));
+    r.jobs.get_mut(&20).unwrap().status = Status::Runnable;
+    r.expect(20, Tier::Visible);
+}
+
+#[test]
 fn service_is_charged_in_microseconds_and_idle_work_drains() {
     let mut r = Rig::new(base());
     r.entry(4, 1, 20., 400.);
