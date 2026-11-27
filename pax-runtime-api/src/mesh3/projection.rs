@@ -160,20 +160,33 @@ impl ConvexMesh {
         projection: MeshProjection,
         viewport: Option<Rect>,
     ) -> ProjectedSurface {
-        let local: Vec<Point> = self
+        let planes = projection.planes(viewport);
+        // Both canonical meshes lie in the unit cube. The minimum of a clip
+        // plane on that cube lies at the corner opposite its normal.
+        let box_inside = planes.iter().enumerate().all(|(i, &(plane, _))| {
+            let corner = std::array::from_fn(|axis| if plane[axis] < 0. { 1. } else { -1. });
+            let minimum = evaluate(plane, corner);
+            if i == 0 {
+                minimum > 0.
+            } else {
+                minimum >= 0.
+            }
+        });
+        let cut = !box_inside
+            && self.vertices.iter().any(|v| {
+                let p = v.position.map(f64::from);
+                evaluate(planes[0].0, p) <= 0.
+                    || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
+            });
+        let mut unbounded = false;
+        let vertices = self
             .vertices
             .iter()
-            .map(|v| v.position.map(f64::from))
-            .collect();
-        let planes = projection.planes(viewport);
-        let cut = local.iter().any(|p| {
-            evaluate(planes[0].0, *p) <= 0.
-                || planes.iter().any(|(plane, _)| evaluate(*plane, *p) < 0.)
-        });
-        let mut unbounded = false;
-        let vertices = local
-            .iter()
-            .map(|p| projection.project(*p).unwrap_or([0.; 3]))
+            .map(|v| {
+                projection
+                    .project(v.position.map(f64::from))
+                    .unwrap_or([0.; 3])
+            })
             .collect();
         let clipped = cut.then(|| {
             let mut triangles = Vec::new();
@@ -183,7 +196,7 @@ impl ConvexMesh {
             'faces: for indices in self.indices.chunks_exact(3) {
                 polygon.clear();
                 polygon.extend(indices.iter().map(|i| ClipVertex {
-                    position: local[*i as usize],
+                    position: self.vertices[*i as usize].position.map(f64::from),
                     edges: 0,
                 }));
                 for &(plane, edge) in &planes {
@@ -544,6 +557,37 @@ fn clip_polygon<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_mesh_clip_decisions_match_vertex_tests_at_camera_and_tile_edges() {
+        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+            for turn in [-0.93_f64, 0., 0.34, 1.78] {
+                let (s, c) = turn.sin_cos();
+                for w in [0., 0.5, 1., 1.000000000000001, 2.] {
+                    let matrix = [c, 0., s, 1., 0., 1., 0., 0., -s, 0., c, 0., 0., 0., 0.5, w];
+                    for depth in [false, true] {
+                        let projection = MeshProjection::new(matrix, depth).unwrap();
+                        for viewport in [
+                            None,
+                            Some(Rect::new(-1., -1., 1., 1.)),
+                            Some(Rect::new(1., -1., 2., 1.)),
+                        ] {
+                            let planes = projection.planes(viewport);
+                            let cut = mesh.vertices.iter().any(|v| {
+                                let p = v.position.map(f64::from);
+                                evaluate(planes[0].0, p) <= 0.
+                                    || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
+                            });
+                            assert_eq!(
+                                mesh.project_surface(projection, viewport).clipped.is_some(),
+                                cut
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn broad_phase_and_unclipped_depth_leave_exact_surface_lazy() {
