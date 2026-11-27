@@ -165,10 +165,15 @@ impl ConvexMesh {
             .collect();
         let clipped = cut.then(|| {
             let mut triangles = Vec::new();
-            for indices in self.indices.chunks_exact(3) {
-                let mut polygon: Vec<Point> = indices.iter().map(|i| local[*i as usize]).collect();
+            // Clipping adjacent faces reuses the same two polygon buffers.
+            let mut polygon = Vec::new();
+            let mut scratch = Vec::new();
+            'faces: for indices in self.indices.chunks_exact(3) {
+                polygon.clear();
+                polygon.extend(indices.iter().map(|i| local[*i as usize]));
                 for plane in &planes {
-                    polygon = clip(&polygon, *plane);
+                    clip_into(&polygon, *plane, &mut scratch);
+                    std::mem::swap(&mut polygon, &mut scratch);
                     if polygon.len() < 3 {
                         break;
                     }
@@ -176,12 +181,13 @@ impl ConvexMesh {
                 if polygon.len() < 3 {
                     continue;
                 }
-                let projected: Option<Vec<Point>> =
-                    polygon.into_iter().map(|p| projection.project(p)).collect();
-                let Some(polygon) = projected else {
-                    unbounded = true;
-                    continue;
-                };
+                for point in &mut polygon {
+                    let Some(projected) = projection.project(*point) else {
+                        unbounded = true;
+                        continue 'faces;
+                    };
+                    *point = projected;
+                }
                 for i in 1..polygon.len() - 1 {
                     triangles.push([polygon[0], polygon[i], polygon[i + 1]]);
                 }
@@ -397,6 +403,7 @@ impl ProjectedConvexMesh {
     pub fn compute_front_contours(&self, plane: DepthPlane) -> Vec<Vec<[f64; 2]>> {
         let [a, b, c] = plane.coefficients;
         let front = [-a, -b, 1., -c - 1e-7];
+        let mut clipped = Vec::new();
         if self.surface().clipped.is_none() {
             if self
                 .surface()
@@ -417,17 +424,16 @@ impl ProjectedConvexMesh {
             }
             let mut points = Vec::new();
             for triangle in self.triangles() {
-                points.extend(clip(&triangle, front).into_iter().map(|p| [p[0], p[1]]));
+                clip_into(&triangle, front, &mut clipped);
+                points.extend(clipped.iter().map(|p| [p[0], p[1]]));
             }
             let hull = convex_hull(points);
             return if hull.len() < 3 { vec![] } else { vec![hull] };
         }
         self.triangles()
             .filter_map(|triangle| {
-                let mut polygon: Vec<_> = clip(&triangle, front)
-                    .into_iter()
-                    .map(|p| [p[0], p[1]])
-                    .collect();
+                clip_into(&triangle, front, &mut clipped);
+                let mut polygon: Vec<_> = clipped.iter().map(|p| [p[0], p[1]]).collect();
                 if polygon.len() < 3 {
                     return None;
                 }
@@ -459,13 +465,13 @@ fn evaluate(row: [f64; 4], p: Point) -> f64 {
 fn subtract(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
     std::array::from_fn(|i| a[i] - b[i])
 }
-fn clip(points: &[Point], plane: [f64; 4]) -> Vec<Point> {
+fn clip_into(points: &[Point], plane: [f64; 4], result: &mut Vec<Point>) {
+    result.clear();
     let Some(&last) = points.last() else {
-        return vec![];
+        return;
     };
     let mut previous = last;
     let mut before = evaluate(plane, previous);
-    let mut result = Vec::new();
     for &point in points {
         let after = evaluate(plane, point);
         if (before >= 0.) != (after >= 0.) {
@@ -480,7 +486,6 @@ fn clip(points: &[Point], plane: [f64; 4]) -> Vec<Point> {
         previous = point;
         before = after;
     }
-    result
 }
 
 #[cfg(test)]
