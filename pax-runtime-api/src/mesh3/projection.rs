@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 type Point = [f64; 3];
 type Triangle = [Point; 3];
+const BARYCENTRIC_EPSILON: f64 = 1e-9;
 
 /// Homogeneous solid projection. Camera clip equations stay in mesh coordinates
 /// when a projected scroller rebases x/y/w into its own canvas chart.
@@ -355,6 +356,18 @@ impl ProjectedConvexMesh {
 
     /// Closest rendered triangle depth; camera-clipped caps are not invented.
     pub fn depth_at(&self, x: f64, y: f64) -> Option<f64> {
+        if let Some(b) = self.projected_local_box() {
+            // At most two barycentric weights can be negative. Preserve the
+            // edge tolerance of the triangle test on every side of the box.
+            let pad = 2. * BARYCENTRIC_EPSILON * b.width().max(b.height());
+            if x < b.x0 - pad || x > b.x1 + pad || y < b.y0 - pad || y > b.y1 + pad {
+                return None;
+            }
+        }
+        self.triangle_depth_at(x, y)
+    }
+
+    fn triangle_depth_at(&self, x: f64, y: f64) -> Option<f64> {
         self.triangles()
             .filter_map(|[a, b, c]| {
                 let det = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
@@ -363,7 +376,9 @@ impl ProjectedConvexMesh {
                 }
                 let u = ((x - a[0]) * (c[1] - a[1]) - (y - a[1]) * (c[0] - a[0])) / det;
                 let v = ((b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0])) / det;
-                (u >= -1e-9 && v >= -1e-9 && u + v <= 1. + 1e-9)
+                (u >= -BARYCENTRIC_EPSILON
+                    && v >= -BARYCENTRIC_EPSILON
+                    && u + v <= 1. + BARYCENTRIC_EPSILON)
                     .then(|| a[2] + u * (b[2] - a[2]) + v * (c[2] - a[2]))
             })
             .max_by(f64::total_cmp)
@@ -489,6 +504,46 @@ mod tests {
         let (lo, hi) = projected.bounds().unwrap();
         assert_eq!(depth, [lo[2], hi[2]]);
         assert!(projected.depth_at(20., -7.).is_some());
+    }
+
+    #[test]
+    fn broad_phase_picking_preserves_exact_triangle_hits() {
+        let identity = Transform3::<Generic>::identity().coeffs();
+        let mut tilted = identity;
+        tilted[3] = 0.25;
+        tilted[7] = -0.125;
+        tilted[4] = 0.3;
+        let mut crossing = tilted;
+        crossing[3] = 1.5;
+        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+            for (matrix, clips, viewport) in [
+                (identity, false, None),
+                (tilted, false, None),
+                (tilted, true, Some(Rect::new(-0.8, -0.5, 0.9, 1.))),
+                (crossing, true, Some(Rect::new(-2., -2., 2., 2.))),
+            ] {
+                let projected =
+                    mesh.projected(MeshProjection::new(matrix, clips).unwrap(), viewport);
+                for x in -12..=12 {
+                    for y in -12..=12 {
+                        let (x, y) = (x as f64 / 7., y as f64 / 7.);
+                        assert_eq!(projected.depth_at(x, y), projected.triangle_depth_at(x, y));
+                    }
+                }
+            }
+        }
+        let cube =
+            ConvexMesh::cube().projected(MeshProjection::new(identity, false).unwrap(), None);
+        assert_eq!(cube.depth_at(2., 0.), None);
+        assert!(
+            cube.surface.get().is_none(),
+            "a clear miss needs no projected triangles"
+        );
+        for x in [-1., 1.] {
+            let edge = x * (1. + BARYCENTRIC_EPSILON);
+            assert!(cube.depth_at(edge, 0.).is_some());
+            assert_eq!(cube.depth_at(edge, 0.), cube.triangle_depth_at(edge, 0.));
+        }
     }
 
     #[test]
