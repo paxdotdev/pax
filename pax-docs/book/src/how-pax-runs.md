@@ -781,7 +781,9 @@ drawings, native updates, and hit geometry together. Pointer handlers continue
 to run and read current property values while the GPU finishes that pose.
 Later changes appear in a subsequent presentation. Scrolling or resizing that
 reassigns a required tile causes the host to prepare the new coverage before
-publishing. The host admits the next animation tick after publication.
+publishing. A scroll reversal that only reorders preparation of the same
+visible tiles lets the submitted frame finish. The host admits the next
+animation tick after publication.
 A responsive branch replacement can include thousands of ordered
 native updates. The host keeps the whole change and samples the latest pending
 viewport resize at the next admitted tick. Native scrolling still moves clipped

@@ -2,6 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {surfaceRequire} from './surface-test-loader.mjs';
 const {SurfaceCoordinator} = surfaceRequire('./surface-coordinator');
+
+test('visible tile priority can reverse while the same frame is in flight', () => {
+    const {SurfaceCoordinator} = surfaceRequire('./surface-coordinator', {
+        window: {innerWidth: 800, innerHeight: 600, devicePixelRatio: 2},
+    });
+    const canvas = id => ({id, dataset: {surfaceGeneration: '1', surfaceConfiguredGeneration: '1',
+        surfaceContentRevision: '7', surfaceSubmittedRevision: '7'}});
+    const canvases = new Map(['left', 'right'].map(id => [id, canvas(id)]));
+    const layers = {syncLayerCanvasLayouts(provider) { provider(0); }};
+    const owner = new SurfaceCoordinator(canvases, layers, () => {});
+    const sync = ids => owner.sync(() => ({active: true, surfaces:
+        ids.map((id, index) => ({id, replayPriority: index - ids.length}))}));
+    sync(['left', 'right']);
+    const sealed = owner.presentationCoverage();
+    assert.ok(sealed);
+    sync(['right', 'left']);
+    assert.equal(owner.presentationCoverage(), sealed);
+    canvases.get('right').dataset.surfaceContentRevision = '8';
+    assert.equal(owner.presentationCoverage(), undefined);
+    canvases.get('right').dataset.surfaceSubmittedRevision = '8';
+    assert.notEqual(owner.presentationCoverage(), sealed);
+    sync(['left']);
+    assert.equal(JSON.parse(owner.presentationCoverage())[3].length, 1);
+});
+
 test('publication requires configured and submitted visible surfaces, but not warm tiles', () => {
     const canvases=new Map();
     const layers={syncLayerCanvasLayouts(provider){provider(0);}};

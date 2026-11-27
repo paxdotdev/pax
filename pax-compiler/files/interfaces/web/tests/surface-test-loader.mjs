@@ -4,7 +4,7 @@ import {transformSync} from 'esbuild';
 
 // Load the small, real scheduling modules in the fake DOM tests. Unrelated
 // native controls remain stubbed; surface policy/reconciliation does not.
-export function surfaceRequire(name) {
+export function surfaceRequire(name, globals = {}) {
     if (name === '../utils/helpers') {
         const module = {exports: {}};
         const source = readFileSync(new URL('../src/utils/helpers.ts', import.meta.url), 'utf8');
@@ -25,7 +25,7 @@ export function surfaceRequire(name) {
     const module = {exports: {}};
     const source = readFileSync(new URL(`../src/classes/${name.slice(2)}.ts`, import.meta.url), 'utf8');
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
-        module, exports: module.exports, require: surfaceRequire, performance, AbortController, console,
+        module, exports: module.exports, require: surfaceRequire, performance, AbortController, console, ...globals,
     });
     return module.exports;
 }
