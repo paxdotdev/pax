@@ -493,7 +493,9 @@ checks predate the Vello CPU migration; CPU coverage is established separately
 by software pixel tests and browser checks.
 There is no author-selectable legacy mode.
 
-WGPU retains visible group content across opacity changes. Source image,
+WGPU retains visible group content across opacity changes. At zero opacity,
+the group contributes no color pass. When it becomes visible again, it can
+reuse its previous capture if the content still matches. Source image,
 paint, transform, clip and lighting changes invalidate that content; outer
 translation and native mask updates still perform work. Group surfaces add
 memory and composition passes, so caching is not a guarantee of faster frames.

@@ -788,7 +788,7 @@ fn bounded_alpha_domains_compose_after_translation() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
-fn bounded_opacity_skips_stale_capture_at_alpha_one() {
+fn bounded_opacity_skips_transparent_draws_and_stale_opaque_captures() {
     use pax_runtime_api::OpacityScope;
     let layer = MetalLayer::new();
     let backend = pollster::block_on(unsafe {
@@ -801,11 +801,16 @@ fn bounded_opacity_skips_stale_capture_at_alpha_one() {
     let device = backend.device.clone();
     let mut renderer = WgpuRenderer::new(backend);
     for (frame_id, (offset, opacity, captures)) in [
+        (0.0, 0.0, 0),
         (0.0, 1.0, 0),
         (0.0, 0.5, 1),
         (0.0, 1.0, 0),
         (20.0, 1.0, 0),
         (20.0, 0.5, 1),
+        (24.0, 0.0, 0), // Move while hidden, then reveal the new geometry.
+        (24.0, 0.25, 1),
+        (24.0, 0.0, 0),
+        (24.0, 0.5, 0), // A hidden, unchanged capture survives the fade.
     ]
     .into_iter()
     .enumerate()
@@ -838,10 +843,10 @@ fn bounded_opacity_skips_stale_capture_at_alpha_one() {
             renderer.take_resource_churn_stats().opacity_group_renders,
             captures
         );
-        if frame_id == 0 {
+        if frame_id <= 1 {
             assert!(
                 !renderer.has_capture_resources_for_test(),
-                "opaque groups must not allocate capture pipelines or surfaces"
+                "transparent and fully opaque groups need no initial capture resources"
             );
         }
         assert!(renderer

@@ -359,6 +359,11 @@ impl WgpuRenderer<'_> {
                     bounds,
                     children,
                 } => {
+                    // Source-over with zero premultiplied alpha leaves the parent untouched.
+                    // Keep the planned keys so a later fade can still reuse current pixels.
+                    if *opacity == 0.0 {
+                        continue;
+                    }
                     let cached = self.render_backend.capture_is_cached(*key, *signature);
                     // Preserve a useful cached fade at alpha one, but do not
                     // recapture moving opaque content merely because it once faded.
