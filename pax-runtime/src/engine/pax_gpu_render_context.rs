@@ -1286,6 +1286,45 @@ impl PaxGpuRenderer {
         self.direct_surface_layer = None;
     }
 
+    fn next_deferred_surface(
+        backends: &[RenderLayerState],
+        visible_only: bool,
+    ) -> Option<(usize, usize)> {
+        let mut next = None;
+        for (layer, state) in backends.iter().enumerate() {
+            let RenderLayerState::Ready((target, provider)) = state else {
+                continue;
+            };
+            if !target.active
+                || !target
+                    .renderers
+                    .iter()
+                    .any(|r| r.deferred_submission && r.presentation_ready)
+            {
+                continue;
+            }
+            let layout = provider();
+            if !layout.active {
+                continue;
+            }
+            for (index, renderer) in target.renderers.iter().enumerate() {
+                if !renderer.deferred_submission || !renderer.presentation_ready {
+                    continue;
+                }
+                if let Some(surface) = layout.surfaces.iter().find(|s| renderer.matches_surface(s))
+                {
+                    let candidate = (surface.replay_priority, layer, index);
+                    if (!visible_only || candidate.0 <= 0)
+                        && next.is_none_or(|prior| candidate < prior)
+                    {
+                        next = Some(candidate);
+                    }
+                }
+            }
+        }
+        next.map(|(_, layer, index)| (layer, index))
+    }
+
     fn flush_targeted_or_dirty(
         &self,
         layer: usize,
@@ -2762,41 +2801,13 @@ impl RenderContext for PaxGpuRenderer {
         self.flush_layer(layer, dirty_canvases, SurfaceFlush::Retain);
     }
 
+    fn visible_submissions_drained(&self) -> bool {
+        Self::next_deferred_surface(&self.backends.borrow(), true).is_none()
+    }
+
     fn submit_deferred_surface(&mut self, visible_only: bool) -> bool {
         let mut backends = self.backends.borrow_mut();
-        let mut next = None;
-        for (layer, state) in backends.iter().enumerate() {
-            let RenderLayerState::Ready((target, provider)) = state else {
-                continue;
-            };
-            if !target.active
-                || !target
-                    .renderers
-                    .iter()
-                    .any(|r| r.deferred_submission && r.presentation_ready)
-            {
-                continue;
-            }
-            let layout = provider();
-            if !layout.active {
-                continue;
-            }
-            for (index, renderer) in target.renderers.iter().enumerate() {
-                if !renderer.deferred_submission || !renderer.presentation_ready {
-                    continue;
-                }
-                if let Some(surface) = layout.surfaces.iter().find(|s| renderer.matches_surface(s))
-                {
-                    let candidate = (surface.replay_priority, layer, index);
-                    if (!visible_only || candidate.0 <= 0)
-                        && next.is_none_or(|prior| candidate < prior)
-                    {
-                        next = Some(candidate);
-                    }
-                }
-            }
-        }
-        let Some((_, layer, index)) = next else {
+        let Some((layer, index)) = Self::next_deferred_surface(&backends, visible_only) else {
             return false;
         };
         let RenderLayerState::Ready(ready) = &mut backends[layer] else {

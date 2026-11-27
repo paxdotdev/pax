@@ -248,7 +248,9 @@ impl PaxEngine {
         let start = now_ms();
         while turn.context.submit_deferred_surface(true) {
             if now_ms() - start >= slice_ms {
-                return false;
+                // Completing the last tile also completes the slice. Inspect
+                // demand without starting another submission past the deadline.
+                return turn.context.visible_submissions_drained();
             }
         }
         true

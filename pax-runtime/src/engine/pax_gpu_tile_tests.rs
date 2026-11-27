@@ -629,9 +629,12 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
         renderer.flush_visible_first(0, Rc::clone(&dirty));
         assert_eq!(renderer.flushed_surfaces.borrow().len(), 1);
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 0);
+        assert!(renderer.visible_submissions_drained());
         assert!(!renderer.submit_deferred_surface(true));
         layout.borrow_mut().surfaces[1].replay_priority = -1;
+        assert!(!renderer.visible_submissions_drained());
         assert!(renderer.submit_deferred_surface(true));
+        assert!(renderer.visible_submissions_drained());
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
         assert!(!renderer.submit_deferred_surface(false));
         layout.borrow_mut().surfaces[1].replay_priority = 10;

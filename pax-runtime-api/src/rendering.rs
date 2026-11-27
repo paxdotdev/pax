@@ -472,6 +472,13 @@ pub trait RenderContext {
         self.flush_visible_first(layer, dirty_canvases);
     }
 
+    /// Certifies that all currently required, retained surfaces have been submitted.
+    /// Backends that cannot certify this after a slice overruns resume on the next turn.
+    #[doc(hidden)]
+    fn visible_submissions_drained(&self) -> bool {
+        false
+    }
+
     /// Submit one retained dirty surface against current host demand. A visible
     /// opportunity admits only tiles required by the current viewport.
     fn submit_deferred_surface(&mut self, _visible_only: bool) -> bool {

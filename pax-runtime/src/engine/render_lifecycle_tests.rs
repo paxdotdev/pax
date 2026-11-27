@@ -151,6 +151,11 @@ impl RenderContext for RecordingRenderer {
         self.events.push(("retain", layer));
         self.retained_submissions.push(layer);
     }
+    fn visible_submissions_drained(&self) -> bool {
+        self.retained_submissions
+            .iter()
+            .all(|layer| self.surface_replay_priority(*layer) > 0)
+    }
     fn submit_deferred_surface(&mut self, visible_only: bool) -> bool {
         let next = self
             .retained_submissions
@@ -875,6 +880,20 @@ fn retained_visible_work_finishes_while_a_new_pose_is_dirty() {
     assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
     assert!(engine.runtime_context.is_canvas_dirty(&1));
     assert!(engine.runtime_context.is_canvas_dirty(&0));
+}
+
+#[test]
+fn last_visible_submission_can_finish_at_the_deadline() {
+    let (engine, mut renderer, _) = dirty_render_probe();
+    renderer.retained_submissions = vec![1, 2, 3];
+    renderer.priorities.insert(2, 1);
+    assert!(!engine.submit_retained_frame(&mut renderer, 0., || 0.));
+    assert_eq!(renderer.retained_submissions, [2, 3]);
+    assert!(engine.submit_retained_frame(&mut renderer, 0., || 0.));
+    assert_eq!(renderer.retained_submissions, [2]);
+    renderer.priorities.insert(2, 0);
+    assert!(engine.submit_retained_frame(&mut renderer, 0., || 0.));
+    assert!(renderer.retained_submissions.is_empty());
 }
 
 #[test]
