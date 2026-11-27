@@ -156,7 +156,7 @@ pub struct CapturedInputView {
     root: Option<usize>,
     // Stable incarnation slots and persistent child order let an edit preserve
     // unrelated geometry and routing indices. Only render children are traversed by hit tests.
-    children: imbl::OrdMap<usize, Rc<Vec<usize>>>,
+    children: imbl::HashMap<usize, Rc<Vec<usize>>>,
     subtree_escapes: imbl::OrdSet<usize>,
 
     scroll_indices: imbl::OrdSet<usize>,
@@ -169,7 +169,7 @@ pub struct CapturedInputView {
 }
 
 #[derive(Clone, Default)]
-struct InputNodes(imbl::OrdMap<usize, Rc<Node>>);
+struct InputNodes(imbl::HashMap<usize, Rc<Node>>);
 impl InputNodes {
     fn get(&self, index: usize) -> Option<&Rc<Node>> {
         self.0.get(&index)
