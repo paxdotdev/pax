@@ -3,8 +3,9 @@
 use super::*;
 use std::{cell::LazyCell, rc::Rc};
 
-type PaxValueAdapter =
-    LazyCell<LocalProperty<PaxValue>, Box<dyn FnOnce() -> LocalProperty<PaxValue>>>;
+// Erase the shared cell's type so its one-shot initializer lives in the
+// same allocation. Most common variables never need to build a conversion.
+type PaxValueAdapter = dyn std::ops::Deref<Target = LocalProperty<PaxValue>>;
 
 // Keep fast preparation explicit if CommonProperties gains a new value type.
 // Nested reactive fields or custom conversions require the normal path.
@@ -92,8 +93,7 @@ impl Variable {
                 &deps,
             )
         });
-        let converted_to_pax_value: Rc<PaxValueAdapter> =
-            Rc::new(LazyCell::new(Box::new(initialize)));
+        let converted_to_pax_value: Rc<PaxValueAdapter> = Rc::new(LazyCell::new(initialize));
         Variable {
             untyped_property,
             converted_to_pax_value,
@@ -122,7 +122,7 @@ impl Variable {
         if let Some(prepare_value) = self.prepare_value {
             prepare_value(&self.untyped_property);
         } else {
-            LazyCell::force(&self.converted_to_pax_value).prepare_value();
+            self.converted_to_pax_value.prepare_value();
         }
     }
 
@@ -156,11 +156,11 @@ impl Variable {
 
     /// Reads the current value as a `PaxValue`.
     pub fn get_as_pax_value(&self) -> PaxValue {
-        LazyCell::force(&self.converted_to_pax_value).get()
+        self.converted_to_pax_value.get()
     }
 
     /// Reads the current `PaxValue` by reference.
     pub fn read_pax_value_ref<V>(&self, f: impl FnOnce(&PaxValue) -> V) -> V {
-        LazyCell::force(&self.converted_to_pax_value).read(f)
+        self.converted_to_pax_value.read(f)
     }
 }
