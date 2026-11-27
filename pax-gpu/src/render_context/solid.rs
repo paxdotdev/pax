@@ -296,9 +296,6 @@ impl WgpuRenderer<'_> {
             let raster_bounds = raster_bounds.filter(|_| !self.full_tile_solid_masks);
             let mut outside_first_mask = None;
             for (solid_id, solid_bounds) in &occluders {
-                let RetainedNode::Solid(s) = &self.scene[solid_id] else {
-                    unreachable!()
-                };
                 if receiver_bounds.intersection(solid_bounds).is_none() {
                     continue;
                 }
@@ -323,6 +320,9 @@ impl WgpuRenderer<'_> {
                         continue;
                     }
                 }
+                let RetainedNode::Solid(s) = &self.scene[solid_id] else {
+                    unreachable!()
+                };
                 let chart = self.coverage_chart.as_ref().unwrap();
                 let receiver = self.coverage_nodes.get(&id);
                 let occluder = self.coverage_nodes.get(solid_id);

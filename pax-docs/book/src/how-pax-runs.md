@@ -579,8 +579,12 @@ Child reconciliation invalidates layout membership at the affected parent;
 changes to descendant hull values then propagate through their reactive
 dependencies. Overlay and animated-move ordering use a separate viewport-order
 signal, so the presence of an Overlay does not make ordinary child reconciliation
-invalidate layout listeners throughout the application. Moving content updates
-its old and new parents and its projected-content consumers. A deferred child
+invalidate layout listeners throughout the application. The runtime retains
+mounted Overlays in authored order across frames. Rotating a scene or reordering
+siblings whose subtrees contain no Overlays reuses that list. Mounting, removing,
+or reordering an Overlay contribution updates the order seen by the next
+synchronous read. Moving content updates its old and new parents and its
+projected-content consumers. A deferred child
 finishing its mount also notifies its parent explicitly.
 Selection continues recursively through visible containers: an autosized outer container does not by itself
 require mounting its entire content. A start-aligned Stacker with a fixed cross

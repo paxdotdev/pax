@@ -5,6 +5,7 @@ use crate::{ExpandedNode, ExpandedNodeIdentifier, NodeError, RuntimeContext};
 use pax_runtime_api::math::{Transform2, Vector2};
 use pax_runtime_api::{Interpolatable, LocalProperty, NativeLiquidGlassScope, Window};
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     rc::{Rc, Weak},
 };
@@ -125,14 +126,112 @@ struct Placement {
 }
 
 #[derive(Default)]
+struct AuthoredOverlayOrder {
+    nodes: Vec<Weak<ExpandedNode>>,
+    // Only these mounted ownership branches can affect the cached sequence.
+    branches: HashSet<ExpandedNodeIdentifier>,
+}
+
+impl AuthoredOverlayOrder {
+    fn collect(&mut self, node: &Rc<ExpandedNode>) {
+        if node.attached.get() == 0 {
+            return;
+        }
+        let start = self.nodes.len();
+        if node.instance_node.borrow().is_overlay() {
+            self.nodes.push(Rc::downgrade(node));
+        }
+        for child in node.mounted_children.borrow().iter() {
+            self.collect(child);
+        }
+        if self.nodes.len() != start {
+            self.branches.insert(node.id);
+        }
+    }
+
+    fn nodes(&self) -> Vec<Rc<ExpandedNode>> {
+        self.nodes.iter().filter_map(Weak::upgrade).collect()
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct PresentationState {
     placements: HashMap<ExpandedNodeIdentifier, Placement>,
     overlays: HashSet<ExpandedNodeIdentifier>,
+    overlay_order: OnceCell<AuthoredOverlayOrder>,
+    #[cfg(test)]
+    pub(crate) overlay_order_walks: std::cell::Cell<usize>,
     flights: HashMap<ExpandedNodeIdentifier, Flight>,
     next_flight: u64,
 }
 
+impl PresentationState {
+    pub(crate) fn clear_overlay_order(&mut self) {
+        self.overlay_order.take();
+    }
+}
+
 impl RuntimeContext {
+    fn authored_overlays(&self) -> Vec<Rc<ExpandedNode>> {
+        let state = self.presentation.borrow();
+        if state.overlays.is_empty() {
+            return Vec::new();
+        }
+        if let Some(order) = state.overlay_order.get() {
+            return order.nodes();
+        }
+        let Some(root) = self.get_root_expanded_node() else {
+            return Vec::new();
+        };
+        let mut order = AuthoredOverlayOrder::default();
+        for child in root.mounted_children.borrow().iter() {
+            order.collect(child);
+        }
+        #[cfg(test)]
+        state.overlay_order_walks.set(state.overlay_order_walks.get() + 1);
+        let nodes = order.nodes();
+        // A mount hook can query order before its owner publishes the child list.
+        // Return that intermediate order, but only retain a fully reachable set.
+        if nodes.len() == state.overlays.len()
+            && state.overlays.iter().all(|id| order.branches.contains(id))
+        {
+            let _ = state.overlay_order.set(order);
+        }
+        nodes
+    }
+
+    pub(crate) fn overlay_children_changing(
+        &self,
+        old: &[Rc<ExpandedNode>],
+        new: &[Rc<ExpandedNode>],
+    ) {
+        let mut state = self.presentation.borrow_mut();
+        if let Some(order) = state.overlay_order.get() {
+            // Authored depth-first order depends only on the subsequence of
+            // children leading to an Overlay. Ordinary siblings can move freely.
+            let contributes = |node: &&Rc<ExpandedNode>| order.branches.contains(&node.id);
+            if old
+                .iter()
+                .filter(contributes)
+                .map(|n| n.id)
+                .ne(new.iter().filter(contributes).map(|n| n.id))
+            {
+                state.clear_overlay_order();
+            }
+        }
+    }
+
+    pub(crate) fn overlay_branch_unmounting(&self, id: ExpandedNodeIdentifier) {
+        let mut state = self.presentation.borrow_mut();
+        if state
+            .overlay_order
+            .get()
+            .is_some_and(|o| o.branches.contains(&id))
+        {
+            state.clear_overlay_order();
+        }
+    }
+
     pub(crate) fn departing_flight(&self, node: &Rc<ExpandedNode>) -> Option<FlightAnchor> {
         let mut current = Some(node.clone());
         while let Some(node) = current {
@@ -142,11 +241,8 @@ impl RuntimeContext {
                 return Some(anchor);
             }
             if node.instance_node.borrow().is_overlay() {
-                let mut overlays = Vec::new();
-                if let Some(root) = self.get_root_expanded_node() {
-                    collect_overlays(&root, &mut overlays);
-                }
-                let above = overlays
+                let above = self
+                    .authored_overlays()
                     .into_iter()
                     .skip_while(|n| n.id != node.id)
                     .map(|n| n.id)
@@ -270,10 +366,7 @@ impl RuntimeContext {
     }
 
     fn viewport_contributions(&self) -> Vec<Rc<ExpandedNode>> {
-        let mut result = Vec::new();
-        if let Some(root) = self.get_root_expanded_node() {
-            collect_overlays(&root, &mut result);
-        }
+        let mut result = self.authored_overlays();
         let state = self.presentation.borrow();
         let mut flights: Vec<_> = state.flights.values().collect();
         flights.sort_by_key(|f| f.serial);
@@ -325,8 +418,15 @@ impl RuntimeContext {
         }
     }
 
-    pub(crate) fn register_overlay(&self, node: &ExpandedNode) {
-        self.presentation.borrow_mut().overlays.insert(node.id);
+    pub(crate) fn set_overlay_membership(&self, node: &ExpandedNode, is_overlay: bool) {
+        let mut state = self.presentation.borrow_mut();
+        if is_overlay {
+            state.overlays.insert(node.id);
+        } else {
+            state.overlays.remove(&node.id);
+        }
+        state.clear_overlay_order();
+        drop(state);
         self.overlay_order_changed();
     }
 
@@ -494,8 +594,7 @@ impl RuntimeContext {
         drop(state);
         if incoming.is_empty() {
             if is_root && has_overlays {
-                let mut overlays = Vec::new();
-                collect_overlays(parent, &mut overlays);
+                let mut overlays = self.authored_overlays();
                 overlays.extend(children);
                 return overlays;
             }
@@ -524,8 +623,7 @@ impl RuntimeContext {
             result.insert(index, node);
         }
         if is_root && has_overlays {
-            let mut overlays = Vec::new();
-            collect_overlays(parent, &mut overlays);
+            let mut overlays = self.authored_overlays();
             overlays.extend(result);
             overlays
         } else {
@@ -692,6 +790,9 @@ impl RuntimeContext {
                 state.placements.remove(&node.id)
             };
             let overlay_removed = state.overlays.remove(&node.id);
+            if overlay_removed {
+                state.clear_overlay_order();
+            }
             let abandoned: Vec<_> = state
                 .placements
                 .iter()
@@ -758,20 +859,6 @@ fn authored_within(node: &Rc<ExpandedNode>, id: ExpandedNodeIdentifier) -> bool 
         );
     }
     false
-}
-
-fn collect_overlays(node: &ExpandedNode, result: &mut Vec<Rc<ExpandedNode>>) {
-    // Ownership traversal supplies a stable authored order, even after moves.
-    // Mounted lists are safe during teardown and incremental startup.
-    for child in node.mounted_children.borrow().iter() {
-        if child.attached.get() == 0 {
-            continue;
-        }
-        if child.instance_node.borrow().is_overlay() {
-            result.push(child.clone());
-        }
-        collect_overlays(child, result);
-    }
 }
 
 fn flatten_presentation_children(

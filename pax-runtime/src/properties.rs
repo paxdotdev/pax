@@ -533,6 +533,7 @@ impl RuntimeContext {
     /// Store the root expanded node after it has been initialized.
     pub fn register_root_expanded_node(&self, root: &Rc<ExpandedNode>) {
         *borrow_mut!(self.root_expanded_node) = Rc::downgrade(root);
+        self.presentation.borrow_mut().clear_overlay_order();
         // Synchronous mounting may discover overlays before the root is stored.
         self.authored_order_changed(root);
         #[cfg(feature = "3d")]
@@ -558,6 +559,7 @@ impl RuntimeContext {
     /// Clear the registered root expanded node.
     pub fn clear_root_expanded_node(&self) {
         *borrow_mut!(self.root_expanded_node) = Weak::new();
+        self.presentation.borrow_mut().clear_overlay_order();
         let mut state = self.occlusion_state.borrow_mut();
         let stats = state.stats;
         *state = Default::default();

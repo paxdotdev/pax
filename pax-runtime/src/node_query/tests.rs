@@ -613,6 +613,190 @@ fn presentation_locality_fixture(unrelated: usize) -> (PaxEngine, Rc<ExpandedNod
     (engine, root)
 }
 
+fn assert_authored_overlay_order(
+    root: &Rc<ExpandedNode>,
+    ctx: &RuntimeContext,
+) -> Vec<ExpandedNodeIdentifier> {
+    fn visit(node: &ExpandedNode, ids: &mut Vec<ExpandedNodeIdentifier>) {
+        for child in node.current_attached_children() {
+            if child.attached.get() > 0 {
+                if child.instance_node.borrow().is_overlay() {
+                    ids.push(child.id);
+                }
+                visit(&child, ids);
+            }
+        }
+    }
+    let mut expected = Vec::new();
+    visit(root, &mut expected);
+    let actual: Vec<_> = root
+        .mounted_presentation_children(ctx)
+        .into_iter()
+        .filter(|n| n.instance_node.borrow().is_overlay())
+        .map(|n| n.id)
+        .collect();
+    assert_eq!(actual, expected);
+    for (i, id) in expected.iter().enumerate() {
+        assert_eq!(ctx.presentation_domain(*id), (expected.len() - i) as u32);
+    }
+    expected
+}
+
+#[test]
+fn authored_overlay_order_is_reused_and_synchronous_through_mount_move_and_teardown() {
+    use crate::{Handler, HandlerRegistry};
+    thread_local! { static HOOK_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+    fn read_during_attachment(
+        _: Rc<RefCell<PaxAny>>,
+        node: &crate::api::NodeContext,
+        _: Option<PaxAny>,
+    ) {
+        let ctx = &node.runtime_context;
+        let root = ctx.get_root_expanded_node().unwrap();
+        // The Overlay itself is attached during both hooks. Its owner's branch
+        // is not yet linked on mount and is already detached on teardown.
+        assert_eq!(node.expanded_node.upgrade().unwrap().attached.get(), 1);
+        assert_eq!(assert_authored_overlay_order(&root, ctx).len(), 1);
+        HOOK_READS.set(HOOK_READS.get() + 1);
+    }
+
+    let (engine, root) = presentation_locality_fixture(2);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let children = root.current_attached_children();
+    let (top, owner, host) = (&children[0], &children[1], &children[2]);
+    let original = owner.current_attached_children();
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top.id]);
+    let walks = ctx.presentation.borrow().overlay_order_walks.get();
+
+    let reordered = root.attach_children(
+        vec![host.clone(), top.clone(), owner.clone()],
+        ctx,
+        &root.parent_frame,
+    );
+    root.children.set(reordered);
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top.id]);
+    assert_eq!(ctx.presentation.borrow().overlay_order_walks.get(), walks);
+
+    HOOK_READS.set(0);
+    let mut registry = HandlerRegistry::default();
+    for name in ["mount", "pre_unmount"] {
+        registry.handlers.insert(
+            name.into(),
+            vec![Handler::new_inline_handler(read_during_attachment)],
+        );
+    }
+    let mut overlay_args = args(vec![]);
+    overlay_args.handler_registry = Some(Rc::new(RefCell::new(registry)));
+    let mut overlay = TreeNode::instantiate(overlay_args);
+    Rc::get_mut(&mut overlay).unwrap().overlay = true;
+    let branch: Rc<dyn InstanceNode> = TreeNode::new(vec![overlay], false, None);
+    let mut next = original.clone();
+    next.extend(owner.create_children_detached(
+        [(branch, owner.stack.clone())],
+        ctx,
+        &Rc::downgrade(owner),
+    ));
+    owner
+        .children
+        .set(owner.attach_children(next, ctx, &owner.parent_frame));
+    assert_eq!(HOOK_READS.get(), 1);
+    let added = owner
+        .current_attached_children()
+        .last()
+        .unwrap()
+        .current_attached_children()[0]
+        .id;
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top.id, added]);
+
+    root.children.set(root.attach_children(
+        vec![owner.clone(), top.clone(), host.clone()],
+        ctx,
+        &root.parent_frame,
+    ));
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [added, top.id]);
+    let walks = ctx.presentation.borrow().overlay_order_walks.get();
+    let handle = NodeRef::new(owner, ctx);
+    handle
+        .move_to_append_child(&NodeRef::new(host, ctx))
+        .unwrap();
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [added, top.id]);
+    handle.move_to_home().unwrap();
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [added, top.id]);
+    assert_eq!(ctx.presentation.borrow().overlay_order_walks.get(), walks);
+
+    owner
+        .children
+        .set(owner.attach_children(original, ctx, &owner.parent_frame));
+    assert_eq!(HOOK_READS.get(), 2);
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top.id]);
+    assert_eq!(ctx.presentation_domain(added), 0);
+}
+
+#[test]
+fn an_exiting_overlay_keeps_its_mounted_order_until_teardown() {
+    let (engine, root) = presentation_locality_fixture(0);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let original = root.current_attached_children();
+    let top = original[0].id;
+    let mut exiting_args = args(vec![]);
+    exiting_args.transition_config.has_exit = true;
+    exiting_args.transition_config.exit_frame_count = 3;
+    exiting_args.transition_config.timeout_ms = 5_000;
+    let mut overlay = TreeNode::instantiate(exiting_args);
+    Rc::get_mut(&mut overlay).unwrap().overlay = true;
+    let template: Rc<dyn InstanceNode> = overlay;
+    let mut next = original.clone();
+    next.extend(root.create_children_detached(
+        [(template, root.stack.clone())],
+        ctx,
+        &Rc::downgrade(&root),
+    ));
+    let exiting = next.last().unwrap().id;
+    root.children
+        .set(root.attach_children(next, ctx, &root.parent_frame));
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top, exiting]);
+
+    root.children
+        .set(root.attach_children(original, ctx, &root.parent_frame));
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [exiting, top]);
+    let walks = ctx.presentation.borrow().overlay_order_walks.get();
+    let start = ctx.globals().elapsed_frames.get();
+    for frame in 1..3 {
+        ctx.globals().elapsed_frames.set(start + frame);
+        ctx.drain_node_effects();
+        assert_eq!(assert_authored_overlay_order(&root, ctx), [exiting, top]);
+        assert_eq!(ctx.presentation.borrow().overlay_order_walks.get(), walks);
+    }
+    ctx.globals().elapsed_frames.set(start + 3);
+    ctx.drain_node_effects();
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [top]);
+    assert_eq!(ctx.presentation_domain(exiting), 0);
+}
+
+#[test]
+fn replacing_the_root_or_an_overlay_instance_refreshes_the_cached_order() {
+    let (engine, root) = presentation_locality_fixture(1);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let children = root.current_attached_children();
+    let first = children[0].id;
+    let leaf = children[1].current_attached_children()[0].clone();
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [first]);
+
+    ctx.clear_root_expanded_node();
+    assert_eq!(ctx.presentation_domain(first), 0);
+    ctx.register_root_expanded_node(&root);
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [first]);
+
+    leaf.recreate_with_new_data(TreeNode::overlay(vec![]), ctx);
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [first, leaf.id]);
+    leaf.recreate_with_new_data(TreeNode::new(vec![], false, None), ctx);
+    assert_eq!(assert_authored_overlay_order(&root, ctx), [first]);
+    assert_eq!(ctx.presentation_domain(leaf.id), 0);
+}
+
 #[test]
 fn presentation_notifications_are_local_with_an_unrelated_overlay() {
     for unrelated_count in [16, 2048] {
@@ -1414,7 +1598,9 @@ fn yielded_startup_discards_a_removed_overlay_continuation() {
 }
 
 fn finish_yielded_startup(engine: &mut PaxEngine) {
+    let root = engine.runtime_context.get_root_expanded_node().unwrap();
     for _ in 0..2000 {
+        assert_authored_overlay_order(&root, &engine.runtime_context);
         if !engine.startup_pending() {
             return;
         }

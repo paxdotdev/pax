@@ -1811,7 +1811,10 @@ impl ExpandedNode {
         Some(child)
     }
 
-    fn sync_mounted_children_from_active_and_exiting(&self) -> Vec<Rc<ExpandedNode>> {
+    fn sync_mounted_children_from_active_and_exiting(
+        &self,
+        context: &RuntimeContext,
+    ) -> Vec<Rc<ExpandedNode>> {
         let active_children = borrow!(self.active_children).clone();
         let exiting_children = borrow!(self.exiting_children).clone();
         if !self
@@ -1828,7 +1831,9 @@ impl ExpandedNode {
         }
         let mut combined = exiting_children;
         combined.extend(active_children);
-        *borrow_mut!(self.mounted_children) = combined.clone();
+        let mut mounted = borrow_mut!(self.mounted_children);
+        context.overlay_children_changing(&mounted, &combined);
+        *mounted = combined.clone();
         combined
     }
 
@@ -1872,7 +1877,7 @@ impl ExpandedNode {
             removed |= exiting_children.len() != old_len;
         }
         if removed {
-            self.sync_mounted_children_from_active_and_exiting();
+            self.sync_mounted_children_from_active_and_exiting(context);
             context.authored_order_changed(self);
             self.mark_non_reactive_update_subtree_dirty();
         }
@@ -2421,7 +2426,7 @@ impl ExpandedNode {
         let membership_changed = retained.len() != previous_count;
         *borrow_mut!(self.exiting_children) = retained;
         if membership_changed {
-            self.sync_mounted_children_from_active_and_exiting();
+            self.sync_mounted_children_from_active_and_exiting(context);
             // `children` is computed for control-flow nodes. A direct write here can
             // mark a pending branch update clean if cleanup and selection change in
             // the same frame, so invalidate it and let its evaluator reconcile.
@@ -2564,7 +2569,7 @@ impl ExpandedNode {
             }
         }
         *borrow_mut!(self.active_children) = new_children;
-        let mounted = self.sync_mounted_children_from_active_and_exiting();
+        let mounted = self.sync_mounted_children_from_active_and_exiting(context);
         for child in newly_mounted_children {
             child.trigger_bound_enter_transitions_for_mounted_sources_recursive(context);
         }
@@ -3940,7 +3945,7 @@ impl ExpandedNode {
             self.mount_epoch.set(self.mount_epoch.get().wrapping_add(1));
             self.attached.set(self.attached.get() + 1);
             if self.instance_node.borrow().is_overlay() {
-                context.register_overlay(self);
+                context.set_overlay_membership(self, true);
             }
             self.start_self_enter_transition(context);
             context.add_to_cache(&self);
@@ -4018,6 +4023,7 @@ impl ExpandedNode {
             if let Some(scope) = self.async_scope.borrow_mut().take() {
                 scope.cancel();
             }
+            context.overlay_branch_unmounting(self.id);
             self.attached.set(self.attached.get() - 1);
             if self.move_origin.get().is_some() {
                 self.move_progress.cancel_transitions();
@@ -4200,6 +4206,9 @@ impl ExpandedNode {
         let previous = self.instance_node.replace(replacement.clone());
         if Rc::ptr_eq(&previous, &replacement) {
             return;
+        }
+        if self.attached.get() > 0 && previous.is_overlay() != replacement.is_overlay() {
+            context.set_overlay_membership(self, replacement.is_overlay());
         }
         let old = previous.base();
         let new = replacement.base();
