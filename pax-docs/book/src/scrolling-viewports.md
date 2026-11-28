@@ -992,6 +992,10 @@ reserve direction, and new moving branches precede paused reserves.
 On the web, a single observed displacement greater than the scroller's viewport
 on either axis resets its direction. Canvas preparation and staged mounting use
 the landing viewport's stationary margins until the next incremental scroll.
+During staged mounting, moving a nested scroller gives its newly exposed
+contents priority as soon as its viewport intersects the visible area of every
+ancestor. A carousel that initializes below the fold can set its starting
+offset while the homepage continues mounting in its original order.
 After a jump between disjoint views, the web compositor can retain compatible
 tiles from the previous viewport and its visible nested scrollers for up to
 five seconds. It gives current preparation its full allowance first. Returning

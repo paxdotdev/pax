@@ -86,6 +86,18 @@ const geometry = {sizeX: 294, sizeY: 140.8, sizeInnerPaneX: 8192, sizeInnerPaneY
 const initial = {...geometry, scrollX: 3949, scrollY: 4025.6};
 const positions = h => h.feedback.map(p => [p.id, p.scroll_x, p.scroll_y]);
 
+test('observing a nested displacement records demand without measuring the DOM before planning', () => {
+    const h = harness();
+    h.pool.onAdmissionScroll = () => assert.fail('the recursive viewport has not been measured');
+    h.create();
+    h.update({...geometry, scrollX: 0, scrollY: 0});
+    h.sample();
+    h.leaf().scrollLeft = 1200;
+    h.pool.activateScrollerMeasurement(1);
+    h.observe();
+    assert.equal(h.pool.scrollerMeasurementStates.get(1).admissionScrollPending, true);
+});
+
 for (const ios of [false, true]) {
     const platform = ios ? 'iOS polling' : 'desktop';
     test(`${platform}: observation coalesces reversals and publishes the final idle position`, () => {

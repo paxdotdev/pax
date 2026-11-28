@@ -379,7 +379,8 @@ export class NativeElementPool {
                     state.viewportWidth !== undefined && state.viewportHeight !== undefined &&
                     nearlyEqual(state.viewportWidth, viewport.width) && nearlyEqual(state.viewportHeight, viewport.height) &&
                     isViewportAnchoredTransform(state.transform));
-                this.onAdmissionScroll(id, page);
+                if (page) this.onAdmissionScroll(id, true);
+                else state.admissionScrollPending = true;
             }
 
             state.lastMeasuredScrollX = measurement.scrollX;
@@ -1839,6 +1840,13 @@ export class NativeElementPool {
             const hasPreparedArea = p.prepared[2] > p.prepared[0] && p.prepared[3] > p.prepared[1];
             c.intent = right > left && bottom > top ? 'active'
                 : hasPreparedArea || p.returnRegion !== undefined ? 'prewarm' : 'cold';
+            // An offscreen carousel can initialize or recenter itself while the
+            // reader is still at the hero. Use the same recursive clip as tiles
+            // before promoting that scroller's first observed movement.
+            if (c.state.admissionScrollPending && c.intent === 'active') {
+                c.state.admissionScrollPending = false;
+                this.onAdmissionScroll?.(c.id, false);
+            }
             c.coverageKey = `${p.unavailableReason ?? ''}|${p.prepared.join(',')}`;
             if (p.returnRegion) c.coverageKey += `|${p.returnRegion.join(',')}`;
         }
@@ -4932,6 +4940,7 @@ type ScrollerMeasurement = {
 
 type ScrollerMeasurementState = {
     awaitingInitialConfiguration: boolean;
+    admissionScrollPending?: boolean;
     contentOriginX?: number;
     contentOriginY?: number;
     active: boolean;

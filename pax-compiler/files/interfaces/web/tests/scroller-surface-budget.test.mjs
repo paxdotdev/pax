@@ -273,4 +273,16 @@ test('shared preparation measures presentation clips without independently paddi
     assert.equal(recovered.get(4).intent, 'active');
     assert.equal(hosts.get(2).canvasHost.dataset.preparationRejection, undefined);
     assert.ok(events.some(e => e.id === 2 && e.event === 'preparation-branch-recovered'));
+
+    const promotions = [];
+    h.pool.onAdmissionScroll = (id, page) => promotions.push([id, page]);
+    states.get(3).admissionScrollPending = true;
+    states.get(4).admissionScrollPending = true;
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12040);
+    assert.deepEqual(promotions, [[4, false]], 'a moved nested viewport must intersect its parent clip');
+    assert.equal(states.get(3).admissionScrollPending, true);
+    records.get(3).presentedBounds = rect(100, 250, 600, 350);
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12050);
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12060);
+    assert.deepEqual(promotions, [[4, false], [3, false]], 'an earlier displacement is served once on exposure');
 });
