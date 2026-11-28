@@ -443,10 +443,20 @@ fn compute_logical_tile_dimensions(
                     .max(1.0)
             };
             if horizontal_scrollable {
-                width = width.min(cap(viewport[0]));
+                let limit = if vertical_scrollable {
+                    width
+                } else {
+                    max_width
+                };
+                width = limit.min(cap(viewport[0]));
             }
             if vertical_scrollable {
-                height = height.min(cap(viewport[1]));
+                let limit = if horizontal_scrollable {
+                    height
+                } else {
+                    max_height
+                };
+                height = limit.min(cap(viewport[1]));
             }
         }
     }
@@ -542,7 +552,8 @@ fn constrain_axis_by_area(
 ) -> f64 {
     let max_area = max_tile_backing_area(policy);
     let cross_backing = backing_extent(cross_axis, device_pixel_ratio);
-    let max_axis = (max_area / cross_backing / valid_density(device_pixel_ratio))
+    let max_axis_pixels = (max_area / cross_backing).floor();
+    let max_axis = (max_axis_pixels / valid_density(device_pixel_ratio))
         .floor()
         .max(1.0);
     axis.min(max_axis).max(1.0)
@@ -861,6 +872,64 @@ mod tests {
         assert!(ScrollerTilingPolicy::default()
             .target_tile_viewports
             .is_none());
+    }
+
+    #[test]
+    fn a_shallow_strip_spans_its_viewport_under_both_backing_limits() {
+        let policy = ScrollerTilingPolicy {
+            target_tile_viewports: Some(1.0),
+            max_tile_backing_width: Some(8192.0),
+            max_tile_backing_height: Some(8192.0),
+            max_tile_backing_area: Some(2496.0 * 2496.0),
+            ..Default::default()
+        };
+        let horizontal = compute_logical_tile_dimensions(
+            16000.0,
+            255.0,
+            Some([1440.0, 255.0]),
+            true,
+            false,
+            2.0,
+            policy,
+        );
+        assert_eq!((horizontal.width, horizontal.height), (1536.0, 255.0));
+        let vertical = compute_logical_tile_dimensions(
+            255.0,
+            16000.0,
+            Some([255.0, 1440.0]),
+            false,
+            true,
+            2.0,
+            policy,
+        );
+        assert_eq!((vertical.width, vertical.height), (255.0, 1536.0));
+        let both = compute_logical_tile_dimensions(
+            16000.0,
+            16000.0,
+            Some([1440.0, 1440.0]),
+            true,
+            true,
+            2.0,
+            policy,
+        );
+        assert_eq!((both.width, both.height), (1248.0, 1248.0));
+        // Rounding a fractional density up to backing pixels can exceed the
+        // area limit even when the unrounded logical dimensions fit.
+        let policy = ScrollerTilingPolicy {
+            max_tile_backing_area: Some(2097152.0),
+            ..policy
+        };
+        let narrow = compute_logical_tile_dimensions(
+            141.0,
+            16000.0,
+            Some([141.0, 5000.0]),
+            false,
+            true,
+            2.2,
+            policy,
+        );
+        assert_eq!(narrow.height, 3064.0);
+        assert!(backing_area(narrow.width, narrow.height, 2.2) <= 2097152.0);
     }
 
     #[test]

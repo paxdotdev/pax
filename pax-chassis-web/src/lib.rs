@@ -2357,6 +2357,9 @@ impl PaxChassisWeb {
                         layer_tiling::scroller_canvas_plan_for_coverage_at_origin,
                         surface_scheduling::CoverageRect,
                     };
+                    let policy = self
+                        .surface_policy
+                        .prepared_tiling_policy(layer, engine.scroller_tiling_policy);
                     let plan_for = |coverage, signature| {
                         scroller_canvas_plan_for_coverage_at_origin(
                             layer,
@@ -2366,7 +2369,7 @@ impl PaxChassisWeb {
                             host.geometry.viewport,
                             coverage,
                             dpr,
-                            engine.scroller_tiling_policy,
+                            policy,
                         )
                     };
                     let returning = prepared

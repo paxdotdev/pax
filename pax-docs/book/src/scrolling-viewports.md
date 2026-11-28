@@ -1011,9 +1011,10 @@ Tiles stay anchored in content space;
 changing a clip or preparation priority does not resize or rename survivors.
 WebGPU scrolling-axis cells are capped near one host viewport, rounded upward
 in 256-physical-pixel buckets and subject to the existing backend size/area
-limits. A narrow embedded shelf therefore does not prepare a long row of
-offscreen posters merely because one large tile intersects the viewport. This
-changes preparation granularity, not raster density. The grid uses the host's
+limits. On a shallow horizontal shelf or narrow vertical pane, one tile can span
+the viewport even when its long edge exceeds the usual square tile size. Its
+backing uses at most the same pixel budget. A narrow embedded shelf prepares
+a correspondingly short row of posters. The grid uses the host's
 viewport, not its changing ancestor clip; resizing or changing projected density
 can still require new cells. Native and Vello CPU retain their prior sizing policy.
 

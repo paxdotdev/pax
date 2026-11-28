@@ -32,6 +32,28 @@ impl WebSurfacePolicy {
         self.revision.get()
     }
 
+    pub(crate) fn prepared_tiling_policy(
+        &self,
+        layer: usize,
+        mut policy: ScrollerTilingPolicy,
+    ) -> ScrollerTilingPolicy {
+        if self.browser.use_cpu_fallback() {
+            return policy;
+        }
+        // A shallow or narrow WebGPU tile can span the host viewport at the
+        // same density and pixel budget as a square. Device limits still bind.
+        let limit = f64::from(self.max_surface_dimension(layer));
+        let target = policy.target_tile_backing_dimension;
+        policy.max_tile_backing_area.get_or_insert(target * target);
+        for axis in [
+            &mut policy.max_tile_backing_width,
+            &mut policy.max_tile_backing_height,
+        ] {
+            *axis = Some(axis.unwrap_or(limit).min(limit));
+        }
+        policy
+    }
+
     pub(crate) fn max_surface_dimension(&self, layer: usize) -> u32 {
         self.browser
             .effective_max_surface_dimension(layer, self.backend_limit.get())
@@ -173,6 +195,40 @@ mod tests {
     const IOS_SAFARI_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
     const DESKTOP_USER_AGENT: &str =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0 Safari/537.36";
+
+    #[test]
+    fn prepared_tile_axes_follow_the_gpu_while_keeping_the_existing_pixel_budget() {
+        for (ua, gpu, axis, pixels) in [
+            (
+                DESKTOP_USER_AGENT,
+                true,
+                Some(8192.0),
+                Some(2496.0 * 2496.0),
+            ),
+            (
+                IOS_SAFARI_USER_AGENT,
+                true,
+                Some(2048.0),
+                Some(PHONE_TILE_PIXELS),
+            ),
+            (DESKTOP_USER_AGENT, false, None, None),
+        ] {
+            let host = WebSurfacePolicy::new(BrowserSurfacePolicy::for_navigator(ua, 0, gpu));
+            let original = host.browser.scroller_tiling_policy();
+            host.observe_backend_limit(8192);
+            let policy = host.prepared_tiling_policy(3, original);
+            assert_eq!(policy.max_tile_backing_width, axis);
+            assert_eq!(policy.max_tile_backing_height, axis);
+            assert_eq!(policy.max_tile_backing_area, pixels);
+            if gpu {
+                host.observe_backend_limit(1024);
+                let policy = host.prepared_tiling_policy(3, original);
+                assert_eq!(policy.max_tile_backing_width, Some(1024.0));
+                assert_eq!(policy.max_tile_backing_height, Some(1024.0));
+                assert_eq!(policy.max_tile_backing_area, pixels);
+            }
+        }
+    }
 
     #[test]
     fn discovered_limits_invalidate_shared_plan_policy_once() {
