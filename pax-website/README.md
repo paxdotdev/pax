@@ -426,12 +426,15 @@ runs the usual reveal. Long startup frames restart that settling interval;
 a five-second ceiling prevents a persistently slow frame rate from suppressing
 the logo indefinitely. There is no fixed delay added to every page load.
 
-The website enables `package.metadata.pax.loader`, `package.metadata.pax.web.yield_mount`,
-and `loader_exit = "first_viewport"`. The main application prepares its initial
+The website enables `package.metadata.pax.loader` and sets
+`loader_exit = "first_viewport"`. The main application prepares its initial
 viewport behind the opaque loading screen. The loader starts its 250 ms fade
 once required content, native measurements, and visible surface submissions are
 ready. On WebGPU the hero's clock advances during the fade, and remaining
-sections mount between foreground frames. Other renderers hold the prepared
+sections mount between foreground frames. Ordinary URLs share scroll priority
+across mounts and optional tiles, including the measurements needed to place a
+visible section. Existing preview links can drop `pax_mount_policy` and
+`pax_early_height`. Other renderers hold the prepared
 hero pose until mounting completes. Input becomes available when the fade ends.
 See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
 
@@ -444,9 +447,9 @@ internal queue threshold and drains a batch before mounting more content, reduci
 the backlog inherited by late feedback. This is a soft limit: a single subtree or
 resize can still enqueue enough work to delay presentation across several slices.
 
-A configured loader always uses yielded preparation, including with
-`?pax_mount_yield=0`. To compare synchronous startup, first disable the loader in
-Cargo metadata and rebuild; that query override then applies. Without the loader,
+A configured loader always uses incremental preparation. To compare synchronous
+startup, disable the loader, set `yield_mount = false` under
+`[package.metadata.pax.web]`, and rebuild. Without the loader,
 yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
@@ -454,7 +457,7 @@ the standalone Paxflix desktop route mounts the full 21-shelf catalogue.
 The homepage includes desktop Paxflix (a capture on compact layouts) and,
 on first approach, a responsive live oscilloscope. Opening an example's route mounts a
 single example without the homepage. See
-[resumable startup](../pax-docs/book/src/how-pax-runs.md#experimental-resumable-startup-on-web).
+[resumable startup](../pax-docs/book/src/how-pax-runs.md#resumable-startup-on-web).
 
 Ordinary URLs use cooperative rendering, passive wheel input, and feature-detected
 CSS box clipping for rectangular Frames. No scrolling query switches are required.

@@ -1021,7 +1021,7 @@ input or appear in the accessibility tree. The first reveal waits for the
 initial viewport's mounting requirements, native measurements, and submission
 of its visible canvas surfaces. This includes dependencies such as a Mask's
 complete source. Viewport selection uses the conservative, approximate
-[startup rules](how-pax-runs.md#experimental-resumable-startup-on-web); some
+[startup rules](how-pax-runs.md#resumable-startup-on-web); some
 layouts require more content before they can settle.
 
 The prepared canvas and native elements become visible together beneath the

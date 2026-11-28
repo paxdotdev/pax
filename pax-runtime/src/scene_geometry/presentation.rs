@@ -32,6 +32,10 @@ pub(crate) struct ScrollState {
     pub inherited: ScrollLineage,
     pub children: ScrollLineage,
     pub step: Affine,
+    // Camera views rank scroll along logical axes. Keep the offset that
+    // produced this pose even when an axis projects to zero.
+    #[cfg(feature = "3d")]
+    pub logical_offset: [f64; 2],
     #[cfg(feature = "3d")]
     pub depth_step: f64,
 }
@@ -41,6 +45,8 @@ impl Default for ScrollState {
             inherited: ScrollLineage::identity(),
             children: ScrollLineage::identity(),
             step: Affine::IDENTITY,
+            #[cfg(feature = "3d")]
+            logical_offset: [0.; 2],
             #[cfg(feature = "3d")]
             depth_step: 0.,
         }
@@ -93,6 +99,8 @@ impl ExpandedNode {
                     children: inherited,
                     step: Affine::IDENTITY,
                     #[cfg(feature = "3d")]
+                    logical_offset: [0.; 2],
+                    #[cfg(feature = "3d")]
                     depth_step: 0.,
                 };
                 if node.instance_node.borrow().scrolls_content(&node) {
@@ -103,6 +111,7 @@ impl ExpandedNode {
                     #[cfg(feature = "3d")]
                     {
                         let (x, y) = offset;
+                        state.logical_offset = [x, y];
                         let world = node.spatial_geometry.get();
                         let matrix = world.world_transform().coeffs();
                         for axis in 0..3 {

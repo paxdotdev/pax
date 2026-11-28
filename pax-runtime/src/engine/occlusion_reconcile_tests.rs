@@ -1299,6 +1299,88 @@ fn scroll_surface(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
 }
 
 #[test]
+fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal() {
+    use crate::engine::startup::selection_capture::footprint;
+    let (ctx, root) = mount(vec![probe(
+        Kind::Scroller,
+        vec![probe(
+            Kind::Scroller,
+            vec![probe(Kind::Clip, vec![probe(Kind::Canvas, vec![])])],
+        )],
+    )]);
+    let outer = root.children.get()[0].children.get()[0].clone();
+    let inner = outer.children.get()[0].clone();
+    let clip = inner.children.get()[0].clone();
+    let owner = clip.children.get()[0].clone();
+    let p = outer.get_common_properties();
+    p.borrow()
+        .rotate
+        .set(Some(pax_runtime_api::Rotation::Degrees(17.0.into())));
+    p.borrow().scale_y.set(Some(Size::Percent(55.0.into())));
+    let mut original: Option<Rect> = None;
+    let mut projected = Vec::new();
+    for (outer_y, inner_y) in [(0., 0.), (20.25, 0.), (300.125, 17.5), (0., 0.)] {
+        scroll_surface(&ctx, &outer, outer_y);
+        scroll_surface(&ctx, &inner, inner_y);
+        settle(&root, &ctx);
+        let f = footprint(&ctx, &owner);
+        assert_eq!(f.host, Some(inner.id.to_u32()));
+        assert!(f.clip.is_some());
+        projected.push(f.bounds.unwrap());
+        let r = f.host_bounds().unwrap();
+        let first = *original.get_or_insert(r);
+        for (a, b) in [
+            (r.x0, first.x0),
+            (r.y0, first.y0),
+            (r.x1, first.x1),
+            (r.y1, first.y1),
+        ] {
+            assert!((a - b).abs() < 1e-8, "{r:?} != {first:?}");
+        }
+    }
+    assert_ne!(projected[0], projected[1]);
+    assert_ne!(projected[1], projected[2]);
+    assert_eq!(projected[0], projected[3]);
+    clip.get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(9.0.into())));
+    settle(&root, &ctx);
+    assert_ne!(footprint(&ctx, &owner).host_bounds(), original);
+}
+
+#[test]
+fn delegated_page_footprint_keeps_its_document_coordinates() {
+    use crate::engine::startup::selection_capture::footprint;
+    let (ctx, root) = mount(vec![probe(
+        Kind::Scroller,
+        vec![probe(Kind::Canvas, vec![])],
+    )]);
+    let host = root.children.get()[0].children.get()[0].clone();
+    let owner = host.children.get()[0].clone();
+    owner
+        .get_common_properties()
+        .borrow()
+        .y
+        .set(Some(Size::Pixels(460.0.into())));
+    ctx.set_root_scroller_id(Some(host.id.to_u32()));
+    for y in [0., 400., 160.] {
+        ctx.set_visual_viewport_state(crate::VisualViewportState {
+            width: 300.,
+            height: 200.,
+            offset_y: 11.,
+            page_scroll_y: y,
+            ..Default::default()
+        });
+        scroll_surface(&ctx, &host, y);
+        settle(&root, &ctx);
+        let sample = footprint(&ctx, &owner);
+        assert_eq!(sample.host, Some(host.id.to_u32()));
+        assert_eq!(sample.host_bounds().unwrap().y0, 460.);
+    }
+}
+
+#[test]
 fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() {
     use pax_message::NativeMessage;
     let (ctx, root) = mount(vec![probe(
@@ -2682,12 +2764,11 @@ fn structural_edit_and_moving_leaf_repair_old_and_new_overlaps() {
 }
 
 #[cfg(feature = "3d")]
-#[test]
-fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
+fn perspective_camera() -> pax_manifest::LiteralBlockDefinition {
     use pax_manifest::{
         ExpressionInfo, LiteralBlockDefinition, SettingElement, Token, ValueDefinition,
     };
-    let camera = LiteralBlockDefinition::new(
+    LiteralBlockDefinition::new(
         [("projection", "CameraMode::Perspective"), ("z", "600px")]
             .into_iter()
             .map(|(key, value)| {
@@ -2699,14 +2780,54 @@ fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
                 )
             })
             .collect(),
-    );
+    )
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn admission_uses_logical_scroll_axes_for_camera_projected_hosts() {
+    use crate::engine::startup::selection_capture::footprint;
+    let (mut engine, _, handle, _, _) =
+        crate::node_query::tests::flight_fixture_with_content_and_camera(
+            probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])]),
+            Some(perspective_camera()),
+        );
+    let host = handle.resolve().unwrap().0.children.get()[0].clone();
+    let owner = host.children.get()[0].clone();
+    host.get_common_properties()
+        .borrow()
+        .scale_y
+        .set(Some(Size::Percent(60.0.into())));
+    let ctx = engine.runtime_context.clone();
+    for y in [0., 17.25, 85., 0.] {
+        scroll_surface(&ctx, &host, y);
+        engine.tick();
+        assert!(host.has_perspective_camera());
+        let sample = footprint(&ctx, &owner);
+        assert_eq!(sample.host, Some(host.id.to_u32()));
+        let (w, h) = host.layout_bounds.get();
+        let viewport = ctx
+            .presented_projection_for_node(&host)
+            .unwrap()
+            .coverage(Rect::new(0., 0., w, h), None)
+            .unwrap();
+        let raw = sample.bounds.unwrap();
+        let bounds = sample.host_bounds().unwrap();
+        assert!((bounds.x0 - (raw[0] - viewport.x0)).abs() < 1e-8);
+        assert!((bounds.y0 - (raw[1] - viewport.y0 + y)).abs() < 1e-8);
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
     let (mut engine, root, handle, target, _) =
         crate::node_query::tests::flight_fixture_with_content_and_camera(
             probe(
                 Kind::Clip,
                 vec![probe(Kind::Canvas, vec![]), probe(Kind::Native, vec![])],
             ),
-            Some(camera),
+            Some(perspective_camera()),
         );
     let ctx = engine.runtime_context.clone();
     let moved = handle.resolve().unwrap().0;

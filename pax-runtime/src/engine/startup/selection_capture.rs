@@ -3,7 +3,7 @@
 use super::{admission::AdmissionQueue, PendingMount};
 use crate::viewport_proximity::{admission_cache::Watched, RankStats};
 use crate::{ExpandedNode, RuntimeContext};
-use kurbo::{Rect, Shape};
+use kurbo::{Rect, Shape, Vec2};
 use pax_runtime_api::properties::DependencyEventQueue;
 use serde::Serialize;
 use std::cell::{Cell, RefCell};
@@ -31,14 +31,18 @@ pub(in crate::engine) struct Footprint {
     pub(in crate::engine) host: Option<u32>,
     pub(in crate::engine) bounds: Option<[f64; 4]>,
     pub(in crate::engine) clip: Option<[f64; 4]>,
+    // Translation from this sample's window coordinates into the host's
+    // indexed coordinates. The next browser observation can already be newer.
+    host_bias: [f64; 2],
 }
 impl Footprint {
-    pub(in crate::engine) fn clipped_bounds(&self) -> Option<Rect> {
-        let r = self.bounds.map(crate::engine::selection_policy::rect)?;
-        let r = self.clip.map_or(r, |clip| {
-            r.intersect(crate::engine::selection_policy::rect(clip))
-        });
-        (r.is_finite() && r.width() > 0. && r.height() > 0.).then_some(r)
+    pub(in crate::engine) fn host_bounds(&self) -> Option<Rect> {
+        let [x, y] = self.host_bias;
+        crate::engine::selection_policy::measured_host_bounds(
+            self.bounds,
+            self.clip,
+            Vec2::new(x, y),
+        )
     }
 }
 #[derive(Clone, PartialEq, Serialize)]
@@ -161,11 +165,13 @@ pub(in crate::engine) fn footprint(ctx: &RuntimeContext, owner: &Rc<ExpandedNode
         .and_then(|p| p.coverage(Rect::new(0., 0., width, height), None));
     let mut clip: Option<Rect> = None;
     let mut host = None;
+    let mut host_bias = Some(Vec2::ZERO);
     let mut n = Some(basis.clone());
     while let Some(node) = n {
         let instance = node.instance_node.borrow();
         if node.id != basis.id && instance.scrolls_content(&node) {
             host = Some(node.id.to_u32());
+            host_bias = measured_host_bias(ctx, &node);
             break;
         }
         if instance.may_supply_clip() {
@@ -185,13 +191,32 @@ pub(in crate::engine) fn footprint(ctx: &RuntimeContext, owner: &Rc<ExpandedNode
         }
         n = node.presentation_parent_node();
     }
+    let bias = host_bias.unwrap_or_default();
     Footprint {
         id: owner.id.to_u32(),
         epoch: owner.mount_epoch.get(),
         host,
-        bounds: bounds.map(edges),
+        bounds: bounds.filter(|_| host_bias.is_some()).map(edges),
         clip: clip.map(edges),
+        host_bias: [bias.x, bias.y],
     }
+}
+
+fn measured_host_bias(ctx: &RuntimeContext, host: &ExpandedNode) -> Option<Vec2> {
+    let (w, h) = host.presentation_transform_and_bounds.get().bounds;
+    let plane = ctx.presented_projection_for_node(host)?;
+    let viewport = plane.coverage(Rect::new(0., 0., w, h), None)?;
+    let pose = host.scroll_state.get();
+    // Match the planner's basis: camera-projected hosts use logical scroll
+    // axes, affine hosts use their transformed axes. The AABB origin includes
+    // ancestor scrolling and also works for rotated or reflected hosts.
+    let origin = viewport.origin().to_vec2();
+    #[cfg(feature = "3d")]
+    if host.has_perspective_camera() {
+        let [x, y] = pose.logical_offset;
+        return Some(Vec2::new(x, y) - origin);
+    }
+    Some(-pose.step.translation() - origin)
 }
 pub(super) fn before(ctx: &RuntimeContext, q: &AdmissionQueue) {
     CURRENT.with_borrow_mut(|state| {

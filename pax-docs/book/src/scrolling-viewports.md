@@ -996,6 +996,9 @@ During staged mounting, moving a nested scroller gives its newly exposed
 contents priority as soon as its viewport intersects the visible area of every
 ancestor. A carousel that initializes below the fold can set its starting
 offset while the homepage continues mounting in its original order.
+The scheduler keeps a measured section's bounds in its scroller's content
+coordinates. If the browser scrolls again before the next engine layout, the
+section can enter or leave visible priority using the latest viewport.
 After a jump between disjoint views, the web compositor can retain compatible
 tiles from the previous viewport and its visible nested scrollers for up to
 five seconds. It gives current preparation its full allowance first. Returning

@@ -657,12 +657,12 @@ pub fn web_mount_callback(host: &JsValue) -> Result<js_sys::Function, JsValue> {
         .map_err(|_| JsValue::from_str("init_web requires a prepared web host"))
 }
 
-/// Read the host-resolved scheduling choice before either cartridge mounts.
+/// Both web cartridge entry points use incremental mounting by default.
 #[doc(hidden)]
 pub fn web_yield_mount(host: &JsValue) -> Result<bool, JsValue> {
     let value = js_sys::Reflect::get(host, &JsValue::from_str("yieldMount"))?;
     if value.is_undefined() {
-        Ok(false)
+        Ok(true)
     } else {
         value
             .as_bool()

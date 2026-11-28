@@ -278,6 +278,16 @@ impl Plan {
         }
         plan
     }
+    pub fn priority(&self, host_bounds: Rect) -> (u8, u64) {
+        if !host_bounds.is_finite() || !area(host_bounds) {
+            return (Tier::Remote as u8, u64::MAX);
+        }
+        (
+            self.tier(host_bounds) as u8,
+            px_key(distance(self.origin, host_bounds)),
+        )
+    }
+
     pub fn possible(&self, r: Option<Rect>) -> Tier {
         r.and_then(|r| {
             self.near

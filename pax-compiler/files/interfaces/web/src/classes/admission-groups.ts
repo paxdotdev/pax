@@ -10,8 +10,7 @@ export interface GroupResources {
 export class AdmissionGroups {
     private parked = new Map<number, {node: HTMLElement; inert: boolean}>();
 
-    constructor(private chassis: PaxChassisWeb, private resources: GroupResources,
-        private limitOpening = false) {}
+    constructor(private chassis: PaxChassisWeb, private resources: GroupResources) {}
 
     advance(batches: any[][]) {
         const candidates = this.chassis.ready_visible_groups();
@@ -25,7 +24,7 @@ export class AdmissionGroups {
                 text.style_link != null || text.measure_generation != null)) updating.add(text.id);
             if (m.NativeImageUpdate?.url != null) updating.add(m.NativeImageUpdate.id);
         }
-        const deadline = this.limitOpening ? performance.now() + 0.5 : Infinity;
+        const deadline = performance.now() + 0.5;
         for (const [id, epoch, resources] of candidates) {
             const ready = resources.every(n => {
                 if (updating.has(n)) return false;
@@ -37,7 +36,7 @@ export class AdmissionGroups {
             });
             if (ready) {
                 const opened = this.chassis.open_visible_group(id, epoch);
-                if (opened && this.limitOpening && performance.now() >= deadline) break;
+                if (opened && performance.now() >= deadline) break;
             }
         }
     }

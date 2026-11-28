@@ -76,7 +76,7 @@ export interface WebInitOptions {
     pageScroll?: boolean;
     /** Opt into page history/title ownership. Embedded regions default to false. */
     documentRouting?: boolean;
-    /** Yield initial engine/native work; defaults to generated web metadata, then false. */
+    /** Yield initial engine and native work. Defaults to web metadata, then true. A loading screen always yields. */
     yieldMount?: boolean;
     /** When a configured loading screen begins its exit; defaults to web metadata, then full_mount. */
     loaderExit?: LoaderExit;
@@ -530,19 +530,13 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
     if (!liveSession?.options.loader && chassis.web_submission_fence() !== undefined) {
         let groups: AdmissionGroups | undefined;
         if (liveSession?.options.holdPresentation && liveSession.options.loaderExit === 'first_viewport') {
-            const params = new URLSearchParams(location.search);
-            const policy = params.get('pax_mount_policy');
-            const prepareWhileWaiting = policy === 'shared-wait';
-            const shared = policy === 'shared' || prepareWhileWaiting;
-            const indexed = shared || policy === 'indexed';
-            admission = new BackgroundAdmission(chassis, mount, indexed, job => {
+            admission = new BackgroundAdmission(chassis, mount, job => {
                 if (frameInProgress || ordinaryRenderPending || frameScheduler.suspended || chassis !== currentChassis
                     || (presentation?.hasPendingFrame && !presentation.awaitingFence)) return;
                 frameInProgress = true;
                 try { job(); } finally { finishEngineTurn(chassis, mount); }
-            }, shared, prepareWhileWaiting);
-            if (indexed && params.get('pax_early_height') === '0') chassis.configure_projected_heights(false);
-            groups = new AdmissionGroups(chassis, nativePool, shared);
+            });
+            groups = new AdmissionGroups(chassis, nativePool);
             nativePool.onAdmissionScroll = (id, page) => admission?.observedScroll(id, page);
         }
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
@@ -974,7 +968,6 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
         if (admission?.finishIf(() => nativePool.startupTextReady() && nativePool.startupSurfacesReady()
             && chassis.render_work_is_settled() && !chassis.has_pending_properties())) {
             nativePool.onAdmissionScroll = undefined;
-            if (!admission.shareDemand) admission = undefined;
             liveSession?.didMount();
         }
     };

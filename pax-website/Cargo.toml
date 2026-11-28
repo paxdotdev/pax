@@ -12,7 +12,6 @@ loader = true
 title = "Pax — Build creative user interfaces with Rust"
 
 [package.metadata.pax.web]
-yield_mount = true
 # The prepared hero starts its animation clock as the loader exits.
 loader_exit = "first_viewport"
 background_color = "#000000"

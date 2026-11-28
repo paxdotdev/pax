@@ -12,7 +12,7 @@ mod tests;
 
 use super::surface_preparation::PreparationPolicy;
 use kurbo::{Rect, Vec2};
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 use std::collections::BTreeMap;
 
 type Id = u32;
@@ -36,18 +36,16 @@ impl ViewportDemand {
 
     /// Returns the spatial tier and distance of a rectangle in viewport coordinates.
     pub fn priority(&self, host: Option<u32>, projected: [f64; 4]) -> (u8, u64) {
-        let mut plans = self.plans.borrow_mut();
-        let plan = plans
-            .entry(host)
-            .or_insert_with(|| regions::Plan::build(&self.scene, host));
-        let bounds = rect(projected) + plan.bias;
-        if !bounds.is_finite() || !area(bounds) {
-            return (Tier::Remote as u8, u64::MAX);
-        }
-        (
-            plan.tier(bounds) as u8,
-            px_key(distance(plan.origin, bounds)),
-        )
+        let plan = self.plan(host);
+        plan.priority(rect(projected) + plan.bias)
+    }
+
+    fn plan(&self, host: Domain) -> RefMut<'_, regions::Plan> {
+        RefMut::map(self.plans.borrow_mut(), |plans| {
+            plans
+                .entry(host)
+                .or_insert_with(|| regions::Plan::build(&self.scene, host))
+        })
     }
 }
 
@@ -201,6 +199,17 @@ struct Choice {
 pub(super) fn rect(a: [f64; 4]) -> Rect {
     Rect::new(a[0], a[1], a[2], a[3])
 }
+
+pub(super) fn measured_host_bounds(
+    bounds: Option<[f64; 4]>,
+    clip: Option<[f64; 4]>,
+    bias: Vec2,
+) -> Option<Rect> {
+    let raw = bounds.map(rect)?;
+    let bounds = clip.map_or(raw, |c| raw.intersect(rect(c))) + bias;
+    (bounds.is_finite() && area(bounds)).then_some(bounds)
+}
+
 fn area(r: Rect) -> bool {
     r.x1 > r.x0 + 1e-7 && r.y1 > r.y0 + 1e-7
 }

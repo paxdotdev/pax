@@ -430,8 +430,9 @@ mount to establish a derived label. Ordinary initial values can live in
 property connections. Do not assume that all children have finished mounting
 or measuring when the parent's mount handler runs.
 
-The opt-in [resumable web startup experiment](how-pax-runs.md#experimental-resumable-startup-on-web)
-can yield to the browser between descendant mounts and initial lifecycle phases.
+During [resumable web startup](how-pax-runs.md#resumable-startup-on-web),
+the default web host can yield to the browser between descendant mounts and
+initial lifecycle phases.
 A queued child runs `on_mount` synchronously when its attachment is serviced.
 If control flow removes the child before attachment, it has no mounted lifetime
 and receives neither mount nor teardown callbacks. A mounted child's

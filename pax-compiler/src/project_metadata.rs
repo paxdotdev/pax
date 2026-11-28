@@ -50,7 +50,7 @@ struct CommonMetadata {
 
 #[derive(Debug, Clone, Default)]
 struct WebMetadata {
-    yield_mount: bool,
+    yield_mount: Option<bool>,
     loader_exit: Option<String>,
     wheel_events: Option<String>,
     background_color: Option<String>,
@@ -459,8 +459,7 @@ fn parse_web_metadata(table: &Table, path: &str) -> Result<WebMetadata, eyre::Re
                     .as_bool()
                     .ok_or_else(|| eyre!("`{path}.yield_mount` must be a boolean"))
             })
-            .transpose()?
-            .unwrap_or(false),
+            .transpose()?,
         background_color: parse_web_background_color(table, path)?,
         server_owned_prefixes: parse_server_owned_prefixes(table, path)?,
         title: string_field(table, "title", &format!("{path}.title"))?,
@@ -657,10 +656,11 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
     html = set_web_background_color(&html, metadata.web.background_color.as_deref())?;
     let wheel_events = metadata.web.wheel_events.as_deref().unwrap_or("passive");
     let loader_exit = metadata.web.loader_exit.as_deref().unwrap_or("full_mount");
+    let yield_mount = metadata.web.yield_mount.unwrap_or(true);
     html = set_web_config(
         &html,
         metadata.web_server_owned_prefixes(),
-        metadata.web.yield_mount,
+        yield_mount,
         wheel_events,
         loader_exit,
     )?;
@@ -668,7 +668,7 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
         interface_path.join("pax-web-config.json"),
         serde_json::to_vec(&json!({
             "server_owned_prefixes": metadata.web_server_owned_prefixes(),
-            "yield_mount": metadata.web.yield_mount,
+            "yield_mount": yield_mount,
             "loader_exit": loader_exit,
             "wheel_events": wheel_events
         }))?,
@@ -1141,7 +1141,7 @@ mod tests {
     }
 
     #[test]
-    fn yielded_startup_is_validated_and_removed_on_rebuild() {
+    fn web_mounting_yields_by_default_and_explicit_overrides_are_replaced_on_rebuild() {
         let dir = tempfile::tempdir().unwrap();
         let interface = dir.path().join(INTERFACE_DIR_NAME).join("web");
         fs::create_dir_all(&interface).unwrap();
@@ -1150,19 +1150,21 @@ mod tests {
             "<html><head></head><body></body></html>",
         )
         .unwrap();
-        let metadata = load("[package.metadata.pax.web]\nyield_mount = true");
-        apply_web_metadata(dir.path(), &metadata).unwrap();
-        let config: serde_json::Value =
-            serde_json::from_slice(&fs::read(interface.join("pax-web-config.json")).unwrap())
-                .unwrap();
-        assert_eq!(config["yield_mount"], true);
-        assert!(fs::read_to_string(interface.join("index.html"))
-            .unwrap()
-            .contains("\"yield_mount\":true"));
-        apply_web_metadata(dir.path(), &load("[package]\nname = \"app\"")).unwrap();
-        assert!(fs::read_to_string(interface.join("index.html"))
-            .unwrap()
-            .contains("\"yield_mount\":false"));
+        for (source, expected) in [
+            ("[package.metadata.pax.web]\nyield_mount = false", false),
+            ("[package]\nname = \"app\"", true),
+            ("[package.metadata.pax.web]", true),
+            ("[package.metadata.pax.web]\nyield_mount = true", true),
+        ] {
+            apply_web_metadata(dir.path(), &load(source)).unwrap();
+            let config: serde_json::Value =
+                serde_json::from_slice(&fs::read(interface.join("pax-web-config.json")).unwrap())
+                    .unwrap();
+            assert_eq!(config["yield_mount"], expected);
+            let html = fs::read_to_string(interface.join("index.html")).unwrap();
+            assert_eq!(html.matches("\"yield_mount\"").count(), 1);
+            assert!(html.contains(&format!("\"yield_mount\":{expected}")));
+        }
         for invalid in ["\"true\"", "1", "[]"] {
             let source = format!("[package.metadata.pax.web]\nyield_mount = {invalid}");
             assert!(load_project_metadata_from_toml(dir.path(), &source).is_err());
@@ -1255,7 +1257,7 @@ mod tests {
         );
         let html = fs::read_to_string(interface.join("index.html")).unwrap();
         assert!(html.contains(
-            r#"{"loader_exit":"full_mount","server_owned_prefixes":["/blog"],"wheel_events":"passive","yield_mount":false}"#
+            r#"{"loader_exit":"full_mount","server_owned_prefixes":["/blog"],"wheel_events":"passive","yield_mount":true}"#
         ));
         apply_web_metadata(dir.path(), &load("[package]\nname = \"app\"")).unwrap();
         assert!(load_web_server_owned_prefixes(&interface)

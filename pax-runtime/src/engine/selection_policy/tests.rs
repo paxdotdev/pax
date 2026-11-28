@@ -39,6 +39,27 @@ fn base() -> Scene {
 fn box_at(x: f64, y: f64) -> Rect {
     Rect::new(x, y, x + 8., y + 8.)
 }
+
+#[test]
+fn measured_owner_enters_and_leaves_the_latest_view_without_remeasurement() {
+    let mut scene = Scene::new(rect([0., 0., 1440., 840.]));
+    scene.hosts.insert(1, h(1, None, scene.viewport, 1, 2624.5));
+    scene.active = Some(1);
+    scene.direction = [0, 1];
+    let mut r = Rig::new(scene);
+    // The engine measured a section at content Y=3588 under the older pose.
+    r.entry(10, 1, 40., 3588. - 2624.5);
+    r.expect(10, Tier::Leading);
+    let mut latest = r.scene.clone();
+    latest.hosts.get_mut(&1).unwrap().offset[1] = 2836.5;
+    r.observe(latest);
+    r.expect(10, Tier::Visible);
+    let mut reverse = r.scene.clone();
+    reverse.hosts.get_mut(&1).unwrap().offset[1] = 2624.5;
+    reverse.direction = [0, -1];
+    r.observe(reverse);
+    r.expect(10, Tier::OtherWarm);
+}
 struct Rig {
     scene: Scene,
     fast: Indexed,

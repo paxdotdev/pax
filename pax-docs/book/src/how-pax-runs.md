@@ -515,19 +515,19 @@ transitions they describe. Neither choice makes computation free, but it
 gives the runtime explicit dependencies to work with. See
 [Animation and Motion](animation-motion.md).
 
-### Experimental resumable startup on web
+<a id="experimental-resumable-startup-on-web"></a>
 
-Set `yield_mount = true` under `[package.metadata.pax.web]` to use incremental
-initial mounting on ordinary URLs. It defaults to false; custom JavaScript hosts
-can override the generated setting with `init_web({..., yieldMount: true})`.
-Without a loading screen, `?pax_mount_yield=1` forces it on and
-`?pax_mount_yield=0` forces it off, taking precedence over both settings.
-A configured loading screen always uses incremental mounting for its hidden
-application, even with `?pax_mount_yield=0`. Other query values are ignored.
-This remains experimental for development and release web cartridges; Apple
-chassis do not enable it. The host resolves the option once and passes it into
-either cartridge's initializer. It adds no template syntax or baked manifest
-fields; rebuild the host after changing Cargo metadata.
+### Resumable startup on web
+
+Debug and release web cartridges mount incrementally by default. A loader-free
+app that needs synchronous initial mounting can set `yield_mount = false`
+under `[package.metadata.pax.web]` and rebuild. A custom JavaScript host can
+override that setting per app with `init_web({..., yieldMount: false})` or
+`true`. A configured loading screen always prepares its application
+incrementally. Existing links can drop `pax_mount_yield`. For a project that
+previously used `?pax_mount_yield=0`, move that choice to Cargo metadata or
+the host option. The web host passes the resolved choice into either cartridge
+initializer. Apple targets use their platform mount path.
 
 The web host services mount continuations, reactive effects, and native patches
 in regular MessageChannel tasks, sharing a 4 ms soft budget per call. Native
@@ -661,9 +661,9 @@ ctx.declare_projected_height("preview_row", "content_stack")
 
 Here `preview_row` is the direct flow child, and `content_stack` is the intrinsic
 height source inside the component passed into that row. The ordinary binding
-publishes the measured height and any padding. With the experimental indexed
-web admission policy, later rows lend their current viewport priority to the
-selected slot and the work needed to measure its contents. When one content
+publishes the measured height and any padding. On WebGPU with
+`loader_exit = "first_viewport"`, later rows lend their current viewport priority
+to the selected slot and the work needed to measure its contents. When one content
 cell has a known height, express it in `Stacker.sizes` so its descendants can
 stay queued while text in other cells wraps. A page can continue using its
 reserved height during native feedback. In the browser, fallback-font dimensions
@@ -682,7 +682,9 @@ After the first reveal, all remaining branches mount eagerly in bounded slices.
 On the web GPU backend, a stationary viewport can also use time left after an
 on-time foreground tick when successive presentations reuse an already
 completed GPU submission. This lets an idle page finish mounting before the
-first scroll. Pending input takes priority.
+first scroll. After an interactive scroll, the host can also use spare time on
+a later refresh to prepare detached mounts while the GPU finishes a submitted
+frame. Pending input takes priority.
 Background admission pauses when the queued effects and cutoff propagation reach
 an internal threshold. The runtime drains that batch in its existing dependency
 order before admitting more mounts, preserving coalescing within the batch. This
@@ -722,8 +724,9 @@ presentation, so a label projected onto a vector face appears with its backing.
 A measured change in a nested scroller's position gives newly exposed branches
 viewport priority, including when code sets the scroll position. The host can
 keep its existing animation allowance while the order of mount work changes.
-With the experimental indexed web admission policy, equally near visible work
-in different scrollers takes turns. For example, when both a gallery and an
+On the WebGPU first-viewport path, mounts, ready groups of native and canvas
+content, and optional tiles use the same viewport priorities. Equally near
+visible work in different scrollers takes turns. When both a gallery and an
 embedded shelf are visible, each can start mounting content during a short
 grant. A closer visible item still takes precedence, including after a scroll
 reversal. A shared measurement required by both scrollers runs once.
@@ -1043,7 +1046,7 @@ change.
 
 ### Web startup attribution
 
-For a slow initial mount, reload with `?pax_startup_profile=1&pax_mount_yield=1`.
+For a slow incremental mount, reload with `?pax_startup_profile=1`.
 This opt-in capture works in debug and release web builds with resumable startup.
 A configured loading screen already enables resumable mounting. The flag does
 not change the work budget, publication gates, or lifecycle ordering.

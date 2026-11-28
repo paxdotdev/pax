@@ -764,14 +764,14 @@ after changing metadata. No application mounting or lifecycle is delayed.
 
 ### Yield initial web mounting
 
-Set `yield_mount = true` under `[package.metadata.pax.web]` to spread initial
-engine work and native patches over browser tasks. The default is false. This
-works with debug and release cartridges and does not change Apple targets.
-Custom hosts can pass `yieldMount: true` or `false` to `Pax.init_web` to override
-the generated metadata. Diagnostic URL overrides take precedence. See
-[resumable startup](how-pax-runs.md#experimental-resumable-startup-on-web) for
+Debug and release web builds spread initial engine work and native patches over
+browser tasks by default. To mount a loader-free app synchronously, set
+`yield_mount = false` under `[package.metadata.pax.web]` and rebuild. Custom
+hosts can override the metadata per app with `yieldMount` in `Pax.init_web`.
+A configured loading screen always uses incremental mounting. See
+[resumable startup](how-pax-runs.md#resumable-startup-on-web) for
 presentation guarantees, input handling, and the optional early-visibility
-experiment. Rebuild after changing metadata.
+experiment.
 
 ### Suspend an embedded web app
 
@@ -1476,7 +1476,7 @@ configuration portable between workstations.
 | `icon` | Common, web, Apple | Image used for generated icons, including the fallback web favicon |
 | `favicon` | Web | Explicit favicon file; takes priority over icon-derived favicon generation |
 | `background_color` | Web | Opaque `#RGB` or `#RRGGBB` host background, painted from inline HTML before JavaScript/Wasm loads |
-| `yield_mount` | Web | Experimental cooperative initial mounting; boolean, defaults to `false`. See [Yield initial web mounting](#yield-initial-web-mounting). |
+| `yield_mount` | Web | Cooperative initial mounting. Defaults to `true`. Loader-free apps can select synchronous mounting with `false`. See [Yield initial web mounting](#yield-initial-web-mounting). |
 | `loader_exit` | Web | Choose `"full_mount"` (default) or `"first_viewport"` for a configured loading screen. Input becomes available after loader exit. On WebGPU the first viewport can animate while the remaining branches mount. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
 | `wheel_events` | Web | `"passive"` (default) or `"cancellable"`; controls whether wheel handlers can prevent native scrolling. Applies to the whole mount. See [Wheel input policy](scrolling-viewports.md#wheel-input-policy). |
 | `site_name` | Web | Open Graph site name; defaults to the resolved web title |

@@ -5,10 +5,13 @@ import vm from 'node:vm';
 import {transformSync} from 'esbuild';
 
 const source = readFileSync(new URL('../src/classes/admission-groups.ts', import.meta.url), 'utf8');
-const module = {exports: {}};
-vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code,
-    {module, exports: module.exports});
-const {AdmissionGroups} = module.exports;
+const code = transformSync(source, {loader: 'ts', format: 'cjs'}).code;
+function loadGroups(now = () => 0) {
+    const module = {exports: {}};
+    vm.runInNewContext(code, {module, exports: module.exports, performance: {now}});
+    return module.exports.AdmissionGroups;
+}
+const AdmissionGroups = loadGroups();
 
 test('incoming native content waits through application and an unrelated ready group opens', () => {
     const opened = [];
@@ -34,6 +37,24 @@ test('missing native producers identify the group, publication and element', () 
         {firstContentState: () => 'missing'});
     groups.advance([[{TextCreate: {id: 42}}]]);
     assert.throws(() => groups.advance([[]]), /group 17 .*publication 3.*native content 42/);
+});
+
+test('a ready group gets one turn even when earlier candidates used up the time allowance', () => {
+    let clock = 0;
+    const Groups = loadGroups(() => clock);
+    const opened = [];
+    const chassis = {
+        ready_visible_groups: () => [[1, 7, [10]], [2, 8, [20]], [3, 9, [30]]].filter(([id]) => !opened.includes(id)),
+        open_visible_group(id) { opened.push(id); return true; },
+    };
+    const groups = new Groups(chassis, {firstContentState(id) {
+        clock += 1;
+        return id === 10 ? 'text' : 'ready';
+    }});
+    groups.advance([]);
+    assert.deepEqual(opened, [2]);
+    groups.advance([]);
+    assert.deepEqual(opened, [2, 3]);
 });
 
 test('replacement native elements retain their own inert state after publication', () => {

@@ -17,10 +17,11 @@ test('a held submission lends bounded time across refreshes and settlement repay
     });
     const chassis = {
         configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() { viewportRequests++; },
+        enable_indexed_mounts() {}, share_viewport_demand() {},
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         service_background_mounts(n) { grants.push(n); now += n + extra; return true; },
     };
-    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), false, () => {}, false, true);
+    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
     admission.begin();
     admission.observedScroll(17, false);
     assert.equal(viewportRequests, 0);
@@ -53,11 +54,12 @@ test('a repeated completed submission lends idle time once without needing a scr
     });
     const chassis = {
         configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() {},
+        enable_indexed_mounts() {}, share_viewport_demand() {},
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         web_submission_complete: () => true,
         service_background_mounts(budget) { grants.push(budget); return true; },
     };
-    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), false, () => {});
+    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
     admission.begin(); admission.enableInput();
     const present = (epoch, fence) => {
         admission.frame(epoch, 0);
@@ -98,10 +100,10 @@ test('a reversal consumes the nested scroller or the delegated document at its l
         performance, document, window: new EventTarget(), AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {}, enable_indexed_mounts() {},
+        configure_admission_resumption() {}, configure_visible_groups() {}, enable_indexed_mounts() {}, share_viewport_demand() {},
         mount_scroll_intent(id) { intents.push(id); },
     };
-    const admission = new module.exports.BackgroundAdmission(chassis, root, true, () => {});
+    const admission = new module.exports.BackgroundAdmission(chassis, root, () => {});
     const page = new Scroller(12, 0, 200), child = new Scroller(17, 75, 800);
     page.dataset.pageScrollDelegated = 'true';
     const wheel = deltaY => {
@@ -119,4 +121,6 @@ test('a reversal consumes the nested scroller or the delegated document at its l
     wheel(80);
     assert.deepEqual(intents, [17, 12, undefined, 12, undefined]);
     admission.dispose();
+    wheel(-80);
+    assert.equal(intents.length, 5, 'a disposed host releases the gesture listener');
 });

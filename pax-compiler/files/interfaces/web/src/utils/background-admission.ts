@@ -30,12 +30,11 @@ export class BackgroundAdmission {
     private gestureAt = -Infinity;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
-        indexed: boolean, private runContinuation: (job: () => void) => void,
-        readonly shareDemand = false, private prepareWhileWaiting = false) {
+        private runContinuation: (job: () => void) => void) {
         chassis.configure_admission_resumption(1, false);
         chassis.configure_visible_groups(true);
-        if (indexed) chassis.enable_indexed_mounts(performance.now());
-        if (this.shareDemand) chassis.share_viewport_demand();
+        chassis.enable_indexed_mounts(performance.now());
+        chassis.share_viewport_demand();
         const options = {capture: true, passive: true, signal: this.listeners.signal};
         const intent = (event: Event, x: number, y: number) => {
             const horizontal = Math.abs(x) > Math.abs(y);
@@ -58,7 +57,7 @@ export class BackgroundAdmission {
                 break;
             }
             this.gestureAt = performance.now();
-            if (indexed) chassis.mount_scroll_intent(this.gestureHost, x, y);
+            chassis.mount_scroll_intent(this.gestureHost, x, y);
         };
         root.addEventListener('wheel', e => {const w = e as WheelEvent; intent(e, w.deltaX, w.deltaY);}, options);
         let touch: [number, number] | undefined;
@@ -125,7 +124,7 @@ export class BackgroundAdmission {
     // scene stays frozen while detached attachments use spare time on this rAF.
     // Charge actual time until the next tick settles the resulting effects.
     waitingForSubmission() {
-        if (!this.prepareWhileWaiting || this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
+        if (this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
             document.hidden || this.previouslyServed === this.epoch || inputPending() ||
             !this.chassis.admission_can_continue()) return;
         const cap = Math.min(1, mountAllowance - this.heldPreparationMs, this.slack());
@@ -162,7 +161,7 @@ export class BackgroundAdmission {
     finishIf(ready: () => boolean) {
         if (this.phase !== 'settling' || !ready()) return false;
         this.phase = 'finished';
-        if (!this.shareDemand) this.listeners.abort();
+        // Scroll intent still ranks optional tiles after the last mount.
         return true;
     }
     dispose() { this.phase = 'finished'; this.listeners.abort(); }

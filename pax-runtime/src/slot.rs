@@ -555,6 +555,64 @@ mod tests {
     }
 
     #[test]
+    fn empty_remainder_does_not_expand_unrelated_children() {
+        let site = SlotInstance::instantiate(slot_args(None));
+        let branch = TestContainer::instantiate(container_args(Vec::new()));
+        let (root, context) = projection_fixture(vec![site, branch]);
+        root.recurse_update(&context);
+        let owner = root.children.get()[0].clone();
+        let children = owner.children.get();
+        let reads = Rc::new(std::cell::Cell::new(0));
+        let counter = reads.clone();
+        children[1].children.replace_with(LocalProperty::computed(
+            move || {
+                counter.set(counter.get() + 1);
+                Vec::new()
+            },
+            &[],
+        ));
+
+        assert!(compute_slot_projection(&children[0], &owner, Vec::new()).is_empty());
+        assert_eq!(reads.get(), 0);
+        let payload = owner.expanded_and_flattened_projected_children.get();
+        assert_eq!(
+            labels(&compute_slot_projection(&children[0], &owner, payload)),
+            vec!["red", "orange", "yellow"]
+        );
+        assert_eq!(reads.get(), 1);
+    }
+
+    #[test]
+    fn reloading_an_empty_call_site_attaches_new_payload_and_notifies_observers() {
+        let component = |children| {
+            let slot: Rc<dyn InstanceNode> = SlotInstance::instantiate(slot_args(None));
+            ComponentInstance::instantiate(component_args(Some(vec![slot]), Some(children)))
+        };
+        let root =
+            ComponentInstance::instantiate(component_args(Some(vec![component(Vec::new())]), None));
+        let ctx = Rc::new(crate::test_support::runtime_context(test_globals()));
+        let root = ExpandedNode::initialize_root(root, &ctx);
+        let owner = root.children.get()[0].clone();
+        let signal = owner.get_node_context(&ctx).projected_children_changed;
+        let visits = Rc::new(std::cell::Cell::new(0));
+        let seen = visits.clone();
+        let observer =
+            LocalProperty::computed(move || seen.set(seen.get() + 1), &[signal.untyped()]);
+        let site = owner.children.get()[0].clone();
+        assert!(site.children.get().is_empty());
+        observer.get();
+        assert_eq!(visits.get(), 1);
+
+        let payload = TestLeaf::instantiate(leaf_args("new"));
+        owner.fully_recreate_with_new_data(component(vec![payload]), &ctx);
+        let new_site = owner.children.get()[0].clone();
+        assert_eq!(labels(&new_site.children.get()), vec!["new"]);
+        assert_eq!(site.attached.get(), 0);
+        observer.get();
+        assert_eq!(visits.get(), 2);
+    }
+
+    #[test]
     fn forwarded_slots_preserve_owner_remainder_and_dynamic_index() {
         let index = LocalProperty::new(Numeric::I64(1));
         let selected: Rc<dyn InstanceNode> =
@@ -1099,6 +1157,13 @@ fn compute_slot_projection(
     containing_component: &Rc<ExpandedNode>,
     projected_children: Vec<Rc<ExpandedNode>>,
 ) -> Vec<Rc<ExpandedNode>> {
+    // No earlier site can change an empty remainder. The caller still attaches
+    // the result and notifies projection observers when the payload changes.
+    if projected_children.is_empty()
+        && matches!(slot_projection(current_slot), SlotProjection::Remainder)
+    {
+        return projected_children;
+    }
     let slot_sites = active_slot_sites(containing_component);
     let mut consumed = HashSet::new();
 

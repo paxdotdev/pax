@@ -195,18 +195,7 @@ impl Mounts {
             let demand = self.demand_at(self.now());
             let next = &demand.scene;
             if &self.index.scene != next {
-                let shifted: Vec<_> = self
-                    .anchors
-                    .iter()
-                    .filter_map(|(&id, a)| {
-                        let d = a.observation.as_ref()?.value.host;
-                        (self.index.scene.bias(d) != next.bias(d)).then_some(id)
-                    })
-                    .collect();
                 self.index.observe(next.clone());
-                for id in shifted {
-                    self.mark(id);
-                }
                 self.meter.observe(&self.index.scene);
             }
             self.new_scene = false;
@@ -295,12 +284,11 @@ impl Mounts {
             self.overflow.insert(id);
         }
         let f = &fp.value;
-        let b = f.clipped_bounds();
         self.index.put_owner(
             id,
             Owner {
                 domain: f.host,
-                bounds: b.map(|b| b + self.index.scene.bias(f.host)),
+                bounds: f.host_bounds(),
                 epoch: f.epoch,
             },
         );
@@ -520,9 +508,7 @@ impl Mounts {
                     let f = footprint(ctx, &n);
                     Owner {
                         domain: f.host,
-                        bounds: f
-                            .clipped_bounds()
-                            .map(|r| r + self.index.scene.bias(f.host)),
+                        bounds: f.host_bounds(),
                         epoch: f.epoch,
                     }
                 });
@@ -671,11 +657,7 @@ impl crate::PaxEngine {
                     ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(*id))
                         .and_then(|node| {
                             let f = footprint(ctx, &node);
-                            let bounds = f.clipped_bounds()?;
-                            Some(
-                                demand
-                                    .priority(f.host, [bounds.x0, bounds.y0, bounds.x1, bounds.y1]),
-                            )
+                            Some(demand.plan(f.host).priority(f.host_bounds()?))
                         })
                         .unwrap_or((Tier::Remote as u8, u64::MAX))
                 });

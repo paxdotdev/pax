@@ -7,8 +7,9 @@ import {transformSync} from 'esbuild';
 // Run the real host attachment and frame paths, with fake chassis/DOM endpoints.
 // The schedulers are real: this catches accidentally routing surface completions
 // through requestFrameFlush even when each scheduler's unit tests pass.
-function harness(search = "", webGpu = false) {
+function harness(search = "", webGpu = false, sessionOptions) {
     let gpuReady = true, publications = 0;
+    const admissionSetup = [];
     const tasks = [], microtasks = [], frames = [], calls = {tick: 0, layout: 0, render: 0};
     let pool, pending = false, settled = true, exhausted = false, warm = false, duringRender, time = 0, renderCost = 0;
     let browserScroll = 0, observedScroll = 0, publishedScroll = 0;
@@ -37,8 +38,9 @@ function harness(search = "", webGpu = false) {
         port1 = {};
         port2 = {postMessage: () => tasks.push(() => this.port1.onmessage())};
     }
-    const globals = {URLSearchParams, performance: {now: () => time}, queueMicrotask: fn => microtasks.push(fn), MessageChannel: Channel, requestAnimationFrame: fn => {frames.push(fn); return frames.length;},
-        window: {location: {search}, addEventListener() {}, setInterval: () => 1},
+    const location = {search};
+    const globals = {URLSearchParams, location, AbortController, performance: {now: () => time}, queueMicrotask: fn => microtasks.push(fn), MessageChannel: Channel, requestAnimationFrame: fn => {frames.push(fn); return frames.length;},
+        window: {location, addEventListener() {}, setInterval: () => 1},
         document: {hidden: false, addEventListener() {}}};
     function load(path, suffix = '') {
         const module = {exports: {}};
@@ -56,16 +58,18 @@ function harness(search = "", webGpu = false) {
     }
     function dependency(name) {
         if (name === './classes/web-presentation') return load('classes/web-presentation');
+        if (name === './classes/admission-groups') return load('classes/admission-groups');
         if (name === './classes/native-element-pool') return {NativeElementPool: Pool};
         if (name === './pools/object-manager') return {ObjectManager: class {}};
-        if (name.startsWith('./utils/') && /(?:frame-scheduler|cooperative-render|startup-scheduler|shared-work-budget)$/.test(name)) {
+        if (name.startsWith('./utils/') && /(?:background-admission|frame-scheduler|cooperative-render|startup-scheduler|shared-work-budget)$/.test(name)) {
             return load(name.slice(2));
         }
         return {};
     }
     const host = load('index', `
-        export function testAttach(chassis, mount) {
+        export function testAttach(chassis, mount, options) {
             currentChassis = chassis; currentMount = mount; initializedChassis = true;
+            if (options) liveSession = {options};
             attachChassis(chassis, mount);
             return {frame: () => runFrame(chassis, mount),
                 replace: () => { currentChassis = null; },
@@ -75,6 +79,10 @@ function harness(search = "", webGpu = false) {
     const draw = () => { calls.render++; time += renderCost; duringRender?.(); return {
         pending: exhausted || warm, visible_pending: exhausted, allowance_exhausted: exhausted}; };
     const chassis = {set_property_waker() {},
+        configure_admission_resumption() {}, configure_visible_groups() {},
+        enable_indexed_mounts() { admissionSetup.push('mounts'); },
+        share_viewport_demand() { admissionSetup.push('shared'); },
+        configure_projected_heights(enabled) { admissionSetup.push(['heights', enabled]); },
         web_submission_fence: () => webGpu ? 1n : undefined,
         web_submission_complete: () => gpuReady,
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
@@ -85,8 +93,8 @@ function harness(search = "", webGpu = false) {
         tick: () => { calls.tick++; pending = false; return []; },
         begin_render_work() {}, continue_render_work() {}, service_render_work: draw, present_ready_surfaces: draw, render: draw};
     const mount = {setAttribute() {}, addEventListener() {}};
-    const controls = host.testAttach(chassis, mount);
-    controls.frame();
+    const controls = host.testAttach(chassis, mount, sessionOptions);
+    if (!sessionOptions?.holdPresentation) controls.frame();
     Object.assign(calls, {tick: 0, layout: 0, render: 0});
     function drain() {
         for (let limit = 0; microtasks.length || tasks.length; limit++) {
@@ -94,7 +102,7 @@ function harness(search = "", webGpu = false) {
             (microtasks.shift() ?? tasks.shift())();
         }
     }
-    return {pool, chassis, calls, controls, drain, tasks, microtasks,
+    return {pool, chassis, calls, controls, drain, tasks, microtasks, admissionSetup,
         gpuReady: ready => gpuReady = ready, publications: () => publications,
         settled: value => settled = value,
         pending: value => pending = value, exhausted: value => exhausted = value, warm: value => warm = value,
@@ -103,6 +111,16 @@ function harness(search = "", webGpu = false) {
         scrollState: () => ({observedScroll, publishedScroll}),
         nextFrame: () => { for (const frame of frames.splice(0)) frame(); }};
 }
+
+test('first-viewport WebGPU apps share demand on ordinary and legacy preview URLs', () => {
+    const early = {holdPresentation: true, loaderExit: 'first_viewport'};
+    for (const search of ['', '?pax_mount_policy=indexed', '?pax_mount_policy=shared-wait&pax_early_height=0']) {
+        assert.deepEqual(harness(search, true, early).admissionSetup, ['mounts', 'shared']);
+    }
+    assert.deepEqual(harness('', false, early).admissionSetup, []);
+    assert.deepEqual(harness('', true, {...early, loaderExit: 'full_mount'}).admissionSetup, []);
+    assert.deepEqual(harness('', true, {...early, loader: true}).admissionSetup, []);
+});
 
 test('scroll and reversal update continuation demand, then publish once a normal frame settles', () => {
     const h = harness();

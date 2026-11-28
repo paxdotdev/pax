@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from 'esbuild';
-const module = {exports: {}};
-vm.runInNewContext(transformSync(readFileSync(new URL('../src/utils/startup-options.ts', import.meta.url), 'utf8'),
-    {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, URLSearchParams});
-const {resolveStartupOptions: resolve} = module.exports;
+const code = transformSync(readFileSync(new URL('../src/utils/startup-options.ts', import.meta.url), 'utf8'),
+    {loader: 'ts', format: 'cjs'}).code;
+function host(config = {}, search = '') {
+    const module = {exports: {}};
+    const document = {getElementById: () => ({textContent: JSON.stringify(config)})};
+    vm.runInNewContext(code, {module, exports: module.exports, document, window: {location: {search}}, URLSearchParams});
+    return module.exports;
+}
+const {resolveStartupOptions: resolve, resolveLoaderExit} = host();
 
 test('loader exit defaults to full mounting and accepts a per-host override', () => {
-    const {resolveLoaderExit} = module.exports;
     for (const config of [undefined, null, {}, {loader_exit: true}, {loader_exit: 'invalid'}]) {
         assert.equal(resolveLoaderExit(config), 'full_mount');
     }
@@ -19,14 +23,18 @@ test('loader exit defaults to full mounting and accepts a per-host override', ()
     assert.throws(() => resolveLoaderExit({}, true), /loaderExit/);
 });
 
-test('plain URLs use metadata; embedding can override it and diagnostics take precedence', () => {
-    assert.equal(resolve({}, '').yieldMount, false);
-    assert.equal(resolve({yield_mount: true}, '').yieldMount, true);
-    assert.equal(resolve({yield_mount: true}, '', false).yieldMount, false);
-    assert.equal(resolve({}, '', true).yieldMount, true);
-    assert.equal(resolve({yield_mount: true}, '?pax_mount_yield=0').yieldMount, false);
-    assert.equal(resolve({}, '?pax_mount_yield=1', false).yieldMount, true);
-    assert.equal(resolve({yield_mount: true}, '?pax_mount_yield').yieldMount, true);
-    assert.equal(resolve({yield_mount: 'true'}, '').yieldMount, false);
-    assert.throws(() => resolve({}, '', 'true'), /boolean/);
+test('web mounting yields by default and respects explicit metadata or embedding choices', () => {
+    for (const config of [undefined, null, {}, {yield_mount: true}, {yield_mount: 'false'}]) {
+        assert.equal(resolve(config).yieldMount, true);
+    }
+    assert.equal(resolve({yield_mount: false}).yieldMount, false);
+    assert.equal(resolve({yield_mount: true}, false).yieldMount, false);
+    assert.equal(resolve({yield_mount: false}, true).yieldMount, true);
+    assert.throws(() => resolve({}, 'true'), /boolean/);
+});
+
+test('legacy preview URLs follow the same mount policy as ordinary links', () => {
+    assert.equal(host({}, '?pax_mount_yield=0').readStartupOptions().yieldMount, true);
+    assert.equal(host({yield_mount: false}, '?pax_mount_yield=1').readStartupOptions().yieldMount, false);
+    assert.equal(host({}, '?pax_mount_yield=1').readStartupOptions(false).yieldMount, false);
 });

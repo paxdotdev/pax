@@ -415,7 +415,7 @@ ctx.subscribe(&deps, update);
 
 The initial call supplies the policy before descendants mount. Subsequent
 changes settle through the reactive queue, including during
-[yielded web startup](how-pax-runs.md#experimental-resumable-startup-on-web),
+[yielded web startup](how-pax-runs.md#resumable-startup-on-web),
 without requiring another `@pre_render`. Only write when the result changes;
 an oscillating size policy still needs its layout dependencies redesigned.
 

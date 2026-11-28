@@ -54,6 +54,20 @@ struct Footprint {
     host: Domain,
     bounds: Option<[f64; 4]>,
     clip: Option<[f64; 4]>,
+    host_bias: Option<[f64; 2]>,
+}
+impl Footprint {
+    fn owner(&self, scene: &Scene) -> Owner {
+        // Older captures recorded only window geometry and the browser pose.
+        let bias = self
+            .host_bias
+            .map_or_else(|| scene.bias(self.host), |[x, y]| Vec2::new(x, y));
+        Owner {
+            domain: self.host,
+            bounds: measured_host_bounds(self.bounds, self.clip, bias),
+            epoch: self.epoch,
+        }
+    }
 }
 #[derive(Deserialize)]
 struct Decision {
@@ -156,7 +170,11 @@ impl Feed {
         let mut dirty = std::collections::BTreeSet::new();
         for (&dom, ids) in &self.domains {
             if scene.bias(dom) != fast.scene.bias(dom) {
-                dirty.extend(ids.iter().copied());
+                dirty.extend(
+                    ids.iter()
+                        .filter(|id| self.inputs[id].host_bias.is_none())
+                        .copied(),
+                );
             }
         }
         for f in changes {
@@ -179,19 +197,7 @@ impl Feed {
         fast.observe(scene.clone());
         for id in dirty {
             let f = &self.inputs[&id];
-            let b = f
-                .bounds
-                .map(rect)
-                .map(|b| f.clip.map_or(b, |c| b.intersect(rect(c))))
-                .filter(|r| area(*r));
-            fast.put_owner(
-                id,
-                Owner {
-                    domain: f.host,
-                    bounds: b.map(|b| b + scene.bias(f.host)),
-                    epoch: f.epoch,
-                },
-            );
+            fast.put_owner(id, f.owner(scene));
             self.converted += 1;
         }
         Ok(())
@@ -358,17 +364,7 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
         }
         for id in &live {
             let f = raw.get(id).ok_or_else(|| format!("missing owner {id}"))?;
-            let b = f
-                .bounds
-                .map(rect)
-                .map(|b| f.clip.map_or(b, |c| b.intersect(rect(c))))
-                .filter(|r| area(*r));
-            let o = Owner {
-                domain: f.host,
-                bounds: b.map(|b| b + scene.bias(f.host)),
-                epoch: f.epoch,
-            };
-            owners.insert(*id, o);
+            owners.insert(*id, f.owner(&scene));
         }
         if jobs.len() != d.eligible {
             return Err(format!(
@@ -462,6 +458,41 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
               "dependencyOverflows":src.report.dependency_overflows,"mismatches":mismatch}),
     )
 }
+#[cfg(test)]
+#[test]
+fn captured_pose_survives_a_new_observation_and_old_recordings_keep_their_basis() {
+    let captured = json!({"id":7, "epoch":1, "host":1,
+        "bounds":[0.,963.5,30.,980.], "clip":[0.,960.,30.,975.]});
+    let legacy: Footprint = serde_json::from_value(captured.clone()).unwrap();
+    let mut sampled = captured;
+    sampled["host_bias"] = json!([0., 2624.5]);
+    let measured: Footprint = serde_json::from_value(sampled).unwrap();
+    let mut scene = Scene::new(rect([0., 0., 1440., 840.]));
+    scene.hosts.insert(
+        1,
+        Host {
+            id: 1,
+            parent: None,
+            bounds: scene.viewport,
+            clip: None,
+            viewport: [1440., 840.],
+            offset: [0., 2836.5],
+            content: [1440., 7000.],
+            origin: [0.; 2],
+            basis: [1., 0., 0., 1.],
+            travel: [0.; 2],
+        },
+    );
+    assert_eq!(
+        measured.owner(&scene).bounds,
+        Some(rect([0., 3588., 30., 3599.5]))
+    );
+    assert_eq!(
+        legacy.owner(&scene).bounds,
+        Some(rect([0., 3800., 30., 3811.5]))
+    );
+}
+
 #[cfg(test)]
 #[test]
 fn captured_homepage_frontiers() {

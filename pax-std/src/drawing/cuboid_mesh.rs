@@ -26,11 +26,14 @@ pub struct CuboidMesh {
     /// Absolute local Z extent; defaults to 100 logical pixels.
     pub depth: Property<Depth>,
     pub fill: Property<Vec<Fill>>,
+    // The public Cuboid selects the mesh or this body's planar children.
+    pub mesh_enabled: Property<bool>,
 }
 impl Default for CuboidMesh {
     fn default() -> Self {
         Self {
             depth: Property::new(Depth::from(100.)),
+            mesh_enabled: Property::new(true),
             fill: Property::new(vec![Fill::default()]),
         }
     }
@@ -51,6 +54,9 @@ pub struct CuboidMeshInstance {
 
 fn opaque_color(node: &ExpandedNode) -> Option<pax_runtime_api::Color> {
     let color = node.with_properties_unwrapped(|p: &mut CuboidMesh| {
+        if !p.mesh_enabled.get() {
+            return None;
+        }
         super::cuboid::mesh_fill(&p.fill.local().get())
     });
     color.filter(|_| node.permits_opaque_mesh_content())
@@ -111,12 +117,45 @@ impl InstanceNode for CuboidMeshInstance {
     }
     fn handle_mount(self: Rc<Self>, node: &Rc<ExpandedNode>, context: &Rc<RuntimeContext>) {
         self.gpu.set(context.globals().renderer_is_gpu);
-        let (depth, fill) =
-            node.with_properties_unwrapped(|p: &mut CuboidMesh| (p.depth.local(), p.fill.local()));
+        let (depth, fill, enabled) = node.with_properties_unwrapped(|p: &mut CuboidMesh| {
+            (p.depth.local(), p.fill.local(), p.mesh_enabled.local())
+        });
+        if !self.base.get_instance_children().borrow().is_empty() {
+            // Authored face content is projected by the public Cuboid. Only its
+            // private planar body belongs to this representation switch.
+            let weak_node = Rc::downgrade(node);
+            let body = self.clone();
+            let ctx = context.clone();
+            let dependencies = [enabled.untyped()];
+            let mode = enabled.clone();
+            // A newly mounted body starts without planar children.
+            let previous = std::cell::Cell::new(true);
+            node.children
+                .replace_with(LocalProperty::computed_with_name(
+                    move || {
+                        let node = weak_node.upgrade().expect("mounted Cuboid body");
+                        let mesh = mode.get();
+                        if previous.replace(mesh) == mesh {
+                            return node.mounted_children.borrow().clone();
+                        }
+                        let templates = body.base.get_instance_children().borrow();
+                        let faces = if mesh { &[][..] } else { &templates[..] };
+                        node.generate_children(
+                            faces.iter().cloned().map(|t| (t, node.stack.clone())),
+                            &ctx,
+                            &node.parent_frame,
+                            true,
+                        )
+                    },
+                    &dependencies,
+                    "Cuboid planar faces",
+                ));
+        }
         let appearance =
             crate::common::watch_appearance(node, context, fill, LocalProperty::new(Vec::new()));
         let mut deps = vec![
             depth.untyped(),
+            enabled.untyped(),
             node.opaque_mesh_content_allowed().untyped(),
             appearance.untyped(),
             node.computed_opacity.untyped(),
@@ -215,6 +254,11 @@ impl InstanceNode for CuboidMeshInstance {
                 })
             },
             || {
+                // Finishing the empty draw retires a previously retained mesh.
+                // The planar children supply the expected fallback on either renderer.
+                if !node.with_properties_unwrapped(|p: &mut CuboidMesh| p.mesh_enabled.get()) {
+                    return;
+                }
                 static WARN: std::sync::Once = std::sync::Once::new();
                 WARN.call_once(|| log::warn!("CuboidMesh requires the GPU renderer, opaque surface color, and hard clips; translucent materials and alpha-masked solid content are not supported yet"));
             },
@@ -295,6 +339,53 @@ mod tests {
         context.drain_node_effects();
         assert!(mode.get());
         root.recurse_unmount(&context);
+    }
+
+    #[test]
+    fn planar_body_replaces_mesh_coverage_and_hits_on_a_synchronous_read() {
+        use crate::drawing::rectangle::{Rectangle, RectangleInstance};
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let _graph = ctx.property_graph.enter();
+        let mut face = args();
+        face.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
+            Some(Rc::new(RefCell::new(Rectangle::default().to_pax_any())))
+        }));
+        let face: Rc<dyn InstanceNode> = RectangleInstance::instantiate(face);
+        let mut body_args = args();
+        body_args.children = Some(RefCell::new(vec![face; 6]));
+        let body = CuboidMeshInstance::instantiate(body_args);
+        let mut root_args = args();
+        root_args.component_template = Some(RefCell::new(vec![body.clone()]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &ctx);
+        let node = root.children.get()[0].clone();
+        let mode = node.with_properties_unwrapped(|p: &mut CuboidMesh| p.mesh_enabled.local());
+        assert!(node.children.get().is_empty());
+        assert!(matches!(
+            body.prepare_hit_shape(&node),
+            pax_runtime_api::HitShape::Mesh(_)
+        ));
+
+        mode.set(false);
+        let faces = node.children.get();
+        assert_eq!(faces.len(), 6);
+        assert!(faces.iter().all(|face| face.attached.get() > 0));
+        assert!(matches!(
+            body.prepare_hit_shape(&node),
+            pax_runtime_api::HitShape::Empty
+        ));
+        assert_eq!(body.resolve_coverage_opacity(&node), 0.);
+        assert!(body.resolve_coverage_path(&node).is_none());
+        mode.set(false);
+        assert!(Rc::ptr_eq(&node.children.get()[0], &faces[0]));
+
+        mode.set(true);
+        assert!(node.children.get().is_empty());
+        assert!(faces.iter().all(|face| face.attached.get() == 0));
+        assert!(matches!(
+            body.prepare_hit_shape(&node),
+            pax_runtime_api::HitShape::Mesh(_)
+        ));
+        root.recurse_unmount(&ctx);
     }
 
     #[test]

@@ -1,7 +1,5 @@
 slot()
-if @gpu && self._mesh {
-    <CuboidMesh width=100% height=100% depth={self.depth} fill={self.fill}/>
-} else {
+<CuboidMesh width=100% height=100% depth={self.depth} fill={self.fill} mesh_enabled={@gpu && self._mesh}>
     for face in self._faces {
         <Rectangle
             x={(face.x)px} y={(face.y)px}
@@ -12,7 +10,7 @@ if @gpu && self._mesh {
             fill={self.fill}
         />
     }
-}
+</CuboidMesh>
 
 @settings {
     @mount: on_mount
