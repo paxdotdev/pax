@@ -338,6 +338,8 @@ impl PropertyTable {
         debug_name: Option<&str>,
     ) -> PropertyId {
         let cutoff_settler = data.cutoff_settler();
+        let dirty = !matches!(data, PropertyType::Literal);
+        let has_inputs = !inbound.is_empty();
 
         let id = {
             let Ok(mut sm) = self.property_map.try_borrow_mut() else {
@@ -357,7 +359,9 @@ impl PropertyTable {
                     owner_graph: super::shared_graph::current_graph_owner(),
                     owner_scope: super::shared_graph::current_binding_scope(),
                     inbound,
-                    dirty: true,
+                    // A literal already holds its initial value. Only a computation
+                    // needs a first evaluation before its value can be observed.
+                    dirty,
                     typed_data: Box::new(TypedPropertyData {
                         value: start_val,
                         shared: None,
@@ -382,7 +386,9 @@ impl PropertyTable {
         if let Some(name) = debug_name {
             self.set_diagnostic_name(id, name);
         }
-        self.connect_inbound(id);
+        if has_inputs {
+            self.connect_inbound(id);
+        }
         id
     }
 
@@ -399,7 +405,7 @@ impl PropertyTable {
         let (time_id, curr_time) = super::with_frame_clock(|time| (time.untyped.id, time.get()));
         let (millis_id, curr_millis) =
             super::with_millis_clock(|time| (time.untyped.id, time.get()));
-        self.with_property_data_mut(id, |property_data: &mut PropertyData| {
+        let starts_literal = self.with_property_data_mut(id, |property_data: &mut PropertyData| {
             let typed_data = property_data.typed_data::<T>();
             let transition_manager = typed_data.transition_manager.get_or_insert_with(|| {
                 Box::new(TransitionManager::new(
@@ -411,7 +417,10 @@ impl PropertyTable {
             if overwrite {
                 transition_manager.reset_transitions(curr_time, curr_millis);
             }
+            let starts_now = transition_manager.is_empty();
             transition_manager.push_transition(transition);
+            let starts_literal =
+                starts_now && matches!(typed_data.property_type, PropertyType::Literal);
             if !property_data.inbound.contains(&time_id) {
                 should_reconnect_inbound = true;
                 property_data.inbound.push(time_id);
@@ -420,10 +429,16 @@ impl PropertyTable {
                 should_reconnect_inbound = true;
                 property_data.inbound.push(millis_id);
             }
+            starts_literal
         });
         if should_reconnect_inbound {
             self.disconnect_inbound(id);
             self.connect_inbound(id);
+        }
+        // A new head can resolve immediately at the current clock; a segment
+        // queued behind an active transition cannot change this sample.
+        if starts_literal {
+            self.invalidate(id);
         }
     }
 

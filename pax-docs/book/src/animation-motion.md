@@ -148,7 +148,9 @@ impl Example {
 Reset and ease through the same local view so the transition starts at the new
 value immediately. A shared `Property::set` publication reaches the local view
 at the next UI settlement boundary; mixing that reset with an immediate local
-`ease_to` can start from the previous position.
+`ease_to` can start from the previous position. A zero-duration local ease is
+available on the next synchronous read, including a read through a dependent
+formula. A queued zero-duration segment follows the segments ahead of it.
 
 In `src/lib.pax`:
 

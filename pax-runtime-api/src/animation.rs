@@ -174,6 +174,10 @@ impl<T: Interpolatable> TransitionManager<T> {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.queue.is_empty()
+    }
+
     // Appends one transition segment to the queue.
     pub fn push_transition(&mut self, transition: TransitionQueueEntry<T>) {
         self.queue.push_back(transition);

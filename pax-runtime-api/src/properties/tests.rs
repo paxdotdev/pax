@@ -13,6 +13,68 @@ fn test_literal_set_get() {
 }
 
 #[test]
+fn fresh_literals_are_ready_and_new_computations_announce_their_first_read() {
+    let literal = LocalProperty::new(2_u32);
+    let formula = LocalProperty::computed(
+        {
+            let literal = literal.clone();
+            move || literal.get() + 1
+        },
+        &[literal.untyped()],
+    );
+    let events = DependencyEventQueue::default();
+    let _literal = events.watch(&[literal.untyped()], 1);
+    let _formula = events.watch(&[formula.untyped()], 2);
+    assert_eq!(events.pop(), Some(2));
+    assert_eq!(events.pop(), None);
+    assert_eq!(formula.get(), 3);
+    literal.set(7);
+    let mut changed = vec![events.pop().unwrap(), events.pop().unwrap()];
+    changed.sort();
+    assert_eq!(changed, [1, 2]);
+    assert_eq!(events.pop(), None);
+    assert_eq!(formula.get(), 8);
+}
+
+#[test]
+fn an_immediate_ease_reaches_fresh_and_previously_read_literals() {
+    let frames = LocalProperty::new(0_u64);
+    let millis = LocalProperty::new(0_u64);
+    register_time(&frames);
+    register_millis(&millis);
+    for read_first in [false, true] {
+        let value = LocalProperty::new(2.0);
+        let projected = LocalProperty::computed(
+            {
+                let value = value.clone();
+                move || value.get() * 2.0
+            },
+            &[value.untyped()],
+        );
+        if read_first {
+            assert_eq!(projected.get(), 4.0);
+        }
+        value.ease_to(9.0, Duration::Milliseconds(0.into()), EasingCurve::Linear);
+        assert_eq!(projected.get(), 18.0);
+        value.ease_to(
+            19.0,
+            Duration::Milliseconds(100.into()),
+            EasingCurve::Linear,
+        );
+        assert_eq!(projected.get(), 18.0);
+        let events = DependencyEventQueue::default();
+        let _watch = events.watch(&[value.untyped()], 3);
+        value.ease_to_later(21.0, Duration::Frames(0.into()), EasingCurve::Linear);
+        assert_eq!(events.pop(), None);
+        assert_eq!(projected.get(), 18.0);
+        millis.set(millis.get() + 50);
+        assert_eq!(projected.get(), 28.0);
+        millis.set(millis.get() + 50);
+        assert_eq!(projected.get(), 42.0);
+    }
+}
+
+#[test]
 fn test_cancel_transitions_freezes_value_and_clears_queue() {
     let frames = LocalProperty::new(0_u64);
     let millis = LocalProperty::new(0_u64);
