@@ -10,7 +10,7 @@ import {transformSync} from 'esbuild';
 function harness(search = "", webGpu = false) {
     let gpuReady = true, publications = 0;
     const tasks = [], microtasks = [], frames = [], calls = {tick: 0, layout: 0, render: 0};
-    let pool, pending = false, exhausted = false, warm = false, duringRender, time = 0, renderCost = 0;
+    let pool, pending = false, settled = true, exhausted = false, warm = false, duringRender, time = 0, renderCost = 0;
     let browserScroll = 0, observedScroll = 0, publishedScroll = 0;
     class Pool {
         constructor() { pool = this; }
@@ -81,7 +81,7 @@ function harness(search = "", webGpu = false) {
         publish_displayed_input() { publications++; }, activate_application() {},
         startup_pending: () => false, startup_input_pending: () => false,
         set_surface_ready_callback(fn) { this.complete = fn; },
-        has_pending_properties: () => pending, render_work_is_settled: () => !pending,
+        has_pending_properties: () => pending, render_work_is_settled: () => settled && !pending,
         tick: () => { calls.tick++; pending = false; return []; },
         begin_render_work() {}, continue_render_work() {}, service_render_work: draw, present_ready_surfaces: draw, render: draw};
     const mount = {setAttribute() {}, addEventListener() {}};
@@ -96,6 +96,7 @@ function harness(search = "", webGpu = false) {
     }
     return {pool, chassis, calls, controls, drain, tasks, microtasks,
         gpuReady: ready => gpuReady = ready, publications: () => publications,
+        settled: value => settled = value,
         pending: value => pending = value, exhausted: value => exhausted = value, warm: value => warm = value,
         duringRender: fn => duringRender = fn, renderCost: value => renderCost = value,
         scroll: value => browserScroll = value,
@@ -202,6 +203,40 @@ test('completion during presentation gets a host continuation without an applica
     assert.deepEqual(h.calls, {tick: 0, layout: 2, render: 2});
     h.controls.frame(); h.drain();
     assert.deepEqual(h.calls, {tick: 1, layout: 3, render: 3});
+});
+
+test('one capacity wake can prepare the next batch while a submitted frame waits for its fence', () => {
+    const h = harness('', true);
+    h.gpuReady(false);
+    h.controls.frame();
+    const before = {...h.calls};
+    for (let i = 0; i < 3; i++) {
+        h.chassis.complete();
+        h.drain();
+    }
+    assert.equal(h.calls.render, before.render + 1);
+    assert.equal(h.calls.tick, before.tick);
+    assert.equal(h.calls.layout, before.layout);
+    assert.equal(h.publications(), 1);
+    h.gpuReady(true);
+    h.controls.frame();
+    assert.equal(h.publications(), 2);
+});
+
+test('tile preparation waits for settled geometry, pending properties and a full allowance', () => {
+    for (const blocked of ['geometry', 'properties', 'allowance']) {
+        const h = harness('', true);
+        h.gpuReady(false);
+        if (blocked === 'allowance') h.renderCost(4);
+        h.controls.frame();
+        const before = {...h.calls};
+        if (blocked === 'properties') h.pending(true);
+        if (blocked === 'geometry') h.settled(false);
+        h.pool.capacity();
+        h.drain();
+        assert.deepEqual(h.calls, before);
+        assert.equal(h.publications(), 1);
+    }
 });
 
 test('the ordinary WebGPU URL holds one animation sample and observes the latest scroll through a late fence', () => {

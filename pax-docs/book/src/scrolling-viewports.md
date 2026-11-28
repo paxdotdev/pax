@@ -1167,6 +1167,11 @@ Native GPU sharing remains within each logical layer. These behaviors apply in d
 and release, not the Vello CPU fallback or native image controls. Separate apps or GPU
 contexts do not share textures.
 
+Once WebGPU has submitted a coherent frame, a capacity notification can use a
+one-millisecond allowance to prepare the next batch. The host grants this at
+most once per display opportunity, from the shared budget. The submitted frame
+keeps its own pixels, native placement, and hit geometry through publication.
+
 For browser diagnosis, add `?pax_surface_trace=1` to a debug or release URL.
 Invalid scroller geometry (negative extents, non-finite measurements, or a
 singular transform) makes only that scroller and its descendants unavailable

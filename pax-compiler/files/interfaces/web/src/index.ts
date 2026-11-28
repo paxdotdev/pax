@@ -607,6 +607,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
     });
     nativePool.attach(chassis, mount, liveSession?.options.pageScroll ?? false);
     {
+        let preparedBehindEpoch = -1;
         const pump = new CooperativeRenderScheduler(fromFrame => {
             const start = surfaceTraceEnabled ? performance.now() : 0;
             const recordService = surfaceTraceEnabled ? (report: object) => nativePool.recordRenderWork(
@@ -616,7 +617,19 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             // callback must not start a tick while a continuation owns Rust borrows.
             if (!fromFrame) frameInProgress = true;
             try {
-                if (presentation?.hasPendingFrame) return {pending: false, blocked: true};
+                if (presentation?.hasPendingFrame) {
+                    // Submitted bitmaps, native messages and input are sealed together.
+                    // A capacity wake can prepare the next batch from settled state.
+                    const tileBudget = 1;
+                    if (!fromFrame && presentation.awaitingFence && preparedBehindEpoch !== renderEpoch
+                        && sharedWorkBudget.remaining >= tileBudget && !chassis.has_pending_properties()
+                        && chassis.render_work_is_settled()) {
+                        preparedBehindEpoch = renderEpoch;
+                        const report = sharedWorkBudget.run(tileBudget, budget => chassis.service_render_work(budget));
+                        recordService?.({...report, preparing_behind_submission: true});
+                    }
+                    return {pending: false, blocked: true};
+                }
                 if (sharedWorkBudget.remaining <= 0) {
                     // Do not measure/replan surfaces when this turn cannot draw.
                     // The next admitted turn still observes current input before
