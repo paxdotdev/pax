@@ -133,7 +133,7 @@ pub struct RuntimeContext {
     messages: RefCell<Vec<NativeMessage>>,
     /// Per-engine platform clipboard access, installed by the chassis.
     pub clipboard: RefCell<pax_runtime_api::Clipboard>,
-    globals: RefCell<Globals>,
+    globals: RefCell<Rc<Globals>>,
     root_expanded_node: RefCell<Weak<ExpandedNode>>,
     #[cfg(feature = "designtime")]
     pub userland_frame_instance_node: RefCell<Option<Rc<dyn InstanceNode>>>,
@@ -322,7 +322,7 @@ impl RuntimeContext {
             application,
             messages: RefCell::new(Vec::new()),
             clipboard: Default::default(),
-            globals: RefCell::new(globals),
+            globals: RefCell::new(Rc::new(globals)),
             root_expanded_node: RefCell::new(Weak::new()),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
@@ -399,7 +399,7 @@ impl RuntimeContext {
             application,
             messages: RefCell::new(Vec::new()),
             clipboard: Default::default(),
-            globals: RefCell::new(globals),
+            globals: RefCell::new(Rc::new(globals)),
             root_expanded_node: RefCell::new(Weak::new()),
             userland_frame_instance_node: RefCell::new(Some(userland)),
             userland_root_expanded_node: Default::default(),
@@ -479,7 +479,7 @@ impl RuntimeContext {
             application,
             messages: RefCell::new(Vec::new()),
             clipboard: Default::default(),
-            globals: RefCell::new(globals),
+            globals: RefCell::new(Rc::new(globals)),
             root_expanded_node: RefCell::new(Weak::new()),
             userland_frame_instance_node: RefCell::new(None),
             userland_root_expanded_node: Default::default(),
@@ -3219,13 +3219,17 @@ impl RuntimeContext {
     }
 
     pub fn globals(&self) -> Globals {
-        borrow!(self.globals).clone()
+        (**borrow!(self.globals)).clone()
+    }
+
+    pub(crate) fn shared_globals(&self) -> Rc<Globals> {
+        Rc::clone(&borrow!(self.globals))
     }
 
     pub fn edit_globals(&self, f: impl Fn(&mut Globals)) {
         let mut globals = borrow_mut!(self.globals);
         let previous_gpu = globals.renderer_is_gpu;
-        f(&mut globals);
+        f(Rc::make_mut(&mut globals));
         let changed = previous_gpu != globals.renderer_is_gpu;
         drop(globals);
         if changed {
@@ -3659,6 +3663,20 @@ mod light_scope_tests {
         nested_surface: Rc<ExpandedNode>,
         sibling_surface: Rc<ExpandedNode>,
         sibling_frame: Rc<ExpandedNode>,
+    }
+
+    #[test]
+    fn shared_globals_preserve_live_properties_and_snapshot_replaced_handles() {
+        let ctx = crate::test_support::runtime_context(test_globals());
+        let captured = ctx.shared_globals();
+        assert!(Rc::ptr_eq(&captured, &ctx.shared_globals()));
+        let original = ctx.globals();
+        ctx.edit_globals(|globals| globals.elapsed_frames.set(4));
+        assert_eq!(captured.elapsed_frames.get(), 4);
+        ctx.edit_globals(|globals| globals.elapsed_frames = LocalProperty::new(8));
+        assert_eq!(original.elapsed_frames.get(), 4);
+        assert_eq!(captured.elapsed_frames.get(), 4);
+        assert_eq!(ctx.shared_globals().elapsed_frames.get(), 8);
     }
 
     fn test_globals() -> Globals {

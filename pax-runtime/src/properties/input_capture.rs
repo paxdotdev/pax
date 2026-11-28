@@ -1141,7 +1141,7 @@ impl RuntimeContext {
         let mut seen = HashSet::new();
         let mut presentation_node_count = None;
         let mut payload_bytes = 0usize;
-        let viewport = self.globals().viewport.get();
+        let viewport = self.shared_globals().viewport.get();
         let mut stack = borrow!(self.root_expanded_node)
             .upgrade()
             .filter(|root| !root.is_render_source())
@@ -1307,7 +1307,7 @@ impl RuntimeContext {
             payload_bytes,
             viewport: pax_runtime_api::Viewport::new(viewport.bounds.0, viewport.bounds.1),
             #[cfg(feature = "3d")]
-            spatial_possible: self.globals().renderer_is_gpu
+            spatial_possible: self.shared_globals().renderer_is_gpu
                 && self.scene_geometry.borrow().may_have_spatial_nodes(),
         })
     }
@@ -1420,7 +1420,7 @@ pub(crate) struct InputCaptureRecord {
 
 impl RuntimeContext {
     pub(crate) fn capture_input_record(&self, node: &Rc<ExpandedNode>) -> InputCaptureRecord {
-        let viewport = self.globals().viewport.get();
+        let viewport = self.shared_globals().viewport.get();
         let instance = borrow!(node.instance_node);
         let shape = instance.prepare_hit_shape(&node);
 
@@ -1732,11 +1732,11 @@ impl InputPublisher {
                 record.exit |= old.retained_exit;
                 next.nodes.0.insert(id as usize, Rc::new(record));
             }
-            let viewport = ctx.globals().viewport.get();
+            let viewport = ctx.shared_globals().viewport.get();
             next.viewport = pax_runtime_api::Viewport::new(viewport.bounds.0, viewport.bounds.1);
             #[cfg(feature = "3d")]
             {
-                next.spatial_possible = ctx.globals().renderer_is_gpu
+                next.spatial_possible = ctx.shared_globals().renderer_is_gpu
                     && ctx.scene_geometry.borrow().may_have_spatial_nodes();
             }
             let next = Rc::new(next);

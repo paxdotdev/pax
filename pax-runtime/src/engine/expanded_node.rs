@@ -1030,7 +1030,7 @@ impl ExpandedNode {
     }
 
     pub fn initialize_root(template: Rc<ComponentInstance>, ctx: &Rc<RuntimeContext>) -> Rc<Self> {
-        Self::initialize_root_in_scope(template, ctx, ctx.globals().stack_frame())
+        Self::initialize_root_in_scope(template, ctx, ctx.shared_globals().stack_frame())
     }
 
     pub(crate) fn initialize_root_in_scope(
@@ -1279,6 +1279,7 @@ impl ExpandedNode {
         let _graph = context.property_graph.enter();
         let property_binding_scope = context.property_graph.binding_scope();
         let _scope = property_binding_scope.enter();
+        let globals = context.shared_globals();
         let transition_config = template.base().transition_config().clone();
         let has_transition_bindings = transition_config.has_enter || transition_config.has_exit;
         let transition_phase =
@@ -1286,11 +1287,11 @@ impl ExpandedNode {
         let transition_generation = LocalProperty::new_with_name(0, "transition generation");
         let transition_takeover = LocalProperty::new_with_name(false, "transition takeover");
         let transition_origin_frame = LocalProperty::new_with_name(
-            context.globals().elapsed_frames.get(),
+            globals.elapsed_frames.get(),
             "transition origin",
         );
         let transition_origin_millis = LocalProperty::new_with_name(
-            context.globals().elapsed_millis.get(),
+            globals.elapsed_millis.get(),
             "transition origin millis",
         );
         let transition_playhead = LocalProperty::new_with_name(0.0, "transition playhead");
@@ -1524,7 +1525,7 @@ impl ExpandedNode {
             settings_layer_materializations: Cell::new(0),
             import_settings_transition: RefCell::new(None),
             settings_motion: Rc::new(RefCell::new(HashMap::new())),
-            settings_birth_frame: context.globals().elapsed_frames.get(),
+            settings_birth_frame: globals.elapsed_frames.get(),
             imported_settings_signature: RefCell::new(Vec::new()),
             resolved_property_columns: RefCell::new(Rc::default()),
             resolved_property_provenance: RefCell::new(BTreeMap::new()),
@@ -1978,7 +1979,7 @@ impl ExpandedNode {
         self.begin_transition_run(context, TRANSITION_PHASE_EXIT);
         self.disable_enter_cleanup_listener();
         self.exit_started_millis
-            .set(Some((context.globals().get_elapsed_millis)()));
+            .set(Some((context.shared_globals().get_elapsed_millis)()));
         self.exit_timeout_warning_emitted.set(false);
         true
     }
@@ -2001,9 +2002,9 @@ impl ExpandedNode {
                 | (TRANSITION_PHASE_EXIT, TRANSITION_PHASE_ENTER)
         );
         self.transition_origin_frame
-            .set(context.globals().elapsed_frames.get());
+            .set(context.shared_globals().elapsed_frames.get());
         self.transition_origin_millis
-            .set(context.globals().elapsed_millis.get());
+            .set(context.shared_globals().elapsed_millis.get());
         self.transition_takeover.set(is_takeover);
         self.transition_generation
             .set(self.transition_generation.get().wrapping_add(1));
@@ -2016,7 +2017,7 @@ impl ExpandedNode {
     }
 
     fn activate_transition_clock(&self, context: &Rc<RuntimeContext>) {
-        let elapsed_frames = context.globals().elapsed_frames.clone();
+        let elapsed_frames = context.shared_globals().elapsed_frames.clone();
         let origin_frame = self.transition_origin_frame.clone();
         let elapsed_frames_for_playhead = elapsed_frames.clone();
         let origin_frame_for_playhead = origin_frame.clone();
@@ -2031,7 +2032,7 @@ impl ExpandedNode {
                 "transition playhead",
             ));
 
-        let elapsed_millis = context.globals().elapsed_millis.clone();
+        let elapsed_millis = context.shared_globals().elapsed_millis.clone();
         let origin_millis = self.transition_origin_millis.clone();
         let elapsed_millis_for_playhead = elapsed_millis.clone();
         let origin_millis_for_playhead = origin_millis.clone();
@@ -2231,7 +2232,7 @@ impl ExpandedNode {
             .exit_started_millis
             .get()
             .map(|started| {
-                (context.globals().get_elapsed_millis)().saturating_sub(started)
+                (context.shared_globals().get_elapsed_millis)().saturating_sub(started)
                     >= transition_config.timeout_ms as u128
             })
             .unwrap_or(false);
@@ -2313,7 +2314,7 @@ impl ExpandedNode {
         self.enter_cleanup_active.set(true);
         let weak_self = Rc::downgrade(self);
         let runtime_context = Rc::clone(context);
-        let elapsed_frames = context.globals().elapsed_frames.clone();
+        let elapsed_frames = context.shared_globals().elapsed_frames.clone();
         let elapsed_frames_dep = elapsed_frames.untyped();
         self.enter_cleanup_listener
             .replace_with(LocalProperty::computed_with_name(
@@ -2374,7 +2375,7 @@ impl ExpandedNode {
         self.exit_cleanup_active.set(true);
         let weak_self = Rc::downgrade(self);
         let cloned_context = Rc::clone(context);
-        let elapsed_frames = context.globals().elapsed_frames.clone();
+        let elapsed_frames = context.shared_globals().elapsed_frames.clone();
         let elapsed_frames_dep = elapsed_frames.untyped();
         self.exit_cleanup_listener
             .replace_with(LocalProperty::computed_with_name(
@@ -2797,7 +2798,7 @@ impl ExpandedNode {
             .as_ref()
             .map(|n| n.spatial_geometry.clone())
             .unwrap_or_else(|| {
-                let viewport = ctx.globals().viewport;
+                let viewport = ctx.shared_globals().viewport.clone();
                 let deps = [viewport.untyped()];
                 LocalProperty::computed(move || viewport.get().into(), &deps)
             });
@@ -2807,7 +2808,7 @@ impl ExpandedNode {
             .as_ref()
             .map(|n| n.layout_bounds.clone())
             .unwrap_or_else(|| {
-                let viewport = ctx.globals().viewport;
+                let viewport = ctx.shared_globals().viewport.clone();
                 let deps = [viewport.untyped()];
                 LocalProperty::computed(move || viewport.get().bounds, &deps)
             });
@@ -3006,7 +3007,7 @@ impl ExpandedNode {
             let parent = render_parent
                 .as_ref()
                 .map(|node| node.transform_and_bounds.clone())
-                .unwrap_or_else(|| ctx.globals().viewport);
+                .unwrap_or_else(|| ctx.shared_globals().viewport.clone());
             let local = self.local_transform_and_bounds.clone();
             let z = self.get_common_properties().borrow().z.clone();
             let depth_is_light_height = borrow!(self.instance_node).has_scene_lighting();
@@ -4730,7 +4731,7 @@ impl ExpandedNode {
 
     pub fn get_node_context(self: &Rc<Self>, ctx: &Rc<RuntimeContext>) -> NodeContext {
         let _phase = ctx.startup_phase("node.context");
-        let globals = ctx.globals();
+        let globals = ctx.shared_globals();
         let viewport = super::viewport_info_property(&globals.viewport);
         let target = LocalProperty::new(globals.target);
         let layout_bounds = self.layout_bounds.clone();
@@ -4959,7 +4960,7 @@ impl ExpandedNode {
             os: globals.os.clone(),
             target,
             viewport,
-            get_elapsed_millis: globals.get_elapsed_millis,
+            get_elapsed_millis: globals.get_elapsed_millis.clone(),
             projected_children_count,
             projected_children,
             node_transform_and_bounds: self.transform_and_bounds.get(),
@@ -5179,7 +5180,7 @@ impl ExpandedNode {
                 origin: self.id.to_u32(),
                 trigger,
             }),
-            &ctx.globals(),
+            &ctx.shared_globals(),
             ctx,
         )
     }
