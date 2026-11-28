@@ -448,6 +448,10 @@ Here `tint` would be a declared `Vec4` parameter. Coordinates are local logical
 pixels. `sample_input0(p)` and `sample_input1(p)` sample the declared inputs,
 returning transparent outside their capture domain. `input0_pixel_size()`
 reports the local-axis texel spacing, including transform scale and DPR.
+For antialiasing inside `effect`, use this spacing multiplied by the output
+resolution divisor when sampling a solid input. The generated entry point
+rejects clipped pixels before calling `effect`, so derivative operations such
+as `fwidth` can fail WGSL uniform-control-flow validation here.
 The engine supplies entry points, bind groups, and attachments. Image passes
 use the surface color format and the final output uses premultiplied RGBA.
 Custom shader code runs in fragment passes. Compute entry points, history

@@ -1,0 +1,64 @@
+<Scroller width=100% height=100% autosize=true>
+    <Stacker width=100% autosize=true>
+        <Frame id=stage width=100% height={@viewport.width < 680 ? 640px : 480px}
+            @mouse_move=self.mouse @touch_start=self.touch @touch_move=self.drag>
+            if @gpu {
+                <Button id=play class="tool" x=18px y=18px width=88px label={self.playing ? "Pause" : "Resume"} @button_click=self.playback/>
+            }
+            <LightFrame width=100% height=100%>
+                if self.mode == 1 {
+                    <Rectangle width=100% height=100% fill={self.base_color}/>
+                } else {
+                    <Snakeskin width=100% height=100% base_color={self.base_color} scale_pitch={self.scale_pitch} scale_overlap={self.scale_overlap}
+                        wave_amplitude={self.wave_amplitude} wave_frequency={self.wave_frequency}
+                        roughness={self.roughness} speed={self.playing ? self.speed : 0.0}
+                        full_resolution={self.full_resolution} identity={self.mode == 2}/>
+                }
+                <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px rotate=90deg
+                    z=158px radius=1400px intensity=1.65 color=rgb(252,251,249) enabled={@gpu && self.strip_on}/>
+            </LightFrame>
+            <LightSource x={(self.lamp_x)%} y={(self.lamp_y)%} anchor=50% width=1px height=1px
+                z=95px radius=640px intensity=0.9 color=WHITE enabled={@gpu && self.pointer_on && self.pointer_active}/>
+        </Frame>
+        <Group width=100% height={@viewport.height < 520 ? 520px : (@viewport.height)px}>
+            <Group width={@viewport.width < 680 ? 100% - 36px : 100% - 80px} x=50% y=24px height=410px>
+                <Text width=65% height=50px text="Snakeskin" selectable=true
+                    style={font: "Georgia", font_size: 36px, fill: rgb(232,229,222)}/>
+                <Text x={100% - 44px} anchor_x=100% height=40px width=90px text="Base color"
+                    style={font: "Arial", font_size: 14px, fill: rgb(208,204,194), align_horizontal: TextAlignHorizontal::Right, align_vertical: TextAlignVertical::Center}/>
+                <ColorPickerSwatch id=tint x=100% width=36px height=36px color=bind:base_color/>
+                if @gpu {
+                    <Text class="label" y=68px width=47% text={"Travel speed  ·  " + self.speed + "×"}/>
+                    <Slider class="slider" id=speed y=98px width=47% value=bind:speed min=0 max=16 step=0.125/>
+                    <Text class="label" x=53% y=68px width=47% text={"Roughness  ·  " + self.roughness}/>
+                    <Slider class="slider" id=rough x=53% y=98px width=47% value=bind:roughness min=0 max=1 step=0.01/>
+                    <Text class="label" y=143px width=47% text={"Wave amplitude  ·  " + self.wave_amplitude + "×"}/>
+                    <Slider class="slider" id=wave_amplitude y=173px width=47% value=bind:wave_amplitude min=0 max=2 step=0.05/>
+                    <Text class="label" x=53% y=143px width=47% text={"Wave frequency  ·  " + self.wave_frequency + "×"}/>
+                    <Slider class="slider" id=wave_frequency x=53% y=173px width=47% value=bind:wave_frequency min=0.25 max=3 step=0.05/>
+                    <Text class="label" y=218px width=47% text={"Scale pitch  ·  " + self.scale_pitch + " px"}/>
+                    <Slider class="slider" id=pitch y=248px width=47% value=bind:scale_pitch min=20 max=120 step=1/>
+                    <Text class="label" x=53% y=218px width=47% text={"Scale overlap  ·  " + self.scale_overlap}/>
+                    <Slider class="slider" id=scale_overlap x=53% y=248px width=47% value=bind:scale_overlap min=0 max=2 step=0.05/>
+                    <Button class="tool" id=strip y=308px width={@viewport.width < 680 ? 48% : 23%}
+                        label={self.strip_on ? "Strip light on" : "Strip light off"} @button_click=self.strip/>
+                    <Button class="tool" id=pointer x={@viewport.width < 680 ? 52% : 25.5%} y=308px width={@viewport.width < 680 ? 48% : 23%}
+                        label={self.pointer_on ? "Pointer light on" : "Pointer light off"} @button_click=self.pointer_toggle/>
+                    <Button class="tool" id=quality x={@viewport.width < 680 ? 0% : 51%} y={@viewport.width < 680 ? 355px : 308px}
+                        width={@viewport.width < 680 ? 48% : 23%} label={self.full_resolution ? "Full resolution" : "Half resolution"} @button_click=self.quality/>
+                    <Button class="tool" id=view x={@viewport.width < 680 ? 52% : 77%} y={@viewport.width < 680 ? 355px : 308px}
+                        width={@viewport.width < 680 ? 48% : 23%} label={self.mode == 0 ? "View · Scales" : (self.mode == 1 ? "View · Paint" : "View · Identity")} @button_click=self.compare/>
+                } else {
+                    <Text class="label" y=68px width=100% text="Solid paint · CPU renderer"/>
+                }
+            </Group>
+        </Group>
+    </Stacker>
+</Scroller>
+<Rectangle width=100% height=100% fill=rgb(28,28,29)/>
+@settings {
+    .label { anchor_x: 0% height: 24px style: {font: "Arial", font_size: 14px, fill: rgb(213,210,201)} }
+    .slider { anchor_x: 0% height: 23px accent: rgb(182,187,165) background: rgb(66,67,63) corner_radius: 12 }
+    .tool { anchor_x: 0% height: 37px corner_radius: 8 color: rgb(48,49,47) hover_color: rgb(67,69,63)
+        style: {font: "Arial", font_size: 13px, fill: rgb(229,229,219), align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center} }
+}

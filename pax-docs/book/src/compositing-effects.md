@@ -1169,6 +1169,46 @@ output alpha, and blurred edges do not change the native cutout. This deliberate
 approximation means native overlap need not match the filtered silhouette.
 Native pixels are not sampled by the shader.
 
+### Lighting a moving snakeskin panel
+
+The [snakeskin fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/snakeskin)
+exports `Snakeskin`. Its staggered scales move together as a bend travels along
+the body. The inside rows bunch and the outer rows spread. A grazing light
+catches different scale crowns as the flank turns. Add the fixture crate as a
+path dependency with default features disabled and import `snakeskin::Snakeskin`
+in your component module.
+
+```pax
+<LightFrame width=100% height=480px>
+    <Snakeskin width=100% height=100% base_color=rgb(16,16,18)
+        scale_pitch=52.0 scale_overlap=1.0 speed=1.0
+        wave_amplitude=1.0 wave_frequency=1.0 roughness=0.35/>
+    <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px
+        rotate=90deg z=158px radius=1400px intensity=1.65/>
+</LightFrame>
+```
+
+`scale_pitch` measures the distance between rows along the body in logical
+pixels. A wider panel reveals more scales. `scale_overlap` (0–2, default 1)
+adjusts how far the tips cover the following row at that pitch. At 0 the rows
+meet edge to edge. Higher values expose less of each underlying scale.
+
+At `speed=1.0` the skin travels one pitch in four seconds. Zero holds the
+current pose, and values through 16 speed up both travel and bending. `wave_amplitude` (0–2, default 1) controls the bend
+and rib excursion. Zero gives straight travel. `wave_frequency` (0.25–3,
+default 1) controls how closely the bends follow each other. At 2× the bends
+are half as far apart and pass twice as often at the same travel speed. Scale
+spacing is still set by `scale_pitch`. `roughness` ranges from 0 (tight glints) to 1
+(broader reflections). The lights belong to the host. For pointer tracking,
+move an eligible point light over the panel, as demonstrated in the fixture.
+Lights can still move over a held pose.
+
+The GPU computes relief on a single plane. It supports scoped illumination
+and planar composition. Scale ridges affect shading only. The default shader
+output uses half backing resolution on each axis. Set `full_resolution=true` for
+fine-scale detail. The panel clock stops outside the viewport. A host can bind
+`speed=0.0` for reduced motion. The CPU renderer draws the selected base paint.
+
 ### Sunlit pool floors
 
 The [pool-floor fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/pool-floor)
