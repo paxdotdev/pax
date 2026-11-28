@@ -150,7 +150,9 @@ impl PreparedTransaction {
                     ancestor = self.hosts[&owner].geometry.parent;
                 }
             }
-            if displaced {
+            // An unrelated jump can leave this shelf entirely offscreen. Its
+            // own last exposed region still has the original expiration time.
+            if displaced && (old_plan.required.has_area() || plan.required.has_area()) {
                 // A parent's jump can remove a shelf from view without changing
                 // the shelf's own scroll offset. Its submitted pixels were part
                 // of the same displayed viewport.

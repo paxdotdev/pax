@@ -95,7 +95,7 @@ test('only current submitted tiles in the last disjoint viewport can survive a r
     }
 });
 
-test('return coverage includes previously exposed nested shelves and releases them on the next jump', () => {
+test('nested shelves retain their own last exposure across unrelated jumps', () => {
     const host = (id, parent, top, y) => ({
         id, parent, bounds: [0,top,100,top+100], visible: [0,0,100,100], viewport: [100,100],
         content: [100,2400], offset: [0,y], observed: [0,y], basis: [1,0,0,1],
@@ -108,8 +108,11 @@ test('return coverage includes previously exposed nested shelves and releases th
     assert.equal(initial[1].returnRegion, undefined);
     assert.deepEqual(landing[1].returnRegion, initial[1].required);
     assert.equal(landing[2].returnRegion, undefined);
-    assert.equal(next[1].returnRegion, undefined);
+    assert.deepEqual(next[1].returnRegion, initial[1].required);
     assert.deepEqual(next[2].returnRegion, landing[2].required);
+    const expired = sharedSurfaceDecisions([...moves, prepare(5017, 1800)]).at(-1);
+    assert.equal(expired[1].returnRegion, undefined);
+    assert.deepEqual(expired[2].returnRegion, landing[2].required);
     assert.deepEqual(removed.map(p => p.id), [1]);
 });
 
