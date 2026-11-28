@@ -62,7 +62,7 @@ impl OcclusionBox {
 
     fn for_node(node: &ExpandedNode, ctx: &RuntimeContext) -> Self {
         let (width, height) = node.transform_and_bounds.get().bounds;
-        let viewport = ctx.globals().viewport.get().bounds;
+        let viewport = ctx.shared_globals().viewport.get().bounds;
         let rect = ctx
             .presented_projection_for_node(node)
             .and_then(|p| {
@@ -1116,9 +1116,9 @@ fn try_reconcile_structure(
         };
         let scrolls = instance.scrolls_content(node);
         let owns_layer = scrolls
-            && ctx.globals().browser_allows_scroller_vector_layers.get()
+            && ctx.shared_globals().browser_allows_scroller_vector_layers.get()
             && (ctx
-                .globals()
+                .shared_globals()
                 .browser_allows_nested_scroller_vector_layers
                 .get()
                 || container.is_none());
@@ -1608,7 +1608,7 @@ pub(crate) fn update_native_culling(
     ctx: &RuntimeContext,
     policy: super::layer_tiling::ScrollerTilingPolicy,
 ) {
-    let globals = ctx.globals();
+    let globals = ctx.shared_globals();
     if globals.platform != pax_runtime_api::Platform::Native || !globals.os.is_macos() {
         return;
     }
@@ -1740,7 +1740,7 @@ fn update_container_presentation(
     };
     // Web reads presentation rectangles by scroller ID. Frame clip geometry
     // still contributes to the scroller's ancestor intersection below.
-    if record.before_children || (!record.scrolls && ctx.globals().platform.is_web()) {
+    if record.before_children || (!record.scrolls && ctx.shared_globals().platform.is_web()) {
         return;
     }
     let Some(node) = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id)) else {
@@ -1749,7 +1749,7 @@ fn update_container_presentation(
     let Some((bounds, _)) = presented_container_geometry(id, ctx, state, presented) else {
         return;
     };
-    let globals = ctx.globals();
+    let globals = ctx.shared_globals();
     let viewport = globals.viewport.get().bounds;
     let mut clipped = OcclusionBox::from_viewport(viewport.0, viewport.1);
     // Match full reconciliation's conservative clip bounds. Exact paths still
@@ -2038,6 +2038,8 @@ fn update_indexed_mask(id: u32, ctx: &RuntimeContext, state: &mut OcclusionState
         tab.bounds.0,
         tab.bounds.1,
     ));
+    #[cfg(feature = "3d")]
+    let renderer_is_gpu = ctx.shared_globals().renderer_is_gpu;
     let mut contributions = Vec::new();
     for candidate in candidates {
         let Some(coverage) = state.records.get(&candidate) else {
@@ -2078,8 +2080,7 @@ fn update_indexed_mask(id: u32, ctx: &RuntimeContext, state: &mut OcclusionState
             )
         };
         #[cfg(feature = "3d")]
-        let spatial =
-            ctx.globals().renderer_is_gpu && (solid.is_some() || front.is_some() || back.is_some());
+        let spatial = renderer_is_gpu && (solid.is_some() || front.is_some() || back.is_some());
         #[cfg(not(feature = "3d"))]
         let spatial = false;
         if layer_order.is_eq()
@@ -2620,7 +2621,7 @@ fn rebuild_node_occlusion(
 
     let mut ordered_nodes = Vec::new();
     let mut next_layer_id = 1;
-    let viewport = ctx.globals().viewport.get();
+    let viewport = ctx.shared_globals().viewport.get();
     let viewport_bounds = OcclusionBox::from_viewport(viewport.bounds.0, viewport.bounds.1);
     ctx.clear_layer_scroller_owners();
     update_node_occlusion_recursive(
@@ -2706,12 +2707,9 @@ fn update_node_occlusion_recursive(
     } else {
         Affine::IDENTITY
     };
-    let allow_scroller_vector_layers = ctx.globals().browser_allows_scroller_vector_layers.get()
-        && (ctx
-            .globals()
-            .browser_allows_nested_scroller_vector_layers
-            .get()
-            || active_container.is_none());
+    let globals = ctx.shared_globals();
+    let allow_scroller_vector_layers = globals.browser_allows_scroller_vector_layers.get()
+        && (globals.browser_allows_nested_scroller_vector_layers.get() || active_container.is_none());
     let materializes_native_surface = instance_node.materializes_native_surface(node);
     let materializes_native_surface_before_children = materializes_native_surface
         && instance_node.materializes_native_surface_before_children(node);
@@ -2864,7 +2862,7 @@ fn update_node_occlusion_recursive(
         if node.browser_content_layer_id.get() != content_layer_id || presentation_changed {
             ctx.enqueue_native_message(pax_message::NativeMessage::ScrollerUpdate(ScrollerPatch {
                 id: node.id.to_u32(),
-                content_layer_id: if ctx.globals().platform.is_web()
+                content_layer_id: if globals.platform.is_web()
                     && node.browser_content_layer_id.get() == content_layer_id
                 {
                     None
@@ -2887,7 +2885,7 @@ fn update_node_occlusion_recursive(
         }
     }
 
-    if has_effect_clip && !ctx.globals().platform.is_web() {
+    if has_effect_clip && !globals.platform.is_web() {
         let presentation_hash =
             hash_node_presentation(node, ctx, Some(presented_bounds), presented_clip_bounds);
         if node.presentation_cache_hash.get() != presentation_hash {
