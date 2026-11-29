@@ -1,7 +1,7 @@
 # Shared website hosting — deployment pending
 
 Updated 24 September 2026. The selected plan publishes the contents of
-`pax-blog/public/` to **`s3://www.pax.dev/blog/`**, reusing the existing S3 website
+`pax-website-blog/public/` to **`s3://www.pax.dev/blog/`**, reusing the existing S3 website
 origin and CloudFront distribution. Terraform adoption is deferred. No production
 configuration, upload, or invalidation has been performed by PAX-984.
 
@@ -43,7 +43,7 @@ filtered objects from deletion. Do not replace this with a recursive bucket-root
 removal. Test both a destination-only blog object and a colliding local preview
 file so preservation covers deletion and overwrites.
 
-PAX-869 has moved the website to root-level `pax-website/`, beside `pax-blog/`.
+PAX-869 has moved the website to root-level `pax-website/`, beside `pax-website-blog/`.
 Site-wide hosting configuration and future combined publication orchestration
 belong to the website. It is explicitly excluded from the Cargo workspace to
 retain its standalone build profiles and marked non-publishable. Local blog
@@ -110,7 +110,7 @@ is the handoff for the small blog publisher and PAX-869's website integration:
    scripts must not read or embed secrets. Confirm the expected account, bucket,
    distribution and current object-access/cache configuration before uploading.
 2. Finalize the approved announcement's copy, date and metadata before removing
-   `draft = true`. Run `python3 pax-blog/blog.py build` for production output.
+   `draft = true`. Run `python3 pax-website-blog/blog.py build` for production output.
    Reject draft/loopback preview content. Remove any website-local draft stage
    with `blog.py unstage` before its release build. A combined website/blog
    publication builds and validates both production outputs from the same

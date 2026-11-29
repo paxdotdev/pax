@@ -9,14 +9,14 @@ publish = false
 
 [package.metadata.pax]
 loader = true
-title = "Pax — Build creative user interfaces with Rust"
+title = "Pax — Build user interfaces"
 
 [package.metadata.pax.web]
 # The prepared hero starts its animation clock as the loader exits.
 loader_exit = "first_viewport"
 background_color = "#000000"
-server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/paxflix", "/calculator", "/oscilloscope"]
-title = "Pax — Build creative user interfaces with Rust"
+server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/site-analytics", "/paxflix", "/calculator", "/oscilloscope"]
+title = "Pax — Build user interfaces"
 favicon = "assets/branding/pax-favicon.ico"
 site_name = "Pax"
 site_url = "https://pax.dev"

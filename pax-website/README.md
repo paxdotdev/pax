@@ -1,7 +1,7 @@
 # Pax website
 
 The first-party Pax application lives at root-level `pax-website/`, beside the
-static Zola site in [`pax-blog/`](../pax-blog/README.md). It is not a reusable CLI
+static Zola site in [`pax-website-blog/`](../pax-website-blog/README.md). It is not a reusable CLI
 example or a publishable crate. The monorepo explicitly excludes it from its
 Cargo workspace so the site's standalone profiles remain effective: development
 dependencies use optimization level 1; the website application uses level 0.
@@ -65,14 +65,16 @@ Every generated Pax route links its stylesheet, script and cartridge to the same
 first, including both Wasm modules and their JS imports; old runtime URLs remain
 available. It then uploads site content and revalidatable route HTML (homepage
 last), and waits for CloudFront to invalidate the mutable paths and index aliases.
+After invalidation it checks the existing staging blog index, header script and
+Wasm over HTTPS. This check does not upload blog files or run during a dry run.
 To smoke-test an upgrade, reload an existing staging tab normally and check
 that the hero actually paints; a fresh tab or hero text in the DOM alone can
 miss a stale stylesheet.
 
 ### Website and blog analytics
 
-The ordinary local web build does not include analytics. Staging and production
-use the same first-party consent control and the same GA4 stream.
+Ordinary local previews never load Google Analytics. The preferences page works
+locally for review. Staging and production use the same opt-in flow and GA4 stream.
 To prepare production website files **without deploying**, build the release
 above and run the following with a new output directory:
 
@@ -81,13 +83,15 @@ python3 pax-website/tools/prepare_production.py /path/to/new-website-package
 ```
 
 This packages the same versioned runtime and standalone route documents as
-staging, with one analytics consent control on each HTML page (including
+staging, with a nonvisual consent check on each HTML page (including
 the static AI guide). The blog is excluded; its production Zola template uses
-the same script from `pax-blog/static/site-analytics/`. Neither the loader,
+the same script from `pax-website-blog/static/site-analytics/`. Neither the loader,
 embedded examples, native apps, nor the blog's Pax header configure GA.
 
 Only top-level documents on **https://www.pax.dev** and **https://staging.pax.dev** offer analytics. The
-visitor can allow or decline, and reopen **Analytics settings** at any time.
+visitor is never prompted. The **Analytics settings** footer link opens a
+standalone preferences page where visitors can opt in or turn analytics off.
+The settings page itself never loads Google Analytics.
 The choice is stored per origin: granting it on staging does not grant it
 on production. The website and blog on the same origin share it. Until granted,
 no Google tag is fetched and no actions are queued. With consent, stream
@@ -95,8 +99,8 @@ no Google tag is fetched and no actions are queued. With consent, stream
 and fragments are omitted. Ads and Google Signals are disabled. Withdrawing
 disables the tag and removes this site's host-only GA cookies.
 
-**To test a staging cut:** open the published staging page, choose **Allow
-analytics**, then open **View Source** or copy the install command. In GA4 →
+**To test a staging cut:** visit `/site-analytics/` on staging, choose **Allow
+analytics**, then return home and open **View Source** or copy the install command. In GA4 →
 Admin → Data display → [DebugView](https://support.google.com/analytics/answer/7201382),
 look for the staging `page_view` and `view_source` or `copy_install`. Staging
 sets `debug_mode: true` on the tag; production omits it. This flag alone does
@@ -121,7 +125,7 @@ homepage → demo → blog visit in DebugView; expect three pageviews. See
 [Google's pageview guide](https://developers.google.com/analytics/devguides/collection/ga4/views)
 and [basic consent mode](https://developers.google.com/tag-platform/security/concepts/consent-mode).
 
-Offline acceptance: build the production blog (`python3 pax-blog/blog.py build`),
+Offline acceptance: build the production blog (`python3 pax-website-blog/blog.py build`),
 then run `PAX_TEST_SITE=/path/to/new-website-package node --test pax-website/tests/analytics-smoke.cjs`
 with Playwright and Chrome available. It serves the actual packaged documents
 to Chrome by request interception; test visits never reach Google or production.
@@ -225,7 +229,7 @@ the CTA buttons to the top of the snippet box. The hero's `LightFrame` contains
 the cloth and the glass buttons.
 A neutral strip light follows the logo's reveal and idle sweep across the hero.
 The 900px strip sits 340px above the stage with a 2300px falloff radius so
-several cloth folds catch it at once. The button rim focuses its own response
+several cloth folds catch it at once. The View Source rim focuses its own response
 along the edge (`light_span=0.22`), showing about one cyan–magenta–yellow triplet
 per glint (`hue_cycles=1`) without narrowing the light cast on the curtain.
 The triplet rolls twice per button width of travel (`hue_travel=2`), so
@@ -240,89 +244,9 @@ offscreen and resumes from the held pose. CPU rendering uses the plain cloth col
 The language introduction and Increment Cube share a solid black background.
 Copy retains the page gutters. Desktop opens the cube's source drawer by default;
 compact layouts stack the cube and inline source with an expand action.
-“Plug, Extend, and Play” follows “Simple meets powerful,” introducing reactive composition
-and linking to the standard library and component-authoring guide. Its copy lives
-on the plain themed background in `ModularitySection`. At widths of
-1,000px and above, its copy and circuit board share a row, with the board on the
-right. Below that breakpoint the board sits between the large introductory paragraph
-and the smaller paragraphs about wiring and authoring components. The section's
-ExampleHost lists the wrapper, board, package, pin, and logo templates/Rust sources,
-plus the board layout, motion, and signal-routing modules.
-Its `CircuitBoard` illustration assembles six named packages from reusable
-`CircuitPackage` and `CircuitPin` templates. The packages form a reduced tree of
-the illustration's own template: `CircuitBoard` → `For` (chips) → `CircuitPackage`,
-which branches to `Text` and `For` (pins) → `CircuitPin`. Every package has leads
-on its left and right sides: three per side on most packages, five on
-`CircuitPackage` to give its branches separate pin banks. Both layouts use four
-physical rows: `CircuitBoard`, `For`, `CircuitPackage` / `CircuitPin`, and
-sibling `Text` / `For`. CircuitPin sits slightly above CircuitPackage, aligning
-its lower-left pad with the normal through the nearby copper bend.
-`CircuitPin` deliberately sits above its parent `For`
-to reclaim the otherwise empty last row; the trace still shows their relationship.
-The packages align in two sparse columns: `CircuitBoard`, the first `For`,
-`CircuitPackage`, and `Text` on the left; the final `For` and `CircuitPin` on the
-right. Short side-pin routes keep the rows close together on a 580px-tall PCB;
-only the branch to the pin subtree crosses between columns. The stage occupies
-540px on desktop and 370px below a 760px viewport width.
-Lighting, layout Groups, primitives, and repeated instances
-are folded away from the depicted hierarchy. Closely spaced octilinear copper
-bundles show parent–child composition, with no cross-links. Each bundle follows
-one shared route, with 4px perpendicular lane spacing through nested 45° bends
-and fan-outs at its pads. The GPU view uses lit cuboids and
-face-mounted native text in an orthographic view. While visible, the board rocks
-about its Y axis between −20° and +20° over a ten-second cycle, centered face-on.
-Click or touch the board and drag horizontally to rotate freely through full
-turns (one stage-width of travel is one revolution). On release or cancellation,
-it eases to the nearest equivalent idle endpoint in 450–850 ms, then rocks inward
-again. Re-grabbing interrupts that return at its current pose. Touch input waits
-for horizontal intent; vertical gestures remain available for page scrolling.
-A still Pax logo fills the upper-right clearing above CircuitPin, using the same
-copper paint and material as the traces. `CircuitLogo` contains four filled paths
-ejected from the canonical `pax-std/src/drawing/pax_logo/pax-logo.svg`; its lettering
-is cut out to reveal the PCB, and the logo adds no animation or alpha mask.
-The board's sixteen traces connect pin pads, including three parallel runs from the
-left-edge connector into CircuitBoard's inputs. The connector aligns with the
-root package and has two banks of three soldered through-board leads. The top,
-middle, and bottom Ethernet pins emit staggered cyan, magenta, and yellow pulses.
-The short input traces run at about 153 board pixels per second. At each package, a
-pulse keeps its color and takes a randomly chosen connected output until it
-reaches a leaf. Eight to ten pulses travel at once. Alternate pulses cast a
-23-board-pixel-radius light onto the copper. Board and signal clocks pause
-offscreen and skip pauses of a second or longer
-instead of catching up after a hidden-tab pause. Below 600 logical pixels of
-available board width, the PCB and column spacing narrow while preserving the
-same four-row arrangement. CPU rendering uses
-an unrotated, static plan view without drag rotation.
-Back-facing native labels stay mounted but hide while the GPU board
-is flipped, preserving pointer capture without reversed print.
-Each lead passes through the 12px PCB and projects 12px beyond its back, with
-copper pads and rounded solder beads on both sides. The back face prints
-“Πάντες ἄνθρωποι τοῦ εἰδέναι ὀρέγονται φύσει” in 24px italic lettering, vertically
-centered beside the first For's three-bead banks. A `CuboidFace` keeps the lettering
-upright from the reverse view; its ink hides from the front. The bundled Circuit
-Greek font is a small Inter Italic subset covering the exact phrase, including
-its polytonic Greek accents (see
-[font provenance and regeneration](assets/fonts/README.md#circuit-greek)).
-The GPU assembly contains
-106 cuboids and 92 ellipsoids (rounded solder beads); there are no decorative LEDs.
-The ellipsoids share retained sphere detail levels selected by their transformed
-size in this orthographic view, up to 3,968 triangles per instance. Lower levels
-use a conservative 0.25-logical-pixel surface-error bound and hysteresis;
-rendering, picking, and native masks share the selected surface. The illustration
-is a composition analogy, not an electrical simulator. Its
-connector is a folded cuboid shell; package notches and matching front/rear
-mounting-hole marks are surface details, without geometric bore cut-outs.
-It has no imported mesh, cast shadows, or texture maps, and
-the solder beads are ellipsoidal approximations, not concave fillets.
-The board's opaque solid-color canvas paint uses the GPU depth path automatically,
-sharing depth between its planar faces and curved solder beads. Topology stays
-retained through rotation; depth and transform parameters change. Transparency,
-alpha masks, images, gradients, effects, and captures retain the ordered
-compositor. Native label masking and canvas/native publication are separate;
-this optimization does not fix cross-layer drift when frames drop. See
-[spatial depth composition](../pax-docs/book/src/layout-responsiveness.md#rotating-flat-surfaces-in-3d).
+“Delightfully steerable” follows the toolkit carousel. It uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
-“An alternative to HTML” and the Paxflix showcase share one full-width pressed-glass wall
+“Inspired by web technologies” and the Paxflix showcase share one full-width pressed-glass wall
 in `RuntimeSection`. The text, live tablet, device links, and source drawer sit
 in front of the glass. The dark and light themes use the fixture's dark and
 white backing paints. The wall uses 175% brick size, 0.70 thickness, 0.31
@@ -334,8 +258,6 @@ a new height and speed once its glow clears the wall. The route's white
 pointer at +95 px reflects off the front.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
-Its wet-pane shader, animation clock, and three searchlights do not run behind
-the circuit board.
 
 The opening sequence uses the outer native scroller as a shared clock.
 `scroll_story.rs` maps its offset into overlapping chapter-local clocks for the
@@ -354,15 +276,16 @@ use the screenshot link. The oscilloscope occupies its own centered study.
 
 White hero, footer and navigation buttons use the pool-floor shader over
 `#EEEEEE` paint, with wave density 1.50, amplitude 1.00 and speed 1.25.
-The hero swaps the white and obsidian faces in light mode. White View Source
-tabs use density 1.70, including when the tip folds into the close tab.
-The lit CMY contour extends 2 logical pixels into white faces and 1 pixel
-into dark faces.
+The hero swaps the light and dark faces in light mode. Hero, footer and nav
+CTA backgrounds are 80% opaque, without a refractive rim; labels and icons
+remain fully opaque. View Source tabs retain their lit CMY contour: 2 logical
+pixels on white water faces (density 1.70), and 1 pixel on dark faces. The
+contour follows the tip as it folds into the close tab.
 
 The website supplies the pointer light and one shared 30 Hz wave clock.
 Visible water faces follow that clock. Reduced motion freezes the waves
-while the pointer light can still move. Each white face shades the water and
-its contour in one half-resolution GPU pass. The projected rectangle or path
+while the pointer light can still move. Each water face uses one half-resolution
+GPU pass; only the source tabs include the contour in that pass. The projected rectangle or path
 supplies the shape, with labels and hit targets above it. CPU rendering uses
 the painted face. The standalone blog header keeps its painted fallback.
 The GitHub icon's official source is
@@ -534,7 +457,7 @@ as `/pax-favicon.ico`, independently of the legacy macOS app icon.
 `SiteHeader` in `src/site_header.{rs,pax}` owns the shared navigation visuals
 and links. `SiteShell` retains the homepage's portal-logo twin and
 scroll-driven positioning around it. The static blog's separate
-`pax-blog/header` runnable imports this exact component through a local Cargo
+`pax-website-blog/header` runnable imports this exact component through a local Cargo
 dependency on the website; there is no copied Pax header or separate component
 library. Its dependency disables the default `app` feature, excluding the website
 runnable, split-Wasm loader, non-header modules, optional demo dependencies, and
@@ -543,7 +466,7 @@ header-only dependencies in `SiteHeader`, `NavLogo`, and `SiteTheme`; new
 website-only modules and dependencies belong behind `app`. Rebuild both bundles after
 shared-header source changes. The blog uses
 an ordinary HTML article with an independently mounted header and HTML navigation
-fallback; see the [blog workflow](../pax-blog/README.md#shared-pax-header).
+fallback; see the [blog workflow](../pax-website-blog/README.md#shared-pax-header).
 
 The website declares `/blog`, `/ai`, `/ai.md`, `/paxflix`, `/calculator`,
 and `/oscilloscope` as `server_owned_prefixes`.
@@ -578,22 +501,22 @@ To check the separate blog locally, follow its setup instructions, start the
 website, and use the website's printed port:
 
 ```sh
-python3 pax-blog/blog.py stage --port <website-port>
+python3 pax-website-blog/blog.py stage --port <website-port>
 ```
 
 This is a draft preview, generated into `pax-website/public/blog/`. It is not
 production output. Remove it before a website release intended for publication:
 
 ```sh
-python3 pax-blog/blog.py unstage
-python3 pax-blog/blog.py build
+python3 pax-website-blog/blog.py unstage
+python3 pax-website-blog/blog.py build
 ```
 
 The second command independently builds production blog files, excluding drafts,
-into `pax-blog/public/`. Neither command deploys anything. Website publication
+into `pax-website-blog/public/`. Neither command deploys anything. Website publication
 must exclude `blog` and `blog/*` from root uploads, including deletion, while blog
 uploads remain scoped to `s3://www.pax.dev/blog/`. The publisher and production
-acceptance are still pending; see the [hosting handoff](../pax-blog/infra/README.md).
+acceptance are still pending; see the [hosting handoff](../pax-website-blog/infra/README.md).
 
 The website's source is inspected in the running site, not through the CLI's
 bundled `examples/` catalog. After moving or changing reusable examples, refresh
@@ -637,12 +560,8 @@ implemented in this version.
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
-and **An alternative to HTML**, followed directly by its example, Paxflix.
-**Simple meets powerful** and the feature carousel precede **Plug, Extend, and Play**.
-`ModularitySection` owns the modularity copy and the circuit-board visual's integration
-location; it is a standalone section, not part of `AuthoringSection`. Keep the board
-with that copy when integrating PAX-1080.
-The mission/acrostic section follows modularity. **Get started** contains the
+and **Inspired by web technologies**, followed directly by its example, Paxflix.
+**Simple meets powerful** and the feature carousel precede **Delightfully steerable**, then the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet and guide actions, then the oscilloscope, then
 the footer links. The gap below the last line mirrors the gap above “Build” in
 the hero, including the logo row when the hero stacks on smaller screens.
@@ -693,13 +612,14 @@ the initial appearance. The standalone blog header retains its logo theme shortc
 A root-owned Boolean drives the page’s `SiteTheme` settings imports, both hero
 materials, source drawers, and the live Paxflix profile switch (in either direction).
 On web, the same-origin preference is restored on reload and on the blog and demo routes.
-Paxflix swaps its device captures and bezels without recoloring movie photography. The circuit board keeps its black packages; a warmer ambient fill and green solder mask distinguish its daylight presentation. The oscilloscope keeps its original colors.
+Paxflix swaps its device captures and bezels without recoloring movie photography. The oscilloscope keeps its original colors.
 
 With a local build running and Playwright available, run
 `PAX_SITE_URL=http://127.0.0.1:<port> node --test pax-website/tests/theme-smoke.cjs`
 from the repository root to exercise hero replay, the nav switch, the drawer, Paxflix, and preference persistence.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
-way to check that one CMY triplet rolls through the moving glint at both wide and narrow widths.
+way to check that the hero CTA has no chromatic rim and the View Source tab
+still responds to the pointer at both wide and narrow widths.
 
 Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).
 Both the Solarized code palette and the source chrome follow the page. Other
@@ -730,7 +650,7 @@ Content and visual design history are archived in
 ## Increment Cube and language section
 
 `AuthoringSection` is the mounted “A declarative language for interactive graphics”
-introduction and cube stage. “An alternative to HTML” follows in `RuntimeSection`, with
+introduction and cube stage. “Inspired by web technologies” follows in `RuntimeSection`, with
 one glass wall continuing behind Paxflix. The dedicated cube
 viewer contains only `increment.pax` and `lib.rs`, selected from the canonical
 example's source list. Compact inline and expanded presentations share the
@@ -823,7 +743,7 @@ normal Text nodes determine the paragraph's position.
 
 ## Free and open source / kinetic acrostic
 
-`OpenSourceSection` follows the modularity section and precedes the final CTA.
+`OpenSourceSection` follows the AI section and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
 creative mission and closes with a link to the Pax repository. The footer links
 to platform support and notes that APIs and capabilities evolve.

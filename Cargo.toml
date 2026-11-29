@@ -274,6 +274,7 @@ increment-cube = { path = "examples/increment-cube", default-features = false }
 pool-floor = { path = "examples/fixtures/pool-floor", default-features = false, features = ["demo"] }
 rain-pane = { path = "examples/fixtures/rain-pane", default-features = false }
 flashy = { path = "examples/fixtures/flashy", default-features = false }
+circuit-board = { path = "examples/fixtures/circuit-board", default-features = false }
 cuboid-router = { path = "examples/fixtures/cuboid-router", default-features = false }
 text-bodies = { path = "examples/fixtures/text-bodies", default-features = false }
 overlay-transfer = { path = "examples/fixtures/overlay-transfer", default-features = false }
@@ -524,6 +525,10 @@ path = "examples/fixtures/overlay-transfer.rs"
 [[example]]
 name = "logo-radiance"
 path = "examples/fixtures/logo-radiance.rs"
+
+[[example]]
+name = "circuit-board"
+path = "examples/fixtures/circuit-board.rs"
 
 [[example]]
 name = "cuboid-router"

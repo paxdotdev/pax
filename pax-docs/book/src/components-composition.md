@@ -395,13 +395,17 @@ The pool uses the projected paint as the floor, full-amplitude waves by default,
 and a two-pixel scene-lit rim. For a dark face with a white label, try a near-black
 fill with `pool_density={Some(0.95)}` and `pool_amplitude={Some(0.18)}`.
 Lowering amplitude softens the reflected light without dimming the rim or label.
+To keep the moving water but omit the contour, set `surface_only=true`.
+The pool preserves the projected fill's opacity; keep the label outside the
+effect to make a translucent face with fully opaque text.
 Provide a `ButtonSurfacePhase` store on an ancestor
 to animate visible faces from a shared phase in seconds. Holding the phase
 freezes the waves. `pool_density` takes precedence if cloud glass is also enabled.
 
 For a cloud-filled tab, combine `source_tab_rim=true` with
 `source_tab_cloud_density=Some(3.4)` and an opaque face. On another button,
-set `cloud_density=Some(2.9)` on `ButtonRim`. Both use the 2 px cloud bevel.
+set `cloud_density=Some(2.9)` on `ButtonRim`. Both use the 2 px cloud bevel
+by default; `surface_only=true` on `ButtonRim` omits it.
 A Rust ancestor can provide `ButtonCloudPhase` with a shared
 `LocalProperty<f64>` in drift seconds. Visible cloud buttons subscribe to
 that phase and disconnect offscreen. With no clock the clouds hold still.

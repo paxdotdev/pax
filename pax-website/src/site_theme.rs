@@ -97,6 +97,13 @@ impl SiteTheme {
         }
     }
 
+    pub fn cta_fill(surface: Fill) -> Fill {
+        Fill {
+            opacity: Property::new(0.80.into()),
+            ..surface
+        }
+    }
+
     /// A narrow reflection on dark glass keeps the white label readable during the hero sweep.
     pub fn obsidian() -> Material {
         Material::custom(MaterialParams {
@@ -212,6 +219,19 @@ mod tests {
             }
         };
         linear(rgba[0]) * 0.2126 + linear(rgba[1]) * 0.7152 + linear(rgba[2]) * 0.0722
+    }
+
+    #[test]
+    fn cta_opacity_is_absolute_and_does_not_change_the_source_tab_fill() {
+        for dark_face in [false, true] {
+            for gpu in [false, true] {
+                let source = SiteTheme::action_surface(dark_face, gpu);
+                let original = source.opacity.get();
+                let cta = SiteTheme::cta_fill(source.clone());
+                assert!((cta.opacity.get().to_float_0_1() - 0.8).abs() < 1e-6);
+                assert_eq!(source.opacity.get(), original);
+            }
+        }
     }
 
     #[test]

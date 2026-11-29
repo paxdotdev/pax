@@ -2,16 +2,18 @@
 // the Pax runtime: mounting a loader, header, or embedded demo isn't navigation.
 (() => {
     const staging = location.origin === 'https://staging.pax.dev';
-    if ((!staging && location.origin !== 'https://www.pax.dev') || window.top !== window ||
-        document.getElementById('pax-analytics-settings')) return;
+    const live = staging || location.origin === 'https://www.pax.dev';
+    const settings = document.getElementById('pax-analytics-settings');
+    if (window.top !== window || (!live && !settings)) return;
 
     const id = 'G-MG3GLRDHYR';
     const key = 'pax.analytics-consent.v1';
     const disable = 'ga-disable-' + id;
     const ctas = ['hero', 'footer'];
+    const aiCtas = [...ctas, 'steerable'];
     const placements = new Map([
-        ['copy_install', ctas], ['copy_ai_prompt', ctas], ['open_in_codex', ctas],
-        ['view_source', [...ctas, 'paxflix', 'cube', 'modularity', 'toolkit', 'open_source', 'oscilloscope']],
+        ['copy_install', ctas], ['copy_ai_prompt', aiCtas], ['open_in_codex', aiCtas],
+        ['view_source', [...ctas, 'paxflix', 'cube', 'steerable', 'toolkit', 'open_source', 'oscilloscope']],
     ]);
     const adsOff = {ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied'};
     let choice = null;
@@ -51,40 +53,34 @@
         };
     }
 
-    const css = document.createElement('link');
-    css.rel = 'stylesheet';
-    css.href = new URL('consent.css', document.currentScript.src).href;
-    document.head.append(css);
-    const panel = document.createElement('details');
-    panel.id = 'pax-analytics-settings';
-    panel.innerHTML = `<summary>Analytics settings</summary>
-        <p>May we use Google Analytics cookies to count page visits and actions like copying the install command? We don’t send clipboard contents or prompts, or use analytics for ads.</p>
-        <div><button type="button" value="denied">Decline</button><button type="button" value="granted">Allow analytics</button></div>`;
-    document.body.append(panel);
-    const buttons = panel.querySelectorAll('button');
+    const buttons = settings?.querySelectorAll('button') || [];
+    const status = settings?.querySelector('[role="status"]');
 
     function apply(value) {
         const previous = choice;
         choice = value === 'granted' || value === 'denied' ? value : null;
-        if (choice === 'granted') {
+        // The preferences page itself never contacts Google.
+        if (choice === 'granted' && live && !settings) {
             start();
         } else {
             window[disable] = true;
             delete window.paxSiteAction;
-            if (previous === 'granted') {
+            if (previous === 'granted' && choice !== 'granted') {
                 // Our tag uses host-only, root-path cookies; leave other sites' cookies alone.
                 for (const name of ['_ga', '_ga_' + id.slice(2)]) {
                     document.cookie = name + '=; Max-Age=0; Path=/; Secure; SameSite=Lax';
                 }
             }
         }
-        panel.open = !choice;
-        for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === choice));
+        if (status) status.textContent = choice === 'granted' ? 'Your preference: on.' : 'Your preference: off.';
+        for (const button of buttons) button.setAttribute('aria-pressed', String(button.value === (choice || 'denied')));
     }
     for (const button of buttons) button.addEventListener('click', () => {
-        try { localStorage.setItem(key, button.value); } catch { /* This document only. */ }
+        try { localStorage.setItem(key, button.value); } catch {
+            status.textContent = 'Your browser could not save this preference.';
+            return;
+        }
         apply(button.value);
-        panel.querySelector('summary').focus({preventScroll: true});
     });
     window.addEventListener('storage', event => {
         if (event.key === key || event.key === null) apply(read());
@@ -93,4 +89,5 @@
         if (event.persisted) apply(read());
     });
     apply(read());
+    if (settings) settings.disabled = false;
 })();

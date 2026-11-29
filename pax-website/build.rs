@@ -17,6 +17,18 @@ fn main() {
     );
     let markdown_path = project_root.join(AI_MARKDOWN_PATH);
     let html_path = project_root.join(AI_HTML_PATH);
+    // Keep the standalone preferences page usable in local previews too.
+    for name in ["index.html", "consent.js", "consent.css"] {
+        let source = project_root
+            .join("../pax-website-blog/static/site-analytics")
+            .join(name);
+        println!("cargo:rerun-if-changed={}", source.display());
+        write_if_changed(
+            &project_root.join("public/site-analytics").join(name),
+            &fs::read(source).unwrap(),
+        )
+        .unwrap();
+    }
     let markdown = fs::read_to_string(&markdown_path).unwrap_or_else(|err| {
         panic!(
             "Failed to read AI builder primer at {}: {err}",

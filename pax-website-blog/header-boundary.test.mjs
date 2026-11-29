@@ -15,6 +15,7 @@ function dependencyGraph(manifest) {
 
 test('blog header resolves no demo cartridges or custom shader feature', () => {
     const graph = dependencyGraph(new URL('./header/Cargo.toml', import.meta.url));
+    assert.ok(graph.has('pax-website-blog-header'));
     assert.ok(graph.has('pax-website'), 'header still imports the canonical website component');
     assert.ok(!graph.get('pax-website').includes('app'));
     for (const demo of demos) assert.ok(!graph.has(demo), `${demo} leaked into header`);

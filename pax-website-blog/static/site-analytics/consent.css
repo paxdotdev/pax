@@ -1,0 +1,7 @@
+:root { color-scheme: light dark; font: 100%/1.55 system-ui, sans-serif; }
+body { max-width: 35rem; margin: clamp(2rem, 12vh, 8rem) auto; padding: 0 1.5rem; }
+a { color: inherit; }
+h1 { margin: 2rem 0 0; line-height: 1.2; }
+fieldset { margin: 1.5rem 0; padding: 0; border: 0; }
+button { min-height: 44px; margin: .25rem .5rem .25rem 0; padding: .5rem 1rem; border-radius: .4rem; font: inherit; cursor: pointer; }
+button[aria-pressed="true"] { font-weight: bold; border: 2px solid currentColor; }

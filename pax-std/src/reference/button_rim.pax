@@ -2,20 +2,22 @@ if self.enabled && @gpu {
     if self.pool_density != None || self.cloud_density != None {
         <Group width=100% height=100% @viewport_proximity_change=self.cloud_visibility @unmount=self.pause_cloud>
             if self.pool_density != None {
-                <PoolFloorSurface width=100% height=100% density={self.pool_density ?? 1.0} amplitude={self.pool_amplitude ?? 1.0} phase={self._phase} button_rim=true>
+                <PoolFloorSurface width=100% height=100% density={self.pool_density ?? 1.0} amplitude={self.pool_amplitude ?? 1.0} phase={self._phase} button_rim={!self.surface_only}>
                     slot()
                 </PoolFloorSurface>
             } else {
-                <CloudGlass width=100% height=100% density={self.cloud_density ?? 2.9} phase={self._phase} button_rim=true>
+                <CloudGlass width=100% height=100% density={self.cloud_density ?? 2.9} phase={self._phase} button_rim={!self.surface_only}>
                     slot()
                 </CloudGlass>
             }
         </Group>
-    } else {
+    } else if !self.surface_only {
         <RimRefraction width=100% height=100% scene_lighting=true rim_width=1 light_span=0.22 light_threshold=0.32 hue_cycles=1 hue_travel=2
             light_color=rgba(255, 255, 255, 75%) intensity=0.95 saturation=0.94>
             slot()
         </RimRefraction>
+    } else {
+        slot()
     }
 } else {
     slot()

@@ -26,7 +26,7 @@ for i in 0..self.pins_per_side {
         x: 10px  y: {50% - 27px}  anchor_y: 0%  width: {100% - 20px}  height: 29px
         selectable: false
         style: {
-            font: Font::Web("IBM Plex Mono", "/assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+            font: Font::Web("IBM Plex Mono", "assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
             font_size: 19px
             fill: rgb(220, 221, 202)
             align_vertical: TextAlignVertical::Center
@@ -38,7 +38,7 @@ for i in 0..self.pins_per_side {
         x: 19px  y: {50% + 13px}  anchor_y: 0%  width: {100% - 30px}  height: 13px
         selectable: false
         style: {
-            font: Font::Web("IBM Plex Mono", "/assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+            font: Font::Web("IBM Plex Mono", "assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
             font_size: 9px
             fill: rgb(132, 144, 132)
             align_horizontal: TextAlignHorizontal::Center

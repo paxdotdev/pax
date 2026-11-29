@@ -210,7 +210,7 @@
         }
     }
     .site_button_signal {
-        fill: {SiteTheme::action_surface(self.light_mode, @gpu)}
+        fill: {SiteTheme::cta_fill(SiteTheme::action_surface(self.light_mode, @gpu))}
         corner_radius: 0px
     }
     .site_source_tab {

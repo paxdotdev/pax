@@ -804,6 +804,21 @@ branch that coordinates live faces, interruption, and temporary route retention:
 pax-cli run --path examples/fixtures/cuboid-router --target web
 ```
 
+#### Turn a circuit board over
+
+Drag the circuit board sideways to turn it over. The packages, copper traces,
+and solder joints share one parent rotation. Notice how the package labels
+disappear on the reverse and the lettering on the back becomes readable:
+it is attached to the PCB's back face. On a CPU renderer the example shows
+a static front view.
+
+<pax-example
+  path="circuit-board"
+  title="Circuit board: rotate a 3D assembly"
+  height="520"
+  files="src/circuit_board.pax,src/circuit_package.pax,src/circuit_pin.pax,src/circuit_board.rs,src/circuit_motion.rs">
+</pax-example>
+
 ## Controlling the root camera
 
 Enable the `3d` Cargo feature, then declare one `@camera` block beside the root component's template and settings to

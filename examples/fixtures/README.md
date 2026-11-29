@@ -49,6 +49,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [rain-pane](rain-pane) | Passive raindrop impacts and pooling with adjustable arrival frequency under drifting CMY Pax lights |
 | [route-card](route-card) | Route transitions and modal/card integration example |
 | [light-space](light-space) | World-space materials, transformed lights, and live UI on a moving solid |
+| [circuit-board](circuit-board) | An interactive PCB assembled from lit cuboids, solder joints, and routed signals; drag horizontally to turn it over |
 | [cuboid-router](cuboid-router) | Live Cuboid faces and directional quarter-turn route transitions |
 | [router-playground](router-playground) | Nested routing and navigation teaching example |
 | [runtime-settings-themes](runtime-settings-themes) | Dynamic theme providers and transitions teaching example |

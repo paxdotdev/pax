@@ -14,6 +14,11 @@ Type: `Property`<`bool`>
 
 Enable the contour. Defaults to false, which draws the face directly.
 
+##### `surface_only`
+Type: `Property`<`bool`>
+
+Omit the contour while retaining an enabled pool or cloud surface and its shared clock.
+
 ##### `cloud_density`
 Type: `Property`<`Option`<`f64`>>
 

@@ -16,14 +16,6 @@ pub mod authoring_section;
 pub mod brand_mark;
 #[cfg(feature = "app")]
 pub mod calculator_preview;
-#[cfg(feature = "app")]
-pub mod circuit_board;
-#[cfg(feature = "app")]
-mod circuit_logo;
-#[cfg(feature = "app")]
-mod circuit_package;
-#[cfg(feature = "app")]
-mod circuit_pin;
 // Parked experiment: retained with tests, but not mounted or wired into the site.
 #[cfg(feature = "app")]
 pub mod chromatic_contour;
@@ -61,7 +53,7 @@ mod logo_portal;
 #[cfg(feature = "app")]
 pub mod mobile_source_sheet;
 #[cfg(feature = "app")]
-pub mod modularity_section;
+pub mod steerable_section;
 pub mod nav_logo;
 #[cfg(feature = "app")]
 pub mod open_source_section;
@@ -119,7 +111,7 @@ pub use hero_curtain::HeroCurtain;
 #[cfg(feature = "app")]
 pub use mobile_source_sheet::MobileSourceSheet;
 #[cfg(feature = "app")]
-pub use modularity_section::ModularitySection;
+pub use steerable_section::SteerableSection;
 pub use nav_logo::NavLogo;
 #[cfg(feature = "app")]
 pub use open_source_section::OpenSourceSection;

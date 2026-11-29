@@ -117,7 +117,7 @@
         opacity: {1 - self.face_opacity}
         selectable: false
         style: {
-            font: Font::Web("Circuit Greek", "/assets/fonts/CircuitGreek-Italic.ttf", FontStyle::Italic, FontWeight::Normal)
+            font: Font::Web("Circuit Greek", "assets/fonts/CircuitGreek-Italic.ttf", FontStyle::Italic, FontWeight::Normal)
             font_size: 24px
             fill: rgb(161, 182, 155)
             align_vertical: TextAlignVertical::Center
@@ -127,7 +127,7 @@
         opacity: {self.face_opacity}
         selectable: false
         style: {
-            font: Font::Web("IBM Plex Mono", "/assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+            font: Font::Web("IBM Plex Mono", "assets/fonts/IBMPlexMono-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
             font_size: 9px
             fill: rgb(161, 182, 155)
         }

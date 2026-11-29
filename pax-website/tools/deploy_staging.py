@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
+from urllib.request import urlopen
 
 
 WEBSITE = Path(__file__).resolve().parents[1]
@@ -57,8 +58,8 @@ def prepare(web, work):
     for source in sorted(web.rglob("*")):
         key = source.relative_to(web)
         top = key.parts[0]
-        if top == "blog" or any(part.startswith(".") for part in key.parts):
-            continue  # May contain a draft preview of an independently published site.
+        if top in {"blog", "site-analytics"} or any(part.startswith(".") for part in key.parts):
+            continue  # Blog publishes separately; copy the shared preferences assets below.
         if source.is_symlink() or top in RESERVED or top == "__reloads__":
             raise ValueError(f"Unexpected path in website release: {key}")
         if not source.is_file() or source.name.endswith((".d.ts", ".map")) or source.name == "package.json":
@@ -103,8 +104,8 @@ def prepare(web, work):
                 if html.count("</head>") != 1 or "site-analytics/consent.js" in html:
                     raise ValueError(f"Unexpected document head in {key}")
                 path.write_text(html.replace("</head>", head + "</head>"))
-    assets = WEBSITE.parent / "pax-blog/static/site-analytics"
-    for name in ("consent.js", "consent.css"):
+    assets = WEBSITE.parent / "pax-website-blog/static/site-analytics"
+    for name in ("index.html", "consent.js", "consent.css"):
         key = "site-analytics/" + name
         target = work / "public" / key
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +154,22 @@ def publish(work, prefix, entries, public):
     aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", DISTRIBUTION, "--id", invalidation)
 
 
+def verify_staging_blog():
+    """Check the independently published blog through CloudFront, not the build tree."""
+    origin = f"https://{BUCKET}/blog/"
+    with urlopen(origin, timeout=15) as response:
+        html = response.read()
+        if (response.headers.get_content_type() != "text/html"
+                or b"data-pax-header-mount" not in html or b"pax-header.js" not in html):
+            raise ValueError(f"{origin}: expected the blog index, not a website fallback")
+    with urlopen(origin + "pax-header.js", timeout=15) as response:
+        if response.headers.get_content_type() not in {"application/javascript", "text/javascript"}:
+            raise ValueError(f"{origin}pax-header.js: expected JavaScript")
+    with urlopen(origin + "_pax/header/pax-cartridge_bg.wasm", timeout=15) as response:
+        if response.headers.get_content_type() != "application/wasm" or response.read(4) != b"\x00asm":
+            raise ValueError(f"{origin}: expected a Wasm header cartridge")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--web-dir", type=Path, default=WEBSITE / ".pax/build/release/web",
@@ -167,6 +184,9 @@ def main():
         print(f"Staging runtime: {prefix}\nPax entries: {', '.join(entries)}", flush=True)
         if args.publish:
             publish(work, prefix, entries, public)
+            print("Website published. Checking the existing staging blog…", flush=True)
+            verify_staging_blog()
+            print("Staging blog index, bootstrap and header Wasm are reachable.")
         else:
             print("Dry run complete. No AWS calls were made.")
 

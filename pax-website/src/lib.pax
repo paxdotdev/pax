@@ -1,6 +1,6 @@
 <Router>
     <Route path="/" metadata=RouteMetadata {
-        title: "Pax — Build creative user interfaces with Rust"
+        title: "Pax — Build user interfaces"
         description: "Build creative, native, portable user interfaces with Rust and Pax, a free and open-source declarative UI language."
         index: true
     }>

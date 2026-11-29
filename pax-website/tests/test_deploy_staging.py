@@ -1,9 +1,11 @@
+import io
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from email.message import Message
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
@@ -51,12 +53,12 @@ class StagingRelease(unittest.TestCase):
             html = (work / key).read_text()
             self.assertEqual(html.count('src="/site-analytics/consent.js"'), 1)
             self.assertNotIn("googletagmanager.com", html)
-        for name in ("consent.js", "consent.css"):
+        for name in ("index.html", "consent.js", "consent.css"):
             self.assertTrue((work / "public/site-analytics" / name).is_file())
         self.assertTrue((work / "runtime/snippets/nested/init.js").is_file())
         self.assertFalse((work / "public/pax-interface-web.css").exists())
         self.assertEqual(set(public), {"ai/index.html", "route-metadata.json",
-                                       "site-analytics/consent.js", "site-analytics/consent.css"})
+                                       "site-analytics/index.html", "site-analytics/consent.js", "site-analytics/consent.css"})
         self.write("index.html", self.html + "<p>New copy</p>")
         self.assertEqual(prefix, self.prepare()[1])
         for key in ("pax-interface-web.css", "split_application.wasm", "snippets/nested/init.js"):
@@ -88,6 +90,9 @@ class StagingRelease(unittest.TestCase):
             self.assertNotIn("consent.js", (self.web / name).read_text())
         self.assertTrue((output / "site-analytics/consent.js").is_file())
         self.assertTrue((output / "site-analytics/consent.css").is_file())
+        settings = (output / "site-analytics/index.html").read_text()
+        self.assertEqual(settings.count("consent.js"), 1)
+        self.assertIn("Allow analytics", settings)
         self.assertFalse((output / "blog").exists())
         with self.assertRaisesRegex(ValueError, "new output"):
             assemble(self.web, output)
@@ -121,6 +126,7 @@ class StagingRelease(unittest.TestCase):
         self.assertEqual(set(invalidation[invalidation.index("--paths") + 1:invalidation.index("--query")]),
                          {"/", "/index.html", "/future/demo", "/future/demo/", "/future/demo/index.html",
                           "/ai", "/ai/", "/ai/index.html", "/route-metadata.json",
+                          "/site-analytics", "/site-analytics/", "/site-analytics/index.html",
                           "/site-analytics/consent.js", "/site-analytics/consent.css"})
         self.assertIn("invalidation-completed", calls[-1])
 
@@ -132,6 +138,33 @@ class StagingRelease(unittest.TestCase):
             with transport, self.assertRaises(error):
                 deploy.publish(*prepared)
             self.assertFalse(any(deploy.MUTABLE in args or "create-invalidation" in args for args in calls))
+
+    def test_blog_smoke_rejects_website_fallback_or_invalid_cartridge(self):
+        def response(mime, body):
+            result = io.BytesIO(body)
+            result.headers = Message()
+            result.headers["Content-Type"] = mime
+            return result
+
+        with patch.object(deploy, "urlopen", return_value=response("text/html", b"Pax website")):
+            with self.assertRaisesRegex(ValueError, "blog index"):
+                deploy.verify_staging_blog()
+        with patch.object(deploy, "urlopen", side_effect=[
+            response("text/html", b'<div data-pax-header-mount></div><script src="pax-header.js"></script>'),
+            response("text/javascript", b""),
+            response("application/wasm", b"<html>"),
+        ]):
+            with self.assertRaisesRegex(ValueError, "Wasm header cartridge"):
+                deploy.verify_staging_blog()
+
+    def test_blog_check_runs_after_publish_not_during_dry_run(self):
+        calls = []
+        for mode in ("--dry-run", "--publish"):
+            with patch.object(sys, "argv", ["deploy", "--web-dir", str(self.web), mode]), \
+                    patch.object(deploy, "publish", side_effect=lambda *_: calls.append("publish")), \
+                    patch.object(deploy, "verify_staging_blog", side_effect=lambda: calls.append("check")):
+                deploy.main()
+            self.assertEqual(calls, ["publish", "check"] if mode == "--publish" else [])
 
 
 if __name__ == "__main__":

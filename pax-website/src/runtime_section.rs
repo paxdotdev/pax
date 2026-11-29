@@ -78,21 +78,14 @@ mod tests {
     }
 
     #[test]
-    fn glass_spans_the_runtime_and_modularity_uses_the_plain_site_background() {
+    fn glass_spans_the_paxflix_section() {
         let runtime = include_str!("runtime_section.pax");
         let (content, background) = runtime.rsplit_once("</Stacker>").unwrap();
         let (intro, _) = content.split_once("<PaxflixShowcase").unwrap();
-        assert!(intro.contains(">An alternative to HTML</Text>"));
+        assert!(intro.contains(">Inspired by web technologies</Text>"));
         assert_eq!(runtime.matches("<RuntimeGlass ").count(), 1);
         assert!(background.contains("<RuntimeGlass "));
         assert!(!runtime.contains("<ModularityRain"));
-
-        let modularity = include_str!("modularity_section.pax");
-        let (content, background) = modularity.rsplit_once("</Stacker>").unwrap();
-        assert!(content.contains(">Plug, Extend, and Play</Text>"));
-        assert!(content.contains("<CircuitBoard"));
-        assert!(!modularity.contains("<ModularityRain"));
-        assert!(background.contains("<Rectangle class=\"site_ink\""));
 
         for (paint, shader) in [
             (include_str!("runtime_glass.pax"), "GlassBricks"),

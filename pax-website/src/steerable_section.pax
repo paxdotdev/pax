@@ -1,0 +1,21 @@
+<Group width=100% height=100%>
+    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+    <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=80px
+        width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
+        ///#h2
+        <Text class="editorial_title" width=100%>Delightfully steerable</Text>
+        <Text class="editorial_lead" width=100%>Pax gives AI models an intuitive, powerful language for building detailed interactions, content, animations, shaders, games, and more.</Text>
+        <Text class="editorial_body" width=100%>Try it: paste this prompt into Codex or Claude Code.</Text>
+        // The reader gets a usable starter; the live card picks an idea on mount.
+        <GetStarted light_mode={self.light_mode} width=100% height={(self.prompt_height)px}
+            ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
+            prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
+    </Stacker>
+    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
+    <Rectangle class="site_ink" width=100% height=100%/>
+</Group>
+
+@settings {
+    @mount: mount
+    @pre_render: measure
+}

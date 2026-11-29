@@ -23,6 +23,8 @@ pub use ButtonSurfacePhase as ButtonCloudPhase;
 pub struct ButtonRim {
     /// Enable the contour. Defaults to false, which draws the face directly.
     pub enabled: Property<bool>,
+    /// Omit the contour while retaining an enabled pool or cloud surface and its shared clock.
+    pub surface_only: Property<bool>,
     /// Some(density) draws cloud glass with a 2 px rim when no pool density is set.
     /// With both densities unset the face uses the 1 px contour.
     /// For cloud glass, project an opaque silhouette and supply the CPU fallback as its paint.

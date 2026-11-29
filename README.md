@@ -143,7 +143,7 @@ Start with the nine [curated examples](examples), explore the
 [supporting fixtures](examples/fixtures), or open a live example on the
 [Pax website](https://www.pax.dev/) and click the **View Source** button on any of the page sections.
 
-The first-party [website](pax-website/README.md) and [blog](pax-blog/README.md)
+The first-party [website](pax-website/README.md) and [blog](pax-website-blog/README.md)
 live in sibling root-level projects, separate from the reusable examples.
 
 ## Build your imagination

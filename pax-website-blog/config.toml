@@ -19,6 +19,7 @@ theme_switcher = false
 enable_subset = false
 override_serif_with_sans = true
 stylesheets = ["pax.css"]
+footer_menu = [{ name = "Analytics settings", url = "site-analytics", trailing_slash = true }]
 show_author = true
 show_reading_time = false
 copy_button = false

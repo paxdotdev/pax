@@ -16,14 +16,14 @@
             sizes={self.compact ? [] : [Some(320px), Some(220px)]}>
             <Link width=100% height=52px url="https://docs.pax.dev/getting-started.html" target=Target::New>
                 <Text class="site_button_label" width=100% height=100%>Read the getting-started guide →</Text>
-                <ButtonRim width=100% height=100% enabled=true pool_density={SiteTheme::action_density(self.light_mode)} pool_amplitude={SiteTheme::action_amplitude(self.light_mode)}>
+                <ButtonRim width=100% height=100% enabled=true surface_only=true pool_density={SiteTheme::action_density(self.light_mode)} pool_amplitude={SiteTheme::action_amplitude(self.light_mode)}>
                     <Rectangle class="site_button_signal" width=100% height=100% corner_radius=6/>
                 </ButtonRim>
             </Link>
             <Link width=100% height=52px url="https://github.com/paxdotdev/pax/tree/main/examples" target=Target::New>
                 <Text class="site_button_outline_label" width=100% height=100%>Browse examples →</Text>
-                <ButtonRim width=100% height=100% enabled=true pool_density={SiteTheme::action_density(!self.light_mode)} pool_amplitude={SiteTheme::action_amplitude(!self.light_mode)}>
-                    <Rectangle width=100% height=100% corner_radius=6 fill={@gpu ? SiteTheme::action_surface(!self.light_mode, true) : SiteTheme::surface(self.light_mode)} stroke={
+                <ButtonRim width=100% height=100% enabled=true surface_only=true pool_density={SiteTheme::action_density(!self.light_mode)} pool_amplitude={SiteTheme::action_amplitude(!self.light_mode)}>
+                    <Rectangle width=100% height=100% corner_radius=6 fill={SiteTheme::cta_fill(@gpu ? SiteTheme::action_surface(!self.light_mode, true) : SiteTheme::surface(self.light_mode))} stroke={
                         paint: {SiteTheme::rule(self.light_mode)}
                         width: 1px
                     }/>
@@ -39,7 +39,8 @@
         <Text class="editorial_body" width=100% markdown=true
             text={"[Docs](https://docs.pax.dev/) · [GitHub](https://github.com/paxdotdev/pax) · [Blog]("
                 + (@target.web ? "/blog/" : "https://pax.dev/blog/")
-                + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"}/>
+                + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"
+                + (@target.web ? " · [Analytics settings](/site-analytics/)" : "")}/>
         <Text class="editorial_note" width={self.compact ? 100% : 74%}>Pax targets macOS, Windows (alpha), Linux (alpha), iOS, iPadOS, Android (alpha), and the web. Pax is in active development; APIs and capabilities continue to evolve.</Text>
     </Stacker>
     <Rectangle class="site_rule" x=50% y=0px width={self.compact ? (100% - 48px) : 88%} height=1px/>

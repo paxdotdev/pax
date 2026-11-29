@@ -1,6 +1,6 @@
 # Pax blog
 
-The first-party blog lives in this monorepo at `pax-blog/`, independently of the
+The first-party blog lives in this monorepo at `pax-website-blog/`, independently of the
 Cargo workspace. Keeping its Markdown, theme overlay, website links, and hosting
 configuration together makes URL and publishing changes reviewable in one diff.
 Zola produces static files for **https://www.pax.dev/blog/**. No production
@@ -16,8 +16,8 @@ are ignored; authored content, configuration, and overrides are versioned.
 From the monorepo root, with Python 3 and curl installed:
 
 ```sh
-python3 pax-blog/blog.py setup
-python3 pax-blog/blog.py serve
+python3 pax-website-blog/blog.py setup
+python3 pax-website-blog/blog.py serve
 ```
 
 Open **http://127.0.0.1:8095/blog/a-place-for-notes/**. Zola watches content, templates,
@@ -36,7 +36,7 @@ reviewing the version, source, digest, and compatibility together.
 
 The navigation's single source is `pax-website/src/site_header.{rs,pax}`.
 The website's `SiteShell` composes it alongside the homepage logo-transfer
-destination. `pax-blog/header` is only a runnable host with a local Cargo path
+destination. `pax-website-blog/header` is only a runnable host with a local Cargo path
 dependency on `pax-website`; it does not contain another header implementation.
 Changing the shared component requires rebuilding both applications. The logo switches light/dark appearance, including the static article. The blog restores the homepage’s same-origin `pax-site-theme` preference; its HTML fallback works even if the header bundle fails.
 The dependency disables the website's default `app` feature, omitting its
@@ -54,9 +54,9 @@ Build and stage the header before previewing the blog:
 source ~/.zshrc
 nvm use
 cargo build -p pax-cli
-./target/debug/pax-cli build --path pax-blog/header --target web --libdev
-python3 pax-blog/blog.py stage-header
-python3 pax-blog/blog.py serve
+./target/debug/pax-cli build --path pax-website-blog/header --target web --libdev
+python3 pax-website-blog/blog.py stage-header
+python3 pax-website-blog/blog.py serve
 ```
 
 The staged bundle lives in ignored `static/_pax/header/`, then Zola includes it
@@ -83,9 +83,12 @@ development connection.
 
 The blog's ordinary HTML remains readable and scrollable throughout startup.
 Blog documents built for the production or staging blog URL load the shared,
-opt-in [website analytics control](../pax-website/README.md#website-and-blog-analytics)
-directly from their own static assets. The header runnable and local/draft
-previews do not load it. The website’s staging publisher does not publish blog files.
+opt-in [website analytics script](../pax-website/README.md#website-and-blog-analytics)
+directly from their own static assets. No popup is shown. The **Analytics settings**
+footer link opens a standalone page that shares the website’s preference on the same
+origin. The header runnable and local/draft previews do not load Google Analytics.
+The website’s staging publisher leaves the `/blog/` prefix untouched and checks
+that its index, header script, and Wasm are still served after invalidation.
 The mount uses `init_web` without page-scroll/history ownership and handles
 `pax-navigate` as document navigation. The HTML header is the startup/error
 fallback and remains the keyboard/screen-reader navigation after enhancement;
@@ -94,7 +97,7 @@ An embedded instance is retained during browser back/forward-cache suspension.
 
 For publication, build the header with `--release`, then run (from a shell with
 the repository's Node version selected)
-`python3 pax-blog/blog.py stage-header --profile release`. Production blog builds
+`python3 pax-website-blog/blog.py stage-header --profile release`. Production blog builds
 reject a staged debug header. This copies local artifacts; it does not deploy.
 
 `content/a-place-for-notes.md` is a lorem ipsum reading-layout draft, available at
@@ -109,14 +112,14 @@ release claims and imports no subscriber data.
 ## Build and content
 
 ```sh
-python3 pax-blog/blog.py build
-python3 pax-blog/blog.py check
+python3 pax-website-blog/blog.py build
+python3 pax-website-blog/blog.py check
 ```
 
-`build` writes production-base output to `pax-blog/public/` and **excludes drafts**.
+`build` writes production-base output to `pax-website-blog/public/` and **excludes drafts**.
 Until the announcement is approved, the production index and Atom feed have no
 posts. `check` also checks external links and needs network access. For a static
-local draft build, use `python3 pax-blog/blog.py preview-build`; it writes to
+local draft build, use `python3 pax-website-blog/blog.py preview-build`; it writes to
 `preview/`, which is also used for the dev server's assets. Avoid building into
 that directory while its server is running.
 
@@ -156,11 +159,12 @@ cargo run -p pax-cli -- run --path pax-website --target web --libdev --hot-reloa
 In another terminal, use the port printed by Pax (shown here as `59881`):
 
 ```sh
-python3 pax-blog/blog.py stage --port 59881
+python3 pax-website-blog/blog.py stage --port 59881
 ```
 
 This generates a **local draft preview** in the website's ignored `public/blog/`.
-The running Pax server sees the new files without restarting. Click **PAX NOTES**
+Portal serves a build snapshot: stage before the next website build to pick up
+the new files. For immediate blog-only iteration use `blog.py serve`. Click **PAX NOTES**
 near the bottom of the homepage, then the announcement. Check Back, Forward,
 refresh, and direct article links. `/blog/missing` should return 404; `/blogger`
 should remain an application path. Header script/Wasm requests must use the
@@ -174,7 +178,7 @@ placeholder has been removed. Metadata changes require rebuilding/restarting Pax
 Remove the staged preview **before building a website release for publication**:
 
 ```sh
-python3 pax-blog/blog.py unstage
+python3 pax-website-blog/blog.py unstage
 ```
 
 The command only removes a directory marked as generated by `stage`. Production
@@ -191,7 +195,7 @@ Terraform is deferred; the earlier private-origin draft is superseded. The
 publication commands are not implemented by `blog.py`; running a local build
 does not deploy anything.
 
-Keep `pax-blog/` independent of the Rust workspace. The website lives beside it
+Keep `pax-website-blog/` independent of the Rust workspace. The website lives beside it
 at root-level [`pax-website/`](../pax-website/README.md), explicitly excluded from
 the Cargo workspace to preserve its standalone profiles. Sibling projects can share
 a publishing command that builds both production outputs before uploading either,
@@ -204,11 +208,11 @@ verification results and known limits.
 Focused checks from the monorepo root:
 
 ```sh
-python3 -B -m unittest discover -s pax-blog -p 'test_*.py' -v
+python3 -B -m unittest discover -s pax-website-blog -p 'test_*.py' -v
 source ~/.zshrc
 nvm use
-node --test pax-blog/pax-header.test.mjs
-node --test pax-blog/minify-header.test.mjs pax-blog/header-boundary.test.mjs
+node --test pax-website-blog/pax-header.test.mjs
+node --test pax-website-blog/minify-header.test.mjs pax-website-blog/header-boundary.test.mjs
 node --test pax-compiler/files/interfaces/web/tests/navigation.test.mjs
 node --test pax-compiler/files/interfaces/web/tests/route-location.test.mjs
 node --test pax-compiler/files/interfaces/web/tests/route-metadata.test.mjs

@@ -25,8 +25,8 @@ pub struct HomePage {
     pub authoring_source_selected: Property<usize>,
     pub authoring_height: Property<f64>,
     pub authoring_sources: Property<Vec<ExampleSource>>,
-    pub modularity_source_open: Property<bool>,
-    pub modularity_source_selected: Property<usize>,
+    pub steerable_source_open: Property<bool>,
+    pub steerable_source_selected: Property<usize>,
     pub gallery_source_open: Property<bool>,
     pub gallery_source_selected: Property<usize>,
     pub open_source_source_open: Property<bool>,
@@ -35,13 +35,13 @@ pub struct HomePage {
     pub resource_source_selected: Property<usize>,
     pub hero_height: Property<f64>,
     pub headline_cap_top: Property<f64>,
-    pub modularity_height: Property<f64>,
+    pub steerable_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
     pub open_source_height: Property<f64>,
     pub resource_height: Property<f64>,
     pub hero_sources: Property<Vec<ExampleSource>>,
-    pub modularity_sources: Property<Vec<ExampleSource>>,
+    pub steerable_sources: Property<Vec<ExampleSource>>,
     pub runtime_sources: Property<Vec<ExampleSource>>,
     pub feature_gallery_sources: Property<Vec<ExampleSource>>,
     pub open_source_sources: Property<Vec<ExampleSource>>,
@@ -91,7 +91,7 @@ impl HomePage {
             (&self.hero_source_open, "hero"),
             (&self.runtime_source_open, "paxflix"),
             (&self.authoring_source_open, "cube"),
-            (&self.modularity_source_open, "modularity"),
+            (&self.steerable_source_open, "steerable"),
             (&self.gallery_source_open, "toolkit"),
             (&self.open_source_source_open, "open_source"),
             (&self.resource_source_open, "footer"),
@@ -106,7 +106,7 @@ impl HomePage {
             self.hero_source_open.local(),
             self.runtime_source_open.local(),
             self.authoring_source_open.local(),
-            self.modularity_source_open.local(),
+            self.steerable_source_open.local(),
             self.gallery_source_open.local(),
             self.open_source_source_open.local(),
             self.resource_source_open.local(),
@@ -391,48 +391,14 @@ impl HomePage {
             });
         }
         self.resource_sources.set(resource_sources);
-        let mut modularity_sources = section_sources(
-            "src/modularity_section.pax",
-            include_str!("modularity_section.pax"),
-            "src/modularity_section.rs",
-            include_str!("modularity_section.rs"),
+        let mut steerable_sources = section_sources(
+            "src/steerable_section.pax",
+            include_str!("steerable_section.pax"),
+            "src/steerable_section.rs",
+            include_str!("steerable_section.rs"),
         );
-        modularity_sources.extend(section_sources(
-            "src/circuit_board.pax",
-            include_str!("circuit_board.pax"),
-            "src/circuit_board.rs",
-            include_str!("circuit_board.rs"),
-        ));
-        modularity_sources.extend(section_sources(
-            "src/circuit_package.pax",
-            include_str!("circuit_package.pax"),
-            "src/circuit_package.rs",
-            include_str!("circuit_package.rs"),
-        ));
-        modularity_sources.extend(section_sources(
-            "src/circuit_pin.pax",
-            include_str!("circuit_pin.pax"),
-            "src/circuit_pin.rs",
-            include_str!("circuit_pin.rs"),
-        ));
-        modularity_sources.extend(section_sources(
-            "src/circuit_logo.pax",
-            include_str!("circuit_logo.pax"),
-            "src/circuit_logo.rs",
-            include_str!("circuit_logo.rs"),
-        ));
-        for (label, code) in [
-            ("src/circuit_layout.rs", include_str!("circuit_layout.rs")),
-            ("src/circuit_motion.rs", include_str!("circuit_motion.rs")),
-            ("src/circuit_traffic.rs", include_str!("circuit_traffic.rs")),
-        ] {
-            modularity_sources.push(ExampleSource {
-                label: label.into(),
-                language: "rust".into(),
-                code: code.into(),
-            });
-        }
-        self.modularity_sources.set(modularity_sources);
+        steerable_sources.extend(get_started_sources());
+        self.steerable_sources.set(steerable_sources);
         let mut runtime_sources = section_sources(
             "runtime_section.pax",
             include_str!("runtime_section.pax"),
@@ -628,7 +594,7 @@ mod content_tests {
             "<AuthoringSection",
             "<RuntimeSection",
             "<FeatureGallery",
-            "<ModularitySection",
+            "<SteerableSection",
             "<OpenSourceSection",
             "<ResourceSection",
         ];
@@ -642,9 +608,9 @@ mod content_tests {
         assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
         assert!(page.contains("open=bind:self.authoring_source_open"));
         assert!(page.contains("source_open=bind:self.authoring_source_open"));
-        // Keep the circuit-board integration with its copy after the toolkit,
-        // including when the separately developed visual is merged.
-        assert!(!include_str!("authoring_section.pax").contains("<ModularitySection"));
+        let steerable = include_str!("steerable_section.pax");
+        assert!(steerable.contains("<GetStarted"));
+        assert!(steerable.contains("ai=true hide_tabs=true"));
         assert!(!page.contains("<FrameworkSection"));
     }
 

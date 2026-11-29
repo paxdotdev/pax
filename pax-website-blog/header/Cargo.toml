@@ -1,5 +1,5 @@
 [package]
-name = "pax-blog-header"
+name = "pax-website-blog-header"
 version = "0.39.1"
 edition = "2021"
 publish = false
@@ -16,5 +16,5 @@ pax-website = { path = "../../pax-website", default-features = false }
 [profile.dev]
 opt-level = 1
 
-[profile.dev.package.pax-blog-header]
+[profile.dev.package.pax-website-blog-header]
 opt-level = 0
