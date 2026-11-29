@@ -6,8 +6,9 @@ import {transformSync} from 'esbuild';
 
 const source = readFileSync(new URL('../src/classes/web-presentation.ts', import.meta.url), 'utf8');
 
-function harness(onApply = () => {}, groups) {
+function harness(onApply = () => {}, groups, arm = true) {
     const log = [];
+    const warnings = [];
     const listeners = new Map();
     const root = {
         setAttribute() {}, removeAttribute() {},
@@ -34,15 +35,19 @@ function harness(onApply = () => {}, groups) {
         retire() { this.retirement({target:this}); this.retirement = undefined; }
         closest() { return root; }
         getContext() { return {transferFromImageBitmap: image => log.push('draw ' + image.name)}; }
-        submit(name) {
+        submit(name, pending) {
             const image = {name, width: 80, height: 40, close() { log.push('close ' + name); }};
-            listeners.get('pax-tile-submission')({target: this, detail: image, preventDefault() {}});
+            const snapshot = pending ? pending.then(() => image) : {
+                then(resolve) { resolve(image); return Promise.resolve(); },
+            };
+            listeners.get('pax-tile-submission')({target: this, detail: {snapshot}});
         }
     }
     const module = {exports: {}};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code,
-        {module, exports: module.exports, HTMLCanvasElement: Canvas});
-    const state = {coverage: 'A', complete: 0n, fence: 1n, resident: true};
+        {module, exports: module.exports, HTMLCanvasElement: Canvas, createImageBitmap: source => source.snapshot,
+            console: {warn: error => warnings.push(String(error))}});
+    const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
         retain_visible_frame: () => state.resident,
@@ -53,11 +58,197 @@ function harness(onApply = () => {}, groups) {
     const applied = [];
     const owner = new module.exports.WebPresentation(root, chassis,
         messages => messages.forEach(msg => { applied.push(msg); log.push(Object.keys(msg)[0]); onApply(msg); }),
-        () => state.coverage, () => [], groups);
-    owner.settled();
+        () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups);
+    if (arm) owner.settled();
     log.length = 0;
-    return {canvas: new Canvas(), owner, state, log, applied};
+    return {canvas: new Canvas(), owner, state, log, applied, warnings};
 }
+
+test('a completed GPU fence waits for both adjoining snapshots and holds later input', async () => {
+    const {canvas, owner, state, log} = harness();
+    const adjacent = new canvas.constructor();
+    adjacent.id = 'adjacent';
+    state.required = new Set(['tile', 'adjacent']);
+    let finish;
+    canvas.submit('upper', new Promise(resolve => { finish = resolve; }));
+    adjacent.submit('lower');
+    owner.receive([{TextUpdate: {}}]);
+    owner.settled();
+    owner.receive([{ButtonUpdate: {}}]);
+    state.complete = state.fence;
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    finish();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(log, ['TextUpdate', 'draw upper', 'draw lower', 'input']);
+    owner.settled();
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(log.slice(-2), ['ButtonUpdate', 'input']);
+});
+
+test('reusing a private canvas behind a fence cannot substitute the next pose', async () => {
+    const {canvas, owner, state, log} = harness();
+    let first;
+    canvas.submit('held pose', new Promise(resolve => { first = resolve; }));
+    owner.receive([{TextUpdate: {id: 1}}]);
+    owner.settled();
+    canvas.submit('following pose');
+    owner.receive([{ButtonUpdate: {id: 2}}]);
+    state.complete = state.fence;
+    assert.equal(owner.publish(), false);
+    first();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['TextUpdate', 'draw held pose', 'input']);
+    owner.settled();
+    assert.ok(owner.publish());
+    assert.deepEqual(log.slice(-3), ['ButtonUpdate', 'draw following pose', 'input']);
+});
+
+test('an optional snapshot can arrive late and becomes mandatory when scroll exposes its lease', async () => {
+    const {canvas, owner, state, log} = harness();
+    const warm = new canvas.constructor();
+    warm.id = 'next row';
+    let finish;
+    canvas.submit('visible');
+    warm.submit('next row', new Promise(resolve => { finish = resolve; }));
+    owner.receive([{TextUpdate: {id: 1}}]);
+    owner.settled();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['TextUpdate', 'draw visible', 'input']);
+
+    state.required = new Set([warm.id]);
+    state.coverage = 'next viewport';
+    owner.receive([{ButtonUpdate: {id: 2}}]);
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    assert.equal(log.at(-1), 'input');
+    finish(); await new Promise(resolve => setImmediate(resolve));
+    assert.ok(owner.publish());
+    assert.deepEqual(log.slice(3), ['ButtonUpdate', 'draw next row', 'input']);
+});
+
+test('a retired optional lease cannot invalidate a ready visible revision', () => {
+    const {canvas, owner, state, log} = harness();
+    const warm = new canvas.constructor();
+    warm.id = 'retiring';
+    canvas.submit('visible');
+    warm.submit('retired');
+    owner.receive([{TextUpdate: {id: 1}}]);
+    owner.settled();
+    warm.remove();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['TextUpdate', 'draw visible', 'close retired', 'input']);
+});
+
+test('a reversal exchanges a late visible tile for a warm one while preserving the ordered native prefix', async () => {
+    const {canvas, owner, state, log} = harness();
+    const next = new canvas.constructor();
+    next.id = 'next';
+    let previousPixels, nextPixels;
+    canvas.submit('previous', new Promise(resolve => { previousPixels = resolve; }));
+    next.submit('next', new Promise(resolve => { nextPixels = resolve; }));
+    owner.receive([{ButtonCreate: {id: 1}}]);
+    owner.settled();
+    owner.receive([{ButtonUpdate: {id: 1}}]);
+    state.required = new Set(['next']);
+    state.coverage = 'reversal';
+    assert.equal(owner.publish(), false);
+    assert.equal(owner.hasPendingFrame, false);
+
+    state.fence = 2n;
+    owner.settled();
+    state.complete = 2n;
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    nextPixels(); await new Promise(resolve => setImmediate(resolve));
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['ButtonCreate', 'ButtonUpdate', 'draw next', 'input']);
+    previousPixels(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(log.at(-1), 'input', 'an older offscreen delivery cannot publish on its own');
+    owner.dispose();
+    assert.equal(log.at(-1), 'close previous');
+});
+
+test('a newer optional submission owns its pixels when an earlier delivery misses publication', async () => {
+    const {canvas, owner, state, log} = harness();
+    canvas.id = 'warm';
+    let old;
+    canvas.submit('superseded', new Promise(resolve => { old = resolve; }));
+    owner.settled();
+    canvas.submit('new');
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    old(); await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(log, ['input', 'close superseded']);
+    owner.settled();
+    assert.ok(owner.publish());
+    assert.deepEqual(log.slice(2), ['draw new', 'input']);
+});
+
+test('a failed optional capture does not hold other pixels and reports its cause if promoted', async () => {
+    const {canvas, owner, state, log, warnings} = harness();
+    canvas.id = 'warm';
+    canvas.submit('bad', Promise.reject(new Error('unavailable')));
+    await new Promise(resolve => setImmediate(resolve));
+    owner.settled();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['input']);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /Could not present Pax tile warm .*unavailable/);
+    state.required = new Set(['warm']);
+    state.coverage = 'promoted';
+    owner.settled();
+    assert.throws(() => owner.publish(), /Could not present Pax tile warm .*unavailable/);
+});
+
+test('initial reveal waits for a visible snapshot; obsolete deliveries release their images', async () => {
+    const {canvas, owner, log} = harness(undefined, undefined, false);
+    const warm = new canvas.constructor();
+    warm.id = 'warm';
+    warm.dataset.replayPriority = '1';
+    let old, visible, offscreen;
+    canvas.submit('superseded', new Promise(resolve => { old = resolve; }));
+    canvas.submit('current', new Promise(resolve => { visible = resolve; }));
+    warm.submit('distant', new Promise(resolve => { offscreen = resolve; }));
+    assert.equal(owner.bootstrapTilesReady(), false);
+    assert.equal(owner.settled(), false);
+    visible();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(log, ['draw current']);
+    assert.ok(owner.bootstrapTilesReady());
+    owner.settled();
+    owner.dispose();
+    old();
+    offscreen();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(log, ['draw current', 'input', 'close superseded', 'close distant']);
+});
+
+test('a snapshot failure reports its tile before publishing native or input changes', async () => {
+    const {canvas, owner, state, log} = harness();
+    canvas.submit('failed', Promise.reject(new Error('capture failed')));
+    owner.receive([{TextUpdate: {}}]);
+    owner.settled();
+    state.complete = state.fence;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.throws(() => owner.publish(), /Could not present Pax tile tile .*capture failed/);
+    assert.deepEqual(log, []);
+});
+
+test('a failed bootstrap display releases the bitmap and reports the tile at reveal', async () => {
+    const {canvas, owner, log} = harness(undefined, undefined, false);
+    canvas.constructor.prototype.getContext = () => null;
+    canvas.submit('bootstrap', Promise.resolve());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.throws(() => owner.bootstrapTilesReady(), /Could not present Pax tile tile .*Missing bitmap presentation context/);
+    owner.dispose();
+    assert.deepEqual(log, ['close bootstrap']);
+});
 
 test('a rejected scroll revision cannot open a measured group or its displayed hit', () => {
     let parked = [11];
@@ -197,22 +388,26 @@ test('a retained tile publishes its CSS rectangle with its bitmap after a late f
     assert.deepEqual(rect(), ['7px', '9px', '80px', '55px']);
 });
 
-test('a changed visible assignment invalidates the old completion and retains native order', () => {
+test('changing the required viewport starts repair before its old fence and retains native order', () => {
     const {canvas, owner, state, log} = harness();
     owner.receive([{ButtonCreate: {}}]);
     canvas.submit('retired');
     assert.equal(owner.settled(), true);
     owner.receive([{ButtonUpdate: {}}]);
     canvas.dataset.surfaceGeneration = '2';
-    state.coverage = 'B';
-    state.complete = 1n;
+    state.coverage = undefined;
     assert.equal(owner.publish(), false);
+    assert.equal(owner.hasPendingFrame, false, 'the new viewport can start drawing immediately');
+    assert.equal(owner.settled(), false, 'the new viewport still owes a visible submission');
     assert.deepEqual(log, ['close retired']);
+    state.coverage = 'B';
     canvas.submit('replacement');
     state.fence = 2n;
     owner.settled();
     owner.publish();
     assert.deepEqual(log, ['close retired']);
+    state.complete = 1n;
+    assert.equal(owner.publish(), false, 'the old acknowledgment cannot publish the new revision');
     state.complete = 2n;
     owner.publish();
     assert.deepEqual(log.slice(1), ['ButtonCreate', 'ButtonUpdate', 'draw replacement', 'input']);

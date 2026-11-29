@@ -107,11 +107,8 @@ impl Cuboid {
         let target = self._mesh.local();
         let depth = self.depth.local();
         let bounds = ctx.bounds_self.clone();
-        let allowed = ctx
-            .expanded_node
-            .upgrade()
-            .unwrap()
-            .opaque_mesh_content_allowed();
+        let node = ctx.expanded_node.upgrade().unwrap();
+        let allowed = node.opaque_mesh_content_allowed();
         let deps = [fill.untyped()];
         // Rebind when the stack is replaced; nested paints/opacity are independent
         // DAG properties, so editing a layer in place must also switch paths.
@@ -144,11 +141,22 @@ impl Cuboid {
             bounds: ctx.bounds_self.clone(),
             depth: self.depth.local(),
         };
-        ctx.provide_store(geometry.clone())
-            .expect("Cuboid geometry is provided during mount");
+        // An authored conditional can introduce a face later. Only an empty
+        // call site proves that nobody can consume the geometry store.
+        if node
+            .expanded_projected_children
+            .borrow()
+            .as_ref()
+            .is_some_and(|sources| !sources.is_empty())
+        {
+            ctx.provide_store(geometry.clone())
+                .expect("Cuboid geometry is provided during mount");
+        }
         let deps = [geometry.bounds.untyped(), geometry.depth.untyped()];
         self._faces.replace_with(LocalProperty::computed(
             move || {
+                let bounds = geometry.bounds.get();
+                let depth = geometry.depth.get();
                 [
                     CuboidSide::Front,
                     CuboidSide::Back,
@@ -158,7 +166,7 @@ impl Cuboid {
                     CuboidSide::Bottom,
                 ]
                 .into_iter()
-                .map(|side| surface(geometry.bounds.get(), geometry.depth.get(), side))
+                .map(|side| surface(bounds, depth, side))
                 .collect()
             },
             &deps,

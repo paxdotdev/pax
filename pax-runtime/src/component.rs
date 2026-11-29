@@ -110,7 +110,19 @@ impl InstanceNode for ComponentInstance {
             expanded_node.stack.push(properties_scope.clone())
         };
         let children = borrow!(self.template);
-        let children_with_envs = children.iter().cloned().zip(iter::repeat(new_env));
+        // Projection setup has materialized its source templates at mount.
+        // A conditional or forwarding slot counts even while it shows nothing.
+        let empty_root_slots = expanded_node
+            .expanded_projected_children
+            .borrow()
+            .as_ref()
+            .is_none_or(Vec::is_empty)
+            && children.iter().any(|root| root.base().is_remainder_slot);
+        let children_with_envs = children
+            .iter()
+            .filter(|root| !(empty_root_slots && root.base().is_remainder_slot))
+            .cloned()
+            .zip(iter::repeat(new_env));
         expanded_node
             .children
             .replace_with(LocalProperty::new_with_name(
@@ -123,6 +135,11 @@ impl InstanceNode for ComponentInstance {
                 &format!("component (node id: {})", expanded_node.id.0),
             ));
         drop(children);
+        if empty_root_slots {
+            // An empty site still completes projection. In particular, a
+            // retained observer must see a reload that removes the last child.
+            expanded_node.projected_children_changed.set(());
+        }
         // Bind the initial theme and its structural dependencies before the
         // component can be presented or the frame clock advances (including
         // mounts from @pre_render). Later discovery runs as a reactive effect.

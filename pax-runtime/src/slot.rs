@@ -27,6 +27,23 @@ pub struct SlotInstance {
     base: BaseInstance,
 }
 
+impl SlotInstance {
+    pub(crate) fn from_template(args: InstantiationArgs, is_remainder: bool) -> Rc<Self> {
+        let mut base = BaseInstance::new(
+            args,
+            InstanceFlags {
+                invisible_to_slot: false,
+                invisible_to_raycasting: true,
+                layer: Layer::DontCare,
+                is_component: false,
+                is_slot: true,
+            },
+        );
+        base.is_remainder_slot = is_remainder;
+        Rc::new(Self { base })
+    }
+}
+
 impl ImplToFromPaxAny for Slot {}
 
 ///Contains the index value for slot, either a literal or an expression.
@@ -67,18 +84,7 @@ impl InstanceNode for SlotInstance {
     where
         Self: Sized,
     {
-        Rc::new(Self {
-            base: BaseInstance::new(
-                args,
-                InstanceFlags {
-                    invisible_to_slot: false,
-                    invisible_to_raycasting: true,
-                    layer: Layer::DontCare,
-                    is_component: false,
-                    is_slot: true,
-                },
-            ),
-        })
+        Self::from_template(args, false)
     }
 
     fn handle_mount(
@@ -537,7 +543,7 @@ mod tests {
     fn forwarding_component(children: Vec<Rc<dyn InstanceNode>>) -> Rc<dyn InstanceNode> {
         // Like Scroller, this component has its own projection sites, distinct
         // from any caller-owned slots passed as its content.
-        let own_slot: Rc<dyn InstanceNode> = SlotInstance::instantiate(slot_args(None));
+        let own_slot: Rc<dyn InstanceNode> = SlotInstance::from_template(slot_args(None), true);
         ComponentInstance::instantiate(component_args(Some(vec![own_slot]), Some(children)))
     }
 
@@ -583,9 +589,9 @@ mod tests {
     }
 
     #[test]
-    fn reloading_an_empty_call_site_attaches_new_payload_and_notifies_observers() {
+    fn empty_root_slot_projects_new_payload_and_signals_both_reload_directions() {
         let component = |children| {
-            let slot: Rc<dyn InstanceNode> = SlotInstance::instantiate(slot_args(None));
+            let slot: Rc<dyn InstanceNode> = SlotInstance::from_template(slot_args(None), true);
             ComponentInstance::instantiate(component_args(Some(vec![slot]), Some(children)))
         };
         let root =
@@ -598,8 +604,17 @@ mod tests {
         let seen = visits.clone();
         let observer =
             LocalProperty::computed(move || seen.set(seen.get() + 1), &[signal.untyped()]);
-        let site = owner.children.get()[0].clone();
-        assert!(site.children.get().is_empty());
+        assert!(owner.children.get().is_empty());
+        assert_eq!(
+            owner
+                .instance_node
+                .borrow()
+                .get_template()
+                .unwrap()
+                .borrow()
+                .len(),
+            1
+        );
         observer.get();
         assert_eq!(visits.get(), 1);
 
@@ -607,9 +622,14 @@ mod tests {
         owner.fully_recreate_with_new_data(component(vec![payload]), &ctx);
         let new_site = owner.children.get()[0].clone();
         assert_eq!(labels(&new_site.children.get()), vec!["new"]);
-        assert_eq!(site.attached.get(), 0);
         observer.get();
         assert_eq!(visits.get(), 2);
+        owner.fully_recreate_with_new_data(component(Vec::new()), &ctx);
+        assert!(owner.children.get().is_empty());
+        assert_eq!(new_site.attached.get(), 0);
+        assert_eq!(owner.flattened_projected_children_count.get(), 0);
+        observer.get();
+        assert_eq!(visits.get(), 3);
     }
 
     #[test]
@@ -662,6 +682,31 @@ mod tests {
                 })
             }));
         crate::conditional::ConditionalInstance::instantiate(args)
+    }
+
+    #[test]
+    fn root_slot_with_an_initially_empty_conditional_keeps_its_site() {
+        let show = LocalProperty::new(false);
+        let label = TestLeaf::instantiate(leaf_args("late"));
+        let owner = forwarding_component(Vec::new());
+        owner
+            .base()
+            .get_instance_children()
+            .borrow_mut()
+            .push(conditional_child(show.clone(), label));
+        let root = ComponentInstance::instantiate(component_args(Some(vec![owner]), None));
+        let ctx = Rc::new(crate::test_support::runtime_context(test_globals()));
+        let root = ExpandedNode::initialize_root(root, &ctx);
+        let owner = root.children.get()[0].clone();
+        let site = owner.children.get()[0].clone();
+        assert!(site.children.get().is_empty());
+        show.set(true);
+        root.recurse_update(&ctx);
+        assert_eq!(labels(&site.children.get()), vec!["late"]);
+        show.set(false);
+        root.recurse_update(&ctx);
+        assert!(site.children.get().is_empty());
+        assert!(Rc::ptr_eq(&owner.children.get()[0], &site));
     }
 
     #[test]

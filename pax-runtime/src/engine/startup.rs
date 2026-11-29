@@ -2528,6 +2528,20 @@ mod tests {
         // Other work during a mount grant can legitimately move a displayed sibling.
         let hidden = later.current_attached_children()[0].clone();
         assert!(ctx.behind_parked_presentation(&hidden));
+        let visible_canvas = shell.current_attached_children()[1].clone();
+        let parked_canvas =
+            later.current_attached_children()[2].current_attached_children()[0].clone();
+        let selected_for_drawing = |engine: &PaxEngine, node: &ExpandedNode| {
+            engine
+                .build_layer_render_plan(node.occlusion.get().render_layer_id)
+                .unwrap()
+                .is_some_and(|plan| plan.dirty_nodes.contains(&node.id))
+        };
+        ctx.mark_canvas_node_dirty(visible_canvas.id);
+        ctx.mark_canvas_node_dirty(parked_canvas.id);
+        assert!(selected_for_drawing(&engine, &visible_canvas));
+        assert!(!selected_for_drawing(&engine, &parked_canvas));
+        assert!(ctx.is_canvas_node_dirty(&parked_canvas.id));
         assert!(!ctx.take_occlusion_dirty());
         ctx.mark_occlusion_dirty_for_branch(later.id, &hidden);
         ctx.mark_node_occlusion_placement_dirty(hidden.id.to_u32());
@@ -2543,8 +2557,11 @@ mod tests {
             .mounted_presentation_children(&ctx)
             .iter()
             .all(|n| n.id != later.id));
+        ctx.clear_all_dirty_canvases();
         assert!(ctx.open_visible_group(ready[0].0, ready[0].1));
         engine.tick();
+        assert!(ctx.is_canvas_dirty(&parked_canvas.occlusion.get().render_layer_id));
+        assert!(selected_for_drawing(&engine, &parked_canvas));
         assert_eq!(ctx.collect_scene_lighting_for_layer(0).lights.len(), 1);
         crate::engine::occlusion::assert_full_rebuild_matches(&root, &ctx);
         engine.tick(); // The full-rebuild oracle explicitly dirties the scene.

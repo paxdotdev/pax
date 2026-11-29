@@ -57,7 +57,7 @@ function harness(holdPresentation = false) {
             sampleFrameInputs() {}, startupTextReady: () => state.textReady,
             startupSurfacesReady: () => state.surfacesReady,
             syncRenderSurfaceLayouts() {},
-            finishTextFrame(settled) { state.events.push(settled ? 'settled-text' : 'ordinary-text'); },
+            finishTextFrame(phase) { state.events.push(phase === 'startup-settled' ? 'settled-text' : 'ordinary-text'); },
         };
         function initializeChassis() {}
         function processMessages() {}

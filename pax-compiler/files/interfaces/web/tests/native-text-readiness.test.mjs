@@ -18,9 +18,9 @@ function harness() {
     const observed = new Set(), messages = [], leaves = [], focused = [];
     let flushes = 0;
     const makeDiv = () => ({style: {setProperty(k,v) {this[k]=v;}}, dataset: {}, attrs: {}, isConnected: true,
-        setAttribute(k,v) {this.attrs[k]=v;}, getAttribute(k) {return this.attrs[k];},
+        setAttribute(k,v) {this.attrs[k]=v;}, getAttribute(k) {return this.attrs[k];}, hasAttribute(k) {return k in this.attrs;},
         addEventListener() {}, appendChild(n) {this.firstChild=n;}, focus() {focused.push(this);},
-        textContent: "Example",
+        textContent: "Example", set innerText(value) { this.textContent = value; },
         querySelectorAll() {return this.hasLinks ? [{textContent: "Link"}] : [];},
         querySelector() {return this.hasLinks ? {} : null;},
         parentElement: {removeChild(n) {n.isConnected=false;}},
@@ -91,6 +91,77 @@ test('fallback metrics size hidden layout and loaded metrics acknowledge the req
     h.pool.finishTextFrame(); assert.equal(h.leaf.style.visibility,'');
     h.measure(100,28);
     assert.deepEqual(h.messages[2],{ChassisResizeRequestCollection:[{id:1,width:100,height:28}]});
+});
+
+test('measured text gets one feedback opportunity per frame in either phase', () => {
+    for (const parked of [true, false]) {
+        const h = harness();
+        h.pool.textUpdate({id: 1, size_x: 100, size_y: -1, content: 'Paragraph', measure_generation: 1});
+        h.measure(100, 20);
+        if (parked) h.leaf.setAttribute('data-pax-group-parked', '');
+        assert.equal(h.pool.finishTextFrame('parked'), undefined);
+        h.pool.finishTextFrame('remaining');
+        assert.equal(h.leaf.style.visibility, 'hidden');
+        const released = h.pool.finishTextFrame('parked');
+        assert.deepEqual(Array.from(released ?? []), parked ? [1] : []);
+        assert.equal(h.leaf.style.visibility, parked ? '' : 'hidden');
+        h.pool.finishTextFrame('remaining');
+        assert.equal(h.leaf.style.visibility, '');
+        assert.equal(h.leaf.hasAttribute('data-pax-group-parked'), parked, 'publication owns group visibility');
+    }
+});
+
+test('a parked two-axis text releases on its first pass with the current content and font', async () => {
+    const h = harness();
+    h.leaf.setAttribute('data-pax-group-parked', '');
+    const loads = [];
+    const loader = () => new Promise(resolve => loads.push(resolve));
+    const style = {font: {getTextLoader: () => loader, applyFontToDiv() {}}};
+    h.pool.textUpdate({id: 1, size_x: 100, size_y: 20, content: 'First', style});
+    h.pool.textUpdate({id: 1, content: 'Replacement'});
+    loads[0](); await drain();
+    assert.equal(h.pool.finishTextFrame('parked'), undefined);
+    loads[1](); await drain();
+    assert.deepEqual(Array.from(h.pool.finishTextFrame('parked')), [1]);
+    assert.equal(h.leaf.hasAttribute('data-pax-group-parked'), true);
+    assert.equal(h.pool.firstContentState(1), 'ready');
+});
+
+test('a fixed text changed to autosize before opening waits for measurement and parent feedback', () => {
+    const h = harness();
+    h.leaf.setAttribute('data-pax-group-parked', '');
+    h.pool.textUpdate({id: 1, size_x: 100, size_y: 20, content: 'Reflow'});
+    h.pool.textUpdate({id: 1, size_y: -1, measure_generation: 8});
+    assert.equal(h.pool.finishTextFrame('parked'), undefined);
+    h.measure(100, 42);
+    assert.equal(h.pool.finishTextFrame('parked'), undefined);
+    assert.deepEqual(Array.from(h.pool.finishTextFrame('parked')), [1]);
+});
+
+test('switching back to fixed dimensions cancels a font remeasurement without an engine generation', async () => {
+    const h = harness();
+    h.leaf.setAttribute('data-pax-group-parked', '');
+    h.pool.textUpdate({id: 1, size_x: 100, size_y: -1, content: 'Label', measure_generation: 1});
+    h.measure(100, 24);
+    let loaded;
+    h.pool.textUpdate({id: 1, style: {font: font(new Promise(resolve => { loaded = resolve; }))}});
+    loaded(); await drain();
+    assert.equal(h.pool.startupTextReady(), false);
+    h.pool.textUpdate({id: 1, size_y: 24});
+    assert.deepEqual(Array.from(h.pool.finishTextFrame('parked') ?? []), [1]);
+    assert.equal(h.observed.has(h.leaf), false);
+});
+
+test('parked editable text keeps focus at the ordinary post-draw opportunity', () => {
+    const h = harness();
+    h.leaf.setAttribute('data-pax-group-parked', '');
+    h.pool.textUpdate({id: 1, size_x: 100, size_y: 20, content: 'Edit', editable: true});
+    h.pool.finishTextFrame('parked');
+    h.pool.finishTextFrame('remaining');
+    h.pool.finishTextFrame('parked');
+    assert.equal(h.focused.length, 0);
+    h.pool.finishTextFrame('remaining');
+    assert.deepEqual(h.focused, [h.leaf.firstChild]);
 });
 
 test('editable initial text focuses only after becoming visible', () => {
@@ -176,7 +247,7 @@ test('startup waits for the latest measurement, then reveals without extra appli
     assert.equal(h.pool.startupTextReady(), false, 'resize invalidates previously ready text');
     h.measure(120,20);
     assert.equal(h.pool.startupTextReady(), true);
-    h.pool.finishTextFrame(true);
+    h.pool.finishTextFrame('startup-settled');
     assert.equal(h.leaf.style.visibility, '');
     assert.equal(h.pool.pendingTextPresentation.size, 0);
 });
@@ -199,7 +270,7 @@ test('an already available font leaves the first autosize measurement outstandin
     h.leaf.firstChild.textContent = 'Measured paragraph';
     h.pool.textUpdate({id: 1, size_x: 100, size_y: -1, measure_generation: 7, style: {font: font(undefined)}});
     assert.equal(h.pool.startupTextReady(), false);
-    h.pool.finishTextFrame(true);
+    h.pool.finishTextFrame('startup-settled');
     assert.equal(h.leaf.style.visibility, 'hidden');
     h.measure(100, 38);
     assert.deepEqual(h.messages.at(-1), {TextMeasurementResponse: {id: 1, generation: 7, width: 100, height: 38}});

@@ -552,9 +552,10 @@ fn many_transformed_and_clipped_routes_agree_owner_by_owner() {
                 epoch: 1,
                 domain: Some(2),
             };
+            let (tier, minority, distance, _) = slow.owner(&o);
             assert_eq!(
-                plan.tier(b),
-                slow.owner(&o).0,
+                plan.admission_priority(b),
+                (tier, minority, distance),
                 "screen bounds {:?}",
                 b - s.bias(Some(2))
             );
@@ -572,4 +573,95 @@ fn pending_remote_index_work_cannot_hold_an_already_proven_visible_winner() {
     assert_eq!(r.fast.next(0, &r.meter), Next::Refresh);
     r.fast.settle(1);
     r.expect(1, Tier::Visible);
+}
+
+#[test]
+fn visible_portion_reranks_waiting_work_on_nested_scroll_and_reversal() {
+    let mut initial = Scene::new(rect([0., 0., 100., 100.]));
+    initial.hosts.insert(1, h(1, None, initial.viewport, 1, 0.));
+    initial
+        .hosts
+        .insert(2, h(2, Some(1), rect([10., 80., 90., 180.]), 0, 0.));
+    let mut rig = Rig::new(initial.clone());
+    rig.owner(10, Some(2), Some(rect([10., 80., 90., 180.])));
+    rig.job(10, &[10], 0, Status::Runnable);
+    rig.owner(20, Some(1), Some(rect([40., 65., 70., 85.])));
+    rig.job(20, &[20], 0, Status::Runnable);
+    rig.expect(20, Tier::Visible);
+    let mut scrolled = initial.clone();
+    scrolled.hosts.get_mut(&1).unwrap().offset[1] = 80.;
+    scrolled.hosts.get_mut(&2).unwrap().bounds = rect([10., 0., 90., 100.]);
+    rig.observe(scrolled);
+    rig.expect(10, Tier::Visible);
+    rig.observe(initial);
+    rig.expect(20, Tier::Visible);
+    rig.delete(20);
+    rig.entry(30, 1, 40., 140.);
+    let edge = rig.check(0).unwrap();
+    assert_eq!(
+        (edge.id, edge.tier, edge.minority_visible),
+        (10, Tier::Visible, true)
+    );
+}
+
+#[test]
+fn oversized_content_and_small_controls_can_both_fill_their_visible_share() {
+    let mut scene = base();
+    let mut rig = Rig::new(scene.clone());
+    rig.owner(1, Some(3), Some(rect([5., -200., 55., 300.])));
+    rig.job(1, &[1], 0, Status::Runnable);
+    rig.owner(2, None, Some(rect([70., 1., 71., 2.])));
+    rig.job(2, &[2], 0, Status::Runnable);
+    // This oversized item covers the full 50 × 40 nested viewport.
+    rig.expect(1, Tier::Visible);
+    assert!(!rig.check(0).unwrap().minority_visible);
+    scene.hosts.get_mut(&3).unwrap().clip = Some(rect([5., 20., 55., 40.]));
+    rig.observe(scene.clone());
+    rig.expect(1, Tier::Visible); // exactly half is sufficient
+    scene.hosts.get_mut(&3).unwrap().clip = Some(rect([5., 20., 55., 30.]));
+    rig.observe(scene);
+    rig.expect(2, Tier::Visible);
+    // A measurement serving both owes its visible consumer the stronger rank.
+    rig.job(0, &[1, 2], 0, Status::Runnable);
+    rig.expect(0, Tier::Visible);
+}
+
+#[test]
+fn oldest_edge_progress_survives_fresh_group_work_and_empty_grants() {
+    let mut r = Rig::new(base());
+    r.entry(1, 1, 20., 20.);
+    r.entry(2, 1, 20., 99.);
+    r.entry(3, 1, 20., 99.);
+    r.entry(4, 3, 54., 50.);
+    r.entry(5, 1, 20., 99.);
+    r.entry(6, 1, 20., 99.);
+    // New work inherits an older group's priority on normal turns.
+    for id in [3, 4] {
+        let mut newer = r.jobs[&id].clone();
+        newer.age = 0;
+        r.update(id, newer);
+    }
+    for grant in 1..=32 {
+        for _ in 0..3 {
+            r.meter.begin_grant();
+        }
+        if grant == 32 {
+            // The oldest remaining edge item moves fully into view before service.
+            r.owner(5, Some(1), Some(box_at(20., 20.)));
+        }
+        let first = r.check(0).unwrap();
+        let expected = match grant {
+            8 => 2,
+            16 => 3,
+            24 => 4,
+            32 => 6,
+            _ => 1,
+        };
+        assert_eq!(first.id, expected);
+        r.meter.charge(first.tier, first.host, 100);
+        if expected != 1 {
+            r.delete(expected);
+        }
+        r.expect(1, Tier::Visible);
+    }
 }

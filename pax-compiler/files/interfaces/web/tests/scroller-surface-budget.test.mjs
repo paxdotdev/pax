@@ -215,9 +215,16 @@ test('a fixed Safari island stays visible after its sibling document has scrolle
         presentedBounds: {left: 10, top: 2600, right: 450, bottom: 2664},
         presentedClipBounds: {left: 13, top: 2607, right: 443, bottom: 3397},
     });
-    assert.deepEqual(record(content, {transform: [1,0,0,1,0,2800]},
-        () => assert.fail('the delegated branch retains its document coordinates')).presentedBounds,
-        {left: 0, top: 2800, right: 440, bottom: 3000});
+    // Moving a scaled inner scroller changes its shelf's displayed position
+    // without changing the shelf's authored transform or the page scroll.
+    for (const innerOffset of [0, 850, 2850, 850, 0]) {
+        const top = 200 - innerOffset * 0.5;
+        const shelf = record(content, {transform: [0.5,0,0,0.5,10,2800]},
+            () => ({left: 0, top, right: 220, bottom: top + 100}));
+        assert.deepEqual(shelf.presentedBounds,
+            {left: 10, top: top + 2600, right: 230, bottom: top + 2700});
+        assert.deepEqual(shelf.presentedClipBounds, {left: 13, top: 2607, right: 443, bottom: 3397});
+    }
 });
 
 test('shared preparation measures presentation clips without independently padding nested viewports', () => {

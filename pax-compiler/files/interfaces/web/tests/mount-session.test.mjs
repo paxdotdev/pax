@@ -65,7 +65,7 @@ test('startup service failure preserves its original error and closes the region
 });
 
 for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 'a complete scene'} releases input independently after loader exit`, () => {
-    const state = {ready: false, partial, unpaused: 0, frames: 0, disposed: 0, resumes: 0, inputReleased: false};
+    const state = {ready: false, captured: false, partial, unpaused: 0, frames: 0, disposed: 0, resumes: 0, inputReleased: false};
     const attributes = new Map();
     const region = {
         inert: false,
@@ -87,6 +87,7 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
         let startupViewportReady = true;
         let startupPresented = !state.partial, startupViewportPresented = !state.partial;
         const nativePool = {startupTextReady: () => true, startupSurfacesReady: () => true};
+        const presentation = {bootstrapTilesReady: () => state.captured};
         let startupScheduler = {request() {}, dispose() { state.disposed++; }}, startupWork = {};
         function runFrame() { state.frames++; }
         ${owner}
@@ -105,6 +106,9 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
     state.ready = true;
     assert.equal(app.reveal(), false, 'new settlement requires a fresh rendered viewport checkpoint');
     module.exports.prepare();
+    assert.equal(app.reveal(), false, 'the visible GPU submission still owes its bitmap');
+    assert.ok(attributes.has('data-pax-preparing'));
+    state.captured = true;
     assert.equal(app.reveal(), true);
     assert.equal(attributes.has('data-pax-preparing'), false);
     assert.equal(region.inert, true);

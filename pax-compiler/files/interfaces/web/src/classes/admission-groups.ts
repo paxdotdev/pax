@@ -12,8 +12,11 @@ export class AdmissionGroups {
 
     constructor(private chassis: PaxChassisWeb, private resources: GroupResources) {}
 
-    advance(batches: any[][]) {
-        const candidates = this.chassis.ready_visible_groups();
+    advance(batches: any[][], releasedText?: ReadonlySet<number>) {
+        const groups = this.chassis.ready_visible_groups();
+        const candidates = releasedText
+            ? groups.filter(([, , resources]) => resources.some(id => releasedText.has(id)))
+            : groups;
         if (!candidates.length) return;
         const updating = new Set<number>();
         for (const batch of batches) for (const m of batch) {

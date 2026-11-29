@@ -25,9 +25,9 @@ impl BrowserCanvasLease {
             let target = web_sys::OffscreenCanvas::new(width, height)
                 .map_err(|error| anyhow::anyhow!("private WebGPU canvas: {error:?}"))?;
             anyhow::ensure!(
-                js_sys::Reflect::get(target.as_ref(), &"transferToImageBitmap".into())
+                js_sys::Reflect::get(&js_sys::global(), &"createImageBitmap".into())
                     .is_ok_and(|method| method.is_function()),
-                "private canvas bitmap transfer unavailable"
+                "private canvas snapshot unavailable"
             );
             Some(target)
         } else {
@@ -84,22 +84,17 @@ impl BrowserCanvasLease {
             {
                 return;
             }
-            // Take ownership before returning to the browser. Reading the swap
-            // chain from a completion callback could capture a subsequent draw.
-            let bitmap = private
-                .transfer_to_image_bitmap()
-                .expect("take submitted tile");
+            // The owning web host starts its snapshot during dispatch, before
+            // another submission or resize can change this drawing buffer.
             let options = web_sys::CustomEventInit::new();
-            options.set_detail(&bitmap);
+            options.set_detail(private);
             options.set_bubbles(true);
-            options.set_cancelable(true);
             let event =
                 web_sys::CustomEvent::new_with_event_init_dict("pax-tile-submission", &options)
                     .expect("create tile submission");
-            if self.canvas.dispatch_event(&event).unwrap_or(true) {
-                // No owner claimed the bitmap (e.g. the application closed).
-                bitmap.close();
-            }
+            self.canvas
+                .dispatch_event(&event)
+                .expect("announce submitted tile");
             return;
         }
         // No per-frame DOM reads/writes after first presentation. Queue submission

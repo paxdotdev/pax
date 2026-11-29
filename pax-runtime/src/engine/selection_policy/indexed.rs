@@ -32,9 +32,12 @@ pub(super) struct Indexed {
     consumers: BTreeMap<Id, BTreeSet<Id>>,
     dirty: BTreeSet<(Tier, Id)>,
     dirty_band: BTreeMap<Id, Tier>,
-    near_owner: BTreeMap<Id, (Tier, u64, Domain)>,
+    near_owner: BTreeMap<Id, (Tier, bool, u64, Domain)>,
     tickets: BTreeMap<Id, Vec<Choice>>,
     queues: BTreeMap<(Resource, Domain), BTreeSet<Choice>>,
+    // Ordinary queues keep a group's children together. The occasional edge
+    // turn needs the oldest pending attachment across all visible scrollers.
+    edge_jobs: BTreeSet<(Resource, Id)>,
     last: BTreeMap<Resource, (Service, Option<Choice>)>,
     pub stats: Counters,
 }
@@ -54,6 +57,7 @@ impl Indexed {
             near_owner: Default::default(),
             tickets: Default::default(),
             queues: Default::default(),
+            edge_jobs: Default::default(),
             last: Default::default(),
             stats: Default::default(),
         }
@@ -261,6 +265,7 @@ impl Indexed {
     }
     fn remove_tickets(&mut self, id: Id, resource: Resource) {
         if let Some(tickets) = self.tickets.remove(&id) {
+            self.edge_jobs.remove(&(resource, id));
             for c in tickets {
                 let key = (resource, c.host);
                 let queue = self.queues.get_mut(&key).unwrap();
@@ -282,15 +287,21 @@ impl Indexed {
         }
         // A measurement prerequisite can serve multiple scrollers. Each may
         // select it, and consuming the job removes every one of its tickets.
-        for &(tier, distance, host) in j.owners.iter().filter_map(|o| self.near_owner.get(o)) {
+        for &(tier, minority_visible, distance, host) in
+            j.owners.iter().filter_map(|o| self.near_owner.get(o))
+        {
             let c = Choice {
                 tier,
+                minority_visible,
                 distance,
                 host,
                 age: j.age,
                 id,
             };
             if self.queues.entry((resource, host)).or_default().insert(c) {
+                if minority_visible {
+                    self.edge_jobs.insert((resource, id));
+                }
                 self.tickets.entry(id).or_default().push(c);
             }
         }
@@ -306,9 +317,8 @@ impl Indexed {
             let rank = self.owners.get(&id).and_then(|o| {
                 let b = o.bounds.filter(|b| area(*b))?;
                 let p = &self.plans[&o.domain];
-                let tier = p.tier(b);
-                tier.near()
-                    .then(|| (tier, px_key(distance(p.origin, b)), o.domain))
+                let (tier, minority, distance) = p.admission_priority(b);
+                tier.near().then_some((tier, minority, distance, o.domain))
             });
             if self.near_owner.get(&id).copied() == rank {
                 continue;
@@ -387,6 +397,7 @@ impl Indexed {
                             }
                             let c = Choice {
                                 tier,
+                                minority_visible: false,
                                 distance: b.map_or(u64::MAX, |r| px_key(distance(p.origin, r))),
                                 age: j.age,
                                 id: job_id,
@@ -416,11 +427,21 @@ impl Indexed {
         None
     }
     pub fn next(&mut self, resource: Resource, s: &Service) -> Next {
-        let head = self
-            .queues
-            .range((resource, None)..=(resource, Some(Id::MAX)))
-            .filter_map(|(_, queue)| queue.first().copied())
-            .min_by_key(|c| s.order(*c));
+        let reserved = if s.serves_oldest_edge() {
+            self.edge_jobs
+                .range((resource, Id::MIN)..=(resource, Id::MAX))
+                .next()
+                .and_then(|(_, id)| self.tickets[id].iter().filter(|c| c.minority_visible).min())
+                .copied()
+        } else {
+            None
+        };
+        let head = reserved.or_else(|| {
+            self.queues
+                .range((resource, None)..=(resource, Some(Id::MAX)))
+                .filter_map(|(_, queue)| queue.first().copied())
+                .min_by_key(|c| s.order(*c))
+        });
         if let Some(&(bound, _)) = self.dirty.first() {
             if head.is_none_or(|c| c.tier >= bound) {
                 return Next::Refresh;

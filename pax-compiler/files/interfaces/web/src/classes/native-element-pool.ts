@@ -26,7 +26,6 @@ import {
     YOUTUBE_VIDEO_UPDATE_PATCH
 } from "../pools/supported-objects";
 import {
-    affineMultiply,
     HIDDEN_TAB_FRAME_FALLBACK_MS,
     packAffineCoeffsIntoMatrix3DString,
     readImageToByteBuffer,
@@ -1339,7 +1338,7 @@ export class NativeElementPool {
         });
     }
 
-    presentationCoverage(): string | undefined {
+    presentationCoverage() {
         return this.surfaceCoordinator?.presentationCoverage();
     }
 
@@ -1366,16 +1365,31 @@ export class NativeElementPool {
         return true;
     }
 
-    finishTextFrame(startupSettled = false) {
+    finishTextFrame(phase: 'all' | 'parked' | 'remaining' | 'startup-settled' = 'all'): Set<number> | undefined {
+        let released: Set<number> | undefined;
         for (const [id, state] of this.pendingTextPresentation) {
-            if (state.afterFrame(startupSettled)) {
-                this.nodesLookup.get(id)!.style.visibility = "";
+            const node = this.nodesLookup.get(id)!;
+            if (phase === 'parked' || phase === 'remaining') {
+                // A published park keeps this leaf hidden and inert. A pending
+                // focus callback still needs its ordinary post-draw opportunity.
+                const canAdvanceEarly = !state.onPresent && node.hasAttribute('data-pax-group-parked');
+                if (canAdvanceEarly !== (phase === 'parked')) continue;
+            }
+            // Both dimensions came from Pax. This parked leaf has no browser
+            // measurement to feed back through its parent before group admission.
+            const fixedParked = phase === 'parked' && state.startupReady
+                && node.style.width?.endsWith('px') && node.style.height?.endsWith('px')
+                && 'paxRenderedContentSignature' in (node.firstChild as HTMLElement).dataset;
+            if (state.afterFrame(phase === 'startup-settled' || fixedParked)) {
+                node.style.visibility = "";
                 // Focus needs visibility; run it after restoring the leaf's paint.
                 state.onPresent?.();
                 state.onPresent = undefined;
                 this.pendingTextPresentation.delete(id);
+                if (phase === 'parked') (released ??= new Set()).add(id);
             }
         }
+        return released;
     }
 
     textCreate(patch: AnyCreatePatch) {
@@ -1952,28 +1966,12 @@ export class NativeElementPool {
                     bottom: Math.max(pageScroll.scrollY + (state.viewportHeight ?? leaf.clientHeight), presentedClipBounds.bottom)},
                     presentedClipBounds};
             }
-            const page = this.scrollerHosts.get(this.activePageScrollScrollerId)?.leaf;
-            if (page && !page.contains(leaf)) {
-                // A fixed sibling (or its nested island) moves with the viewport,
-                // not the document. Express its DOM rect in the planner's document
-                // space; visual-viewport offsets belong to the clip, not the rect.
-                const r = measure(leaf);
-                return {presentedBounds: {left: r.left + pageScroll.scrollX, top: r.top + pageScroll.scrollY,
-                    right: r.right + pageScroll.scrollX, bottom: r.bottom + pageScroll.scrollY}, presentedClipBounds};
-            }
-            let transform = state.transform ?? [1, 0, 0, 1, 0, 0];
-            let width = leaf.clientWidth || 0;
-            let height = leaf.clientHeight || 0;
-            let point0 = affineMultiply([0, 0], transform);
-            let point1 = affineMultiply([width, 0], transform);
-            let point2 = affineMultiply([width, height], transform);
-            let point3 = affineMultiply([0, height], transform);
-            let left = Math.min(point0[0], point1[0], point2[0], point3[0]);
-            let right = Math.max(point0[0], point1[0], point2[0], point3[0]);
-            let top = Math.min(point0[1], point1[1], point2[1], point3[1]);
-            let bottom = Math.max(point0[1], point1[1], point2[1], point3[1]);
-
-            return {presentedBounds: {left, top, right, bottom}, presentedClipBounds};
+            // The DOM rect includes all enclosing native scroll offsets and
+            // their transforms. Translate it once into the document space
+            // shared with the root and clips, including for fixed siblings.
+            const r = measure(leaf);
+            return {presentedBounds: {left: r.left + pageScroll.scrollX, top: r.top + pageScroll.scrollY,
+                right: r.right + pageScroll.scrollX, bottom: r.bottom + pageScroll.scrollY}, presentedClipBounds};
         }
         return this.getPresentationRecordForLeaf(scrollerId, leaf, measure);
     }

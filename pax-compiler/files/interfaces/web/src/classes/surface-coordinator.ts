@@ -12,6 +12,11 @@ export type InstalledSurfacePlan = {
         replayPriority: number; active: boolean}[];
 };
 
+export type PresentationCoverage = {
+    readonly signature: string;
+    readonly required: ReadonlySet<string>;
+};
+
 // Executes one plan transaction. Selection policy belongs to the scheduler;
 // this owner only reconciles DOM assignments and notifies renderer ownership.
 export class SurfaceCoordinator {
@@ -21,7 +26,7 @@ export class SurfaceCoordinator {
     private lastCanvasActiveStates = new Map<string, boolean>();
     private lastCanvasLayerCounts = new Map<number, number>();
     private revision = 0;
-    private requiredForPresentation: string[] = [];
+    private requiredForPresentation: ReadonlySet<string> = new Set();
     private submissionWaits = new Map<string, {
         canvas: HTMLCanvasElement; generation: string; revision: string; since: number; warned: boolean;
     }>();
@@ -61,14 +66,16 @@ export class SurfaceCoordinator {
     // WebGPU publication compares the visible assignments at submission and
     // display. A newly visible tile can invalidate a frame even when every
     // previously submitted canvas still belongs to the same lease.
-    presentationCoverage(): string | undefined {
+    presentationCoverage(): PresentationCoverage | undefined {
         if (!this.presentationReady()) return undefined;
-        const assignments = this.requiredForPresentation.map(id => {
+        const required = this.requiredForPresentation;
+        const assignments = Array.from(required, id => {
             const canvas = this.canvases.get(id)!;
             return [id, canvas.dataset.surfaceGeneration, canvas.dataset.surfaceContentRevision,
                 this.lastCanvasSurfaceSignatures.get(id), this.lastCanvasTransformSignatures.get(id)];
         });
-        return JSON.stringify([window.innerWidth, window.innerHeight, window.devicePixelRatio, assignments]);
+        const signature = JSON.stringify([window.innerWidth, window.innerHeight, window.devicePixelRatio, assignments]);
+        return {required, signature};
     }
 
     constructor(private canvases: Map<string, HTMLCanvasElement>,
@@ -93,7 +100,7 @@ export class SurfaceCoordinator {
         }, (retiredLayers) => this.refresh(retiredLayers));
         // A scroll reversal can reorder the same visible leases while their
         // submission is in flight. Coverage compares assignments by identity.
-        this.requiredForPresentation = Array.from(required).sort();
+        this.requiredForPresentation = new Set(Array.from(required).sort());
         // Publication follows every retirement/allocation/placement operation,
         // and precedes any initializer observing the newly installed targets.
         const installed: InstalledSurfacePlan = {version: 2, revision: ++this.revision,

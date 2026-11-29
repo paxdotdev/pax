@@ -300,6 +300,61 @@ mod tests {
     }
 
     #[test]
+    fn a_face_introduced_after_mount_uses_the_cuboids_live_geometry() {
+        use super::super::cuboid::{Cuboid, CuboidFace, CuboidSide};
+        use pax_runtime::conditional::{ConditionalInstance, ConditionalProperties};
+        use pax_runtime::{Slot, SlotInstance};
+
+        fn with_properties<T: ToFromPaxAny>(make: impl Fn() -> T + 'static) -> InstantiationArgs {
+            let mut args = args();
+            args.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, node| {
+                node.is_none()
+                    .then(|| Rc::new(RefCell::new(make().to_pax_any())))
+            }));
+            args
+        }
+
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let _graph = ctx.property_graph.enter();
+        let show = LocalProperty::new(false);
+        let condition = show.clone();
+        let mut branch = with_properties(move || ConditionalProperties {
+            boolean_expression: condition.clone(),
+            ..Default::default()
+        });
+        branch.children = Some(RefCell::new(vec![ComponentInstance::instantiate(
+            with_properties(CuboidFace::default),
+        )]));
+        let slot = SlotInstance::instantiate(with_properties(|| Slot {
+            is_remainder: LocalProperty::new(true),
+            ..Default::default()
+        }));
+        let mut cube = with_properties(Cuboid::default);
+        cube.component_template = Some(RefCell::new(vec![slot]));
+        cube.children = Some(RefCell::new(vec![ConditionalInstance::instantiate(branch)]));
+        let mut host = args();
+        host.component_template = Some(RefCell::new(vec![ComponentInstance::instantiate(cube)]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+        let cube = root.children.get()[0].clone();
+        assert_eq!(cube.flattened_projected_children_count.get(), 0);
+        cube.with_properties_unwrapped(|p: &mut Cuboid| p.on_mount(&cube.get_node_context(&ctx)));
+
+        show.set(true);
+        root.recurse_update(&ctx);
+        let face = cube.children.get()[0].children.get()[0].clone();
+        face.with_properties_unwrapped(|p: &mut CuboidFace| {
+            p.side.local().set(CuboidSide::Right);
+            p.on_mount(&face.get_node_context(&ctx));
+            assert_eq!(p._surface.local().get().width, 100.);
+        });
+        cube.with_properties_unwrapped(|p: &mut Cuboid| p.depth.local().set(Depth::from(35.)));
+        face.with_properties_unwrapped(|p: &mut CuboidFace| {
+            assert_eq!(p._surface.local().get().width, 35.);
+        });
+        root.recurse_unmount(&ctx);
+    }
+
+    #[test]
     fn cuboid_body_mode_tracks_nested_paints_dimensions_and_stack_replacement() {
         use super::super::cuboid::Cuboid;
         use pax_engine::api::{Color, Paint};

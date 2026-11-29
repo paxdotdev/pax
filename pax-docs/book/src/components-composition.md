@@ -724,7 +724,9 @@ content separately; they do not consume the outer component's children.
 Slots project the existing child content. They do not make a new independent
 copy at each insertion site. An explicit index that is out of range or already
 consumed renders empty and produces a warning. An empty remainder slot is
-valid and silent. Put fixed slot sites before the remainder site; an earlier
+valid and silent. When a caller supplies no content, the runtime can omit a
+top-level remainder slot. Supplying an `if` or `for` keeps that slot available
+as its content changes. Put fixed slot sites before the remainder site; an earlier
 `slot()` can consume everything before a later explicit site gets a chance.
 
 Consumption follows the active slot sites in template-tree order. Conditional
@@ -1051,8 +1053,12 @@ Scrolling, application input, and accessibility become available when the
 exit finishes. The host uses spare frame time to mount additional branches
 and gives newly visible content priority when the user scrolls. A component
 with both canvas artwork and native text can mount and measure its text before
-the host presents the artwork, text, and hit targets together. Repeated
-decorations such as the leads on a labeled chip share that first presentation.
+the host presents the artwork, text, and hit targets together. A parked label
+with both dimensions supplied by Pax can join that presentation on its first
+pass once its content and fonts are ready. Autosized text also waits for
+browser measurement and the resulting parent layout. A pending focus request
+runs in the ordinary post-draw step. Repeated decorations such as the leads
+on a labeled chip share that first presentation.
 Repeated cards with their own artwork and text can become interactive
 individually. A parked card never receives a click through its future location.
 When an earlier section obtains a new intrinsic height, later sections move

@@ -173,6 +173,7 @@ pub(super) struct Plan {
     pub origin: Rect,
     pub near: Vec<(Tier, Rect)>,
     visible: Option<Rect>,
+    full_aperture: [f64; 2],
     pub far: [Option<Rect>; 2],
 }
 impl Plan {
@@ -185,11 +186,13 @@ impl Plan {
             origin: s.viewport + bias,
             near: vec![],
             visible: None,
+            full_aperture: [0.; 2],
             far: [None, None],
         };
         let Some(chain) = s.chain(domain) else {
             return plan;
         };
+        plan.full_aperture = full_aperture_size(s.viewport, &chain);
         let mut zones = vec![Zone {
             tier: Tier::Visible,
             steps: 0,
@@ -298,10 +301,34 @@ impl Plan {
         })
         .unwrap_or(Tier::Forward)
     }
-    pub fn tier(&self, r: Rect) -> Tier {
-        if self.visible.is_some_and(|v| area(v.intersect(r))) {
-            return Tier::Visible;
+    fn visible_intersection(&self, r: Rect) -> Option<Rect> {
+        self.visible.map(|v| v.intersect(r)).filter(|r| area(*r))
+    }
+
+    pub(super) fn admission_priority(&self, r: Rect) -> (Tier, bool, u64) {
+        if let Some(seen) = self.visible_intersection(r) {
+            return (
+                Tier::Visible,
+                minority_visible(r, seen, self.full_aperture),
+                0,
+            );
         }
+        (
+            self.outside_tier(r),
+            false,
+            px_key(distance(self.origin, r)),
+        )
+    }
+
+    pub fn tier(&self, r: Rect) -> Tier {
+        if self.visible_intersection(r).is_some() {
+            Tier::Visible
+        } else {
+            self.outside_tier(r)
+        }
+    }
+
+    fn outside_tier(&self, r: Rect) -> Tier {
         let mut tier = self
             .zones
             .iter()

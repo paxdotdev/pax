@@ -684,7 +684,9 @@ on-time foreground tick when successive presentations reuse an already
 completed GPU submission. This lets an idle page finish mounting before the
 first scroll. After an interactive scroll, the host can also use spare time on
 a later refresh to prepare detached mounts while the GPU finishes a submitted
-frame. Pending input takes priority.
+frame. These refreshes share a two-millisecond preparation allowance until the
+next foreground tick. A refresh with enough time left can use the whole
+allowance. Pending input takes priority.
 Background admission pauses when the queued effects and cutoff propagation reach
 an internal threshold. The runtime drains that batch in its existing dependency
 order before admitting more mounts, preserving coalescing within the batch. This
@@ -709,8 +711,10 @@ not constrained by it. A late resize can therefore still take multiple slices.
 
 With WebGPU and `loader_exit = "first_viewport"`, a newly mounted mixed
 component can measure its native leaves while its first artwork is prepared.
-Its native leaves, canvas pixels, and hit geometry become visible together
-after the required submission completes. Repeated vector details in that
+The web host checks parked text before capturing the scene, including when an
+unfinished draw resumes. A newly ready label can join the artwork in that frame.
+The host presents the component's native leaves, canvas pixels, and hit geometry
+together after the required submission completes. Repeated vector details in that
 component share its first presentation. Independently presentable siblings
 can open on different frames. The rest of the page stays interactive through
 these publications.
@@ -725,11 +729,19 @@ A measured change in a nested scroller's position gives newly exposed branches
 viewport priority, including when code sets the scroll position. The host can
 keep its existing animation allowance while the order of mount work changes.
 On the WebGPU first-viewport path, mounts, ready groups of native and canvas
-content, and optional tiles use the same viewport priorities. Equally near
-visible work in different scrollers takes turns. When both a gallery and an
-embedded shelf are visible, each can start mounting content during a short
-grant. A closer visible item still takes precedence, including after a scroll
-reversal. A shared measurement required by both scrollers runs once.
+content, and optional tiles use the same visible and warm regions. Within the
+visible region, background mounting usually serves a group that is at least
+half visible before one that shows only at an edge. The scheduler compares the
+visible area of the group's projected bounds with the area that could fit in
+the window and its enclosing scrollers. A small button can qualify in full,
+as can a large item that fills its scroller. Scrolling or reversing direction
+updates the choice for waiting work.
+
+Within each band, groups in different scrollers take turns. To keep edge content
+making progress under continuous arrivals, the first attachment in every
+eighth grant that serves visible work goes to the oldest runnable edge item
+when one exists. Runnable visible work still precedes warm work. A shared
+measurement required by two scrollers runs once.
 
 When a hidden component first mounts an `if`, background admission can prepare
 its selected children one at a time. A synchronous read of the child list
@@ -786,11 +798,14 @@ history, so remounting does not inherit a previous session's input state.
 
 On the web, applications using WebGPU present native elements, canvas tiles,
 and pointer geometry together after the initial mount. The renderer prepares
-changed tiles privately. When the GPU finishes, the host checks that the
-visible tile assignments still match, then installs the pixels, native updates,
-and hit geometry in one browser turn. A late frame can leave a button and its
-drawn backplate at their previous position for longer. The button still accepts
-input at that displayed position.
+changed tiles privately and requests a bitmap of each tile as it submits the
+drawing. Each frame records the tiles its viewport requires. When their
+bitmaps and the frame's GPU work are ready, the host installs the pixels,
+native updates, and hit geometry in one browser turn. A warm tile's bitmap
+can arrive later. If scrolling brings that tile into view, its bitmap becomes
+part of the new viewport's readiness check. A late frame can leave a button
+and its drawn backplate at their previous position for longer. The button still
+accepts input at that displayed position.
 
 During resize, a retained tile keeps its displayed size and position until its
 replacement bitmap is ready. The browser can clip the old scene to a smaller
@@ -808,8 +823,10 @@ whose visible tiles are already initialized, the host can retain a pose's
 drawings, native updates, and hit geometry together. Pointer handlers continue
 to run and read current property values while the GPU finishes that pose.
 Later changes appear in a subsequent presentation. Scrolling or resizing that
-reassigns a required tile causes the host to prepare the new coverage before
-publishing. A scroll reversal that only reorders preparation of the same
+reassigns a required tile starts preparation of the new coverage even while
+the previous frame awaits its GPU acknowledgment. The host keeps the native
+updates in order and publishes them with the replacement pixels and hit
+geometry. A scroll reversal that only reorders preparation of the same
 visible tiles lets the submitted frame finish. The host admits the next
 animation tick after publication.
 A responsive branch replacement can include thousands of ordered

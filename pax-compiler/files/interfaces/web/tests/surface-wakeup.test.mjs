@@ -16,7 +16,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
     class Pool {
         constructor() { pool = this; }
         attach() {}
-        presentationCoverage() { return "visible"; }
+        presentationCoverage() { return {signature: 'visible', required: new Set()}; }
         setPostAsyncInterruptFlush(fn) { this.interrupt = fn; }
         setSurfaceWorkWake(fn) { this.capacity = fn; }
         observeFrameInputs() {observedScroll = browserScroll;}

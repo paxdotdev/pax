@@ -215,6 +215,7 @@ impl Route {
     }
 }
 struct DomainRoutes {
+    full_aperture: [f64; 2],
     routes: Vec<Route>,
     origin: Rect,
     bias: Vec2,
@@ -222,8 +223,10 @@ struct DomainRoutes {
 impl DomainRoutes {
     fn from_raw(scene: &Scene, domain: Domain) -> Self {
         let mut routes = Vec::new();
+        let mut full_aperture = [0.; 2];
         let mut origin = scene.viewport;
         if let Some(chain) = scene.chain(domain) {
+            full_aperture = full_aperture_size(scene.viewport, &chain);
             if let Some(r) = Route::new(scene, &chain, &[], Tier::Visible) {
                 origin = r.bounds;
                 routes.push(r);
@@ -266,6 +269,7 @@ impl DomainRoutes {
         routes.sort_by_key(|r| r.tier);
         Self {
             routes,
+            full_aperture,
             origin,
             bias: scene.bias(domain),
         }
@@ -282,9 +286,9 @@ impl<'a> Reference<'a> {
             domains: Default::default(),
         }
     }
-    pub fn owner(&mut self, o: &Owner) -> (Tier, u64, Domain) {
+    pub fn owner(&mut self, o: &Owner) -> (Tier, bool, u64, Domain) {
         let Some(b) = o.bounds.filter(|b| area(*b)) else {
-            return (Tier::Remote, u64::MAX, o.domain);
+            return (Tier::Remote, false, u64::MAX, o.domain);
         };
         let routes = self
             .domains
@@ -296,7 +300,18 @@ impl<'a> Reference<'a> {
             .iter()
             .find(|r| r.intersects(screen))
             .map_or(Tier::Remote, |r| r.tier);
-        (tier, px_key(distance(routes.origin, screen)), o.domain)
+        let minority = tier == Tier::Visible
+            && minority_visible(
+                screen,
+                screen.intersect(routes.origin),
+                routes.full_aperture,
+            );
+        (
+            tier,
+            minority,
+            px_key(distance(routes.origin, screen)),
+            o.domain,
+        )
     }
     pub fn enumerate(
         &mut self,
@@ -316,10 +331,11 @@ impl<'a> Reference<'a> {
                             .get(oid)
                             .map(|o| *ranks.entry(*oid).or_insert_with(|| self.owner(o)))
                     })
-                    .map(|(tier, distance, host)| Choice {
+                    .map(|(tier, minority_visible, distance, host)| Choice {
                         id,
                         age: j.age,
                         tier,
+                        minority_visible,
                         distance,
                         host,
                     })

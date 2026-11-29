@@ -973,6 +973,8 @@ pub struct BaseInstance {
     pub(crate) scope_import_reach: ImportReach,
     pub(crate) projected_import_reach: ImportReach,
     instance_children: InstanceNodePtrList,
+    // Only the built-in, unindexed projection site can disappear at an empty call site.
+    pub(crate) is_remainder_slot: bool,
     flags: InstanceFlags,
 }
 
@@ -1139,6 +1141,7 @@ impl BaseInstance {
                 .as_ref()
                 .map_or(ImportReach::Empty, ImportReach::children),
             instance_children: args.children.unwrap_or_default(),
+            is_remainder_slot: false,
             flags,
             template_node_identifier: args.template_node_identifier,
             template_node_type_id: args.template_node_type_id,

@@ -1569,13 +1569,19 @@ impl RuntimeContext {
         // New membership behind a parked presentation root enters the displayed
         // tree when the group opens. A node with an existing record can have
         // left a displayed parent and still needs reconciliation.
-        if self.visible_groups.borrow().may_have_parked_nodes()
-            && !self.occlusion_state.borrow().contains_node(branch.id.to_u32())
-            && self.behind_parked_presentation(branch)
-        {
+        if self.is_undisplayed_parked_node(branch) {
             return;
         }
         self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()));
+    }
+
+    pub(crate) fn is_undisplayed_parked_node(&self, node: &ExpandedNode) -> bool {
+        self.visible_groups.borrow().may_have_parked_nodes()
+            && !self
+                .occlusion_state
+                .borrow()
+                .contains_node(node.id.to_u32())
+            && self.behind_parked_presentation(node)
     }
 
     #[track_caller]
@@ -1676,10 +1682,7 @@ impl RuntimeContext {
         };
         // No current or previously displayed pixels depend on a new parked
         // owner. Local geometry remains invalidated for synchronous reads.
-        if self.visible_groups.borrow().may_have_parked_nodes()
-            && !self.occlusion_state.borrow().contains_node(id)
-            && self.behind_parked_presentation(&owner)
-        {
+        if self.is_undisplayed_parked_node(&owner) {
             return;
         }
         self.occlusion_dirty.set(true);

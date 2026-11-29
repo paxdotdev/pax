@@ -749,6 +749,10 @@ The native host moves the content, while Pax maintains the rendering,
 clipping, and input-coordinate relationships. A web root Scroller that fits
 the viewport and scrolls only vertically can delegate to page scrolling;
 you still use Scroller properties rather than browser DOM operations.
+Inside that page, scrolling an embedded Scroller also moves the area prepared
+for its children. For example, when a vertical catalog scrolls over a horizontal
+shelf, Pax uses the shelf's displayed position and its ancestors' clips to
+decide which cards to draw, including when you reverse direction.
 This also works when iPad Safari requests the desktop site. On iPhone Safari,
 expanding or collapsing the address bar changes the visible
 area, not the root Scroller's layout height or owner. A swipe therefore keeps

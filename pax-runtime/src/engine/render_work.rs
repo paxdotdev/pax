@@ -97,7 +97,11 @@ impl PaxEngine {
                 .runtime_context
                 .get_expanded_node_by_eid(id)
                 .ok_or("missing_dirty_node")?;
-            if node.occlusion.get().render_layer_id == layer {
+            // A parked drawable can still carry its provisional layer. Keep its
+            // dirty bit for the first draw after the group opens.
+            if node.occlusion.get().render_layer_id == layer
+                && !self.runtime_context.is_undisplayed_parked_node(&node)
+            {
                 selected.push(id);
             }
         }

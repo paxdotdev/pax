@@ -8,6 +8,7 @@ import {transformSync} from 'esbuild';
 const source = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 const service = source.slice(source.indexOf('const pump = new CooperativeRenderScheduler('),
     source.indexOf('cooperativeRender = pump;'));
+const frame = source.slice(source.indexOf('function runFrame('), source.indexOf('function finishEngineTurn('));
 const schedulerModule = {exports: {}};
 vm.runInNewContext(transformSync(readFileSync(new URL('../src/utils/cooperative-render.ts', import.meta.url), 'utf8'),
     {loader:'ts', format:'cjs'}).code, {module:schedulerModule, exports:schedulerModule.exports});
@@ -152,8 +153,48 @@ test('synchronized presentation holds the animation clock across visible backpre
     assert.equal(h.run(true).holdsTick, false);
 });
 
+test('parked text joins the next capture through ordinary or held scene settlement', () => {
+    function capture({held = false, sealed = false, opens = true, capacity = true, settledAtEntry = true} = {}) {
+        const calls = [];
+        const module = {exports: {}};
+        vm.runInNewContext(transformSync(`
+            let admission, pendingViewportResize, settled = settledAtEntry;
+            let frameInProgress = false, ordinaryRenderPending = held, retainOnInterruption = false;
+            const currentMount = {}, frameScheduler = {}, renderEpoch = 1;
+            const mountYieldEnabled = false, perfTraceEnabled = false, liveSession = undefined;
+            const currentChassis = {
+                render_work_is_settled: () => settled, startup_input_pending: () => false,
+                tick() {calls.push('tick'); return [];},
+                settle_render_feedback() {calls.push('settle'); return [];},
+                begin_render_work() {}, continue_render_work() {calls.push('continue');},
+            };
+            const presentation = {
+                tracksGroups: true, hasPendingFrame: sealed, awaitingFence: sealed,
+                publish: () => false, canSettleFeedback: () => capacity, receive() {},
+                advanceGroups(ids) {calls.push(ids ? [...ids] : 'groups'); if (opens) settled = false;},
+            };
+            const nativePool = {
+                beginTraceFrame() {}, observeFrameInputs() {}, sampleFrameInputs() {}, syncRenderSurfaceLayouts() {},
+                finishTextFrame(phase = 'all') {calls.push(phase); if (phase === 'parked') return new Set([17]);},
+            };
+            const cooperativeRender = {beginFrame() {calls.push('capture');}};
+            function withProfileMeasure(_, f) {return f();}
+            function initializeChassis() {}
+            function finishEngineTurn() {frameInProgress = false;}
+            ${frame}
+            runFrame(currentChassis, currentMount);
+        `, {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, calls, held, sealed, opens, capacity, settledAtEntry});
+        return JSON.parse(JSON.stringify(calls));
+    }
+    assert.deepEqual(capture(), ['parked', 'groups', 'tick', 'capture', 'remaining']);
+    assert.deepEqual(capture({held: true}), ['parked', [17], 'settle', 'capture', 'remaining']);
+    assert.deepEqual(capture({held: true, opens: false}), ['parked', [17], 'continue', 'capture', 'remaining']);
+    assert.deepEqual(capture({held: true, capacity: false}), ['continue', 'capture', 'all']);
+    assert.deepEqual(capture({held: true, capacity: false, settledAtEntry: false}), []);
+    assert.deepEqual(capture({held: true, sealed: true}), [], 'a sealed pose keeps its native, canvas and input snapshot');
+});
+
 test('a held revision settles drawing feedback and waits for its fence before admitting another tick', () => {
-    const frame = source.slice(source.indexOf('function runFrame('), source.indexOf('function finishEngineTurn('));
     const calls = [];
     const module = {exports: {}};
     vm.runInNewContext(transformSync(`

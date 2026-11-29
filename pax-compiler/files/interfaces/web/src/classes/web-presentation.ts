@@ -1,9 +1,12 @@
 import type {PaxChassisWeb} from '../types/pax-chassis-web';
 import type {AdmissionGroups} from './admission-groups';
+import type {PresentationCoverage} from './surface-coordinator';
 
 type Tile = {
     canvas: HTMLCanvasElement;
-    image: ImageBitmap;
+    image?: ImageBitmap;
+    error?: Error;
+    discarded?: boolean;
     id: string;
     generation: string;
     content: string;
@@ -53,6 +56,16 @@ function current(tile: Tile) {
         && canvas.dataset.surfaceContentRevision === tile.content;
 }
 
+function discard(tile: Tile) {
+    tile.discarded = true;
+    tile.image?.close();
+}
+
+function captured(tile: Tile) {
+    if (tile.error) throw tile.error;
+    return tile.image !== undefined;
+}
+
 type DisplayedTile = {
     element: HTMLCanvasElement;
     output: ImageBitmapRenderingContext;
@@ -71,11 +84,11 @@ function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
 }
 
 // The ordinary renderer determines which tiles need new pixels. An image is
-// transferred out of its private swap chain at submission, before another turn
+// requested from its private drawing buffer at submission, before another turn
 // can overwrite it. Sealing detaches the ordered native prefix and input view.
 export class WebPresentation {
     private working = revision();
-    private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: string; hidden?: Uint32Array};
+    private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage; hidden?: Uint32Array};
     private armed = false;
     private disposed = false;
     private fronts = new Map<HTMLCanvasElement, DisplayedTile>();
@@ -84,7 +97,7 @@ export class WebPresentation {
     // The GPU renders offscreen. Keep the displayed bitmap independent from
     // its recyclable submission endpoint so a layer can change owners while
     // the browser is still showing the previous scene.
-    private display(tile: Tile) {
+    private display(tile: Tile, image: ImageBitmap) {
         const source = tile.canvas;
         let front = this.fronts.get(source);
         if (!front) {
@@ -109,9 +122,9 @@ export class WebPresentation {
             front.content = tile.content;
             front.placement = scrollerTilePlacement(source);
         }
-        if (element.width !== tile.image.width) element.width = tile.image.width;
-        if (element.height !== tile.image.height) element.height = tile.image.height;
-        output.transferFromImageBitmap(tile.image);
+        if (element.width !== image.width) element.width = image.width;
+        if (element.height !== image.height) element.height = image.height;
+        output.transferFromImageBitmap(image);
     }
 
     private bindFront(source: HTMLCanvasElement, front: DisplayedTile) {
@@ -153,7 +166,7 @@ export class WebPresentation {
     };
 
     constructor(private root: Element, private chassis: PaxChassisWeb,
-        private apply: (messages: any[]) => void, private coverage: () => string | undefined,
+        private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups) {
         root.setAttribute('data-pax-private-tiles', '');
         root.addEventListener('pax-tile-submission', this.submitted);
@@ -164,18 +177,49 @@ export class WebPresentation {
         if (this.disposed) return;
         const canvas = event.target;
         if (!(canvas instanceof HTMLCanvasElement) || canvas.closest('[data-pax-private-tiles]') !== this.root) return;
-        const image = (event as CustomEvent<ImageBitmap>).detail;
-        const tile: Tile = {canvas, image, id: canvas.id,
+        const tile: Tile = {canvas, id: canvas.id,
             generation: canvas.dataset.surfaceGeneration!, content: canvas.dataset.surfaceContentRevision!};
-        event.preventDefault();
-        if (!this.armed) {
-            this.display(tile);
-            return;
-        }
         const batch = this.sealed && this.sealed.fence === undefined ? this.sealed.batch : this.working;
-        batch.tiles.get(canvas)?.image.close();
+        const previous = batch.tiles.get(canvas);
+        if (previous) discard(previous);
         batch.tiles.set(canvas, tile);
+        // Snapshot the submitted source now. Transferring the WebGPU swap chain
+        // synchronously can return the preceding tile on WebKit, even when
+        // display waits for the queue. A snapshot belongs to this submission
+        // even if the renderer reuses its private canvas before delivery.
+        const fail = (cause: unknown) => {
+            if (tile.discarded) return;
+            tile.image?.close();
+            tile.image = undefined;
+            tile.error = new Error(`Could not present Pax tile ${tile.id} (${tile.content}): ${cause}`);
+            // An optional failure may never become a visible publication error.
+            if (current(tile)) console.warn(tile.error);
+        };
+        try {
+            createImageBitmap((event as CustomEvent<OffscreenCanvas>).detail).then(image => {
+                if (tile.discarded) { image.close(); return; }
+                tile.image = image;
+                if (!this.armed) {
+                    if (current(tile)) this.display(tile, image);
+                    else image.close();
+                    batch.tiles.delete(canvas);
+                }
+            }).catch(fail);
+        } catch (cause) {
+            fail(cause);
+        }
     };
+
+    // A held loader can reveal before steady-state frame publication is armed.
+    bootstrapTilesReady(coverage?: PresentationCoverage) {
+        if (this.armed) return true;
+        coverage ??= this.coverage();
+        if (!coverage) return false;
+        for (const tile of this.working.tiles.values()) {
+            if (coverage.required.has(tile.id) && current(tile) && !captured(tile)) return false;
+        }
+        return true;
+    }
 
     receive(messages: any[]) {
         if (this.disposed) return;
@@ -219,8 +263,9 @@ export class WebPresentation {
     get pendingFence() { return this.sealed?.fence; }
     get tracksGroups() { return !!this.groups; }
 
-    advanceGroups() {
-        this.groups?.advance(this.sealed ? [this.working.messages, this.sealed.batch.messages] : [this.working.messages]);
+    advanceGroups(releasedText?: ReadonlySet<number>) {
+        const batches = this.sealed ? [this.working.messages, this.sealed.batch.messages] : [this.working.messages];
+        this.groups?.advance(batches, releasedText);
     }
 
     // Detach native messages and hit geometry while the retained tile scenes
@@ -233,7 +278,7 @@ export class WebPresentation {
         return true;
     }
 
-    private seal(coverage: string, fence?: bigint) {
+    private seal(coverage: PresentationCoverage, fence?: bigint) {
         this.sealed = {batch: this.working, retained: fence === undefined, fence, coverage,
             hidden: this.groups?.snapshot(this.working.messages)};
         this.working = revision();
@@ -246,6 +291,7 @@ export class WebPresentation {
         const coverage = this.coverage();
         if (coverage === undefined) return !this.armed;
         if (!this.armed) {
+            if (!this.bootstrapTilesReady(coverage)) return false;
             if (this.chassis.prepare_displayed_input()) {
                 this.chassis.publish_displayed_input();
                 this.armed = true;
@@ -261,15 +307,15 @@ export class WebPresentation {
     publish(submitRetained?: () => boolean) {
         const sealed = this.sealed;
         if (!sealed) return false;
-        if (sealed.fence === undefined && this.coverage() === sealed.coverage) {
+        if (sealed.fence === undefined && this.coverage()?.signature === sealed.coverage.signature) {
             if (!submitRetained?.()) return false;
             sealed.fence = this.chassis.web_submission_fence();
         }
-        if (sealed.fence !== undefined && !this.chassis.web_submission_complete(sealed.fence)) return false;
-        // Surface reassignment can occur during browser-owned scrolling. Carry
-        // the native prefix forward and let the renderer supply replacement
-        // coverage. A retired tile can never write into a newer assignment.
-        if (sealed.fence === undefined || this.coverage() !== sealed.coverage || [...sealed.batch.tiles.values()].some(tile => !current(tile))) {
+        // Browser scrolling can change demand while the GPU is busy. Start the
+        // replacement with the original native prefix and keep the display intact.
+        const required = sealed.coverage.required;
+        if (sealed.fence === undefined || this.coverage()?.signature !== sealed.coverage.signature
+            || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
             const later = this.working;
             this.sealed = undefined;
             this.working = sealed.batch;
@@ -277,12 +323,16 @@ export class WebPresentation {
             this.receive(later.messages);
             for (const [canvas, tile] of sealed.batch.tiles) {
                 if (!current(tile) || later.tiles.has(canvas)) {
-                    tile.image.close();
+                    discard(tile);
                     sealed.batch.tiles.delete(canvas);
                 }
             }
             for (const [canvas, tile] of later.tiles) this.working.tiles.set(canvas, tile);
             return false;
+        }
+        if (!this.chassis.web_submission_complete(sealed.fence)) return false;
+        for (const tile of sealed.batch.tiles.values()) {
+            if (required.has(tile.id) && !captured(tile)) return false;
         }
         flushObservations(sealed.batch);
         this.apply(sealed.batch.messages);
@@ -302,8 +352,17 @@ export class WebPresentation {
         this.retired.clear();
         // Structural native work can retire an island and release its canvas.
         for (const tile of sealed.batch.tiles.values()) {
-            if (current(tile)) this.display(tile);
-            else tile.image.close();
+            if (!current(tile)) {
+                discard(tile);
+            } else if (tile.image) {
+                this.display(tile, tile.image);
+            } else if (this.working.tiles.has(tile.canvas)) {
+                discard(tile);
+            } else {
+                // A scroll can promote this pending optional snapshot. Its
+                // pixels then become a requirement of the next revision.
+                this.working.tiles.set(tile.canvas, tile);
+            }
         }
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
@@ -323,7 +382,7 @@ export class WebPresentation {
         this.retired.clear();
         this.root.removeAttribute('data-pax-private-tiles');
         for (const batch of [this.working, this.sealed?.batch]) {
-            if (batch) for (const tile of batch.tiles.values()) tile.image.close();
+            if (batch) for (const tile of batch.tiles.values()) discard(tile);
         }
         this.sealed = undefined;
         this.working = revision();

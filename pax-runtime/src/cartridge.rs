@@ -1741,6 +1741,7 @@ pub trait DefinitionToInstanceTraverser {
                     .unwrap()
                     .slot_index_expression
                     .clone();
+                let is_remainder = expr_info.is_none();
 
                 let bind = Box::new(
                     move |stack_frame: Rc<RuntimePropertiesStackFrame>,
@@ -1785,7 +1786,7 @@ pub trait DefinitionToInstanceTraverser {
                         ));
                     },
                 );
-                crate::SlotInstance::instantiate(crate::rendering::InstantiationArgs {
+                let args = crate::rendering::InstantiationArgs {
                     prototypical_common_properties,
                     prototypical_properties: crate::PropertiesInit::ControlFlow {
                         allocate: || crate::Slot::default().to_pax_any(),
@@ -1801,7 +1802,8 @@ pub trait DefinitionToInstanceTraverser {
                     template_node_selector_info: Some(tnd.selector_info.clone()),
                     transition_config: Default::default(),
                     properties_scope: crate::PropertiesScopeInit::None,
-                })
+                };
+                crate::SlotInstance::from_template(args, is_remainder)
             }
             pax_manifest::PaxType::Repeat => {
                 let source_expression_info = tnd

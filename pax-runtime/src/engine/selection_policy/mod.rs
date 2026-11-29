@@ -191,6 +191,8 @@ struct Owner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
 struct Choice {
     tier: Tier,
+    // Both portions remain in the visible tier, ahead of any warm work.
+    minority_visible: bool,
     distance: u64,
     age: u32,
     id: Id,
@@ -213,6 +215,19 @@ pub(super) fn measured_host_bounds(
 fn area(r: Rect) -> bool {
     r.x1 > r.x0 + 1e-7 && r.y1 > r.y0 + 1e-7
 }
+// A tall item can fill its whole scroller. A sliver of a scroller exposed by
+// its parent is still a sliver. Use full host extents for the denominator.
+fn full_aperture_size(viewport: Rect, hosts: &[&Host]) -> [f64; 2] {
+    hosts
+        .iter()
+        .fold([viewport.width(), viewport.height()], |[w, h], host| {
+            [w.min(host.bounds.width()), h.min(host.bounds.height())]
+        })
+}
+fn minority_visible(owner: Rect, seen: Rect, aperture: [f64; 2]) -> bool {
+    2. * seen.width() * seen.height()
+        < owner.width().min(aperture[0]) * owner.height().min(aperture[1])
+}
 fn distance(a: Rect, b: Rect) -> f64 {
     (a.x0 - b.x1)
         .max(b.x0 - a.x1)
@@ -225,6 +240,7 @@ fn px_key(d: f64) -> u64 {
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Service {
+    visible_grants_in_cycle: u8,
     // A negative balance favors the reverse lane. The caller charges actual
     // bounded microseconds to the lane that consumed the resource.
     weights: [u32; 2],
@@ -240,6 +256,10 @@ impl Default for Service {
         Self::new([2, 1], 2000)
     }
 }
+// Only the first visible attachment on this turn is reserved. Waiting or
+// index maintenance cannot spend the opportunity on behalf of an edge item.
+const VISIBLE_GRANTS_PER_EDGE_TURN: u8 = 8;
+
 impl Service {
     fn new(weights: [u32; 2], max_unit: u32) -> Self {
         assert!(weights.iter().all(|w| *w > 0) && max_unit > 0);
@@ -250,6 +270,7 @@ impl Service {
             serial: 0,
             last: Default::default(),
             visible_turn: None,
+            visible_grants_in_cycle: 0,
             direction: None,
         }
     }
@@ -270,8 +291,16 @@ impl Service {
     fn begin_grant(&mut self) {
         self.visible_turn = None;
     }
+    fn serves_oldest_edge(&self) -> bool {
+        self.visible_turn.is_none()
+            && self.visible_grants_in_cycle == VISIBLE_GRANTS_PER_EDGE_TURN - 1
+    }
     fn charge(&mut self, tier: Tier, host: Domain, micros: u32) {
         if tier == Tier::Visible {
+            if self.visible_turn.is_none() {
+                self.visible_grants_in_cycle =
+                    (self.visible_grants_in_cycle + 1) % VISIBLE_GRANTS_PER_EDGE_TURN;
+            }
             self.visible_turn = Some(host);
         }
         self.serial += 1;
@@ -289,25 +318,37 @@ impl Service {
     }
 }
 
-type Order = (u8, u64, u64, u32, Id, Domain);
+type Order = ((u8, bool), u64, u64, u32, Id, Domain);
 impl Service {
     fn order(&self, c: Choice) -> Order {
         if c.tier == Tier::Visible {
             // The grant deadline bounds a scroller's turn. On the next grant
             // a tied scroller that has received less recent service goes first.
-            let turn = if self.visible_turn == Some(c.host) {
+            let edge_turn = self.serves_oldest_edge();
+            let turn = if edge_turn && c.minority_visible {
+                // Work IDs follow actual enqueue order. An animated group can
+                // keep donating its older group age to newly discovered children.
+                u64::from(c.id)
+            } else if self.visible_turn == Some(c.host) {
                 0
             } else {
                 1 + self.last.get(&c.host).copied().unwrap_or(0)
             };
-            return (0, c.distance, turn, c.age, c.id, c.host);
+            return (
+                (0, c.minority_visible != edge_turn),
+                c.distance,
+                turn,
+                c.age,
+                c.id,
+                c.host,
+            );
         }
         let (rank, last) = match c.tier {
             Tier::Forward | Tier::Reverse => (if c.tier == self.far_order()[0] { 5 } else { 6 }, 0),
             Tier::Remote => (7, *self.last.get(&c.host).unwrap_or(&0)),
             t => (t as u8, 0),
         };
-        (rank, last, c.distance, c.age, c.id, c.host)
+        ((rank, false), last, c.distance, c.age, c.id, c.host)
     }
 }
 

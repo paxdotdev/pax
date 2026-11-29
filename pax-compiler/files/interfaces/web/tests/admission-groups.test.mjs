@@ -39,6 +39,22 @@ test('missing native producers identify the group, publication and element', () 
     assert.throws(() => groups.advance([[]]), /group 17 .*publication 3.*native content 42/);
 });
 
+test('a text release rechecks its group and respects queued replacement content', () => {
+    const opened = [];
+    const groups = new AdmissionGroups({
+        ready_visible_groups: () => [[1, 3, [10, 11]], [2, 7, [20]]],
+        open_visible_group(id) { opened.push(id); return true; },
+    }, {firstContentState(id) {
+        assert.notEqual(id, 20, 'the other group had no text release');
+        return 'ready';
+    }});
+    const released = new Set([10]);
+    groups.advance([[{TextUpdate: {id: 11, measure_generation: 4}}]], released);
+    assert.deepEqual(opened, []);
+    groups.advance([], released);
+    assert.deepEqual(opened, [1]);
+});
+
 test('a ready group gets one turn even when earlier candidates used up the time allowance', () => {
     let clock = 0;
     const Groups = loadGroups(() => clock);

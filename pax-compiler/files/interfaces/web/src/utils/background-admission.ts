@@ -127,7 +127,7 @@ export class BackgroundAdmission {
         if (this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
             document.hidden || this.previouslyServed === this.epoch || inputPending() ||
             !this.chassis.admission_can_continue()) return;
-        const cap = Math.min(1, mountAllowance - this.heldPreparationMs, this.slack());
+        const cap = Math.min(mountAllowance - this.heldPreparationMs, this.slack());
         if (cap <= minimumSlack) return;
         const start = performance.now();
         this.grant(cap);

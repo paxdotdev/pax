@@ -307,7 +307,7 @@ class MountSession implements MountedApp {
             return false;
         }
         return (!mountYieldEnabled || startupViewportReady) && nativePool.startupTextReady()
-            && nativePool.startupSurfacesReady();
+            && nativePool.startupSurfacesReady() && (presentation?.bootstrapTilesReady() ?? true);
     }
     reveal() {
         this.checkOpen();
@@ -916,19 +916,20 @@ function runStartupFrame(chassis: PaxChassisWeb, mount: Element) {
             } else { chassis.render(); }
             // After reveal, feedback checkpoints get the same bounded capture
             // and submission gate before the parked background queue resumes.
-            if (cooperative && (visibleRenderPending || !nativePool.startupSurfacesReady())) return;
+            if (cooperative && (visibleRenderPending || !nativePool.startupSurfacesReady()
+                || presentation?.bootstrapTilesReady() === false)) return;
             // Readiness describes the current viewport, not just its first paint.
             // A late measurement can invalidate a fully mounted but still held loader.
             if (liveSession?.options.holdPresentation) startupViewportReady = true;
             if (first && liveSession?.options.holdPresentation) {
                 // Do not admit the deferred tree while first-viewport capture or
                 // asynchronous surface submission is still outstanding.
-                nativePool.finishTextFrame(true);
+                nativePool.finishTextFrame('startup-settled');
                 liveSession.didPrepare();
                 if (!complete && !liveSession.options.loader) return;
             }
             mount.removeAttribute("data-pax-startup");
-            nativePool.finishTextFrame(true);
+            nativePool.finishTextFrame('startup-settled');
             startupViewportPresented = true;
             chassis.resume_startup_after_presentation();
             if (complete) {
@@ -1011,16 +1012,24 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                 finishBackgroundMount();
             }
         }
+        const textAfterDraw = presentation?.tracksGroups ? 'remaining' : 'all';
         if (ordinaryRenderPending) {
             if (presentation) {
                 nativePool.observeFrameInputs();
                 nativePool.syncRenderSurfaceLayouts(true);
+                const canSettle = presentation.canSettleFeedback();
+                if (canSettle && presentation.tracksGroups) {
+                    // Opening a group dirties its real occlusion and drawing.
+                    // The existing feedback pass below settles the same pose.
+                    const released = nativePool.finishTextFrame('parked');
+                    if (released) presentation.advanceGroups(released);
+                }
                 if (chassis.render_work_is_settled()) {
                     chassis.continue_render_work(renderEpoch);
                 } else {
                     // A drawing hook or new input can invalidate geometry while a
                     // revision is incomplete. Reconcile the same animation sample.
-                    if (!presentation.canSettleFeedback()) return;
+                    if (!canSettle) return;
                     presentation.receive(chassis.settle_render_feedback());
                     nativePool.syncRenderSurfaceLayouts();
                     chassis.begin_render_work(renderEpoch);
@@ -1028,13 +1037,15 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                     // repairs, or an update after a settled yield, can starve a pose.
                     if (retainOnInterruption && retainVisibleFrame(presentation)) {
                         ordinaryRenderPending = false;
-                        nativePool.finishTextFrame();
+                        nativePool.finishTextFrame(textAfterDraw);
                         return;
                     }
                     retainOnInterruption = true;
                 }
                 cooperativeRender!.beginFrame();
-                nativePool.finishTextFrame();
+                // A settled draw still gives text its normal paint opportunity
+                // when backpressure prevented the early parked-text pass.
+                nativePool.finishTextFrame(canSettle ? textAfterDraw : 'all');
                 return;
             }
             nativePool.sampleFrameInputs();
@@ -1058,7 +1069,11 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
             nativePool.sampleFrameInputs();
             admission?.beforeTick();
             const foregroundStart = admission ? performance.now() : 0;
-            if (presentation?.tracksGroups) presentation.advanceGroups();
+            if (presentation?.tracksGroups) {
+                // Let this tick settle a newly ready group before recording its artwork.
+                nativePool.finishTextFrame('parked');
+                presentation.advanceGroups();
+            }
             const messages = withProfileMeasure("tick", () => {
                 if (!perfTraceEnabled) return chassis.tick();
                 const [messages, phases, compositing, input] = chassis.tick_profiled();
@@ -1082,7 +1097,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                 chassis.begin_render_work(renderEpoch);
                 if (!retainNextPose || !presentation || !retainVisibleFrame(presentation)) cooperativeRender!.beginFrame();
             });
-            nativePool.finishTextFrame();
+            nativePool.finishTextFrame(textAfterDraw);
         });
     } finally {
         finishEngineTurn(chassis, mount);

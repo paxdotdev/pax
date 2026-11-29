@@ -33,14 +33,15 @@ test('a held submission lends bounded time across refreshes and settlement repay
     admission.observedScroll(4, true);
     assert.equal(viewportRequests, 1);
     const wait = epoch => {admission.frame(epoch, now); admission.waitingForSubmission();};
-    wait(1); wait(1); wait(2); wait(3);
-    assert.deepEqual(grants, [1, 1], 'one unit per refresh and at most two milliseconds before settlement');
+    sharedWorkBudget.remaining = 0.75; wait(1);
+    sharedWorkBudget.remaining = 4; wait(1); wait(2); wait(3);
+    assert.deepEqual(grants, [0.75, 1.25], 'unused allowance carries to a later refresh until the next foreground tick');
     admission.afterTick(12);
     pendingInput = true; wait(4); pendingInput = false;
     legal = false; wait(5); legal = true;
     sharedWorkBudget.remaining = 0.1; wait(6); sharedWorkBudget.remaining = 4;
     extra = 2; wait(7); wait(8);
-    assert.deepEqual(grants, [1, 1, 1], 'charge an indivisible overrun before the next opportunity');
+    assert.deepEqual(grants, [0.75, 1.25, 2], 'a refresh with enough slack uses the allowance and charges any indivisible overrun');
 });
 
 test('a repeated completed submission lends idle time once without needing a scroll', () => {

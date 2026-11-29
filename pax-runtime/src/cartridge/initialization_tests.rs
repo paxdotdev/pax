@@ -2785,7 +2785,9 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
             let traverser = Traverser::new(manifest.clone());
             let root = engine.mount_root_component(traverser.get_main_component("root"));
             let nodes = root.children.get();
-            assert_eq!(nodes.len(), 5);
+            // The indexed slot still has an expression to evaluate. This root
+            // supplies no payload to its separate remainder site.
+            assert_eq!(nodes.len(), 4);
             let bindings: Vec<_> = nodes
                 .iter()
                 .map(|node| node.parent_binding_rebuilds.get())
@@ -2827,7 +2829,13 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
             nodes[2].with_properties_unwrapped(|slot: &mut crate::Slot| {
                 assert_eq!(slot.index.get(), Numeric::from(7))
             });
-            nodes[3].with_properties_unwrapped(|slot: &mut crate::Slot| {
+            let remainder = child(
+                &root,
+                &engine.runtime_context,
+                traverser.build_control_flow(&root_type, &controls[3], None),
+                HashMap::new(),
+            );
+            remainder.with_properties_unwrapped(|slot: &mut crate::Slot| {
                 assert!(slot.is_remainder.get())
             });
             let location = RouteLocation::root().with_path_segments(vec!["changed".into()]);
@@ -2859,7 +2867,7 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
             nodes[2].with_properties_unwrapped(|slot: &mut crate::Slot| {
                 assert_eq!(slot.index.get(), Numeric::from(8))
             });
-            nodes[4].with_properties_unwrapped(|router: &mut crate::RouterProperties| {
+            nodes[3].with_properties_unwrapped(|router: &mut crate::RouterProperties| {
                 assert_eq!(router.input_location.get(), location);
                 assert_eq!(router.global_location.get(), location);
             });

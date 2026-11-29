@@ -54,7 +54,9 @@ export class InitialTextPresentation {
     }
 
     fixedSize() {
-        if (this.generation != null) {
+        // A font change can rearm the observer after Rust's last measurement
+        // was acknowledged. A fixed box no longer receives that callback.
+        if (!this.measured || this.generation != null) {
             this.generation = undefined;
             this.measured = true;
             this.frames = 0;
@@ -86,11 +88,11 @@ export class InitialTextPresentation {
         return this.updated && this.fontsReady && this.measured && this.generation == null;
     }
 
-    afterFrame(startupSettled = false): boolean {
+    afterFrame(layoutSettled = false): boolean {
         if (this.presented || !this.updated || !this.fontsReady || !this.measured) return false;
         // Feed the browser's measurement back through layout before the first
         // paint, including the following parent/Stacker update.
-        if (!startupSettled && ++this.frames < 2) return false;
+        if (!layoutSettled && ++this.frames < 2) return false;
         this.presented = true;
         return true;
     }

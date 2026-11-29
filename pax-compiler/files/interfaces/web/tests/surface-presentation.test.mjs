@@ -18,13 +18,14 @@ test('visible tile priority can reverse while the same frame is in flight', () =
     const sealed = owner.presentationCoverage();
     assert.ok(sealed);
     sync(['right', 'left']);
-    assert.equal(owner.presentationCoverage(), sealed);
+    assert.equal(owner.presentationCoverage().signature, sealed.signature);
     canvases.get('right').dataset.surfaceContentRevision = '8';
     assert.equal(owner.presentationCoverage(), undefined);
     canvases.get('right').dataset.surfaceSubmittedRevision = '8';
-    assert.notEqual(owner.presentationCoverage(), sealed);
+    assert.notEqual(owner.presentationCoverage().signature, sealed.signature);
     sync(['left']);
-    assert.equal(JSON.parse(owner.presentationCoverage())[3].length, 1);
+    assert.deepEqual([...owner.presentationCoverage().required], ['left']);
+    assert.deepEqual([...sealed.required], ['left', 'right'], 'the earlier frame owns its original demand');
 });
 
 test('publication requires configured and submitted visible surfaces, but not warm tiles', () => {
