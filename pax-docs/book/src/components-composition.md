@@ -725,6 +725,8 @@ For an advanced alternative that implements an element directly through the
 Rust runtime, read [Primitives](primitives.md). That chapter covers when to
 use a primitive, how to author one, and its rendering and lifecycle responsibilities.
 
+<a id="loading-context-components-experimental"></a>
+
 ## Loading Screens
 
 `DefaultLoadingScreen` shows a Pax logo and progress bar while a web application
