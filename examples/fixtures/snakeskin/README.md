@@ -11,7 +11,7 @@ cargo run -p pax-cli -- run -p examples/fixtures/snakeskin -t web --hot-reload=p
 
 Open `/preview.html` on the printed URL for the visibility-aware host. Append
 `?pax_renderer=cpu` to see the flat paint fallback. The speed slider covers
-0–16× in eighth steps. At 1× one row passes every four seconds. At 16× it
+0–16× in eighth steps. At the default 3.125× one row passes every 1.28 seconds. At 1× it takes four seconds. At 16× it
 passes in a quarter second. Pausing or changing speed preserves the pose.
 
 ## Use in another Pax app
@@ -24,8 +24,8 @@ fixture’s controls are behind the `demo` feature.
 ```pax
 <LightFrame width=100% height=480px>
     <Snakeskin width=100% height=100% base_color=rgb(16,16,18)
-        scale_pitch=52.0 scale_overlap=1.0 speed=1.0
-        wave_amplitude=1.0 wave_frequency=1.0 roughness=0.35/>
+        scale_pitch=43.0 scale_overlap=0.2 speed=3.125
+        wave_amplitude=0.2 wave_frequency=1.15 roughness=0.0/>
     <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px
         rotate=90deg z=158px radius=1400px intensity=1.65/>
 </LightFrame>
@@ -35,14 +35,14 @@ fixture’s controls are behind the `demo` feature.
 the ribs, from 0–2×. At zero the scales continue to travel on a straight flank.
 **Wave frequency** sets the number of bends along a given length, from
 0.25–3×. Doubling it halves their spacing and doubles their passage rate
-without changing the number of scales passing per second. Both default to 1×.
+without changing the number of scales passing per second. The defaults are 0.2× amplitude and 1.15× frequency.
 Tight bends limit how far distant ribs swing so adjoining rows keep their order.
 
-The default scale pitch is 52 logical px and accepts 20–120. The panel origin
+The default scale pitch is 43 logical px and accepts 20–120. The panel origin
 anchors the pattern as it resizes. **Scale overlap** (`scale_overlap`, 0–2)
 adjusts how far each tip covers the next row. At 0 the rows meet edge to edge,
-1 gives the default shield shape, and 2 exposes less of the scale underneath.
-Row spacing and travel speed stay fixed. Roughness runs from 0 to 1. The host owns all
+the default of 0.2 produces a shallow overlap, and 2 covers more of the scale underneath.
+Row spacing and travel speed stay fixed. Roughness runs from 0 (the polished default) to 1. The host owns all
 lighting. The fixture puts the strip inside a LightFrame and the pointer outside
 it, at z +95 px with a radius of 640 px and intensity 0.9. Place native copy
 and controls as siblings above the background. The shader’s rectangle child
@@ -73,7 +73,8 @@ paint, including color edits.
 
 Measured November 27, 2026 on an Apple M2 Max in Chrome 158 with WebGPU/Metal.
 Each case used three interleaved warmed runs of 65 animation callbacks with
-WebGPU timestamps at the default overlap of 1. The strip was on and the pointer inactive. The identity
+WebGPU timestamps using the original study settings (52 px pitch, overlap 1,
+speed 1×, wave amplitude and frequency 1×, roughness 0.35). The strip was on and the pointer inactive. The identity
 view uses the same solid input, lighting dependencies and phase updates.
 Each timing pair is median / p95 in milliseconds. The GPU frame span covers the
 first to last timestamped pass grouped by browser animation callback.

@@ -398,6 +398,11 @@ impl HomePage {
             include_str!("steerable_section.rs"),
         );
         steerable_sources.extend(get_started_sources());
+        steerable_sources.push(ExampleSource {
+            label: "snakeskin/scales.wgsl".into(),
+            language: "wgsl".into(),
+            code: include_str!("../../examples/fixtures/snakeskin/src/scales.wgsl").into(),
+        });
         self.steerable_sources.set(steerable_sources);
         let mut runtime_sources = section_sources(
             "runtime_section.pax",

@@ -1,5 +1,5 @@
 <Group width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+    <ImportSettings><SiteTheme light_mode=false/></ImportSettings>
     <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=80px
         width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
         ///@reader.h2
@@ -7,15 +7,26 @@
         <Text class="editorial_lead" width=100%>Pax gives AI models an intuitive, powerful language for building detailed interactions, content, animations, shaders, games, and more.</Text>
         <Text class="editorial_body" width=100%>Try it: paste this prompt into Codex or Claude Code.</Text>
         // The reader gets a usable starter; the live card picks an idea on mount.
-        <GetStarted light_mode={self.light_mode} width=100% height={(self.prompt_height)px}
+        // Give staged mounting a visible box until the card reports its measured height.
+        <GetStarted light_mode=false width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
             ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
             prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
     </Stacker>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
-    <Rectangle class="site_ink" width=100% height=100%/>
+    ///#ignore
+    <LightFrame width=100% height=100% _raycastable=false>
+        <Snakeskin id=steerable_skin width=100% height=100% opacity=75% visible=bind:skin_visible/>
+        if @gpu && self.skin_visible {
+            <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px rotate=90deg
+                z=158px radius=1400px intensity=1.65 color=rgb(252,251,249)/>
+        }
+    </LightFrame>
 </Group>
 
 @settings {
     @mount: mount
     @pre_render: measure
+    if self.reduced_motion {
+        #steerable_skin { speed: 0.0 }
+    }
 }

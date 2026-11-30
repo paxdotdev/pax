@@ -27,14 +27,14 @@ pub struct Snakeskin {
     pub base_color: Property<Color>,
     /// Distance between successive rows along the body, in local logical pixels (20–120).
     pub scale_pitch: Property<f64>,
-    /// How far scale tips cover the next row (0–2, default 1). Zero gives edge-to-edge rows.
+    /// How far scale tips cover the next row (0–2, default 0.2). Zero gives edge-to-edge rows.
     pub scale_overlap: Property<f64>,
     /// Travel multiplier (0–16). At 1× a scale pitch passes in four seconds.
     /// Zero holds the current pose while the skin continues to respond to light.
     pub speed: Property<f64>,
-    /// Bend size relative to the default (0–2). Zero allows straight travel.
+    /// Bend amplitude in multiples of the reference wave (0–2). Zero allows straight travel.
     pub wave_amplitude: Property<f64>,
-    /// Bend frequency relative to the default (0.25–3). Doubles the number of
+    /// Bend frequency in multiples of the reference wave (0.25–3). Doubles the number of
     /// bends per length and their passage rate at 2× while retaining travel speed.
     pub wave_frequency: Property<f64>,
     /// Highlight width, from polished (0) to satin (1).
@@ -52,12 +52,12 @@ impl Default for Snakeskin {
     fn default() -> Self {
         Self {
             base_color: Property::new(Color::from_hex("101012")),
-            scale_pitch: Property::new(52.),
-            scale_overlap: Property::new(1.),
-            speed: Property::new(1.),
-            wave_amplitude: Property::new(1.),
-            wave_frequency: Property::new(1.),
-            roughness: Property::new(0.35),
+            scale_pitch: Property::new(43.),
+            scale_overlap: Property::new(0.2),
+            speed: Property::new(3.125),
+            wave_amplitude: Property::new(0.2),
+            wave_frequency: Property::new(1.15),
+            roughness: Property::new(0.),
             full_resolution: Property::new(false),
             identity: Property::new(false),
             visible: Property::new(false),

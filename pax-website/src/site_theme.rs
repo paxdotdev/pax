@@ -282,15 +282,24 @@ mod tests {
     }
 }
 
-/// Share one 30 Hz phase across visible pool-floor buttons. An OS preference change
+#[cfg(feature = "app")]
+pub(crate) struct ReducedMotion(pub LocalProperty<bool>);
+#[cfg(feature = "app")]
+impl Store for ReducedMotion {}
+
+/// Share the OS motion preference and a 30 Hz phase across visible pool-floor buttons. An OS preference change
 /// disconnects the runtime clock so a frozen face can reuse its retained output.
 #[cfg(feature = "app")]
-pub(crate) fn connect_button_clock(ctx: &NodeContext) {
+pub(crate) fn connect_motion(ctx: &NodeContext) {
     let phase = LocalProperty::new(0.);
     let millis = ctx.elapsed_millis.clone();
+    let reduced_motion = LocalProperty::new(false);
+    ctx.provide_store(ReducedMotion(reduced_motion.clone()))
+        .expect("website owns its motion preference");
     let set_motion = {
         let phase = phase.clone();
         move |reduced: bool| {
+            reduced_motion.set_if_neq(reduced);
             let held = phase.get();
             if reduced {
                 phase.replace_with(LocalProperty::new(held));
@@ -301,7 +310,8 @@ pub(crate) fn connect_button_clock(ctx: &NodeContext) {
                 // A plain computed phase is lazy while there are no visible consumers.
                 phase.replace_with(LocalProperty::computed(
                     move || {
-                        held + (millis.get().saturating_sub(start) * 30 / 1000) as f64 * (1.25 / 30.)
+                        held + (millis.get().saturating_sub(start) * 30 / 1000) as f64
+                            * (1.25 / 30.)
                     },
                     &deps,
                 ));

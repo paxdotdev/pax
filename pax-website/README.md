@@ -244,7 +244,10 @@ offscreen and resumes from the held pose. CPU rendering uses the plain cloth col
 The language introduction and Increment Cube share a solid black background.
 Copy retains the page gutters. Desktop opens the cube's source drawer by default;
 compact layouts stack the cube and inline source with an expand action.
-“Delightfully steerable” follows the toolkit carousel. It uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
+“Delightfully steerable” follows the toolkit carousel. Its dark snakeskin background
+takes a grazing strip light scoped to the section and the route’s pointer light.
+The text and card use the dark palette in either site theme. Reduced motion holds
+the pose, and CPU rendering uses the same near-black base color. It uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
 “Inspired by web technologies” and the Paxflix showcase share one full-width pressed-glass wall
 in `RuntimeSection`. The text, live tablet, device links, and source drawer sit

@@ -1181,24 +1181,24 @@ in your component module.
 ```pax
 <LightFrame width=100% height=480px>
     <Snakeskin width=100% height=100% base_color=rgb(16,16,18)
-        scale_pitch=52.0 scale_overlap=1.0 speed=1.0
-        wave_amplitude=1.0 wave_frequency=1.0 roughness=0.35/>
+        scale_pitch=43.0 scale_overlap=0.2 speed=3.125
+        wave_amplitude=0.2 wave_frequency=1.15 roughness=0.0/>
     <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px
         rotate=90deg z=158px radius=1400px intensity=1.65/>
 </LightFrame>
 ```
 
 `scale_pitch` measures the distance between rows along the body in logical
-pixels. A wider panel reveals more scales. `scale_overlap` (0–2, default 1)
+pixels and defaults to 43. A wider panel reveals more scales. `scale_overlap` (0–2, default 0.2)
 adjusts how far the tips cover the following row at that pitch. At 0 the rows
 meet edge to edge. Higher values expose less of each underlying scale.
 
-At `speed=1.0` the skin travels one pitch in four seconds. Zero holds the
-current pose, and values through 16 speed up both travel and bending. `wave_amplitude` (0–2, default 1) controls the bend
+The default `speed=3.125` moves one pitch every 1.28 seconds. At 1× it takes four seconds. Zero holds the
+current pose, and values through 16 speed up both travel and bending. `wave_amplitude` (0–2, default 0.2) controls the bend
 and rib excursion. Zero gives straight travel. `wave_frequency` (0.25–3,
-default 1) controls how closely the bends follow each other. At 2× the bends
+default 1.15) controls how closely the bends follow each other. At 2× the bends
 are half as far apart and pass twice as often at the same travel speed. Scale
-spacing is still set by `scale_pitch`. `roughness` ranges from 0 (tight glints) to 1
+spacing is still set by `scale_pitch`. `roughness` ranges from 0 (the polished default) to 1
 (broader reflections). The lights belong to the host. For pointer tracking,
 move an eligible point light over the panel, as demonstrated in the fixture.
 Lights can still move over a held pose.
