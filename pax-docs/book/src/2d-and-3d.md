@@ -1,0 +1,392 @@
+# 2D & 3D
+<!-- summary: Extend a flat interface with depth, tilted surfaces, solids, lighting, and camera projection in the same scene. -->
+<!-- tags: 2d, 3d, spatial, orthographic, perspective, camera, depth, lighting -->
+
+A 2D scene is the flat case of Pax's spatial model. Each element has a local
+XY plane; a flat interface arranges those planes at Z=0. The default view is
+**orthographic**: distance from the viewer does not make an object smaller.
+With no tilt or depth, this gives the familiar layout described in
+[Layout & Responsiveness](layout-responsiveness.md).
+
+You can introduce 3D a piece at a time. Tilt a card, put a solid beside a
+paragraph, or rotate a group containing live controls. They remain part of
+the same template, with the same layout, bindings, events, and component state.
+There is no separate scene wrapper to enter.
+
+Depth and perspective are independent choices. A tilted card is spatial even
+under the default orthographic view. A perspective camera adds the effect of
+nearer objects appearing larger; it can project an otherwise flat interface too.
+
+## Add depth to a flat interface
+
+<a id="rotating-flat-surfaces-in-3d"></a>
+
+Enable the default-off `3d` feature on your application's `pax-kit` dependency:
+
+```toml
+pax-kit = { version = "0.39.1", features = ["3d"] }
+```
+
+This enables spatial transforms, depth composition, 3D primitives, and camera
+authoring. Ordinary 2D transforms and planar lighting work without it. Use the
+GPU renderer for geometric depth; see [renderer limits](#platform-and-renderer-limits).
+
+For example, keep a heading flat while tilting a card containing a native textbox:
+
+```pax
+<Text x=24px y=24px width={100% - 48px} height=36px>A little depth</Text>
+<Group width=320px height=180px x=50% y=50%
+    rotate_x=12deg rotate_y=-30deg z=40px>
+    <Textbox x=20px y=70px width=280px height=40px text="Edit on a tilted surface"/>
+    <Rectangle width=100% height=100% fill=rgb(20, 125, 120)/>
+</Group>
+```
+
+The textbox stays editable. Moving or rotating the Group preserves its mounted
+controls and their state. The heading continues to use ordinary 2D placement.
+
+| Property | Effect |
+| --- | --- |
+| `rotate` | Rotates in the XY plane, around Z. |
+| `rotate_x`, `rotate_y` | Tilts the element out of that plane. |
+| `z` | Moves it along its parent's depth axis. |
+| `position=[x, y, z]` | Sets all three placement axes together. |
+
+The spatial properties default to zero. `z` accepts numbers, pixels, and
+absolute expressions such as `{20px + offset}`, but not percentages. Positive
+Z points toward the default viewer. A tilted parent also tilts its descendants'
+coordinate axes, so a child's Z movement follows that parent's orientation.
+
+### Layout stays local
+
+Width, height, percentages, padding, and anchors still describe each element's
+local layout. Tilting a 320-pixel card does not change its layout width, even
+though its projection becomes narrower. Stackers and autosize do not reserve
+space for its full transformed silhouette.
+
+Rotation uses the existing anchor. Scale and skew act in the element's plane,
+followed by X, Y, and Z rotation, then placement in the parent. With the default
+orthographic view, changing Z alone changes depth without changing size.
+
+Rectangle and Ellipse remain flat surfaces when tilted. To give an object
+volume, use a [3D primitive](#3d-primitives).
+
+Flow measurement follows local placement: rotating an ancestor does not change
+a child's measured X/Y extents, even when the child has nonzero Z or the ancestor
+turns edge-on. Changes to local size, position, padding, and container placement
+still update the measurement.
+
+## Depth and overlap
+
+Geometric depth determines which surface is in front, including where tilted
+surfaces intersect. Content in the same plane keeps Pax's
+[earlier-sibling-on-top order](template-language.md#element-order). Rotating a
+shared Group keeps its coplanar children together; tilting a child independently
+or moving it out of that plane can separate it.
+
+A `CuboidFace` marking does not need a Z offset to stay above its face fill.
+Keep depth ranges proportionate to the scene; arbitrarily distant backdrops
+reduce the precision available for depth comparisons.
+
+Viewed from behind, a surface's coplanar layer stack reverses. An opaque
+background therefore hides the labels and controls on its front. Edge-on
+surfaces cannot receive pointer input; invalid poses disappear until corrected.
+
+Input follows the projected geometry. Use
+[`ctx.local_point(...)`](event-handling-rust.md#events-and-coordinates) when a
+handler needs coordinates in an element's local space.
+
+Try [Spatial Workbench](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/spatial-workbench)
+for intersecting surfaces, live controls, clipping, and camera controls:
+
+```sh
+pax-cli run --path examples/fixtures/spatial-workbench --target web
+```
+
+The fixture commands in this article run from the Pax repository root.
+
+## 3D primitives
+
+<a id="cuboids-with-live-face-content"></a>
+
+[`Cuboid`](api/pax-std/drawing/cuboid.md) supplies six rectangular faces.
+`CuboidFace` places live content on a chosen side; resizing or rotating the
+solid keeps that content mounted. Width and height use ordinary layout, and
+`depth` supplies its absolute Z extent. For route-driven turns, see
+[`RouteCuboid`](routing.md#cuboid-route-transitions).
+
+Opaque solid-color Cuboids can share GPU geometry and draw together while
+keeping independent transforms, materials, and hit targets. Other fills use
+the face-rendering path; changing these properties preserves mounted face content.
+
+### Turn a circuit board over
+
+Drag the circuit board sideways to turn it over. The packages, copper traces,
+and solder joints share one parent rotation. Notice how the package labels
+disappear on the reverse and the lettering on the back becomes readable:
+it is attached to the PCB's back face. On a CPU renderer the example shows
+a static front view.
+
+<pax-example
+  path="circuit-board"
+  title="Circuit board: rotate a 3D assembly"
+  height="520"
+  files="src/circuit_board.pax,src/circuit_package.pax,src/circuit_pin.pax,src/circuit_board.rs,src/circuit_motion.rs">
+</pax-example>
+
+### Opaque curved solids
+
+`Ellipsoid` supplies a curved volume. Width and height follow normal layout;
+`depth` is an absolute logical-pixel extent centered on local Z=0, defaulting
+to 100px. Equal extents produce a sphere.
+
+```pax
+<LightFrame width=100% height=100%>
+    <Ellipsoid x=50% y=50% width=240px height=180px depth=200px
+        rotate_y=25deg z=-40px
+        color=rgb(239, 167, 77) material={Material::glossy(0.35)} />
+    <LightSource x=20% y=10% z=400px radius=1500px intensity=2.0 />
+    <AmbientLight intensity=0.4 />
+</LightFrame>
+```
+
+In orthographic views, small ellipsoids automatically use a lower-detail mesh
+when its projected error stays below 0.25 logical pixels. Rendering, picking,
+and native-control coverage use the same selected mesh. Perspective views keep
+the full-detail mesh.
+
+A panel can intersect the volume: the solid hides only the portions behind
+its surface. Rendering, native-control occlusion, and pointer depth follow
+the same geometry. Clips and camera near/far planes cut the surface without
+adding caps.
+
+Ellipsoid accepts one opaque `color` and a `material`, unlit by default.
+Use `Material::matte()` or another lit material to respond to scene lights.
+It does not wrap live children onto its curved surface. Non-positive or
+non-finite dimensions and singular poses have no coverage.
+
+Node/group opacity can [fade the assembled solid](#spatial-group-fades).
+Translucent surface colors and alpha-masked solid content are unsupported
+and omit the ellipsoid with a diagnostic. CPU rendering also omits it.
+Transparent shells and arbitrary concave meshes are unsupported.
+
+Try [Surface / Solid](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection)
+for depth, clipping, rotation, and live controls:
+
+```sh
+pax-cli run --path examples/fixtures/solid-intersection --target web
+```
+
+## Controlling the root camera
+
+Declare one `@camera` block beside the root template and settings to pan,
+zoom, or rotate the view. Values can be literals, reactive expressions, or
+inline `@timeline` tracks. Orthographic projection is the default:
+
+```pax
+@camera {
+    position: [50%, 50%, 0px]
+    zoom: 1.2
+    rotate_y: 15deg
+}
+```
+
+Defaults are `position: [50%, 50%, 0px]`, zero rotations, and `zoom: 1`.
+X/Y percentages use the root's dimensions without inferring an element anchor.
+`x`, `y`, and `z` override their axes in `position`; `[x, y]` sets depth to zero.
+Depth accepts numbers or pixels. `rotate` is Z rotation, applied after X and Y.
+
+The camera centers its view in the viewport. Increasing camera X moves the
+scene left; increasing zoom magnifies it around the view center. Z alone
+does not change orthographic size.
+
+For reactive control, declare `pan: Property<f64>` and `zoom: Property<f64>` on
+the root Rust component, initialize zoom to `1.0`, and bind:
+
+```pax
+@camera {
+    position: {[50% + (pan)px, 50%]}
+    zoom: {zoom}
+}
+```
+
+Only the **mounted application root** activates its camera. A declaration
+on an embedded child remains dormant. Invalid values use the default view
+with a diagnostic and recover when corrected; zoom must be finite and positive.
+
+Camera changes affect rendering, clipping, depth, and input mapping while
+preserving mounted controls. Local layout, autosize, scroll-content size,
+and `@viewport` dimensions stay unchanged. Simultaneous cameras and independent
+component viewports are unsupported.
+
+### Experimental perspective
+
+Give a perspective camera a positive Z position to view content around Z=0.
+The camera looks along its local negative Z axis:
+
+```pax
+@camera {
+    projection: CameraMode::Perspective
+    position: [50%, 50%, 600px]
+    vertical_fov: 60deg
+    near: 1px
+    far: 10000px
+    zoom: 1.0
+}
+```
+
+`projection` accepts `CameraMode::Orthographic` or `CameraMode::Perspective`.
+Lens fields accept reactive expressions. `vertical_fov` defaults to 60 degrees
+and must be strictly between 0 and 180. `near` and `far` are positive camera-space
+distances, defaulting to 1 and 10000 logical pixels, with `near < far`.
+Geometry is clipped at those distances. Invalid lens values temporarily
+restore the default orthographic view with a diagnostic.
+
+Set the camera's Z position explicitly. Moving it backward changes relative
+sizes and parallax. Increasing `zoom` narrows the effective field of view
+without moving the camera. Neither operation changes layout dimensions.
+Spatial Workbench has projection, field-of-view, and dolly controls for
+exploring these differences. See [platform support](#platform-and-renderer-limits)
+before using perspective in a shipped interface.
+
+## Spatial lighting
+
+[Materials and lights](drawing-styling.md#lighting-and-materials) extend to
+spatially transformed surfaces. A lit surface responds to its world position
+and facing. One paint can therefore shade differently on each side of a Cuboid;
+an Ellipsoid uses smooth normals across its curved surface.
+
+```pax
+<LightFrame width=100% height=100%>
+    <Cuboid x=50% y=50% width=240px height=200px depth=160px
+        rotate_x=-18deg rotate_y=-30deg
+        fill={paint: rgb(228, 170, 81), material: {Material::glossy(0.45)}} />
+    <Group width=100% height=100% rotate_y=20deg>
+        <LightSource x=40% y=20% width=1px height=1px
+            z=350px radius=900px intensity=1.8 />
+    </Group>
+</LightFrame>
+```
+
+A light's `z` belongs to its parent's coordinate frame. Rotating that parent
+moves the light through all three axes. A directional light's `direction`
+also follows the parent's orientation. Radius remains a distance in world
+pixels; scaling the parent does not scale the authored radius. LightFrame
+continues to determine which descendants a light can reach.
+
+The camera determines the viewing direction used for reflections. Back faces
+retain their oriented normals, so lighting is not automatically two-sided.
+Native text, controls, and bitmap Images keep their unlit appearance.
+Cast shadows and texture-map material inputs are unsupported.
+
+Try [Light / Space](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/light-space)
+for a lit solid with live controls and a moving light:
+
+```sh
+pax-cli run --path examples/fixtures/light-space --target web
+```
+
+## Spatial composition
+
+A Frame or ordinary Mask remains a projected aperture over its descendants.
+It clips their visible result without flattening their depth or becoming a
+clipping volume. An Ellipsoid can also supply a
+[painted alpha-mask source](compositing-effects.md#painted-alpha-masks).
+
+### Spatial group fades
+
+`opacity` fades the assembled appearance: the hidden back of an opaque solid
+stays hidden as it fades. Overlapping opaque children of a Group behave the
+same way. Color alpha is a separate paint operation.
+
+```pax
+<Group width=100% height=100% opacity=50%>
+    <Ellipsoid x=50% y=50% width=220px height=260px depth=180px
+        z=50px color=rgb(239, 167, 77) />
+    <Rectangle x=50% y=50% width=360px height=240px
+        fill=rgb(246, 239, 216) />
+</Group>
+```
+
+Within one canvas layer, outside GPU content keeps its geometric depth during
+the fade. An outside panel between a group's front and rear surfaces becomes
+visible without making the hidden rear surface show through the front.
+
+Complex overlapping fades have a bounded rendering budget. If an assembly
+exceeds it, the renderer warns and draws that GPU assembly opaque at
+intermediate opacity values; zero opacity still hides it. Simplify overlapping
+fades or fade a shared ancestor if you reach this limit.
+
+Native text and controls remain mounted, with their own platform opacity and
+[native compositing limits](compositing-effects.md#native-compositing).
+Opacity alone does not disable pointer or keyboard input.
+
+### Filters flatten depth
+
+With `3d` and `shaders` enabled, a shader container resolves its subtree's
+internal depth before filtering. Its result is a flat image on the container's
+plane. Outside surfaces intersect that plane, rather than the original depths
+of the filtered children. A nested shader result is a plane in its outer capture.
+
+```pax
+<GaussianBlur width=320px height=240px rotate_y=18deg radius=5.0>
+    <Ellipsoid x=50% y=50% width=180px height=180px depth=120px
+        color=rgb(75, 212, 184)/>
+    <Rectangle x=50% y=50% width=240px height=100px rotate_y=-30deg
+        fill=rgb(65, 111, 191)/>
+</GaussianBlur>
+```
+
+Logical hit testing still uses the descendants' original geometry. Native
+occlusion also uses pre-effect coverage, so keep native text and controls
+outside the capture. An alpha mask may mask a shader's planar output, but
+cannot directly mask a solid inside the capture. Shader effects inside
+detached mask sources are unsupported.
+
+Under perspective, shader sampling stays local to the container and follows
+the camera's near/far clipping. A blur radius therefore follows the surface's
+local units. Detached vector alpha-mask sources also follow camera projection;
+their feathering remains measured in the consuming canvas's logical pixels.
+See [Shader containers](compositing-effects.md#experimental-shader-containers)
+for the general capture and filtering rules.
+
+## Platform and renderer limits
+
+Spatial rendering is experimental. Choose the target and renderer deliberately:
+
+| Capability | Support |
+| --- | --- |
+| Geometric depth and Ellipsoid | GPU renderer. CPU projects flat transforms in document order and omits Ellipsoids. |
+| Perspective | GPU web, macOS, and iOS. CPU and native Windows, Linux, and Android use the default orthographic view with a diagnostic. GPU browsers on those systems support perspective. |
+| Native controls on projected surfaces | Controls keep their mounted state. Perspective support does not establish full assistive-technology coverage or support for separately hosted menus, popovers, and keyboard suggestion UI. |
+
+Depth composition operates within a canvas layer. It does not resolve arbitrary
+native/native intersections or depth across independently composited Scroller
+layers. Native surfaces retain separate opacity and platform-popup limits.
+
+On native Windows and Linux, a collapsed or edge-on native parent hides its
+native subtree and suspends input until placement recovers. Switching from an
+unsupported perspective view back to orthographic restores the authored camera
+pose and zoom.
+
+## Engine integrations
+
+<a id="spatial-math-for-engine-integrations"></a>
+
+For custom Rust integrations, the [camera API](api/pax-runtime-api/camera.md)
+provides projection and picking; [spatial math](api/pax-runtime-api/math/spatial.md)
+provides `Transform3`, `Point3`, and `Plane3`. Creating a Rust `Camera` does not
+select the live scene camera; use the root `@camera` declaration for that.
+
+`NodeInterface::spatial_geometry()` exposes retained world geometry, while
+`local_transform_and_bounds()` exposes local placement. These are engine-owned
+reactive properties: inspect or subscribe without replacing their bindings.
+See the [runtime spatial API](api/internal/pax-runtime/spatial.md).
+
+## Read more
+
+- [Layout & Responsiveness](layout-responsiveness.md): local bounds, anchors, and containers.
+- [Drawing & Styling](drawing-styling.md#lighting-and-materials): materials and light resources.
+- [Compositing & Effects](compositing-effects.md): clipping, masks, and filters.
+- [Animation & Motion](animation-motion.md): animate the same properties over time.
+- [Routing](routing.md#cuboid-route-transitions): live route transitions with RouteCuboid.

@@ -49,7 +49,7 @@ GPU rendering is required for geometric depth. Native/native and distinct
 Scroller-layer intersections retain platform limitations. This fixture has no
 authored lights; its face colors are explicit paints. The Light / Space fixture
 demonstrates spatially lit materials. See the
-[camera guide](../../../pax-docs/book/src/layout-responsiveness.md#controlling-the-root-camera)
+[camera guide](../../../pax-docs/book/src/2d-and-3d.md#controlling-the-root-camera)
 for camera support outside this route shell.
 
 `RouteCuboid` is exported by `pax-kit`, alongside `Route`, `RouteCard`, and

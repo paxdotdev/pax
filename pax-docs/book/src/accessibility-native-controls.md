@@ -363,8 +363,8 @@ shader-expanded pixels do not define a new pixel-exact interaction contract.
 A shared spatial group fade preserves internal opaque cutouts: a covered control
 stays covered while its assembly fades. Independent native/canvas transparency
 keeps the platform approximation. See
-[spatial group fades](layout-responsiveness.md#spatial-group-fades) and
-[opaque curved solids](layout-responsiveness.md#opaque-curved-solids).
+[spatial group fades](2d-and-3d.md#spatial-group-fades) and
+[opaque curved solids](2d-and-3d.md#opaque-curved-solids).
 
 ## Accessibility today
 

@@ -798,10 +798,10 @@ The runtime retains node-local placement and unprojected world geometry before
 deriving the current 2D presentation. Prepared geometry records carry that
 world geometry alongside their canvas-space coverage. This keeps plane
 inspection independent of surface ownership and opacity scopes. The experimental
-orthographic spatial path projects flat surfaces for native presentation and
+spatial path projects flat surfaces for native presentation and
 partitions GPU composition where their geometric depth order changes. Existing
 2D trees retain the affine path. See
-[Rotating flat surfaces in 3D](layout-responsiveness.md#rotating-flat-surfaces-in-3d)
+[Rotating flat surfaces in 3D](2d-and-3d.md#rotating-flat-surfaces-in-3d)
 for authoring and current backend/compositing limits.
 
 For example, a Rectangle can be drawn into a graphics layer while a Textbox

@@ -65,7 +65,7 @@ world normals and the active camera.
 Full macOS assistive-technology workflows and native menus/popovers remain
 unqualified under perspective. CPU renderers diagnose
 perspective as unsupported and display the default orthographic view. See the book's
-[spatial authoring guide](../../../pax-docs/book/src/layout-responsiveness.md#rotating-flat-surfaces-in-3d).
+[spatial authoring guide](../../../pax-docs/book/src/2d-and-3d.md#rotating-flat-surfaces-in-3d).
 
 The root `@camera` block binds reactive position and zoom. **Pan camera** shifts
 the view by 80 logical pixels; **Zoom out** moves between 1× and 0.8×. Both ease

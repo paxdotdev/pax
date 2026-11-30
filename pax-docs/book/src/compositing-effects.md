@@ -477,8 +477,8 @@ the container's opacity to fade its assembled canvas artwork. See
 Independent sibling fades still overlap using source-over; complementary
 opacities do not keep a crossfading silhouette fully opaque. Spatial GPU groups
 preserve internal opaque occlusion while fading, including a bounded form of
-outside depth interleaving; see [Spatial group fades](layout-responsiveness.md#spatial-group-fades)
-for its scene-view budget and native-surface limits.
+outside depth interleaving; see [Spatial group fades](2d-and-3d.md#spatial-group-fades)
+for rendering and native-surface limits.
 
 **Current backend limits:** both renderers compose each canvas portion
 separately. Live native text and controls, and content in separate native
@@ -555,7 +555,7 @@ caret and selection updates as coverage changes. Read-only Text under affine
 presentation uses snapshots that consume the same coverage, including fully
 hidden pixels and partial opacity; changing text reapplies the mask to the new
 snapshot. Experimental perspective hosts keep their native content live; see
-[perspective support](layout-responsiveness.md#experimental-perspective).
+[perspective support](2d-and-3d.md#experimental-perspective).
 
 Safari and iOS WebKit apply native punch-through coverage directly through CSS
 when it is exactly one opaque, axis-aligned rectangle. This includes a panel
@@ -964,8 +964,6 @@ detached mask sources are also unsupported. WGPU executes the shader; Vello CPU 
 without applying the filter, as described below. The first target is web WebGPU, with
 Metal pixel tests covering the shared renderer.
 
-<a id="spatial-filter-composition"></a>
-
 Custom shader primitives can request scene lighting by setting
 `ShaderEffect.lighting = Some(ShaderLighting::default())`; use `None` for filters
 that do not need it. The runtime supplies the container's world plane, scoped
@@ -1058,30 +1056,11 @@ This is a web/WGPU study, not a texture-map material or backdrop-refraction API;
 CPU treatment is deferred. See the fixture's
 [controls and limitations](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/rain-pane).
 
-With `3d` and `shaders` enabled, a shader container resolves the internal depth
-of its subtree before filtering. Its result is a flat image on the container's
-plane. Outside surfaces and solids intersect that plane, including when it is
-tilted; they do not interleave with the filtered descendants' original depths.
-This applies to nested shader containers too: the inner result is a plane in
-the outer capture. Node/group fades inside the capture use the same bounded
-spatial compositor as the main canvas.
+<a id="spatial-filter-composition"></a>
 
-```pax
-<GaussianBlur width=320px height=240px rotate_y=18deg radius=5.0>
-    <Ellipsoid x=50% y=50% width=180px height=180px depth=120px
-        color=rgb(75, 212, 184)/>
-    <Rectangle x=50% y=50% width=240px height=100px rotate_y=-30deg
-        fill=rgb(65, 111, 191)/>
-</GaussianBlur>
-```
-
-Logical hit testing still uses the descendants' original geometry. Native
-occlusion retains the pre-effect geometry/coverage approximation described
-below; it does not adopt the filtered pixels or output plane. Keep native text
-and controls outside the capture. Ordinary `Mask` continues to act as a
-projected aperture without flattening its consuming content. An alpha mask
-may mask a shader's planar output, but cannot directly mask a solid inside
-the capture. Shader effects inside detached mask sources remain unsupported.
+Filtering a spatial subtree flattens its appearance onto the container's plane.
+See [Filters flatten depth](2d-and-3d.md#filters-flatten-depth) for how this
+affects outside surfaces, input, native occlusion, and perspective.
 
 Clips and opacity inside a shader container become part of its source image.
 Descendant masks affect only that captured layer; they do not clip or restore
@@ -1091,14 +1070,6 @@ own opacity applies after filtering. Nested containers run from the inside
 out. Filters may expand beyond layout bounds by their declared sampling
 support; an enclosing Frame clips that expansion. Layout and hit testing
 continue to use the original tree.
-
-With `3d` and a perspective `@camera`, shader sampling coordinates remain local
-to the effect container. The renderer projects those coordinates into the source
-capture and clips output at the camera's near/far planes. A blur radius therefore
-follows the surface's local units. Detached vector alpha-mask sources likewise
-project into their consuming canvas, including a scroller's content space;
-feathering remains measured in that canvas's logical pixels. Existing capture
-restrictions and allocation limits still apply.
 
 The filtered output carries the container's presentation order. Moving a subtree
 with a shader into an `Overlay` preserves the effect above ordinary page content,

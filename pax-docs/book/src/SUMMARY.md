@@ -10,6 +10,7 @@
 - [Primitives](primitives.md)
 - [Routing](routing.md)
 - [Layout & Responsiveness](layout-responsiveness.md)
+- [2D & 3D](2d-and-3d.md)
 - [Text, Fonts & Images](text-fonts-images.md)
 - [Drawing & Styling](drawing-styling.md)
 - [Accessibility & Native Controls](accessibility-native-controls.md)

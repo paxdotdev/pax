@@ -52,7 +52,7 @@ enables `3d` enables that shared runtime capability for the application; setting
 `default-features = false` elsewhere does not subtract it. Compare application
 footprints with separate builds rather than one workspace-wide all-feature run.
 The capability does not change backend limits: geometric depth and material
-lighting currently require WGPU. See [spatial surfaces](layout-responsiveness.md#rotating-flat-surfaces-in-3d).
+lighting currently require WGPU. See [spatial surfaces](2d-and-3d.md#rotating-flat-surfaces-in-3d).
 
 ## Targets and workstations
 

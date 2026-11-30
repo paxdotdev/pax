@@ -431,7 +431,7 @@ visible native controls stay interactive.
 
 This requires GPU spatial composition and the default orthographic camera.
 Custom camera projections and spatially rotated ancestors are unsupported.
-See [Cuboids with live face content](layout-responsiveness.md#cuboids-with-live-face-content)
+See [Cuboids with live face content](2d-and-3d.md#cuboids-with-live-face-content)
 for geometry and native-layer limits, or try the
 [Cuboid Router example](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/cuboid-router).
 

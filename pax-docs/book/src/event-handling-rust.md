@@ -703,7 +703,7 @@ origin and `(1, 1)` at the opposite corner. Multiply by `ctx.bounds_self.get()`
 when you need local layout units.
 
 The conversion accounts for transforms and ancestor scrolling. It also works
-for projected [3D surfaces](layout-responsiveness.md#rotating-flat-surfaces-in-3d).
+for projected [3D surfaces](2d-and-3d.md#rotating-flat-surfaces-in-3d).
 A transform or camera change does not itself generate a pointer move or change
 an existing capture target.
 

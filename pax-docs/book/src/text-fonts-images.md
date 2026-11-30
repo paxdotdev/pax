@@ -5,20 +5,14 @@
 <!-- summary: Give content a readable hierarchy, size and style native text, load fonts and image assets, and choose image fitting behavior. -->
 <!-- tags: text, fonts, images, assets, typography, wrapping -->
 
-A heading, a paragraph, and an image give an interface much of its character.
-They also bring their own constraints: a sentence can wrap, a font can arrive
-after the first frame, and a photograph has proportions worth preserving.
-
-This chapter covers those content decisions. It builds on the local bounds
-and containers in [Layout](layout-responsiveness.md), with examples you can
-place in a component's template. Keep `use pax_kit::*;` in its Rust file.
+Text and images give an interface much of its character. This chapter covers
+text sizing, font sources, and image fitting. The examples build on
+[Layout & Responsiveness](layout-responsiveness.md) and use `pax_kit::*`.
 
 ## Display text
 
-`Text` displays a string through the target's native text system. On web,
-that means DOM text; macOS, iOS, and iPadOS use the native text rendering
-provided by their chassis. Pax positions and composites that content alongside
-drawings and images.
+`Text` displays a string through the target's native text system, such as the
+browser's DOM. Pax positions and composites it alongside drawings and images.
 
 Use `style` to set the type's appearance. A title and a short description can
 share a family and color while differing in size and weight:
@@ -49,25 +43,16 @@ share a family and color while differing in size and weight:
 }
 ```
 
-`<Text>{self.title}</Text>` reads content from state. Body syntax assigns the
-existing `text` property; `text={self.title}` remains valid. See
-[text bodies](template-language.md#text-bodies) for multiline indentation and
-raw strings that preserve exact text.
-The same reactive bindings used for layout work here; see
-[Properties](state-properties.md#reading-and-updating-state) and
-[PAXEL](data-binding-expressions.md).
+`<Text>{self.title}</Text>` reads content from state; `text={self.title}` is
+also valid. See [text bodies](template-language.md#text-bodies) for multiline
+indentation and raw strings.
 
-`TextStyle` groups font, size, fill, underline, and alignment settings. Use
-pixel sizes such as `18px` for `font_size`: the current text patch expects a
-pixel value. Use a solid color for `fill`. Although its Rust type is `Paint`,
-native text currently receives only the first stop's color from a gradient.
-It does not accept vector Fill/Stroke stacks or per-layer materials; gradient
-paint mixtures crossfade those representative colors.
+`TextStyle` groups font, size, fill, underline, and alignment. Use pixel values
+for `font_size` and solid colors for `fill`. Native text reduces a gradient to
+its first stop's color and does not support vector fill/stroke stacks.
 
-Typography classes belong to their component's settings. For a shared type
-scale across components, see [Imported settings](template-language.md#imported-settings)
-and `ImportSettings`. Ancestor text styling is not a substitute for explicitly
-applying the intended style to each Text node.
+Apply the intended style to each Text node. For shared typography across
+components, use [Imported settings](template-language.md#imported-settings).
 
 ## Size and wrap text
 
@@ -91,13 +76,6 @@ spaces and newlines even when wrapping is enabled, including intentional
 indentation in a raw string or extra indentation in a framed body. Markdown
 retains the target renderer's own whitespace rules.
 
-On web and Apple targets, ordinary affine Text inside a Scroller retains its
-placement relative to that scroller. Moving the whole host does not republish
-each unchanged text transform or prepare its content and measurement again.
-Local text movement, width and content edits still update normally; spatial,
-camera-controlled, detached, and flight placement uses the conservative
-world-coordinate path. This is automatic and requires no template setting.
-
 Measurements can change when the string, width, style, or loaded font changes.
 Allow the layout to settle before relying on a measured size. A following
 element at a fixed `y` will not move just because the paragraph grew. Use an
@@ -119,19 +97,13 @@ to the left.
 
 ### First presentation on web
 
-New web `Text` nodes stay hidden while their requested font loads and their
-initial native measurement feeds back through layout. They remain mounted and
-measurable during this interval. Fixed-size text waits for its font but needs
-no autosize response. Once shown, text stays visible during later edits and
-layout changes; this is not a barrier for the whole scene or its canvases.
-Failed font loads use the browser fallback. A slow font can delay the first
-appearance of text that uses it.
+New web Text waits for its font and initial layout measurements before appearing.
+A slow font can delay its first appearance; a failed load uses the browser's
+fallback. Once shown, text stays visible during later edits and layout changes.
+Other scene content does not wait for it.
 
-Web builds discover literal web-font sources in templates/settings and start
-loading supported Google Fonts stylesheets alongside the cartridge. Each
-stylesheet is shared across weights and text nodes. This applies to debug and
-release builds. Fonts constructed by Rust or computed dynamically still load
-when first requested; the static catalog does not predict those values.
+Web builds start loading statically declared font stylesheets early. Fonts
+created dynamically load when first requested.
 
 ### Align content within its box
 
@@ -186,55 +158,26 @@ renderer approximation; it does not supply a missing font file. Oblique is
 accepted by the API, but the current Apple text path does not apply an oblique
 transformation.
 
-Supplying `family` without `url` keeps the URL empty. On Apple native targets,
-this resolves the installed family and its requested style and weight without
-starting a font download, in both debug and release builds. Omitting the entire font
-uses Pax's current default: Roboto. Web and Apple obtain that default through
-Google Fonts; Windows, Linux, and Android use the standard library's packaged Roboto
-normal and italic faces, including their weight variants. Set a family or
-source explicitly when you need a particular font version across every target.
-`Font::Web(family, url, style, weight)` remains the explicit longhand; the
-string and named-object forms describe the same public font type.
+Omitting the font uses Roboto. Web and Apple load it through Google Fonts;
+Windows, Linux, and Android use packaged normal and italic faces. Bundle a font
+when you need predictable offline availability or a specific version.
 
-The standard library's `ExampleHost` source drawer packages its Space Grotesk
-and JetBrains Mono faces through the ordinary shared asset inventory. These
-fonts no longer require a Google Fonts request. Asset discovery currently works
-per package, so applications using other `pax-std` components also carry the
-approximately 327 KiB of font files and licenses; browsers request a face only
-when it is used. The files are separate from Web's Wasm binary.
-
-For reactive font changes, use an expression that returns a complete
-`Font::Web(...)` value. Reactive fields inside the named-object shorthand
-currently fail during runtime property resolution. The
+For reactive font changes, return a complete
+`Font::Web(family, url, style, weight)` value. Reactive fields inside the
+named-object shorthand currently fail during property resolution. The
 [`native-text-style` fixture](https://github.com/paxdotdev/pax/blob/main/examples/fixtures/native-text-style/README.md)
 demonstrates switching weight and slant with the explicit form.
 
-On iOS/iPadOS and macOS, Pax currently creates native fonts at the authored
-size. It does not yet apply Dynamic Type or an equivalent accessibility
-text-size policy. Browser page zoom uses the browser's viewport and pixel
-scale; it is distinct from changing the native font's metrics. Test enlarged
-text and zoom on each shipping target rather than assuming native font
-rendering provides automatic accessibility scaling.
+Apple targets use the authored font size without Dynamic Type scaling. Browser
+zoom changes the page's scale. Windows and Linux respond to native text-size
+settings as described below.
 
 ### Fonts on Android
 
-The experimental Android host accepts installed families with an empty URL and
-bundled `.ttf` or `.otf` files using the same asset paths as images. Pax includes
-licensed Roboto normal and italic files for its exact default family/source
-pair in both Debug and baked Release packages. HTTPS TrueType/OpenType sources
-and simple `@font-face` stylesheets load asynchronously. Stylesheets select the
-closest weight/style face; WOFF and combining CSS Unicode-range subsets are
-unsupported. Bundle a complete font for predictable offline and multilingual
-coverage. Font weight and italic style use Android's typeface API; text
-measurement waits for the requested font or its fallback after a load failure.
-
-For system families, Pax first tries the exact name, then a lowercase Android
-alias if that lookup returns the default font. This lets names such as `Georgia`
-and `Arial` use the device's aliases while preserving installed families with
-mixed-case names. An alias does not install the named font: on the Android
-emulator, `Georgia` selects Noto Serif and `Arial` selects Roboto. Available
-families and substitutions can vary by device. Bundle a licensed font file
-with `url` when the design requires the actual face across platforms.
+The experimental Android host accepts installed families, bundled `.ttf` and
+`.otf` files, HTTPS font files, and simple `@font-face` stylesheets. WOFF and
+combining CSS Unicode-range subsets are unsupported. Bundle a complete font
+for predictable offline and multilingual coverage:
 
 ```pax
 <Text width=280px height=48px text="A native Android note"
@@ -242,21 +185,12 @@ with `url` when the design requires the actual face across platforms.
 />
 ```
 
-Put the licensed font at `assets/fonts/Manrope.ttf` and rebuild the APK after
-changing assets. See [Android packaging](targets-build-deploy.md#experimental-android).
+Put the licensed font at that path and rebuild the APK after changing assets.
+See [Android packaging](targets-build-deploy.md#experimental-android).
 
-HTTPS images also load off the UI thread. Downloads have a 16 MiB limit, a
-10-second connection/read timeout, and at most five HTTPS redirects. Decoded
-bitmaps have an 8192-pixel axis and 16-megapixel limit. A session deduplicates
-requests and uploads at most one decoded image per frame. The on-disk cache is
-bounded to 64 MiB; use versioned URLs when replacing remote content. Failed
-requests are logged and retried in a new session. Cleartext HTTP assets are
-unsupported. Include `android.permission.INTERNET` in Android permissions
-(the default) when using remote assets.
-
-The disk-cache limit is not a total image-memory budget. Uploaded source images
-remain in the runtime's image map for the session lifetime, so loading an
-unbounded sequence of distinct image URLs can continue growing process memory.
+System family names can resolve to device aliases, such as Arial to Roboto.
+An alias does not install the named typeface. Use a bundled font's actual family
+and file when the design depends on that face.
 
 <a id="fonts-on-experimental-desktop-hosts"></a>
 
@@ -271,114 +205,45 @@ app-relative URL for a bundled font file. Select the file's actual family:
 />
 ```
 
-Supply that licensed font file in the application's assets. Both desktop hosts
-also accept `/assets/fonts/Manrope.ttf` as a bundled-asset alias; it does not
-request a file from the operating system's root directory. The default Roboto
-family works offline without an explicit font declaration, including bold and
-italic styles on text and controls. Its two licensed font files add about 1 MiB
-to the Windows/Linux asset inventory; web and Apple application bundles do not include
-them. Other remote font files and stylesheet URLs
-remain unsupported; the built-in default is resolved to its packaged files,
-not downloaded at runtime. A custom source URL is never silently replaced.
+Supply the licensed font file in the application's assets. Both hosts also
+accept `/assets/fonts/Manrope.ttf` as an asset-root alias. The default Roboto
+works offline. Other remote font files and stylesheet URLs are unsupported.
 
-Windows direct Cargo builds embed a bounded font inventory and materialize a
-verified cache beside the executable before initializing WinUI. That path needs
-a writable executable directory with hard-link support. Put font redistribution
-notices beside their font files as `OFL.txt`, `OFL-<family>.txt`, `LICENSE`,
-`LICENSE.txt`, `COPYING`, or `COPYING.txt`; those notices travel with the fonts.
-The limits are 256 resources including notices, 16 MiB per file, and 64 MiB total.
-Existing files with mismatched content
-produce an error. CLI packages already contain the font resources and perform
-no startup extraction. Linux registers bundled fonts through Fontconfig.
-Loading another face of an existing family refreshes the selected font and
-requests remeasurement of automatic Text dimensions. Reusing an already loaded
-file does not continually invalidate those measurements.
+Windows honors the accessibility text-size setting independently of display DPI.
+Linux follows GTK's effective font resolution, which depends on the desktop's
+settings integration. Both remeasure automatic Text dimensions when native font
+metrics change.
 
-Linux follows GTK's effective font resolution. At its 96-DPI font baseline,
-an authored `18px` font remains 18 logical pixels; a font resolution of 144 DPI
-enlarges it to 27 logical pixels. GTK handles display scaling separately.
-When GTK reports changed font metrics, the host remeasures Text's omitted
-dimensions in the running app. Autosized parents and following content then
-use the new measurements, including when text shrinks again. Content and width
-changes also preserve automatic dimensions across updates.
+Larger text does not enlarge authored Pax widths and heights. Leave paragraph
+heights unspecified and use autosized parents when following content should
+move. Fixed boxes may overflow or clip enlarged glyphs. Check fresh launches
+and live text-size changes on the target desktop.
 
-This path has passed Debug and baked Release checks on GTK 4.14.5, plus the
-optional GTK 4.22.5 Flatpak runtime, using live X11 font-setting changes.
-Fresh launches at 144-DPI font resolution passed on all three configurations.
-Whether a desktop's large-text control supplies that setting depends on its
-GTK integration. The installed GTK settings portal also passed live
-100% → 150% → 100% changes through the optional Flatpak on headless Wayland,
-including intrinsic geometry and restoration in the same process. That isolated
-GSettings/portal check does not qualify a GNOME or KDE desktop's settings
-interface, physical monitor changes, or other portal providers.
-
-WinUI honors the Windows accessibility text-size setting independently of
-screen DPI. The Windows host remeasures Text's omitted dimensions after a live
-system text-size change, even when its content and width have not changed.
-Autosized containers can then grow and move following content using the new
-measurement. Repeated Text elements keep independent measurements.
-Native metric notifications also invalidate cached text measurements; retaining
-text placement while its Scroller moves does not suppress live text-size updates.
-
-Increasing text size does not automatically enlarge authored Pax widths and
-heights. Leave a paragraph's height unspecified and use an autosized parent
-when following content should move. An explicitly fixed 30px-high label keeps
-that height even when enlarged glyphs need more room; they may overflow or
-be clipped according to the target and clipping settings. Check both fresh
-launches and live setting changes at the text sizes the application needs to
-support.
-
-See [desktop setup and packaging](targets-build-deploy.md#experimental-windows-and-linux-desktop).
+See [desktop setup and packaging](targets-build-deploy.md#experimental-windows-and-linux-desktop)
+for deployment requirements.
 
 <a id="text-styling-on-experimental-desktop-hosts"></a>
 
 ### Text styling on Windows and Linux
 
-Windows uses WinUI text and controls; Linux uses GTK/Pango. Both accept uniform
-plain-text font family, size, weight, slant and solid foreground color, including
-alpha. They preserve native editing and selection while styles change. A font
-still needs to be installed or bundled as described above.
-
-A fully transparent plain `Text` fill keeps its content, measurement and native
-selection behavior. On Linux, `fill: rgba(0, 0, 0, 0)` makes unselected glyphs
-invisible while selected text still has GTK's native selection highlight.
-Changing the fill back to a visible color preserves the same native text control.
-
-On Windows, `Text` with `font_size: 0px` has no visible glyphs and measures zero
-on omitted dimensions. Explicit width and height still define its layout box.
-Changing to a positive size restores the text and remeasures omitted dimensions;
-its content and native identity remain intact throughout. This zero-size behavior
-is specific to `Text`, not a promise for every native form control.
+Both hosts support plain-text font family, size, weight, slant, solid color,
+underline, and block/line alignment. Native controls have some differences:
 
 | Capability | Windows | Linux |
 | --- | --- | --- |
-| Plain `Text` underline | Supported, including removing underline | Supported, including removing underline |
-| Plain `Text` block and line alignment | Separate horizontal/vertical block alignment and multiline line alignment | Separate horizontal/vertical block alignment and multiline line alignment |
-| Textbox font, color and horizontal line alignment | Native single-line and multiline editors | Native single-line and multiline editors |
-| Textbox underline | Not implemented | Supported, including new text inserted into an empty multiline editor |
-| Textbox vertical alignment | Native control content alignment; exact behavior remains control-specific | Single-line Entry keeps GTK's native vertical alignment; multiline vertical block alignment is not implemented |
-| Button, Dropdown and RadioList text | Font, foreground and underline through native labels | Font, foreground and underline through native labels |
-| Markdown / per-range rich text | Native styled runs for the [supported Markdown subset](#markdown-content) | Native styled runs for the [supported Markdown subset](#markdown-content) |
+| Textbox font, color, horizontal alignment | Supported | Supported |
+| Textbox underline | Unsupported | Supported |
+| Textbox vertical alignment | Control-specific | Native alignment for single-line input; unsupported for multiline input |
+| Button, Dropdown, RadioList text | Font, foreground, underline | Font, foreground, underline |
+| Markdown | [Supported subset](#markdown-content) | [Supported subset](#markdown-content) |
 
-Fixed Text bounds and glyph bounds are different. Alignment places the intrinsic
-text inside the authored box; it does not stretch glyphs. With `clip=false`,
-overflow can extend outside the box. Set `clip=true` for an explicit cutout and
-leave dimensions automatic when the layout should grow with the content.
-
-Windows does not implement `Text editable=true`; use `Textbox` for native text
-entry. Linux can switch Text to a native multiline editor and make it read-only
-again, but that retained editor does not implement vertical block alignment or
-`selectable=false`. Use plain Text for display-only content and Textbox for form
-input when these limits matter. Rich text is display-only: neither desktop host
-accepts `markdown=true` together with `editable=true`.
+Windows does not implement `Text editable=true`; use Textbox. Linux supports
+editable Text, but its retained editor does not implement vertical block
+alignment or `selectable=false`. Neither host supports editable Markdown.
 
 The [`native-text-style` fixture](https://github.com/paxdotdev/pax/blob/main/examples/fixtures/native-text-style/README.md)
-compares fixed-box alignment, reactive styling and editing without remounting.
-Check each control type used by an application. A styled closed Dropdown does
-not establish styling or clipping parity for its separate native popup surface.
-On Linux, the closed Dropdown's arrow follows the authored foreground color,
-so it remains visible with a contrasting custom background. Check its separate
-popup surface and disabled state with the theme used by the application.
+compares alignment, reactive styling, and editing. Check native popup surfaces
+separately from their closed controls.
 
 ### Load a font file on web
 
@@ -415,72 +280,42 @@ This requires an actual stylesheet declaring the matching family and its font
 assets. Generic `.css` source handling is web-only; check the Apple guidance below
 when sharing a template across targets.
 
-On web, statically discovered font stylesheets are registered early, without
-preloading every weight or language subset they declare. Relative and absolute
-URLs that resolve to the same source share a registration for the same family,
-style and weight. After registration,
-Pax checks whether the browser can draw the actual string with the available
-faces. A new label can use a ready face immediately. A string that needs another
-`unicode-range` subset waits for that subset. Autosized Text also waits for
-its current browser measurement before first presentation. A link font is
-requested only when the Text contains a link. Runtime-created fonts and
-changes in text content use the same loading path. Failed loads permit the
-browser's fallback font. Later changes do not hide an already-presented Text.
-
-Screenshot capture embeds registered font assets on demand so the serialized
-native overlay can render them. This work is separate from ordinary page startup;
-the first capture can take longer than subsequent captures.
+The browser selects faces using the actual text, including stylesheet
+`unicode-range` declarations. Text can use an already-ready face immediately;
+a string needing another subset waits for it. Autosized Text also waits for its
+current measurement before first presentation. See
+[First presentation](#first-presentation-on-web) for loading behavior.
 
 ### Bundle fonts for Apple targets
 
-macOS, iOS, and iPadOS package the project's `assets/` directory and register
-its `.ttf` and `.otf` fonts at app startup. Put a licensed font in
-`assets/fonts/`, then select its actual family and desired weight, for example
-`font: {family: "Manrope", weight: 800}` with Manrope installed in that bundle.
-No download URL is needed on Apple. This also works in release cartridges.
-`public/` is a web-only directory and does not participate in Apple packaging.
+macOS, iOS, and iPadOS register `.ttf` and `.otf` files from the project's
+`assets/` directory at startup. Select the font's actual family and weight,
+for example `font: {family: "Manrope", weight: 800}`. This works in debug and
+release builds. `public/` is web-only.
 
-Web still needs the asset URL. A shared declaration can use both the actual
-family and that URL: Apple resolves the already registered family, while web
-loads the asset. Browser-only family aliases do not establish names on Apple.
-Weights select available named faces or named instances of a variable font;
-verify the font supplies the requested weight. This does not expose arbitrary
-variation-axis controls.
+A shared declaration can include the family and web asset URL: Apple resolves
+the registered family while web loads the file. A browser-only family alias
+will not work on Apple, and an asset URL will not rescue an incorrectly named
+bundled family. Verify that the font supplies the requested weight; arbitrary
+variation-axis controls are not exposed.
 
-The native Apple loader also handles direct remote font files and the Google
-Fonts CSS path. It does not resolve relative URLs into bundle resources: a
-missing or incorrectly named bundled family will not be rescued by its URL.
-Verify your remote font source on every shipping target.
-
-Remote and web font loading is asynchronous. A fallback may appear first and then change
-the paragraph's metrics. Include first-load and unavailable-font cases in
-your checks, and make sure the files you ship or host permit that use.
+The Apple loader also accepts direct remote font files and Google Fonts CSS.
+Loading is asynchronous, so fallback text can appear first and change size when
+the font arrives. Check first-load and unavailable-font cases.
 
 ## Selection and editing
 
-Text is selectable by default and non-editable by default. `selectable=false`
-is useful for decorative labels that should not start a selection gesture.
-On macOS, ordinary selectable text uses a native label; editing and selectable
-Markdown use the native document text view. Pax chooses the representation
-automatically, and selection works with either `clip=true` or `clip=false`.
-Read-only text forwards wheel scrolling to its containing Scroller, including
-when the text is selected; `clip=true` clips the label without giving it an
-independent scroll position. Editable text can scroll within its editing area.
-An empty macOS editor retains its declared editing height, so the insertion
-point and input-method composition have room before any text is committed.
-Give an editor enough height for its font; `clip=true` still clips to its bounds.
+Text is selectable and non-editable by default. Use `selectable=false` for
+decorative labels that should not start a selection gesture.
 
-Selection is target-dependent: the current iOS/iPadOS path uses an interactive
-selection view for clipped text, while ordinary unclipped, non-editable text
-uses its static rendering path. Test selection on the device rather than
-assuming the property guarantees identical interaction everywhere.
-On macOS, both clipped and unclipped selectable Text use the native text view.
-Android uses native TextView selection for plain and formatted text, and its
-native editable buffer for `editable=true`. Editing Markdown exposes its
-authored source so typing does not erase the formatting markers.
-Application updates to Android `Textbox` and editable `Text` preserve the
-existing native editing buffer and clamp its selection to the updated text,
-so a keyboard can continue typing through the same input connection.
+On macOS, selection works with either `clip=true` or `clip=false`. Read-only
+text forwards wheel scrolling to its containing Scroller; editable text can
+scroll within its editing area. On iOS/iPadOS, non-editable text currently
+supports interactive selection only with `clip=true`.
+
+Android supports native selection and editing. Editable Markdown exposes its
+authored source. Desktop editing restrictions are listed
+[above](#text-styling-on-windows-and-linux).
 
 `editable=true` makes Text a native editing surface. Edits update that Text
 node's `text` property. Use an explicit two-way binding when the edited value
@@ -516,63 +351,32 @@ inline emphasis and other Markdown formatting:
     style={font: "Arial", font_size: 18px, fill: rgb(32, 40, 48)}>Keep **one observation** and *one question*.</Text>
 ```
 
-Web uses snarkdown; Apple uses its native inline Markdown path with whitespace
-preservation and a separate HTML compatibility path. Android uses its native Markdown renderer. Full block Markdown
-parity is not guaranteed. Start with simple formatting and verify richer content
-on each target. Body whitespace normalization happens before rendering; use a
-raw string expression for exact indentation or boundary newlines. Treat this as a
-trusted-content surface: the web path inserts rendered markup and does not
-provide a sanitization boundary for arbitrary user input. Leave `markdown`
-false for plain strings from users.
+Formatting support varies by target. Body whitespace normalization happens
+before rendering; use a raw string expression for exact indentation or boundary
+newlines. The web renderer does not sanitize arbitrary user input. Keep
+`markdown=false` for untrusted strings.
 
 On the web, `_style_link` controls the color and typography of Markdown
 links separately from the paragraph's `style`. Binding it to a theme updates
 already-mounted anchors in place; you don't need to change the Markdown
 string or replace the Text node.
 
-Windows and Linux share a Markdown parser and render its results using native
-text controls. Supported formatting includes emphasis, strong emphasis,
-strikethrough, inline code, paragraphs, headings, simple ordered/unordered lists, fenced
-code blocks, and links. Native selection and automatic measurement use the
-rendered text; style changes preserve inline formatting. These hosts also accept
-`ExampleHost`'s preformatted, syntax-colored source markup, including escaped
-characters, Unicode, blank lines, and fixed line spacing.
+- **Web and Apple:** start with inline emphasis and verify richer content on each
+  target. Full block-formatting parity is not guaranteed.
+- **Windows and Linux:** support emphasis, strikethrough, inline code, paragraphs,
+  headings, simple lists, fenced code, and links. Tables, inline images,
+  blockquotes, task lists, footnotes, horizontal rules, link titles, and complex
+  list items are unsupported. HTML support is limited to basic styled runs and
+  Pax's generated source markup. Unsupported constructs fail the desktop session;
+  correct the content and restart. Use ordinary Pax elements for richer layouts.
+- **Android:** supports CommonMark emphasis, headings, paragraphs, lists,
+  blockquotes, links, and code, plus strikethrough. Images show their alternative
+  text; use Image for artwork. Arbitrary HTML is displayed literally, apart from
+  Pax-generated source markup. Tables, footnotes, and math extensions are disabled.
 
-This is a defined subset, not a browser HTML renderer. Tables, inline images,
-blockquotes, task lists, footnotes, horizontal rules, and link titles are not
-implemented. Supported HTML elements are `span`, `pre`, `strong`/`b`, `em`/`i`,
-`u`, `s`/`del`, `code`, `a`, and `br`; attributes and CSS are limited to link
-`href`, opaque hexadecimal foreground colors, and the preformatted source
-layout used by `ExampleHost`. HTML anchors must stay within one Markdown
-paragraph, and a `pre` block must occupy the whole document. Headings, code or
-HTML blocks, and multiple paragraphs inside one list item need richer block
-layout and are not supported. Unsupported constructs fail the desktop session; correct the content
-and restart the application. Keep richer content on targets that implement it,
-or use ordinary Pax elements to lay it out.
-
-Desktop links accept application-relative destinations and `http`, `https`, or
-`mailto` URLs. Relative links use the native application's virtual router;
-absolute URLs go to the operating system. Other schemes are rejected. Editing
-rich text is not implemented; use `Textbox` or plain editable `Text` where the
-target supports it. Web and Apple retain their existing parsers, so richer
-formatting still needs target-specific checks.
-
-Android supports CommonMark emphasis, headings, paragraphs, lists, block quotes,
-links, and inline/fenced code, plus strikethrough. It measures the same native
-styled text that it displays. `wrap=false` preserves authored newlines while
-allowing long lines to overflow horizontally. Markdown links use the host's
-[navigation behavior](routing.md), including internal routes and Android Back.
-ExampleHost's source drawers preserve indentation, escaped characters,
-monospace text, and token colors.
-
-Markdown images display their alternative text on Android; use `Image` for
-images. Arbitrary HTML is displayed literally, apart from Pax's generated
-ExampleHost code markup. Tables, footnotes, and math extensions are not enabled.
-A rich-text node accepts up to 1 MiB of source, 1 MiB of expanded link targets,
-65,536 formatting spans, and 256 levels of nesting; exceeding these limits
-reports a host error. Repeated reference links each count toward the link-target
-limit. Verify selection,
-link interaction, and language/font coverage on the devices you intend to ship.
+Desktop links accept relative application routes and `http`, `https`, or
+`mailto` URLs. Android links also follow the host's [navigation](routing.md).
+Check selection, links, and font coverage on the targets you intend to ship.
 
 ## Image sources
 
@@ -599,27 +403,9 @@ bundled-asset alias, with the same resolution as `assets/spaceship.png`.
 dimensions determine its proportions, but do not automatically size the
 node. Set width and height for the area the image should occupy.
 
-Image assets normally load asynchronously. The Linux host currently
-decodes a local image once on its GTK thread; large files can stall that thread.
-Once decoding finishes, Pax schedules a redraw of the mounted image. On web, concurrent `Image` requests with the same
-source string in one app share one fetch/decode operation and one transfer of
-the decoded pixels into the renderer. Every still-mounted waiting image is
-scheduled to redraw. Requesting a different URL detaches that node from its
-previous pending request; disposing the app aborts outstanding fetches. This does not extend to
-`NativeImage`, unrelated app instances, or the Apple loaders.
-
-Decoded pixels and GPU textures have separate lifetimes. Scrolling can require
-preparing a new tile's draw bindings or uploading pixels that are no longer
-resident on the GPU, without another network request or decode. Tile preparation
-does not defer component mounting. See
-[Scrolling & Viewports](scrolling-viewports.md) for resource sharing and diagnostics.
-
-Windows decodes up to eight local images concurrently. Larger bursts queue
-their paths until a decoder is available, so a gallery can request more than
-eight images in one frame. Repeated requests for a path share its pending work.
-Each decoded image remains limited to 32 MiB of RGBA pixels; this is a
-per-image limit, not a total gallery memory budget. Missing files and decode
-errors still fail explicitly.
+Images load asynchronously on most targets. Linux currently decodes local
+canvas images on its UI thread, so large files can stall the interface.
+Use appropriately sized assets even when their display bounds are small.
 
 A string is shorthand for `ImageSource::Url`. `source={self.image_path}`
 works the same way when `image_path` is a `Property<String>`; updating the
@@ -627,12 +413,18 @@ property changes the requested image. The explicit
 `ImageSource::Url("assets/spaceship.png")` is also valid. An omitted source
 uses `ImageSource::Empty`.
 
-Despite the `Url` name, arbitrary remote URLs are not currently a portable
-Image source. The web canvas loader prefixes the app's document directory,
-and the Apple canvas loaders resolve bundled assets. Use app-relative assets
-for this path. Web NativeImage has a separate browser URL path, described below.
-The alpha Windows and Linux hosts also resolve local assets; remote
-image URLs currently report an unsupported error.
+Use app-relative assets for portable canvas images. Web and Apple canvas
+loaders resolve local app resources; Windows and Linux also reject remote image
+URLs. Web NativeImage has a separate browser URL path, described below.
+
+Android canvas and native images accept bundled paths and HTTPS URLs. Remote
+assets require the `android.permission.INTERNET` permission, enabled by default.
+HTTP is unsupported. Downloads are limited to 16 MiB and decoded images to
+8192 pixels per axis and 16 megapixels. Use versioned URLs when replacing cached
+content. Loading an unbounded sequence of canvas images can grow session memory.
+
+Windows canvas images are limited to 32 MiB of decoded RGBA pixels per image.
+This does not bound a gallery's total memory.
 
 For portable Apple bundles, use distinct resource basenames even across
 subdirectories. For example, name a large still `stills/film.jpg` and its small
@@ -678,9 +470,6 @@ changing opacity does not reload its source pixels. See
 [subtree opacity](compositing-effects.md#opacity-through-a-subtree) for how
 overlapping translucent elements compose.
 
-On WGPU, the image's crop follows fractional transformed coordinates. Moving a
-`ImageFit::Paint` image by a fraction of a pixel keeps excess artwork clipped to its bounds,
-including where an overlaid gradient meets the edge of the image.
 
 ### Raw pixel data
 
@@ -699,15 +488,8 @@ The same constructor can be demonstrated with two pixels in a template:
 
 The four values in each group are red, green, blue, and alpha, from 0 to 255.
 Supply straight, encoded RGB values: do not linearize them or multiply RGB by
-alpha yourself. On the ordinary 8-bit web and native outputs, an opaque pixel
-`[30, 120, 220, 255]` matches a vector filled with `rgb(30, 120, 220)`.
-Changing its alpha to 128 makes that same color roughly half opaque; the renderer
-applies alpha during composition. Image sampling follows the output's color
-encoding, avoiding an extra sRGB decode on these outputs.
-
-GPU adapters that support alternate texture views share one image upload across
-encoded and linear sampling. Other adapters cache a separate upload for each
-required sampling encoding; the image colors remain the same.
+alpha. An opaque pixel `[30, 120, 220, 255]` matches `rgb(30, 120, 220)` on
+ordinary 8-bit outputs. An alpha of 128 makes it roughly half opaque.
 
 For substantial images, keep pixel generation or decoding in Rust and bind
 the result, instead of embedding a large byte array in the template.
@@ -723,63 +505,36 @@ path. It has a string `url` property rather than an `ImageSource`:
 />
 ```
 
-On web, this creates a browser image element, so app-relative paths and
-browser-supported remote URLs can be used. On macOS, iOS, and iPadOS, the
-current native widget loads local filesystem paths or file URLs. Do not
-assume the web-relative asset snippet resolves in the native app bundle.
-PhotoPicker provides platform image handles for this use; see
-[Photo selection](accessibility-native-controls.md).
+For user-selected photos, see [Photo selection](accessibility-native-controls.md).
+The source path rules differ by target:
 
-On web, the image's DOM element does not intercept pointer input. Pax still
-routes image events and enclosing `Link` clicks through scene hit-testing;
-wheel input reaches the scroller underneath. This prevents a visually occluded
-image from stealing scrolling from a foreground scroller. Browser-native image
-dragging and image-specific context menus are not provided by this path.
+| Target | NativeImage sources |
+| --- | --- |
+| Web | App-relative paths and browser-supported remote URLs |
+| macOS, iOS, iPadOS | Local filesystem paths and file URLs; use PhotoPicker handles where appropriate |
+| Android | Bundled `assets/` paths and HTTPS URLs, with the limits above |
+| Windows | Packaged paths inside an asset root |
+| Linux | Packaged paths, local filesystem paths, and file URLs |
 
-On Android, `NativeImage` creates an `ImageView`. It loads bundled `assets/`
-paths and HTTPS URLs asynchronously using the same path rules and decode limits
-as canvas images. Mounted native images with the same URL share a decoded bitmap;
-changing the URL or unmounting releases that view's reference. These images remain
-inside the native scrolling and clipping hierarchy. Animated playback is not
-supported by this bitmap-loading path.
+Windows and Linux accept `/assets/` as an asset-root alias and do not fetch
+HTTP or HTTPS images. Their native loaders support PNG, JPEG, and SVG; Linux
+SVG support requires the GdkPixbuf SVG loader. Desktop and Android native image
+paths do not provide animated playback.
 
-On Windows and Linux, `NativeImage` creates a WinUI `Image` or GTK `Picture`
-inside the native scrolling, clipping, and masking hierarchy. Use packaged
-asset paths such as `assets/spaceship.png`; `/assets/spaceship.png` is also
-accepted as an asset-root alias. Windows requires a path inside a configured
-asset root. Linux also accepts local filesystem paths and file URLs. These
-desktop loaders do not fetch HTTP or HTTPS URLs.
+On web, Windows, and Linux, Pax routes image events through scene hit-testing
+and lets native scrollers handle wheel input. Web NativeImage does not provide
+browser-native image dragging or image-specific context menus.
 
-As on web, Windows and Linux native image widgets do not intercept pointer
-input. Pax routes image events through scene hit-testing, while native scrollers
-retain wheel handling.
+Desktop native images load asynchronously. An empty URL clears the image;
+missing or unsupported assets report an error. Encoded files and nominal decoded
+pixels are limited to 32 MiB per asset. Linux additionally limits retained decoded
+pixels for mounted images to 256 MiB and each axis to 16,384 pixels. These limits
+do not bound all decoder or GPU memory.
 
-Desktop native images load asynchronously. Mounted images sharing a source
-reuse the native image resource; changing `url` or removing an image releases
-that view's reference. An empty URL clears the image. Source replacement does
-not let an earlier load overwrite the new image. Missing or unsupported assets
-report a host error rather than silently substituting artwork.
-
-Windows has an unresolved intermittent `NativeImage` failure during startup or
-early resize: WinUI reports that an interface was marshalled for a different
-thread, and the host exits with an error. Recent acceptance runs did not
-reproduce it, but that does not establish a fix. Include repeated launches and
-early resizing when qualifying image-heavy Windows applications.
-
-PNG, JPEG, and SVG use the platform decoders. Linux SVG support requires the
-GdkPixbuf SVG loader, included in the tested GNOME runtime. Linux decodes SVG
-once at its intrinsic or decoder-default raster size; later scaling resizes
-those pixels rather than rerasterizing the vector artwork. Windows uses
-`SvgImageSource`. Format features can differ between these decoders, especially
-for SVG; test the actual artwork on each target. The desktop paths do not
-provide animated-image playback. Encoded files and nominal decoded raster pixels
-are limited to 32 MiB per asset. These checks do not bound total decoder or GPU
-memory. Windows fixes each SVG's shared raster size after its initial WinUI
-layout; later enlargement or display-scale changes reuse those pixels and can
-soften the image. Its initial SVG decode and toolkit backing storage are separate
-from the decoded-bitmap accounting. Linux also limits retained decoded pixels
-for mounted images to 256 MiB and each decoded axis to 16,384 pixels; exceeding
-a limit reports an error.
+Desktop SVGs are rasterized once; later enlargement can soften them. Windows
+also has an unresolved intermittent NativeImage thread error during startup or
+early resizing. Include repeated launches and resizing when testing a Windows
+image interface.
 
 The fit values are shared with Image. Web, Android, Windows, Linux, and
 iOS/iPadOS implement contain, cover, and stretch behavior. The current macOS NativeImage maps Paint to

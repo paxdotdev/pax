@@ -841,79 +841,16 @@ layer's lighting set, shared across its LightFrames. The Vello CPU fallback draw
 the ordinary fills and strokes without
 that response. Native Text, native controls, and bitmap Images are not lit
 vector materials. Texture maps and cast shadows are not implemented.
-Camera views are configured separately with [root `@camera`](layout-responsiveness.md#controlling-the-root-camera). Keep information legible when lighting is absent.
+Camera views are configured separately with [root `@camera`](2d-and-3d.md#controlling-the-root-camera). Keep information legible when lighting is absent.
 
 Try [Materials in Compositing and Effects](compositing-effects.md#lighting-and-other-effects)
 to compare surface responses as scrolling moves a light through the scene.
 The source tabs show the material parameters and scroll-driven light position.
 
-### Spatial lighting
+<a id="spatial-lighting"></a>
 
-Enable [`pax-kit/3d`](targets-build-deploy.md#optional-runtime-capabilities) for
-lighting on spatially transformed surfaces. Planar lighting remains available
-without the feature.
-
-Explicitly lit materials on tilted surfaces use their actual world position and oriented
-normal. A rotating Cuboid can use one paint on all six faces; the light creates
-the differences between them. [Ellipsoid](layout-responsiveness.md#opaque-curved-solids)
-uses smoothly interpolated normals across its retained curved mesh and the same
-material/light controls. Existing 2D geometry keeps its default +Z normal,
-including ordinary 2D reflections. No authored lights still means the familiar
-unlit appearance.
-
-```pax
-<LightFrame width=100% height=100%>
-    <Cuboid x=50% y=50% width=240px height=200px depth=160px
-        rotate_x=-18deg rotate_y=-30deg
-        fill={paint: rgb(228, 170, 81), material: {Material::glossy(0.45)}} />
-    <Group width=100% height=100% rotate_y=20deg>
-        <LightSource x=40% y=20% width=1px height=1px
-            z=350px radius=900px intensity=1.8 />
-    </Group>
-</LightFrame>
-```
-
-Common `z` places a light in its parent coordinate frame, just as it places
-other elements. Rotating the parent carries that depth into X/Y; the light
-does not apply a second light-specific depth offset. A directional light's `direction` is local and follows the same
-linear transform (without translation). Radius remains a distance in world
-pixels; scaling a parent moves the light but does not scale its authored
-radius. LightFrame still determines which descendants a light can reach.
-
-The GPU shades in world axes independently of tile origins and capture
-rebasing. Scrolling a tilted container carries the light displacement through
-all three axes. Rigid pose changes update retained shading and transform data;
-they do not require retessellating the local paths. Surface normals stay
-perpendicular under nonuniform scale and shear. Back faces retain their
-oriented normal; this is not automatic two-sided lighting. The implicit
-orthographic view uses +Z as the surface-to-viewer direction. An authored
-`@camera` rotates that direction; perspective specular response uses the vector
-from each shaded world position to the camera eye. Camera changes invalidate
-retained lit captures without rebuilding local mesh geometry.
-
-Native text and controls keep their platform appearance, and bitmap Images
-remain unlit. A live panel on a face is still interactive. This checkpoint
-adds no cast shadows or texture-map material inputs. Camera authoring is
-covered in [Controlling the root camera](layout-responsiveness.md#controlling-the-root-camera).
-General group transparency across interleaved surfaces remains subject to the
-[spatial composition limits](layout-responsiveness.md#rotating-flat-surfaces-in-3d).
-
-Try [Light / Space](https://github.com/paxproject/pax/tree/dev/examples/fixtures/light-space):
-
-```sh
-pax-cli run --path examples/fixtures/light-space --target web
-```
-
-Its shared timeline moves a lit solid with live controls; scrolling changes
-the pose and swings a light attached to a second group. The fade control also
-exercises the current group-opacity path, whose cost can exceed opaque-group
-composition. Materials and spatial depth require the GPU renderer.
-
-Custom Rust light primitives now return unscrolled world positions and
-directions from `resolve_scene_light`, rather than canvas-local positions.
-Read the node's retained `spatial_geometry()` and transform the light there;
-the runtime applies layer reachability and scrolling. This internal-coordinate
-migration does not change ordinary flat `.pax` light declarations.
+For lighting on tilted surfaces and solids, see
+[Spatial lighting in 2D & 3D](2d-and-3d.md#spatial-lighting).
 
 ## Read more
 

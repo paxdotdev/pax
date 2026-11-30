@@ -8,7 +8,7 @@ to show content that extends beyond the available space. `Scroller` gives
 that content a viewport, clips it at the edges, and connects it to the
 platform's scrolling behavior on web, Apple platforms, Windows, and Linux.
 
-A root [`@camera`](layout-responsiveness.md#controlling-the-root-camera) changes
+A root [`@camera`](2d-and-3d.md#controlling-the-root-camera) changes
 the presented view while preserving local scroll extents and offsets. Tile
 preparation follows camera exposure without treating camera motion as scrolling.
 
@@ -109,7 +109,7 @@ the next plan. The current view's required display density is preserved.
 Translation and pure rotation in an affine view do not change density. Singular
 transforms do not request drawable surfaces.
 
-With an experimental [perspective camera](layout-responsiveness.md#experimental-perspective),
+With an experimental [perspective camera](2d-and-3d.md#experimental-perspective),
 density uses a conservative bound over the visible projected viewport. Moving a
 tilted pane near the camera can increase this bound substantially; restoring its
 pose must not retain the surplus at the expense of visible tile coverage.
