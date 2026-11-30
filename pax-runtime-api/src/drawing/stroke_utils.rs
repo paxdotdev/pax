@@ -15,17 +15,31 @@ pub fn stroke_width_pixels(stroke: &ResolvedStroke) -> f64 {
 /// This is useful for hit testing, masking, and occlusion, where stroke coverage
 /// needs to be treated as fill geometry.
 pub fn stroked_outline_path(centerline: &BezPath, stroke: &ResolvedStroke) -> Option<BezPath> {
-    let width = stroke_width_pixels(stroke);
-    if width <= f64::EPSILON {
+    stroked_outline_with_style(
+        centerline,
+        stroke_width_pixels(stroke),
+        &stroke.cap,
+        &stroke.join,
+    )
+}
+
+/// Expands a centerline with the same coverage rules using only its geometric stroke inputs.
+pub fn stroked_outline_with_style(
+    centerline: &BezPath,
+    width: f64,
+    cap: &StrokeCap,
+    join: &StrokeJoin,
+) -> Option<BezPath> {
+    if !width.is_finite() || width <= f64::EPSILON {
         return None;
     }
 
     let outline = kurbo_stroke(
         centerline.elements().iter().copied(),
         &KurboStroke::new(width)
-            .with_join(to_kurbo_join(stroke.join.clone()))
+            .with_join(to_kurbo_join(join.clone()))
             .with_miter_limit(4.0)
-            .with_caps(to_kurbo_cap(stroke.cap.clone())),
+            .with_caps(to_kurbo_cap(cap.clone())),
         &KurboStrokeOpts::default(),
         0.1,
     );
@@ -36,7 +50,7 @@ pub fn stroked_outline_path(centerline: &BezPath, stroke: &ResolvedStroke) -> Op
         // kurbo intentionally produces no outline for a fully collapsed path.
         // Pax still needs cap-shaped coverage for zero-length lines so that
         // masking and hit testing remain consistent with rendering.
-        degenerate_outline_path(centerline, stroke, width)
+        degenerate_outline_path(centerline, cap, width)
     }
 }
 
@@ -56,15 +70,11 @@ fn to_kurbo_join(join: StrokeJoin) -> KurboJoin {
     }
 }
 
-fn degenerate_outline_path(
-    centerline: &BezPath,
-    stroke: &ResolvedStroke,
-    width: f64,
-) -> Option<BezPath> {
+fn degenerate_outline_path(centerline: &BezPath, cap: &StrokeCap, width: f64) -> Option<BezPath> {
     let center = collapsed_path_point(centerline)?;
     let half_width = width / 2.0;
 
-    match stroke.cap {
+    match cap {
         StrokeCap::Butt => None,
         StrokeCap::Round => Some(Circle::new(center, half_width).to_path(0.1)),
         StrokeCap::Square => Some(

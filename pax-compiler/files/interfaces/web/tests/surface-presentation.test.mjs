@@ -28,6 +28,23 @@ test('visible tile priority can reverse while the same frame is in flight', () =
     assert.deepEqual([...sealed.required], ['left', 'right'], 'the earlier frame owns its original demand');
 });
 
+test('a retained canvas on an unresolved host relinquishes its incoming turn', () => {
+    const canvas = layerId => ({parentElement: {dataset: {}}, dataset: {
+        layerId: String(layerId), hostSignature: 'root', logicalWidth: '10', logicalHeight: '10',
+        expectedBackingWidth: '10', expectedBackingHeight: '10', replayPriority: '1',
+        surfaceGeneration: '1',
+    }});
+    const canvases = new Map([['old', canvas(0)], ['next', canvas(1)]]);
+    const layers = {syncLayerCanvasLayouts(provider) { provider(0); provider(1); }};
+    let installed;
+    const owner = new SurfaceCoordinator(canvases, layers, () => {}, plan => { installed = plan; });
+    owner.sync(layer => layer === 0 ? undefined : {active: true, surfaces: [{id: 'next', replayPriority: 1}]});
+    assert.deepEqual(Array.from(installed.surfaces, s => s.replayPriority), [2, 1]);
+    owner.sync(layer => layer === 0 ? {active: true, surfaces: [{id: 'old', replayPriority: 1}]} : undefined);
+    assert.deepEqual(Array.from(installed.surfaces, s => s.replayPriority), [1, 2]);
+    assert.equal(owner.presentationReady(), true);
+});
+
 test('publication requires configured and submitted visible surfaces, but not warm tiles', () => {
     const canvases=new Map();
     const layers={syncLayerCanvasLayouts(provider){provider(0);}};

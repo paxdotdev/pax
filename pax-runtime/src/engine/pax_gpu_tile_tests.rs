@@ -623,6 +623,25 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
         assert_eq!(renderer.flushed_surfaces.borrow().len(), 1);
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
 
+        #[cfg(feature = "3d")]
+        {
+            // The warm tile still owns node 2 even if several newer poses never
+            // reached the GPU. Retiring a logical recording keeps its displayed backing.
+            let moved = std::collections::HashSet::from([2, 999_999]);
+            let (regions, previous) = renderer
+                .invalidate_solid_tile_recordings(0, &moved)
+                .unwrap();
+            assert_eq!(
+                regions,
+                [Rect::new(0., 0., 32., 32.), Rect::new(32., 0., 64., 32.)]
+            );
+            assert_eq!(previous, std::collections::HashSet::from([2]));
+            assert!(with_target(&mut renderer, |target| target
+                .renderers
+                .iter()
+                .all(|tile| tile.presentation_ready)));
+        }
+
         // Both retained scenes changed. The visible submission leaves b ready
         // to flush its latest drawing when demand crosses the tile boundary.
         renderer.mark_render_surfaces_dirty(0, [0, 1]);

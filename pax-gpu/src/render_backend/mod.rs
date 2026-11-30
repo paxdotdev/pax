@@ -791,6 +791,21 @@ fn next_capacity(required: usize) -> u64 {
     required.max(1).next_power_of_two() as u64
 }
 
+// Each batch uploads the geometry it will draw, so unused capacity can stay unmapped.
+fn create_batch_geometry_buffer<T>(
+    device: &wgpu::Device,
+    label: &str,
+    capacity: u64,
+    usage: BufferUsages,
+) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: capacity * std::mem::size_of::<T>() as u64,
+        usage: usage | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 fn write_staged_buffer(
     staging_belt: &mut OrderedUploads,
     encoder: &mut wgpu::CommandEncoder,
@@ -1034,7 +1049,7 @@ impl VectorResourceDirty {
 
 pub(crate) enum RetainedDraw<'a> {
     #[cfg(feature = "3d")]
-    Solid(&'a solid::Resource),
+    Solid(&'a solid::Resource, u32),
     #[cfg(feature = "shaders")]
     Effect(u32),
     Vector(&'a RetainedVectorResource),
@@ -1299,22 +1314,22 @@ impl<'w> RenderBackend<'w> {
 
         if required_indices > self.config.index_buffer_size as usize {
             self.config.index_buffer_size = next_capacity(required_indices);
-            self.index_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Index Buffer"),
-                size: self.config.index_buffer_size * std::mem::size_of::<u16>() as u64,
-                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            self.index_buffer = create_batch_geometry_buffer::<u16>(
+                &self.device,
+                "Index Buffer",
+                self.config.index_buffer_size,
+                BufferUsages::INDEX,
+            );
         }
 
         if required_vertices > self.config.vertex_buffer_size as usize {
             self.config.vertex_buffer_size = next_capacity(required_vertices);
-            self.vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Vertex Buffer"),
-                size: self.config.vertex_buffer_size * std::mem::size_of::<GpuVertex>() as u64,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
+            self.vertex_buffer = create_batch_geometry_buffer::<GpuVertex>(
+                &self.device,
+                "Vertex Buffer",
+                self.config.vertex_buffer_size,
+                BufferUsages::VERTEX,
+            );
         }
 
         if required_primitives > self.config.primitive_buffer_size as usize {
@@ -1700,17 +1715,17 @@ impl<'w> RenderBackend<'w> {
             BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         );
 
-        let (_, vertex_buffer) = create_buffer::<GpuVertex>(
+        let vertex_buffer = create_batch_geometry_buffer::<GpuVertex>(
             &device,
             "Vertex Buffer",
             config.vertex_buffer_size,
-            BufferUsages::VERTEX | BufferUsages::COPY_DST,
+            BufferUsages::VERTEX,
         );
-        let (_, index_buffer) = create_buffer::<u16>(
+        let index_buffer = create_batch_geometry_buffer::<u16>(
             &device,
             "Index Buffer",
             config.index_buffer_size,
-            BufferUsages::INDEX | BufferUsages::COPY_DST,
+            BufferUsages::INDEX,
         );
         let (_, primitive_buffer) = create_buffer::<GpuPrimitive>(
             &device,
@@ -2947,7 +2962,7 @@ impl<'w> RenderBackend<'w> {
         let solid_depth = runs.iter().any(|run| {
             run.draws
                 .iter()
-                .any(|d| matches!(d, RetainedDraw::Solid(_) | RetainedDraw::OpaqueVector(..)))
+                .any(|d| matches!(d, RetainedDraw::Solid(..) | RetainedDraw::OpaqueVector(..)))
         });
         #[cfg(not(feature = "3d"))]
         let solid_depth = false;
@@ -3006,11 +3021,12 @@ impl<'w> RenderBackend<'w> {
                 for draw in &run.draws {
                     match draw {
                         #[cfg(feature = "3d")]
-                        RetainedDraw::Solid(resource) => self
-                            .solid_renderer
-                            .as_ref()
-                            .unwrap()
-                            .draw(resource, &mut render_pass),
+                        RetainedDraw::Solid(resource, count) => self.solid_renderer.as_ref().unwrap().draw(
+                            resource,
+                            *count,
+                            self.alpha_masks.bind_group(run.alpha_mask),
+                            &mut render_pass,
+                        ),
                         #[cfg(feature = "shaders")]
                         RetainedDraw::Effect(id) => {
                             if let Some(effects) = &self.effects {
@@ -3120,11 +3136,12 @@ impl<'w> RenderBackend<'w> {
                 for draw in &run.draws {
                     match draw {
                         #[cfg(feature = "3d")]
-                        RetainedDraw::Solid(resource) => self
-                            .solid_renderer
-                            .as_ref()
-                            .unwrap()
-                            .draw(resource, &mut render_pass),
+                        RetainedDraw::Solid(resource, count) => self.solid_renderer.as_ref().unwrap().draw(
+                            resource,
+                            *count,
+                            self.alpha_masks.bind_group(run.alpha_mask),
+                            &mut render_pass,
+                        ),
                         #[cfg(feature = "shaders")]
                         RetainedDraw::Effect(id) => {
                             if let Some(effects) = &self.effects {

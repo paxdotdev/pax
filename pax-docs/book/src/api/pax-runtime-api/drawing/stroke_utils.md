@@ -17,3 +17,10 @@ Builds the filled outline path corresponding to a stroked centerline path.
 
 This is useful for hit testing, masking, and occlusion, where stroke coverage
 needs to be treated as fill geometry.
+
+---
+
+### `stroked_outline_with_style`
+<pre><code class="api-signature language-rust ignore">pub fn stroked_outline_with_style(centerline: &amp;BezPath, width: f64, cap: &amp;<a href="../../../api/pax-runtime-api/drawing.md#strokecap">StrokeCap</a>, join: &amp;<a href="../../../api/pax-runtime-api/drawing.md#strokejoin">StrokeJoin</a>) -&gt; Option&lt;BezPath&gt;</code></pre>
+
+Expands a centerline with the same coverage rules using only its geometric stroke inputs.

@@ -61,8 +61,35 @@ function harness(onApply = () => {}, groups, arm = true) {
         () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups);
     if (arm) owner.settled();
     log.length = 0;
-    return {canvas: new Canvas(), owner, state, log, applied, warnings};
+    return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
 }
+
+test('a published title keeps its pose and hit geometry until its first illustration can join it', async () => {
+    const {canvas, owner, state, log} = harness();
+    state.required.clear();
+    owner.receive([{TextCreate: {id: 7}}]);
+    owner.settled();
+    state.complete = state.fence;
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(log, ['TextCreate', 'input']);
+    log.length = 0;
+
+    state.coverage = 'B';
+    state.required.add('tile');
+    state.fence++;
+    let finishBitmap;
+    canvas.submit('illustration', new Promise(resolve => { finishBitmap = resolve; }));
+    owner.receive([{TextUpdate: {id: 7, transform: [1, 0, 0, 1, 0, 40]}}]);
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    state.complete = state.fence;
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    finishBitmap();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(log, ['TextUpdate', 'draw illustration', 'input']);
+});
 
 test('a completed GPU fence waits for both adjoining snapshots and holds later input', async () => {
     const {canvas, owner, state, log} = harness();
@@ -588,4 +615,44 @@ test('an unpublished move on the outgoing source cannot authorize bitmap reuse a
     owner.settled();
     assert.ok(owner.publish());
     assert.equal(front.isConnected, false);
+});
+
+test('post-settlement admission queues its repair before sealing native visibility, pixels and hits', () => {
+    let eligible = false, opened = false, repairs = 0;
+    const groups = {
+        advance(batches) {
+            if (!eligible || opened || batches.some(batch => batch.some(m => m.TextUpdate?.content))) return false;
+            return opened = true;
+        },
+        snapshot: () => opened ? [] : [7],
+        publish: hidden => log.push(hidden.length ? 'parked' : 'visible'),
+    };
+    const {owner, chassis, canvas, state, log} = harness(undefined, groups);
+    chassis.settle_render_feedback = () => {
+        repairs++;
+        return [{FrameUpdate: {id: 7}}];
+    };
+    eligible = true;
+    owner.receiveSettled([{TextUpdate: {id: 7, content: 'new label'}}]);
+    assert.equal(repairs, 0);
+    owner.settled();
+    owner.receiveSettled([]);
+    assert.equal(repairs, 0, 'the sealed revision still owns the text update');
+    state.complete = 1n;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['TextUpdate', 'parked', 'input']);
+    log.length = 0;
+
+    owner.receiveSettled([]);
+    assert.equal(repairs, 1);
+    state.fence = 2n;
+    canvas.submit('card');
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    state.complete = 2n;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['FrameUpdate', 'visible', 'draw card', 'input']);
+    owner.receiveSettled([]);
+    assert.equal(repairs, 1);
 });

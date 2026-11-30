@@ -1331,10 +1331,12 @@ impl PaxEngine {
             // visible ordinary drawing. A separate preparation cap must not stop
             // it while the caller goes on to draw unrelated warm layers. This
             // call returns after one unit; initialization does not spend the
-            // subsequent submission's opportunity. Synchronous passes and warm
-            // preparation still share their elapsed-time allowance.
-            let host_sliced_visible = one_unit && priority_before == 1;
-            if !host_sliced_visible
+            // subsequent submission's opportunity. A selected incoming first
+            // draw can use one optional host turn under the same atomic rule.
+            let host_sliced_first_draw = one_unit
+                && (priority_before == 1
+                    || priority_before == surface_work::INCOMING_FIRST_DRAW_RANK + 1);
+            if !host_sliced_first_draw
                 && !budget.admits(completed_units, previous.elapsed_ms + now_ms() - start)
             {
                 let pending: Vec<_> = next
@@ -1393,7 +1395,7 @@ impl PaxEngine {
                 rcs,
                 &update,
                 one_unit,
-                host_sliced_visible,
+                host_sliced_first_draw,
                 |recorded| {
                     budget.admits(
                         completed_units + recorded,
@@ -1741,6 +1743,8 @@ impl PaxEngine {
         use crate::render_instrumentation::{Phase, Span};
         self.update_layer_count(rcs);
         self.runtime_context.prepare_scene_geometry();
+        #[cfg(feature = "3d")]
+        self.runtime_context.resolve_solid_tile_damage(rcs, None);
         observe("geometry");
 
         if !self.runtime_context.has_canvas_render_work() {

@@ -15,6 +15,51 @@ struct MetalLayer(*mut AnyObject);
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn first_vector_batch_draws_into_a_new_surface() {
+    for mirror in [false, true] {
+        let layer = MetalLayer::new();
+        let mut backend = pollster::block_on(unsafe {
+            RenderBackend::to_core_animation_layer(
+                layer.0.cast(),
+                RenderConfig::new(true, 64, 64, [1., 1.]),
+            )
+        })
+        .unwrap();
+        if mirror {
+            backend.surface_config.usage.remove(TextureUsages::COPY_SRC);
+        }
+        let device = backend.device.clone();
+        let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let mut renderer = WgpuRenderer::new(backend);
+        for id in 0..64 {
+            let x = (id % 8) as f32 * 8.;
+            let y = (id / 8) as f32 * 8.;
+            let red = (id % 2) as f32;
+            renderer.begin_node(id, id as i32, 0);
+            renderer.fill_path(
+                rect(x, y, 5., 5.),
+                Fill::Solid(Color::rgba(red, 0., 1. - red, 1.)),
+            );
+            renderer.end_node(id);
+        }
+        renderer.request_screenshot_capture(0);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_eq!(renderer.take_resource_churn_stats().vector_batch_flushes, 1);
+        let frame = renderer.take_screenshot_capture(0).unwrap();
+        for id in 0..64 {
+            let x = (id % 8) * 8;
+            let y = (id / 8) * 8;
+            let red = (id % 2) as u8 * 255;
+            assert_pixel(&frame, x + 2, y + 2, [red, 0, 255 - red, 255]);
+            assert_pixel(&frame, x + 6, y + 6, [0; 4]);
+        }
+        assert!(pollster::block_on(errors.pop()).is_none());
+    }
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn retained_vector_uniform_tiers_preserve_pixels_and_updates() {
     let render = |full: bool, mirror: bool| {
         let layer = MetalLayer::new();
@@ -7159,6 +7204,89 @@ fn opaque_ellipsoid_intersection_matches_mesh_depth_and_reuses_topology() {
 #[ignore = "requires a macOS Metal device"]
 fn opaque_cuboid_intersection_matches_mesh_depth_and_reuses_topology() {
     assert_opaque_mesh_intersection_and_retention(pax_runtime_api::mesh3::ConvexMesh::cube());
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn solid_instance_pages_preserve_each_cube_across_edits_and_removal() {
+    use pax_runtime_api::mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw};
+    let layer = MetalLayer::new();
+    let backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 128, 96, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = backend.device.clone();
+    let mut renderer = WgpuRenderer::new(backend);
+    let cube = ConvexMesh::cube();
+    for frame in 0..3 {
+        for i in 0..70u32 {
+            if frame == 2 && i == 32 {
+                renderer.remove_node(i + 1);
+                continue;
+            }
+            if frame > 0 && i != 35 {
+                continue;
+            }
+            let x = (i % 10 * 12 + 6) as f64;
+            let y = (i / 10 * 12 + 6) as f64;
+            let depth = if i == 35 && frame > 0 { 8. } else { 3. };
+            let world = [
+                4., 0., 0., 0., 0., 4., 0., 0., 0., 0., depth, 0., x, y, 0., 1.,
+            ];
+            let color = if i == 35 && frame > 0 {
+                Color::rgba(0., 0., 1., 1.)
+            } else if i % 2 == 0 {
+                Color::rgba(1., 0., 0., 1.)
+            } else {
+                Color::rgba(0., 1., 0., 1.)
+            };
+            renderer.begin_node(i + 1, i as i32, 0);
+            renderer.draw_convex_mesh(
+                &OpaqueMeshDraw {
+                    mesh: cube.clone(),
+                    world,
+                    surface: MeshProjection::new(world, false).unwrap(),
+                    color: pax_runtime_api::Color::RED,
+                    material: pax_runtime_api::ResolvedMaterial::Unlit,
+                },
+                color,
+                crate::Material::unlit(),
+            );
+            renderer.end_node(i + 1);
+        }
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame).unwrap();
+        for i in 0..70 {
+            let offset = ((i / 10 * 12 + 6) * 128 + i % 10 * 12 + 6) * 4;
+            let rgb = &image.rgba[offset..offset + 3];
+            if frame == 2 && i == 32 {
+                assert_eq!(image.rgba[offset + 3], 0);
+            } else {
+                let expected = if frame > 0 && i == 35 {
+                    [0, 0, 255]
+                } else if i % 2 == 0 {
+                    [255, 0, 0]
+                } else {
+                    [0, 255, 0]
+                };
+                assert_eq!(rgb, expected, "frame {frame}, cube {i}");
+            }
+        }
+        let stats = renderer.take_resource_churn_stats();
+        assert!(
+            stats.retained_draws <= 4 && stats.retained_draws > 0,
+            "{stats:?}"
+        );
+        if frame == 1 {
+            assert_eq!(stats.solid_uniform_updates, 1);
+        }
+    }
 }
 
 #[cfg(feature = "3d")]

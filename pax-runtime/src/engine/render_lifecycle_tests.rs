@@ -1540,6 +1540,34 @@ fn first_paint_repair_does_not_bypass_order_or_inseparable_paths() {
 }
 
 #[test]
+fn incoming_first_draw_repairs_its_tile_without_requiring_it_for_publication() {
+    let (mut engine, mut renderer, _) = dirty_render_probe();
+    let rank = surface_work::INCOMING_FIRST_DRAW_RANK;
+    renderer.cold_preparation = true;
+    renderer.cold_records = Some(HashSet::new());
+    renderer.priorities.insert(1, rank);
+    renderer.ordinary_priorities.insert(1, rank);
+    renderer.jobs.push(replay_job(1));
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    state.prefer_preparation = true;
+    state.set_incoming_surface_selected(true);
+    // Exhaust the ordinary preparation allowance. Only the bounded first draw
+    // can submit this job until the display epoch advances.
+    state.preparation.submitted = 1;
+    state.preparation.elapsed_ms = 5.0;
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    let report = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert_eq!(report.preparation.submitted, 1);
+    assert_eq!(renderer.prepared_tiles, [1]);
+    assert!(!report.visible_pending);
+    renderer.jobs.push(replay_job(1));
+    let report = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert_eq!(report.preparation.submitted, 0);
+    assert_eq!(report.preparation.visible_wait, None);
+}
+
+#[test]
 fn first_paint_repair_does_not_change_warm_or_synchronous_admission() {
     for (one_unit, priority_before) in [(true, i32::MAX), (false, 1)] {
         let (engine, mut renderer, _) = dirty_render_probe();

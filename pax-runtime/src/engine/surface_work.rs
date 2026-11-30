@@ -117,12 +117,18 @@ impl SurfaceWorkReport {
     }
 }
 
+/// Replay rank reserved for one admitted, unsubmitted tile ahead of a moving viewport.
+#[doc(hidden)]
+pub const INCOMING_FIRST_DRAW_RANK: i32 = 1;
+
 /// Per-display-frame accounting for cooperative rendering. This is not a scene
 /// snapshot or work queue: pending nodes, layers and surfaces remain authoritative
 /// in the runtime/backend and are selected again at every service boundary.
 #[derive(Default)]
 pub struct RenderWorkState {
     epoch: Option<u32>,
+    incoming_selected: bool,
+    incoming_attempted: bool,
     pub(super) setup_complete: bool,
     // Backend initialization can defer a removal while application ticks are
     // held. Retry that reconciliation in the next display epoch.
@@ -143,6 +149,20 @@ pub struct RenderWorkState {
 }
 
 impl RenderWorkState {
+    /// Allow the current host grant to service the selected incoming tile once this epoch.
+    #[doc(hidden)]
+    pub fn set_incoming_surface_selected(&mut self, selected: bool) {
+        self.incoming_selected = selected;
+    }
+
+    pub(super) fn take_incoming_turn(&mut self) -> bool {
+        if !self.incoming_selected || self.incoming_attempted {
+            return false;
+        }
+        self.incoming_attempted = true;
+        true
+    }
+
     /// Begin drawing after a settled tick. Multiple ticks/completions in one
     /// display epoch share preparation accounting, including its first-job grant.
     pub fn begin(&mut self, epoch: u32) {
@@ -161,6 +181,7 @@ impl RenderWorkState {
             if self.retry_reconciliation {
                 self.setup_complete = false;
             }
+            self.incoming_attempted = false;
             self.preparation = SurfaceWorkReport::default();
             self.attempted_layers.clear();
             self.epoch = Some(epoch);
@@ -223,6 +244,22 @@ mod tests {
         assert_eq!(state.preparation.submitted, 0);
         assert_eq!(state.preparation.elapsed_ms, 0.0);
     }
+    #[test]
+    fn incoming_turn_is_revocable_and_shared_across_ticks_in_one_epoch() {
+        let mut state = RenderWorkState::default();
+        state.begin(10);
+        assert!(!state.take_incoming_turn());
+        state.set_incoming_surface_selected(true);
+        state.set_incoming_surface_selected(false);
+        assert!(!state.take_incoming_turn());
+        state.set_incoming_surface_selected(true);
+        assert!(state.take_incoming_turn());
+        state.begin(10);
+        assert!(!state.take_incoming_turn());
+        state.continue_epoch(11);
+        assert!(state.take_incoming_turn());
+    }
+
     #[test]
     fn atomic_overrun_stops_more_work_but_never_starves_first_job() {
         let budget = SurfaceWorkBudget::new(4.0);

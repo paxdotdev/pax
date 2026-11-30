@@ -268,6 +268,15 @@ export class WebPresentation {
         this.groups?.advance(batches, releasedText);
     }
 
+    receiveSettled(messages: any[]) {
+        this.receive(messages);
+        // Settlement can make the last attachment eligible. Include its native
+        // patches in the readiness check before recording artwork or hit geometry.
+        if (this.armed && !this.sealed && !this.disposed && this.groups?.advance([this.working.messages])) {
+            this.receive(this.chassis.settle_render_feedback());
+        }
+    }
+
     // Detach native messages and hit geometry while the retained tile scenes
     // still describe that pose. New input remains live during GPU submission.
     retain(): boolean {

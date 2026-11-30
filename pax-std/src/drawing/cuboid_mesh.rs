@@ -151,8 +151,25 @@ impl InstanceNode for CuboidMeshInstance {
                     "Cuboid planar faces",
                 ));
         }
-        let appearance =
-            crate::common::watch_appearance(node, context, fill, LocalProperty::new(Vec::new()));
+        // The scope's fill adapter already observes the nested paint, opacity
+        // and material fields. A solid has no planar outline or stroke stack.
+        let variable = node
+            .properties_scope
+            .borrow()
+            .get("fill")
+            .cloned()
+            .filter(|v| v.get_untyped_property().get_id() == fill.untyped().get_id())
+            .unwrap_or_else(|| pax_runtime_api::Variable::new_from_typed_property(fill.clone()));
+        let weak = Rc::downgrade(node);
+        let appearance = LocalProperty::computed(
+            move || {
+                variable.prepare();
+                if let Some(node) = weak.upgrade() {
+                    node.invalidate_coverage_opacity();
+                }
+            },
+            &[fill.untyped()],
+        );
         let mut deps = vec![
             depth.untyped(),
             enabled.untyped(),
@@ -187,14 +204,37 @@ impl InstanceNode for CuboidMeshInstance {
             self.poses.borrow_mut().remove(&id);
             return None;
         }
-        let (w, h) = node.transform_and_bounds.get().bounds;
+        let Some(local) =
+            self.rigid_mesh_local_transform(node, node.transform_and_bounds.get().bounds)
+        else {
+            self.poses.borrow_mut().remove(&id);
+            return None;
+        };
+        let local = Matrix::new(local);
+        let world = Matrix::new(node.spatial_geometry().get().world_transform().coeffs()) * local;
+        let mut retained = self.poses.borrow_mut();
+        if let Some(pose) = retained.get(&id).filter(|p| p.transform == world.coeffs()) {
+            return Some(pose.clone());
+        }
+        let pose = CUBE.with(|mesh| mesh.posed(world.coeffs()));
+        if let Some(pose) = &pose {
+            retained.insert(id, pose.clone());
+        } else {
+            retained.remove(&id);
+        }
+        pose
+    }
+    fn rigid_mesh_local_transform(
+        &self,
+        node: &ExpandedNode,
+        (w, h): (f64, f64),
+    ) -> Option<[f64; 16]> {
         let d =
             node.with_properties_unwrapped(|p: &mut CuboidMesh| p.depth.local().get().to_float());
         if ![w, h, d].iter().all(|v| v.is_finite() && *v > 0.) {
-            self.poses.borrow_mut().remove(&id);
             return None;
         }
-        let local = Matrix::new([
+        Some([
             w / 2.,
             0.,
             0.,
@@ -211,19 +251,7 @@ impl InstanceNode for CuboidMeshInstance {
             h / 2.,
             0.,
             1.,
-        ]);
-        let world = Matrix::new(node.spatial_geometry().get().world_transform().coeffs()) * local;
-        let mut retained = self.poses.borrow_mut();
-        if let Some(pose) = retained.get(&id).filter(|p| p.transform == world.coeffs()) {
-            return Some(pose.clone());
-        }
-        let pose = CUBE.with(|mesh| mesh.posed(world.coeffs()));
-        if let Some(pose) = &pose {
-            retained.insert(id, pose.clone());
-        } else {
-            retained.remove(&id);
-        }
-        pose
+        ])
     }
     fn resolve_coverage_path(&self, node: &ExpandedNode) -> Option<kurbo::BezPath> {
         self.resolve_convex_mesh(node)
@@ -379,7 +407,12 @@ mod tests {
         assert!(!mode.get());
         layer.opacity.local().set(1.0.into());
         assert!(mode.get());
-        layer.paint.local().set(Paint::Solid(Color::rgba(1.0.into(), 0.0.into(), 0.0.into(), 0.5.into())));
+        layer.paint.local().set(Paint::Solid(Color::rgba(
+            1.0.into(),
+            0.0.into(),
+            0.0.into(),
+            0.5.into(),
+        )));
         assert!(!mode.get());
         layer.paint.local().set(Paint::Solid(Color::RED));
         assert!(mode.get());
@@ -388,12 +421,121 @@ mod tests {
         depth.set(Depth::from(40.));
         assert!(mode.get());
         fill.set(vec![Fill::default(), Fill::default()]);
-        context.drain_node_effects();
         assert!(!mode.get());
-        fill.set(vec![Fill::default()]);
-        context.drain_node_effects();
+        let replacement = Fill::default();
+        fill.set(vec![replacement.clone()]);
+        assert!(mode.get());
+        replacement.opacity.local().set(0.4.into());
+        assert!(!mode.get());
+        replacement.opacity.local().set(1.0.into());
+        layer.opacity.local().set(0.1.into());
         assert!(mode.get());
         root.recurse_unmount(&context);
+    }
+
+    #[test]
+    fn childless_cuboid_keeps_its_padded_body_as_the_ray_target() {
+        use super::super::cuboid::Cuboid;
+        use pax_runtime::{
+            api::math::Point2, node_interface::NodeInterface, Handler, HandlerRegistry,
+        };
+        use pax_runtime_api::{Event, MouseButton, MouseDown, MouseEventArgs};
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let _graph = ctx.property_graph.enter();
+        let mut body = args();
+        body.prototypical_common_properties = CommonPropertiesInit::Factory(Box::new(|_, _| {
+            Some(Rc::new(RefCell::new(CommonProperties {
+                width: LocalProperty::new(Some(Size::Percent(100.into()))),
+                height: LocalProperty::new(Some(Size::Percent(100.into()))),
+                ..Default::default()
+            })))
+        }));
+        let mut cube = args();
+        cube.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
+            Some(Rc::new(RefCell::new(Cuboid::default().to_pax_any())))
+        }));
+        cube.handler_registry = Some(Rc::new(RefCell::new(HandlerRegistry {
+            handlers: [(
+                "mouse_down".into(),
+                vec![Handler::new_component_handler(|_, _, args| {
+                    Event::<MouseDown>::from_pax_any(args.unwrap())
+                        .unwrap()
+                        .prevent_default()
+                })],
+            )]
+            .into_iter()
+            .collect(),
+        })));
+        cube.component_template = Some(RefCell::new(vec![CuboidMeshInstance::instantiate(body)]));
+        let mut host = args();
+        host.component_template = Some(RefCell::new(vec![ComponentInstance::instantiate(cube)]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+        let owner = root.children.get()[0].clone();
+        let handle = NodeInterface::from(owner.clone());
+        let body = handle.children().pop().unwrap();
+        assert!(body.is_of_type::<CuboidMesh>());
+        assert_eq!(body.render_parent().unwrap().engine_id(), owner.id);
+        let common = owner.get_common_properties();
+        common.borrow().padding_x.set(Some(Size::Pixels(20.into())));
+        assert_eq!(body.transform_and_bounds().get().bounds, (60., 100.));
+        let body_at = |x| {
+            ctx.get_elements_beneath_ray(
+                Some(root.clone()),
+                Point2::new(x, 50.),
+                false,
+                Vec::new(),
+                false,
+            )
+            .into_iter()
+            .find(|hit| hit.id == body.engine_id())
+        };
+        let hit = body_at(50.).unwrap();
+        let press = Event::new(MouseDown {
+            mouse: MouseEventArgs {
+                x: 50.,
+                y: 50.,
+                button: MouseButton::Left,
+                modifiers: vec![],
+            },
+        });
+        assert!(hit.dispatch_mouse_down(press, &ctx.globals(), &ctx));
+        assert!(body_at(10.).is_none());
+        common.borrow().padding_x.set(Some(Size::Pixels(2.into())));
+        assert!(body_at(10.).is_some());
+        assert_eq!(handle.children()[0].engine_id(), body.engine_id());
+        root.recurse_unmount(&ctx);
+    }
+
+    #[test]
+    fn replacing_a_surface_material_keeps_only_its_live_paint_dependencies() {
+        use pax_runtime_api::{Material, MaterialParams};
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let _graph = ctx.property_graph.enter();
+        let mut host = args();
+        host.component_template = Some(RefCell::new(vec![CuboidMeshInstance::instantiate(args())]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+        let body = root.children.get()[0].clone();
+        let fill = body.with_properties_unwrapped(|p: &mut CuboidMesh| p.fill.local());
+        let layer = fill.get()[0].clone();
+        let first = MaterialParams::default();
+        let second = MaterialParams::default();
+        let revision = || {
+            ctx.drain_node_effects();
+            ctx.canvas_geometry_for_node(&body).local_paint_revision
+        };
+        layer.material.local().set(Material::Lit(first.clone()));
+        let mounted = revision();
+        first.roughness.local().set(0.12);
+        let edited = revision();
+        assert_ne!(edited, mounted);
+        layer.material.local().set(Material::Lit(second.clone()));
+        let replaced = revision();
+        assert_ne!(replaced, edited);
+        first.roughness.local().set(0.44);
+        assert_eq!(revision(), replaced);
+        second.roughness.local().set(0.19);
+        assert_ne!(revision(), replaced);
+        root.recurse_unmount(&ctx);
     }
 
     #[test]
@@ -440,6 +582,97 @@ mod tests {
             body.prepare_hit_shape(&node),
             pax_runtime_api::HitShape::Mesh(_)
         ));
+        root.recurse_unmount(&ctx);
+    }
+
+    #[test]
+    fn inherited_tile_placement_matches_direct_reads_and_a_fresh_cuboid_record() {
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let _graph = ctx.property_graph.enter();
+        let body = CuboidMeshInstance::instantiate(args());
+        let mut root_args = args();
+        root_args.component_template = Some(RefCell::new(vec![body.clone()]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &ctx);
+        root.recurse_update(&ctx);
+        let child = root.children.get()[0].clone();
+        let child_layout = child.get_common_properties().borrow().clone();
+        child_layout.x.set(Some(Size::Pixels(143.0.into())));
+        child_layout
+            .rotate_x
+            .set(Some(pax_runtime_api::Rotation::Degrees(23.0.into())));
+        let layout = root.get_common_properties().borrow().clone();
+        ctx.drain_node_effects();
+        ctx.prepare_scene_geometry();
+        for angle in [31., 89.99999999, 90., 117., -32., 0.] {
+            let close = |field: &str, a: f64, b: f64| {
+                assert!(
+                    (a - b).abs() <= 1e-8 * (1. + a.abs().max(b.abs())),
+                    "{angle} degrees, {field}: {a} vs {b}"
+                )
+            };
+            layout
+                .rotate_y
+                .set(Some(pax_runtime_api::Rotation::Degrees(angle.into())));
+            if angle == 117. {
+                child_layout.width.set(Some(Size::Pixels(218.0.into())));
+                child.with_properties_unwrapped(|p: &mut CuboidMesh| {
+                    p.depth.local().set(Depth::from(46.))
+                });
+            }
+            // A synchronous consumer can request the new world pose before the tick.
+            let direct = body.resolve_convex_mesh(&child).unwrap();
+            ctx.drain_node_effects();
+            ctx.prepare_scene_geometry();
+            let indexed = ctx.canvas_geometry_for_node(&child);
+            ctx.mark_canvas_node_dirty(child.id);
+            ctx.prepare_scene_geometry();
+            let fresh = ctx.canvas_geometry_for_node(&child);
+            assert_eq!(indexed.bounds, fresh.bounds);
+            for (a, b) in indexed
+                .solid
+                .as_ref()
+                .unwrap()
+                .transform
+                .into_iter()
+                .zip(direct.transform)
+            {
+                close("live mesh", a, b);
+            }
+            for (a, b) in indexed
+                .solid_projection
+                .unwrap()
+                .matrix()
+                .into_iter()
+                .zip(fresh.solid_projection.unwrap().matrix())
+            {
+                close("projection", a, b);
+            }
+            for (a, b) in indexed
+                .surface_transform
+                .as_coeffs()
+                .into_iter()
+                .zip(fresh.surface_transform.as_coeffs())
+            {
+                close("canvas transform", a, b);
+            }
+            for (a, b) in indexed
+                .spatial_geometry
+                .world_transform()
+                .coeffs()
+                .into_iter()
+                .zip(fresh.spatial_geometry.world_transform().coeffs())
+            {
+                close("spatial transform", a, b);
+            }
+            let a = indexed.coverage_bounds.unwrap();
+            let b = fresh.coverage_bounds.unwrap();
+            for (x, y) in [a.x0, a.y0, a.x1, a.y1]
+                .into_iter()
+                .zip([b.x0, b.y0, b.x1, b.y1])
+            {
+                close("coverage", x, y);
+            }
+        }
         root.recurse_unmount(&ctx);
     }
 

@@ -3,6 +3,7 @@ pub use pax_engine::api::Size;
 use pax_message::AppleLiquidGlassPatch;
 use pax_runtime::api as pax_runtime_api;
 use pax_runtime::api::RenderContext;
+use pax_runtime::scene_geometry::local_outlines::AppearanceCoverageShape;
 use pax_runtime::{ExpandedNode, RuntimeContext};
 
 // Native patch listeners must observe inherited geometry even when no authored
@@ -135,9 +136,30 @@ pub fn begin_bounded_canvas_node(
     context: &RuntimeContext,
 ) -> Option<CanvasNodeRenderScope> {
     let geometry = context.canvas_geometry_for_node(expanded_node);
-    let layer_id = rc.alpha_source_layer().unwrap_or(geometry.layer);
-    let projection = if rc.alpha_source_layer().is_some() && expanded_node.has_perspective_camera()
-    {
+    let alpha_layer = rc.alpha_source_layer();
+    let layer_id = alpha_layer.unwrap_or(geometry.layer);
+    let node_id = expanded_node.id.to_u32();
+    let coverage_bounds = geometry.coverage_bounds.unwrap_or(kurbo::Rect::new(
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::INFINITY,
+    ));
+
+    if !rc.begin_node_with_bounds(
+        layer_id,
+        node_id,
+        expanded_node.occlusion.get().z_index,
+        coverage_bounds,
+        context.canvas_node_light_mask(expanded_node.id),
+    ) {
+        if rc.take_clean_skipped_node(layer_id, node_id) {
+            context.clear_canvas_node_dirty(&expanded_node.id);
+        }
+        return None;
+    }
+
+    let projection = if alpha_layer.is_some() && expanded_node.has_perspective_camera() {
         context.canvas_projection_on_layer(expanded_node, layer_id)
     } else {
         geometry.projection
@@ -163,27 +185,6 @@ pub fn begin_bounded_canvas_node(
             false,
         )
     });
-    let node_id = expanded_node.id.to_u32();
-    let coverage_bounds = geometry.coverage_bounds.unwrap_or(kurbo::Rect::new(
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-        f64::INFINITY,
-        f64::INFINITY,
-    ));
-
-    if !rc.begin_node_with_bounds(
-        layer_id,
-        node_id,
-        expanded_node.occlusion.get().z_index,
-        coverage_bounds,
-        context.canvas_node_light_mask(expanded_node.id),
-    ) {
-        if rc.take_clean_skipped_node(layer_id, node_id) {
-            context.clear_canvas_node_dirty(&expanded_node.id);
-        }
-        return None;
-    }
-
     #[cfg(feature = "3d")]
     {
         rc.set_node_coverage_context(
@@ -334,27 +335,7 @@ pub(crate) fn appearance_coverage_path(
     fills: &[pax_runtime_api::Fill],
     strokes: &[pax_runtime_api::Stroke],
 ) -> kurbo::BezPath {
-    let mut coverage = kurbo::BezPath::new();
-    if fills.iter().any(|fill| {
-        fill.paint.local().get().coverage_alpha_0_1() * fill.opacity.local().get().to_float_0_1()
-            > f64::EPSILON
-    }) {
-        coverage.extend(path.elements().iter().copied());
-    }
-    for stroke in strokes {
-        if stroke.paint.local().get().coverage_alpha_0_1()
-            * stroke.opacity.local().get().to_float_0_1()
-            > f64::EPSILON
-        {
-            if let Some(outline) = pax_runtime_api::drawing::stroke_utils::stroked_outline_path(
-                path,
-                &stroke.resolve_in_graph(),
-            ) {
-                coverage.extend(outline.elements().iter().copied());
-            }
-        }
-    }
-    coverage
+    AppearanceCoverageShape::new(fills, strokes).outline(path)
 }
 
 pub(crate) fn appearance_coverage_alpha(
@@ -381,42 +362,6 @@ pub(crate) fn appearance_coverage_alpha(
         .filter(|alpha| *alpha > f64::EPSILON)
         .reduce(f64::min)
         .unwrap_or(0.0)
-}
-
-// Only these appearance values alter the union built by appearance_coverage_path.
-// Keep this comparison independent of paint RGB and material subscription identity.
-#[derive(PartialEq)]
-struct AppearanceCoverageShape {
-    filled: bool,
-    strokes: Vec<(f64, pax_runtime_api::StrokeCap, pax_runtime_api::StrokeJoin)>,
-}
-
-impl AppearanceCoverageShape {
-    fn new(fills: &[pax_runtime_api::Fill], strokes: &[pax_runtime_api::Stroke]) -> Self {
-        Self {
-            filled: fills.iter().any(|fill| {
-                fill.paint.local().get().coverage_alpha_0_1()
-                    * fill.opacity.local().get().to_float_0_1()
-                    > f64::EPSILON
-            }),
-            strokes: strokes
-                .iter()
-                .filter_map(|stroke| {
-                    let width = match stroke.width.local().get() {
-                        Size::Pixels(value) if value.to_float().is_finite() => {
-                            value.to_float().max(0.0)
-                        }
-                        _ => 0.0,
-                    };
-                    (width > f64::EPSILON
-                        && stroke.paint.local().get().coverage_alpha_0_1()
-                            * stroke.opacity.local().get().to_float_0_1()
-                            > f64::EPSILON)
-                        .then(|| (width, stroke.cap.local().get(), stroke.join.local().get()))
-                })
-                .collect(),
-        }
-    }
 }
 
 // Own nested subscriptions with the outer appearance. Replacing a stack drops

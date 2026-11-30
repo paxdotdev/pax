@@ -761,8 +761,10 @@ zero; depth percentages are not supported.
 
 `fill` paints every face, using the existing layered fill/material model.
 On the GPU, one opaque solid fill and positive dimensions use a single retained
-mesh with sharp face normals. The mesh geometry is shared; rotation updates its
-pose. Gradients, layered or translucent fills, alpha-masked content, collapsed
+mesh with sharp face normals. Repeated opaque Cuboids share their mesh geometry.
+The GPU can draw adjacent compatible instances together, including Cuboids
+created by `for`. Each keeps its own transform, material, and hit target.
+Gradients, layered or translucent fills, alpha-masked content, collapsed
 dimensions, and CPU rendering retain the rectangular-face path. Changes to these
 properties switch paths automatically without remounting authored face content.
 

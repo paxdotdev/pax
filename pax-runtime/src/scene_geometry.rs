@@ -9,10 +9,15 @@ use kurbo::{Affine, BezPath, Rect};
 mod bench;
 pub(crate) mod canvas_placement;
 pub(crate) mod input;
+pub mod local_outlines;
 pub(crate) mod native_placement;
 pub(crate) mod presentation;
 #[cfg(feature = "3d")]
 pub(crate) mod retained_motion;
+#[cfg(feature = "3d")]
+pub(crate) mod solid_tiles;
+
+pub(crate) const TILE_CULL_BOUNDS_PAD: f64 = 64.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, pax_message::serde::Serialize)]
 #[serde(crate = "pax_message::serde")]
@@ -136,6 +141,28 @@ pub struct PreparedCanvasGeometry {
 }
 
 impl PreparedCanvasGeometry {
+    #[cfg(feature = "3d")]
+    pub(crate) fn place_solid(
+        &mut self,
+        solid: Rc<pax_runtime_api::mesh3::PosedConvexMesh>,
+        projection: Option<pax_runtime_api::mesh3::MeshProjection>,
+        mapping: Option<pax_runtime_api::math::PlanarProjection>,
+    ) {
+        self.projected_solid = projection.map(|p| solid.projected(p));
+        self.solid_projection = projection.zip(mapping).map(|(p, m)| p.post_mapping(m));
+        self.coverage_bounds = self
+            .solid_projection
+            .and_then(|p| solid.projected(p).conservative_coverage_bounds())
+            .map(|bounds| {
+                if bounds.area() == 0. {
+                    bounds
+                } else {
+                    bounds.inflate(TILE_CULL_BOUNDS_PAD, TILE_CULL_BOUNDS_PAD)
+                }
+            });
+        self.solid = Some(solid);
+    }
+
     pub(crate) fn native_bounds(&self) -> Option<Rect> {
         let bounds = Rect::new(0., 0., self.bounds.0, self.bounds.1);
         match self.projection {
@@ -152,7 +179,6 @@ impl PreparedCanvasGeometry {
     ) -> Self {
         // Preserve the renderer's existing conservative coverage policy. This is
         // paint coverage, not the target's layout or viewport-intersection bounds.
-        const TILE_CULL_BOUNDS_PAD: f64 = 64.0;
         let coverage_bounds = local.local_bounds.map(|bounds| {
             surface_transform
                 .transform_rect_bbox(bounds)
@@ -194,7 +220,7 @@ pub struct SceneGeometryStats {
     pub local_preparations: u64,
     /// Placement updates reusing unchanged surface-local paint coverage.
     pub surface_coverage_reuses: u64,
-    /// Insertions or changes to indexed coverage/layer ownership.
+    /// Insertions or changes to a record's indexed coverage or layer ownership.
     pub index_updates: u64,
     /// Region-query requests.
     pub queries: u64,
@@ -216,6 +242,8 @@ pub(crate) struct SceneGeometry {
     content_dirty: HashSet<u32>,
     pending: Vec<u32>,
     layers: HashMap<usize, SpatialIndex>,
+    #[cfg(feature = "3d")]
+    pub(crate) solid_tiles: solid_tiles::SolidTiles,
     native_layers: HashMap<usize, SpatialIndex>,
     // Occlusion shapes can deliberately exceed current paint bounds (for example
     // stable coverage during a draw animation). They need their own broad phase.
@@ -285,11 +313,46 @@ impl SceneGeometry {
         geometry
     }
 
+    #[cfg(feature = "3d")]
+    pub(crate) fn index_solid(
+        &mut self,
+        id: u32,
+        geometry: &PreparedCanvasGeometry,
+        placement: Option<(solid_tiles::Member, solid_tiles::TileFrame)>,
+    ) {
+        let was_grouped = self.solid_tiles.members.contains_key(&id);
+        let grouped =
+            placement.is_some_and(|(member, frame)| self.solid_tiles.insert(id, member, frame));
+        if grouped && !was_grouped {
+            if let Some(old) = self.records.get(&id) {
+                if let Some(index) = self.layers.get_mut(&old.layer) {
+                    index.remove(id);
+                }
+            }
+        } else if !grouped && was_grouped {
+            self.solid_tiles.remove(id);
+            if geometry.is_canvas {
+                self.layers
+                    .entry(geometry.layer)
+                    .or_default()
+                    .insert(id, geometry.coverage_bounds);
+            }
+        }
+    }
+
     pub fn insert(
         &mut self,
         id: u32,
         geometry: PreparedCanvasGeometry,
     ) -> Rc<PreparedCanvasGeometry> {
+        #[cfg(feature = "3d")]
+        if !geometry.coverage_bounds.is_some_and(|b| b.is_finite())
+            && self.solid_tiles.members.contains_key(&id)
+        {
+            // Unknown coverage must match every tile, including regions outside
+            // the finite parent chart, until a bounded pose can enroll again.
+            self.index_solid(id, &geometry, None);
+        }
         self.dirty.remove(&id);
         self.content_dirty.remove(&id);
         self.stats.preparations += 1;
@@ -336,7 +399,10 @@ impl SceneGeometry {
                     }
                 }
             }
-            if geometry.is_canvas {
+            let flat_canvas = geometry.is_canvas;
+            #[cfg(feature = "3d")]
+            let flat_canvas = flat_canvas && !self.solid_tiles.members.contains_key(&id);
+            if flat_canvas {
                 self.layers
                     .entry(geometry.layer)
                     .or_default()
@@ -356,6 +422,8 @@ impl SceneGeometry {
     }
 
     pub(crate) fn renumber_scroller_layers(&mut self, layers: &BTreeMap<usize, usize>) {
+        #[cfg(feature = "3d")]
+        self.solid_tiles.renumber(layers);
         // Inserting hosts only moves layer numbers upward. Move the highest
         // first so overlapping source and destination ranges keep every index.
         for (&old, &new) in layers.iter().rev() {
@@ -398,6 +466,8 @@ impl SceneGeometry {
     // A layout-only support can lose its observation/paint record while staying
     // mounted. Retire dependent visibility only on actual mount retirement.
     pub fn remove_geometry(&mut self, id: u32) {
+        #[cfg(feature = "3d")]
+        self.solid_tiles.remove(id);
         self.content_dirty.remove(&id);
         #[cfg(feature = "3d")]
         self.spatial_nodes.remove(&id);
@@ -467,7 +537,24 @@ impl SceneGeometry {
         } else {
             &self.layers
         };
-        Self::query_index(indices, &mut self.stats, layer, regions)
+        let result = Self::query_index(indices, &mut self.stats, layer, regions);
+        #[cfg(feature = "3d")]
+        if !native && self.solid_tiles.has_layer(layer) {
+            let mut candidates = HashSet::new();
+            self.solid_tiles.candidates(layer, regions, &mut candidates);
+            if candidates.is_empty() {
+                return result;
+            }
+            self.stats.candidate_tests += candidates.len() as u64;
+            let mut result = result;
+            result.extend(candidates.into_iter().filter(|id| {
+                let bounds = self.records[id].coverage_bounds;
+                regions.iter().any(|&region| intersects(bounds, region))
+            }));
+            result.sort_unstable();
+            return result;
+        }
+        result
     }
 
     fn query_index(
@@ -702,6 +789,58 @@ mod tests {
         scene.set_occlusion_bounds(2, 0, CoverageBounds::Empty);
         assert!(scene.occlusion_layers.is_empty());
         assert!(scene.occlusion_bounds.is_empty());
+    }
+
+    #[cfg(feature = "3d")]
+    #[test]
+    fn moving_between_flat_and_parent_indices_preserves_exact_canvas_membership() {
+        use super::solid_tiles::{Matrix, Member, Motion, TileFrame};
+        let frame =
+            TileFrame::new(Matrix::default(), Default::default(), Affine::IDENTITY).unwrap();
+        let member = Member {
+            key: (1, 10),
+            node_local: Matrix::default(),
+            mesh_local: Matrix::default(),
+            motion: Motion::Settled,
+        };
+        let rect = Rect::new(-65., -65., 65., 65.);
+        let mut scene = SceneGeometry::default();
+        scene.insert(1, geometry(1, Some(rect)));
+        scene.insert(2, geometry(1, Some(rect)));
+        let g = geometry(1, Some(rect));
+        scene.index_solid(2, &g, Some((member, frame)));
+        scene.insert(2, g);
+        assert_eq!(scene.query_exact(1, &[rect, rect], false), [1, 2]);
+        assert!(scene.query_exact(1, &[rect], true).is_empty());
+        scene.renumber_scroller_layers(&BTreeMap::from([(1, 3)]));
+        assert!(scene.query_exact(1, &[rect], false).is_empty());
+        assert_eq!(scene.query_exact(3, &[rect], false), [1, 2]);
+        // The new rendering path may cover exactly the same pixels. Its flat
+        // membership must be restored even if the record's bounds compare equal.
+        let g = geometry(3, Some(rect));
+        scene.index_solid(2, &g, None);
+        scene.insert(2, g);
+        scene.remove(1);
+        assert_eq!(scene.query_exact(3, &[rect], false), [2]);
+        let g = geometry(3, None);
+        scene.index_solid(
+            2,
+            &g,
+            Some((
+                Member {
+                    key: (3, 10),
+                    ..member
+                },
+                frame,
+            )),
+        );
+        scene.insert(2, g);
+        assert_eq!(
+            scene.query_exact(3, &[Rect::new(1e12, 0., 1e12 + 5., 5.)], false),
+            [2]
+        );
+        scene.remove(2);
+        assert!(scene.query_exact(3, &[rect], false).is_empty());
     }
 
     fn geometry(layer: usize, bounds: Option<Rect>) -> PreparedCanvasGeometry {

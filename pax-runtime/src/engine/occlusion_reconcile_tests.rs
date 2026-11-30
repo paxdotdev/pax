@@ -236,13 +236,26 @@ fn viewport_canvas_motion_keeps_invalidating_retained_paint() {
     ctx.drain_node_effects();
     ctx.canvas_surface_transform_for_node(&node);
 
-    for y in [-80., -60., -20., 0., 20., 0., -80.] {
-        let previous = paints.get();
+    let move_parent = |y: f64| {
         parent
             .get_common_properties()
             .borrow()
             .y
             .set(Some(Size::Pixels(y.into())));
+    };
+    move_parent(10.);
+    assert_eq!(
+        ctx.canvas_surface_transform_for_node(&node).as_coeffs()[5],
+        10.
+    );
+    move_parent(15.);
+    let explicit = Affine::from(node.canvas_transform_and_bounds.get().transform);
+    assert_eq!(explicit.as_coeffs()[5], 15.);
+    ctx.drain_node_effects();
+
+    for y in [-80., -60., -20., 0., 20., 0., -80.] {
+        let previous = paints.get();
+        move_parent(y);
         ctx.drain_node_effects();
         assert!(
             paints.get() > previous,
@@ -310,8 +323,8 @@ fn fallback_paint_tracks_the_assigned_surface_when_world_geometry_stays_fixed() 
     assert!(paints.get() == 0, "identical flat placement retains paint");
 
     assign(1);
-    ctx.drain_node_effects();
     check(Some(first));
+    ctx.drain_node_effects();
     assert_eq!(paints.replace(0), 1);
     ctx.take_canvas_node_removals();
     assign(2);

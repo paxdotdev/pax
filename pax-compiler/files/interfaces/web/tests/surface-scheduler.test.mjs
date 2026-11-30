@@ -234,6 +234,9 @@ test('reverse buffer is funded before forward demand and materializes the new ex
     assert.equal(moving.ranks[2].coverage,2, 'cold reverse tile gets a protected preparation class');
     assert.deepEqual(pressure.admitted,[0,2], 'same small budget chooses the reverse buffer over speculation');
     assert.ok(moving.admitted.indexOf(1)<moving.admitted.indexOf(2), 'incoming executes before replenishment');
+    assert.equal(moving.incomingFirstDraw, 1);
+    assert.equal(pressure.incomingFirstDraw, null, 'a denied tile cannot request drawing');
+    assert.equal(reversed.incomingFirstDraw, 2, 'the grant follows the new direction');
     assert.equal(reversed.ranks[2].coverage,1);
     assert.equal(reversed.ranks[1].coverage,2);
     assert.equal(reversed.ranks[3].coverage,7);
@@ -241,7 +244,8 @@ test('reverse buffer is funded before forward demand and materializes the new ex
     const result=materializeSurfaceSchedule(descriptors,reversed);
     assert.deepEqual(result.admitted.map(c=>c.surface.id),['visible','reverse','ahead']);
     assert.ok(result.plans.get(1).surfaces[0].replayPriority<=0);
-    assert.ok(result.plans.get(1).surfaces[1].replayPriority<result.plans.get(1).surfaces[2].replayPriority);
+    assert.equal(result.plans.get(1).surfaces[1].replayPriority, 1);
+    assert.ok(result.plans.get(1).surfaces[2].replayPriority > 1);
 });
 
 test('nested ready reverse surfaces borrow beyond the optional allowance before far forward work',()=>{

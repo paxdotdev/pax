@@ -108,7 +108,10 @@ impl Indexed {
             return;
         }
         self.stats.plans += 1;
-        self.plans.insert(domain, Plan::build(&self.scene, domain));
+        self.plans.insert(
+            domain,
+            Plan::build(&self.scene, domain, MOUNT_LEAD_VIEWPORTS),
+        );
         self.domains.entry(domain).or_default();
         self.track_path(domain);
     }
@@ -156,7 +159,7 @@ impl Indexed {
         }
         for &domain in &affected {
             let index = &self.domains[&domain];
-            let plan = Plan::build(&next, domain);
+            let plan = Plan::build(&next, domain, MOUNT_LEAD_VIEWPORTS);
             self.stats.plans += 1;
             let prior = &self.plans[&domain];
             let mut ids = HashSet::new();

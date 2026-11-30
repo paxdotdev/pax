@@ -501,6 +501,19 @@ pub trait InstanceNode {
         None
     }
 
+    /// Mesh-local to node-local transform for a rigid opaque volume. A primitive
+    /// supplying this must invalidate content when its mesh or local extent changes.
+    /// Its topology and intrinsic pose must be independent of inherited motion.
+    /// The mesh must fit the conservative unit box used by `ConvexMesh`.
+    #[cfg(feature = "3d")]
+    fn rigid_mesh_local_transform(
+        &self,
+        _node: &ExpandedNode,
+        _bounds: (f64, f64),
+    ) -> Option<[f64; 16]> {
+        None
+    }
+
     /// Whether descendants can use the initial opaque-volume rendering contract.
     #[cfg(feature = "3d")]
     fn permits_opaque_mesh_content(&self, _node: &ExpandedNode) -> bool {
@@ -829,6 +842,16 @@ pub trait InstanceNode {
     /// Occlusion coverage is indexed separately from canvas paint bounds.
     fn resolve_local_occlusion_path(&self, node: &ExpandedNode) -> Option<kurbo::BezPath> {
         self.resolve_local_coverage_path(node)
+    }
+
+    /// Supplies immutable local geometry to the per-node occlusion cache. Primitives
+    /// may share an exact contour across instances while retaining independent placement.
+    fn resolve_retained_local_occlusion_path(
+        &self,
+        node: &ExpandedNode,
+        _context: &Rc<RuntimeContext>,
+    ) -> Option<Rc<kurbo::BezPath>> {
+        self.resolve_local_occlusion_path(node).map(Rc::new)
     }
 
     /// Optional conservative bounds for the local occlusion path, independent of paint bounds.

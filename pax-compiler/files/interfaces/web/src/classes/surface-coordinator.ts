@@ -1,6 +1,7 @@
 import {describeSurfaceHost} from "./surface-host-policy";
 import type {LayerCanvasPlan} from "./surface-host-policy";
 import type {RenderLayerManager} from "./render-layer-context";
+import {incomingFirstDrawRank} from './surface-scheduler';
 import type {SurfaceTrace} from './surface-trace';
 import type {CanvasPool} from './canvas-pool';
 
@@ -88,12 +89,14 @@ export class SurfaceCoordinator {
         this.begin();
         const desired: string[] = [];
         const required = new Set<string>();
+        let incoming: string | undefined;
         this.layers.syncLayerCanvasLayouts(layer => {
             const plan = planProvider(layer);
             if (plan) {
                 desired.push(...plan.surfaces.map(s => s.id));
                 if (plan.active) for (const surface of plan.surfaces) {
                     if (surface.replayPriority <= 0) required.add(surface.id);
+                    if (surface.replayPriority === incomingFirstDrawRank) incoming = surface.id;
                 }
             }
             return plan;
@@ -105,11 +108,18 @@ export class SurfaceCoordinator {
         // and precedes any initializer observing the newly installed targets.
         const installed: InstalledSurfacePlan = {version: 2, revision: ++this.revision,
             pending: desired.filter(id => !this.canvases.has(id)), surfaces: []};
+        // An unresolved host may keep the original DOM assignment. Its lease
+        // only gets the reserved rank while the current plan nominates it.
+        const replayPriority = (id: string, canvas: HTMLCanvasElement) => {
+            const rank = Number(canvas.dataset.replayPriority ?? 0);
+            return rank === incomingFirstDrawRank && id !== incoming ? incomingFirstDrawRank + 1 : rank;
+        };
         this.canvases.forEach((canvas, id) => {
             const d = canvas.dataset;
+            const priority = replayPriority(id, canvas);
             if (this.trace) {
                 d.surfaceTrace = '1';
-                if (Number(d.replayPriority) <= 0 && !d.surfaceFirstVisibleAt) {
+                if (priority <= 0 && !d.surfaceFirstVisibleAt) {
                     d.surfaceFirstVisibleAt = String(this.trace.firstVisibleAt(id) ?? Date.now());
                     this.trace.record('first-visible', {id, generation: d.surfaceGeneration,
                         contentRevision: d.surfaceContentRevision});
@@ -118,7 +128,7 @@ export class SurfaceCoordinator {
                     && d.surfaceQueuedRevision !== d.surfaceContentRevision) {
                     d.surfaceQueuedRevision = d.surfaceContentRevision;
                     this.trace.record('initialization-queued', {id, generation: d.surfaceGeneration,
-                        contentRevision: d.surfaceContentRevision, priority: Number(d.replayPriority)});
+                        contentRevision: d.surfaceContentRevision, priority});
                 }
             }
             const width = Number(d.logicalWidth), height = Number(d.logicalHeight);
@@ -128,7 +138,7 @@ export class SurfaceCoordinator {
                 key: d.tileKey ?? id, hostSignature: d.hostSignature ?? '',
                 left: Number(d.tileOriginX ?? 0), top: Number(d.tileOriginY ?? 0), width, height,
                 backingWidth, backingHeight, densityClamped: d.densityClamped === 'true',
-                replayPriority: Number(d.replayPriority ?? 0),
+                replayPriority: priority,
                 active: canvas.parentElement.dataset.renderState !== 'parked'});
         });
         this.publish(installed);
@@ -168,7 +178,7 @@ export class SurfaceCoordinator {
             let transformSignature =
                 `${canvas.dataset.transformSignature ?? ''}`
                 + `#origin=${canvas.dataset.tileOriginX ?? "0"},${canvas.dataset.tileOriginY ?? "0"}`;
-            const priority = Number(canvas.dataset.replayPriority ?? 0);
+            const priority = replayPriority(id, canvas);
             const active = parent.dataset?.renderState !== 'parked';
             nextSurfaceSignatures.set(id, surfaceSignature);
             nextTransformSignatures.set(id, transformSignature);

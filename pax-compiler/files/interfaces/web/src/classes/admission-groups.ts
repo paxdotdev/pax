@@ -17,7 +17,7 @@ export class AdmissionGroups {
         const candidates = releasedText
             ? groups.filter(([, , resources]) => resources.some(id => releasedText.has(id)))
             : groups;
-        if (!candidates.length) return;
+        if (!candidates.length) return false;
         const updating = new Set<number>();
         for (const batch of batches) for (const m of batch) {
             const text = m.TextUpdate;
@@ -28,6 +28,7 @@ export class AdmissionGroups {
             if (m.NativeImageUpdate?.url != null) updating.add(m.NativeImageUpdate.id);
         }
         const deadline = performance.now() + 0.5;
+        let changed = false;
         for (const [id, epoch, resources] of candidates) {
             const ready = resources.every(n => {
                 if (updating.has(n)) return false;
@@ -37,11 +38,12 @@ export class AdmissionGroups {
                 }
                 return state === 'ready';
             });
-            if (ready) {
-                const opened = this.chassis.open_visible_group(id, epoch);
-                if (opened && performance.now() >= deadline) break;
+            if (ready && this.chassis.open_visible_group(id, epoch)) {
+                changed = true;
+                if (performance.now() >= deadline) break;
             }
         }
+        return changed;
     }
 
     snapshot(messages: any[]): Uint32Array {

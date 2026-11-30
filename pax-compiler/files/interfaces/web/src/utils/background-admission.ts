@@ -32,7 +32,8 @@ export class BackgroundAdmission {
     constructor(private chassis: PaxChassisWeb, root: Element,
         private runContinuation: (job: () => void) => void) {
         chassis.configure_admission_resumption(1, false);
-        chassis.configure_visible_groups(true);
+        // Group nearby mounts for scheduling while allowing each output to appear when ready.
+        chassis.configure_visible_groups(false);
         chassis.enable_indexed_mounts(performance.now());
         chassis.share_viewport_demand();
         const options = {capture: true, passive: true, signal: this.listeners.signal};

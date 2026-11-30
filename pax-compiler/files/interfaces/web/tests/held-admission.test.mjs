@@ -9,6 +9,7 @@ const source = readFileSync(new URL('../src/utils/background-admission.ts', impo
 test('a held submission lends bounded time across refreshes and settlement repays the debt', () => {
     const grants = [], module = {exports: {}};
     let now = 0, pendingInput = false, legal = true, extra = 0, viewportRequests = 0;
+    let parkVisibleGroups;
     const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, require: () => ({sharedWorkBudget}),
@@ -16,12 +17,15 @@ test('a held submission lends bounded time across refreshes and settlement repay
         navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() { viewportRequests++; },
+        configure_admission_resumption() {},
+        configure_visible_groups(park) { parkVisibleGroups = park; },
+        prioritize_background_owners() { viewportRequests++; },
         enable_indexed_mounts() {}, share_viewport_demand() {},
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         service_background_mounts(n) { grants.push(n); now += n + extra; return true; },
     };
     const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
+    assert.equal(parkVisibleGroups, false, 'keep groups for scheduling and present ready output');
     admission.begin();
     admission.observedScroll(17, false);
     assert.equal(viewportRequests, 0);

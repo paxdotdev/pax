@@ -90,6 +90,9 @@ fn paint_changes_retain_path_coverage_until_its_shape_changes() {
     let nodes = root.children.get();
     let a = &nodes[0];
     let b = &nodes[1];
+    let retained = |node: &ExpandedNode| path.resolve_retained_local_occlusion_path(node, &context);
+    let original = retained(b).unwrap();
+    assert!(Rc::ptr_eq(&original, &retained(a).unwrap()));
     let geometry_calls = |edit: &dyn Fn(), changed: bool| {
         context.begin_work_profile();
         edit();
@@ -104,6 +107,11 @@ fn paint_changes_retain_path_coverage_until_its_shape_changes() {
                 .sum::<usize>()
         };
         assert_eq!(calls(a.id.to_u32()) > 0, changed);
+        assert_eq!(
+            retained(a).as_deref(),
+            path.resolve_local_occlusion_path(a).as_ref()
+        );
+        assert!(Rc::ptr_eq(&original, &retained(b).unwrap()));
         assert_eq!(
             calls(b.id.to_u32()),
             0,

@@ -399,6 +399,54 @@ fn drawer_preview_keeps_its_padded_layout_width_during_motion() {
 }
 
 #[test]
+fn path_settings_discovery_follows_its_authored_children() {
+    use crate::core::import_settings::{ImportSettings, ImportSettingsInstance};
+    use crate::drawing::path::{Path, PathInstance};
+    use pax_manifest::{LiteralBlockDefinition, SettingsBlockElement, Token, TypeId};
+
+    for with_import in [false, true] {
+        let context = Rc::new(crate::test_support::runtime_context());
+        context.enable_work_profiling();
+        context.begin_work_profile();
+        let mut path = args(Path::default(), child_common());
+        if with_import {
+            let mut theme = args(Group::default(), child_common());
+            theme.component_settings = Some(vec![SettingsBlockElement::SelectorBlock(
+                Token::new_without_location("Path".into()),
+                LiteralBlockDefinition::new(Vec::new()),
+            )]);
+            let mut import = args(ImportSettings::default(), child_common());
+            import.template_node_type_id = Some(TypeId::build_singleton(
+                "pax_std::ImportSettings",
+                Some("ImportSettings"),
+            ));
+            import.children = Some(RefCell::new(vec![ComponentInstance::instantiate(theme)]));
+            path.children = Some(RefCell::new(vec![ImportSettingsInstance::instantiate(
+                import,
+            )]));
+        }
+        let mut component = args(Group::default(), child_common());
+        component.component_template = Some(RefCell::new(vec![PathInstance::instantiate(path)]));
+        let root =
+            ExpandedNode::initialize_root(ComponentInstance::instantiate(component), &context);
+        root.recurse_update(&context);
+        context.drain_node_effects();
+        let layers = root.imported_settings_layers.borrow().len();
+        let report = context.take_work_profile().unwrap();
+        root.recurse_unmount(&context);
+        context.drain_node_effects();
+        assert_eq!(layers, usize::from(with_import));
+        assert_eq!(
+            report
+                .effect_categories
+                .iter()
+                .any(|(name, _)| name == "imported settings discovery"),
+            with_import
+        );
+    }
+}
+
+#[test]
 fn settings_importer_keeps_current_geometry_for_explicit_queries() {
     use crate::core::import_settings::{ImportSettings, ImportSettingsInstance};
     use pax_runtime::api::math::Point2;

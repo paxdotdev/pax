@@ -1051,16 +1051,12 @@ hides the loader even if background mounting is still pending. On the WebGPU
 presentation path, the prepared viewport can animate during the loader exit.
 Scrolling, application input, and accessibility become available when the
 exit finishes. The host uses spare frame time to mount additional branches
-and gives newly visible content priority when the user scrolls. A component
-with both canvas artwork and native text can mount and measure its text before
-the host presents the artwork, text, and hit targets together. A parked label
-with both dimensions supplied by Pax can join that presentation on its first
-pass once its content and fonts are ready. Autosized text also waits for
-browser measurement and the resulting parent layout. A pending focus request
-runs in the ordinary post-draw step. Repeated decorations such as the leads
-on a labeled chip share that first presentation.
-Repeated cards with their own artwork and text can become interactive
-individually. A parked card never receives a click through its future location.
+and gives newly visible content priority when the user scrolls. On WebGPU,
+a card title can appear before its illustration, and artwork can appear while
+native text waits for fonts and sizing. If the card uses a separate link over
+its contents, that link can become interactive after the title appears. Pointer
+events use the geometry of the displayed frame. A pending focus request runs
+in the ordinary post-draw step.
 When an earlier section obtains a new intrinsic height, later sections move
 with it. Reserving the known height of a responsive illustration helps a jump
 land closer to its final content while native text is being measured. The fallback

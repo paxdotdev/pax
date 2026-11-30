@@ -19,6 +19,9 @@ type Id = u32;
 type Domain = Option<Id>;
 type Resource = u8;
 
+// Detached mounts prepare the incoming branch before its canvas surfaces need pixels.
+const MOUNT_LEAD_VIEWPORTS: f64 = 1.0;
+
 /// Spatial demand for one observed viewport and its nested scroll hosts.
 /// Surface residency and publication still validate their individual leases.
 pub struct ViewportDemand {
@@ -44,7 +47,7 @@ impl ViewportDemand {
         RefMut::map(self.plans.borrow_mut(), |plans| {
             plans
                 .entry(host)
-                .or_insert_with(|| regions::Plan::build(&self.scene, host))
+                .or_insert_with(|| regions::Plan::build(&self.scene, host, 0.))
         })
     }
 }

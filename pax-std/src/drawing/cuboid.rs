@@ -104,39 +104,52 @@ impl Store for CuboidGeometry {}
 impl Cuboid {
     pub fn on_mount(&mut self, ctx: &NodeContext) {
         let fill = self.fill.local();
-        let target = self._mesh.local();
         let depth = self.depth.local();
         let bounds = ctx.bounds_self.clone();
         let node = ctx.expanded_node.upgrade().unwrap();
         let allowed = node.opaque_mesh_content_allowed();
         let deps = [fill.untyped()];
-        // Rebind when the stack is replaced; nested paints/opacity are independent
-        // DAG properties, so editing a layer in place must also switch paths.
-        let rebind = move || {
-            let layers = fill.get();
-            let mut deps = vec![depth.untyped(), bounds.untyped(), allowed.untyped()];
-            for layer in &layers {
-                deps.extend([
-                    layer.paint.local().untyped(),
-                    layer.opacity.local().untyped(),
-                ]);
-            }
-            let (depth, bounds, allowed) = (depth.clone(), bounds.clone(), allowed.clone());
-            target.replace_with(LocalProperty::computed_with_cutoff(
-                move || {
-                    let (w, h) = bounds.get();
-                    allowed.get()
-                        && [w, h, depth.get().to_float()]
-                            .iter()
-                            .all(|v| v.is_finite() && *v > 0.)
-                        && mesh_fill(&layers).is_some()
-                },
-                &deps,
-                bool::eq,
-            ));
-        };
-        rebind();
-        ctx.subscribe(&deps, rebind);
+        let opaque = LocalProperty::new(false);
+        let selected = opaque.clone();
+        // Read the stack before its selected layer. Replacing the fill and
+        // immediately querying the body must see the new paint's dependencies.
+        let select = LocalProperty::computed(
+            move || {
+                let layers = fill.get();
+                if let [layer] = layers.as_slice() {
+                    let deps = [layer.paint.untyped(), layer.opacity.untyped()];
+                    selected.replace_with_computed(
+                        move || mesh_fill(&layers).is_some(),
+                        &deps,
+                        None,
+                    );
+                } else {
+                    selected.replace_with_literal(false, None);
+                }
+            },
+            &deps,
+        );
+        let deps = [
+            select.untyped(),
+            opaque.untyped(),
+            depth.untyped(),
+            bounds.untyped(),
+            allowed.untyped(),
+        ];
+        self._mesh.local().replace_with_computed_cutoff(
+            move || {
+                select.get();
+                let (w, h) = bounds.get();
+                allowed.get()
+                    && opaque.get()
+                    && [w, h, depth.get().to_float()]
+                        .iter()
+                        .all(|v| v.is_finite() && *v > 0.)
+            },
+            &deps,
+            bool::eq,
+            "Cuboid mesh eligibility",
+        );
         let geometry = CuboidGeometry {
             bounds: ctx.bounds_self.clone(),
             depth: self.depth.local(),

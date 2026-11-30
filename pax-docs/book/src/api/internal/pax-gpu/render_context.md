@@ -501,6 +501,11 @@ Updates an orthographic plane independently of retained paint resources.
 
 Installs a painted alpha mask in the current save/restore scope.
 
+##### `collect_retained_nodes`
+<pre><code class="api-signature language-rust ignore">pub fn collect_retained_nodes(&amp;self, moved: &amp;HashSet&lt;u32&gt;, previous: &amp;mut HashSet&lt;u32&gt;)</code></pre>
+
+Collect moved nodes whose previous drawing still belongs to this physical surface.
+
 ##### `current_transform`
 <pre><code class="api-signature language-rust ignore">pub fn current_transform(&amp;self) -&gt; <a href="../../../api/pax-runtime-api/transform.md#transform2d">Transform2D</a></code></pre>
 

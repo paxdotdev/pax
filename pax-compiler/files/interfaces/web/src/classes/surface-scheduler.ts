@@ -1,5 +1,8 @@
 import type {SurfaceCanvasDescriptor, LayerCanvasPlan} from './surface-host-policy';
 
+// The renderer recognizes this first positive rank as an optional first draw.
+export const incomingFirstDrawRank = 1;
+
 export type SurfaceRank = {
     // Visible, moving-ahead, reversal-near, retained-trailing, stationary-near, forward-reserve,
     // farther-preparation, outside-preparation, ready return. Ordering belongs to Rust.
@@ -17,6 +20,7 @@ export type SurfaceCandidate = {
 export type SurfaceDenial = {id: string; reason: string};
 export type SharedSurfaceDecision = {
     admitted: number[];
+    incomingFirstDraw?: number | null;
     denied: [number, string][];
     ranks: SurfaceRank[];
     overloaded: boolean;
@@ -30,13 +34,15 @@ export function materializeSurfaceSchedule(candidates: SurfaceCandidate[], decis
     const admitted = decision.admitted.map(i => candidates[i]);
     const denied: SurfaceDenial[] = decision.denied.map(([i, reason]) => ({id: candidates[i].surface.id, reason}));
     const plans = new Map<number, LayerCanvasPlan>();
+    const incoming = decision.incomingFirstDraw == null ? undefined : candidates[decision.incomingFirstDraw];
     admitted.forEach((candidate, priority) => {
         const plan = plans.get(candidate.layerId) ?? {layerId: candidate.layerId, active: true, surfaces: []};
         // An ordinal encodes the single global rank for existing renderer APIs.
         // It is preparation order, never draw/z order or surface identity.
         plan.surfaces.push({...candidate.surface,
             // Existing replay batching uses <= 0 for visible coverage.
-            replayPriority: candidate.rank.coverage === 0 ? priority - admitted.length : priority + 1});
+            replayPriority: candidate.rank.coverage === 0 ? priority - admitted.length
+                : candidate === incoming ? incomingFirstDrawRank : priority + incomingFirstDrawRank + 1});
         plans.set(candidate.layerId, plan);
     });
     return {plans, admitted, denied, overloaded: decision.overloaded, backingPixels: decision.backingPixels};

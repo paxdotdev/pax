@@ -1030,7 +1030,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                     // A drawing hook or new input can invalidate geometry while a
                     // revision is incomplete. Reconcile the same animation sample.
                     if (!canSettle) return;
-                    presentation.receive(chassis.settle_render_feedback());
+                    presentation.receiveSettled(chassis.settle_render_feedback());
                     nativePool.syncRenderSurfaceLayouts();
                     chassis.begin_render_work(renderEpoch);
                     // Give feedback raised by drawing a normal repair. Repeated
@@ -1083,7 +1083,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                 return messages;
             });
             withProfileMeasure("processMessages", () => {
-                if (presentation) presentation.receive(messages);
+                if (presentation) presentation.receiveSettled(messages);
                 else processMessages(messages, chassis, objectManager);
             });
             withProfileMeasure("syncRenderSurfaceLayoutsPhase", () => {

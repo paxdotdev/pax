@@ -76,6 +76,9 @@ impl PaxEngine {
         {
             return false;
         }
+        #[cfg(feature = "3d")]
+        self.runtime_context
+            .resolve_solid_tile_damage(rcs, Some(layer));
         let _repair =
             preparation_diagnostics::Span::new(preparation_diagnostics::Stage::Prerequisite);
         let Ok(plan) = self.build_layer_render_plan(layer) else {
@@ -260,6 +263,35 @@ impl PaxEngine {
         true
     }
 
+    // One ordinary preparation opportunity may complete one job. Recheck the
+    // installed ranks even when a selected lease is still waiting on its GPU
+    // target, so it cannot strand other runnable preparation.
+    fn service_preparation_turn(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+        budget: &mut SurfaceWorkBudget,
+        now_ms: &impl Fn() -> f64,
+        deadline: f64,
+        report: &mut RenderWorkReport,
+    ) -> bool {
+        let mut cutoff = if deadline - now_ms() >= 0.5 && state.take_incoming_turn() {
+            INCOMING_FIRST_DRAW_RANK + 1
+        } else {
+            i32::MAX
+        };
+        loop {
+            let next = self.present_surfaces(rcs, budget, now_ms, cutoff, &state.preparation, true);
+            let advanced = next.initializations + next.submitted > 0;
+            report.preparation.accumulate(next.clone());
+            state.preparation.accumulate(next);
+            if advanced || cutoff == i32::MAX {
+                return advanced;
+            }
+            cutoff = i32::MAX;
+        }
+    }
+
     /// Service complete rendering units from the current settled scene. No node
     /// list, render pass or property-graph guard survives this call. A chassis may
     /// drain synchronously or resume in a later host task, but must call
@@ -346,11 +378,9 @@ impl PaxEngine {
                 // even if a new tick has dirtied that animation again. Only do
                 // this at a service boundary: cheap visible layers can still
                 // share a slice. Reselect current demand, not a saved job.
-                let next =
-                    self.present_surfaces(rcs, budget, &now_ms, i32::MAX, &state.preparation, true);
-                prepared = next.initializations + next.submitted > 0;
-                report.preparation.accumulate(next.clone());
-                state.preparation.accumulate(next);
+                prepared = self.service_preparation_turn(
+                    rcs, state, budget, &now_ms, start + slice_ms, &mut report,
+                );
                 if prepared {
                     state.prefer_preparation = false;
                 }
@@ -471,18 +501,9 @@ impl PaxEngine {
                     let prepared = if tried_preparation {
                         false
                     } else {
-                        let next = self.present_surfaces(
-                            rcs,
-                            budget,
-                            &now_ms,
-                            i32::MAX,
-                            &state.preparation,
-                            true,
-                        );
-                        let prepared = next.initializations + next.submitted > 0;
-                        report.preparation.accumulate(next.clone());
-                        state.preparation.accumulate(next);
-                        prepared
+                        self.service_preparation_turn(
+                            rcs, state, budget, &now_ms, start + slice_ms, &mut report,
+                        )
                     };
                     if !prepared {
                         let completed = state.preparation.initializations

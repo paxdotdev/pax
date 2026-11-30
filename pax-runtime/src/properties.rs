@@ -28,6 +28,8 @@ pub mod input_capture;
 mod input_query;
 #[cfg(feature = "designtime")]
 pub(crate) mod reload_scroll;
+#[cfg(feature = "3d")]
+mod solid_tile_damage;
 
 use crate::{ExpandedNode, Globals};
 
@@ -151,6 +153,7 @@ pub struct RuntimeContext {
     pub dirty_canvases: Rc<RefCell<Vec<bool>>>,
     dirty_canvas_nodes: RefCell<HashSet<ExpandedNodeIdentifier>>,
     canvas_node_orders: RefCell<HashMap<usize, HashMap<u32, i32>>>,
+    local_outlines: RefCell<crate::scene_geometry::local_outlines::LocalOutlines>,
     scene_geometry: RefCell<crate::scene_geometry::SceneGeometry>,
     #[cfg(feature = "3d")]
     pub(crate) retained_motion: RefCell<crate::scene_geometry::retained_motion::RetainedMotion>,
@@ -335,6 +338,7 @@ impl RuntimeContext {
             dirty_canvases: Default::default(),
             dirty_canvas_nodes: Default::default(),
             canvas_node_orders: Default::default(),
+            local_outlines: Default::default(),
             scene_geometry: Default::default(),
             #[cfg(feature = "3d")]
             retained_motion: Default::default(),
@@ -414,6 +418,7 @@ impl RuntimeContext {
             dirty_canvases: Default::default(),
             dirty_canvas_nodes: Default::default(),
             canvas_node_orders: Default::default(),
+            local_outlines: Default::default(),
             scene_geometry: Default::default(),
             #[cfg(feature = "3d")]
             retained_motion: Default::default(),
@@ -493,6 +498,7 @@ impl RuntimeContext {
             dirty_canvases: Default::default(),
             dirty_canvas_nodes: Default::default(),
             canvas_node_orders: Default::default(),
+            local_outlines: Default::default(),
             scene_geometry: Default::default(),
             #[cfg(feature = "3d")]
             retained_motion: Default::default(),
@@ -598,7 +604,11 @@ impl RuntimeContext {
         // every filtered traversal fall back to the whole tree indefinitely.
         borrow_mut!(self.dirty_canvas_nodes).remove(&node.id);
         #[cfg(feature = "3d")]
-        self.retained_motion.borrow_mut().dirty.remove(&node.id);
+        {
+            let mut motion = self.retained_motion.borrow_mut();
+            motion.dirty.remove(&node.id);
+            motion.solid_damage.remove(&node.id.to_u32());
+        }
         for orders in self.canvas_node_orders.borrow_mut().values_mut() {
             orders.remove(&node.id.to_u32());
         }
@@ -1766,15 +1776,41 @@ impl RuntimeContext {
     }
 
     pub(crate) fn mark_canvas_placement_dirty(&self, node: &ExpandedNode) {
+        #[cfg(feature = "3d")]
+        {
+            self.retained_motion
+                .borrow_mut()
+                .solid_damage
+                .remove(&node.id.to_u32());
+            if let Some(member) = self
+                .scene_geometry
+                .borrow_mut()
+                .solid_tiles
+                .members
+                .get_mut(&node.id.to_u32())
+            {
+                member.motion = crate::scene_geometry::solid_tiles::Motion::Refit;
+            }
+        }
+        self.dirty_canvas_placement(node);
+    }
+
+    // A directly drawn leaf can be filtered by tile membership. An enclosing
+    // shader can spread its pixels beyond that footprint and owns its damage.
+    pub(crate) fn dirty_canvas_placement(&self, node: &ExpandedNode) -> bool {
         let id = node.id;
         let owner = node
             .render_source_owner()
             .and_then(|id| self.get_expanded_node_by_eid(id));
         if let Some(owner) = owner {
             owner.changed_listener.invalidate();
-            return;
+            return false;
         }
         borrow_mut!(self.dirty_canvas_nodes).insert(id);
+        #[cfg(feature = "shaders")]
+        let mut bounded = true;
+        #[cfg(not(feature = "shaders"))]
+        let bounded = true;
         #[cfg(feature = "shaders")]
         {
             // Filter support can reach neighboring tiles beyond a leaf's original coverage. Include
@@ -1784,6 +1820,7 @@ impl RuntimeContext {
                 .and_then(|n| n.presentation_parent_node());
             while let Some(node) = parent {
                 if node.shader_effect_bound.get() {
+                    bounded = false;
                     borrow_mut!(self.dirty_canvas_nodes).insert(node.id);
                     for ids in borrow_mut!(self.targeted_canvas_replay_node_ids).values_mut() {
                         ids.remove(&node.id.to_u32());
@@ -1798,10 +1835,16 @@ impl RuntimeContext {
         for ids in borrow_mut!(self.targeted_canvas_replay_node_ids).values_mut() {
             ids.remove(&id.to_u32());
         }
+        bounded
     }
 
     pub fn clear_canvas_node_dirty(&self, id: &ExpandedNodeIdentifier) {
         borrow_mut!(self.dirty_canvas_nodes).remove(id);
+        #[cfg(feature = "3d")]
+        self.retained_motion
+            .borrow_mut()
+            .solid_damage
+            .remove(&id.to_u32());
     }
 
     pub fn is_canvas_node_dirty(&self, id: &ExpandedNodeIdentifier) -> bool {
@@ -2446,21 +2489,17 @@ impl RuntimeContext {
     /// A collapsed surface owner has no drawable area; its descendants receive a
     /// collapsed transform until the owner becomes invertible again.
     pub fn canvas_surface_transform_for_node(&self, node: &ExpandedNode) -> Affine {
-        // Paint listeners observe this property even on viewport canvases and
-        // during ownership changes. Consume it on the world-space fallback too:
-        // leaving it dirty suppresses subsequent motion invalidations.
-        let canvas_transform = Affine::from(node.canvas_transform_and_bounds.get().transform);
-        if node.canvas_owner.get().is_some()
-            && node.canvas_owner.get()
-                == self
-                    .get_layer_scroller_owner(node.occlusion.get().render_layer_id)
-                    .map(|id| id.to_u32())
-        {
-            canvas_transform
-        } else {
-            self.world_to_canvas_transform_for_node(node)
-                * Affine::from(node.presentation_transform_and_bounds.get().transform)
+        if let Some(owner) = node.canvas_owner.get() {
+            if self.get_layer_scroller_owner(node.occlusion.get().render_layer_id)
+                == Some(ExpandedNodeIdentifier(owner))
+            {
+                return Affine::from(node.canvas_transform_and_bounds.get().transform);
+            }
         }
+        // A root or reassigned surface uses the presented pose directly. Explicit
+        // subscribers to the paint-placement cutoff settle on the property graph.
+        self.world_to_canvas_transform_for_node(node)
+            * Affine::from(node.presentation_transform_and_bounds.get().transform)
     }
 
     pub(crate) fn world_to_canvas_transform_for_node(&self, node: &ExpandedNode) -> Affine {
@@ -2511,6 +2550,8 @@ impl RuntimeContext {
         #[cfg(feature = "3d")]
         self.flush_retained_motion();
         let dirty = borrow_mut!(self.scene_geometry).take_dirty();
+        #[cfg(feature = "3d")]
+        let mut frames = HashMap::new();
         for id in dirty {
             // A primitive may have requested another pending record while preparing.
             if borrow!(self.scene_geometry).get(id).is_some() {
@@ -2521,7 +2562,11 @@ impl RuntimeContext {
                     || borrow!(node.instance_node).materializes_native_surface(&node)
                     || self.viewport_dependency(id)
                 {
-                    self.prepare_canvas_geometry(&node);
+                    self.prepare_canvas_geometry(
+                        &node,
+                        #[cfg(feature = "3d")]
+                        &mut frames,
+                    );
                 } else {
                     borrow_mut!(self.scene_geometry).remove_geometry(id);
                 }
@@ -2562,7 +2607,12 @@ impl RuntimeContext {
     fn prepare_canvas_geometry(
         &self,
         node: &ExpandedNode,
+        #[cfg(feature = "3d")] frames: &mut solid_tile_damage::Frames,
     ) -> Rc<crate::scene_geometry::PreparedCanvasGeometry> {
+        #[cfg(feature = "3d")]
+        if let Some(prepared) = self.prepare_inherited_solid(node, frames) {
+            return prepared;
+        }
         let tab = node.presentation_transform_and_bounds.get();
         let retained = borrow!(node.instance_node)
             .canvas_geometry_is_local()
@@ -2631,45 +2681,20 @@ impl RuntimeContext {
         #[cfg(feature = "3d")]
         {
             prepared.spatial_geometry = node.presentation_geometry.get();
-            prepared.solid = borrow!(node.instance_node).resolve_convex_mesh(node);
-            if let Some(solid) = &prepared.solid {
+            let solid = borrow!(node.instance_node).resolve_convex_mesh(node);
+            if let Some(solid) = solid {
                 let projection = self.presented_mesh_projection_for_node(node, solid.transform);
-                prepared.projected_solid = projection.map(|projection| solid.projected(projection));
                 let mapping = if node.is_render_source() {
                     Some(pax_runtime_api::math::PlanarProjection::default())
                 } else if node.has_perspective_camera() {
                     self.window_to_canvas_mapping(prepared.layer)
                 } else {
                     Some(
-                        self.get_layer_scroller_owner(prepared.layer)
-                            .and_then(|id| self.get_expanded_node_by_eid(id))
-                            .map_or(Affine::IDENTITY, |owner| {
-                                Affine::from(
-                                    owner
-                                        .presentation_transform_and_bounds
-                                        .get()
-                                        .transform
-                                        .inverse(),
-                                )
-                            })
+                        self.orthographic_solid_canvas_mapping(prepared.layer)
                             .into(),
                     )
                 };
-                prepared.solid_projection = projection
-                    .zip(mapping)
-                    .map(|(projection, mapping)| projection.post_mapping(mapping));
-                prepared.coverage_bounds = prepared
-                    .solid_projection
-                    .and_then(|projection| {
-                        solid.projected(projection).conservative_coverage_bounds()
-                    })
-                    .map(|bounds| {
-                        if bounds.area() == 0. {
-                            bounds
-                        } else {
-                            bounds.inflate(64., 64.)
-                        }
-                    });
+                prepared.place_solid(solid, projection, mapping);
             }
         }
         // Detached mask sources reuse prepared geometry without entering visible
@@ -2681,6 +2706,13 @@ impl RuntimeContext {
                 borrow!(node.instance_node).base().flags().layer,
                 crate::api::Layer::Native | crate::api::Layer::NativeNonOccluding
             ) || borrow!(node.instance_node).materializes_native_surface(node));
+        #[cfg(feature = "3d")]
+        {
+            let placement = self.local_solid_placement(node, &prepared, frames);
+            self.scene_geometry
+                .borrow_mut()
+                .index_solid(node.id.to_u32(), &prepared, placement);
+        }
         borrow_mut!(self.scene_geometry).insert(node.id.to_u32(), prepared)
     }
 
@@ -2705,7 +2737,25 @@ impl RuntimeContext {
                 }
             }
         }
-        cached.unwrap_or_else(|| self.prepare_canvas_geometry(node))
+        cached.unwrap_or_else(|| {
+            self.prepare_canvas_geometry(
+                node,
+                #[cfg(feature = "3d")]
+                &mut HashMap::new(),
+            )
+        })
+    }
+
+    /// Resolves a local painted contour in this engine's bounded CPU geometry cache.
+    pub fn shared_local_outline(
+        self: &Rc<Self>,
+        node: ExpandedNodeIdentifier,
+        path: kurbo::BezPath,
+        style: crate::scene_geometry::local_outlines::AppearanceCoverageShape,
+    ) -> Option<Rc<kurbo::BezPath>> {
+        self.local_outlines.borrow_mut().resolve(path, style, || {
+            self.profile_node_work(node.to_u32(), "local stroke outline build")
+        })
     }
 
     /// Work counters for geometry preparation and spatial queries.
@@ -2753,6 +2803,12 @@ impl RuntimeContext {
         &self,
         layers: &std::collections::BTreeMap<usize, usize>,
     ) {
+        #[cfg(feature = "3d")]
+        for layer in self.retained_motion.borrow_mut().solid_damage.values_mut() {
+            if let Some(&new) = layers.get(layer) {
+                *layer = new;
+            }
+        }
         self.scene_geometry
             .borrow_mut()
             .renumber_scroller_layers(layers);

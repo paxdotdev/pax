@@ -313,6 +313,7 @@ pub(crate) struct Candidate {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct Decision {
     admitted: Vec<usize>,
+    incoming_first_draw: Option<usize>,
     denied: Vec<(usize, &'static str)>,
     ranks: Vec<Rank>,
     pub(crate) overloaded: bool,
@@ -465,7 +466,11 @@ pub(crate) fn schedule(
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
     let result = shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
+    let incoming_first_draw = result.admitted.iter().copied().find(|&i| {
+        candidates[i].coverage == Coverage::MovingAhead && !candidates[i].ready
+    });
     Ok(Decision {
+        incoming_first_draw,
         admitted: result.admitted,
         denied: result
             .denied

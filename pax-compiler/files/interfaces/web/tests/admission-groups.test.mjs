@@ -21,15 +21,23 @@ test('incoming native content waits through application and an unrelated ready g
     };
     const ready = new Set([10, 20]);
     const owner = new AdmissionGroups(chassis, {firstContentState: id => ready.has(id) ? 'ready' : 'text'});
-    owner.advance([[{TextUpdate: {id: 10, content: 'replacement'}}]]);
+    assert.equal(owner.advance([[{TextUpdate: {id: 10, content: 'replacement'}}]]), false);
     assert.deepEqual(opened, []);
-    owner.advance([[]]);
+    assert.equal(owner.advance([[]]), true);
     assert.deepEqual(opened, [[1, 7]]);
     ready.add(21);
     owner.advance([[{NativeImageUpdate: {id: 21, url: '/updated.png'}}]]);
     assert.deepEqual(opened, [[1, 7], [1, 7]]);
     owner.advance([[]]);
     assert.deepEqual(opened.at(-1), [2, 8]);
+});
+
+test('a stale publication receipt never requests a second settlement', () => {
+    const groups = new AdmissionGroups({
+        ready_visible_groups: () => [[4, 9, [17]]],
+        open_visible_group: () => false,
+    }, {firstContentState: () => 'ready'});
+    assert.equal(groups.advance([]), false);
 });
 
 test('missing native producers identify the group, publication and element', () => {

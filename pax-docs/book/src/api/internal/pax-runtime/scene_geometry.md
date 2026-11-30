@@ -4,6 +4,9 @@
 
 Runtime-owned geometry preparation and spatial lookup, independent of canvas residency.
 
+## Submodules
+- [scene_geometry::local_outlines](scene_geometry/local_outlines.md)
+
 ## Structs
 ### `CanvasGeometry`
 Primitive-local geometry prepared before drawing or spatial queries.
@@ -179,7 +182,7 @@ Placement updates reusing unchanged surface-local paint coverage.
 ##### `index_updates`
 Type: `u64`
 
-Insertions or changes to indexed coverage/layer ownership.
+Insertions or changes to a record's indexed coverage or layer ownership.
 
 ##### `queries`
 Type: `u64`

@@ -22,7 +22,7 @@ pub(super) struct Motion {
 /// Permitted hypothetical local movements. Ancestor depth is immaterial when
 /// its scroll does not need to move. Two independent hypotheses are the cold
 /// speculation limit; observed simultaneous motion uses the separate exact sweep.
-pub(super) fn motions(s: &Scene, h: &Host) -> Vec<Motion> {
+pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
     let active = s.active == Some(h.id);
     let moving = active && s.direction != [0, 0];
     let mut out = Vec::new();
@@ -36,7 +36,9 @@ pub(super) fn motions(s: &Scene, h: &Host) -> Vec<Motion> {
         add(
             Tier::Leading,
             [0, 1].map(|i| {
-                f64::from(s.direction[i]) * (s.safety * h.viewport[i]).max(h.travel[i].abs())
+                f64::from(s.direction[i])
+                    * ((s.safety * h.viewport[i]).max(h.travel[i].abs())
+                        + lead_viewports * h.viewport[i])
             }),
         );
     }
@@ -177,7 +179,7 @@ pub(super) struct Plan {
     pub far: [Option<Rect>; 2],
 }
 impl Plan {
-    pub fn build(s: &Scene, domain: Domain) -> Self {
+    pub fn build(s: &Scene, domain: Domain, lead_viewports: f64) -> Self {
         let bias = s.bias(domain);
         let mut plan = Self {
             zones: Vec::new(),
@@ -200,7 +202,7 @@ impl Plan {
         }];
         for h in &chain {
             let aperture = h.clip.map_or(h.bounds, |clip| h.bounds.intersect(clip));
-            let moves = motions(s, h);
+            let moves = motions(s, h, lead_viewports);
             let mut next = Vec::new();
             for z in zones {
                 let poly = z.poly.clip(aperture);

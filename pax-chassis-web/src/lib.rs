@@ -1846,6 +1846,13 @@ impl PaxChassisWeb {
     /// borrows; the host owns any asynchronous continuation and lifetime checks.
     pub fn service_render_work(&mut self, slice_ms: f64) -> JsValue {
         let start = Instant::now();
+        // Visible service retains its minimum slice. Optional first draws use
+        // the actual grant from the shared host budget, before rounding.
+        let plan = self.installed_surfaces.borrow();
+        self.render_work.set_incoming_surface_selected(
+            slice_ms >= 1.0 && !plan.updating && plan.has_incoming_first_draw,
+        );
+        drop(plan);
         let report = borrow_mut!(self.engine).service_render_work(
             self.render_context.as_mut(),
             &mut self.render_work,
@@ -2089,12 +2096,17 @@ impl PaxChassisWeb {
     }
 
     pub fn install_surface_plan(&mut self, value: JsValue) -> Result<(), JsValue> {
-        let next: installed_surfaces::InstalledSurfacePlan = serde_wasm_bindgen::from_value(value)
+        let mut next: installed_surfaces::InstalledSurfacePlan = serde_wasm_bindgen::from_value(value)
             .map_err(|error| JsValue::from_str(&error.to_string()))?;
         let mut installed = self.installed_surfaces.borrow_mut();
         if !installed.accepts(&next) {
             return Err(JsValue::from_str("invalid or stale installed surface plan"));
         }
+        next.has_incoming_first_draw = next.surfaces.iter().any(|surface| {
+            surface.active
+                && surface.replay_priority
+                    == pax_runtime::engine::surface_work::INCOMING_FIRST_DRAW_RANK
+        });
         *installed = next;
         Ok(())
     }

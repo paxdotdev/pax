@@ -5,7 +5,10 @@
 //! not retain screen-space masks or introduce a shared GPU transform hierarchy.
 use crate::{ExpandedNode, ExpandedNodeIdentifier, RuntimeContext};
 use pax_runtime_api::{Layer, LocalProperty};
-use std::{collections::HashSet, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 pub(crate) struct RetainedMotion {
     pub dirty: HashSet<ExpandedNodeIdentifier>,
@@ -13,6 +16,7 @@ pub(crate) struct RetainedMotion {
     pub notifications: u64,
     pub visited: u64,
     pub placements: u64,
+    pub(crate) solid_damage: HashMap<u32, usize>,
 }
 impl Default for RetainedMotion {
     fn default() -> Self {
@@ -22,6 +26,7 @@ impl Default for RetainedMotion {
             notifications: 0,
             visited: 0,
             placements: 0,
+            solid_damage: HashMap::new(),
         }
     }
 }
@@ -135,13 +140,20 @@ impl RuntimeContext {
                 ancestor = parent.presentation_parent_node();
             }
             if !covered {
-                stack.push(node);
+                stack.push((node, None));
             }
         }
         let mut placements = 0;
-        while let Some(node) = stack.pop() {
+        // Flat scenes use ordinary placement without inspecting every moving
+        // branch for a possible solid host. The first Cuboid enrolls during preparation.
+        let track_solids = self.has_solid_tile_motion();
+        while let Some((node, mut anchor)) = stack.pop() {
             if !visited.insert(node.id) || node.attached.get() == 0 {
                 continue;
+            }
+            if dirty.contains(&node.id) {
+                // Local motion inside a group changes the solid's position in the index.
+                anchor = None;
             }
             if node.motion_retained.get() {
                 // Existing affine Scroller charts already retain local input and
@@ -159,13 +171,30 @@ impl RuntimeContext {
                     && !(node.has_surface_local_canvas_placement()
                         && node.instance_node.borrow().geometry_is_scroller_local())
                 {
-                    self.mark_canvas_placement_dirty(&node);
+                    if track_solids {
+                        self.mark_inherited_canvas_placement_dirty(&node, anchor);
+                    } else {
+                        self.dirty_canvas_placement(&node);
+                    }
                     self.set_canvas_dirty(node.occlusion.get().render_layer_id);
                 }
                 placements += 1;
             }
-            stack.extend(self.placed_children(&node, node.mounted_children.borrow().clone()));
-            stack.extend(node.sidecar_children.borrow().iter().cloned());
+            let children = self.placed_children(&node, node.mounted_children.borrow().clone());
+            if track_solids
+                && (!children.is_empty() || !node.sidecar_children.borrow().is_empty())
+                && node.is_solid_tile_anchor()
+            {
+                anchor = Some(node.id.to_u32());
+            }
+            stack.extend(children.into_iter().map(|child| (child, anchor)));
+            stack.extend(
+                node.sidecar_children
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .map(|child| (child, anchor)),
+            );
         }
         let mut state = self.retained_motion.borrow_mut();
         state.visited += visited.len() as u64;

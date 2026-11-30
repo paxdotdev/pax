@@ -170,7 +170,7 @@ test('parked text joins the next capture through ordinary or held scene settleme
             };
             const presentation = {
                 tracksGroups: true, hasPendingFrame: sealed, awaitingFence: sealed,
-                publish: () => false, canSettleFeedback: () => capacity, receive() {},
+                publish: () => false, canSettleFeedback: () => capacity, receiveSettled() {calls.push('post-settlement');},
                 advanceGroups(ids) {calls.push(ids ? [...ids] : 'groups'); if (opens) settled = false;},
             };
             const nativePool = {
@@ -186,8 +186,8 @@ test('parked text joins the next capture through ordinary or held scene settleme
         `, {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, calls, held, sealed, opens, capacity, settledAtEntry});
         return JSON.parse(JSON.stringify(calls));
     }
-    assert.deepEqual(capture(), ['parked', 'groups', 'tick', 'capture', 'remaining']);
-    assert.deepEqual(capture({held: true}), ['parked', [17], 'settle', 'capture', 'remaining']);
+    assert.deepEqual(capture(), ['parked', 'groups', 'tick', 'post-settlement', 'capture', 'remaining']);
+    assert.deepEqual(capture({held: true}), ['parked', [17], 'settle', 'post-settlement', 'capture', 'remaining']);
     assert.deepEqual(capture({held: true, opens: false}), ['parked', [17], 'continue', 'capture', 'remaining']);
     assert.deepEqual(capture({held: true, capacity: false}), ['continue', 'capture', 'all']);
     assert.deepEqual(capture({held: true, capacity: false, settledAtEntry: false}), []);
@@ -211,7 +211,7 @@ test('a held revision settles drawing feedback and waits for its fence before ad
             awaitingFence: false, ready: false, canSettleFeedback: () => true,
             get hasPendingFrame() {return this.awaitingFence;},
             retain() {calls.push('retain'); this.awaitingFence = true; return true;},
-            receive(messages) {calls.push(...messages);},
+            receiveSettled(messages) {calls.push(...messages);},
             publish() {if (!this.ready) return false; this.awaitingFence = false; return true;},
         };
         const nativePool = {

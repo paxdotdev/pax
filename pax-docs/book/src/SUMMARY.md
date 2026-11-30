@@ -167,6 +167,7 @@
     - [repeat](api/internal/pax-runtime/repeat.md)
     - [router](api/internal/pax-runtime/router.md)
     - [scene_geometry](api/internal/pax-runtime/scene_geometry.md)
+      - [scene_geometry::local_outlines](api/internal/pax-runtime/scene_geometry/local_outlines.md)
     - [settings_motion](api/internal/pax-runtime/settings_motion.md)
     - [shader_effect](api/internal/pax-runtime/shader_effect.md)
     - [slot](api/internal/pax-runtime/slot.md)

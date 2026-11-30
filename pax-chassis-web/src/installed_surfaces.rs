@@ -10,6 +10,8 @@ pub(crate) type InstalledSurfaces = Rc<RefCell<InstalledSurfacePlan>>;
 pub(crate) struct InstalledSurfacePlan {
     #[serde(skip)]
     pub updating: bool,
+    #[serde(skip)]
+    pub has_incoming_first_draw: bool,
     pub version: u32,
     pub revision: u32,
     pub surfaces: Vec<InstalledSurface>,

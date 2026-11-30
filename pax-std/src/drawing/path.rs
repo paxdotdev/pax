@@ -6,6 +6,7 @@ use pax_runtime::api as pax_runtime_api;
 use pax_runtime::api::drawing::path_smoothing::smooth_bez_path;
 use pax_runtime::api::{borrow, borrow_mut, use_RefCell};
 use pax_runtime::api::{Layer, Numeric, PathSmoothing, RenderContext, Stroke, UnitValue};
+use pax_runtime::scene_geometry::local_outlines::AppearanceCoverageShape;
 use pax_runtime::{
     BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs, RuntimeContext,
 };
@@ -123,7 +124,7 @@ impl InstanceNode for PathInstance {
         Self: Sized,
     {
         Rc::new(Self {
-            base: BaseInstance::new(
+            base: BaseInstance::with_authored_children(
                 args,
                 InstanceFlags {
                     invisible_to_slot: false,
@@ -275,24 +276,18 @@ impl InstanceNode for PathInstance {
     }
 
     fn resolve_local_occlusion_path(&self, expanded_node: &ExpandedNode) -> Option<kurbo::BezPath> {
-        expanded_node.with_properties_unwrapped(|properties: &mut Path| {
-            let bounds = expanded_node.presentation_transform_and_bounds.get().bounds;
-            let elements = properties.elements.local().get();
-            let local_path = smooth_bez_path(
-                &build_local_bez_path(&elements, bounds)?,
-                properties.smoothing.local().get(),
-            );
-            let coverage = crate::common::appearance_coverage_path(
-                &local_path,
-                &properties.fill.local().get(),
-                &properties.stroke.local().get(),
-            );
+        let (path, style) = local_occlusion_inputs(expanded_node)?;
+        let coverage = style.outline(&path);
+        (!coverage.elements().is_empty()).then_some(coverage)
+    }
 
-            if coverage.elements().is_empty() {
-                return None;
-            }
-            Some(coverage)
-        })
+    fn resolve_retained_local_occlusion_path(
+        &self,
+        node: &ExpandedNode,
+        context: &Rc<RuntimeContext>,
+    ) -> Option<Rc<BezPath>> {
+        let (path, style) = local_occlusion_inputs(node)?;
+        context.shared_local_outline(node.id, path, style)
     }
 
     fn local_coverage_alpha(&self, node: &ExpandedNode) -> Option<f64> {
@@ -413,6 +408,21 @@ impl InstanceNode for PathInstance {
     ) -> std::fmt::Result {
         f.debug_struct("Path").finish()
     }
+}
+
+fn local_occlusion_inputs(node: &ExpandedNode) -> Option<(BezPath, AppearanceCoverageShape)> {
+    node.with_properties_unwrapped(|p: &mut Path| {
+        let bounds = node.presentation_transform_and_bounds.get().bounds;
+        let path = build_local_bez_path(&p.elements.local().get(), bounds)?;
+        let smoothing = p.smoothing.local().get();
+        let path = if smoothing == PathSmoothing::None {
+            path
+        } else {
+            smooth_bez_path(&path, smoothing)
+        };
+        let style = AppearanceCoverageShape::new(&p.fill.local().get(), &p.stroke.local().get());
+        Some((path, style))
+    })
 }
 
 fn path_local_coverage_bounds(path: &BezPath, smoothing: PathSmoothing, stroke_width: f64) -> Rect {

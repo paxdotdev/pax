@@ -1643,7 +1643,13 @@ impl<'w> WgpuRenderer<'w> {
                 #[cfg(feature = "3d")]
                 RetainedNode::Solid(node) => {
                     if let Some(resource) = &node.resource {
-                        current_batch.push(RetainedDraw::Solid(resource));
+                        if let Some(RetainedDraw::Solid(first, count)) = current_batch.last_mut() {
+                            if first.followed_by(*count, resource) {
+                                *count += 1;
+                                continue;
+                            }
+                        }
+                        current_batch.push(RetainedDraw::Solid(resource, 1));
                     }
                 }
                 #[cfg(feature = "shaders")]
@@ -2004,6 +2010,21 @@ impl<'w> WgpuRenderer<'w> {
         self.scene.len()
     }
 
+    /// Collect moved nodes whose previous drawing still belongs to this physical surface.
+    #[cfg(feature = "3d")]
+    pub fn collect_retained_nodes(&self, moved: &HashSet<u32>, previous: &mut HashSet<u32>) {
+        if moved.len() < self.scene.len() {
+            previous.extend(
+                moved
+                    .iter()
+                    .filter(|id| self.scene.contains_key(id))
+                    .copied(),
+            );
+        } else {
+            previous.extend(self.scene.keys().filter(|id| moved.contains(id)).copied());
+        }
+    }
+
     pub fn visible_node_count(&self) -> usize {
         // Resource uploads are per physical surface. Skip nodes outside this tile's viewport so a
         // seam-crossing tile does not eagerly allocate buffers for the entire logical layer.
@@ -2092,7 +2113,6 @@ impl<'w> WgpuRenderer<'w> {
                 if let Some(RetainedNode::Solid(old)) = previous {
                     if Rc::ptr_eq(&old.pose.mesh, &solid.pose.mesh) {
                         solid.resource = old.resource;
-                        solid.last_uniform = old.last_uniform;
                     }
                 }
                 Some(RetainedNode::Solid(solid))
@@ -3017,7 +3037,7 @@ fn record_retained_batch_stats(stats: &mut ResourceChurnStats, draws: &[Retained
             }
             RetainedDraw::Vector(_) => {}
             #[cfg(feature = "3d")]
-            RetainedDraw::Solid(_) => {}
+            RetainedDraw::Solid(..) => {}
             #[cfg(feature = "3d")]
             RetainedDraw::OpaqueVector(resource, _) => {
                 stats.retained_vector_draws += u64::from(resource.is_drawable());

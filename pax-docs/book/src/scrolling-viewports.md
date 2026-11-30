@@ -1530,8 +1530,7 @@ already-presented copies of changed content; missing drawings are then captured
 for the selected tile. The combined cost is included in the unit's elapsed time
 and can exceed the soft slice. This does not bypass pending geometry/effects,
 unapplied order changes, failed removals, or failed flushes. Inseparable paths
-retain the ordinary full-tree fallback; warm-only preparation and synchronous
-rendering retain their existing admission rules.
+retain the ordinary full-tree fallback.
 
 A newly visible tile can cover an empty part of a scroller, including space
 reserved for content that is still mounting. WebGPU submits transparent pixels
@@ -1551,16 +1550,22 @@ After an ordinary redraw, the next service opportunity offers one eligible
 admitted preparation unit before another ordinary redraw. This turn survives
 new application frames, so a continuously animated visible layer cannot restart
 ahead of incoming tiles on every frame. Missing visible tiles still take
-precedence, and preparation still requires settled content and the remaining
-per-frame allowance. The turn retains no tile identity: reversal, retirement,
-or asynchronous completion changes the next selection normally. If preparation
-is blocked or its allowance is spent, ordinary drawing continues.
+precedence. The turn retains no tile identity, so reversal, retirement, or a
+completed submission changes the next selection.
 
-Ordinary drawing is spread across host tasks, not discarded by a CPU allowance.
-Speculative preparation retains the 4ms soft allowance and guaranteed first unit,
-shared by all services in one display-frame epoch, including completion-driven
+While scrolling, the first admitted tile ahead of the viewport that still needs
+a submission can use one preparation turn per display frame, even when earlier
+work has used the ordinary preparation allowance. The web host needs spare CPU
+time in its current grant to start this work. The turn starts one initialization
+or completes one settled tile draw, including its filtered layer redraw when
+needed. That unit can overrun the soft time limit. The tile uses its existing
+lease and stays optional for publication until it enters the required region.
+Mounting and lifecycle hooks keep their own scheduling.
+
+Other speculative preparation shares a 4ms soft allowance and a guaranteed first
+unit across all services in one display-frame epoch, including completion-driven
 wakeups and extra property-driven ticks. Time spent preparing visible content is
-also charged, so it can exhaust that epoch's optional work. A continuation cannot
+also charged, so it can exhaust the ordinary preparation allowance. A continuation cannot
 replenish the allowance. This avoids stopping runnable visible content while
 spending more CPU time on unrelated ordinary work. It does not synchronously drain
 all visible tiles: each complete unit still respects the host-task yield boundary.

@@ -586,6 +586,19 @@ pub trait RenderContext {
         false
     }
 
+    /// Retire replay recordings for moving opaque solids. A retaining backend may
+    /// return the complete resident tile bounds and the moved IDs still present
+    /// on those tiles. This includes warm tiles and previous poses, even after a
+    /// skipped frame. Returning `None` requests ordinary per-node damage.
+    #[cfg(feature = "3d")]
+    fn invalidate_solid_tile_recordings(
+        &mut self,
+        _layer: usize,
+        _moved: &std::collections::HashSet<u32>,
+    ) -> Option<(Vec<kurbo::Rect>, std::collections::HashSet<u32>)> {
+        None
+    }
+
     /// Queue valid logical drawings for surface replay and return only cache misses that
     /// need component rendering. Called after scene changes settle, before content recording.
     /// The default immediate/legacy path needs all selected nodes to render again.

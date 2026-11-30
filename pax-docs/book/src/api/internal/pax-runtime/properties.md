@@ -486,6 +486,11 @@ Remember browser-owned scroller state for native compositing and scroll transfor
 
 Cache the browser visual viewport state for root scroller math.
 
+##### `shared_local_outline`
+<pre><code class="api-signature language-rust ignore">pub fn shared_local_outline(self: &amp;Rc&lt;Self&gt;, node: <a href="../../../api/internal/pax-runtime/properties.md#expandednodeidentifier">ExpandedNodeIdentifier</a>, path: BezPath, style: <a href="../../../api/internal/pax-runtime/scene_geometry/local_outlines.md#appearancecoverageshape">AppearanceCoverageShape</a>) -&gt; Option&lt;Rc&lt;BezPath&gt;&gt;</code></pre>
+
+Resolves a local painted contour in this engine's bounded CPU geometry cache.
+
 ##### `update_scroller_surface_scroll`
 <pre><code class="api-signature language-rust ignore">pub fn update_scroller_surface_scroll(&amp;self, id: u32, scroll_x: f64, scroll_y: f64, presentation_scroll_x: f64, presentation_scroll_y: f64) -&gt; <a href="../../../api/internal/pax-runtime/properties.md#scrollersurfacestatechange">ScrollerSurfaceStateChange</a></code></pre>
 

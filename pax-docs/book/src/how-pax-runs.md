@@ -243,13 +243,30 @@ Line, and Path. When one of these nodes moves, it can replay those commands
 with the current placement, clip, lighting, and opacity. A single solid-color
 fill or stroke can also reuse its prepared GPU drawing operation. Paint or shape
 edits and resizing produce a new local paint revision. These caches apply per
-node and per resident drawing.
+node and per resident drawing. During tile replay, the renderer checks a
+bounded drawing's coverage before resolving the placement and depth it needs
+to draw. A drawing that moves out of a tile still retires its old pixels.
 
 For opaque convex solids the runtime indexes conservative bounds. Picking and
 native masks request exact projected triangles for candidates at their current
 pose. When the bounding box crosses a camera clip plane or the projective
 horizon, the runtime falls back to clipped geometry. The opaque depth path can
 compute the depth range of an unclipped mesh without building its silhouette.
+
+In an orthographic view, opaque Cuboid bodies under a common placement host
+can keep a tile index in that host's coordinates. Moving the host changes the
+mapping from a canvas tile into that index. Editing a body's own pose or size
+updates its entry. On web WGPU, damage includes bodies already drawn on a
+resident tile and bodies entering it at the current pose. Evicted tiles record
+the latest pose when they return. A nearly edge-on view uses a conservative
+scan, and perspective views use projected bounds. Each body keeps its own
+geometry for picking and native occlusion.
+
+WGPU stores opaque solid poses and materials in pages of instance records.
+Consecutive slots using the same mesh, clip state and depth mapping can share an
+indexed draw. Each composition uses an immutable depth mapping. Changing one
+solid's depth can change that mapping without uploading its neighbors' poses.
+Picking and native masks continue to use the individual projected solids.
 
 Custom primitives opt into placement reuse through
 `InstanceNode::supports_retained_motion` and
@@ -421,6 +438,10 @@ opt-in retains the shape across world-pose and opacity changes. Rectangle,
 Ellipse, and Path use it: the broad phase transforms conservative local bounds,
 and only native-mask candidates project their exact paths at the current pose.
 Nested shape edits, such as rectangle corner radii, invalidate the retained shape.
+Repeated stroked Paths can share an immutable CPU outline when their resolved
+local curves, fill visibility, and ordered stroke widths, caps, and joins match.
+Each instance keeps its own placement, opacity, and hit geometry. Changing one
+instance’s shape leaves the other instances’ contours intact.
 This reduces CPU preparation without changing canvas/native publication timing
 or introducing delayed masks.
 
@@ -679,6 +700,9 @@ failures permit fallback; slow fonts can delay the first reveal. Native controls
 remain measurable behind the visibility gate.
 
 After the first reveal, all remaining branches mount eagerly in bounded slices.
+On the WebGPU first-viewport path, those slices initially drain the deferred
+mount queue in breadth-first order. The first observed scroll switches the
+remaining mounts to spatial priority.
 On the web GPU backend, a stationary viewport can also use time left after an
 on-time foreground tick when successive presentations reuse an already
 completed GPU submission. This lets an idle page finish mounting before the
@@ -709,27 +733,26 @@ has to drain. The admission threshold is soft: one mount, resize, or indivisible
 handler can enqueue a large amount of work, and the initial required viewport is
 not constrained by it. A late resize can therefore still take multiple slices.
 
-With WebGPU and `loader_exit = "first_viewport"`, a newly mounted mixed
-component can measure its native leaves while its first artwork is prepared.
-The web host checks parked text before capturing the scene, including when an
-unfinished draw resumes. A newly ready label can join the artwork in that frame.
-The host presents the component's native leaves, canvas pixels, and hit geometry
-together after the required submission completes. Repeated vector details in that
-component share its first presentation. Independently presentable siblings
-can open on different frames. The rest of the page stays interactive through
-these publications.
+With WebGPU and `loader_exit = "first_viewport"`, native elements and canvas
+content added after reveal can first appear on different frames, including
+inside the same component. A card title can appear while its illustration is
+still mounting. Canvas content can likewise appear while text waits for fonts
+or a browser measurement. A separate full-card link becomes active when its
+hit geometry reaches the displayed scene.
 
-A Stacker cell whose component supplies its own native content and artwork can
-appear independently of the surrounding section. For example, the section's
-heading and background can appear while an embedded demo prepares its first
-frame. Content passed between the component's tags stays with its enclosing
-presentation, so a label projected onto a vector face appears with its backing.
+Once an element appears, its placement follows the displayed frame. When a
+scroll or layout change needs new canvas pixels, the host holds the associated
+native updates and hit geometry until those pixels can be published.
 
 A measured change in a nested scroller's position gives newly exposed branches
 viewport priority, including when code sets the scroll position. The host can
 keep its existing animation allowance while the order of mount work changes.
-On the WebGPU first-viewport path, mounts, ready groups of native and canvas
-content, and optional tiles use the same visible and warm regions. Within the
+On the WebGPU first-viewport path, mount scheduling and optional tile preparation
+share the observed viewport and its enclosing scroll clips. While a scroller is
+moving, the mount queue looks one additional
+viewport beyond its predicted leading edge. This gives approaching components
+time to attach children and prepare native content before their first pixels
+enter view. Tile allocation and presentation use their existing regions. Within the
 visible region, background mounting usually serves a group that is at least
 half visible before one that shows only at an edge. The scheduler compares the
 visible area of the group's projected bounds with the area that could fit in
@@ -743,12 +766,9 @@ eighth grant that serves visible work goes to the oldest runnable edge item
 when one exists. Runnable visible work still precedes warm work. A shared
 measurement required by two scrollers runs once.
 
-When a hidden component first mounts an `if`, background admission can prepare
-its selected children one at a time. A synchronous read of the child list
-finishes the current selection immediately, including after a condition change.
-The runtime attaches the complete list in template order. Children run their
-mount hooks through ordinary admission and appear with their component's first
-presentation.
+A synchronous read of an `if` node's child list returns the current selection,
+including after a condition change. The runtime attaches the selected list
+in template order. Children run their mount hooks through ordinary admission.
 
 The final readiness check holds application input and the `init_web` Promise,
 without hiding already presented content. These checkpoints do not advance an

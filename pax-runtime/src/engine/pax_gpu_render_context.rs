@@ -2369,6 +2369,36 @@ impl RenderContext for PaxGpuRenderer {
         self.prepare_surface_content
     }
 
+    #[cfg(feature = "3d")]
+    fn invalidate_solid_tile_recordings(
+        &mut self,
+        layer: usize,
+        moved: &std::collections::HashSet<u32>,
+    ) -> Option<(Vec<Rect>, std::collections::HashSet<u32>)> {
+        if !self.prepare_surface_content {
+            return None;
+        }
+        // An evicted or temporarily unavailable surface can leave a logical
+        // recording behind. Its next replay must capture the current pose.
+        for &id in moved {
+            self.invalidate_drawing(layer, id);
+        }
+        let backends = self.backends.borrow();
+        let Some(RenderLayerState::Ready((target, _))) = backends.get(layer) else {
+            return None;
+        };
+        if !target.active || target.failed_layout.is_some() {
+            return None;
+        }
+        let mut previous = std::collections::HashSet::new();
+        let mut regions = Vec::with_capacity(target.renderers.len());
+        for tile in &target.renderers {
+            regions.push(tile.coverage_bounds());
+            tile.renderer.collect_retained_nodes(moved, &mut previous);
+        }
+        Some((regions, previous))
+    }
+
     fn missing_surface_drawings(&mut self, layer: usize, nodes: &[u32]) -> Option<Vec<u32>> {
         self.prepare_surface_content.then(|| {
             nodes
@@ -3994,6 +4024,13 @@ mod tests {
             .commands
             .iter()
             .any(|c| matches!(c.as_ref(), DrawingCommand::Clip(..))));
+        #[cfg(feature = "3d")]
+        {
+            assert!(renderer
+                .invalidate_solid_tile_recordings(3, &std::collections::HashSet::from([2]))
+                .is_none());
+        }
+        #[cfg(not(feature = "3d"))]
         renderer.invalidate_drawing(3, 2);
         assert_eq!(renderer.missing_surface_drawings(3, &[2]), Some(vec![2]));
         assert!(!renderer.begin_surface_fallback(3));

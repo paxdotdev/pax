@@ -543,7 +543,7 @@ fn many_transformed_and_clipped_routes_agree_owner_by_owner() {
         sh.clip = Some(rect([n(30), y + 3., 82., y + 32.]));
         sh.travel = [n(110) - 55., 0.];
         s.hosts.get_mut(&1).unwrap().travel = [0., n(160) - 60.];
-        let plan = super::regions::Plan::build(&s, Some(2));
+        let plan = super::regions::Plan::build(&s, Some(2), MOUNT_LEAD_VIEWPORTS);
         let mut slow = Reference::new(&s);
         for _ in 0..60 {
             let b = box_at(n(230) - 65., n(240) - 70.) + s.bias(Some(2));
@@ -664,4 +664,40 @@ fn oldest_edge_progress_survives_fresh_group_work_and_empty_grants() {
         }
         r.expect(1, Tier::Visible);
     }
+}
+
+#[test]
+fn mount_lead_tracks_the_active_heading_and_keeps_the_tile_region() {
+    let mut scene = base();
+    let owner_band = |scene: &Scene, y, lead| {
+        let plan = regions::Plan::build(scene, Some(1), lead);
+        plan.tier(box_at(20., y) + plan.bias)
+    };
+    scene.hosts.get_mut(&1).unwrap().travel = [0., 70.];
+    assert_eq!(owner_band(&scene, 120., 0.), Tier::Leading);
+    assert_eq!(owner_band(&scene, 220., 0.), Tier::Forward);
+    assert_eq!(
+        owner_band(&scene, 220., MOUNT_LEAD_VIEWPORTS),
+        Tier::Leading
+    );
+    assert_eq!(
+        owner_band(&scene, 272., MOUNT_LEAD_VIEWPORTS),
+        Tier::Forward
+    );
+    scene.direction = [0, -1];
+    scene.hosts.get_mut(&1).unwrap().travel = [0., -70.];
+    assert_ne!(
+        owner_band(&scene, 220., MOUNT_LEAD_VIEWPORTS),
+        Tier::Leading
+    );
+    assert_eq!(
+        owner_band(&scene, -150., MOUNT_LEAD_VIEWPORTS),
+        Tier::Leading
+    );
+    scene.direction = [0, 0];
+    scene.hosts.get_mut(&1).unwrap().travel = [0., 0.];
+    assert_eq!(
+        owner_band(&scene, -150., 0.),
+        owner_band(&scene, -150., MOUNT_LEAD_VIEWPORTS)
+    );
 }

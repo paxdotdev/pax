@@ -54,7 +54,9 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
         add(
             Tier::Leading,
             [0, 1].map(|i| {
-                f64::from(heading[i]) * h.travel[i].abs().max(h.viewport[i] * scene.safety)
+                f64::from(heading[i])
+                    * (h.travel[i].abs().max(h.viewport[i] * scene.safety)
+                        + MOUNT_LEAD_VIEWPORTS * h.viewport[i])
             }),
         );
         let axis = match heading {

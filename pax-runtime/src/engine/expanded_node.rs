@@ -3165,30 +3165,21 @@ impl ExpandedNode {
                 .collect();
             local_deps.push(self.layout_bounds.untyped());
             let weak = Rc::downgrade(self);
-            let profile_context = ctx.work_profiling_enabled().then(|| Rc::downgrade(ctx));
+            let context = Rc::downgrade(ctx);
             self.local_occlusion_geometry.replace_with_computed(
                 move || {
-                    crate::scene_geometry::presentation::ClipGeometry(
-                        weak.upgrade()
-                            .and_then(|node| {
-                                let profile_context =
-                                    profile_context.as_ref().and_then(Weak::upgrade);
-                                let _work = profile_context.as_ref().and_then(|context| {
-                                    context.profile_node_work(
-                                        node.id.to_u32(),
-                                        "local occlusion geometry",
-                                    )
-                                });
-                                // Resolve the sizing dependency even when a primitive
-                                // reads bounds through its presentation geometry. A
-                                // dependency left dirty cannot propagate later resizes.
-                                node.layout_bounds.get();
-                                node.instance_node
-                                    .borrow()
-                                    .resolve_local_occlusion_path(&node)
-                            })
-                            .map(Rc::new),
-                    )
+                    crate::scene_geometry::presentation::ClipGeometry(weak.upgrade().and_then(
+                        |node| {
+                            let context = context.upgrade()?;
+                            let _work = context
+                                .profile_node_work(node.id.to_u32(), "local occlusion geometry");
+                            // Resolve the sizing dependency even when a primitive reads
+                            // bounds through its presentation geometry, so later resizes propagate.
+                            node.layout_bounds.get();
+                            let instance = node.instance_node.borrow();
+                            instance.resolve_retained_local_occlusion_path(&node, &context)
+                        },
+                    ))
                 },
                 &local_deps,
                 None,

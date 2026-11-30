@@ -19,7 +19,8 @@ pub(super) struct RetainedSolid {
     pub z_index: i32,
     pub bounds: Box2D,
     pub resource: Option<solid::Resource>,
-    pub last_uniform: Vec<u8>,
+    // A new recording owns all inputs to the instance uniform. Depth ranges belong to draws.
+    uniform_dirty: bool,
 }
 
 impl RetainedSolid {
@@ -164,15 +165,34 @@ impl WgpuRenderer<'_> {
             z_index: pending.z_index,
             bounds,
             resource: None,
-            last_uniform: Vec::new(),
+            uniform_dirty: true,
         });
     }
 
     pub(super) fn prepare_solid_resources(&mut self, solids: &[u32], min: f64, max: f64) {
+        let Some(first) = solids.first() else { return };
+        let RetainedNode::Solid(first) = &self.scene[first] else {
+            unreachable!()
+        };
+        let range = self.render_backend.solid_depth_range(
+            first.resource.as_ref(),
+            [min as f32, max as f32, (1. / (max - min)) as f32, 0.],
+        );
+        let mut pages = Vec::new();
         for id in solids {
             let RetainedNode::Solid(s) = self.scene.get_mut(id).unwrap() else {
                 unreachable!()
             };
+            let retained = s.resource.is_some();
+            let resource = s.resource.get_or_insert_with(|| {
+                let (resource, bytes) = self.render_backend.create_solid(&s.pose.mesh, &range);
+                self.resource_churn_stats.solid_geometry_upload_bytes += bytes as u64;
+                resource
+            });
+            resource.set_depth_range(&range);
+            if !std::mem::take(&mut s.uniform_dirty) {
+                continue;
+            }
             let inverse = Matrix::new(s.world).try_inverse().unwrap().coeffs();
             let uniform = solid::Uniform {
                 world: std::array::from_fn(|c| std::array::from_fn(|r| s.world[c * 4 + r] as f32)),
@@ -189,28 +209,18 @@ impl WgpuRenderer<'_> {
                 }),
                 color: s.color.rgba,
                 material: to_gpu_material(s.material),
-                depth_range: [
-                    min as f32,
-                    max as f32,
-                    (1. / (max - min)) as f32,
-                    f32::from(s.pose.projection.clips_depth()),
+                lights: [
+                    s.light_mask,
+                    u32::from(s.pose.projection.clips_depth()),
+                    0,
+                    0,
                 ],
-                lights: [s.light_mask, 0, 0, 0],
             };
-            let bytes = bytemuck::bytes_of(&uniform);
-            if let Some(resource) = &s.resource {
-                if s.last_uniform == bytes {
-                    continue;
-                }
-                self.render_backend.update_solid(resource, &uniform);
+            if resource.stage(uniform, &mut pages) && retained {
                 self.resource_churn_stats.solid_uniform_updates += 1;
-            } else {
-                let (resource, bytes) = self.render_backend.create_solid(&s.pose.mesh, &uniform);
-                self.resource_churn_stats.solid_geometry_upload_bytes += bytes as u64;
-                s.resource = Some(resource);
             }
-            bytes.clone_into(&mut s.last_uniform);
         }
+        self.render_backend.upload_solid_instances(pages);
     }
 
     pub(super) fn prepare_and_draw_solids(&mut self) {
