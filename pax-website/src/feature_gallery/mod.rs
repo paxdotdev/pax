@@ -8,6 +8,10 @@ pub mod paint_demo;
 use crate::feature_gallery::paint_demo::FeaturePaintDemo;
 pub mod studies;
 use crate::feature_gallery::studies::FeatureStudy;
+pub mod instruments;
+use crate::feature_gallery::instruments::{
+    DepartureBoard, FieldTag, MeshPostcard, PainterStudy, PosterReader, WatchCradle,
+};
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
 const DESKTOP_CARD_WIDTH_PX: f64 = 350.0;
@@ -26,6 +30,7 @@ const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
 #[file("feature_gallery/card.pax")]
 pub struct FeatureCard {
     pub light_mode: Property<bool>,
+    pub interactive: Property<bool>,
     pub art_scale: Property<f64>,
     pub category: Property<String>,
     pub title: Property<String>,
@@ -109,6 +114,7 @@ pub struct MarqueeCarousel {
     pub _mounted_cells: Property<Vec<MarqueeCell>>,
     pub hover_paused: Property<bool>,
     pub touch_paused: Property<bool>,
+    pub held: Property<bool>,
     pub _last_frame_millis: Property<f64>,
     pub _window_base_virtual_index: Property<i64>,
     pub _last_projected_child_count: Property<usize>,
@@ -136,6 +142,7 @@ impl Default for MarqueeCarousel {
             _mounted_cells: Property::new(vec![]),
             hover_paused: Property::new(false),
             touch_paused: Property::new(false),
+            held: Property::new(false),
             _last_frame_millis: Property::new(0.0),
             _window_base_virtual_index: Property::new(0),
             _last_projected_child_count: Property::new(usize::MAX),
@@ -202,6 +209,7 @@ impl MarqueeCarousel {
         let offscreen =
             -origin.y * height >= ctx.viewport.get().height || (1.0 - origin.y) * height <= 0.0;
         let paused = offscreen
+            || self.held.get()
             || outer_scroll_paused
             || self.hover_paused.get()
             || self.touch_paused.get()
@@ -430,6 +438,7 @@ pub struct FeatureGallery {
     pub outer_scroll_y: Property<f64>,
     pub compact: Property<bool>,
     pub card_width_px: Property<f64>,
+    pub held: Property<bool>,
     pub marquee_hovered: Property<bool>,
     pub marquee_touch_active: Property<bool>,
 }
@@ -443,6 +452,7 @@ impl Default for FeatureGallery {
             outer_scroll_y: Property::new(0.0),
             compact: Property::new(false),
             card_width_px: Property::new(DESKTOP_CARD_WIDTH_PX),
+            held: Property::new(false),
             marquee_hovered: Property::new(false),
             marquee_touch_active: Property::new(false),
         }
@@ -450,6 +460,15 @@ impl Default for FeatureGallery {
 }
 
 impl FeatureGallery {
+    pub fn toggle_march(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.held.set(!self.held.get());
+    }
+    pub fn hold_for_control(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.held.set_if_neq(true);
+    }
+    pub fn hold_for_edit(&mut self, _: &NodeContext, _: Event<TextboxInput>) {
+        self.held.set_if_neq(true);
+    }
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
         crate::section_layout::bind_compact(ctx, &self.compact, COMPACT_BREAKPOINT_PX);

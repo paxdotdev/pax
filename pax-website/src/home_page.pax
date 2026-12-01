@@ -80,7 +80,7 @@
             <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.steerable_height))px} title="Delightfully steerable" sources={self.steerable_sources}
                 drawer_open=bind:self.steerable_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <SteerableSection content_height=bind:self.steerable_height/>
+                <SteerableSection light_mode={self.light_mode} content_height=bind:self.steerable_height/>
             </ExampleHost>
             <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.open_source_height))px} title="A love letter to the pixel"
                 sources={self.open_source_sources} drawer_open=bind:self.open_source_source_open

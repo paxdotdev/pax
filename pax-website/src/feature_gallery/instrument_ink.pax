@@ -1,0 +1,17 @@
+<Group/>
+@settings {
+    .study_key {
+        height: 31px
+        corner_radius: 5.0
+        color: rgb(244, 238, 221)
+        hover_color: rgb(255, 249, 230)
+        outline: {paint: rgb(97, 91, 73), width: 1px}
+        style: {font: "Arial" font_size: 12px fill: rgb(38, 39, 32)
+            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
+    }
+    .study_caption {
+        style: {font: "monospace" font_size: 10px fill: rgb(49, 51, 40)
+            align_vertical: TextAlignVertical::Center}
+    }
+    .study_stock { fill: {paint: rgb(239, 230, 203), material: {Material::unlit()}} }
+}

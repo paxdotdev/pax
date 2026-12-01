@@ -509,47 +509,35 @@ impl HomePage {
             code: include_str!("../../examples/fixtures/glass-bricks/src/glass.wgsl").into(),
         });
         self.runtime_sources.set(runtime_sources);
+        macro_rules! gallery_source {
+            ($file:literal) => {
+                ExampleSource {
+                    label: concat!("feature_gallery/", $file).into(),
+                    language: if $file.ends_with(".rs") { "rust" } else { "pax" }.into(),
+                    code: include_str!(concat!("feature_gallery/", $file)).into(),
+                }
+            };
+        }
         self.feature_gallery_sources.set(vec![
-            ExampleSource {
-                label: "feature_gallery/studies.pax".to_string(),
-                language: "pax".to_string(),
-                code: include_str!("feature_gallery/studies.pax").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/studies.rs".to_string(),
-                language: "rust".to_string(),
-                code: include_str!("feature_gallery/studies.rs").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/paint_demo.pax".to_string(),
-                language: "pax".to_string(),
-                code: include_str!("feature_gallery/paint_demo.pax").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/paint_demo.rs".to_string(),
-                language: "rust".to_string(),
-                code: include_str!("feature_gallery/paint_demo.rs").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/gallery.pax".to_string(),
-                language: "pax".to_string(),
-                code: include_str!("feature_gallery/gallery.pax").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/marquee.pax".to_string(),
-                language: "pax".to_string(),
-                code: include_str!("feature_gallery/marquee.pax").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/card.pax".to_string(),
-                language: "pax".to_string(),
-                code: include_str!("feature_gallery/card.pax").to_string(),
-            },
-            ExampleSource {
-                label: "feature_gallery/mod.rs".to_string(),
-                language: "rust".to_string(),
-                code: include_str!("feature_gallery/mod.rs").to_string(),
-            },
+            gallery_source!("gallery.pax"),
+            gallery_source!("mesh_postcard.pax"),
+            gallery_source!("field_tag.pax"),
+            gallery_source!("painter_study.pax"),
+            gallery_source!("pear.pax"),
+            gallery_source!("watch_cradle.pax"),
+            gallery_source!("pocket_watch.pax"),
+            gallery_source!("departure_board.pax"),
+            gallery_source!("poster_reader.pax"),
+            gallery_source!("feature_poster.pax"),
+            gallery_source!("instrument_ink.pax"),
+            gallery_source!("instruments.rs"),
+            gallery_source!("studies.pax"),
+            gallery_source!("studies.rs"),
+            gallery_source!("paint_demo.pax"),
+            gallery_source!("paint_demo.rs"),
+            gallery_source!("marquee.pax"),
+            gallery_source!("card.pax"),
+            gallery_source!("mod.rs"),
         ]);
     }
 }

@@ -349,6 +349,10 @@ another input changes, repeated reads reuse the cached result.
 Subscriptions observe changes even when no template reads the value. This is
 why side effects belong in subscriptions rather than computed evaluators.
 
+Queued reactive work does not keep a binding alive. If its last owner goes
+away before the work starts, Pax skips it. If a running update removes the
+component that owns the binding, that update can finish safely.
+
 ## Propagation cutoffs
 
 Use `LocalProperty::computed_with_cutoff` when a frequently changing input

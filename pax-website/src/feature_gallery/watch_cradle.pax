@@ -1,0 +1,11 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Overlay>
+        <Group id=gallery_watch_berth x={100% - 14px} y={100% - 18px} anchor=100% width=240px height=102px _raycastable=false/>
+    </Overlay>
+    <Group x=50% y=50% width=240px height=102px anchor=50%>
+        <Group id=gallery_watch width=240px height=102px><PocketWatch width=100% height=100%/></Group>
+        <Text class="study_caption" x=28px y=36px width=190px height=30px>WATCH IS IN THE OVERLAY ↘</Text>
+        <Rectangle width=100% height=100% corner_radius=12 fill={paint: rgb(193,199,177), material: {Material::unlit()}}/>
+    </Group>
+</Group>

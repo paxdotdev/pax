@@ -6,7 +6,7 @@ use slotmap::SparseSecondaryMap;
 
 use crate::{LocalProperty, TransitionManager, TransitionQueueEntry};
 
-use super::{private::PropertyId, PropertyValue};
+use super::{private::PropertyId, PropertyValue, UntypedProperty};
 
 #[derive(Clone, Debug, Default)]
 pub struct EffectDrainReport {
@@ -554,6 +554,15 @@ impl PropertyTable {
         })
     }
 
+    pub(super) fn try_retain_live_entry(&self, id: PropertyId) -> bool {
+        let mut slots = self.property_map.borrow_mut();
+        let Some(entry) = slots.get_mut(id).filter(|entry| entry.data.is_some()) else {
+            return false;
+        };
+        entry.ref_count += 1;
+        true
+    }
+
     // Decrease the ref count of a property
     pub fn decrease_ref_count(&self, id: PropertyId) -> usize {
         self.with_entry_mut(id, |entry| {
@@ -982,12 +991,13 @@ impl PropertyTable {
             let Some((id, cutoff)) = self.pop_queued_work() else {
                 break;
             };
+            // The queue is weak, but an executing callback can unmount its own
+            // last owner. Retain the slot through evaluation and publication.
+            let Some(_running) = UntypedProperty::try_from_id(id) else {
+                continue;
+            };
             if cutoff {
-                if !self.has_live_entry(id)
-                    || !self.is_cutoff(id)
-                    || !self.is_dirty(id)
-                    || !self.work_enabled(id)
-                {
+                if !self.is_cutoff(id) || !self.is_dirty(id) || !self.work_enabled(id) {
                     continue;
                 }
                 let settler = self.cutoff_settler(id);
@@ -998,7 +1008,7 @@ impl PropertyTable {
                 continue;
             }
 
-            if !self.is_registered_effect(id) || !self.has_live_entry(id) {
+            if !self.is_registered_effect(id) {
                 continue;
             }
             let dirty = self.with_property_data(id, |property_data| property_data.dirty);
@@ -1025,12 +1035,21 @@ impl PropertyTable {
             let Some((id, cutoff)) = self.pop_queued_work() else {
                 break;
             };
+            if !cutoff {
+                report.popped += 1;
+                if !self.is_registered_effect(id) {
+                    report.skipped_unregistered += 1;
+                    continue;
+                }
+            }
+            let Some(_running) = UntypedProperty::try_from_id(id) else {
+                if !cutoff {
+                    report.skipped_missing += 1;
+                }
+                continue;
+            };
             if cutoff {
-                if !self.has_live_entry(id)
-                    || !self.is_cutoff(id)
-                    || !self.is_dirty(id)
-                    || !self.work_enabled(id)
-                {
+                if !self.is_cutoff(id) || !self.is_dirty(id) || !self.work_enabled(id) {
                     continue;
                 }
                 let cutoff_name = self.debug_name_for_diagnostics(id);
@@ -1048,17 +1067,6 @@ impl PropertyTable {
                 report.cutoffs_evaluated += 1;
                 work_ran += 1;
                 *cutoff_counts.entry(cutoff_category).or_insert(0) += 1;
-                continue;
-            }
-
-            report.popped += 1;
-
-            if !self.is_registered_effect(id) {
-                report.skipped_unregistered += 1;
-                continue;
-            }
-            if !self.has_live_entry(id) {
-                report.skipped_missing += 1;
                 continue;
             }
 

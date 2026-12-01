@@ -3,13 +3,52 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
 
+test('a cold carousel theme switch stays interactive and restores only the saved appearance', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1440, height: 840}, deviceScaleFactor: 2, colorScheme: 'light'});
+        const errors = [];
+        page.on('pageerror', e => errors.push(e.message));
+        await page.addInitScript(() => {
+            const modes = window.observedTheme = [];
+            new MutationObserver(records => {
+                for (const r of records) {
+                    if (r.target !== document.documentElement) continue;
+                    if (r.oldValue) modes.push(r.oldValue);
+                    modes.push(r.target.dataset.paxTheme);
+                }
+            }).observe(document, {subtree: true, attributes: true, attributeOldValue: true, attributeFilter: ['data-pax-theme']});
+        });
+        const expectMode = (mode, timeout = 10000) => page.waitForFunction(mode =>
+            document.documentElement.dataset.paxTheme === mode, mode, {timeout});
+        const button = mode => page.getByRole('button', {name: 'Switch to ' + mode + ' mode', exact: true});
+        await page.goto(new URL('/', process.env.PAX_SITE_URL).href, {waitUntil: 'domcontentloaded'});
+        await expectMode('dark', 120000);
+        // Use the first user-interactive frame, not an arbitrary sleep or a
+        // wait for offscreen examples. The loading veil consumes earlier input.
+        await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await page.mouse.move(8, 600);
+        await page.mouse.wheel(0, 3300);
+        for (const mode of ['light', 'dark', 'light']) {
+            await button(mode).click();
+            await expectMode(mode);
+        }
+        await button('dark').waitFor();
+        await page.reload({waitUntil: 'domcontentloaded'});
+        await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await expectMode('light');
+        assert.deepEqual(await page.evaluate(() => [...new Set(window.observedTheme)]), ['light']);
+        assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+});
+
 test('a mounted Markdown link changes theme in place in both directions', async () => {
     const browser = await chromium.launch({channel: 'chrome'});
     try {
         const page = await browser.newPage({viewport: {width: 1280, height: 850}});
         await page.goto(new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL).href);
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
-        const link = page.locator('.native-leaf [data-pax-markdown="true"] a[href$="/paxflix/"]').first();
+        const link = page.locator('.native-leaf [data-pax-markdown="true"] a[href$="#responsive-layout"]').first();
         await link.scrollIntoViewIfNeeded();
         const anchor = await link.elementHandle();
         const expectColor = color => page.waitForFunction(([a, value]) =>

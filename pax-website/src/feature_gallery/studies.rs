@@ -107,6 +107,16 @@ mod tests {
             include_str!("card.pax"),
             include_str!("paint_demo.pax"),
             include_str!("marquee.pax"),
+            include_str!("mesh_postcard.pax"),
+            include_str!("field_tag.pax"),
+            include_str!("pocket_watch.pax"),
+            include_str!("watch_cradle.pax"),
+            include_str!("departure_board.pax"),
+            include_str!("poster_reader.pax"),
+            include_str!("feature_poster.pax"),
+            include_str!("painter_study.pax"),
+            include_str!("pear.pax"),
+            include_str!("instrument_ink.pax"),
         ] {
             assert!(!template.contains("<LightSource"));
             assert!(!template.contains("<StripLight"));
@@ -130,8 +140,8 @@ mod tests {
             );
             count += 1;
         }
-        assert_eq!(count, 28);
-        assert_eq!(gallery.matches("<FeatureCard ").count(), 43);
+        assert_eq!(count, 26);
+        assert_eq!(gallery.matches("<FeatureCard ").count(), 47);
         assert!(!gallery.contains("&amp;"));
         assert!(!gallery.contains("SiteTheme::cyan"));
     }

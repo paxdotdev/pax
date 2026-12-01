@@ -26,7 +26,7 @@ social_image_alt = "Pax logo"
 [features]
 default = ["app"]
 # Embedded headers share the component source without demo cartridges or filters.
-app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:rain-pane", "dep:curtain-panel", "dep:glass-bricks", "dep:snakeskin", "dep:rand", "dep:percent-encoding", "pax-kit/shaders"]
+app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:rain-pane", "dep:curtain-panel", "dep:glass-bricks", "dep:snakeskin", "dep:rand", "dep:percent-encoding", "dep:wasm-bindgen-futures", "pax-kit/shaders", "pax-kit/3d"]
 standalone = ["app", "pax-kit/host"]
 
 [dependencies]
@@ -43,7 +43,8 @@ calculator = { version = "0.39.2", path = "../examples/calculator", default-feat
 paxflix = { version = "0.39.2", path = "../examples/paxflix", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event"] }
+web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event", "Response"] }
+wasm-bindgen-futures = { version = "0.4", optional = true }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
 

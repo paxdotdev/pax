@@ -1,0 +1,12 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Button class="study_key" x=12px y=99px width=82px @button_click=self.local>Local</Button>
+    <Button class="study_key" x=102px y=99px width=82px @button_click=self.express>Express</Button>
+    <Button class="study_key" x=192px y=99px width=82px @button_click=self.cancel>Cancel</Button>
+    <Text x=21px y=40px width=252px height=42px style={font: "monospace" font_size: 20px fill: rgb(250,198,100)
+        align_vertical: TextAlignVertical::Center}>{self.status}</Text>
+    <Text x=21px y=13px width=246px height=20px style={font: "monospace" font_size: 10px fill: rgb(216,218,191)}>DEPARTURES    /    NORTH STATION</Text>
+    <Rectangle x=13px y=37px width=262px height=1px fill={paint: rgb(95,102,90), material: {Material::unlit()}}/>
+    <Rectangle x=6px y=6px width=276px height=128px corner_radius=7 fill={paint: rgb(35,47,45), material: {Material::unlit()}}/>
+</Group>
+@settings { @mount: mount }

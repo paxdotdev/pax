@@ -1,5 +1,5 @@
 <Group width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode=false/></ImportSettings>
+    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
     <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=80px
         width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
         ///@reader.h2
@@ -8,14 +8,14 @@
         <Text class="editorial_body" width=100%>Try it: paste this prompt into Codex or Claude Code.</Text>
         // The reader gets a usable starter; the live card picks an idea on mount.
         // Give staged mounting a visible box until the card reports its measured height.
-        <GetStarted light_mode=false width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
+        <GetStarted light_mode={self.light_mode} width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
             ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
             prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
     </Stacker>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
     ///#ignore
     <LightFrame width=100% height=100% _raycastable=false>
-        <Snakeskin id=steerable_skin width=100% height=100% opacity=75% visible=bind:skin_visible/>
+        <Snakeskin id=steerable_skin width=100% height=100% opacity={self.light_mode ? 42% : 75%} visible=bind:skin_visible/>
         if @gpu && self.skin_visible {
             <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px rotate=90deg
                 z=158px radius=1400px intensity=1.65 color=rgb(252,251,249)/>
@@ -26,6 +26,12 @@
 @settings {
     @mount: mount
     @pre_render: measure
+    if self.light_mode {
+        #steerable_skin {
+            base_color: rgb(235, 231, 225)
+            roughness: 0.08
+        }
+    }
     if self.reduced_motion {
         #steerable_skin { speed: 0.0 }
     }

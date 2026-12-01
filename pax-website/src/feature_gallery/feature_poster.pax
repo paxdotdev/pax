@@ -1,0 +1,16 @@
+<Group width=100% height=100%>
+    ///@reader.h1
+    <Text x=13px y=16px width=188px height=36px style={font: "Georgia" font_size: 29px fill: rgb(40,39,45)}>After Hours</Text>
+    <Text x=15px y=52px width=177px height=18px style={font: "monospace" font_size: 11px fill: rgb(53,45,44)}>15 Jan · 8 PM · Atlas Trio</Text>
+    <Link x=14px y=72px width=105px height=20px url="/gallery/ticket.txt" target=Target::New>
+        <Text width=100% height=100% style={font: "Arial" font_size: 12px fill: rgb(37,76,71) underline: true}>Sample ticket</Text>
+    </Link>
+    ///@reader.ignore
+    <Group width=100% height=100%>
+        <Ellipse x=200px y=17px width=44px height=44px fill={paint: rgb(232,131,72), material: {Material::unlit()}}/>
+        <Ellipse x=193px y=31px width=45px height=45px fill={paint: rgb(233,196,108), material: {Material::unlit()}}/>
+        <Ellipse x=182px y=35px width=50px height=50px fill={paint: rgb(34,112,112), material: {Material::unlit()}}/>
+        <Rectangle class="study_stock" width=100% height=100%/>
+    </Group>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+</Group>

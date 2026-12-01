@@ -232,10 +232,12 @@ offscreen and resumes from the held pose. CPU rendering uses the plain cloth col
 The language introduction and Increment Cube share a solid black background.
 Copy retains the page gutters. Desktop opens the cube's source drawer by default;
 compact layouts stack the cube and inline source with an expand action.
-“Delightfully steerable” follows the toolkit carousel. Its dark snakeskin background
+“Delightfully steerable” follows the toolkit carousel. Its snakeskin background
 takes a grazing strip light scoped to the section and the route’s pointer light.
-The text and card use the dark palette in either site theme. Reduced motion holds
-the pose, and CPU rendering uses the same near-black base color. It uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
+In light mode the scales are pearly ivory with soft seams; dark mode keeps the
+polished near-black scales. The text and prompt card follow the site theme.
+Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
+color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
 “Inspired by web technologies” and the Paxflix showcase share one full-width pressed-glass wall
 in `RuntimeSection`. The text, live tablet, device links, and source drawer sit
@@ -381,7 +383,7 @@ qualification is separate from this website's web smoke tests.
 
 The feature gallery uses its own native-scroller-backed marquee. Card geometry
 has a valid initial value and is published through the local property view before
-descendants mount. All 43 authored cards are projected at startup, with one keyed
+descendants mount. All 47 authored cards are projected at startup, with one keyed
 slot each, rather than mounting on first encounter during horizontal scrolling.
 The shared yielded-startup scheduler handles their initialization. Each card
 remains mounted until the gallery or that authored child is removed. Looping,
@@ -400,6 +402,20 @@ This preserves local demo state; the demo clocks pause while their artboards
 are offscreen. This is a bounded gallery policy, not a general-purpose
 virtualization or memory-eviction policy.
 
+The mesh postcard, tilted luggage tag, stopwatch, departures board, poster,
+and pear are interactive. Their artwork handles input; the separate footer
+link opens the relevant docs. The watch moves the same mounted instance into
+a fixed overlay. The timetable uses local delayed results and Pax request
+scopes, not an external transit service. The poster's HTML comes from the
+build's `/print-room` entry in `route-metadata.json`, not a second copy of the
+poster text. Rebuild the website to regenerate that article.
+
+The pear defaults to small, 2× prints of the actual Gauguin, Seurat, and Van Gogh
+treatments in `feature_gallery/pear.pax`. On a wide GPU preview, **Animate**
+mounts one card-sized Impressionist filter and advances its brush phase at
+most ten times per second. Leaving the viewport returns it to print. Compact
+layouts and CPU renderers always switch prints; they do not mount the shader.
+
 Card allocation waits for positive, finite card and viewport dimensions. The
 mounted set changes only when authored children change, not when scrolling.
 The viewport plus two cards of overscan on each side determines which loop
@@ -411,6 +427,8 @@ offscreen drawing and surface preparation remain the renderer's responsibility.
 The gallery's automatic march pauses while the outer page's bound scroll
 position changes, including momentum, and resumes after 150 ms without a new
 position. Hover, touch, and manual-scroll pauses still apply independently.
+Pause/resume is available beside the introduction; using a demo control or
+editing a field holds the march while leaving manual scrolling available.
 Manual horizontal scrolling stays available while the page moves, and resuming
 the march does not catch up for time spent paused.
 
@@ -605,6 +623,8 @@ the initial appearance. The standalone blog header retains its logo theme shortc
 A root-owned Boolean drives the page’s `SiteTheme` settings imports, both hero
 materials, source drawers, and the live Paxflix profile switch (in either direction).
 On web, the same-origin preference is restored on reload and on the blog and demo routes.
+A new browser profile starts dark even if the operating system uses light mode;
+returning to the same local preview also restores a previously chosen appearance.
 Paxflix swaps its device captures and bezels without recoloring movie photography. The oscilloscope keeps its original colors.
 
 With a local build running and Playwright available, run

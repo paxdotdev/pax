@@ -658,6 +658,66 @@ fn test_dropped_queued_cutoff_is_ignored() {
 }
 
 #[test]
+fn queued_cutoff_can_lose_its_last_owner_while_settling() {
+    for report in [false, true] {
+        let changed = LocalProperty::new(false);
+        let owner = Rc::new(RefCell::new(None));
+        let cutoff = LocalProperty::computed_with_cutoff(
+            {
+                let changed = changed.clone();
+                let owner = Rc::clone(&owner);
+                move || {
+                    let value = changed.get();
+                    if value {
+                        owner.borrow_mut().take();
+                    }
+                    value
+                }
+            },
+            &[changed.untyped()],
+            bool::eq,
+        );
+        assert!(!cutoff.get());
+        let id = cutoff.untyped().get_id();
+        *owner.borrow_mut() = Some(cutoff);
+        changed.set(true);
+        if report {
+            assert_eq!(drain_effects_with_report(10).cutoffs_evaluated, 1);
+        } else {
+            assert_eq!(drain_effects(10), 1);
+        }
+        assert!(UntypedProperty::try_from_id(id).is_none());
+        assert!(!has_pending_effects());
+    }
+}
+
+#[test]
+fn queued_effect_can_lose_its_last_owner_while_running() {
+    for report in [false, true] {
+        let owner = Rc::new(RefCell::new(None));
+        let effect = LocalProperty::computed(
+            {
+                let owner = Rc::clone(&owner);
+                move || {
+                    owner.borrow_mut().take();
+                }
+            },
+            &[],
+        );
+        register_effect_property(&effect);
+        let id = effect.untyped().get_id();
+        *owner.borrow_mut() = Some(effect);
+        if report {
+            assert_eq!(drain_effects_with_report(10).ran, 1);
+        } else {
+            assert_eq!(drain_effects(10), 1);
+        }
+        assert!(UntypedProperty::try_from_id(id).is_none());
+        assert!(!has_pending_effects());
+    }
+}
+
+#[test]
 fn test_cutoff_initializes_without_being_pulled_by_effect() {
     let source = LocalProperty::new(1);
     let source_for_cutoff = source.clone();

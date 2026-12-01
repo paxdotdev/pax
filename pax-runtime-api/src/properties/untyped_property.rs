@@ -212,10 +212,9 @@ impl Drop for UntypedProperty {
 impl UntypedProperty {
     pub(super) fn try_from_id(id: PropertyId) -> Option<Self> {
         PROPERTY_TABLE.with(|table| {
-            if !table.has_live_entry(id) {
+            if !table.try_retain_live_entry(id) {
                 return None;
             }
-            table.increase_ref_count(id);
             Some(Self {
                 id,
                 owner: std::marker::PhantomData,

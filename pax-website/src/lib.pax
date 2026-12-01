@@ -41,6 +41,13 @@
         <AmbientLight intensity=1 color=WHITE/>
         <PlaygroundPage light_mode={self.light_mode} />
     </Route>
+    <Route path="/print-room" metadata=RouteMetadata {
+        title: "After Hours — Poster study"
+        description: "A concert poster and its compiler-extracted reader text."
+        index: false
+    }>
+        <FeaturePoster x=50% y=50% width=264px height=96px/>
+    </Route>
     <Route default=true metadata=RouteMetadata {
         title: "Page not found — Pax"
         description: "This page could not be found."

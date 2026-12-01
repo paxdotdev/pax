@@ -160,13 +160,15 @@ pub(crate) fn connect_preference(ctx: &NodeContext, light_mode: &Property<bool>)
                 let _ = el.append_child(&style);
             }
         }
+        let mode = light_mode.local();
         if let Some(saved) = storage
             .as_ref()
             .and_then(|s| s.get_item("pax-site-theme").ok().flatten())
         {
-            light_mode.set(saved == "light");
+            // The first DOM/storage sync below reads this graph immediately;
+            // a shared write would not reach it until the next import.
+            mode.set_if_neq(saved == "light");
         }
-        let mode = light_mode.local();
         let update = move || {
             let value = if mode.get() { "light" } else { "dark" };
             if let Some(el) = &root {

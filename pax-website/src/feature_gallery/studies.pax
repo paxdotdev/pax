@@ -150,29 +150,6 @@
             }
         </Stacker>
     }
-    if self.kind == "gradient" {
-        <Text class="note" x=24px y=120px width=240px height=16px>stops + direction = paint</Text>
-        <Group x=144px y=63px width=94px height=94px anchor=50% rotate={(self.progress * 90)deg}>
-            <Rectangle width=100% height=100% corner_radius=24 fill={
-                paint: @gradient {
-                    0%: {self.light_mode ? rgb(197, 224, 227) : rgb(32, 32, 32)},
-                    45%: {self.light_mode ? rgb(248, 244, 224) : rgb(150, 150, 150)},
-                    70%: {self.light_mode ? rgb(82, 133, 148) : WHITE},
-                    100%: {self.light_mode ? rgb(245, 215, 222) : rgb(70, 70, 70)},
-                }
-                material: {Material::unlit()}
-            }/>
-        </Group>
-        <Ellipse class="wire" x=144px y=63px width=118px height=118px anchor=50%/>
-    }
-    if self.kind == "composite" {
-        <Group x=50% y=66px width=204px height=78px anchor=50% rotate={(-8 + self.progress * 16)deg}>
-            <Rectangle class="paper" x={(18 + self.progress * 128)px} y=-6px width=32px height=90px opacity=0.85/>
-            <Text class="large" x=12px y=20px width=180px height=46px>Native text</Text>
-            <Rectangle class="panel" width=100% height=100% corner_radius=8/>
-        </Group>
-        <Text class="note" x=29px y=119px width=240px height=16px>native text + vector occlusion</Text>
-    }
     if self.kind == "capture" {
         for i in 0..3 {
             <Group x={(21 + i * 86)px} y=22px width=74px height=98px>

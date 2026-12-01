@@ -5,6 +5,7 @@ use snakeskin::Snakeskin;
 #[pax]
 #[file("steerable_section.pax")]
 pub struct SteerableSection {
+    pub light_mode: Property<bool>,
     pub reduced_motion: Property<bool>,
     pub skin_visible: Property<bool>,
     pub compact: Property<bool>,

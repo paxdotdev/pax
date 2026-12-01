@@ -2,9 +2,17 @@
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
     <Stacker id=gallery_content y=80px width=100% autosize=true gutter=30px>
         <Stacker x=50% width={self.compact ? (100% - 48px) : 88%} autosize=true gutter=18px anchor_x=50%>
-            ///@reader.h2
-            <Text class="gallery_title" width=100%>Simple meets powerful</Text>
+            <Group width=100% autosize=true>
+                ///@reader.h2
+                <Text class="gallery_title" width={self.compact ? 100% : (100% - 150px)}>Simple meets powerful</Text>
+                if !self.compact {
+                    <Button class="gallery_playback" x=100% y=50% @button_click=self.toggle_march>{self.held ? "Resume carousel" : "Pause carousel"}</Button>
+                }
+            </Group>
             <Text class="editorial_lead" width=100%>Designed from the ground up for expressiveness, modularity, and creative control, Pax offers a broad creative toolkit for making the interface you imagine:</Text>
+            if self.compact {
+                <Button class="gallery_playback" @button_click=self.toggle_march>{self.held ? "Resume carousel" : "Pause carousel"}</Button>
+            }
         </Stacker>
         <Group width=100% height={self.compact ? 546px : 522px}>
             // Native image alpha composites across both the scroll island and native text.
@@ -16,7 +24,44 @@
                     _raycastable=false/>
             </Group>
             <MarqueeCarousel width=100% height=100% card_width_px={self.card_width_px} gap_px=24 hover_paused=bind:marquee_hovered
-                touch_paused=bind:marquee_touch_active outer_scroll_y={self.outer_scroll_y}>
+                touch_paused=bind:marquee_touch_active outer_scroll_y={self.outer_scroll_y} held={self.held}
+                @button_click=self.hold_for_control @textbox_input=self.hold_for_edit>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="RENDERING" title="Mesh gradients"
+                    summary="Move a color anchor in this postcard sky. Its neighbors stay put while the colors between them bend into a continuous field."
+                    proof="3 × 3 COLOR ANCHORS" docs_label="MESH GRADIENTS" docs_url="https://docs.pax.dev/drawing-styling.html#mesh-gradients">
+                    <MeshPostcard width=100% height=100%/>
+                </FeatureCard>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="NATIVE / PLATFORM" title="3D-transformed forms"
+                    summary="Write your name on a luggage tag, then tilt it. The field is a native text box: its contents stay editable as the tag turns."
+                    proof="ONE MOUNTED TEXT FIELD" docs_label="SPATIAL TRANSFORMS" docs_url="https://docs.pax.dev/2d-and-3d.html#add-depth-to-a-flat-interface">
+                    <FieldTag width=100% height=100%/>
+                </FeatureCard>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="RENDERING" title="Painterly rendering"
+                    summary="Compare three brush treatments on the same pear: Gauguin’s broad planes, Seurat’s points, and Van Gogh’s curling strokes."
+                    proof="ONE STILL LIFE / THREE TREATMENTS" docs_label="IMPRESSIONIST FILTER" docs_url="https://docs.pax.dev/shaders-gpu-effects.html#impressionist">
+                    <PainterStudy width=100% height=100% compact={self.compact}/>
+                </FeatureCard>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="COMPOSITION" title="Fixed overlays and component transfers"
+                    summary="Start the stopwatch and undock it into a fixed overlay. Dock it again: the same mounted watch keeps its time in both places."
+                    proof="SAME WATCH / TWO PARENTS" docs_label="FIXED OVERLAYS" docs_url="https://docs.pax.dev/compositing-effects.html#fixed-overlays">
+                    <WatchCradle width=100% height=100%/>
+                </FeatureCard>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="APPLICATION LOGIC" title="Async tasks and cancellation"
+                    summary="Request a local train, then an express. Each request cancels the last one’s permission to update the board, even if its result arrives later."
+                    proof="SIMULATED DEPARTURES / REAL TASK SCOPES" docs_label="ASYNC WORK" docs_url="https://docs.pax.dev/application-lifecycle-async.html#load-retry-replace-and-cancel-a-request">
+                    <DepartureBoard width=100% height=100%/>
+                </FeatureCard>
+                <FeatureCard interactive=true light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
+                    category="PUBLISHING" title="Static HTML extraction"
+                    summary="Switch a concert poster from its visual composition to the HTML Pax extracts at build time. The heading, date, and ticket link survive; the decorative ink does not."
+                    proof="ONE TEMPLATE / TWO READINGS" docs_label="READER CONTENT" docs_url="https://docs.pax.dev/accessibility.html#what-gets-extracted">
+                    <PosterReader width=100% height=100%/>
+                </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="DEV TOOLING" title="Template Hot Reload"
                     summary="Reload Pax templates in debug CLI sessions on supported targets while keeping the app running. Rust logic changes require a rebuild and restart."
@@ -89,19 +134,6 @@
                     proof="RUNTIME SELECTOR MATCHING" docs_label="IDS AND CLASSES"
                     docs_url="https://docs.pax.dev/template-language.html#ids-and-classes">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="classes"/>
-                </FeatureCard>
-                <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RENDERING" title="Flexible Gradients"
-                    summary="Author linear and radial gradients in inline settings, reusable classes, and reactive expressions with explicit stops and opacity."
-                    proof="INLINE / SETTINGS / PAXEL" docs_label="GRADIENT LITERALS"
-                    docs_url="https://docs.pax.dev/data-binding-expressions.html#literals">
-                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="gradient"/>
-                </FeatureCard>
-                <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Native Element Compositing"
-                    summary="Transform, mask, and occlude selectable text and platform controls in the same scene-space composition as Pax vectors and images."
-                    proof="ONE COORDINATE SPACE" docs_label="NATIVE CONTROLS" docs_url="https://docs.pax.dev/user-interface-controls.html">
-                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="composite"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="DEV TOOLING" title="Screenshot Sequences"
@@ -373,6 +405,13 @@
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
+    .gallery_playback {
+        width: 126px height: 34px corner_radius: 17.0
+        color: {SiteTheme::surface(self.light_mode)} hover_color: {SiteTheme::raised(self.light_mode)}
+        outline: {paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
+        style: {font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"} font_size: 12px fill: {SiteTheme::paper(self.light_mode)}
+            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
+    }
     .gallery_bg {
         fill: {paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}
     }

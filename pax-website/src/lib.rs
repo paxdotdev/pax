@@ -95,6 +95,8 @@ pub use device_frame::DeviceFrame;
 #[cfg(feature = "app")]
 pub use feature_gallery::{FeatureCard, FeatureGallery};
 #[cfg(feature = "app")]
+pub use feature_gallery::instruments::FeaturePoster;
+#[cfg(feature = "app")]
 pub use framework_section::FrameworkSection;
 #[cfg(feature = "app")]
 pub use glass_action::GlassAction;
