@@ -78,6 +78,55 @@ that need an explanation of how to use them.
   changing already-published version snapshots requires its own authorization;
   it is not an automatic side effect of maintaining the source.
 
+### Periodic docs audit and interactive review
+
+Use this process for a broad documentation refresh. Routine library changes
+still follow the focused documentation requirements above.
+
+1. **Establish the baseline.** Start with `pax-docs/book/src/SUMMARY.md` and
+   inspect Git history, including renames and per-file history, to find the
+   last substantial revision. Chapters may have different baselines. Compare
+   subsequent implementation changes with subsequent documentation changes;
+   a recent docs commit alone does not establish feature coverage. Keep the
+   baseline commits and a concise chapter-by-chapter add/edit/remove/verify
+   inventory in the owning Linear ticket.
+2. **Verify the current system.** Follow each relevant change into current
+   code, tests, CLI help, and canonical examples. Distinguish landed behavior
+   from proposals or unmerged branches, and preserve target, backend, and
+   debug/release limits. Check related README and API guidance. Reconcile
+   development that lands during the review before declaring coverage complete.
+3. **Prepare one chapter at a time.** Default to the book's learning order.
+   Correct facts and tighten prose before presenting the chapter. Respect the
+   reader's time: teach what builders can do, show a usable example, and retain
+   limitations that affect their choices. Remove repetition, incidental engine
+   details, and obsolete development history; link to maintained references
+   where deeper detail helps. Group related material under useful headings.
+   Review outlines for new chapters or substantial restructuring with Zack,
+   then move the canonical explanation and repair navigation and old bookmarks.
+4. **Review the actual source with Zack.** Give a short account of meaningful
+   changes, validation limits, and progress as reviewed/total chapters. Use the
+   agreed diff-review surface, and open the updated file on disk in VSCode,
+   rather than a temporary diff or copy. Verify it opened. Pause chapter edits
+   while Zack reviews; reread the saved file before incorporating feedback or
+   moving on. Preserve his edits and track reviewed, deferred, and unresolved
+   items in Linear, not a repository progress file.
+5. **Validate and refresh generated material.** Compile or run changed examples
+   and commands, using focused checks for semantic claims and both debug and
+   release when relevant. Build the book and check affected links and anchors.
+   Regenerate API pages from Rust comments and keep both example bundles current,
+   including packaged README changes. Use `{{pax-version}}` for release-dependent
+   article snippets; see [dependency versions](pax-docs/scripts/README.md#dependency-versions-in-articles).
+   Before a staging or release handoff, follow the
+   [full local docs preflight](pax-docs/scripts/README.md#local-preflight), including
+   fresh release builds of embedded examples. A book-only build does not verify
+   those bundles. Keep preview output outside the checkout when cleaning up.
+6. **Hand off the remaining work explicitly.** Record the reviewed scope,
+   checks performed, untested targets, and ownership of any follow-ups in Linear.
+   Coordinate separately owned website and release work without duplicating it.
+   Treat local preflight and live-site review as separate checks; schedule the
+   latter with the release owner. Leave commits, merges, and publication to the
+   authorized workflow. Keep this process current as the review method evolves.
+
 ## Workstation Shell
 
 Codex command shells are non-interactive and do not source `~/.zshrc`. This
