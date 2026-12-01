@@ -135,6 +135,20 @@ Before a Node-dependent command, source `~/.zshrc` and run `nvm use` in the
 same shell; the repository's required version is recorded in `.nvmrc`. Do not
 diagnose Node/npm availability from the inherited `PATH` alone.
 
+## Running Rust tests
+
+Use `cargo test --quiet -p <package>` for routine package checks, with the
+features the change exercises. Quiet mode keeps test counts and failure
+diagnostics. If you need to summarize a longer run, save stdout and stderr
+to a log, preserve the command's exit status, and include the failing test or
+compiler error, its source location when available, and the log path.
+
+Use a filter to investigate a known failure, for example
+`cargo test --quiet -p pax-language --lib text::tests`. If the package suite
+already gives the feedback you need, run it directly. After a focused fix,
+verify the affected package and include the integration, target, or release
+checks the change requires.
+
 ## Library Considerations
 
 Because this is a foundation library and because we're focused on performance and reliability, we try to avoid certain kinds of hacks as much as possible.  Prefer correct solutions, and/or communicating with me to understand trade-offs in case a shortcut is merited.
@@ -197,8 +211,12 @@ Portal Agent. Use `pax-cli run --bg` to leave a worktree preview running for
 review, and `pax-cli stop` from that worktree to stop it. Windows, Linux and
 explicit `--fg` runs use the direct foreground runner.
 
-Development sessions use `--hot-reload=pax` by default. `.pax` changes reload
-through the Pax lane on every supported target. Use the CLI for template reload.
+Development sessions reload `.pax` edits by default (`--hot-reload=pax`) on
+every supported target. Keep the worktree's CLI preview mounted across edits
+and verify the changed text, layout, or interaction there after saving.
+If the watcher reports a parse error, correct the indicated location and save
+again in the same session.
+Rebuild if a new component type or event handler needs compiled metadata.
 Rust application-logic changes require a rebuild. The managed server rebuilds
 active previews automatically. For a direct run, restart the app or refresh the
 browser after rebuilding.
@@ -292,7 +310,7 @@ Before commits, the user may ask for a cleanup pass.  Follow this protocol at th
 - Remove vestigial experiments, commented-out code, debug logging, temporary assets, and unused imports.
 - Keep tests, examples, and docs aligned with behavior changes.
 - If a partial implementation must stay, make the boundary explicit with a short comment or follow-up issue reference.
-- Run the narrowest meaningful validation first; broaden only when the change touches shared compiler/runtime behavior.
+- Choose the narrowest check that verifies the change. Follow the [Rust test guidance](#running-rust-tests) for package checks and include broader validation for shared compiler/runtime changes.
 - When we're ready to merge and close out the ticket, run `scripts/clean-temp-files.sh` from the monorepo root to remove generated temp directories (`target`, `examples/**/target`, and relevant `.pax` dirs). These cost gigabytes per worktree and are best to remove when we are about to wrap up work on a branch, as this workstation's 1TB drive fills up surprisingly quickly.
 
 ## Comments
@@ -304,4 +322,4 @@ Before commits, the user may ask for a cleanup pass.  Follow this protocol at th
 
 ## Collaboration
 
-- Whenever relevant, run a web build of the currently focused project (e.g. current example) and provide it to the user at the end of every iteration.  If we're developing for e.g. iOS or macOS per context, then run the appropriate target accordingly.
+- At the end of each relevant iteration, share the focused project's web preview, or run and share the platform target under development. For template-only edits, share the verified hot-reloaded preview. Build again when the change requires it or the user requests a fresh build artifact.
