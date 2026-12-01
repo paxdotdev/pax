@@ -115,7 +115,7 @@ expressions on the worker.
 Unmounting detaches a node's local connections. Retained shared values can
 outlive the view as data. See
 [shared state and local views](state-properties.md#shared-state-and-local-views)
-and [application setup](event-handling-rust.md#application-setup) for ownership
+and [application setup](application-lifecycle-async.md#application-setup) for ownership
 and asynchronous work, or [entry and mounting](targets-build-deploy.md#entry-and-mounting)
 for standalone and embedded hosts.
 
@@ -298,7 +298,7 @@ Apple-native targets use GPU rendering alongside native views. A web build in
 Safari and a native iOS build take different platform paths, even on the same
 phone. Test the destination your users will use. Effects, surface limits, and
 rendering costs differ by backend; see
-[shader effects](compositing-effects.md#experimental-shader-containers) for GPU-only behavior.
+[shader effects](shaders-gpu-effects.md#enable-shader-containers) for GPU-only behavior.
 
 Low-level hosts can render into a persistent GPU texture through
 [`RenderBackend::to_texture`](api/internal/pax-gpu/render_backend.md#to_texture).

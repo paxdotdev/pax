@@ -29,7 +29,7 @@ Motion pauses when the stage leaves the viewport or the plain comparison is
 selected. CPU retains plain artwork and does not advance the motion clock.
 
 The component is exported by `pax_kit::*` and `pax_std::shaders` when the
-`shaders` Cargo feature is enabled. See [Compositing & Effects](../../../pax-docs/book/src/compositing-effects.md#flashy)
+`shaders` Cargo feature is enabled. See [Shaders & GPU Effects](../../../pax-docs/book/src/shaders-gpu-effects.md#flashy)
 for its API, capture restrictions, and bounded GPU cost. The first qualification
 target is web/WGPU; native parity and production performance are not established
 by this fixture. Native text and controls stay outside the captures.

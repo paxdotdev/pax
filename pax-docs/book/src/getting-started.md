@@ -280,7 +280,7 @@ Pax compiles the templates during Rust compilation. The generated Cargo
 configuration is ready to use, with no application `build.rs` needed.
 As your application grows, add components with their own Rust state and Pax
 templates. See [Components & Composition](components-composition.md) for
-organizing them and [application setup](event-handling-rust.md#application-setup)
+organizing them and [application setup](application-lifecycle-async.md#application-setup)
 for customizing initialization.
 
 ## Make a first edit

@@ -29,7 +29,7 @@ default. The contour rim is shelved as the separate `RimRefraction` shader.
 The starter enables the `shaders` Cargo feature on `pax-kit`. Both this scene
 and the separate `logo-radiance` tuning fixture use the shared standard-library
 `Radiance`; the fixture retains its independent 18-second inspection
-path and starts at brightness 2.20 on dark or 5 on light. See the [shader guide](../../pax-docs/book/src/compositing-effects.md#radiance)
+path and starts at brightness 2.20 on dark or 5 on light. See the [shader guide](../../pax-docs/book/src/shaders-gpu-effects.md#radiance)
 for properties and limitations. Native parity and production performance are
 not established by the web checks. System reduced-motion integration remains
 deferred to PAX-1048.

@@ -187,7 +187,7 @@ std::thread::spawn(move || worker_count.update(|count| *count += 1));
 
 Manage the worker's lifetime explicitly. A property handle can outlive its
 view, and unmounting a component does not stop a thread you started.
-See [asynchronous work](event-handling-rust.md#asynchronous-work) for managed tasks.
+See [asynchronous work](application-lifecycle-async.md#asynchronous-work) for managed tasks.
 
 Use `LocalProperty<T>` for computations and values that stay on the UI thread,
 including `Rc` and node handles. A local `get()` evaluates any outdated inputs

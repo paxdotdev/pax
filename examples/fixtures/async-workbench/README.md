@@ -18,7 +18,7 @@ For the baked macOS application, use `pax-cli build --path examples/fixtures/asy
 
 ## Setup and platform configuration
 
-The [initialization and Tokio guide](../../../pax-docs/book/src/event-handling-rust.md#application-setup)
+The [Application Lifecycle & Async Work guide](../../../pax-docs/book/src/application-lifecycle-async.md)
 explains root construction, explicit runtime ownership, task lifetimes, and delivery APIs used here.
 
 The fixture's `Cargo.toml` explicitly enables

@@ -100,7 +100,7 @@ server. Direct `cargo run` does not. Use `--no-default-features --lib` to build
 only the UI library.
 
 Put portable setup and any async executor in the
-[typed root initializer](event-handling-rust.md#application-setup). Pax creates
+[typed root initializer](application-lifecycle-async.md#application-setup). Pax creates
 no async runtime. Native `main` runs on Apple, Windows, and Linux; web hosts
 call `init_web`, and Android's Activity invokes the library initializer.
 Do not pass Rust objects or closures across the host/cartridge boundary; use

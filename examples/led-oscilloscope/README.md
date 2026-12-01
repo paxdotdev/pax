@@ -128,7 +128,7 @@ also stops the glow's source updates.
 The package enables `pax-kit/shaders`. This treatment requires the WGPU renderer
 (WebGPU on web); Vello CPU does not support these custom shader effects.
 Shader support adds runtime code even when no effect is mounted. See the
-[shader container guide](../../pax-docs/book/src/compositing-effects.md#experimental-shader-containers)
+[shader container guide](../../pax-docs/book/src/shaders-gpu-effects.md#enable-shader-containers)
 for caching, compositing, and backend restrictions.
 
 The same component supplies the website's Get started footer instrument.

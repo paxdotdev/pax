@@ -319,7 +319,7 @@ Paint crossfades produce one sampled paint, including linear-to-radial changes
 and unequal stop counts. They do not add extra source-over layers. See
 [Paint layers](drawing-styling.md#paint-layers) for the full value model.
 
-[Shader containers](compositing-effects.md#experimental-shader-containers)
+[Shader containers](shaders-gpu-effects.md#enable-shader-containers)
 expose ordinary properties for effect parameters. Animate these with the same
 timelines or easing methods; filters do not introduce a separate clock.
 
@@ -642,7 +642,7 @@ For larger examples, explore:
 - `mouse-animation` for a shape derived from a parametric path.
 - `timeline-playground` for longer sequences and mixed duration units.
 
-The [Corona and Radiance examples](compositing-effects.md#built-in-effects)
+The [Corona and Radiance examples](shaders-gpu-effects.md#built-in-effects)
 explore animated shader properties; their effect-specific controls are covered
 in Compositing and Effects.
 

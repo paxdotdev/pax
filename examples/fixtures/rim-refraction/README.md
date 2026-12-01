@@ -24,5 +24,5 @@ Run from the repository root with
   pointer can illuminate the edge while the page scrolls beneath it.
 
 CPU rendering displays the ordinary button faces and path. The ellipsoid
-requires GPU rendering. See the [RimRefraction guide](../../../pax-docs/book/src/compositing-effects.md#rimrefraction)
+requires GPU rendering. See the [RimRefraction guide](../../../pax-docs/book/src/shaders-gpu-effects.md#rimrefraction)
 for the threshold, lighting scope and limits of projected silhouettes.

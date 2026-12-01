@@ -204,7 +204,7 @@ templates use, including types from dependencies.
 Without `init:`, the root uses `Default::default()`. An initializer accepts
 `&InitContext` and returns `AppResult<App>`. It runs when that root is mounted,
 not when the component is used as a child. Keep slow work asynchronous; see
-[Application setup](event-handling-rust.md#application-setup).
+[Application setup](application-lifecycle-async.md#application-setup).
 
 With several runnable roots, select one through `InitOptions::entry`, such as
 `Some("crate::ui::App".into())`, or the browser's `entry` mount option. One active
@@ -316,7 +316,7 @@ and the GPU renderer. Customize its face with `source_tab_fill`. Add
 `source_tab_cloud_density={Some(3.4)}` for clouds. Keep text outside the effect.
 [ButtonRim](api/pax-std/reference/button_rim.md) provides the same effect for
 other controls, including amplitude, surface-only, and shared phase controls.
-See [CloudGlass](compositing-effects.md#cloudglass) for the cloud surface.
+See [CloudGlass](shaders-gpu-effects.md#cloudglass) for the cloud surface.
 CPU rendering retains the face paint without its lighting.
 
 To show source full-screen, place `ExampleSourceViewer` above and outside the
@@ -712,7 +712,7 @@ See the [store-ownership example](https://github.com/paxdotdev/pax/tree/main/exa
 for sharing, shadowing, and lifetime behavior, or the
 [`NodeContext` reference](api/internal/pax-runtime/api.md#nodecontext) for method
 signatures. Application-wide dependencies can be created in the
-[root initializer](event-handling-rust.md#application-setup) and shared through
+[root initializer](application-lifecycle-async.md#application-setup) and shared through
 inputs or stores.
 
 <a id="authoring-primitives"></a>

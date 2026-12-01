@@ -347,7 +347,7 @@ Under perspective, shader sampling stays local to the container and follows
 the camera's near/far clipping. A blur radius therefore follows the surface's
 local units. Detached vector alpha-mask sources also follow camera projection;
 their feathering remains measured in the consuming canvas's logical pixels.
-See [Shader containers](compositing-effects.md#experimental-shader-containers)
+See [Shader containers](shaders-gpu-effects.md#enable-shader-containers)
 for the general capture and filtering rules.
 
 ## Platform and renderer limits

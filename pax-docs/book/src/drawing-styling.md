@@ -586,7 +586,7 @@ in narrow containers. Click or tap the display to edit the message or draw your
 own. The knobs control the waves, playback rate, and color saturation.
 
 The glow and foreground coloring require WGPU and the opt-in `shaders` feature.
-See [shader containers](compositing-effects.md#experimental-shader-containers)
+See [shader containers](shaders-gpu-effects.md#enable-shader-containers)
 for effect authoring, and the example's README for its controls and rendering.
 It animates while visible and does not yet follow the system reduced-motion
 preference. See [motion choices](animation-motion.md#paths-interaction-and-motion-choices).
@@ -692,7 +692,7 @@ controls its width.
 
 Animate the light's `x` to pass the highlight across the shape. Grain follows
 the surface's local coordinates. Frosted materials do not blur or refract the
-backdrop. Wrap the vector in [`Flashy`](compositing-effects.md#flashy) to add
+backdrop. Wrap the vector in [`Flashy`](shaders-gpu-effects.md#flashy) to add
 glints and flares from the same scoped light.
 
 ### Light scope and renderer support

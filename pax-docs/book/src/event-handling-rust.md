@@ -1,8 +1,8 @@
 <a id="event-handling--rust-logic"></a>
 
 # Events and Rust
-<!-- summary: Connect interactions to Rust handlers; initialize roots, own dependencies, and start scoped async work with explicit executors. -->
-<!-- tags: events, rust, lifecycle, input, application, services, async, tokio -->
+<!-- summary: Connect interactions to Rust handlers, route input, and update application state. -->
+<!-- tags: events, rust, input, keyboard, pointer, focus -->
 
 Event handlers connect interactions to Rust: change state, navigate, save data,
 or start work. The examples continue the `Notes` component and its `title` and
@@ -307,7 +307,7 @@ try it while focus is outside the Textbox and other native controls. The
 keyboard dispatch and default-prevention boundaries are explained below.
 
 Handlers run synchronously on the UI thread and cannot be `async fn`.
-Keep them short. Start [asynchronous work](#asynchronous-work) for network
+Keep them short. Start [asynchronous work](application-lifecycle-async.md#asynchronous-work) for network
 requests or lengthy operations, and use properties for loading, result, and
 error states. See [Routing](routing.md) for navigation and
 [Animation & Motion](animation-motion.md) for transitions.
@@ -787,178 +787,22 @@ actions. `local_point` includes the scrolling transform, keeping coordinates
 relative to the child as it moves. On web, a touch that moves beyond the tap
 tolerance also produces no activation.
 
-## Application setup
-
-Use a root initializer for startup configuration and dependencies. Select it
-in `runnable!`:
-
-```rust
-use pax_kit::*;
-
-pax_kit::runnable! { root: crate::Notes, init: init_notes }
-
-#[pax]
-#[file("lib.pax")]
-pub struct Notes { pub title: Property<String> }
-
-fn init_notes(cx: &InitContext) -> AppResult<Notes> {
-    let _target = cx.target;
-    Ok(Notes { title: Property::new("Field notes".into()) })
-}
-```
-
-The initializer runs once on the UI thread. Pax mounts the value it returns.
-Without `init:`, the root uses `Default::default()`. `InitContext` supplies
-target facts; viewport bounds become available after mounting.
-
-Keep initialization quick. Return a loading state and start asynchronous work
-for data the app needs. Pax does not create an async runtime automatically.
-See [Entry and mounting](targets-build-deploy.md#entry-and-mounting) for native
-and web entry points.
-
+<a id="application-setup"></a>
 <a id="services-and-application-lifetime"></a>
-
-### Dependencies and application lifetime
-
-Keep dependencies in ordinary Rust fields, constructor inputs, or component
-stores. Use `#[pax(rust)]` for a field that should stay outside the template
-value system. It still needs the component's `Clone`, `Debug`, and `Default`
-behavior; `Option<Rc<Resources>>` is useful for initializer-supplied resources.
-These fields cannot be bound from templates.
-
-| Owner | Suitable state | Lifetime |
-| --- | --- | --- |
-| Component properties | Presentation and interaction state | Component instance |
-| Lexical local store | Dependencies shared within a subtree | Providing node |
-| Initialized root fields | Configuration, clients, shared state, executor clients | Application instance, across child remounts |
-
-Use [component stores](components-composition.md#shared-state-farther-down-the-tree)
-to share dependencies with descendants. `ctx.application()` provides weak
-lifetime and cancellation access, without keeping a closed application alive.
-
+<a id="dependencies-and-application-lifetime"></a>
 <a id="managed-service-shutdown"></a>
+<a id="executor-and-resource-shutdown"></a>
+<a id="asynchronous-work"></a>
+<a id="set-up-tokio"></a>
+<a id="choose-ownership-and-result-delivery"></a>
+<a id="runtime-ownership-and-target-limits"></a>
 
-### Executor and resource shutdown
+## Application lifecycle and async work
 
-Closing an application cancels scoped work, unmounts its tree, and starts
-executor cleanup. The root and its dependencies remain allocated until cleanup
-finishes. Rust destructors must return promptly; Pax cannot make a blocking
-`Drop` asynchronous. See [Managed shutdown](api/pax-runtime-api/application_shutdown.md)
-for shutdown integration.
-
-## Asynchronous work
-
-Event handlers start work and return so input and rendering can continue. Pax
-tracks work against an application, node or operation lifetime and wakes the UI
-when results are ready. Do not poll a channel from `@tick` or block the UI loop
-with `Runtime::block_on`.
-
-### Set up Tokio
-
-Add the adapter under the application's native dependencies:
-
-```toml
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pax-tokio = "0.39.1"
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
-```
-
-You construct and configure the exact runtime. The adapter does not initialize
-another Tokio instance. In a native root initializer:
-
-```rust
-fn init_notes(cx: &InitContext) -> AppResult<Notes> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()?;
-    let executor = pax_tokio::Executor::owned(runtime, cx.lifetime())?;
-    Ok(Notes {
-        title: Property::new("Loading".into()),
-        executor: Some(executor),
-    })
-}
-```
-
-For this variant, add `#[pax(rust)] pub executor: Option<pax_tokio::Executor>`
-to `Notes`. A synchronous handler can then use that explicitly supplied client:
-
-```rust
-impl Notes {
-    pub fn load_title(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.executor.as_ref().unwrap().for_node(ctx).unwrap()
-            .spawn_into(&self.title, async {
-                tokio::time::sleep(std::time::Duration::from_millis(600)).await;
-                "Ready".to_owned()
-            }).unwrap();
-    }
-}
-```
-
-Bind a Button's `@button_click=self.load_title` to try it. Construct Tokio I/O
-and timers inside the async block, where its executor is active. UI callbacks
-do not implicitly enter Tokio; free-standing `tokio::spawn` in such a callback
-is not the integration pattern. The portable Workbench selects the appropriate
-executor through a target-specific module.
-
-### Choose ownership and result delivery
-
-`spawn_into` publishes its return value to the supplied property. Cancellation
-or unmount prevents late results from overwriting it. Keep the returned
-`TaskControl` to cancel work or observe its status; dropping the handle does
-not cancel the task.
-
-`for_node(ctx)` uses the exact node in the context. In an inline button handler,
-that is the button. For component lifetime, retain a scope from the component's
-`on_mount`. Use `for_application(&app)` for work that should survive child
-unmounts. Native futures must be `Send + 'static`; keep `NodeContext`,
-`LocalProperty`, and `Rc` values on the UI thread.
-
-For replaceable requests, call
-`owner.replace(&mut previous, &result, loading_state)`, then pass its scope to
-`executor.for_scope(scope)`. Replacement revokes the previous request before
-setting the new loading state, so an old result cannot overwrite the new one.
-
-Raw shared `Property` clones captured by `spawn` remain writable after scope
-cancellation. Use `spawn_into` or a scope's guarded publisher when cancellation
-must prevent further writes.
-
-Use `spawn_with_completion(future, callback)` to update local state on the UI
-thread after work finishes. For ordinary threads or callback APIs,
-`scope.completion(callback)` provides a transferable, single-use endpoint.
-
-Use `scope.channel(capacity, callback)` for ordered messages. Keep the returned
-`UiSubscription`; dropping it closes the channel. Producers can use `try_send`
-to handle `Full`/`Closed` errors, or await `send` for capacity. Closing the
-lifetime can discard messages awaiting delivery. Keep UI callbacks short.
-
-Task panics are reported separately from ordinary `Result<T, E>` failures in
-unwinding builds. With `panic=abort`, including typical browser builds, a panic
-terminates execution.
-
-### Runtime ownership and target limits
-
-`Executor::owned` takes ownership of a multithread Tokio runtime.
-`Executor::borrowed(handle, lifetime)` leaves ownership with your code, which
-must keep the runtime running through cleanup. Started `spawn_blocking` jobs
-cannot be forcibly aborted; keep them bounded and cooperate with cancellation.
-
-Scoped tasks created during initialization or mounting wait for host activation.
-Template hot reload preserves root dependencies; node unmounts cancel their
-scopes. Tasks spawned directly through the raw Tokio handle bypass Pax's tracking
-and cancellation.
-
-On web, construct `pax_web_async::Executor::new(cx.lifetime())?` with a Wasm-only
-dependency. It offers the same bound task helpers. Browser futures run on the
-browser thread, may be non-`Send`, and use browser timers and fetch. Their I/O
-implementations must release or abort external resources when cancelled.
-
-Backgrounding, browser suspension, and abrupt termination can interrupt work
-without cleanup. Native networking also needs platform permissions, including
-[macOS network entitlements](targets-build-deploy.md#apple-property-lists-and-entitlements)
-when sandboxed. The Async Workbench README records tested targets and build modes.
-
-
+For root initialization, dependency ownership, and background requests, see
+[Application Lifecycle & Async Work](application-lifecycle-async.md). It includes
+a complete request with loading, errors, retry, replacement, and cancellation
+on native and web targets.
 
 ## Read further
 

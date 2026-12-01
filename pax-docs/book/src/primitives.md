@@ -316,114 +316,15 @@ The [runtime API reference](api/internal/pax-runtime/rendering.md#instancenode)
 describes the hooks. These source links follow `main`; use the corresponding
 files at your dependency's version when implementing a primitive.
 
+<a id="shader-primitives"></a>
+
+## Shader primitives
+
+[Shaders & GPU Effects](shaders-gpu-effects.md#writing-a-custom-shader) walks
+through a complete Rust and WGSL primitive, including pass inputs, parameters,
+and rendering constraints.
+
 ## Read more
 
 See [Drawing & Styling](drawing-styling.md) for existing drawing elements and
 [How Pax Runs](how-pax-runs.md) for the runtime and rendering model.
-
-## Shader primitives
-
-Enable `pax-kit/shaders`, or `pax-engine/shaders` for a primitive library that
-depends directly on the engine. See [Shader containers](compositing-effects.md#experimental-shader-containers)
-for dependency setup and target restrictions.
-
-`InstanceNode::shader_effect` is an experimental extension point for a
-GPU-only subtree filter. Return `Some(ShaderEffect)` from a primitive with
-`Layer::Canvas`. Keep returning `Some` throughout the node's mounted lifetime;
-use an identity pass or parameter value to disable filtering. The renderer replaces the descendants’ GPU presentation with the final pass
-output. It captures their pixels when a pass requests a subtree input. The original nodes remain
-responsible for native coverage and hit testing.
-
-Start with `pax-std/src/shaders/gaussian_blur.rs` or `impressionist.rs` and their
-WGSL files. The default mount hook expands children and calls
-`bind_shader_effect` to subscribe to inputs. If you override mount, preserve
-both steps. Exclude shader-only properties from
-`property_requires_occlusion_recompute`; common geometry and opacity remain
-tracked independently.
-
-A `ShaderProgram` contains 1–8 ordered passes. Each declares WGSL source,
-a diagnostic label, two inputs (the subtree, a solid color, or an earlier pass), a resolution
-divisor of 1, 2, 4, 8, or 16, and up to 32 parameters.
-`ShaderEffect.parameters` supplies matching values for each pass. Supported
-types are `Float`, `Uint`, `Vec2`, and `Vec4`; floats must be finite.
-
-A shader with a known uniform base can declare it directly in its Rust recipe.
-For example, the curtain uses these pass fields:
-
-```rust,ignore
-inputs: [ShaderInput::SolidColor([19, 17, 20, 255]); 2],
-downsample: 2,
-```
-
-The four bytes specify straight RGBA. Sampling returns premultiplied color
-inside the primitive’s local layout rectangle, with filtered edges and
-transparency outside. A solid input uses the full backing pixel density for
-its edge and `input0_pixel_size()`, even when pass output is downsampled.
-Passes can mix a color with `ShaderInput::Pass(n)` or `ShaderInput::Subtree`.
-If no pass requests `Subtree`, WGPU skips the source texture, rasterization,
-and capture attachments. The renderer only uses the inputs declared in the
-recipe. Descendants still supply their usual hit and native coverage geometry.
-Provide child paint or an authored CPU fallback for a CPU renderer.
-
-Implement this function in each pass:
-
-```wgsl
-fn effect(p: vec2<f32>) -> vec4<f32> {
-    return sample_input0(p) * parameters.tint;
-}
-```
-
-Here `tint` would be a declared `Vec4` parameter. Coordinates are local logical
-pixels. `sample_input0(p)` and `sample_input1(p)` sample the declared inputs,
-returning transparent outside their capture domain. `input0_pixel_size()`
-reports the local-axis texel spacing, including transform scale and DPR.
-For antialiasing inside `effect`, use this spacing multiplied by the output
-resolution divisor when sampling a solid input. The generated entry point
-rejects clipped pixels before calling `effect`, so derivative operations such
-as `fwidth` can fail WGSL uniform-control-flow validation here.
-The engine supplies entry points, bind groups, and attachments. Image passes
-use the surface color format and the final output uses premultiplied RGBA.
-Custom shader code runs in fragment passes. Compute entry points, history
-textures, external bindings, and raw-device callbacks are unsupported.
-
-For effects that revisit a regular grid, declare one positive `Float` value
-with schema type `ShaderParameterType::CellSpacing { padding: 1 }`. Its value
-is the square cell width in local logical pixels. Implement `prepare_cell`
-and call `load_cell` from the image pass. For example, a shader with a cell
-spacing parameter named `spacing` can color each cell from its center.
-Rust code that exhaustively matches `ShaderParameterType` should map
-`CellSpacing { .. }` to the same WGSL `f32` representation as `Float`.
-
-```wgsl
-fn prepare_cell(c: vec2<i32>) -> vec4<f32> {
-    return sample_input0((vec2<f32>(c) + 0.5) * parameters.spacing);
-}
-fn effect(p: vec2<f32>) -> vec4<f32> {
-    return load_cell(vec2<i32>(floor(p / parameters.spacing)));
-}
-```
-
-Choose padding to cover the neighbors visited on each axis (zero suffices for
-the example). Cell values can use the current uniforms, either image input,
-and scene lighting. Define them solely from those inputs and the integer cell
-coordinate. Fragment derivatives depend on the invocation and are unsuitable
-inside `prepare_cell`. Inside this function, `input0_pixel_size()` measures the
-cell center. WGPU can prepare a draw-local, four-channel float texture and
-read its texels without filtering or color conversion. Outlying lookups,
-unbounded projections and grids that exceed the renderer's limits evaluate
-the same function directly. The table shares the tile's effect memory budget.
-
-`ShaderEffect.outset` bounds the whole recipe's local sampling displacement
-and output expansion. Include the combined support of consecutive passes and
-keep it stable during parameter animation. Too small a value clips output or
-creates tile seams; too large a value increases memory and work. Output textures
-are limited to 256 MiB per physical tile.
-
-Parameter-only changes can reuse source pixels. Changes to descendants,
-clips, lighting, or nested effects may require new captures. Programs live in
-compiled Rust; public inputs use ordinary property serialization in both debug
-and baked release builds. See the [shader API](api/pax-runtime-api/shader_effect.md)
-for pass definitions and validation.
-
-Read [shader container composition](compositing-effects.md#experimental-shader-containers)
-for clipping, native overlap, and the current target/content restrictions.
