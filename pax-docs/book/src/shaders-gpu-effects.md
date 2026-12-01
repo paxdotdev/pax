@@ -24,7 +24,7 @@ your existing `pax-kit` dependency (keep any existing `path` and other features)
 
 ```toml
 [dependencies]
-pax-kit = { version = "0.39.1", features = ["shaders"] }
+pax-kit = { version = "{{pax-version}}", features = ["shaders"] }
 ```
 
 Applications using `pax-std` directly can enable its `shaders` feature instead.

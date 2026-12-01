@@ -65,7 +65,7 @@ def main() -> int:
     update_versions_manifest(args.version, promote=not args.no_latest)
 
     if not args.skip_build:
-        build_docs(workspace, args.skip_examples)
+        build_docs(workspace, args.skip_examples, args.version)
 
     validate_output()
     # A reused build may carry an older catalog. Publish exactly the catalog
@@ -214,12 +214,14 @@ def release_version(value: str) -> str:
     return value
 
 
-def build_docs(workspace: Path, skip_examples: bool) -> None:
+def build_docs(workspace: Path, skip_examples: bool, version: str) -> None:
+    build_env = {**os.environ, "PAX_DOCS_VERSION": version}
     docs_args = ["cargo", "run", "-p", "pax-cli", "--", "docs", "build"]
     if skip_examples:
         docs_args.append("--skip-examples")
-    run(docs_args, cwd=workspace)
-    run(["mdbook", "build", str(BOOK_DIR), "--dest-dir", str(BOOK_OUTPUT)], cwd=workspace)
+    run(docs_args, cwd=workspace, env=build_env)
+    run(["mdbook", "build", str(BOOK_DIR), "--dest-dir", str(BOOK_OUTPUT)],
+        cwd=workspace, env=build_env)
     run([
         "node", str(workspace / "pax-docs/scripts/check_publication_output.mjs"),
         str(BOOK_OUTPUT),
@@ -532,9 +534,10 @@ def copy_tree(destination: str, workspace: Path, *, exclude_catalog: bool = Fals
     run(command, cwd=workspace)
 
 
-def run(command: list[str], cwd: Path, *, capture: bool = False) -> str | None:
+def run(command: list[str], cwd: Path, *, capture: bool = False,
+        env: dict[str, str] | None = None) -> str | None:
     print("+", " ".join(command))
-    return subprocess.run(command, cwd=cwd, check=True, text=True,
+    return subprocess.run(command, cwd=cwd, check=True, text=True, env=env,
                           stdout=subprocess.PIPE if capture else None).stdout
 
 

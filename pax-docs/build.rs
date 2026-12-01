@@ -13,6 +13,9 @@ mod examples;
 #[path = "src/source_bundle.rs"]
 mod source_bundle;
 
+#[path = "src/versioning.rs"]
+mod versioning;
+
 const MAGIC: &[u8; 8] = b"PAXDOCS\0";
 const VERSION: u32 = 3;
 
@@ -58,6 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let summary_path = book_dir.join("SUMMARY.md");
 
     println!("cargo:rerun-if-env-changed=PAX_DOCS_FORCE_REBUILD");
+    println!("cargo:rerun-if-env-changed=PAX_DOCS_VERSION");
+    println!("cargo:rerun-if-changed=src/versioning.rs");
     println!("cargo:rerun-if-changed=bundled-example-sources.json");
     println!("cargo:rerun-if-changed={}", summary_path.display());
     println!(
@@ -164,12 +169,14 @@ fn load_entries(
     summary_path: &Path,
 ) -> Result<Vec<DocEntry>, Box<dyn std::error::Error>> {
     let summary = fs::read_to_string(summary_path)?;
+    let version = versioning::current_version()?;
     let mut entries = Vec::new();
 
     for line in summary.lines() {
         if let Some((title, path, depth)) = parse_summary_line(line) {
             let full_path = book_dir.join(&path);
             let body_markdown = fs::read_to_string(&full_path)?;
+            let body_markdown = versioning::expand(&body_markdown, &version);
             let body_markdown = examples::expand_examples_for_cli(&body_markdown, workspace_dir);
             let summary = extract_summary(&body_markdown).unwrap_or_default();
             let tags = extract_tags(&body_markdown);

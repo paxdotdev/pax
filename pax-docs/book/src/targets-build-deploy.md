@@ -16,7 +16,7 @@ example `pax-cli build --path ./my-app --target web --release`.
 
 ```toml
 [dependencies]
-pax-kit = { version = "0.39.1", features = ["3d"] }
+pax-kit = { version = "{{pax-version}}", features = ["3d"] }
 ```
 
 Enable it for cameras, X/Y rotation, depth positioning, spatial primitives,
@@ -81,7 +81,7 @@ default-run = "my-app"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pax-kit = { version = "0.39.1" }
+pax-kit = { version = "{{pax-version}}" }
 
 [features]
 default = ["standalone", "designtime"]

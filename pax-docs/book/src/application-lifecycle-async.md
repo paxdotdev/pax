@@ -94,12 +94,12 @@ Start with a [new Pax project](getting-started.md#quick-start). Keep its
 
 ```toml
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-pax-tokio = "0.39.1"
+pax-tokio = "{{pax-version}}"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
 reqwest = { version = "0.11", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-pax-web-async = "0.39.1"
+pax-web-async = "{{pax-version}}"
 reqwest = { version = "0.11", default-features = false }
 ```
 

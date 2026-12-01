@@ -2,6 +2,9 @@
 title = "Pax Docs"
 src = "src"
 
+[preprocessor.pax-version]
+command = "cargo run --quiet -p pax-docs --bin mdbook-pax-version --"
+
 [output.html]
 additional-css = ["theme/pax-docs.css"]
 additional-js = ["theme/pax-version.js", "theme/highlight-pax.js", "theme/pax-examples.js"]

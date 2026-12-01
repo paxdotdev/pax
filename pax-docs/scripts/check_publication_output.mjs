@@ -42,6 +42,7 @@ for (const prefix of ['/', '/0.39.0/']) {
         const html = read(page);
         const main = html.match(/<main>([\s\S]*?)<\/main>/)?.[1];
         assert(main, `No article body in ${page}`);
+        assert(!main.includes('{{pax-version}}'), `Unresolved dependency version in ${page}`);
         for (const [, raw] of main.matchAll(/<a\b[^>]*\bhref="([^"]+)"/g)) {
             const href = raw.replaceAll('&amp;', '&');
             if (/^(https?:|mailto:|tel:)/.test(href)) continue;

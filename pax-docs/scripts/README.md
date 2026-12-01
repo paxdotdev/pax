@@ -28,7 +28,7 @@ python3 -B -m unittest discover -s pax-docs/tests -p 'test_publish*.py' -v
 source ~/.zshrc
 nvm use
 node --test pax-docs/tests/*.test.mjs
-cargo test -p pax-docs --bin gen_api_docs --bin gen_example_docs --test source-bundle
+cargo test -p pax-docs --bin gen_api_docs --bin gen_example_docs --bin mdbook-pax-version --test source-bundle --test versioning
 python3 scripts/sync-cli-examples.py --check
 python3 scripts/sync-docs-examples.py --check
 python3 pax-docs/scripts/publish_versioned_docs.py 0.39.0 --no-upload
@@ -63,6 +63,33 @@ integrations. That combination performs no build validation and is not a
 substitute for the full preflight above. `scripts/release.py prepare` runs the
 full build instead. The release wrapper forwards `--docs-no-latest` during both
 local preparation and publication.
+
+## Dependency versions in articles
+
+Use `{{pax-version}}` wherever an article's Cargo snippet should follow the
+Pax release being documented:
+
+```toml
+pax-kit = { version = "{{pax-version}}", features = ["shaders"] }
+```
+
+The mdBook preprocessor and packaged CLI index share the same expansion.
+Ordinary local builds use the `pax-docs` package version. The publisher supplies
+its explicit candidate version through `PAX_DOCS_VERSION`, including when
+`--no-latest` preserves an older public release. The rendered HTML, search
+content, copied snippets, and `pax-cli docs` contain the resolved version.
+Historical version references remain ordinary literal text.
+
+The version picker continues to use `versions.json` for navigation and the
+public latest pointer. It does not rewrite snippets in previously built docs.
+To preview a candidate directly:
+
+```sh
+PAX_DOCS_VERSION=0.39.2 mdbook build pax-docs/book
+```
+
+Invalid SemVer overrides fail the build. After the coordinated package version
+bump, no override is needed.
 
 ## Publication contract
 

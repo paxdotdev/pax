@@ -48,6 +48,7 @@ class PublicationTests(unittest.TestCase):
         }.items():
             self.enterContext(patch.object(publisher, name, value))
         self.commands = []
+        self.command_envs = []
         self.requests = []
         self.objects = {"0.38.3/old.html": (b"historical", "immutable")}
         self.origin = "test-bucket.s3.amazonaws.com"
@@ -63,9 +64,10 @@ class PublicationTests(unittest.TestCase):
             path.write_text(text)
         (self.output / "versions.json").write_bytes(self.source_manifest.read_bytes())
 
-    def run_command(self, command, cwd, *, capture=False):
+    def run_command(self, command, cwd, *, capture=False, env=None):
         """Emulate object copies/deletes, capturing bytes at upload time."""
         self.commands.append(command)
+        self.command_envs.append(env)
         if command[0] != "aws":
             return
         if command[1:3] in (["sts", "get-caller-identity"], ["s3api", "head-bucket"]):
@@ -130,7 +132,7 @@ class PublicationTests(unittest.TestCase):
     def catalog(self):
         return json.loads(self.source_manifest.read_text())
 
-    def build(self, _workspace, _skip_examples):
+    def build(self, _workspace, _skip_examples, _version):
         self.create_output()
 
     def test_semver_order_and_build_metadata(self):
@@ -174,10 +176,14 @@ class PublicationTests(unittest.TestCase):
         self.assertEqual(self.catalog()["latest"], "0.39.0")
 
     def test_build_uses_explicit_output_and_forwards_skip_examples(self):
-        publisher.build_docs(self.workspace, True)
+        publisher.build_docs(self.workspace, True, "0.39.2")
         self.assertEqual(self.commands[0][-1], "--skip-examples")
         self.assertEqual(self.commands[1][-2:], ["--dest-dir", str(self.output)])
         self.assertEqual(self.commands[2], ["node", str(self.workspace / "pax-docs/scripts/check_publication_output.mjs"), str(self.output)])
+        # A non-promoted candidate must use its own version, not catalog.latest.
+        self.assertEqual(self.catalog()["latest"], "0.38.3")
+        for env in self.command_envs[:2]:
+            self.assertEqual(env["PAX_DOCS_VERSION"], "0.39.2")
 
     def test_skip_build_refreshes_catalog_without_changing_content(self):
         self.create_output()

@@ -24,7 +24,7 @@ nearer objects appearing larger; it can project an otherwise flat interface too.
 Enable the default-off `3d` feature on your application's `pax-kit` dependency:
 
 ```toml
-pax-kit = { version = "0.39.1", features = ["3d"] }
+pax-kit = { version = "{{pax-version}}", features = ["3d"] }
 ```
 
 This enables spatial transforms, depth composition, 3D primitives, and camera

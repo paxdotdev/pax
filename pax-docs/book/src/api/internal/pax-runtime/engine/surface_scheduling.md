@@ -98,6 +98,15 @@ Geometry changes and movement across long sampling gaps are not velocity
 evidence. An unchanged idle observation preserves the last direction for
 opportunistic coverage, without refreshing its movement timestamp.
 
+##### `observe_viewport`
+<pre><code class="api-signature language-rust ignore">pub fn observe_viewport(&amp;mut self, id: u32, offset: [f64; 2], viewport: [f64; 2], now: f64, geometry: &amp;str) -&gt; bool</code></pre>
+
+Records a local scroll offset for a viewport with known extents. A
+displacement greater than one viewport on either axis starts a new
+motion sample. The next incremental offset establishes direction again.
+Returns whether an existing observation in the same geometry was displaced
+by that amount.
+
 ##### `recent`
 <pre><code class="api-signature language-rust ignore">pub fn recent(&amp;self, id: u32, now: f64, tail_ms: f64) -&gt; <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#scrollactivity">ScrollActivity</a></code></pre>
 
@@ -178,6 +187,9 @@ Deeper coverage on a recently moving axis; yields to all near coverage.
 
 ##### `FartherPreparation`
 ##### `OutsidePreparation`
+##### `ReadyReturn`
+A submitted tile in the last viewport left by a disjoint scroll.
+
 ## Functions
 ### `project_surface`
 <pre><code class="api-signature language-rust ignore">pub fn project_surface(rect: <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#coveragerect">CoverageRect</a>, host: &amp;<a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#hostobservation">HostObservation</a>) -&gt; <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#coveragerect">CoverageRect</a></code></pre>
