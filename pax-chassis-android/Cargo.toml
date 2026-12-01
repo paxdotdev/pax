@@ -1,15 +1,15 @@
 [package]
 name = "pax-chassis-android"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Android native-window presentation for Pax cartridges"
 
 [dependencies]
-pax-chassis-common = { path = "../pax-chassis-common", version = "0.39.1" }
-pax-runtime = { path = "../pax-runtime", version = "0.39.1" }
-pax-gpu = { path = "../pax-gpu", version = "0.39.1" }
-pax-designtime = { path = "../pax-designtime", version = "0.39.1", optional = true }
+pax-chassis-common = { path = "../pax-chassis-common", version = "0.39.2" }
+pax-runtime = { path = "../pax-runtime", version = "0.39.2" }
+pax-gpu = { path = "../pax-gpu", version = "0.39.2" }
+pax-designtime = { path = "../pax-designtime", version = "0.39.2", optional = true }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 pulldown-cmark = { version = "0.13.5", default-features = false }

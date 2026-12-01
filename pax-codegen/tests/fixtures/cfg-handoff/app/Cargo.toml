@@ -1,6 +1,6 @@
 [package]
 name = "cfg-app"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "cfg-app"
@@ -9,8 +9,8 @@ fancy = []
 widget-fancy = ["renamed-widgets/fancy"]
 standalone = ["pax-kit/host"]
 [dependencies]
-pax-kit = { path = "../../../../../pax-kit", version = "0.39.1"}
-renamed-widgets = { package = "cfg-widgets", path = "../widgets", version = "0.39.1"}
+pax-kit = { path = "../../../../../pax-kit", version = "0.39.2"}
+renamed-widgets = { package = "cfg-widgets", path = "../widgets", version = "0.39.2"}
 [lints.rust]
 unexpected_cfgs = { level = "deny", check-cfg = ["cfg(widget_config)", "cfg(proof_flag)"] }
 

@@ -1,6 +1,6 @@
 [package]
 name = "spatial-feature-contract"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -12,7 +12,7 @@ resolver = "2"
 3d = ["pax-kit/3d"]
 
 [dependencies]
-pax-kit = { path = "../../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["rlib", "cdylib"]

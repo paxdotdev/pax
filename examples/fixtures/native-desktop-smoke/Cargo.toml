@@ -1,6 +1,6 @@
 [package]
 name = "native-desktop-smoke"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "native-desktop-smoke"
@@ -9,7 +9,7 @@ default-run = "native-desktop-smoke"
 title = "Pax native desktop acceptance"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["rlib", "cdylib"]

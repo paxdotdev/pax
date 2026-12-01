@@ -1,6 +1,6 @@
 [package]
 name = "native-wheel"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "native-wheel"
@@ -9,7 +9,7 @@ default-run = "native-wheel"
 title = "Pax native wheel input"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,6 +1,6 @@
 [package]
 name = "pax-linux-wgpu-export-probe"
-version = "0.1.0"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -17,7 +17,7 @@ path = "../../../../../pax-gpu/tests/offscreen.rs"
 anyhow = "1"
 ash = "0.38"
 pollster = "0.4"
-pax-gpu = { path = "../../../../../pax-gpu" }
+pax-gpu = { path = "../../../../../pax-gpu", version = "0.39.2"}
 wgpu = { version = "28.0.0", default-features = false, features = ["std", "parking_lot", "vulkan", "wgsl"] }
 
 [profile.dev]

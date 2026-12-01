@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "native-scroll-snap"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 default-run = "native-scroll-snap"
 
@@ -9,7 +9,7 @@ default-run = "native-scroll-snap"
 title = "Pax native scroll snapping"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

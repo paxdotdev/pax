@@ -1,6 +1,6 @@
 [package]
 name = "native-navigation"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "native-navigation"
@@ -9,7 +9,7 @@ default-run = "native-navigation"
 title = "Pax native navigation"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 serde_json = "1"
 
 [lib]

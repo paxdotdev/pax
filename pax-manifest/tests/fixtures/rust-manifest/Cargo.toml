@@ -1,6 +1,6 @@
 [package]
 name = "pax-rust-manifest-acceptance"
-version = "0.0.0"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -8,10 +8,10 @@ publish = false
 resolver = "2"
 
 [dependencies]
-pax-manifest = { path = "../../..", default-features = false }
-pax-language = { path = "../../../../pax-language", default-features = false }
+pax-manifest = { path = "../../..", default-features = false, version = "0.39.2"}
+pax-language = { path = "../../../../pax-language", default-features = false, version = "0.39.2"}
 
 [build-dependencies]
-pax-manifest = { path = "../../..", features = ["compiler"] }
-pax-language = { path = "../../../../pax-language", features = ["parser"] }
+pax-manifest = { path = "../../..", features = ["compiler"], version = "0.39.2"}
+pax-language = { path = "../../../../pax-language", features = ["parser"], version = "0.39.2"}
 syn = { version = "1.0", features = ["full", "parsing"] }

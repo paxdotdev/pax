@@ -1,6 +1,6 @@
 [package]
 name = "pax-kit"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 authors = ["Zack Brown <zack@pax.dev>","Warfa Jibril <warfa@pax.dev>", "Samuel Selleck <samuel@pax.dev>"]
 license = "MIT OR Apache-2.0"
@@ -9,9 +9,9 @@ repository = "https://www.github.com/paxproject/pax"
 description = "Main entrypoint for building with Pax"
 
 [dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1"}
-pax-std = { path = "../pax-std", version = "0.39.1" }
-pax-host = { path = "../pax-host", version = "0.39.1", optional = true }
+pax-engine = { path = "../pax-engine", version = "0.39.2"}
+pax-std = { path = "../pax-std", version = "0.39.2" }
+pax-host = { path = "../pax-host", version = "0.39.2", optional = true }
 
 [features]
 3d = ["pax-engine/3d", "pax-std/3d"]
@@ -31,19 +31,19 @@ android = ["pax-engine/android"]
 # The compilation target chooses its chassis; Cargo features remain available
 # for explicit capability requests and compatibility with existing manifests.
 [target.'cfg(target_os = "macos")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["macos"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["macos"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["ios"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["ios"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["web"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["web"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["windows"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["windows"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["linux"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["linux"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-pax-engine = { path = "../pax-engine", version = "0.39.1", features = ["android"] }
+pax-engine = { path = "../pax-engine", version = "0.39.2", features = ["android"] }

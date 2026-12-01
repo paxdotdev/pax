@@ -1,7 +1,7 @@
 [package]
 default-run = "native-text-compatibility"
 name = "native-text-compatibility"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -9,7 +9,7 @@ publish = false
 title = "Native Text — Compatibility"
 
 [dependencies]
-pax-kit = { version = "0.39.1", path = "../../../pax-kit" }
+pax-kit = { version = "0.39.2", path = "../../../pax-kit" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

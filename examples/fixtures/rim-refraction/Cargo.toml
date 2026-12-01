@@ -1,6 +1,6 @@
 [package]
 name = "rim-refraction"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "rim-refraction"
@@ -9,8 +9,8 @@ default-run = "rim-refraction"
 title = "Pax / Contour light"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1", features = ["shaders", "3d"] }
-pax-website = { path = "../../../pax-website", default-features = false }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["shaders", "3d"] }
+pax-website = { path = "../../../pax-website", default-features = false, version = "0.39.2"}
 
 [lib]
 crate-type = ["cdylib", "rlib"]

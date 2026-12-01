@@ -1,6 +1,6 @@
 [package]
 name = "pax-website-blog-header"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -10,8 +10,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pax-kit = { path = "../../pax-kit" }
-pax-website = { path = "../../pax-website", default-features = false }
+pax-kit = { path = "../../pax-kit", version = "0.39.2"}
+pax-website = { path = "../../pax-website", default-features = false, version = "0.39.2"}
 
 [profile.dev]
 opt-level = 1

@@ -1,6 +1,6 @@
 [package]
 name = "native-android-smoke"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -15,7 +15,7 @@ system_bar_icons = "dark"
 server_owned_prefixes = ["/rich-destination"]
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["rlib", "cdylib"]

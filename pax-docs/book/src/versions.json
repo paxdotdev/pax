@@ -1,7 +1,13 @@
 {
   "schema": 1,
-  "latest": "0.39.1",
+  "latest": "0.39.2",
   "versions": [
+    {
+      "version": "0.39.2",
+      "label": "0.39.2",
+      "path": "/0.39.2/",
+      "released": "2026-12-01"
+    },
     {
       "version": "0.39.1",
       "label": "0.39.1",

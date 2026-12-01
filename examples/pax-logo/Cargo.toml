@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "pax-logo"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 default-run = "pax-logo"
 
@@ -9,7 +9,7 @@ default-run = "pax-logo"
 title = "Animated Pax Logo"
 
 [dependencies]
-pax-kit = { version = "0.39.1", path = "../../pax-kit", features = ["shaders"] }
+pax-kit = { version = "0.39.2", path = "../../pax-kit", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

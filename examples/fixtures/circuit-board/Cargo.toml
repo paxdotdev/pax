@@ -1,6 +1,6 @@
 [package]
 name = "circuit-board"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "circuit-board"
@@ -11,7 +11,7 @@ title = "Pax / Circuit board"
 [dependencies]
 rand = "0.8"
 getrandom = { version = "0.2", features = ["js"] }
-pax-kit = { path = "../../../pax-kit", version = "0.39.1", features = ["3d"] }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["3d"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

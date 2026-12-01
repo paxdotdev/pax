@@ -1,6 +1,6 @@
 [package]
 name = "loading-screen"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
@@ -12,4 +12,4 @@ loader = "crate::BootScreen"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pax-kit = { version = "0.39.1", path = "../../../pax-kit" }
+pax-kit = { version = "0.39.2", path = "../../../pax-kit" }

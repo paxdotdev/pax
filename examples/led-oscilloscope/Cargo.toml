@@ -1,6 +1,6 @@
 [package]
 name = "led-oscilloscope"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "led-oscilloscope"
@@ -9,7 +9,7 @@ default-run = "led-oscilloscope"
 title = "LED Oscilloscope"
 
 [dependencies]
-pax-kit = { version = "0.39.1", path = "../../pax-kit", features = ["shaders"] }
+pax-kit = { version = "0.39.2", path = "../../pax-kit", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

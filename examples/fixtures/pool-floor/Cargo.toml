@@ -1,6 +1,6 @@
 [package]
 name = "pool-floor"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "pool-floor"
@@ -9,7 +9,7 @@ default-run = "pool-floor"
 title = "Pax / Pool floor"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1", features = ["shaders"] }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

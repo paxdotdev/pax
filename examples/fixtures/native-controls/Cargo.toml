@@ -1,6 +1,6 @@
 [package]
 name = "native-controls"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 default-run = "native-controls"
@@ -9,7 +9,7 @@ default-run = "native-controls"
 title = "Pax native controls"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 
 [lib]
 crate-type = ["rlib", "cdylib"]

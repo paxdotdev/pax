@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "logo-radiance"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 default-run = "logo-radiance"
 
@@ -9,7 +9,7 @@ default-run = "logo-radiance"
 title = "Pax / Radiance"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.1", features = ["shaders"] }
+pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,6 +1,6 @@
 [package]
 name = "pax-website"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 default-run = "run"
 description = "The Pax declarative UI language and Rust GUI framework website"
@@ -32,15 +32,15 @@ standalone = ["app", "pax-kit/host"]
 [dependencies]
 rand = { version = "0.8", optional = true }
 percent-encoding = { version = "2", optional = true }
-curtain-panel = { version = "0.39.1", path = "../examples/fixtures/curtain-panel", default-features = false, optional = true }
-glass-bricks = { version = "0.39.1", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }
-snakeskin = { version = "0.39.1", path = "../examples/fixtures/snakeskin", default-features = false, optional = true }
-rain-pane = { version = "0.39.1", path = "../examples/fixtures/rain-pane", default-features = false, optional = true }
-increment-cube = { version = "0.39.1", path = "../examples/increment-cube", default-features = false, optional = true }
-led-oscilloscope = { version = "0.39.1", path = "../examples/led-oscilloscope", default-features = false, optional = true }
-pax-kit = { version = "0.39.1", path = "../pax-kit" }
-calculator = { version = "0.39.1", path = "../examples/calculator", default-features = false, optional = true }
-paxflix = { version = "0.39.1", path = "../examples/paxflix", default-features = false, optional = true }
+curtain-panel = { version = "0.39.2", path = "../examples/fixtures/curtain-panel", default-features = false, optional = true }
+glass-bricks = { version = "0.39.2", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }
+snakeskin = { version = "0.39.2", path = "../examples/fixtures/snakeskin", default-features = false, optional = true }
+rain-pane = { version = "0.39.2", path = "../examples/fixtures/rain-pane", default-features = false, optional = true }
+increment-cube = { version = "0.39.2", path = "../examples/increment-cube", default-features = false, optional = true }
+led-oscilloscope = { version = "0.39.2", path = "../examples/led-oscilloscope", default-features = false, optional = true }
+pax-kit = { version = "0.39.2", path = "../pax-kit" }
+calculator = { version = "0.39.2", path = "../examples/calculator", default-features = false, optional = true }
+paxflix = { version = "0.39.2", path = "../examples/paxflix", default-features = false, optional = true }
 
 [build-dependencies]
 pulldown-cmark = "0.13"

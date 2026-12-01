@@ -1,6 +1,6 @@
 [package]
 name = "trace-hero"
-version = "0.39.1"
+version = "0.39.2"
 edition = "2021"
 publish = false
 
