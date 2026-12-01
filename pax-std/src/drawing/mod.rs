@@ -1,4 +1,8 @@
 #[cfg(feature = "3d")]
+pub mod extruder;
+#[cfg(feature = "3d")]
+pub use extruder::*;
+#[cfg(feature = "3d")]
 pub mod ellipsoid;
 #[cfg(feature = "3d")]
 pub use ellipsoid::*;
@@ -12,7 +16,7 @@ pub mod handwriter;
 pub mod lighting;
 pub mod line;
 #[cfg(feature = "3d")]
-mod mesh_paint;
+pub mod mesh_paint;
 pub mod path;
 pub mod pax_logo;
 pub mod rectangle;

@@ -26,8 +26,11 @@ A rounded rectangle in local coordinates, with exclusive outer bounds.
 Nonzero-winding local coverage. `tolerance` also tests offsets along the
 two local axes, preserving Line's historical stroke-edge convention.
 
-##### `Mesh`(`Rc`<[`PosedConvexMesh`](../../api/pax-runtime-api/mesh3.md#posedconvexmesh)>)
-A convex mesh posed in world coordinates. Available with `3d`.
+##### `Mesh`(`Rc`<[`PosedMesh`](../../api/pax-runtime-api/mesh3.md#posedmesh)>)
+An opaque triangle mesh posed in world coordinates. Available with `3d`.
+
+##### `Meshes`(`Rc`<[`Rc`<[`PosedMesh`](../../api/pax-runtime-api/mesh3.md#posedmesh)>]>)
+Independent world-space bodies belonging to a single input target.
 
 #### Implementations
 ##### `contains_local`

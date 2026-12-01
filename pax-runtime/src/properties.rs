@@ -2681,7 +2681,7 @@ impl RuntimeContext {
         #[cfg(feature = "3d")]
         {
             prepared.spatial_geometry = node.presentation_geometry.get();
-            let solid = borrow!(node.instance_node).resolve_convex_mesh(node);
+            let solid = borrow!(node.instance_node).resolve_opaque_mesh(node);
             if let Some(solid) = solid {
                 let projection = self.presented_mesh_projection_for_node(node, solid.transform);
                 let mapping = if node.is_render_source() {

@@ -7,9 +7,10 @@ pub mod link;
 pub mod liquid_glass;
 pub mod mask;
 pub mod overlay;
-pub mod router;
+pub(crate) mod render_source;
 #[cfg(feature = "3d")]
 mod route_cuboid_motion;
+pub mod router;
 pub mod scroller;
 pub mod text;
 

@@ -1,7 +1,7 @@
 //! Opaque retained meshes share the canvas stencil but resolve mutual depth on GPU.
 use super::data::GpuMaterial;
 use bytemuck::{Pod, Zeroable};
-use pax_runtime_api::mesh3::ConvexMesh;
+use pax_runtime_api::mesh3::{ConvexMesh, MeshTopology};
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
@@ -27,9 +27,12 @@ pub(crate) struct Uniform {
     pub color: [f32; 4],
     pub material: GpuMaterial,
     pub lights: [u32; 4],
+    pub profile: [[f32; 4]; 8],
 }
 
 struct Geometry {
+    // The address is the cache key. Keep it alive while an encoded draw can use the buffers.
+    _topology: Rc<MeshTopology>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     count: u32,
@@ -198,14 +201,15 @@ impl Renderer {
         depth: &Rc<DepthRange>,
     ) -> (Resource, usize) {
         self.geometry.retain(|_, weak| weak.strong_count() != 0);
-        let key = Rc::as_ptr(mesh) as usize;
+        let topology = mesh.topology();
+        let key = Rc::as_ptr(topology) as usize;
         let mut uploaded = 0;
         let geometry = self
             .geometry
             .get(&key)
             .and_then(Weak::upgrade)
             .unwrap_or_else(|| {
-                let vertices: Vec<_> = mesh
+                let vertices: Vec<_> = topology
                     .vertices()
                     .iter()
                     .map(|v| Vertex {
@@ -218,6 +222,7 @@ impl Renderer {
                 let ib = bytemuck::cast_slice(mesh.indices());
                 uploaded = vb.len() + ib.len();
                 let geometry = Rc::new(Geometry {
+                    _topology: topology.clone(),
                     vertices: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                         label: Some("solid vertices"),
                         contents: vb,

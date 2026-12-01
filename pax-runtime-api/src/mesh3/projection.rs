@@ -1,5 +1,5 @@
-//! Camera projection and clipped surface coverage for opaque convex meshes.
-use super::{convex_hull, ConvexMesh, PosedConvexMesh};
+//! Camera projection and clipped surface coverage for opaque triangle meshes.
+use super::{convex_hull, PosedMesh, TriangleMesh};
 use crate::{
     math::{Generic, PlanarProjection, Transform3},
     DepthPlane,
@@ -7,6 +7,9 @@ use crate::{
 use kurbo::Rect;
 use std::cell::OnceCell;
 use std::rc::Rc;
+
+/// Compatibility name for the original projected convex mesh.
+pub type ProjectedConvexMesh = ProjectedMesh;
 
 type Point = [f64; 3];
 type Triangle = [Point; 3];
@@ -117,14 +120,15 @@ impl MeshProjection {
 /// Camera-clipped surface triangles used by culling, picking and occlusion.
 /// GPU topology remains shared and immutable; these are CPU coverage records.
 #[derive(Debug)]
-pub struct ProjectedConvexMesh {
-    pub mesh: Rc<ConvexMesh>,
+pub struct ProjectedMesh {
+    pub mesh: Rc<TriangleMesh>,
     pub projection: MeshProjection,
     viewport: Option<Rect>,
     surface: OnceCell<ProjectedSurface>,
     local_box: OnceCell<Option<Rect>>,
     depth: OnceCell<Option<[f64; 2]>>,
     silhouette: OnceCell<Vec<[f64; 2]>>,
+    coverage: OnceCell<Rc<kurbo::BezPath>>,
     bounds: OnceCell<Option<(Point, Point)>>,
 }
 
@@ -135,15 +139,15 @@ struct ProjectedSurface {
     unbounded: bool,
 }
 
-impl ConvexMesh {
+impl TriangleMesh {
     /// Projects the actual mesh surface, clipping before division. Supplying a
     /// viewport also bounds a canvas chart whose projective horizon crosses it.
     pub fn projected(
         self: &Rc<Self>,
         projection: MeshProjection,
         viewport: Option<Rect>,
-    ) -> Rc<ProjectedConvexMesh> {
-        Rc::new(ProjectedConvexMesh {
+    ) -> Rc<ProjectedMesh> {
+        Rc::new(ProjectedMesh {
             mesh: self.clone(),
             projection,
             viewport,
@@ -151,6 +155,7 @@ impl ConvexMesh {
             local_box: OnceCell::new(),
             depth: OnceCell::new(),
             silhouette: OnceCell::new(),
+            coverage: OnceCell::new(),
             bounds: OnceCell::new(),
         })
     }
@@ -162,30 +167,32 @@ impl ConvexMesh {
     ) -> ProjectedSurface {
         let mut planes = projection.planes(viewport);
         let eye = planes[0].0;
-        // Every canonical vertex is in the unit cube. Remove only planes with
+        // Remove only planes with
         // strict interior clearance. An on-edge vertex needs its tile-edge tag,
         // including after interpolation against another plane.
         planes.retain(|&(plane, _)| {
-            let [x, y, z, offset] = plane;
-            let radius = x.abs() + y.abs() + z.abs();
-            let clearance = offset - radius;
+            let offset = plane[3];
+            let mut clearance = offset;
+            let mut magnitude = offset.abs();
+            for (normal, [min, max]) in plane.into_iter().zip(self.bounds) {
+                clearance += (normal * min).min(normal * max);
+                magnitude += normal.abs() * min.abs().max(max.abs());
+            }
             // Leave room for roundoff through the sequence of at most eight clips.
-            !(clearance > 64. * f64::EPSILON * (offset.abs() + radius))
+            !(clearance > 64. * f64::EPSILON * magnitude)
         });
         if !planes.is_empty()
-            && self.vertices.iter().any(|v| {
-                let p = v.position.map(f64::from);
+            && self.topology.surface_vertices.iter().any(|&i| {
+                let p = self.local_position(i as usize);
                 evaluate(eye, p) <= 0. || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
             })
         {
             return self.clip_surface(projection, viewport, &planes);
         }
-        let vertices = self
-            .vertices
-            .iter()
-            .map(|v| {
+        let vertices = (0..self.topology.vertices.len())
+            .map(|i| {
                 projection
-                    .project(v.position.map(f64::from))
+                    .project(self.local_position(i))
                     .unwrap_or([0.; 3])
             })
             .collect();
@@ -207,10 +214,10 @@ impl ConvexMesh {
         // Clipping adjacent faces reuses the same two polygon buffers.
         let mut polygon = Vec::new();
         let mut scratch = Vec::new();
-        'faces: for indices in self.indices.chunks_exact(3) {
+        'faces: for indices in self.indices().chunks_exact(3) {
             polygon.clear();
             polygon.extend(indices.iter().map(|i| ClipVertex {
-                position: self.vertices[*i as usize].position.map(f64::from),
+                position: self.local_position(*i as usize),
                 edges: 0,
             }));
             for &(plane, edge) in planes {
@@ -267,11 +274,11 @@ impl ConvexMesh {
     }
 }
 
-impl PosedConvexMesh {
+impl PosedMesh {
     /// Retains up to four camera/chart projections of this world pose. The
     /// supplied projection includes the world transform and camera clip planes;
     /// coverage is not additionally clipped to a viewport.
-    pub fn projected(&self, projection: MeshProjection) -> Rc<ProjectedConvexMesh> {
+    pub fn projected(&self, projection: MeshProjection) -> Rc<ProjectedMesh> {
         let mut cache = self.projections.borrow_mut();
         if let Some(index) = cache.iter().position(|p| p.projection == projection) {
             let result = cache.remove(index);
@@ -287,7 +294,7 @@ impl PosedConvexMesh {
     }
 }
 
-impl ProjectedConvexMesh {
+impl ProjectedMesh {
     fn surface(&self) -> &ProjectedSurface {
         self.surface
             .get_or_init(|| self.mesh.project_surface(self.projection, self.viewport))
@@ -309,11 +316,11 @@ impl ProjectedConvexMesh {
 
     fn compute_local_box(&self) -> Option<Rect> {
         // A linear fractional coordinate with positive w takes its extrema
-        // at corners of a convex box. Both mesh constructors fit [-1, 1]^3.
+        // at corners of the measured local bounding box.
         let mut bounds: Option<Rect> = None;
-        for x in [-1., 1.] {
-            for y in [-1., 1.] {
-                for z in [-1., 1.] {
+        for x in self.mesh.bounds[0] {
+            for y in self.mesh.bounds[1] {
+                for z in self.mesh.bounds[2] {
                     let p = [x, y, z];
                     if self.projection.clip_depth {
                         let [depth, w] = self.projection.clip_rows.map(|r| evaluate(r, p));
@@ -336,7 +343,7 @@ impl ProjectedConvexMesh {
     fn surface_points(&self) -> impl Iterator<Item = Point> + '_ {
         let surface = self.surface();
         let indices = if surface.clipped.is_none() {
-            self.mesh.surface_vertices.as_slice()
+            self.mesh.topology.surface_vertices.as_ref()
         } else {
             &[]
         };
@@ -371,11 +378,11 @@ impl ProjectedConvexMesh {
         let count = surface
             .clipped
             .as_ref()
-            .map_or(self.mesh.indices.len() / 3, Vec::len);
+            .map_or(self.mesh.indices().len() / 3, Vec::len);
         (0..count).map(|i| match &surface.clipped {
             Some(triangles) => triangles[i],
             None => {
-                std::array::from_fn(|j| surface.vertices[self.mesh.indices[i * 3 + j] as usize])
+                std::array::from_fn(|j| surface.vertices[self.mesh.indices()[i * 3 + j] as usize])
             }
         })
     }
@@ -385,6 +392,31 @@ impl ProjectedConvexMesh {
     pub fn silhouette(&self) -> Vec<[f64; 2]> {
         self.silhouette
             .get_or_init(|| convex_hull(self.surface_points().map(|p| [p[0], p[1]]).collect()))
+            .clone()
+    }
+
+    /// Exact projected coverage as a nonzero-winding path. A camera cut, a
+    /// hole or a disconnected component can leave gaps inside its convex hull.
+    pub fn coverage_path(&self) -> Rc<kurbo::BezPath> {
+        self.coverage
+            .get_or_init(|| {
+                let contours = if self.mesh.convex && self.surface().clipped.is_none() {
+                    vec![self.silhouette()]
+                } else {
+                    self.triangle_contours(None)
+                };
+                let mut path = kurbo::BezPath::new();
+                for contour in contours {
+                    if let Some((first, rest)) = contour.split_first() {
+                        path.move_to((first[0], first[1]));
+                        for p in rest {
+                            path.line_to((p[0], p[1]));
+                        }
+                        path.close_path();
+                    }
+                }
+                Rc::new(path)
+            })
             .clone()
     }
 
@@ -413,8 +445,8 @@ impl ProjectedConvexMesh {
                 let z = row(self.projection.matrix, 2);
                 let w = row(self.projection.matrix, 3);
                 let mut range = [f64::INFINITY, f64::NEG_INFINITY];
-                for &index in &self.mesh.surface_vertices {
-                    let p = self.mesh.vertices[index as usize].position.map(f64::from);
+                for &index in self.mesh.topology.surface_vertices.iter() {
+                    let p = self.mesh.local_position(index as usize);
                     let depth = evaluate(z, p) / evaluate(w, p);
                     range[0] = range[0].min(depth);
                     range[1] = range[1].max(depth);
@@ -469,7 +501,7 @@ impl ProjectedConvexMesh {
         let [a, b, c] = plane.coefficients;
         let front = [-a, -b, 1., -c - 1e-7];
         let surface = self.surface();
-        if surface.clipped.is_none() {
+        if self.mesh.convex && surface.clipped.is_none() {
             let vertices = &surface.vertices;
             if vertices.iter().all(|p| evaluate(front, *p) > 0.) {
                 let hull = self.silhouette();
@@ -483,13 +515,13 @@ impl ProjectedConvexMesh {
             // one intersection. Vertices on the plane already supply endpoints.
             let distances: Vec<_> = vertices.iter().map(|p| evaluate(front, *p)).collect();
             let mut points = Vec::new();
-            for &index in &self.mesh.surface_vertices {
+            for &index in self.mesh.topology.surface_vertices.iter() {
                 let i = index as usize;
                 if distances[i] >= 0. {
                     points.push([vertices[i][0], vertices[i][1]]);
                 }
             }
-            for &[a, b] in &self.mesh.edges {
+            for &[a, b] in self.mesh.topology.edges.iter() {
                 let (a, b) = (a as usize, b as usize);
                 let (da, db) = (distances[a], distances[b]);
                 if (da < 0. && db > 0.) || (da > 0. && db < 0.) {
@@ -500,11 +532,20 @@ impl ProjectedConvexMesh {
             let hull = convex_hull(points);
             return if hull.len() < 3 { vec![] } else { vec![hull] };
         }
+        self.triangle_contours(Some(front))
+    }
+
+    fn triangle_contours(&self, plane: Option<[f64; 4]>) -> Vec<Vec<[f64; 2]>> {
         let mut clipped = Vec::new();
         self.triangles()
             .filter_map(|triangle| {
-                clip_into(&triangle, front, &mut clipped);
-                let mut polygon: Vec<_> = clipped.iter().map(|p| [p[0], p[1]]).collect();
+                let points = if let Some(plane) = plane {
+                    clip_into(&triangle, plane, &mut clipped);
+                    clipped.as_slice()
+                } else {
+                    triangle.as_slice()
+                };
+                let mut polygon: Vec<_> = points.iter().map(|p| [p[0], p[1]]).collect();
                 if polygon.len() < 3 {
                     return None;
                 }
@@ -578,7 +619,7 @@ mod tests {
 
     #[test]
     fn intact_front_hull_matches_individually_clipped_triangles() {
-        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+        for mesh in [TriangleMesh::cube(), TriangleMesh::sphere(16, 8)] {
             for tilt in [-0.7_f64, 0., 1.1] {
                 let (s, c) = tilt.sin_cos();
                 for perspective in [0., 0.15] {
@@ -649,7 +690,7 @@ mod tests {
 
     #[test]
     fn whole_mesh_clip_decisions_match_vertex_tests_at_camera_and_tile_edges() {
-        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+        for mesh in [TriangleMesh::cube(), TriangleMesh::sphere(16, 8)] {
             for turn in [-0.93_f64, 0., 0.34, 1.78] {
                 let (s, c) = turn.sin_cos();
                 for w in [0., 0.5, 1., 1.000000000000001, 2.] {
@@ -662,7 +703,7 @@ mod tests {
                             Some(Rect::new(1., -1., 2., 1.)),
                         ] {
                             let planes = projection.planes(viewport);
-                            let cut = mesh.vertices.iter().any(|v| {
+                            let cut = mesh.vertices().iter().any(|v| {
                                 let p = v.position.map(f64::from);
                                 evaluate(planes[0].0, p) <= 0.
                                     || planes.iter().any(|(plane, _)| evaluate(*plane, p) < 0.)
@@ -683,7 +724,7 @@ mod tests {
 
     #[test]
     fn broad_phase_and_unclipped_depth_leave_exact_surface_lazy() {
-        let mesh = ConvexMesh::sphere(24, 12);
+        let mesh = TriangleMesh::sphere(24, 12);
         let transform = [
             2., 0.2, 0.5, 0., 0.4, 3., -0.3, 0., 0.8, 0.1, 4., 0., 20., -7., 3., 1.,
         ];
@@ -709,7 +750,7 @@ mod tests {
         tilted[4] = 0.3;
         let mut crossing = tilted;
         crossing[3] = 1.5;
-        for mesh in [ConvexMesh::cube(), ConvexMesh::sphere(16, 8)] {
+        for mesh in [TriangleMesh::cube(), TriangleMesh::sphere(16, 8)] {
             for (matrix, clips, viewport) in [
                 (identity, false, None),
                 (tilted, false, None),
@@ -727,7 +768,7 @@ mod tests {
             }
         }
         let cube =
-            ConvexMesh::cube().projected(MeshProjection::new(identity, false).unwrap(), None);
+            TriangleMesh::cube().projected(MeshProjection::new(identity, false).unwrap(), None);
         assert_eq!(cube.depth_at(2., 0.), None);
         assert!(
             cube.surface.get().is_none(),
@@ -742,7 +783,7 @@ mod tests {
 
     #[test]
     fn retained_bounds_and_hulls_match_surviving_triangles() {
-        let mut mesh = ConvexMesh::sphere(24, 12);
+        let sphere = TriangleMesh::sphere(24, 12);
         // Bounds must describe indexed surface geometry, even if a vertex is
         // unused. This also guards the UV seam/pole vertices of sphere meshes.
         let unused = super::super::MeshVertex {
@@ -750,7 +791,9 @@ mod tests {
             normal: [0., 0., 1.],
             uv: [0., 0.],
         };
-        Rc::get_mut(&mut mesh).unwrap().vertices.push(unused);
+        let mut vertices = sphere.vertices().to_vec();
+        vertices.push(unused);
+        let mesh = TriangleMesh::new(vertices, sphere.indices().to_vec(), true);
         let identity = Transform3::<Generic>::identity().coeffs();
         let affine = [
             2., 0.2, 0.5, 0., 0.4, 3., -0.3, 0., 0.8, 0.1, 4., 0., 20., -7., 3., 1.,
@@ -794,7 +837,7 @@ mod tests {
 
     #[test]
     fn retained_projections_and_contours_are_bounded_and_follow_camera_clipping() {
-        let mesh = ConvexMesh::sphere(24, 12);
+        let mesh = TriangleMesh::sphere(24, 12);
         let identity = Transform3::<Generic>::identity().coeffs();
         let pose = mesh.posed(identity).unwrap();
         let full = MeshProjection::new(identity, false).unwrap();

@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap};
 /// Local paint revisions already track nested material edits. A rigid pose can
 /// reuse the resolved values while its projection and depth plane move.
 #[derive(Default)]
-pub(super) struct MeshPaint(RefCell<HashMap<u32, (u64, ResolvedMaterial)>>);
+pub struct MeshPaint(RefCell<HashMap<u32, (u64, ResolvedMaterial)>>);
 
 impl MeshPaint {
     fn resolve(
@@ -23,7 +23,9 @@ impl MeshPaint {
         value
     }
 
-    pub(super) fn render(
+    /// Draws this node's prepared opaque mesh using its ordinary depth, lighting,
+    /// clipping and opacity scopes. Material resolution is cached per paint revision.
+    pub fn render(
         &self,
         node: &ExpandedNode,
         ctx: &RuntimeContext,
@@ -79,7 +81,8 @@ impl MeshPaint {
         }
     }
 
-    pub(super) fn remove(&self, id: u32) {
+    /// Releases an expanded node's paint on unmount.
+    pub fn remove(&self, id: u32) {
         self.0.borrow_mut().remove(&id);
     }
 }

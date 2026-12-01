@@ -168,7 +168,7 @@ non-finite dimensions and singular poses have no coverage.
 Node/group opacity can [fade the assembled solid](#spatial-group-fades).
 Translucent surface colors and alpha-masked solid content are unsupported
 and omit the ellipsoid with a diagnostic. CPU rendering also omits it.
-Transparent shells and arbitrary concave meshes are unsupported.
+Use opaque indexed triangles for custom meshes with concavities or holes. Transparent shells are unsupported.
 
 Try [Surface / Solid](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection)
 for depth, clipping, rotation, and live controls:
@@ -176,6 +176,94 @@ for depth, clipping, rotation, and live controls:
 ```sh
 pax-cli run --path examples/fixtures/solid-intersection --target web
 ```
+
+### Extruding a cross-section
+
+Use `Extruder` to give a filled ellipse or rectangle depth. The following
+circle makes a cylinder 100 logical pixels long. Its child supplies the
+outline and matte material. Tilting the Extruder reveals the wall and the cap.
+
+```pax
+<Extruder width=80px height=80px rotate_x=70deg>
+    <Group width=100% height=100%>
+        <Ellipse width=100% height=100%
+            fill={paint: rgb(131, 171, 157), material: {Material::matte()}}/>
+    </Group>
+</Extruder>
+```
+
+`start` and `end` are signed distances along the Extruder's local Z axis.
+They default to `0px` and `100px`. Use `start=-50px end=50px` to center
+a sweep on the source plane. Swapping the endpoints reverses the sweep.
+Width and height establish the layout space for the source. The painted
+solid can extend beyond those layout bounds.
+
+Give each stop in `profile` a distance fraction `t` and a positive `scale`.
+Pax interpolates linearly between consecutive sections. The rectangle below
+starts narrow, widens at 40% of its length and tapers toward the other cap.
+Bind a scale to a numeric property to reshape the column during animation.
+
+```pax
+<Extruder width=76px height=76px end=138px rotate_x=69deg
+    profile=[{t: 0.0, scale: 0.72}, {t: 0.4, scale: 1.0}, {t: 1.0, scale: 0.64}]>
+    <Rectangle width=100% height=100% rotate=24deg anchor=50% x=50% y=50%
+        fill={paint: rgb(207, 165, 109), material: {Material::matte()}}/>
+</Extruder>
+```
+
+A ceramic silhouette can widen into a belly, narrow at the neck and widen
+again at the lip. In the profile study, `belly` is a numeric component
+property initialized to `1.0`. Dragging a slider changes the scale at three
+distances. The ceramic base and lip keep their diameters.
+
+```pax
+<Extruder width=107px height=107px start=-6px end=152px rotate_x=72deg
+    profile=[{t: 0.0, scale: 0.55}, {t: 0.12, scale: 0.85},
+             {t: 0.38, scale: {self.belly}}, {t: 0.60, scale: 0.79},
+             {t: 0.80, scale: {0.38 * self.belly}},
+             {t: 0.93, scale: {0.34 * self.belly}}, {t: 1.0, scale: 0.52}]>
+    <Ellipse width=100% height=100% fill={paint: rgb(198, 102, 74), material: {Material::glossy(0.28)}}/>
+</Extruder>
+```
+
+The profile shapes the outer wall and both ends are capped. Making an open
+pot with a usable interior requires an inner wall, a rim and a floor.
+
+Each filled leaf sweeps around its own center, after its local layout resolves.
+The profile scales both in-plane axes together. Group and leaf transforms
+place each section in the source plane. All sections share the
+same extent and profile, and each keeps its own opaque fill and material.
+Place live controls on sibling planes. You can see and click a control beside
+a neck or between disjoint bodies. Clicking a body targets the Extruder.
+Its node or an ancestor can fade the assembled result.
+
+- Use 2–16 stops in strictly increasing order, with endpoints at 0 and 1.
+  Scales must be finite and positive. The default profile keeps the outline
+  at its authored size throughout.
+- Use square-corner rectangles or ellipses with one opaque solid-color fill.
+  Ellipse walls have 64 perimeter segments with smooth normals. Rectangle
+  corners, cap boundaries and changes in profile slope retain sharp normals.
+  A lit material responds to lights on every surface.
+- Keep a gap between leaves along the entire sweep. Touching or overlapping
+  bodies, zero extent, collapsed sections, out-of-plane source transforms,
+  strokes, gradients, rounded corners and native controls inside the source
+  omit the extrusion. Correcting a property restores it. Apply opacity to the
+  Extruder or an ancestor. The GPU supports hard clips on the assembled solid.
+  Alpha masks on its contents and translucent surface paints are unsupported.
+- The GPU renderer draws these solids. Picking and native coverage use the
+  same clipped triangles, including gaps and camera cuts. CPU rendering omits
+  the solid and leaves the surrounding interface usable.
+
+Run the profile study to compare the cylinder, column, capped vase and a
+fixed Blender torus. Move the button depth through the surfaces and try the
+same clicks under perspective.
+
+```sh
+pax-cli run --path examples/fixtures/extrusion --target web
+```
+
+The [Extruder API reference](api/pax-std/drawing/extruder.md#extruder) lists
+the properties and stop fields.
 
 ## Controlling the root camera
 
@@ -356,7 +444,7 @@ Spatial rendering is experimental. Choose the target and renderer deliberately:
 
 | Capability | Support |
 | --- | --- |
-| Geometric depth and Ellipsoid | GPU renderer. CPU projects flat transforms in document order and omits Ellipsoids. |
+| Geometric depth, Ellipsoid and Extruder | GPU renderer. CPU projects flat transforms in document order and omits these solids. |
 | Perspective | GPU web, macOS, and iOS. CPU and native Windows, Linux, and Android use the default orthographic view with a diagnostic. GPU browsers on those systems support perspective. |
 | Native controls on projected surfaces | Controls keep their mounted state. Perspective support does not establish full assistive-technology coverage or support for separately hosted menus, popovers, and keyboard suggestion UI. |
 

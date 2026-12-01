@@ -21,6 +21,11 @@ pub(crate) enum PreparedHit {
         solid: std::rc::Rc<pax_runtime_api::mesh3::ProjectedConvexMesh>,
         inverse: Affine,
     },
+    #[cfg(feature = "3d")]
+    Meshes {
+        solids: std::rc::Rc<[std::rc::Rc<pax_runtime_api::mesh3::ProjectedMesh>]>,
+        inverse: Affine,
+    },
 }
 impl PreparedHit {
     pub fn test(&self, point: Point) -> (bool, Option<f64>) {
@@ -41,6 +46,15 @@ impl PreparedHit {
             Self::Mesh { solid, inverse } => {
                 let p = *inverse * point;
                 let depth = solid.depth_at(p.x, p.y);
+                (depth.is_some(), depth)
+            }
+            #[cfg(feature = "3d")]
+            Self::Meshes { solids, inverse } => {
+                let p = *inverse * point;
+                let depth = solids
+                    .iter()
+                    .filter_map(|s| s.depth_at(p.x, p.y))
+                    .reduce(f64::max);
                 (depth.is_some(), depth)
             }
         }

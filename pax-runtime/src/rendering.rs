@@ -485,11 +485,21 @@ pub trait InstanceNode {
         //no-op default implementation
     }
 
-    /// Whether the native occlusion path is exactly the projected convex mesh
+    /// Whether the native occlusion path is exactly the projected mesh
     /// silhouette. Allows broad-phase indexing before computing that path.
     #[cfg(feature = "3d")]
     fn occlusion_is_mesh_silhouette(&self) -> bool {
         false
+    }
+
+    /// Opaque indexed geometry in unscrolled world coordinates. Existing convex
+    /// primitives supply their mesh through the original convex hook.
+    #[cfg(feature = "3d")]
+    fn resolve_opaque_mesh(
+        &self,
+        node: &ExpandedNode,
+    ) -> Option<Rc<pax_runtime_api::mesh3::PosedMesh>> {
+        self.resolve_convex_mesh(node)
     }
 
     /// A closed opaque convex volume in unscrolled world coordinates, if present.
@@ -680,7 +690,7 @@ pub trait InstanceNode {
     /// `ray_cast_test`, and the separate conservative hit-bounds hook.
     fn prepare_hit_shape(&self, node: &ExpandedNode) -> pax_runtime_api::HitShape {
         #[cfg(feature = "3d")]
-        if let Some(mesh) = self.resolve_convex_mesh(node) {
+        if let Some(mesh) = self.resolve_opaque_mesh(node) {
             return pax_runtime_api::HitShape::Mesh(mesh);
         }
         let (w, h) = node.presentation_transform_and_bounds.get().bounds;

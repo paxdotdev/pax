@@ -1,8 +1,8 @@
 # mesh3::projection
-<!-- summary: Camera projection and clipped surface coverage for opaque convex meshes. -->
+<!-- summary: Camera projection and clipped surface coverage for opaque triangle meshes. -->
 <!-- tags: api, pax-runtime-api -->
 
-Camera projection and clipped surface coverage for opaque convex meshes.
+Camera projection and clipped surface coverage for opaque triangle meshes.
 
 ## Structs
 ### `MeshProjection`
@@ -43,13 +43,13 @@ Composes mesh-local geometry before both projection and camera clipping.
 
 ---
 
-### `ProjectedConvexMesh`
+### `ProjectedMesh`
 Camera-clipped surface triangles used by culling, picking and occlusion.
 GPU topology remains shared and immutable; these are CPU coverage records.
 
 #### Properties
 ##### `mesh`
-Type: `Rc`<[`ConvexMesh`](../../../api/pax-runtime-api/mesh3.md#convexmesh)>
+Type: `Rc`<[`TriangleMesh`](../../../api/pax-runtime-api/mesh3.md#trianglemesh)>
 
 ##### `projection`
 Type: [`MeshProjection`](../../../api/pax-runtime-api/mesh3/projection.md#meshprojection)
@@ -72,6 +72,12 @@ projective horizon. An unbounded projection returns `None`.
 <pre><code class="api-signature language-rust ignore">pub fn coverage_bounds(&amp;self) -&gt; Option&lt;Rect&gt;</code></pre>
 
 `None` is conservatively unbounded; an empty clipped mesh has zero coverage.
+
+##### `coverage_path`
+<pre><code class="api-signature language-rust ignore">pub fn coverage_path(&amp;self) -&gt; Rc&lt;BezPath&gt;</code></pre>
+
+Exact projected coverage as a nonzero-winding path. A camera cut, a
+hole or a disconnected component can leave gaps inside its convex hull.
 
 ##### `depth_at`
 <pre><code class="api-signature language-rust ignore">pub fn depth_at(&amp;self, x: f64, y: f64) -&gt; Option&lt;f64&gt;</code></pre>
@@ -108,3 +114,7 @@ because a clipped surface can leave openings within this envelope.
 <pre><code class="api-signature language-rust ignore">pub fn triangles(&amp;self) -&gt; impl Iterator + &#39;_</code></pre>
 
 Actual surviving surface triangles in destination coordinates.
+
+## Type Aliases
+### `ProjectedConvexMesh`
+Compatibility name for the original projected convex mesh.

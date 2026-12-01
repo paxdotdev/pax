@@ -363,16 +363,7 @@ impl OcclusionRecord {
     fn coverage_path(&self) -> Option<Rc<BezPath>> {
         #[cfg(feature = "3d")]
         if let Some(mesh) = &self.mesh_path {
-            let mut path = BezPath::new();
-            let hull = mesh.silhouette();
-            if let Some((first, rest)) = hull.split_first() {
-                path.move_to((first[0], first[1]));
-                for p in rest {
-                    path.line_to((p[0], p[1]));
-                }
-                path.close_path();
-            }
-            return Some(Rc::new(path));
+            return Some(mesh.coverage_path());
         }
         self.path.clone()
     }
@@ -2216,7 +2207,7 @@ fn refresh_record_path(
                 .and_then(|geometry| geometry.projected_solid.clone())
                 .or_else(|| {
                     instance
-                        .resolve_convex_mesh(node)
+                        .resolve_opaque_mesh(node)
                         .and_then(|solid| node.project_convex_mesh(&solid))
                 });
             if let Some(mesh) = projected {

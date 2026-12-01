@@ -945,6 +945,12 @@ impl ExpandedNode {
         self.spatial_geometry.clone()
     }
 
+    /// Local layout and pose in the render parent's coordinate space, before projection.
+    #[cfg(feature = "3d")]
+    pub fn local_spatial_geometry(&self) -> LocalProperty<crate::SpatialGeometry> {
+        self.local_spatial_geometry.clone()
+    }
+
     /// Camera-projected geometry before native scroll displacement.
     #[cfg(feature = "3d")]
     pub fn presentation_geometry(&self) -> LocalProperty<crate::SpatialGeometry> {
@@ -956,8 +962,8 @@ impl ExpandedNode {
     #[cfg(feature = "3d")]
     pub fn project_convex_mesh(
         &self,
-        solid: &pax_runtime_api::mesh3::PosedConvexMesh,
-    ) -> Option<Rc<pax_runtime_api::mesh3::ProjectedConvexMesh>> {
+        solid: &pax_runtime_api::mesh3::PosedMesh,
+    ) -> Option<Rc<pax_runtime_api::mesh3::ProjectedMesh>> {
         Some(solid.projected(self.presentation_view.get().mesh(solid.transform)?))
     }
 
@@ -4992,7 +4998,7 @@ impl ExpandedNode {
         is_breakout
     }
 
-    /// Whether the ancestor composition supports opaque convex mesh content.
+    /// Whether the ancestor composition supports opaque mesh content.
     #[cfg(feature = "3d")]
     pub fn permits_opaque_mesh_content(&self) -> bool {
         self.opaque_mesh_content_allowed.get()

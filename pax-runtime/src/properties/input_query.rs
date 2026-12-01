@@ -330,25 +330,45 @@ impl RuntimeContext {
     ) -> (CoverageBounds, PreparedHit) {
         let shape = borrow!(node.instance_node).prepare_hit_shape(node);
         #[cfg(feature = "3d")]
-        if let pax_runtime_api::HitShape::Mesh(mesh) = &shape {
-            let Some(projection) = self.presented_mesh_projection_for_node(node, mesh.transform)
-            else {
-                return (CoverageBounds::Empty, PreparedHit::Empty);
-            };
-            let solid = mesh.projected(projection);
+        if let Some(meshes) = shape.meshes() {
             let scroll = if node.has_perspective_camera() {
                 Affine::IDENTITY
             } else {
                 inherited_scroll
             };
-            let bounds = solid
-                .conservative_coverage_bounds()
-                .map(|bounds| scroll.transform_rect_bbox(bounds));
+            let inverse = scroll.inverse();
+            let project = |mesh: &Rc<pax_runtime_api::mesh3::PosedMesh>| {
+                Some(mesh.projected(self.presented_mesh_projection_for_node(node, mesh.transform)?))
+            };
+            if let [mesh] = meshes {
+                let Some(solid) = project(mesh) else {
+                    return (CoverageBounds::Empty, PreparedHit::Empty);
+                };
+                let bounds = solid
+                    .conservative_coverage_bounds()
+                    .map(|b| scroll.transform_rect_bbox(b));
+                return (
+                    CoverageBounds::conservative(bounds),
+                    PreparedHit::Mesh { solid, inverse },
+                );
+            }
+            let solids: Vec<_> = meshes.iter().filter_map(project).collect();
+            if solids.is_empty() {
+                return (CoverageBounds::Empty, PreparedHit::Empty);
+            }
+            let mut bounds: Option<Rect> = None;
+            for solid in &solids {
+                let Some(b) = solid.conservative_coverage_bounds() else {
+                    bounds = None;
+                    break;
+                };
+                bounds = Some(bounds.map_or(b, |old| old.union(b)));
+            }
             return (
-                CoverageBounds::conservative(bounds),
-                PreparedHit::Mesh {
-                    solid,
-                    inverse: scroll.inverse(),
+                CoverageBounds::conservative(bounds.map(|b| scroll.transform_rect_bbox(b))),
+                PreparedHit::Meshes {
+                    solids: solids.into(),
+                    inverse,
                 },
             );
         }

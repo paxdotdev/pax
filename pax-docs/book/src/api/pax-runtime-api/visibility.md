@@ -116,7 +116,7 @@ Type: [`RelationStats`](../../api/pax-runtime-api/visibility.md#relationstats)
 
 #### Implementations
 ##### `front_coverage`
-<pre><code class="api-signature language-rust ignore">pub fn front_coverage(&amp;mut self, key: <a href="../../api/pax-runtime-api/visibility.md#relationkey">RelationKey</a>, solid: &amp;Rc&lt;<a href="../../api/pax-runtime-api/mesh3/projection.md#projectedconvexmesh">ProjectedConvexMesh</a>&gt;, plane: <a href="../../api/pax-runtime-api/rendering.md#depthplane">DepthPlane</a>) -&gt; Rc&lt;BezPath&gt;</code></pre>
+<pre><code class="api-signature language-rust ignore">pub fn front_coverage(&amp;mut self, key: <a href="../../api/pax-runtime-api/visibility.md#relationkey">RelationKey</a>, solid: &amp;Rc&lt;<a href="../../api/pax-runtime-api/mesh3/projection.md#projectedmesh">ProjectedMesh</a>&gt;, plane: <a href="../../api/pax-runtime-api/rendering.md#depthplane">DepthPlane</a>) -&gt; Rc&lt;BezPath&gt;</code></pre>
 
 Returns projected solid coverage strictly in front of the support plane.
 Validates mesh identity, projection (including camera clips), computational

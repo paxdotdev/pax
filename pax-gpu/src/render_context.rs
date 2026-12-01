@@ -712,7 +712,7 @@ enum ClipReference {
 
 struct ClipArenaEntry {
     geometry_signature: u64,
-    geometry: VertexBuffers<stencil::Vertex, u16>,
+    geometry: VertexBuffers<stencil::Vertex, u32>,
     raster_bounds: Option<ScissorRect>,
 }
 
@@ -742,7 +742,7 @@ impl ClipArena {
         node_id: u32,
         clip_index: u32,
         geometry_signature: u64,
-        geometry: VertexBuffers<stencil::Vertex, u16>,
+        geometry: VertexBuffers<stencil::Vertex, u32>,
         transform: Transform2D,
     ) -> Option<(ClipArenaKey, u32)> {
         self.sync_key(
@@ -760,7 +760,7 @@ impl ClipArena {
         &mut self,
         key: ClipArenaKey,
         geometry_signature: u64,
-        geometry: VertexBuffers<stencil::Vertex, u16>,
+        geometry: VertexBuffers<stencil::Vertex, u32>,
         transform: Transform2D,
     ) -> Option<(ClipArenaKey, u32)> {
         let clip_id = if let Some(clip_id) = self.key_to_id.get(&key).copied() {
@@ -2111,7 +2111,12 @@ impl<'w> WgpuRenderer<'w> {
                     self.transform_arena.release_keys(&old.transform_keys);
                 }
                 if let Some(RetainedNode::Solid(old)) = previous {
-                    if Rc::ptr_eq(&old.pose.mesh, &solid.pose.mesh) {
+                    let reuse = if solid::CPU_EXTRUSION {
+                        Rc::ptr_eq(&old.pose.mesh,&solid.pose.mesh)
+                    } else {
+                        Rc::ptr_eq(old.pose.mesh.topology(), solid.pose.mesh.topology())
+                    };
+                    if reuse {
                         solid.resource = old.resource;
                     }
                 }
@@ -4395,7 +4400,7 @@ fn hash_vector_path(path: &Path, kind: PendingVectorOpKind, smoothing: PathSmoot
     hasher.finish()
 }
 
-fn hash_clip_geometry(geometry: &VertexBuffers<stencil::Vertex, u16>) -> u64 {
+fn hash_clip_geometry(geometry: &VertexBuffers<stencil::Vertex, u32>) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     geometry.indices.hash(&mut hasher);
     for vertex in &geometry.vertices {
@@ -4405,7 +4410,7 @@ fn hash_clip_geometry(geometry: &VertexBuffers<stencil::Vertex, u16>) -> u64 {
     hasher.finish()
 }
 
-fn tessellate_clip_geometry(path: &Path, tolerance: f32) -> VertexBuffers<stencil::Vertex, u16> {
+fn tessellate_clip_geometry(path: &Path, tolerance: f32) -> VertexBuffers<stencil::Vertex, u32> {
     tessellate_clip_with(&mut FillTessellator::new(), path, tolerance)
 }
 
@@ -4413,7 +4418,7 @@ fn tessellate_clip_with(
     tessellator: &mut FillTessellator,
     path: &Path,
     tolerance: f32,
-) -> VertexBuffers<stencil::Vertex, u16> {
+) -> VertexBuffers<stencil::Vertex, u32> {
     // A Mask combines every coverage contour from its source subtree into one
     // compound clip path. Non-zero winding preserves their documented union;
     // even-odd fill would cancel regions covered by an even number of shapes.
@@ -5038,7 +5043,7 @@ mod tests {
         two_closed_rects_path(width, height, -overlap)
     }
 
-    fn tessellated_area(geometry: &VertexBuffers<stencil::Vertex, u16>) -> f32 {
+    fn tessellated_area(geometry: &VertexBuffers<stencil::Vertex, u32>) -> f32 {
         geometry
             .indices
             .chunks_exact(3)
@@ -5049,6 +5054,22 @@ mod tests {
                 ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() * 0.5
             })
             .sum()
+    }
+
+    #[test]
+    fn compound_clip_keeps_triangles_past_the_sixteen_bit_vertex_limit() {
+        let mut path = Path::builder();
+        for i in 0..22_000 {
+            let x = (i % 200) as f32 * 2.;
+            let y = (i / 200) as f32 * 2.;
+            path.begin(point(x, y));
+            path.line_to(point(x + 1., y));
+            path.line_to(point(x, y + 1.));
+            path.end(true);
+        }
+        let geometry = tessellate_clip_geometry(&path.build(), 0.1);
+        assert!(geometry.indices.iter().any(|&i| i > u32::from(u16::MAX)));
+        assert_eq!(tessellated_area(&geometry), 11_000.);
     }
 
     #[test]
@@ -5215,7 +5236,7 @@ mod tests {
                         position: v.position,
                     })
                     .collect(),
-                indices: geometry.indices,
+                indices: geometry.indices.into_iter().map(u32::from).collect(),
             };
             assert!((tessellated_area(&coverage) - area).abs() < 0.01);
         }

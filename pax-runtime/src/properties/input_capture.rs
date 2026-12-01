@@ -1042,20 +1042,27 @@ impl Node {
     fn test(&self, point: Point, state: Inherited) -> (bool, Option<f64>) {
         #[cfg(feature = "3d")]
         {
-            if let HitShape::Mesh(mesh) = &self.shape {
+            if let Some(meshes) = self.shape.meshes() {
                 use pax_runtime_api::math::{Generic, Transform3, Vector3};
-                let mut world = Transform3::<Generic>::new(mesh.transform);
-                let point = if self.camera.is_perspective() {
+                let shift = self.camera.is_perspective().then(|| {
                     let [x, y, z] = state.world;
-                    world = Transform3::translate(Vector3::new(x, y, z)) * world;
+                    Transform3::<Generic>::translate(Vector3::new(x, y, z))
+                });
+                let point = if shift.is_some() {
                     point
                 } else {
                     state.affine.inverse() * point
                 };
-                let depth = self
-                    .camera
-                    .mesh(world.coeffs())
-                    .and_then(|p| mesh.projected(p).depth_at(point.x, point.y));
+                let depth = meshes
+                    .iter()
+                    .filter_map(|mesh| {
+                        let world = Transform3::<Generic>::new(mesh.transform);
+                        let world = shift.map_or(world, |shift| shift * world);
+                        self.camera
+                            .mesh(world.coeffs())
+                            .and_then(|p| mesh.projected(p).depth_at(point.x, point.y))
+                    })
+                    .reduce(f64::max);
                 return (depth.is_some(), depth);
             }
             if !self.camera.is_perspective()
@@ -1344,7 +1351,7 @@ impl GeometryInputs {
             return None;
         }
         #[cfg(feature = "3d")]
-        if matches!(front.shape, HitShape::Mesh(_)) {
+        if front.shape.meshes().is_some() {
             return None;
         }
         let layout = node.transform_and_bounds.get();

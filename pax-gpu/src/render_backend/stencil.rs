@@ -17,6 +17,7 @@ struct CachedStencilGeometry {
     buffer: wgpu::Buffer,
     index_offset: u64,
     index_count: u32,
+    index_format: wgpu::IndexFormat,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,14 +41,14 @@ impl PreparedStencilSync {
 }
 
 /// One clip geometry instance to draw into the stencil buffer.
-pub struct ClipDraw<'a> {
+pub struct ClipDraw<'a, I = u16> {
     pub clip_id: u32,
     pub geometry_signature: u64,
-    pub geometry: &'a VertexBuffers<Vertex, u16>,
+    pub geometry: &'a VertexBuffers<Vertex, I>,
 }
 
 pub(crate) struct SceneClipDraw<'a> {
-    pub draw: ClipDraw<'a>,
+    pub draw: ClipDraw<'a, u32>,
     pub raster_bounds: Option<ScissorRect>,
 }
 
@@ -411,15 +412,24 @@ impl StencilRenderer {
         self.stencil_layer = 0;
     }
 
-    fn create_cached_geometry(
+    fn create_cached_geometry<I: Pod + Into<u32>>(
         device: &Device,
-        geometry: &VertexBuffers<Vertex, u16>,
+        geometry: &VertexBuffers<Vertex, I>,
     ) -> CachedStencilGeometry {
         let vertices: &[u8] = bytemuck::cast_slice(&geometry.vertices);
-        let indices: &[u8] = bytemuck::cast_slice(&geometry.indices);
+        // The compound projection of an indexed mesh can exceed 64K stencil
+        // vertices. Keep the compact GPU representation for ordinary clips.
+        let small =
+            std::mem::size_of::<I>() == 2 || geometry.vertices.len() <= usize::from(u16::MAX) + 1;
+        let index_format = if small {
+            wgpu::IndexFormat::Uint16
+        } else {
+            wgpu::IndexFormat::Uint32
+        };
+        let index_bytes = geometry.indices.len() * index_format.byte_size();
         let index_offset = vertices.len() as u64;
         let size =
-            (index_offset + indices.len() as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+            (index_offset + index_bytes as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
         // Each signature owns one immutable allocation. Earlier encoded draws
         // can still refer to it after the clip takes on a different shape.
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -432,7 +442,17 @@ impl StencilRenderer {
             let mut mapped = buffer.slice(..).get_mapped_range_mut();
             let (positions, rest) = mapped.split_at_mut(vertices.len());
             positions.copy_from_slice(vertices);
-            rest[..indices.len()].copy_from_slice(indices);
+            let destination = &mut rest[..index_bytes];
+            if index_format.byte_size() == std::mem::size_of::<I>() {
+                destination.copy_from_slice(bytemuck::cast_slice(&geometry.indices));
+            } else {
+                for (out, &index) in bytemuck::cast_slice_mut::<u8, u16>(destination)
+                    .iter_mut()
+                    .zip(&geometry.indices)
+                {
+                    *out = index.into() as u16;
+                }
+            }
             drop(mapped);
             buffer.unmap();
         }
@@ -440,14 +460,15 @@ impl StencilRenderer {
             buffer,
             index_offset,
             index_count: geometry.indices.len() as u32,
+            index_format,
         }
     }
 
-    fn ensure_cached_geometry(
+    fn ensure_cached_geometry<I: Pod + Into<u32>>(
         &mut self,
         device: &Device,
         signature: u64,
-        geometry: &VertexBuffers<Vertex, u16>,
+        geometry: &VertexBuffers<Vertex, I>,
     ) {
         self.cached_geometry
             .entry(signature)
@@ -533,11 +554,11 @@ impl StencilRenderer {
         )
     }
 
-    fn prepare_stack<'a>(
+    fn prepare_stack<'a, I: Pod + Into<u32>>(
         &mut self,
         device: &Device,
         depth: u32,
-        clips: impl Iterator<Item = (&'a ClipDraw<'a>, Option<(u32, u32, u32, u32)>)>,
+        clips: impl Iterator<Item = (&'a ClipDraw<'a, I>, Option<(u32, u32, u32, u32)>)>,
     ) -> PreparedStencilSync {
         let mut prepared = PreparedStencilSync::default();
         while self.stencil_layer > depth {
@@ -636,7 +657,7 @@ impl StencilRenderer {
         );
         render_pass.set_index_buffer(
             cached_geometry.buffer.slice(cached_geometry.index_offset..),
-            wgpu::IndexFormat::Uint16,
+            cached_geometry.index_format,
         );
         render_pass.set_scissor_rect(x, y, width, height);
         let slot = (entry.clip_id as usize % TRANSFORMS_PER_PAGE) as u32;

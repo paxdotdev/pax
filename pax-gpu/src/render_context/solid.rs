@@ -1,4 +1,4 @@
-//! Opaque convex volumes resolve mutual depth on GPU. The mixed-paint fallback
+//! Opaque triangle surfaces resolve mutual depth on GPU. The mixed-paint fallback
 //! gives ordered planar paint the complement of each solid's front coverage.
 use super::*;
 use crate::render_backend::solid;
@@ -53,6 +53,9 @@ pub(super) struct SolidClipPlan {
     tolerance: f32,
     clip_id: u32,
 }
+
+/// Qualification switch for comparing CPU deformation on the same solid draw path.
+pub(super) const CPU_EXTRUSION: bool = option_env!("PAX_EXPERIMENT_CPU_EXTRUSION").is_some();
 
 #[derive(PartialEq)]
 enum ClipDependency {
@@ -185,7 +188,12 @@ impl WgpuRenderer<'_> {
             };
             let retained = s.resource.is_some();
             let resource = s.resource.get_or_insert_with(|| {
-                let (resource, bytes) = self.render_backend.create_solid(&s.pose.mesh, &range);
+                let mesh = if CPU_EXTRUSION {
+                    s.pose.mesh.baked()
+                } else {
+                    s.pose.mesh.clone()
+                };
+                let (resource, bytes) = self.render_backend.create_solid(&mesh, &range);
                 self.resource_churn_stats.solid_geometry_upload_bytes += bytes as u64;
                 resource
             });
@@ -194,6 +202,11 @@ impl WgpuRenderer<'_> {
                 continue;
             }
             let inverse = Matrix::new(s.world).try_inverse().unwrap().coeffs();
+            let profile = s
+                .pose
+                .mesh
+                .extrusion_parameters()
+                .filter(|_| !CPU_EXTRUSION);
             let uniform = solid::Uniform {
                 world: std::array::from_fn(|c| std::array::from_fn(|r| s.world[c * 4 + r] as f32)),
                 surface: std::array::from_fn(|c| {
@@ -209,10 +222,11 @@ impl WgpuRenderer<'_> {
                 }),
                 color: s.color.rgba,
                 material: to_gpu_material(s.material),
+                profile: profile.copied().unwrap_or([[0.; 4]; 8]),
                 lights: [
                     s.light_mask,
                     u32::from(s.pose.projection.clips_depth()),
-                    0,
+                    u32::from(profile.is_some()),
                     0,
                 ],
             };
@@ -468,7 +482,7 @@ impl WgpuRenderer<'_> {
     }
 }
 
-fn solid_mask_regions(geometry: &VertexBuffers<stencil::Vertex, u16>, margin: f32) -> Vec<Box2D> {
+fn solid_mask_regions(geometry: &VertexBuffers<stencil::Vertex, u32>, margin: f32) -> Vec<Box2D> {
     // Bound the cost of each rejection even for a finely tessellated clip.
     // Grouping triangles or padding by a sample can only keep extra candidates.
     const MAX_REGIONS: usize = 32;

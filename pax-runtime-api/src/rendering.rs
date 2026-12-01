@@ -194,7 +194,7 @@ pub trait RenderContext {
         _context: crate::visibility::CoverageContext,
     ) {
     }
-    /// Draws one opaque convex mesh. Only the opt-in GPU 3D backend supports this.
+    /// Draws one opaque indexed triangle mesh on the opt-in GPU 3D backend.
     #[cfg(feature = "3d")]
     fn draw_convex_mesh(&mut self, _layer: usize, _draw: crate::mesh3::OpaqueMeshDraw) {}
     /// Supplies the current node's local-to-world shading frame. Call after begin

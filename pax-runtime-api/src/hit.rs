@@ -19,9 +19,12 @@ pub enum HitShape {
     /// Nonzero-winding local coverage. `tolerance` also tests offsets along the
     /// two local axes, preserving Line's historical stroke-edge convention.
     Path { path: Rc<BezPath>, tolerance: f64 },
-    /// A convex mesh posed in world coordinates. Available with `3d`.
+    /// An opaque triangle mesh posed in world coordinates. Available with `3d`.
     #[cfg(feature = "3d")]
-    Mesh(Rc<crate::mesh3::PosedConvexMesh>),
+    Mesh(Rc<crate::mesh3::PosedMesh>),
+    /// Independent world-space bodies belonging to a single input target.
+    #[cfg(feature = "3d")]
+    Meshes(Rc<[Rc<crate::mesh3::PosedMesh>]>),
 }
 
 #[cfg(test)]
@@ -57,6 +60,15 @@ mod tests {
 }
 
 impl HitShape {
+    #[cfg(feature = "3d")]
+    pub fn meshes(&self) -> Option<&[Rc<crate::mesh3::PosedMesh>]> {
+        match self {
+            Self::Mesh(mesh) => Some(std::slice::from_ref(mesh)),
+            Self::Meshes(meshes) => Some(meshes),
+            _ => None,
+        }
+    }
+
     /// Conservative local bounds; mesh bounds are prepared after projection.
     /// Nonfinite bounds must be treated conservatively, never as a finite box.
     pub fn local_bounds(&self) -> Option<Rect> {
@@ -69,7 +81,7 @@ impl HitShape {
                     .inflate(tolerance.max(0.), tolerance.max(0.)),
             ),
             #[cfg(feature = "3d")]
-            Self::Mesh(_) => None,
+            Self::Mesh(_) | Self::Meshes(_) => None,
         }
     }
 
@@ -100,7 +112,7 @@ impl HitShape {
                 }
             }
             #[cfg(feature = "3d")]
-            Self::Mesh(_) => false,
+            Self::Mesh(_) | Self::Meshes(_) => false,
         }
     }
 }

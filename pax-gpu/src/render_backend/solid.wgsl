@@ -10,6 +10,7 @@ struct Solid {
     color: vec4<f32>,
     material: Material,
     lights: vec4<u32>,
+    profile: array<vec4<f32>, 8>,
 }
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var<uniform> scene_lighting: SceneLighting;
@@ -29,18 +30,35 @@ struct Output {
     @location(3) local: vec3<f32>,
     @location(4) @interpolate(flat) instance: u32,
 }
+// Ring and span indices are vertex attributes of the reusable extrusion topology.
+fn profile_stop(instance: u32, ring: u32) -> vec2<f32> {
+    let pair = solids[instance].profile[ring / 2u];
+    return select(pair.xy, pair.zw, (ring & 1u) != 0u);
+}
 @vertex fn vs_main(vertex: Vertex, @builtin(instance_index) instance: u32) -> Output {
     let solid = solids[instance];
-    let local = vec4<f32>(vertex.position, 1.0);
+    var position = vertex.position;
+    var normal = vertex.normal;
+    if (solid.lights.z != 0u) {
+        let stop = profile_stop(instance, u32(position.z));
+        position = vec3<f32>(position.xy * stop.y, stop.x);
+        if (normal.z == 0.0) {
+            let span = u32(vertex.uv.y);
+            let d = profile_stop(instance, span + 1u) - profile_stop(instance, span);
+            let slope = d / max(d.x, abs(d.y));
+            normal = normalize(vec3<f32>(normal.xy * slope.x, -slope.y));
+        }
+    }
+    let local = vec4<f32>(position, 1.0);
     let world = solid.world * local;
     let surface = solid.surface * local;
     let xy = ((surface.xy - globals.origin * surface.w) / globals.resolution) * 2.0 - vec2<f32>(surface.w);
     var out: Output;
     out.position = vec4<f32>(xy.x, -xy.y, (depth_range.y * surface.w - surface.z) * depth_range.z, surface.w);
     out.world = world.xyz;
-    out.local = vertex.position;
+    out.local = position;
     out.instance = instance;
-    out.normal = solid.normal * vertex.normal;
+    out.normal = solid.normal * normal;
     out.camera_clip = vec2<f32>(dot(solid.camera_z, local), dot(solid.camera_w, local));
     return out;
 }

@@ -9999,3 +9999,149 @@ fn opaque_depth_keeps_translated_coplanar_decals_stable_during_rotation() {
         }
     }
 }
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn extruded_neck_intersection_matches_triangle_depth() {
+    use pax_runtime_api::mesh3::extrusion::{extrude, ExtrusionSection};
+    let mesh = extrude(
+        ExtrusionSection::Ellipse,
+        &[[0., 0.6], [0.35, 1.1], [0.8, 0.34], [1., 0.56]],
+    )
+    .unwrap();
+    assert_opaque_mesh_intersection_and_retention(mesh);
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn extrusion_profile_uploads_only_uniforms_and_matches_cpu_pixels() {
+    use pax_runtime_api::mesh3::{
+        extrusion::{extrude, ExtrusionSection},
+        MeshProjection, OpaqueMeshDraw,
+    };
+    let layer = MetalLayer::new();
+    let backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 128, 128, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = backend.device.clone();
+    let mut renderer = WgpuRenderer::new(backend);
+    renderer.set_scene_lighting(crate::SceneLighting {
+        active: true,
+        ambient_is_authored: true,
+        ambient_intensity: 0.22,
+        lights: vec![crate::SceneLight {
+            shape: crate::LightShape::Point,
+            position: [20., 12., 94.],
+            half_extent: [0.; 3],
+            direction: [0., 0., -1.],
+            color: Color::rgba(1., 1., 1., 1.),
+            intensity: 1.6,
+            radius: 430.,
+        }],
+        ..Default::default()
+    });
+    let world = [
+        30., 0., 0., 0., 0., 10., 26., 0., 0., -34., 9., 0., 64., 65., 0., 1.,
+    ];
+    let mut reference = Vec::new();
+    for baked in [true, false] {
+        renderer.remove_node(1);
+        for (frame, (kind, neck)) in [
+            (ExtrusionSection::Ellipse, 0.48),
+            (ExtrusionSection::Ellipse, 0.68),
+            (ExtrusionSection::Rectangle, 0.48),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mesh = extrude(kind, &[[0., 0.7], [0.35, 1.12], [0.8, neck], [1., 0.72]]).unwrap();
+            let draw = OpaqueMeshDraw {
+                mesh: if baked { mesh.baked() } else { mesh },
+                world,
+                surface: MeshProjection::new(world, false).unwrap(),
+                color: pax_runtime_api::Color::RED,
+                material: pax_runtime_api::ResolvedMaterial::Unlit,
+            };
+            renderer.begin_node(1, 1, 1);
+            renderer.draw_convex_mesh(
+                &draw,
+                Color::rgba(0.85, 0.58, 0.37, 1.),
+                crate::Material::matte(),
+            );
+            renderer.end_node(1);
+            renderer.request_screenshot_capture(frame as u32);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame as u32).unwrap().rgba;
+            let stats = renderer.take_resource_churn_stats();
+            if baked {
+                reference.push(pixels);
+                continue;
+            }
+            assert!(pixels.chunks_exact(4).any(|p| p[3] == 255));
+            let max_error = pixels
+                .iter()
+                .zip(&reference[frame])
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap();
+            assert!(max_error <= 1, "frame {frame}, channel error {max_error}");
+            if frame == 1 {
+                assert_eq!(stats.solid_geometry_upload_bytes, 0);
+                assert_eq!(stats.solid_uniform_updates, 1);
+            } else {
+                assert!(stats.solid_geometry_upload_bytes > 0);
+            }
+        }
+    }
+}
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn wide_compound_stencil_draws_the_last_triangle() {
+    let layer = MetalLayer::new();
+    let backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 64, 64, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = backend.device.clone();
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut renderer = WgpuRenderer::new(backend);
+    let mut clip = Path::builder();
+    // Lyon emits the visible triangle after 66,000 vertices above the viewport.
+    for i in 0..22_000 {
+        let x = (i % 200) as f32 * 2.;
+        let y = (i / 200) as f32 * 2. - 250.;
+        clip.begin(point(x, y));
+        clip.line_to(point(x + 1., y));
+        clip.line_to(point(x, y + 1.));
+        clip.end(true);
+    }
+    clip.begin(point(8., 8.));
+    clip.line_to(point(60., 8.));
+    clip.line_to(point(8., 60.));
+    clip.end(true);
+    renderer.begin_node(1, 1, 0);
+    renderer.save();
+    renderer.clip(clip.build());
+    renderer.fill_path(
+        rect(0., 0., 64., 64.),
+        Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+    );
+    renderer.restore();
+    renderer.end_node(1);
+    renderer.request_screenshot_capture(0);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let frame = renderer.take_screenshot_capture(0).unwrap();
+    assert_pixel(&frame, 16, 16, [255, 0, 0, 255]);
+    assert_pixel(&frame, 55, 55, [0; 4]);
+    assert!(pollster::block_on(errors.pop()).is_none());
+}

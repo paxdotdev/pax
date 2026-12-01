@@ -2,7 +2,7 @@
 //! no nodes or subscriptions. Only the active version of a pair is retained.
 
 use crate::{
-    mesh3::{ConvexMesh, MeshProjection, ProjectedConvexMesh},
+    mesh3::{MeshProjection, ProjectedMesh, TriangleMesh},
     DepthPlane,
 };
 use kurbo::{BezPath, PathEl};
@@ -212,7 +212,7 @@ mod tests {
 }
 
 struct Relation {
-    mesh: Weak<ConvexMesh>,
+    mesh: Weak<TriangleMesh>,
     projection: MeshProjection,
     viewport: Option<kurbo::Rect>,
     plane: [f64; 3],
@@ -280,7 +280,7 @@ impl Relations {
     pub fn front_coverage(
         &mut self,
         key: RelationKey,
-        solid: &Rc<ProjectedConvexMesh>,
+        solid: &Rc<ProjectedMesh>,
         plane: DepthPlane,
     ) -> Rc<BezPath> {
         self.clock += 1;

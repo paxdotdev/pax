@@ -61,17 +61,6 @@ fn opaque_color(node: &ExpandedNode) -> Option<pax_runtime_api::Color> {
     });
     color.filter(|_| node.permits_opaque_mesh_content())
 }
-fn polygon_path(points: &[[f64; 2]]) -> kurbo::BezPath {
-    let mut p = kurbo::BezPath::new();
-    if let Some(first) = points.first() {
-        p.move_to((first[0], first[1]));
-        for v in &points[1..] {
-            p.line_to((v[0], v[1]));
-        }
-        p.close_path();
-    }
-    p
-}
 impl InstanceNode for CuboidMeshInstance {
     fn may_supply_clip(&self) -> bool {
         false
@@ -256,7 +245,7 @@ impl InstanceNode for CuboidMeshInstance {
     fn resolve_coverage_path(&self, node: &ExpandedNode) -> Option<kurbo::BezPath> {
         self.resolve_convex_mesh(node)
             .and_then(|s| node.project_convex_mesh(&s))
-            .map(|s| polygon_path(&s.silhouette()))
+            .map(|s| s.coverage_path().as_ref().clone())
     }
     fn resolve_coverage_opacity(&self, node: &ExpandedNode) -> f64 {
         if opaque_color(node).is_some() {

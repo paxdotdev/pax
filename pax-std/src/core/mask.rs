@@ -119,38 +119,13 @@ impl MaskInstance {
             Self::collect_alpha_paints(child, inherited_scope_count, paints);
         }
     }
-    fn sync_mask_source_layout(expanded_node: &Rc<ExpandedNode>, context: &Rc<RuntimeContext>) {
-        let children = expanded_node.children.get();
-        let mounted_children = borrow!(expanded_node.mounted_children);
-        let children_changed = children.len() != mounted_children.len()
-            || children
-                .iter()
-                .zip(mounted_children.iter())
-                .any(|(child, mounted)| !Rc::ptr_eq(child, mounted));
-        drop(mounted_children);
-
-        let needs_parent_binding = children.iter().any(|child| {
-            borrow!(child.render_parent)
-                .upgrade()
-                .is_none_or(|parent| !Rc::ptr_eq(&parent, expanded_node))
-        });
-
-        if children_changed || needs_parent_binding {
-            expanded_node.attach_children(children.clone(), context, &expanded_node.parent_frame);
-        }
-
-        for child in children {
-            Self::sync_mask_source_layout(&child, context);
-        }
-    }
-
     fn refresh_mask_source_layout(expanded_node: &ExpandedNode, context: &Rc<RuntimeContext>) {
         let mask_source = {
             let sidecar_children = borrow!(expanded_node.sidecar_children);
             sidecar_children.first().cloned()
         };
         if let Some(mask_source) = mask_source {
-            Self::sync_mask_source_layout(&mask_source, context);
+            super::render_source::sync_layout(&mask_source, context);
         }
     }
 
@@ -196,75 +171,6 @@ impl MaskInstance {
         } else {
             Some(coverage)
         }
-    }
-
-    fn watch_mask_source(
-        owner: &Rc<ExpandedNode>,
-        source: &Rc<ExpandedNode>,
-        context: &Rc<RuntimeContext>,
-    ) -> LocalProperty<()> {
-        let mut deps = vec![
-            source.children.untyped(),
-            source.presentation_transform_and_bounds.untyped(),
-            #[cfg(feature = "3d")]
-            source.presentation_geometry().untyped(),
-            source.computed_opacity.untyped(),
-            source.computed_opacity_scopes.untyped(),
-        ];
-        deps.extend(
-            borrow!(source.properties_scope)
-                .values()
-                .cloned()
-                .map(|v| v.get_untyped_property().clone()),
-        );
-        let weak_owner = Rc::downgrade(owner);
-        let weak_source = Rc::downgrade(source);
-        let weak_context = Rc::downgrade(context);
-        let child_watches: RefCell<Vec<(pax_runtime::ExpandedNodeIdentifier, LocalProperty<()>)>> =
-            RefCell::new(Vec::new());
-        let watcher = LocalProperty::computed_with_name(
-            move || {
-                let (Some(owner), Some(source), Some(context)) = (
-                    weak_owner.upgrade(),
-                    weak_source.upgrade(),
-                    weak_context.upgrade(),
-                ) else {
-                    return;
-                };
-                let children = source.children.get();
-                let mut watches = borrow_mut!(child_watches);
-                let unchanged = children.len() == watches.len()
-                    && children
-                        .iter()
-                        .zip(watches.iter())
-                        .all(|(child, (id, _))| child.id == *id);
-                if !unchanged {
-                    // Keep subscriptions for retained children, bind new leaves,
-                    // and release retired ones. Mask sources are off-tree, so
-                    // their paint changes must invalidate the visible content.
-                    let mut previous = std::mem::take(&mut *watches);
-                    *watches = children
-                        .iter()
-                        .map(|child| {
-                            let watch = previous
-                                .iter()
-                                .position(|(id, _)| *id == child.id)
-                                .map(|i| previous.swap_remove(i).1)
-                                .unwrap_or_else(|| {
-                                    Self::watch_mask_source(&owner, child, &context)
-                                });
-                            (child.id, watch)
-                        })
-                        .collect();
-                }
-                context.mark_node_clip_dirty(owner.id.to_u32());
-                owner.changed_listener.invalidate();
-            },
-            &deps,
-            "mask source invalidation",
-        );
-        context.register_expanded_node_effect_property_named(owner, &watcher, "mask source");
-        watcher
     }
 
     fn mask_path_for_layer(
@@ -479,10 +385,13 @@ impl InstanceNode for MaskInstance {
             deps.extend([p.alpha.untyped(), p.feather.untyped()]);
         });
         if let Some(mask_child) = borrow!(expanded_node.sidecar_children).first() {
-            Self::sync_mask_source_layout(mask_child, &context);
+            super::render_source::sync_layout(mask_child, &context);
             // Observe structure as well as paint: repeats/conditionals may be
             // empty at mount, and their last removal still needs a redraw.
-            let watcher = Self::watch_mask_source(expanded_node, mask_child, &context);
+            let watcher =
+                super::render_source::watch(expanded_node, mask_child, &context, |node, ctx| {
+                    ctx.mark_node_clip_dirty(node.id.to_u32())
+                });
             borrow_mut!(expanded_node.subscriptions).push(watcher);
         }
 
