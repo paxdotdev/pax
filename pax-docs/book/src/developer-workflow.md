@@ -11,144 +11,48 @@ Start with a project from [Getting Started](getting-started.md). Commands in
 this chapter run from that project's directory unless stated otherwise. The
 web examples need an open browser tab connected to the running application.
 
-## Develop Pax from a checkout
-
-For changes to Pax itself, use the CLI built from the same checkout as the
-application's Pax dependencies. The repository examples already use Cargo path
-dependencies. After installing the [workstation prerequisites](getting-started.md#prepare-your-workstation),
-run these commands from the monorepo root:
-
-```sh
-cargo build -p pax-cli
-cargo run -p pax-cli -- run --libdev --path examples/fixtures/fireworks --target web
-```
-
-Web interface builds need the Node version recorded in `.nvmrc`, npm, and Bash
-on `PATH`, including on Windows. `cargo run -p pax-cli -- ...` checks whether the
-local CLI needs rebuilding before invoking it. An independently installed
-`pax-cli` can contain a different compiler, example bundle, and native SDK.
-The repository does not check in `Cargo.lock`; generate the initial lockfile
-before using `--locked` for repeat builds. Retain that lockfile when comparing
-builds so dependency updates do not change the experiment.
-
-For `run` and `build`, `--libdev` enables contributor behavior such as rebuilding
-the checked-out web interface when its inputs change. It does **not** redirect
-an existing project's registry dependencies to the checkout. Prefer developing
-from the monorepo examples, whose Pax dependencies already point locally.
-Inspect `cargo metadata --format-version 1` from the application directory;
-the relevant Pax packages should have `source: null` and `manifest_path` values
-inside the intended checkout. Check transitive packages such as `pax-runtime`
-and `pax-std`, as well as `pax-kit`.
-
-Automatic libdev selection covers the checkout's `examples/` and `tests/src/`
-trees. Use explicit `--libdev` for the root `pax-website` and external projects;
-the website's existing Cargo paths select local Rust crates independently of
-whether its JavaScript interface is rebuilt.
-
-To create a separate application for testing the library, use the local CLI:
-
-```sh
-cargo run -p pax-cli -- create --libdev ../pax-libdev-example --example increment
-cargo run -p pax-cli -- run --libdev --path ../pax-libdev-example --target web
-```
-
-`create --libdev` writes absolute Pax dependency paths to the monorepo used to
-build that CLI, preserving dependency features, optionality, and aliases. A
-renamed dependency is identified by its Cargo `package` name. The checkout
-must still be present; a published CLI without it reports how to build the CLI
-locally. These paths follow local crate version changes and need updating if
-the checkout moves. Existing applications created by older CLIs are not
-rewritten: replace their Pax dependency versions with local `path` entries or
-create a new fixture, then check the transitive metadata. Creation without
-an explicit libdev request continues to use published dependencies.
-
-### Native contributor loop
-
-Install the [desktop prerequisites](targets-build-deploy.md#desktop-prerequisites).
-On Windows, use:
-
-```sh
-cargo run -p pax-cli -- run --libdev --path examples/fixtures/native-desktop-smoke --target windows
-cargo run -p pax-cli -- build --libdev --path examples/fixtures/native-desktop-smoke --target windows --release
-```
-
-On Linux, substitute `--target linux` and set `GSK_RENDERER=ngl` as described in
-the prerequisites. A Debug CLI session reloads `.pax` edits. For Rust changes,
-stop the session, rebuild, and restart. Test Release separately: it uses the
-baked program and disables template reload. Direct Cargo execution does not
-start the reload server; see the [desktop packaging instructions](targets-build-deploy.md#build-and-run-a-desktop-package).
-
-Rebuild the local CLI before validating native host changes. CLI builds copy
-platform sources and their shared ABI header from the checkout when that source
-directory is available. Ejected native interfaces use their sibling
-`interfaces/common/pax-desktop.h`; older custom interfaces without that file
-fall back to the CLI's embedded header. Cargo's native SDK build and the CLI's
-source-unavailable fallback use embedded sources, so reusing an older CLI is
-not a complete freshness check. Windows/Linux SDK restore and output directories
-are excluded from Cargo's native source tracking; editing an authored host
-source still rebuilds its embedded copy.
-`PAX_HOST_SDK_DIR` selects an already built SDK and
-skips its automatic native compilation; rebuild that SDK yourself after native
-source changes and match the target, architecture, and Debug/Release profile.
-Unset the override when checking the ordinary SDK build and extraction path.
-Keep the entire packaged output directory together when running the result.
-
-Build caches are local to Cargo workspaces and application `.pax` directories;
-the standalone website can add another Cargo target directory. Reuse them for
-iteration and measure disk availability before a cold Debug/Release matrix.
-Use bounded Cargo job counts on constrained machines rather than copying a
-different workstation's global Cargo configuration.
-
 ## Hot reloading
 
-Debug `pax-cli run` sessions use **Pax-only hot reload** by default. Direct native
-`cargo run` does not start a development server. Saving a `.pax` template in a
-CLI session can update the mounted interface. Rust application changes require rebuilding
-and restarting on native targets, or rebuilding and reloading the browser page.
-The initializer runs once per application instance, including after a restart.
-On first connection, a preview keeps its mounted scene and running animations
-if the server's template already matches the cartridge. If you edited the
-template after the cartridge was built, the preview applies the server's version.
+Development `pax-cli run` sessions reload `.pax` templates by default. Rust
+changes, including inline templates in `.rs` files, require a rebuild.
 
-| Mode | Saved `.pax` changes | Saved Rust changes in a direct run |
-| --- | --- | --- |
-| `pax` — default | Reload | Rebuild and restart manually |
-| `off` | Wait for restart | Rebuild and restart manually |
-| `all` — legacy | Reload, with a migration notice | Rebuild and restart manually |
-| `logic` — retired | Rejected with a migration diagnostic | Rebuild and restart manually |
+On macOS, Web and Apple development runs normally use Pax Portal Agent. Its
+managed server watches Rust saves and rebuilds active previews. Direct runs,
+including Windows, Linux, and explicit `--fg` runs, require a manual rebuild
+and restart; refresh the browser after rebuilding a direct web run.
+Direct native `cargo run` does not start the template-reload server.
+
+| Mode | Saved `.pax` changes |
+| --- | --- |
+| `pax` (default) | Reload the mounted interface |
+| `off` | Apply on the next build and restart |
 
 ```sh
 pax-cli run --target web --hot-reload=pax
 pax-cli run --target web --hot-reload=off
 ```
 
+Legacy `all` maps to `pax` with a migration notice; `logic` reports an error.
+Rust logic replacement is no longer supported.
+
 ### Target support and restart boundaries
 
-The alpha Android host defaults to template reload (`pax`) in Debug.
-`pax-cli run --target android` starts a design server and forwards its loopback
-port through `adb reverse`; keep the CLI running. Rust logic and bundled asset
-changes require rebuilding and relaunching. Release disables the development
-connection. Debug supports `pax-cli dev` session discovery, tree inspection,
-selectors, ray casting, and window captures. Captures include native controls
-and GPU content and are bounded to 64 MiB / 120 frames per sequence. Native log
-capture is not implemented by `dev logs`; use `adb logcat -s Pax`.
-For presentation diagnostics,
-launch its Activity with the command below, then inspect `adb logcat -s Pax`.
+Template reload is available in development on every supported target,
+including alpha Windows, Linux, and Android. A new component type or event
+handler may need compiled information missing from the running app; follow
+the reload diagnostic and rebuild.
+
+On Android, `pax-cli run --target android` supplies the development connection;
+keep the CLI running. Rust and bundled asset changes require rebuilding and
+relaunching. Use `adb logcat -s Pax` for native logs. For presentation counters,
+launch the Activity with:
 
 ```sh
 adb shell am start -n your.package/dev.pax.PaxActivity --ez pax.diagnostics true
 ```
 
-Counters are logged every 120 display ticks and include pending native updates,
-GPU surfaces, asset uploads/failures, and recent frame durations. Timing arrays
-contain p50, p95, p99, maximum milliseconds, and total sample count. Emulator
-timings help find regressions but do not establish physical-device performance.
-
-On all supported targets, including alpha Windows, Linux, and Android,
-the debug default is `pax`. `all` is accepted as a migration
-alias for `pax`. Direct runs require a restart to pick up Rust changes. Managed Mac runs watch Rust saves and rebuild the selected targets. Inline templates in `.rs` files also require a
-rebuild. A new component type or event handler may need compiled information
-that the running application lacks; follow the reload diagnostic and restart.
+The counters include pending updates, GPU surfaces, asset loading, and frame
+durations. Emulator results do not establish physical-device performance.
 
 Template reload preserves the initialized root and its dependencies. Affected
 nodes can still unmount and remount, revoking their scopes and recreating local
@@ -164,12 +68,11 @@ This preserves a position, not an anchor to a particular paragraph: edits above
 the viewport can move content, and shorter content can clamp the offset. It
 doesn't apply to a page refresh or app restart. Focus and arbitrary node-local
 state need not survive a template edit.
-Connecting to the development server with an unchanged manifest does not reload
-the scene. If the server has newer template content than the built cartridge,
-the initial synchronization applies that content through template reload.
-See [provider lifetime rules](components-composition.md#lifetime-and-lookup-errors).
-Disabling reload leaves source edits intact for the next build and preserves dev
-inspection. Release builds always disable reload and dev replacement.
+Connecting to a server with the same template keeps the mounted scene. If the
+server has newer template content, initial synchronization applies it through
+reload. See [provider lifetime rules](components-composition.md#lifetime-and-lookup-errors).
+Disabling reload preserves development inspection. Release builds disable
+both reload and this inspection workflow.
 
 ### Configure a project default
 
@@ -187,141 +90,30 @@ does not change this or start a server.
 ## Profile a web scene
 
 Open a GPU example with `?pax_scroll_perf&pax_surface_trace` and expand
-**Surface trace snapshot**. **Profile 2 seconds** measures the current workload
-without scrolling or changing its controls. Set up the scene first: pause it,
-animate only opacity, or move geometry; then compare the same viewport and
-device-pixel ratio in the same build configuration.
+**Surface trace snapshot**. **Profile 2 seconds** observes the current workload
+without changing controls or scrolling. Compare the same scene, viewport,
+device-pixel ratio, and build configuration.
 
-The profile reports count, mean, maximum, and p95 milliseconds for CPU phases,
-plus requestAnimationFrame callback intervals. Nested tick phases can run more
-than once per frame, so their sample counts differ; do not add their means to
-the enclosing frame mean. The aggregate survives event-ring rollover. It keeps
-at most 64 phase names. P95 uses the first 2,048 samples per phase;
-`percentileSamples` reports that sample count, while mean and maximum include
-all recorded samples.
-Starting another profile replaces the previous one.
+For callback attribution, add `&pax_work_profile=1` before loading the page,
+then choose **Profile CPU work 2 seconds**. It reports reactive effects and
+lifecycle handlers by node and template location. WGPU captures also report
+rendering work by surface and node, including geometry changes, source
+rasterization, and reuse. Both debug and release web builds support profiling.
 
-For callback attribution, add `&pax_work_profile=1` before loading the page, then
-choose **Profile CPU work 2 seconds** in the same panel. This explicit window
-reports queued reactive effects by name and lifecycle targets by engine node and
-template coordinates. Each lifecycle row separates context construction, the
-handler body, and context teardown. Named operation scopes include appearance
-subscription rebuilding, even when a queued effect triggers it through a nested
-read. Property rows are ranked by inclusive evaluator time; nested
-dependency reads belong to their caller, so these times overlap the tick phase
-profile. The extra clocks and diagnostic names add overhead: use this to locate
-work, then verify cadence without profiling. The collector stops at the end of
-the window; a new capture resets it. Both debug and release web builds support it.
+Use **Engine node ID** / **Inspect node** to connect a trace entry to its
+component, template node, and source location. IDs can change after reload;
+release builds omit source paths, so locate the template by component name.
 
-In WGPU builds, the same capture also includes `rendering` rows grouped by
-physical surface and engine node. They distinguish retained vector geometry,
-paint, and transform changes; shader/alpha/opacity source rasterization and
-reuse; and lighting invalidations with their affected nodes. Lighting reasons
-(such as changed world mapping or direct-light values) can overlap. An
-"outside surface" count means a conservative retained dependency lies outside
-that physical tile; it does not mean those pixels were drawn. A node can occur
-on several tiles, so these counts are renderer occurrences, not unique elements.
-The report's `nodes` table resolves these IDs to template coordinates.
-The `canvas world placement read` scope identifies nodes that pulled their
-world-space canvas placement. Within `surface encode`, compare `retained
-resource preparation` (vector resources and transform/clip uploads), `opaque
-depth preparation` (successful opaque depth planning and parameter setup),
-`retained draw preparation` (visibility and draw runs), and `retained command
-encoding` (recording those runs on the CPU). Each row counts invocations, which
-can occur several times per surface. The enclosing time includes these spans.
+These are CPU timings and callback intervals. Nested timings overlap, and a
+node can appear on several tiles; do not sum them as unique elements or total
+frame time. They do not measure GPU execution or physical display timing.
+Profiling adds overhead, so use it to locate work, then compare an
+uninstrumented run. Platform profilers cover GPU and presentation analysis.
 
-With `3d`, `opaque depth draws` counts planar draws using hardware depth and
-`opaque depth parameter bytes` counts their small retained uniform uploads.
-`ordered depth: …` identifies the first visible draw that requires the ordered
-compositor in a composition (paint, image/effect, opacity scope, or alpha mask).
-`solid clip preparations` counts stencil plans rebuilt in that fallback.
-Native occlusion remains separate from these canvas counters.
-
-Named CPU scopes also separate path change listeners, local canvas and occlusion
-geometry, and path rendering. `surface encode` measures CPU command preparation;
-pixel counts estimate physical-pixel workload and are **not GPU execution times**.
-Scopes can include nested work and must not be summed. Renderer observation and
-its clocks stop when the capture ends. Other backends may omit `rendering` rows.
-
-The same panel's **Engine node ID** / **Inspect node** lookup connects an ID in
-the trace or a GPU capture to its element type, containing template component,
-template node ID, and one-based source line/column when available. It also shows
-parent IDs, render-source ownership, attachment count, and whether occlusion has
-a record for that node. Lookups work in both debug and release web builds and
-do not prepare geometry or evaluate reactive properties. A missing node has
-already left the runtime cache or belongs to another engine instance; IDs are
-not stable across reloads. Release programs omit source paths, so use the named
-component to locate its template. Inline templates use template-relative lines.
-Profiled full occlusion rebuilds include `rebuild_node_info` automatically.
-
-GPU alpha-mask texture labels include `node=<engine ID>` and the source,
-temporary, or result stage. Retained opacity pass labels include their capture
-key: `Opacity(owner, first_child)` identifies the opacity owner's engine ID;
-`SpatialOpacity(namespace, owner, first_child, region)` and
-`SpatialGroup(namespace, owner)` identify a spatial opacity owner. Other spatial
-presentation/visibility keys describe composition partitions, not element IDs.
-Labels provide attribution, not timing; GPU timestamps can overlap and must not
-be added to estimate frame time.
-
-The opt-in CPU profile splits coverage work into `occlusion.coverage.validate`,
-`.clips`, `.geometry`, `.records`, and `.containers`; a full reconciliation also
-reports `.rebuild`. These are sequential subphases. The remaining
-`occlusion.coverage` entry measures final publication, not their combined total.
-Use the subphases to distinguish geometry preparation and dirty coverage from
-scroll-container presentation before attributing a stall to mask evaluation.
-`occlusion-work.coverage_slowest` contains up to eight dirty-record updates
-lasting at least 0.5 ms in the latest pass, with CPU wall time and an Engine node
-ID for **Inspect node**. It is opt-in diagnostic work, excludes full rebuilds,
-and is already included in the `.records` phase; do not add it again.
-
-During transform-only motion, Rectangle, Ellipse, Line, and Path reuse their
-local fill and stroke coverage alpha while native masks apply the current
-inherited opacity. In a 3D scene, incremental coverage also shares the prepared
-orthographic solid projection with rendering. Perspective silhouettes still
-account separately for ancestor scrolling. Rotation can change which solids
-overlap a native element even when all of them belong to the same component.
-
-For runtime-level occlusion measurements, `OcclusionStats::masks_evaluated`
-counts mask queries after both structural rebuilds and incremental updates;
-`mask_candidates` counts their broad-phase canvas candidates. These are work
-counts, not emitted native patches: unchanged masks can still require a query.
-`mask_plan_reuses` counts early unchanged-plan reuse; `mask_path_mappings` and
-`mask_path_serializations` isolate the geometry and SVG work. Opacity-only changes
-can change the patch while leaving both counters unchanged.
-`solid_relation_evaluations` / `solid_relation_reuses` expose shared-plane coverage
-work, and `visibility_cache_entries` / `visibility_cache_bytes` report residency
-across native and GPU domains. GPU profile logs also expose
-`solid_clip_preparations` and `solid_clip_reuses`: unchanged coverage, clip
-geometry, tile viewport, and tolerance reuse stencil preparation. Platform
-rasterization is separate work.
-`scroll_lineage_preparations`, `clip_geometry_preparations`, and
-`projection_preparations` expose the work before those plan lookups: composing a
-scroller's inherited placement, constructing clip shapes, and projecting changed
-3D presentation inputs. Repeated queries should leave all three unchanged.
-Scrolling reuses local clip geometry; standard Frame/Scroller opacity changes
-reuse it too. Source-backed masks conservatively invalidate when their source
-changes. Projection counts are zero in builds without `3d`.
-Compare equivalent scenes and distinguish topology changes from pose-only motion.
-
-`RuntimeContext::input_query_stats()` reports input work separately:
-`bounds_prepared` and `topology_rebuilds` measure preparation, while `candidates`
-and `exact_tests` measure each query. `unknown_tests` counts geometry without a
-finite screen bound; these candidates use the same indexed query path.
-`pending_queries` and `startup_queries` count uncached preparation when retained
-bounds are not safe to use. Repeating a settled query should leave preparation
-counters unchanged; adding distant bounded nodes should not add exact hit tests.
-With the web profiler enabled, the trace snapshot includes these counters as
-`input-query-work` records alongside `occlusion-work`.
-
-These are CPU timings and callback intervals, not GPU execution times or proof
-that every frame reached the display. Use the platform profiler for GPU and
-presentation analysis. The separate **Probe down/up** controls synthesize
-scroll input; ordinary profiling observes the scene without adding input.
-
-The [Surface / Solid fixture](https://github.com/paxproject/pax/tree/dev/examples/fixtures/solid-intersection)
-includes opacity animation, solid mount/removal, and native-panel visibility
-controls for comparing mixed 2D/3D workloads. Its **Scroll study** view exercises
-the same rendering through a longer page with scroll-driven poses and lighting.
+The panel's **Probe down/up** controls generate scrolling, while ordinary
+profiling adds no input. For mixed 2D/3D comparisons, try the
+[Surface / Solid fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection),
+which includes animation controls and a scroll-driven study.
 
 ## Format Pax source
 
@@ -361,145 +153,68 @@ To find a running Web development server before a browser connects, use
 pax-cli dev servers --path examples/fixtures/increment
 ```
 
-This prints a JSON array. Each record includes the canonical project root,
-server ID, loopback port, cartridge ABI and whether template reload is enabled.
-A supervisor can supply `PAX_DEV_SERVER_LAUNCH_ID` when it starts the server.
-Its value appears as the optional `launch_id` in the record. Discovery checks
-the identity at the live endpoint, so an old registration for a reused port
-does not match. Omit `--path` to list servers across worktrees. Use
-`pax-cli dev list` to find the runtime ID for a specific browser or native app.
+The result lists live servers even before a browser connects. Omit `--path`
+to list servers across projects. Each browser tab has its own runtime ID,
+inspection mailbox, and application state.
 
-Each browser tab has its own runtime ID, inspection mailbox and app state. The
-server's `instances` array reports connected runtimes, their capabilities,
-the last applied template revision and any rejection. To capture one of two
-open previews, use `pax-cli dev look --session <runtime-id>`.
-
-<a id="optimized-web-and-mac-development"></a>
-
-### Optimized development previews
-
-On a Mac, start one managed server per project directory and select previews from separate terminals. For example, keep Web serving after your terminal exits and attach a standalone Mac window to the same project:
-
-```sh
-pax-cli run --bg --target web
-pax-cli run --target macos
-```
-
-The Web command prints its URL. The Mac command prints its runtime ID and keeps its own terminal attached. Closing that terminal closes its standalone preview when no other caller owns that preview. The background Web run keeps serving. To stop the whole project, run `pax-cli stop` in its directory or choose **Stop** in Portal. Opening Sessions and inspecting a runtime leave ownership with its callers. For iPhone and iPad, use the usual `--target` and `--ios-device` selections.
-
-The Agent accepts a background request before starting its build, so losing the terminal during a cold build still leaves the project running. The command reports a startup failure with a nonzero exit and the operation log. Attached terminals reconnect across an Agent restart. `--port` applies to Web and must agree with an existing run. A separately started foreground server keeps its original owner. Stop it before requesting managed ownership of that directory.
-
-Managed Web and Apple runs use the optimized development profile. They honor the selected template reload policy and keep designtime inspection available. Release runs and workstation targets outside the Agent’s Web and Apple support use the direct runner. Windows and Linux always use the direct runner.
-
-Use `--optimized-dev` on a Web, macOS, iOS or iPadOS build or run to compile
-runtime dependencies at Cargo optimization level 2. The Apple Swift host uses `-O`.
-Cargo development checks, package-specific overrides, designtime manifests and
-inspection stay enabled. Packaged output goes under `.pax/build/optimized-dev/`.
-Shipping builds continue to use `--release` and their baked program.
-
-To control the project worker directly, select builds with a targets file. From
-your project directory on a Mac, start with Web. In a second terminal, add
-Mac to the requested targets, then launch the published Mac build.
-
-```sh
-printf '["web"]\n' > /tmp/pax-preview-targets.json
-pax-cli run --target web --project-server --targets-file /tmp/pax-preview-targets.json
-```
-
-```sh
-printf '["web","macos"]\n' > /tmp/pax-preview-targets.next
-mv /tmp/pax-preview-targets.next /tmp/pax-preview-targets.json
-pax-cli dev servers --path .
-# Once builds.macos.generation is positive:
-pax-cli run --fg --target macos --optimized-dev
-```
-
-Choose a separate targets file per project. Starting with `--target macos`
-builds Mac before any Web bundle. Open the printed HTTP address in multiple
-browser tabs. A compatible template save reaches all subscribed runtimes and
-preserves their individual state. The server batches Rust saves, stages complete
-builds, and refreshes connected browser pages after a successful rebuild. The
-`builds` map reports build progress, the last good generation and failures.
-A failed compilation leaves existing previews interactive. A standalone Mac
-started directly from the CLI needs relaunching to use the new Rust state.
-The local supervisor can use the generation to remount or relaunch it. Set
-`PAX_DEV_INSTANCE_FILE` to a new local path when launching a standalone Mac
-to receive its inspection ID as a JSON string once its window registers.
-
-When you edit only a Rust handler body, development builds on macOS and Linux
-can reuse the parsed `.pax` templates. Rust still compiles and links the new
-handler, and the Web preview still refreshes. Pax checks the template text and
-its resolved bindings before reusing it; lifecycle hooks are always read from
-current Rust source. The disposable cache lives in `.pax/dev/template-cache/`.
-A missing cache simply means a fresh parse. Compatible `.pax` saves still use
-live template reload, and release builds do not use this cache.
-
-On macOS, run `pax-cli dev targets` to list available iPhone and iPad simulators
-and paired devices with their IDs. Add the desired SDK to the same targets file.
-The four mobile values are `ios-simulator`, `ipados-simulator`, `ios-device`
-and `ipados-device`. For example, keep Web running and add an iPad simulator:
-
-```sh
-printf '["web","ipados-simulator"]\n' > /tmp/pax-preview-targets.next
-mv /tmp/pax-preview-targets.next /tmp/pax-preview-targets.json
-# Once builds.ipados-simulator.generation is positive, use the ID from dev targets.
-pax-cli run --fg --target ipados --optimized-dev --ios-device "simulator:YOUR_SIMULATOR_UDID"
-```
-
-Each selected device runs its own app instance. Mobile instances report the
-template revision they applied. Multiple devices of one family and SDK share
-the published build. A physical device needs a development signing team,
-network access to the workstation and permission to use the local network.
-Its template connection is read-only and authenticated. See
-[iOS and iPadOS development](targets-build-deploy.md#ios-and-ipados-development).
-
-The simulator and device products have separate paths, such as
-`.pax/build/optimized-dev/ios/simulator/app/` and
-`.pax/build/optimized-dev/ios/device/app/`.
-
-When a managed server restarts, it checks its Web, Mac and simulator products
-against the recorded source, assets, toolchain, manifest and artifact contents.
-An unchanged verified product can open without invoking Cargo or Xcode. A cache
-miss triggers the normal build. Physical-device builds go through Xcode again
-on a new server to revalidate signing. Projects with external build-script inputs
-that Pax cannot validate also take the normal build path. A compatible template
-save goes directly to connected instances and keeps their local state.
-
-Most `dev` commands accept `--path` to locate a project's active session and
-`--session` to select an exact session ID. An explicit `--path` (or `-p`)
-restricts selection to that project, including when the path is `.`. For
-example, from a repository checkout:
+Most `dev` commands accept `--path` for a project or `--session` for an exact
+runtime. For example, from a repository checkout:
 
 ```sh
 pax-cli dev status --path examples/fixtures/increment
 pax-cli dev look --path examples/fixtures/increment
 ```
 
-Project selection first checks the active session recorded under the project’s
-`.pax` directory. When no active runtime is designated, a single live instance
-for that root can be selected by path. For multiple instances, pass a runtime ID. Relative paths are resolved from the current directory; symlink
-aliases and `..` are resolved before comparing project roots. An invalid path, a mismatched registration or a project without a live
-runtime produces an error. An explicit path never falls back to another project's session. Start
-the intended project's debug app, or use `pax-cli dev list` to find a live ID.
+| Selection | Behavior |
+| --- | --- |
+| `--path .` | Require the current project's active session; never fall back to another project |
+| `--session <id>` | Select that exact live runtime |
+| Both flags | Select the runtime and verify that it belongs to the project |
+| Neither flag | Try the current project's active session, then the sole live session on the machine |
 
-`--session <id>` alone selects that exact live session regardless of the
-current directory. When both `--session` and `--path` are supplied, the ID
-selects the session and the path checks its project. The session need not be
-the project's active session, but a different or unknown project root is
-rejected before inspection, capture, or source mutation.
+With multiple runtimes and no designated active session, select an ID from
+`dev list`. Session IDs can change after restarting; read them again instead
+of hardcoding them into scripts. An explicit project path that has no live
+runtime produces an error.
 
-With **neither flag**, the CLI first tries the current directory's active
-session. If none is live, it can select the sole live session anywhere on the
-machine; several candidates require an explicit ID. Use `--path .` to constrain
-commands to the current project, especially in automation.
+<a id="optimized-web-and-mac-development"></a>
 
-This changes older CLI behavior: scripts that relied on `--path` falling back
-globally must select the intended `--session` explicitly. Scripts supplying
-both flags must now make them agree, or omit `--path` to select solely by ID.
+### Optimized development previews
 
-Session IDs describe running sessions and can change after a restart. Re-read
-them instead of hardcoding one into a permanent script. Stale registrations
-are filtered from the live list.
+On macOS, ordinary Web and Apple development runs use one managed server per
+project directory. For example, leave Web serving in the background and attach
+a native Mac preview from another terminal:
+
+```sh
+pax-cli run --bg --target web
+pax-cli run --target macos
+```
+
+The commands print the Web URL or native runtime ID. An attached terminal owns
+its preview; closing it closes the preview when no other caller owns it.
+The background Web run stays available. Run `pax-cli stop` in the project
+directory, or choose **Stop** in Portal, to stop the managed project.
+Use `--fg` for a direct run. Windows and Linux always use the direct runner.
+
+Managed previews use the optimized development profile. You can also select
+`--optimized-dev` on Web and Apple builds or direct runs. It optimizes runtime
+code while retaining development checks, template reload, and inspection.
+Output goes under `.pax/build/optimized-dev/`; shipping builds still use
+`--release` and their baked program.
+
+The managed server rebuilds after Rust saves. Failed builds leave the last
+good preview available. Compatible template saves reach connected runtimes
+without a Rust rebuild and preserve each runtime's state within the
+[reload boundaries](#target-support-and-restart-boundaries).
+A native preview launched separately with `--fg` needs relaunching after a
+Rust rebuild.
+
+For iPhone or iPad, use `pax-cli dev targets` to list simulators and paired
+devices, then select one with `--target ios` or `--target ipados` and
+`--ios-device`. Physical devices also need signing and access to the
+workstation; see [iOS and iPadOS development](targets-build-deploy.md#ios-and-ipados-development).
+For custom preview supervisors, `pax-cli run --help` describes the
+`--project-server` and `--targets-file` options.
 
 ### Which targets expose the tools?
 
@@ -647,11 +362,9 @@ actions while Pax's inspector and captures help verify the result. Canvas
 geometry often needs a coordinate-based action; native controls may expose
 semantic browser targets.
 
-**Current CLI boundary:** `pax-cli dev` does not yet provide a command to inject
-a click, tap, or key event. `ray-cast` only observes hit targets. `dev touch`
-changes source, as described below; it is not a touch-input driver. The runtime's
-event handling remains part of Pax's open-source implementation, but a
-dedicated CLI gesture interface is still a tooling gap.
+`pax-cli dev` currently has no command to inject clicks, taps, or key events.
+`ray-cast` observes hit targets, and `dev touch` edits source. Use the actual
+interface or browser automation to exercise platform input.
 
 Use [Event Handling](event-handling-rust.md) to understand event binding,
 propagation, and handler behavior. `NodeContext::dispatch_event` delivers named
@@ -671,16 +384,27 @@ the working-tree diff and target the intended session before using them.
 Replacing a repeated template node can affect all of its instances. An empty
 replacement subtemplate deletes the targeted node.
 
-For example, to replace a component named `Example`, first prepare a complete
-replacement file and review it. Then use `apply-component-source` with
-`--component Example` and `--source-file` pointing to that file. Supply the
-session ID verified by `dev status`. The command parses the source before
-writing, and refuses ambiguous component-name matches; valid syntax alone
-does not guarantee that the running build contains every referenced type.
+To replace a component named `Example`, prepare the complete replacement file,
+then use `apply-component-source` with `--component Example` and `--source-file`.
+Supply the runtime ID verified by `dev status`. The command parses before
+writing and rejects ambiguous component names. Referenced types still need to
+exist in the compiled application.
 
 Use `pax-cli dev touch --help` and the selected subcommand's `--help` for exact
-arguments. A successful source write does not override a disabled reload
-lane. After editing, confirm the activation and inspect the actual result.
+arguments. After a successful write, check the working-tree diff and running
+interface; a disabled reload mode still requires a restart.
+
+## Web build profiles
+
+Web builds enable WebAssembly SIMD and optimize the software rasterizer in
+both debug and release. A browser with SIMD support is required by default.
+If you supply `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS`, or target-specific flags,
+include `-Ctarget-feature=+simd128` to retain that acceleration. Explicit
+`RUSTFLAGS='-Ctarget-feature=-simd128'` builds the slower scalar renderer.
+
+Debug and `--optimized-dev` builds skip bundle-size reporting. Use `--release`
+for shipping measurements, or `--profiling` for an optimized Wasm build with
+names retained for size analysis. The gzip estimates do not change served files.
 
 ## Read docs and example source locally
 
@@ -704,92 +428,12 @@ website. Check `pax-cli --version` when comparing instructions across releases.
 Viewing source through `docs examples` does not create a project or install
 its assets. To create a runnable project from the curated bundled set, use
 [`create --example`](#create-from-a-bundled-example) below.
-In a repository checkout, nine curated examples live at `examples/<name>`;
-focused studies, platform probes, and historical experiments live at
-`examples/fixtures/<name>`. Start with the [curated example index](https://github.com/paxdotdev/pax/tree/dev/examples#readme)
-or browse its fixture index. Run one from the repository root with:
 
-```sh
-cargo run --example increment       # direct native execution on macOS
-cargo run -p increment              # build just this example's dependency graph
-pax-cli run --path examples/fixtures/increment --target web
-pax-cli run --path examples/fixtures/auto-sized-containers --target web
-pax-cli docs examples auto-sized-containers
-```
-
-Each example directory is an ordinary Cargo package with its own
-library, native `main`, templates, and assets. The adjacent `.rs` launchers are
-real Cargo example targets, including those under `fixtures`. Cargo shares the root package's dev-dependencies
-across its example targets, so `-p <name>` is the narrower development command.
-Moving a package into `fixtures` changes its filesystem path and CLI `--path`,
-but preserves `cargo run -p <name>` and `cargo run --example <name>`.
-`docs examples --list` separates curated and supporting examples; source lookup
-accepts the short name or the canonical `examples/fixtures/<name>` path.
-Hosted example URLs retain their short names. Starter eligibility remains
-controlled by the separate bundled-example registry below.
-Development profiles live at the workspace root: runtime dependencies use
-optimization level 1, while each example's own code and build dependencies use
-level 0. The CLI restores these profiles when exporting a standalone project.
-
-### Web build profiles
-
-Web builds enable WebAssembly SIMD by default. The CLI compiles `pax-runtime`,
-`vello_cpu`, `vello_common`, and `fearless_simd` at optimization level 3 in both
-debug and release builds so software rasterization retains its SIMD and loop
-optimizations. The rest of a release cartridge remains optimized for size.
-This requires a browser with WebAssembly SIMD support, including Safari 16.4
-or newer. Cargo's usual flag precedence applies: if you supply `RUSTFLAGS`,
-`CARGO_ENCODED_RUSTFLAGS`, or target-specific `rustflags`, include
-`-Ctarget-feature=+simd128` to retain this acceleration. An explicit
-`RUSTFLAGS='-Ctarget-feature=-simd128'` builds the slower scalar renderer for
-browsers without SIMD; renderer selection and `@cpu`/`@gpu` work the same way.
-
-Debug and `--optimized-dev` Web builds skip bundle-size reporting. Use
-`--release` or `--profiling` to see emitted sizes alongside their gzip
-estimates; the report does not change the files served.
-
-To measure target compilation and web packaging, use an already-built CLI and
-a fresh target directory without deleting your development cache:
-
-```sh
-python3 scripts/benchmark-cargo-web.py \
-  --pax-cli /absolute/path/to/pax-cli \
-  --target-dir /tmp/pax-build-benchmark-target \
-  --logs /tmp/pax-build-benchmark-logs
-```
-
-The script builds `pax-logo` once with an empty Rust target directory and twice
-unchanged, recording wall times and logs. It excludes building/installing the
-CLI itself. Registry dependencies and platform tools must already be cached;
-resolution is offline. Existing `.pax` output and external tool caches are
-retained, so it excludes downloads and initial workstation setup. It rejects a
-nonempty target directory. Select another example with `--package <name>` and
-use fresh directories for each trial. The repeated warm run distinguishes
-steady cache reuse from files generated during the cold build.
-
-These measurements are not directly comparable to the earlier embedded-launcher
-benchmark, which also compiled workstation tooling inside the application.
-Compare compiler and packaging timings separately; a package count alone does
-not establish build latency.
-
-The CLI also has `docs build` for contributors rebuilding the documentation
-assets in a Pax repository. It can regenerate API pages, example metadata/
-bundles, and the CLI's search content. It is not required to browse installed
-docs, and should not be run casually over an in-progress documentation edit.
-
-The HTML docs use optimized release builds for their interactive examples.
-The book's `<pax-example>` declarations select the apps and displayed source
-files; the generator writes each build's `manifest.json` under
-`_pax_examples/<name>/`. Short names such as `space-game` resolve to either
-`examples/<name>` or `examples/fixtures/<name>`, so moving a fixture preserves its
-embed URL. Generated run commands use the actual source location. Cached apps
-rebuild when their source, engine/compiler inputs, Cargo manifests, or lockfile changes.
-An example runs automatically while its stage is visible and suspends frame
-updates and drawing when scrolled out of view or when the docs tab is hidden.
-Returning to it preserves its state; **Restart** starts over, and **Open
-standalone** runs the example independently. Suspension does not stop application
-network requests or other external work. Elapsed-time-based animations can
-advance to the current time when resumed.
+Interactive examples in the HTML docs run while visible and suspend frame
+updates and drawing when offscreen or in a hidden tab. Returning preserves
+state; **Restart** starts over, and **Open standalone** runs the app independently.
+Suspension does not stop network requests or external work, and elapsed-time
+animations can advance when resumed.
 
 ### Create from a bundled example
 
@@ -797,8 +441,8 @@ The CLI includes complete project templates for a curated subset of examples:
 
 | Example | Starting point |
 | --- | --- |
-| `pax-logo` (default) | Animated logo with radiant choreography, a disable flag, position slider, replay, and background toggle |
-| `living-quilt` | Interactive geometric tapestry with responsive components, motion, lighting, and GPU alpha masks |
+| `pax-logo` (default) | Animated logo with playback and lighting controls |
+| `living-quilt` | Interactive tapestry with responsive components, motion, and masks |
 | `ink-and-light` | A responsive postcard with handwriting, local assets, and Rust interaction |
 | `increment` | A minimal counter for exploring the reactive update loop |
 
@@ -815,13 +459,121 @@ repository checkout. An unknown example name reports the available choices
 without creating a partial project. The curated create set is smaller than
 the source-reading catalog in `docs examples`.
 
-Each CLI release carries its own snapshot. For contributors, `examples/<name>` and
-`examples/fixtures/<name>` are canonical; `examples/bundled-cli-examples.toml` selects the create set and
-`scripts/sync-cli-examples.py` synchronizes the packaged archive. Release tooling
-runs that synchronization after version updates and before packaging.
+## Contributing to Pax
 
+### Develop Pax from a checkout
 
-## Test the Pax repository
+For changes to Pax itself, use the CLI built from the same checkout as the
+application's Pax dependencies. The repository examples already use Cargo path
+dependencies. After installing the [workstation prerequisites](getting-started.md#prepare-your-workstation),
+run these commands from the monorepo root:
+
+```sh
+cargo build -p pax-cli
+cargo run -p pax-cli -- run --libdev --path examples/fixtures/fireworks --target web
+```
+
+Web interface builds need the Node version recorded in `.nvmrc`, npm, and Bash
+on `PATH`, including on Windows. `cargo run -p pax-cli -- ...` checks whether the
+local CLI needs rebuilding before invoking it. An independently installed
+`pax-cli` can contain a different compiler, example bundle, and native SDK.
+The repository does not check in `Cargo.lock`; generate the initial lockfile
+before using `--locked` for repeat builds. Retain that lockfile when comparing
+builds so dependency updates do not change the experiment.
+
+For `run` and `build`, `--libdev` enables contributor behavior such as rebuilding
+the checked-out web interface when its inputs change. It does **not** redirect
+an existing project's registry dependencies to the checkout. Prefer developing
+from the monorepo examples, whose Pax dependencies already point locally.
+Inspect `cargo metadata --format-version 1` from the application directory;
+the relevant Pax packages should have `source: null` and `manifest_path` values
+inside the intended checkout. Check transitive packages such as `pax-runtime`
+and `pax-std`, as well as `pax-kit`.
+
+Automatic libdev selection covers the checkout's `examples/` and `tests/src/`
+trees. Use explicit `--libdev` for the root `pax-website` and external projects;
+the website's existing Cargo paths select local Rust crates independently of
+whether its JavaScript interface is rebuilt.
+
+To create a separate application for testing the library, use the local CLI:
+
+```sh
+cargo run -p pax-cli -- create --libdev ../pax-libdev-example --example increment
+cargo run -p pax-cli -- run --libdev --path ../pax-libdev-example --target web
+```
+
+`create --libdev` writes absolute Pax dependency paths to the checkout used to
+build the CLI. Update those paths if the checkout moves. Existing projects
+are not rewritten; change their Pax dependencies to local paths or create a
+new fixture. Creation without `--libdev` uses published dependencies.
+
+In a checkout, curated apps live at `examples/<name>` and focused studies live
+at `examples/fixtures/<name>`. Start with the
+[curated example index](https://github.com/paxdotdev/pax/tree/main/examples#readme).
+From the repository root:
+
+```sh
+cargo run -p increment              # direct native execution on macOS
+pax-cli run --path examples/fixtures/increment --target web
+pax-cli docs examples auto-sized-containers
+```
+
+Each example is an ordinary Cargo package. `cargo run -p <name>` builds that
+package's dependencies; `cargo run --example <name>` also includes the root
+package's shared development dependencies. Source lookup accepts a short name
+or canonical example path.
+
+#### Native contributor loop
+
+Install the [desktop prerequisites](targets-build-deploy.md#desktop-prerequisites).
+On Windows, use:
+
+```sh
+cargo run -p pax-cli -- run --libdev --path examples/fixtures/native-desktop-smoke --target windows
+cargo run -p pax-cli -- build --libdev --path examples/fixtures/native-desktop-smoke --target windows --release
+```
+
+On Linux, substitute `--target linux` and set `GSK_RENDERER=ngl` as described in
+the prerequisites. A Debug CLI session reloads `.pax` edits. For Rust changes,
+stop the session, rebuild, and restart. Test Release separately: it uses the
+baked program and disables template reload. Direct Cargo execution does not
+start the reload server; see the [desktop packaging instructions](targets-build-deploy.md#build-and-run-a-desktop-package).
+
+Rebuild the local CLI before validating native host changes so its packaged
+sources and ABI headers match the checkout. If `PAX_HOST_SDK_DIR` selects a
+prebuilt SDK, rebuild it separately and match the target, architecture, and
+Debug/Release profile. Unset the override to test the ordinary SDK build path.
+Keep the complete packaged output directory together when running the result.
+
+### Rebuild docs and bundled examples
+
+For contributors, `pax-cli docs build` regenerates documentation assets,
+including API pages, example bundles, and search content. It is not needed to
+browse installed docs; review its output carefully during documentation edits.
+
+Contributors maintain the source apps and select the create set in
+`examples/bundled-cli-examples.toml`. Release tooling runs
+`scripts/sync-cli-examples.py` to update the packaged templates.
+
+### Benchmark web builds
+
+To measure compilation and packaging without deleting your development cache,
+run this from the repository root with an already-built CLI:
+
+```sh
+python3 scripts/benchmark-cargo-web.py \
+  --pax-cli /absolute/path/to/pax-cli \
+  --target-dir /tmp/pax-build-benchmark-target \
+  --logs /tmp/pax-build-benchmark-logs
+```
+
+The script builds `pax-logo` once with an empty Rust target directory and twice
+unchanged. Dependencies and tools must already be cached; resolution is offline.
+It retains `.pax` output and external tool caches, so these timings exclude
+workstation setup and downloads. Use fresh target and log directories for each
+trial; `--package <name>` selects another example.
+
+### Test the Pax repository
 
 From a monorepo checkout on macOS with the native build prerequisites installed,
 run `cargo test --workspace`. No extra feature flags are required: the root
@@ -834,30 +586,10 @@ and `cargo test -p pax-chassis-web --lib --features designtime` to cover both
 feature configurations. Workspace feature unification alone cannot exercise
 both configurations in one invocation.
 
-### Measure the scene-geometry service
-
-The geometry microbenchmark is an internal, ignored library test. It compiles
-against the real runtime module during ordinary tests without running the
-manual measurement or exposing private runtime APIs. Run it alone in a fresh
-process for meaningful allocation counts:
-
-```sh
-cargo test -p pax-runtime --lib --release \
-  scene_geometry::bench::scene_geometry_bench -- \
-  --ignored --exact --nocapture --test-threads=1
-```
-
-This replaces `cargo run -p pax-runtime --example scene_geometry_bench --release`.
-It measures preparation, region queries, relayout, and idle work for 1,000 and
-10,000 records. Allocation counters are process-wide and report requested bytes,
-not allocator overhead or RSS; the counting allocator is test-only. These are
-CPU geometry-service measurements, not GPU, scrolling, or frame-rate benchmarks.
-Omit `--release` for a functional smoke test, not a performance comparison.
-
 ## Read more
 
-- [Getting Started](getting-started.md) — installation and the first run.
-- [Templates](template-language.md) — the source structure behind the scene.
-- [Event Handling](event-handling-rust.md) — input and application logic.
-- [Animation and Motion](animation-motion.md) — declarative transitions and timelines.
-- [How Pax Runs](how-pax-runs.md) — runtime structure and performance reasoning.
+- [Getting Started](getting-started.md): installation and the first run.
+- [Templates](template-language.md): the source structure behind the scene.
+- [Event Handling](event-handling-rust.md): input and application logic.
+- [Animation and Motion](animation-motion.md): declarative transitions and timelines.
+- [How Pax Runs](how-pax-runs.md): runtime structure and performance reasoning.

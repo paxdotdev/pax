@@ -2,22 +2,13 @@
 <!-- summary: Choose a target, build a release, and understand web, Apple, and alpha Android, Windows, and Linux packaging. -->
 <!-- tags: targets, build, deployment, web, macos, ios, ipados, windows, linux, android, assets, metadata -->
 
-A running development project is the starting point. To put it in someone
-else's hands, choose a target, build its artifacts, and check those artifacts
-in the environment where people will use them.
+Pax targets web, macOS, iOS, and iPadOS, with alpha support for Android,
+Windows, and Linux. This chapter covers building an application, testing its
+packaged output, and preparing it for distribution.
 
-Pax targets web, macOS, iOS, and iPadOS, with alpha support for Android, Windows,
-and Linux. Web releases can be served as static files. macOS has a release build path; distribution adds Apple's signing and
-packaging steps. iOS and iPadOS support debug and release builds, including
-local simulator and connected-device runs. [Apple distribution](#apple-distribution)
-requires additional signing and delivery steps.
-
-This chapter assumes you have completed [Getting Started](getting-started.md).
-Commands run from your project's directory unless stated otherwise.
-To select a project from another directory, use
-`pax-cli build --path ./my-app --target web --release`. Its release feature
-check and compilation both load that project's `.cargo/config.toml`, including
-local dependency patches and registry configuration.
+Start with [Getting Started](getting-started.md). Commands here run from your
+project's directory. To select a project from elsewhere, pass `--path`, for
+example `pax-cli build --path ./my-app --target web --release`.
 
 ## Optional runtime capabilities
 
@@ -28,31 +19,15 @@ local dependency patches and registry configuration.
 pax-kit = { version = "0.39.1", features = ["3d"] }
 ```
 
-It enables root `@camera` declarations and spatial common properties (`rotate_x`, `rotate_y`, `z`),
-depth composition and picking, Cuboid/CuboidFace, RouteCuboid, and world-space
-lighting frames. With it disabled, nodes omit spatial property handles and
-retained geometry, the GPU omits spatial composition, and each GPU transform
-uses 32 bytes instead of 176. Standalone spatial math remains available.
-The separate `shaders` feature is independent; ordinary 2D lighting, materials,
-masking and subtree opacity do not require either feature.
+Enable it for cameras, X/Y rotation, depth positioning, spatial primitives,
+and world-space lighting. See [2D and 3D](2d-and-3d.md) for examples and backend
+limits. The independent `shaders` feature enables shader effects; ordinary 2D
+lighting, materials, masking, and subtree opacity require neither feature.
 
-The same dependency declaration applies to CLI builds, direct Cargo builds,
-debug template reload and release-baked cartridges. A 2D application rejects
-camera declarations and X/Y rotations at compilation; adding them through template reload
-is rejected until you enable the feature and rebuild. Common `position=[x, y]`
-remains available in 2D. A nonzero common `z` outside a light resource requires
-`3d` and is checked when resolved, including reactive third-axis values.
-`LightSource` retains planar lighting height through common `z` in 2D builds. Applications using direct
-engine/standard-library dependencies should enable `3d` on both `pax-engine`
-and `pax-std`. Dependencies that need spatial components should declare their
-own `3d` dependency requirement.
-
-Cargo features are additive within a target dependency graph. A dependency that
-enables `3d` enables that shared runtime capability for the application; setting
-`default-features = false` elsewhere does not subtract it. Compare application
-footprints with separate builds rather than one workspace-wide all-feature run.
-The capability does not change backend limits: geometric depth and material
-lighting currently require WGPU. See [spatial surfaces](2d-and-3d.md#rotating-flat-surfaces-in-3d).
+Feature changes require a rebuild, including during template reload. Cargo
+features are additive: a dependency that enables `3d` enables it for the shared
+runtime. Applications depending directly on `pax-engine` and `pax-std` should
+enable `3d` on both.
 
 ## Targets and workstations
 
@@ -74,60 +49,29 @@ packager does not cross-compile from macOS. See [workstation setup](getting-star
 for installation commands and [Apple preparation](#prepare-the-apple-toolchain)
 for additional native requirements.
 
-The published CLI includes its web interface bundle. Node.js/npm are needed
-when rebuilding that interface from the Pax repository, rather than for the
-ordinary installed-CLI workflow.
-
-To rebuild the web interface from a Pax checkout, select the Node version in
-the repository's `.nvmrc`, then run:
-
-```sh
-cd pax-compiler/files/interfaces/web
-npm run build
-```
-
-This runs `build-interface.sh`, installs the locked dependencies with `npm ci`
-(including build-time dependencies), and bundles the TypeScript and CSS into
-`public/pax-interface-web.js` and `public/pax-interface-web.css`. The script
-requires Bash; source builds on Windows need a Bash environment such as Git Bash.
-The CLI and release tooling use the same script. The dependency lockfile is part
-of the compiler's packaged sources; regenerate it with `npm install` when
-intentionally changing dependencies and include it in the change.
-
-The obsolete webpack-based `npm run serve` and `run-web.sh` entry points have
-been removed. To serve an application and reload `.pax` edits, use
-`pax-cli run --target web` from the application directory. Rebuilding the
-interface bundle alone does not compile or serve an application's Wasm cartridge.
+The published CLI includes its web interface bundle. Node.js/npm and Bash are
+needed when rebuilding that interface from a Pax checkout; see
+[contributor setup](developer-workflow.md#contributing-to-pax).
 
 Target support does not promise identical rendering or controls everywhere.
 [How Pax Runs](how-pax-runs.md#rendering-backends) explains backend selection;
-feature chapters state their narrower target and backend limits. Include the
-browsers, devices, native controls, and rendering effects your application
-actually uses in its test plan.
+feature chapters describe their target-specific limits.
 
 ## Entry and mounting
 
-`pax_kit::host` contains the options, errors, and embedding types.
-The common native entry is `pax_kit::init!()?.run()`: the macro selects this
-package's UI library and initializes its root in the current native process.
-`init!(my_ui)` selects a separate UI dependency; `init_with!` adds startup options.
-`run` enters the platform application loop. Neither macro parses application
-arguments or starts development tools, regardless of `designtime`.
-Only copied build metadata crosses from that library into the launcher; the
-engine and application objects stay in the separately loaded cartridge.
-Depend on `pax-kit` and enable its `host` feature in the launcher.
-It creates no async runtime. UI state and executor setup belong in the
-initializer selected by `runnable!`. Browser applications use the library's `init_web` entrypoint instead. Shared Cargo features do not mount the UI or
-link the native host into a cartridge.
+A standalone native application has a UI library and an executable. The library
+contains its components and `runnable!` initializer; `src/main.rs` launches it:
 
-Standalone native applications have two Rust targets: a library cartridge containing the root
-component and its initializer, and an executable with an ordinary Rust
-`fn main`. The executable uses `pax_kit::host` to enter the platform host; the
-cartridge remains separately linked. Use the launch macro to select the application library. Do not pass a `Root`,
-`Property`, Tokio runtime, or Rust closure across its C boundary. Construct cartridge-owned resources in the
-[typed root initializer](event-handling-rust.md#application-setup).
+```rust,ignore
+fn main() -> Result<(), pax_kit::host::Error> {
+    pax_kit::init!()?.run()
+}
+```
 
-The generated example manifests make the launcher explicit:
+`init!` selects the package's UI library and initializes it in the current
+process. `init!(my_ui)` selects a separate UI dependency. `run` enters the
+platform application loop. Application arguments remain yours to parse.
+The generated project makes these two Rust targets explicit:
 
 ```toml
 [package]
@@ -137,7 +81,7 @@ default-run = "my-app"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-pax-kit = { version = "0.39.0" }
+pax-kit = { version = "0.39.1" }
 
 [features]
 default = ["standalone", "designtime"]
@@ -150,59 +94,17 @@ path = "src/main.rs"
 required-features = ["standalone"]
 ```
 
-The compilation target automatically selects the corresponding chassis.
-`standalone` enables the native executable and host API. Turn it off with
-`--no-default-features --lib` when building only the UI library. Dependencies
-can use `default-features = false`; feature unification is safe because loading
-and runtime ownership remain separate.
+`standalone` enables the executable and native host API; `designtime` enables
+development inspection and template reload. The CLI starts the development
+server. Direct `cargo run` does not. Use `--no-default-features --lib` to build
+only the UI library.
 
-On macOS, `cargo run`, `cargo run -p my-app`, and the resulting executable run
-the native application directly. Cargo builds the native host SDK before
-execution. `designtime` enables runtime inspection and template changes; the CLI starts the server needed for those sessions.
-The application does not depend on Pax's packager. Macro/compiler dependencies
-run during compilation, not inside the native or browser application. Web
-packaging compiles the Wasm and its manifest together, using the target's actual
-cfgs, features, and profile, then reads that manifest to package routes and assets.
-Apple packaging obtains its manifest during a target `cargo build` and reuses
-the compiled library in its platform build. Neither needs a separate
-`cargo check` compilation to extract the manifest.
-If several standalone binaries exist, set `default-run` to one of them. A sole
-standalone binary is selected even when Cargo's `default-run` names a separate
-development wrapper; ordinary `cargo run` keeps its existing default.
-A host package may select a separate workspace UI library
-through `[package.metadata.pax.cartridge]`; see
-[workspace cartridge selection](components-composition.md#use-a-separate-ui-package).
-The selected UI supplies component templates and assets; the host package owns
-platform metadata, `public/`, and generated `.pax/` output.
-
-```rust,ignore
-fn main() -> Result<(), pax_kit::host::Error> {
-    pax_kit::init!()?.run()
-}
-```
-
-This is the complete bootstrap for the common native case. The same process
-owns code before and after initialization, both in direct Cargo runs and in
-packaged applications. Application arguments remain yours to parse. Use
-`init_with!` for startup data or an explicit root selection, and `mount` for
-embedding in a caller-owned view.
-
-Put portable UI setup in the `runnable!` initializer, which runs in the target
-application. Native `main` is not transported into a browser. Pax creates no
-async runtime; each application retains its own executor policy.
-
-The actual application `main` runs on all three Apple targets, including iOS and
-iPadOS. `run` hands control to SwiftUI and normally never returns on mobile. Web
-builds compile the UI library and JavaScript explicitly invokes its `init_web`;
-importing the module does not mount it. Android uses an explicit Activity entry
-that initializes the UI library on the Android main thread; see
-[alpha Android](#android-alpha). Windows and Linux use
-alpha desktop hosts with the limits below.
-
-On macOS, `init_with!(InitOptions::default())?.run_with(WindowOptions { ... })`
-accepts window geometry and title. The function forms `pax_kit::init()` and
-`init_with(options)` also remain explicit native APIs for hosts that already
-package their cartridge. The macro forms identify the Cargo UI automatically.
+Put portable setup and any async executor in the
+[typed root initializer](event-handling-rust.md#application-setup). Pax creates
+no async runtime. Native `main` runs on Apple, Windows, and Linux; web hosts
+call `init_web`, and Android's Activity invokes the library initializer.
+Do not pass Rust objects or closures across the host/cartridge boundary; use
+the [byte-message interface](#data-across-the-cartridge-boundary) for host data.
 
 When a library declares several runnable roots, select one explicitly:
 
@@ -214,199 +116,40 @@ let app = pax_kit::init_with!(pax_kit::host::InitOptions {
 app.run()?;
 ```
 
-Browser hosts select the same canonical name with
-`Pax.init_web({ element, cartridgeUrl, entry: "crate::ui::App" })`.
-An omitted name is accepted only when the library declares one distinct root.
-An unknown or ambiguous name fails before running an initializer.
+Browser hosts use `Pax.init_web({ element, cartridgeUrl, entry: "crate::ui::App" })`.
+Omitting `entry` requires one distinct root; unknown or ambiguous names fail
+before initialization. Reusing components from another runnable library does
+not launch that library's application.
 
-A runnable library can also supply components to another runnable library.
-Reusing its components does not mount its application or call its initializer.
-For web builds, Pax packaging exposes the selected cartridge as `init_web`;
-dependency entrypoints remain distinct even when Cargo features are shared.
-
-Native builds also give each runnable library distinct program entrypoints.
-Pax derives their linker names from Cargo's full package identity and library
-target, and passes the selected names to the host automatically. Keep the same
-application package, `pax-kit` dependency, `main`, and `init!`/`init_with!` calls;
-reusing another runnable library requires no launcher crate or library edits.
-Dependency aliases do not choose which program runs.
-
-These generated symbols are an internal linking contract. Rebuild the launcher,
-UI library, and native host together when updating Pax; old generic exports such
-as `pax_init_entry` are no longer emitted. Within one Cargo library identity,
-export names remain stable across code edits and target architectures. The content identity
-still detects stale direct-Cargo cartridges. Packaged hosts carry their selected
-names with the application, including generated C/Swift bindings on Apple.
-
-All linked programs need a compatible Pax runtime. On macOS an independently built
-cartridge can occupy a named [guest viewport](#host-a-macos-development-session). Multiple runnable libraries can also retain
-additional code and program data; measure the resulting application size and
-startup cost for substantial embedded examples.
-
-<a id="experimental-android"></a>
-
-### Android (alpha)
-
-The `android` target packages an ARM64 APK with real Android controls and WGPU
-Vulkan vector layers. The package minimum is Android 10 (API 29), and the device
-must expose a Vulkan adapter accepted by WGPU. The Android version alone does
-not establish GPU compatibility.
-Android's Activity owns the application loop. Its `onCreate` calls the selected
-`runnable!` initializer explicitly; loading either native library does not run
-application setup. The desktop Rust `main` and `host::run` entry are not used.
-
-Install the Android SDK platform 36, build-tools 36.0.0, platform-tools, an NDK
-release r28 or newer, JDK 17 or newer, and Python 3. Then configure the installed
-toolchains, using their actual local paths:
-
-```sh
-rustup target add aarch64-linux-android
-export ANDROID_HOME=/path/to/Android/sdk
-export ANDROID_NDK_HOME=/path/to/android-ndk
-export JAVA_HOME=/path/to/jdk
-pax-cli build --target android
-pax-cli run --target android
-```
-
-`run` installs and launches on an already connected `adb` device. Start an ARM64
-emulator or connect a device first; use `ANDROID_SERIAL` when several are
-connected. The CLI does not install SDK components or start an emulator. The
-packager invokes the SDK tools directly and does not need Gradle.
-
-Current rendering qualification is on an API 36 ARM64 emulator with 16 KiB
-memory pages. Older Android versions and physical-device GPUs remain
-unqualified. In particular, the Google APIs API 29 ARM64 revision 13 image with
-emulator 37.2.12 reports incomplete Vulkan driver information and is rejected
-before rendering; use a qualified emulator image for development. Package
-installation or declared Vulkan support alone does not prove rendering support.
-
-Debug output is `.pax/build/android/debug/app-debug.apk`, signed with a generated
-local development key. `build --release --target android` produces
-`.pax/build/android/release/app-unsigned.apk` with a baked program and no
-designtime. `run --release --target android` creates a separate development-signed
-`app-development.apk` for local testing. Packages target API 36 by default.
-Store submission and device qualification remain separate from packaging.
-
-Set the package identity with `[package.metadata.pax.android]` and
-`application_id = "com.example.myapp"`. Without it, the CLI uses `dev.pax.` plus
-the Cargo package name, replacing hyphens and dots with underscores. The common
-Pax `title` metadata supplies the Android application label.
-
-Configure distribution in the application's `Cargo.toml`:
-
-```toml
-[package.metadata.pax.android]
-application_id = "com.example.myapp"
-version_code = 1
-min_sdk = 29
-target_sdk = 36
-compile_sdk = 36
-build_tools = "36.0.0"
-permissions = ["android.permission.INTERNET"]
-icon = "assets/icon.png"
-system_bar_icons = "dark"
-format = "both"
-```
-
-`version_code` is an integer from 1 through 2100000000; the Cargo package version
-supplies `versionName`. Omit `icon` to use Android's default icon. SDK versions
-must satisfy `29 <= min_sdk <= target_sdk <= compile_sdk`. Permissions default
-to Internet access; set an empty list for an offline application.
-
-Set `system_bar_icons` to `dark` for light backgrounds behind the status and
-navigation bars, or `light` for dark backgrounds. Omitting it keeps Android's
-theme defaults. This is a package-wide appearance choice; it does not change
-the bar backgrounds or switch automatically when an application changes pages.
-
-`format` accepts `apk` (default), `aab`, or `both`. App Bundles require
-`PAX_ANDROID_BUNDLETOOL` to point to an installed `bundletool-all.jar`. The
-packager validates the resulting `app-unsigned.aab`. Debug and local `run`
-commands also produce a development-signed APK for installation.
-`run` transfers the entire APK before launching; it does not depend on an
-incremental-install server continuing to stream APK blocks from the workstation.
-
-For signed Release output, supply `PAX_ANDROID_KEYSTORE`,
-`PAX_ANDROID_KEY_ALIAS`, `PAX_ANDROID_STORE_PASSWORD`, and
-`PAX_ANDROID_KEY_PASSWORD` in the build environment. Signing produces
-`app-release.apk` and/or `app-release.aab`; passwords are passed to signing
-tools through environment variables, never saved in generated build metadata.
-Keep the key and passwords outside source control. Local `run` continues to
-use its separate development key.
-
-Configuration recreation retains the Rust session and rebuilds the Activity's
-views, without rerunning the initializer. Backgrounding suspends display frames;
-finishing the Activity starts asynchronous teardown. Process death starts a new
-session and requires application-owned persistence. The host keeps detached
-surface generations alive until their GPU work has retired. Native control and
-mask updates wait for an accepted vector frame. Idle frames do not acquire
-swapchain images; only changed tiles need presentation resources.
-Recycled scroll tiles must complete replay for their new position before the
-host accepts that placement. The host also waits for Android's buffer-available
-notifications before releasing texture updates, tile placement, and native
-patches together, and waits for that View frame's submission before publishing
-another GPU frame. Canvas tiles and native controls share the native
-scrolling content container, so scrolling itself does not require a Pax repaint.
-
-Debug retains WGPU validation. Shader source debug metadata is omitted because
-some Android emulator Vulkan drivers reject the newer WGSL SPIR-V source tag.
-
-This target is alpha. Debug sessions provide template reload and
-[development inspection](developer-workflow.md#target-support-and-restart-boundaries).
-Rust changes require rebuilding and relaunching. Native embedding, video, photo
-picking, and Apple glass controls remain unsupported. Native
-[Markdown and source highlighting](text-fonts-images.md#markdown-content) use
-Android text spans. Physical-device
-performance, multilingual IME, and assistive-technology qualification remain
-limited; test your intended devices and workflows. Exact translucent vector/native blending has
-the same approximate punch-through limitation as the desktop hosts.
-
-GPU backing tiles are bounded to 4096 pixels per axis and 64 live or retiring
-generations. Empty layers and clipped, offscreen scroller owners do not allocate
-GPU surfaces; they become resident when visible. Bundled and HTTPS bitmap images
-are limited to 8192 pixels per axis and 16 megapixels, with one decoded image
-waiting for GPU upload or delivery to a native ImageView. Native images share
-bitmaps while mounted; their decoded memory is additional to the GPU tile budget.
-See [Android fonts and assets](text-fonts-images.md#fonts-on-android).
-Support is limited to `arm64-v8a`; other Android ABIs are not built.
-
-Android keeps a smaller scroll prewarm region than desktop: one quarter of the
-viewport per scrollable axis, with a 128-logical-pixel minimum, rounded to full
-tiles. This reduces offscreen backing memory while preserving device-pixel
-rendering resolution. Fast scrolling and GPU memory still need device-specific
-qualification.
+On macOS, `app.run_with(WindowOptions { ... })` accepts window geometry and a
+title. For a separate workspace UI library, configure
+[cartridge selection](components-composition.md#use-a-separate-ui-package).
+The UI package supplies components and assets; the host package owns platform
+metadata, `public/`, and `.pax/` output. Rebuild the launcher, UI library, and
+native host together when updating Pax.
 
 ### Mount in an existing application
 
-The host can supply one existing region: an `NSView` on macOS, a `UIView` plus
-its owning `UIViewController` on iOS/iPadOS, or an `HTMLElement` in the browser.
-Pax installs its normal child hierarchy, including native controls. It owns that
-child and session; the caller retains its window, parent and event loop.
+An Apple host can supply an `NSView`, or a `UIView` and its owning
+`UIViewController`; a web host supplies an `HTMLElement`. Pax installs a child
+hierarchy with its native controls. The caller retains its parent, window,
+and event loop.
 
-On Apple, call `pax_kit::init_with!(my_ui, pax_kit::host::InitOptions::default())`
-and consume the prepared value with
-`app.mount(view_host)`. `ViewHost::from_raw` is unsafe: its documented contract
-requires valid platform objects, a retained owner borrowed for the mount's
-lifetime, and the process main thread. An arbitrary GPU/window handle is not a
-complete adapter. Swift/Objective-C hosts use the versioned C declarations in
-`pax-host/include/pax_host.h`; see the repository's
-`tests/src/host-embedding` fixture for containment and callback ownership.
+On Apple, prepare with `pax_kit::init_with!(my_ui, pax_kit::host::InitOptions::default())`
+and call `app.mount(view_host)`. The unsafe `ViewHost::from_raw` constructor
+requires valid platform objects on the main thread, with the owner retained
+for the mount's lifetime. Swift/Objective-C hosts use `pax-host/include/pax_host.h`;
+the [host-embedding fixture](https://github.com/paxdotdev/pax/tree/main/tests/src/host-embedding)
+shows containment and callback ownership.
 
-An embedded Apple mount preserves the host's keyboard focus. Clicking or
-tapping Pax's rendered content focuses its canvas; native text controls keep
-their own input. See [Keyboard delivery](event-handling-rust.md#keyboard-delivery).
-Rebuild the Apple host and cartridge together when updating Pax: cartridge ABI
-3 supports selecting a declared runnable root, and preserves keyboard
-default-prevention status from `pax_interrupt`. The host rejects older cartridges.
-The host ABI is version 2, including copied launch configuration.
+`mount.ready()` observes installation. `mount.close()` removes Pax's child;
+`mount.closed()` observes completed cleanup. Drive these futures on the UI
+executor without blocking the main thread. Dropping the mount starts close.
+Keep its parent/controller alive until the mount is dropped, and do not
+reparent a live mount. A native launcher supports one outer mount at a time;
+await cleanup before replacing it.
 
-`mount.ready()` observes installation of the viewport and wake route.
-`mount.close()` revokes work and removes only Pax's child. `mount.closed()`
-observes cleanup acknowledgement. These futures must be driven by the caller's
-UI executor; do not block the main thread waiting for them. Dropping the mount
-starts close, and cleanup continues even if the observer is dropped. Keep the
-parent/controller alive until the mount is dropped. Do not reparent a live mount.
-
-A browser host loads the matching generated interface bundle and calls:
+A browser host loads the matching generated interface bundle:
 
 ```html
 <script src="pax-interface-web.js"></script>
@@ -423,55 +166,31 @@ A browser host loads the matching generated interface bundle and calls:
 </script>
 ```
 
-The container must belong to the current document and have an explicit usable
-size. Pax follows its bounds, clips inside the region and routes input relative
-to it. CSS transforms on the container or its ancestors are not supported.
-`pageScroll` and `documentRouting` default to false for embedding; the standalone
-page and compatibility `Pax.mount(element, cartridgeUrl)` entry enable them to
-own page scrolling, history and metadata. When the root scroller delegates to
-the document, the main scene supplies the document's scroll height even
-while the loader is visible. Safari shows the page background behind its
-translucent toolbar during this handoff; set `background_color` to match
-the loader. Embedded loaders stay within their host. A stationary visual viewport
-does not delay the handoff. With document
-routing disabled, a bubbling `pax-navigate` event carries `{url, target}` for the
-host to handle. Aborting `signal` cancels startup or closes an existing mount.
-During bootstrap loading, cancellation rejects that invocation promptly. Other
-callers sharing the same cartridge continue loading; the bootstrap fetch is
-aborted when its last interested caller cancels. An immediate retry waits for
-any abandoned Wasm initialization to settle before reusing or restarting it.
-Startup failures reject the Promise and initiate retained cleanup. Failed native
-preparation similarly returns an error; it can leave cleanup pending even though
-no mount handle was returned. A retry is rejected while that cleanup is pending.
+The container needs usable dimensions and must belong to the current document.
+Pax follows its bounds and clips inside it; CSS transforms on the container or
+its ancestors are unsupported. Separate calls create independent regions.
+Aborting `signal` cancels startup or closes the mount. Startup failures reject
+the Promise and begin cleanup.
 
-Wheel handlers are passive by default. An embedded host can pass
-`wheelEvents: "cancellable"` to `Pax.init_web` when its application needs to
-prevent native wheel scrolling; this overrides generated `wheel_events` metadata.
-Cancellation can delay scrolling because the browser waits for JavaScript.
-See [wheel input policy](scrolling-viewports.md#wheel-input-policy).
+`pageScroll` and `documentRouting` default to false for embedding. The standalone
+page and compatibility `Pax.mount(element, cartridgeUrl)` entry enable them.
+Without document routing, a bubbling `pax-navigate` event carries `{url, target}`
+for the host. Pass `wheelEvents: "cancellable"` only when handlers need to prevent
+native wheel scrolling; see [wheel input policy](scrolling-viewports.md#wheel-input-policy).
 
-A native launcher can prepare one outer mount at a time. On macOS each named
-guest in that mount uses its own cartridge image. The image stays reserved until
-cleanup finishes. Await `closed` before replacing the outer mount.
-On web, separate `init_web` calls own independent mounted regions and can share
-the same cartridge's bootstrap download and initialized Wasm runtime.
-Hidden/zero-size regions retain application state and cleanup scheduling.
-Collapsing a native region does not prevent readiness or queued UI delivery;
-its host skips drawable acquisition until the region has nonzero bounds. Closing
-is distinct from suspension. Native controls retain their existing chassis
-capabilities and restrictions; see [User Interface Controls](user-interface-controls.md).
-No raw-surface-only or shared-wgpu-device adapter is provided.
+Hidden or zero-size regions retain state. To pause frame work, use
+[suspension](#suspend-an-embedded-web-app); closing ends the instance.
+Native controls retain their [platform limits](user-interface-controls.md#current-support).
 
 #### Host a macOS development session
 
-A Pax application can display another project's interactive UI inside its own window.
-In the host template, give the guest a named viewport with explicit bounds.
+A Pax application can host another project's interactive UI in a named viewport:
 
 ```pax
 <InlineFrame session="project" y=52px width=100% height={100% - 52px} />
 ```
 
-Register the same name in the host's macOS launcher before entering the event loop.
+Register that name in the macOS launcher before entering the event loop:
 
 ```rust
 let host = pax_kit::init!()?;
@@ -481,207 +200,118 @@ if let Some(bundle) = std::env::var_os("PAX_HOSTED_GUEST_APP") {
 host.run()
 ```
 
-For a local development host that opens CLI-selected projects, the host needs
-access to the guest bundle, the CLI session files, and the local development server.
-Passing a path through the CLI does not grant access through App Sandbox. A local
-tool for trusted projects can opt out in the host's `Cargo.toml`.
+Build the host as a macOS release bundle. From the guest project, run:
+
+```sh
+pax-cli run --target macos --host-app "/path/to/Host.app"
+```
+
+The CLI builds the guest and opens the host with template reload and inspection.
+The host needs access to the guest bundle, CLI session files, and development
+server. A local tool for trusted projects can disable its App Sandbox:
 
 ```toml
 [package.metadata.pax.macos.entitlements]
 "com.apple.security.app-sandbox" = false
 ```
 
-Build the host as a macOS release bundle. From the guest's project directory, run
-`pax-cli run --target macos --host-app "/path/to/Host.app"`. The CLI builds the
-designtime cartridge, starts the guest's development server and opens the host.
-Template reload and `pax-cli dev inspect tree` target the guest. Its text fields,
-buttons and scrolling use the normal macOS controls.
-If the host exits before the guest registers, the CLI reports a launch failure
-and prints the path to the host's standard error log.
-
-To preview the same project in a browser and a macOS host, start a debug web
-run first. In a second terminal, run the hosted macOS command against the same
-project directory. Both commands must use a CLI with shared preview support.
-
-```sh
-pax-cli run --target web --path ./my-app
-# In a second terminal
-pax-cli run --target macos --path ./my-app --host-app "/path/to/Host.app"
-```
-
-A running macOS host can also open guests after startup. Create a private
-directory that only the current user can write, then pass its path to
-`host.allow_inline_session_directory(&directory)?` before `run_with` or
-`mount`. For each preview, have the host start the CLI with a writable stdin
-pipe and a new descriptor path in that directory. For example, if the host
-uses a directory named by `GUEST_DIR`, the command for its first frame is
+For a host that opens guests after startup, call
+`host.allow_inline_session_directory(&directory)?` with a private directory
+writable only by the current user. Launch each guest with a unique descriptor
+path and keep its stdin pipe open for the guest's lifetime:
 
 ```sh
 pax-cli run --target macos --path ./my-app --host-session "$GUEST_DIR/preview-1.json"
 ```
 
-Use `--optimized-dev` with a managed project server to mount its published Mac
-build. Each mounted guest has an inspection ID and receives template updates
-alongside browser tabs. See [Optimized Web and Mac development](developer-workflow.md#optimized-web-and-mac-development).
+Once the descriptor appears, mount `<InlineFrame session="preview-1" />`.
+Frame names accept 1–128 ASCII letters, digits, hyphens, or underscores.
+Descriptors must be new paths. Keep each frame mounted with a stable key to
+retain state; zero opacity hides its native controls and releases keyboard
+focus. Removing the frame closes the instance. Wait for `host-closed` in its
+`devSessionDirectory` before closing the CLI pipe and releasing staged files.
 
-Once the file appears, the host can show `<InlineFrame session="preview-1" />`.
-The CLI publishes the complete JSON file atomically and refuses to overwrite
-an existing descriptor. The file identifies the native bundle, inspection
-session, and design server. Use a unique frame name of 1–128 ASCII letters,
-digits, hyphens or underscores per instance. The host trusts code referenced
-by descriptors in this directory. Keep the CLI pipe open for the lifetime of
-the guest. When its native teardown finishes, the host writes `host-closed`
-in the descriptor's `devSessionDirectory`. Closing the pipe releases the
-staged bundle and any development server that CLI invocation started. A shared
-web server continues serving other clients. This workflow supports independently
-mounted, stateful guests in a single macOS host. To implement tabs, keep each
-frame mounted with a stable key. On macOS, setting a named frame's opacity to
-zero hides its native controls and releases keyboard focus inside it. Restoring
-its opacity reveals the same running instance. Removing the frame ends that
-instance.
+A web preview and native guest can share template updates for the same project.
+They retain separate state and inspection IDs; use `--session` to target one.
+Compiled component/handler descriptors and reload settings must match. See
+[optimized development previews](developer-workflow.md#optimized-development-previews)
+for coordinated rebuilds.
 
-The web server advertises itself as soon as it starts, even before a browser
-connects. The macOS CLI builds the native cartridge and attaches it to the
-live server for the same canonical project directory. Both instances receive
-compatible template edits. Each has its own input, application state and
-inspection ID. Use `pax-cli dev list` and pass `--session <id>` to inspect
-one instance. Closing the native preview leaves the web server running.
-
-This shared preview requires matching compiled component and handler descriptors
-and matching template reload settings. Multiple live web servers for the same
-directory make selection ambiguous. Separate worktrees have distinct identities.
-The browser keeps the existing authoring connection and native previews subscribe
-to template updates. Rust changes require rebuilding and restarting the affected
-target. With no advertised web server, the hosted command starts its own native
-development server.
-
-Removing the frame closes the guest. Reinserting it starts a fresh guest after
-cleanup. The host and guest share a process, so only load trusted bundles. This
-experimental integration supports a bounded macOS viewport and one development
-session per CLI invocation. An application-level crash ends the process. Browser
-applications can use the existing `Pax.init_web` embedding API.
+This integration is experimental and macOS-only. Host and guest share a process;
+load only trusted bundles, and expect a guest crash to end that process.
 
 ### Data across the cartridge boundary
 
-Use `pax_kit::init_with!(pax_kit::host::InitOptions { startup_data, ..Default::default() })` on Apple,
-or `startupData: Uint8Array` in web options. The cartridge reads `InitContext::startup_data()` and
-validates its own encoding. Inputs are copied before initialization; on web,
-`init_web` validates and copies the buffer when called, before any download or
-loader wait. Later mutations to the caller's buffer do not affect initialization
-or a loading-screen retry. Empty data is the default; buffers are limited to
-64 KiB.
+Pass `startup_data` in native `InitOptions`, or `startupData: Uint8Array` to
+`Pax.init_web`. The initializer reads `InitContext::startup_data()` and validates
+its encoding. Inputs are copied before initialization and limited to 64 KiB;
+empty data is the default.
 
-An initializer can install one explicit request handler with
+An initializer can register
 `cx.on_host_request(|bytes| -> AppResult<Vec<u8>> { ... })`. A mounted host calls
-`mount.request(&bytes)` on Rust or `await app.request(bytes)` on web. Requests
-enter the bounded application delivery queue and run on the UI owner after
-activation. Replies are copied buffers, also limited to 64 KiB. Rejection,
-handler errors and cancellation are observable; closing cancels queued requests.
-Dropping a Rust reply future discards observation but does not undo an accepted
-request. Native C reply buffers are borrowed only for the callback and must be
-copied before it returns. Callbacks arrive asynchronously on the main thread.
+`mount.request(&bytes)` in Rust or `await app.request(bytes)` on web. Requests
+run on the UI owner after activation; copied replies also have a 64 KiB limit.
+Keep handlers short. Errors and cancellation are observable, and closing cancels
+queued requests. Dropping a Rust reply future does not undo an accepted request.
+Native C callbacks arrive on the main thread; copy borrowed replies before returning.
 
-This is a request/reply channel, not a resource registry or an unsolicited event
-bus. Keep handlers short; they may update properties or start scoped work and
-return an acknowledgement. The Async Workbench embedding fixtures demonstrate
-UTF-8 startup data and `increment`/`read` requests. A Tokio `Handle` is a Rust
-value and may only be borrowed within the same linkage domain, never encoded as
-a pointer and passed through this interface.
+The [Async Workbench fixtures](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/async-workbench#embedding-and-initialization)
+demonstrate UTF-8 startup data and request/reply. Send encoded data across this
+boundary, never pointers to Rust objects or executors.
 
 ## Run, build, and release
 
-From an application package on macOS:
+On macOS, Cargo can run the native app directly:
 
 ```sh
 cargo run                  # native application; no development server
 cargo build                # compile only; no packaging or server
 ```
 
-In the repository, use `cargo run -p increment` or `cargo run --example increment`.
-The package form compiles fewer unrelated example dependencies. Application
-arguments follow Cargo's `--`; Pax initialization does not intercept them.
-Native Linux and Windows use the separate
-[alpha desktop workflow](#windows-and-linux-desktop-alpha),
-including its target-specific prerequisites and direct Cargo build steps.
-
-For a development session with template reload, serving, or simulator deployment:
+Application arguments follow Cargo's `--`. Windows and Linux use the
+[desktop build steps](#build-and-run-a-desktop-package) below.
+For serving, template reload, or simulator deployment, use the CLI:
 
 ```sh
 pax-cli run --target web --port 8080
 pax-cli run --target macos
 pax-cli run --target ios        # iPhone simulator, on macOS
 pax-cli run --target ipados     # iPad simulator, on macOS
-pax-cli run --help
 ```
 
-An explicit occupied web port fails rather than silently selecting another.
-The CLI runs on the workstation; the native application's `main` runs in the
-launched application process. Browser applications use `init_web` instead.
-
-To package without launching, including production web output:
+An explicit occupied web port fails rather than selecting another.
+Both `run` and `build` default to debug. To package a release without launching:
 
 ```sh
 pax-cli build --target web --release
 pax-cli build --target macos --release
 ```
 
-Production packaging requires release artifacts without `designtime`. Pax omits
-the starter's direct `designtime` default, preserves other application defaults,
-and rejects aliases or dependencies that re-enable designtime in the target
-runtime graph. Reusable UI dependencies should use `default-features = false`
-and forward development features optionally. Build-time compiler dependencies
-are permitted; runtime editing/replacement code is not part of the production
-application.
+The CLI removes the starter's direct `designtime` default while preserving other
+application defaults. It rejects dependencies or feature aliases that re-enable
+`designtime` in the runtime. Reusable UI dependencies should use
+`default-features = false` and forward development features optionally.
 
-The release feature check applies to both `runnable!` declarations and the legacy
-`#[main]` shorthand; switching entrypoint syntax does not bypass it.
-
-For a direct native Cargo build without development capabilities:
+Cargo's `--release` optimizes compilation but does not package an application
+or remove its default features. For a direct native build without development
+capabilities:
 
 ```sh
 cargo run --no-default-features --features standalone
 cargo build --release --no-default-features --features standalone
 ```
 
-Add any other application features you require. Cargo's `--release` selects
-optimized compilation; it does not package an application or remove default
-features. Raw iOS Cargo builds can use `--target aarch64-apple-ios-sim`, but
-producing/installing an app bundle requires CLI packaging. No Cargo runner is
-configured by Pax.
+Add other application features as needed. For only the UI library, use
+`cargo build --lib --no-default-features` with the appropriate Rust target.
+Raw Wasm still needs JavaScript bindings, the interface bundle, and assets.
 
-For only the UI library, use `cargo build --lib --no-default-features` and add
-the Rust `--target` you need. A raw WebAssembly build similarly needs JavaScript
-bindings, its platform interface and assets before it can run in a browser.
+`run --release` supports iOS, iPadOS, Android, Windows, and Linux for local
+release checks. Web and macOS use `build --release`. Apple distribution adds
+signing and delivery steps; the CLI does not submit to the App Store.
 
-The CLI manages local platform bundles, serving,
-template reload, and mobile deployment:
-
-```sh
-pax-cli run --target web
-pax-cli build --target web --release
-pax-cli build --target macos --release
-pax-cli build --target ios --release
-```
-
-Choose the command for your target. CLI `run` defaults to a debug build and
-starts the target's development harness. CLI `build` also defaults to debug;
-`--release` selects the optimized release path. iOS and iPadOS additionally accept `run --release` to
-install and launch a local release. For web and macOS, use `build --release`.
-For distribution, keep the complete generated bundle. Apple signing,
-notarization, archive/export and store delivery remain additional steps;
-`pax-cli build --release` does not perform an App Store submission.
-
-You can work from another directory with `--path`:
-
-```sh
-pax-cli build --path path/to/my-project --target web --release
-```
-
-Release builds exclude the development service and hot-reload machinery.
-Test the release itself: an application that works in a live development
-session still needs a release check. Read [Debug and release](how-pax-runs.md#debug-and-release)
-for the runtime differences, and [Developer Workflow](developer-workflow.md)
-for reload configuration.
+Test the release itself: it excludes hot reload and development services.
+See [Debug and release](how-pax-runs.md#debug-and-release) for runtime differences
+and [Developer Workflow](developer-workflow.md) for reload configuration.
 
 ### Where the output goes
 
@@ -757,39 +387,30 @@ production HTTPS, caching, or application-route fallback.
 
 ### Initial page background
 
-Set `background_color = "#11110f"` under `[package.metadata.pax.web]` to match
-an application's dark canvas from the first HTML paint. It accepts opaque
-`#RGB` or `#RRGGBB` colors and applies to `html`, `body`, and `#mount` in both
-debug and release builds. Without it, the host's existing styles apply.
-This colors the web host; keep the Pax scene's background in sync. Rebuild
-after changing metadata. No application mounting or lifecycle is delayed.
+Set `background_color = "#11110f"` under `[package.metadata.pax.web]` to color
+the host from its first HTML paint. It accepts opaque `#RGB` or `#RRGGBB` colors
+in debug and release builds. Keep it in sync with the Pax scene's background,
+and rebuild after changing metadata.
 
 ### Yield initial web mounting
 
-Debug and release web builds spread initial engine work and native patches over
-browser tasks by default. To mount a loader-free app synchronously, set
-`yield_mount = false` under `[package.metadata.pax.web]` and rebuild. Custom
-hosts can override the metadata per app with `yieldMount` in `Pax.init_web`.
-A configured loading screen always uses incremental mounting. See
-[resumable startup](how-pax-runs.md#resumable-startup-on-web) for
-presentation guarantees, input handling, and the optional early-visibility
-experiment.
+Web builds spread initial mounting over browser tasks by default. Loader-free
+apps can set `yield_mount = false` under `[package.metadata.pax.web]` for
+synchronous mounting. Custom hosts can override it with `yieldMount` in
+`Pax.init_web`. A configured loading screen always uses incremental mounting;
+see [resumable startup](how-pax-runs.md#resumable-startup-on-web).
 
 ### Suspend an embedded web app
 
-A custom web host can call `window.Pax.setSuspended(true)` to suspend frame
-updates and drawing without unmounting the app. Call it with `false` to resume.
-For a same-origin iframe, the host can access the API through
-`iframe.contentWindow.Pax`; wait for the iframe's `load` event first.
-Loading the iframe with `?pax_suspended=1` starts it suspended, including while
-its Wasm is loading. The standalone URL needs no such parameter.
+Call `window.Pax.setSuspended(true)` to pause frame updates and drawing without
+unmounting; pass `false` to resume. For a same-origin iframe, use
+`iframe.contentWindow.Pax` after its `load` event. `?pax_suspended=1` starts
+an iframe suspended, including while Wasm loads.
 
-Use an `IntersectionObserver` on the iframe's stage and the host document's
-`visibilitychange` event to resume only while the example is in view and the
-host tab is visible. The docs use this arrangement. Properties and form state
-remain mounted; this does not cancel application requests, freeze wall-clock
-time, or pause arbitrary JavaScript timers. Elapsed-time-based animations may
-catch up when frame updates resume.
+Use `IntersectionObserver` and the host document's `visibilitychange` event to
+resume only while the frame is in view and the tab is visible. State remains
+mounted, but network requests, timers, and wall-clock time continue. Elapsed-time
+animations can advance when frame updates resume.
 
 ## Assets and web public files
 
@@ -886,34 +507,25 @@ for a configured host, not a command to expose a development server publicly.
 
 ### Direct links and the base URL
 
-An in-app navigation can work even when a fresh request to the same URL fails.
-When someone opens `/teams/42/settings`, the server receives that path before
-Pax starts. There are two separate requirements:
+Opening `/teams/42/settings` sends that path to the server before Pax starts.
+The server must return entry HTML for application routes, and that HTML must
+load its scripts, Wasm, styles, and media from the build directory.
 
-- The server must serve the app's entry HTML for application routes that have
-  no corresponding static file.
-- The HTML must still load scripts, Wasm, styles, and media from the correct
-  build directory.
-
-The web build prepares the entry documents' base URL from
-`[package.metadata.pax.web].site_url`, using `/` when no site URL is supplied.
-For a domain-root application, the generated HTML includes:
+Pax derives the entry documents' base URL from
+`[package.metadata.pax.web].site_url`, using `/` when it is absent:
 
 ```html
 <base href="/">
 ```
 
-The default bootstrap uses `document.baseURI`, so a nested entry can load the
-same bundle as the root entry. No interface ejection is needed for this
-standard routing setup. HTML's
-[`base` element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/base)
-also affects other relative document URLs, including fragment links; review
-any custom interface HTML alongside the app. The metadata pass sets its base
-as well. See [Routing](routing.md#web-route-metadata) for the declarations and
-generated `route-metadata.json` and route-specific HTML files.
+The default bootstrap uses `document.baseURI`, so nested entries load the same
+bundle. The [`base` element](https://developer.mozilla.org/en-US/docs/Web/HTML/Reference/Elements/base)
+also affects other relative URLs, including fragment links in custom HTML.
+See [web route metadata](routing.md#web-route-metadata) for generated route
+entries and canonical URLs.
 
-Then configure fallback for the application's route space. For example, an
-NGINX app with routes beneath `/teams/` can add:
+Serve those generated entries first, then fall back within the application's
+route space. For example, an NGINX app with routes beneath `/teams/` can add:
 
 ```nginx
 location /teams/ {
@@ -921,22 +533,15 @@ location /teams/ {
 }
 ```
 
-Keep real public documents and assets ahead of application fallback. Missing
-JS, CSS, Wasm, and media should return 404 rather than the app's HTML. A blanket
-fallback can conceal a missing file behind a script or MIME error.
+Preserve the requested URL so Pax can choose its content. Keep public documents
+and assets outside application fallback: missing JS, CSS, Wasm, and media must
+return 404 instead of HTML. The app chooses its not-found screen; the server
+controls HTTP status codes.
 
-Serve generated route entries ahead of the fallback. Preserve the requested
-URL rather than redirecting it to `/`; the app needs that path to choose its
-content. The default route controls the in-app not-found screen, while the
-server controls HTTP status codes.
-
-A `site_url` containing `/my-app/` supplies that HTML base, but does not strip
-the prefix from the pathname delivered to `Router`. The metadata matcher also
-sees the browser pathname. Do not treat this setting as an end-to-end router
-mount-prefix option: route definitions, generated entry locations, canonical
-URLs, and host mapping all need to agree. Prefer a domain-root deployment for
-the launch path, and verify those pieces separately before using a subdirectory.
-See [Routing](routing.md) for nested scope, parameters, and navigation.
+A `site_url` ending in `/my-app/` sets the HTML base but does not strip that
+prefix from `Router`'s pathname. Subdirectory deployments must align route
+definitions, generated entries, canonical URLs, and host mapping. A domain-root
+deployment avoids that extra configuration.
 
 ### Embedded examples
 
@@ -956,79 +561,50 @@ bootstrap's embedded-base setup if it uses this mode.
 
 ### HTTPS, content types, and caching
 
-Serve production apps over HTTPS. WebGPU requires a secure context; loopback
-development URLs have special treatment. Backend availability still depends
-on the browser and device. See [MDN's WebGPU reference](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API).
-
+Use HTTPS in production: [WebGPU requires a secure context](https://developer.mozilla.org/en-US/docs/Web/API/WebGPU_API).
 Automatic renderer selection falls back to Vello CPU when WebGPU initialization
-fails. iPhone and iPad Safari try WebGPU by default, including iPad Safari's
-desktop browsing mode. On iPhone, WebGPU uses display-density canvases and
-limits the size and number of pixels prepared offscreen; native text and controls
-are unaffected. Default CLI builds
-require WebAssembly SIMD, including Safari 16.4 or
-newer. See [web build profiles](developer-workflow.md#web-build-profiles) for
-compiler-flag overrides, and [renderer selection](how-pax-runs.md#rendering-backends)
-for the CPU/GPU testing controls.
+fails. Default CLI builds also require WebAssembly SIMD; see
+[web build profiles](developer-workflow.md#web-build-profiles) and
+[renderer selection](how-pax-runs.md#rendering-backends).
 
-Return `.wasm` with `Content-Type: application/wasm`, and JavaScript/CSS with
-their appropriate types. The Wasm MIME type enables streaming compilation.
-[MDN documents this requirement](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiateStreaming_static).
-Configure transfer compression on the host if desired: the CLI's gzip-size
-report is a measurement, not proof that the server sends compressed responses.
+Serve Wasm as `application/wasm` for
+[streaming compilation](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiateStreaming_static),
+and use appropriate JavaScript/CSS content types. Configure transfer compression
+on the host; the CLI's gzip-size report does not enable it.
 
-Pax's main output filenames are stable across builds. For files updated at the
-same URL, a conservative starting policy is `Cache-Control: no-cache`, allowing
-storage but requiring revalidation. Reserve long-lived `immutable` caching for
-versioned or content-addressed URLs whose contents will never change. See
-[HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching).
-
-Deploy matching HTML, JavaScript, Wasm, and assets together. Retain the previous
-complete release for rollback, and test an upgrade with an already-open app
-as well as a fresh load. A versioned asset layout can keep old and new clients
-from fetching incompatible files; it requires an explicit URL/hosting plan,
-since Pax does not automatically hash all of these filenames.
+Main output filenames are stable across builds. `Cache-Control: no-cache`
+allows storage with revalidation and is a conservative starting policy.
+Reserve long-lived `immutable` caching for versioned or content-addressed URLs;
+see [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching).
+Deploy matching HTML, JavaScript, Wasm, and assets together, and test upgrades
+with an already-open app as well as a fresh load.
 
 <a id="experimental-windows-and-linux-desktop"></a>
 
 ## Windows and Linux desktop (alpha)
 
-These hosts connect the same Pax engine and cartridge to real WinUI 3 controls
-on Windows and GTK 4 controls on Linux. Vector layers use GPU exports and native
-composition; native editors remain operating-system controls. Neither host has
-a CPU presentation fallback. These targets are alpha: broadly usable for early
-application development on the qualified configurations, with the limits below.
-Debug and baked Release application acceptance covers Windows Server 2022 and
-Ubuntu 24.04 on NVIDIA T4 hardware, including ordinary CLI-created projects and
-relocated package launches without access to the source/build tree. Linux also has
-a bounded native Wayland check under headless Weston, alongside the interactive
-Xorg checks. These results do not establish Windows 10/11, physical Wayland
-desktops, every Linux driver, or ARM64 qualification. Windows checks include
-fresh launches at 100% and 125% display scale (96 and 120 DPI); live transitions
-between monitors with different DPI remain unqualified.
+Windows uses WinUI 3 controls; Linux uses GTK 4. Both hosts compose native
+controls with GPU-rendered vectors and require compatible GPU hardware.
+Neither provides a CPU presentation fallback.
 
-Use an ordinary Rust launcher and library as shown in
-[Entry and mounting](#entry-and-mounting). The repository's
-`examples/fixtures/native-desktop-smoke` provides a small application with
-startup data, native editing, Rust event handlers, nested scrolling, vector
-animation, and bundled image/font assets.
+Use the launcher and library from [Entry and mounting](#entry-and-mounting).
+The [native desktop fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/native-desktop-smoke)
+shows startup data, editing, Rust handlers, scrolling, animation, and bundled
+assets. Current checks cover Windows Server 2022 and Ubuntu 24.04 on NVIDIA T4
+hardware. Test other systems, drivers, display scales, and input devices before
+distributing to them.
 
 ### Desktop prerequisites
 
-On Windows, install the Rust MSVC toolchain, Visual Studio 2022's v143 C++ tools,
-a Windows SDK including `mt.exe`, Git, and Windows App Runtime **1.8**. The runtime
-must be registered for the account running the application. The native SDK's
-first build downloads its pinned NuGet tool and packages. A compatible DX12
-hardware adapter and D3D11On12/composition support are required; WARP is not
-selected as a fallback. Installing a newer, separate Windows App Runtime major
-version alone does not supply the required 1.8 framework.
+Windows needs the Rust MSVC toolchain, Visual Studio 2022 v143 C++ tools, a
+Windows SDK with `mt.exe`, Git, and Windows App Runtime **1.8** registered for
+the running account. A newer runtime major version does not replace 1.8.
+The first native SDK build downloads its pinned NuGet tool and packages.
+Receiving machines also need compatible Visual C++ x64 runtime libraries.
+Rendering requires DX12 hardware with D3D11On12/composition support; WARP is
+not a fallback.
 
-A receiving Windows machine also needs compatible Visual C++ x64 runtime
-libraries. The copied Release fixture passed under a fresh non-admin account
-on the qualified Server image with Windows App Runtime 1.8 and Visual C++
-14.44.35211 already installed, with build-tool environment variables removed.
-This establishes a fresh-user launch, not a clean-machine installer workflow.
-
-On Ubuntu 24.04, install the development dependencies:
+On Ubuntu 24.04:
 
 ```sh
 sudo apt install build-essential pkg-config libssl-dev libgtk-4-dev \
@@ -1037,99 +613,65 @@ pkg-config --atleast-version=4.14 gtk4
 pkg-config --modversion gtk4 epoxy json-glib-1.0 fontconfig pangoft2
 ```
 
-GTK older than 4.14 is insufficient. The GPU/driver must support Vulkan DMA-BUF
-exports, foreign queue ownership, and SYNC_FD synchronization, together with EGL
-native fences, DMA-BUF modifiers, and GLES external images. Installing the
-packages alone does not establish those capabilities. Use `GSK_RENDERER=ngl`;
-GTK 4.14's legacy `gl` renderer has a known import failure in this path.
-GTK 4.14.5 also consumes vertical wheel input over a nested horizontal-only
-scroller instead of letting the outer scroller handle it. For applications with
-that layout, use a newer GTK such as the optional GTK 4.22 runtime below. This
-limitation concerns native input routing, independently of GPU rendering.
+GTK 4.14 or newer is required. The driver needs Vulkan DMA-BUF exports,
+foreign queue ownership, SYNC_FD synchronization, EGL native fences, DMA-BUF
+modifiers, and GLES external images. Use `GSK_RENDERER=ngl`; GTK 4.14's legacy
+`gl` renderer has an import failure in this path. `PAX_GPU_DEVICE_UUID` can
+select a device by its 32-digit hexadecimal Vulkan UUID.
 
-`PAX_GPU_DEVICE_UUID` can select an exact Vulkan device with 32 hexadecimal
-digits. Unsupported hardware fails explicitly.
+GTK 4.14.5 consumes vertical wheel input over horizontal-only nested scrollers.
+For that layout, use a newer GTK such as the [optional runtime below](#optional-gtk-422-runtime-package).
 
 ### Build and run a desktop package
 
-Build on the target operating system, selecting `windows` or `linux`:
+On Windows, from your application directory:
 
 ```sh
-pax-cli run --path examples/fixtures/native-desktop-smoke --target windows
-pax-cli build --path examples/fixtures/native-desktop-smoke --target windows --release
+pax-cli run --target windows
+pax-cli build --target windows --release
 ```
 
-For Linux, substitute `--target linux`. Debug CLI runs start the template reload
-server; Rust edits require rebuilding and restarting. Release uses the baked
-cartridge and excludes `designtime`. The launcher, separate cartridge, host SDK,
-ordered asset directories, and `pax-app.json` are placed in
-`.pax/build/<debug-or-release>/<windows-or-linux>/`. Keep the complete directory
-together when moving it. Packages do not include an installer, signing, the
-Windows App Runtime, or Linux system libraries.
+On Linux, use `--target linux`. Debug runs provide template reload; Rust changes
+require a rebuild and restart. Keep the complete packaged directory at
+`.pax/build/<debug-or-release>/<windows-or-linux>/` together. It contains the
+launcher, cartridge, host SDK, assets, and `pax-app.json`. Installers, signing,
+Windows App Runtime, and Linux system libraries are separate.
 
-Windows Release packages omit native SDK debug symbols and linker intermediates
-(`.pdb`, `.ilk`, `.exp`, `.lib`, and `.obj`). These remain in the SDK directory
-for debugging or relinking. Runtime DLLs and their resource files stay in the
-package; Debug packages retain the full SDK contents.
+Windows release packages omit SDK debug symbols and linker intermediates.
+For a launcher and UI in one Cargo package, available application PDBs are
+saved under `.pax/build/<mode>/windows-symbols/cartridge/` and `launcher/`.
+Add both directories to your debugger; useful line information also requires
+a build profile that retains debug information.
 
-For Windows projects whose launcher and UI library share one Cargo package,
-the CLI preserves the selected cartridge before building the launcher. Available
-application PDBs are kept beside the runtime package in
-`.pax/build/<debug-or-release>/windows-symbols/cartridge/` and `launcher/`.
-These separate directories preserve both symbol files when Cargo gives them
-the same filename. Add both directories to your debugger's symbol search path.
-A successful build replaces the diagnostic directory, removing previously
-published symbol files whose corresponding PDB output is absent.
-PDBs are optional and are not added to the runtime package. This preservation
-does not yet apply to a separately packaged cartridge or direct Cargo builds;
-Cargo's same-name output warning may still appear. Useful private function and
-line diagnostics require a profile that retains debug information; preserving
-a stripped Release PDB alone does not restore that information.
+`PAX_HOST_SDK_DIR` selects a prebuilt native SDK. Its platform, architecture,
+and Debug/Release profile must match. Otherwise the build compiles the bundled
+host sources.
 
-`PAX_HOST_SDK_DIR` selects an explicitly prebuilt native SDK directory for Cargo
-and CLI packaging. Match its platform, architecture, and Debug/Release profile.
-Without this override, the build compiles the bundled native host sources.
-
-For a direct Cargo build, compile both application targets from the application
-package directory before launching the executable, for example:
+For direct Cargo execution, build both targets before launching, using your
+binary's name:
 
 ```sh
-cargo build --lib --bin native-desktop-smoke
+cargo build --lib --bin my-app
 ```
 
-Run the resulting executable from Cargo's output directory. `cargo run` alone
-may leave an older cartridge beside a rebuilt launcher; identity validation
-rejects this mismatch. Direct Cargo does not start the template reload server.
-On Windows, the executable also needs an application manifest declaring Windows
-10/11 compatibility, PerMonitorV2 DPI awareness, and a top-level
-`assemblyIdentity`. CLI packages merge the compatibility and DPI declarations
-using `mt.exe`, preserving an authored identity and UAC settings. If the
-identity is absent, the CLI supplies a stable launcher identity and a four-part
-version derived from the Cargo package version, then validates the complete
-manifest. Incompatible DPI settings or conflicting identity/UAC declarations
-fail packaging.
+Launch from Cargo's output directory. `cargo run` alone can leave a stale
+cartridge beside a rebuilt launcher, which identity validation rejects.
+Direct Cargo does not start template reload.
 
-Direct Cargo applications must embed a complete manifest in their own
-executable; see the fixture's `build.rs` and `app.manifest`. The host's early DPI
-setup does not replace these declarations. The repository's
-`pax-compiler/files/windows-launcher.manifest` is only a compatibility/DPI
-fragment for merging, not a complete application manifest.
+A Windows executable also needs a manifest declaring Windows 10/11 compatibility,
+PerMonitorV2 DPI awareness, and an `assemblyIdentity`. CLI packaging merges
+these declarations and checks for conflicts. Direct Cargo builds must embed
+a complete manifest themselves; see the fixture's `build.rs` and `app.manifest`.
 
 #### Optional GTK 4.22 runtime package
 
-The repository's `scripts/package-linux-flatpak.py` wraps an existing **x86_64
-Linux Release package** in a local Flatpak bundle using GNOME Platform 50. Run
-the helper on Linux with Python 3.11 or later and Flatpak installed. This
-lets the application use GTK 4.22 without replacing the distribution's GTK.
-It does not rebuild the Rust application or download an SDK. The ordinary
-system-library package remains available. This wrapper is experimental: the
-generated fixture bundle passed native controls, assets, keyboard, IBus/AT-SPI,
-scrolling, resize, and resource-retirement checks on Ubuntu 24.04/NVIDIA T4 with
-GTK 4.22.5. Its native Wayland GPU path also passed under headless Weston;
-physical Wayland input and other distributions/drivers remain unqualified.
+The repository's `scripts/package-linux-flatpak.py` wraps an existing x86_64
+Linux release package in a local Flatpak bundle using GNOME Platform 50.
+This supplies GTK 4.22 without replacing the distribution's GTK. Run it on
+Linux with Python 3.11+ and Flatpak; it does not rebuild the Rust application.
 
 Install Flatpak and the appropriate desktop portal through your distribution,
-then install the signed runtime for your user:
+then install the runtime:
 
 ```sh
 flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
@@ -1137,165 +679,127 @@ flatpak install --user flathub org.gnome.Platform//50
 flatpak info --user --show-commit org.gnome.Platform/x86_64/50
 ```
 
-Graphics extensions must match the host driver. Flatpak supplies the runtime's
-userspace libraries; it cannot supply a missing kernel GPU capability. The
-October 16, 2026 T4 pilot used GTK 4.22.5 with the matching NVIDIA extension.
-Its cold Flatpak installation occupied about **3.4 GB**, including automatically
-selected graphics and codec extensions, alongside a 19 MB application payload.
-Existing Flatpak applications can share these dependencies. This measurement
-does not establish the footprint on other drivers or distributions.
-
-Record the installed runtime checksum above and review it as part of application
-qualification. Pass that expected checksum when packaging; a different installed
-runtime makes the helper fail before producing output. For example, with the
-October 18 pilot's qualified checksum and a fixed application-build timestamp:
+Graphics extensions must match the host driver. Review the installed runtime
+checksum reported above, then pass it and a fixed Unix timestamp for your build:
 
 ```sh
 python3 scripts/package-linux-flatpak.py \
   --package examples/fixtures/native-desktop-smoke/.pax/build/release/linux \
   --launcher native-desktop-smoke \
   --app-id org.paxlang.NativeDesktopSmoke \
-  --runtime-commit 7e410fa0d429fcc34f2ddd0d9b6224f1435d8640fb9759801db4f02700542353 \
-  --timestamp 1792141200 \
+  --runtime-commit YOUR_REVIEWED_RUNTIME_COMMIT \
+  --timestamp YOUR_BUILD_UNIX_TIMESTAMP \
   --output /tmp/pax-flatpak-package
 flatpak install --user /tmp/pax-flatpak-package/org.paxlang.NativeDesktopSmoke.flatpak
 flatpak run --branch=pilot org.paxlang.NativeDesktopSmoke
 ```
 
-The helper exports the `pilot` branch; select it explicitly when launching or
-inspecting an installation that also has another branch of the same app.
+Replace both placeholders. Use a fresh output directory; the helper records
+inputs and checksums and exports the `pilot` branch. It does not install or
+publish the bundle. A runtime checksum mismatch stops packaging, but installed
+applications follow runtime branch updates and need regression testing.
 
-Use a fresh output directory. It contains the bundle, local repository, input
-hashes, runtime provenance, application commit, and bundle checksum. The helper
-never installs or publishes the bundle. Compare `appCommit` in `result.json` to
-identify the exported application contents. Two pilot builds produced identical
-application commits and input inventories, but different bundle checksums because
-the bundle container includes its creation time. Byte-identical bundle
-reproduction, reproducible source builds, and a signed distribution channel are
-not established.
-
-The runtime checksum records the packaging environment. Flatpak applications
-depend on a runtime **branch**, so installed runtime updates still require
-regression testing; the bundle does not freeze GTK to that checksum.
-Installing a local bundle can also update its runtime dependencies. For a
-qualification run against an already installed runtime and graphics extensions,
-add `--no-deps --no-related` to `flatpak install` and record the runtime checksum
-again before testing. Those options do not install missing dependencies.
-
-The wrapper grants GPU, IPC, Wayland, and fallback X11 access. It grants no
-network, home-directory, or general session-bus access. Applications needing
-additional resources require an explicit permission and portal design. The
-existing native-host, GPU, and composition limits still apply.
+The wrapper permits GPU, IPC, Wayland, and fallback X11 access, with no network,
+home-directory, or general session-bus access. Apps needing more require their
+own permissions and portal integration. GPU/driver requirements still apply.
+See the [Linux host checks](https://github.com/paxdotdev/pax/blob/main/pax-host/native/linux/README.md#installed-flatpak-packages)
+for the tested configurations.
 
 ### Current desktop limits
 
-Start with plain Text, Textbox, Button, Checkbox, Slider, Dropdown, RadioList,
-Frame, Scroller, and EventBlocker. Additional
-control families and rich text behavior do not have full parity; see
-[native-control support](user-interface-controls.md#current-support).
-The default Roboto font is bundled for offline text and controls. Other fonts
-must use explicit system families or bundled files; general remote font sources
-are not supported. See
-[desktop fonts](text-fonts-images.md#fonts-on-windows-and-linux).
+- **Controls and text:** availability varies by host. Check the
+  [control catalog](user-interface-controls.md#current-support),
+  [desktop fonts](text-fonts-images.md#fonts-on-windows-and-linux), and
+  [image-loading limits](text-fonts-images.md#native-images-and-target-boundaries).
+- **Scrolling and input:** native editors have their own focus paths. Nested
+  scrollers can consume same-axis wheel input at their boundaries; precision
+  touchpads, touchscreens, and mixed-DPI monitor transitions need further
+  testing. See [keyboard delivery](event-handling-rust.md#keyboard-delivery) and
+  [scroll events](scrolling-viewports.md#position-versus-scroll-events).
+- **Compositing:** translucent vectors over native controls use approximate
+  punch-through blending. See [coverage limits](compositing-effects.md#coverage-has-limits).
+  Under prolonged Windows presentation backpressure, scene hit testing can use
+  newer geometry than the displayed frame.
+- **Lifecycle:** GPU device loss is not recovered automatically. Linux cleanup
+  can remain pending if the driver cannot confirm completed work. Validate
+  sustained animation, resizing, and shutdown on the intended hardware.
+- **Hosting and navigation:** these packages support standalone windows;
+  native embedding remains Apple-only. Relative navigation updates the app's
+  location, while external URIs use the OS launcher. Native routing does not
+  register OS deep links or add browser history; see [native locations](routing.md#native-locations).
 
-For canvas `Image`, Windows queues bursts beyond eight active decoders while
-retaining its 32 MiB decoded-pixel limit per image; Linux decoding currently
-runs on the GTK thread. See [image loading](text-fonts-images.md#image-sources)
-for canvas loading and memory boundaries. The separate
-[`NativeImage` loaders](text-fonts-images.md#native-images-and-target-boundaries) are asynchronous on
-both hosts and have their own limits, including an unresolved intermittent
-Windows image-loading failure.
+<a id="experimental-android"></a>
 
-Canvas keyboard events and native editor input follow separate focus paths.
-See [keyboard delivery](event-handling-rust.md#keyboard-delivery) for shortcuts,
-default prevention, and the boundary with platform text entry.
+## Android (alpha)
 
-Windows services native input, resize, and normal close between runtime frames
-even during continuous property publication. Property wakeups are coalesced
-behind native UI work so they cannot form an uninterrupted chain of frame
-callbacks. An expensive runtime frame can still delay interaction; this
-scheduling behavior does not establish a frame-rate guarantee.
+The `android` target packages ARM64 applications with native controls and WGPU
+Vulkan rendering. It requires Android 10 (API 29) or newer and a Vulkan adapter
+accepted by WGPU. Current rendering checks use an API 36 ARM64 emulator;
+older systems and physical-device GPUs need testing for your application.
 
-Windows represents finite negative native viewport or scroller-content dimensions
-as zero-sized native regions. Linux also normalizes negative scroller-content
-dimensions to an empty native box, at least as large as its nonnegative viewport.
-A responsive expression such as `{100% - 28px}`
-can temporarily become negative when its parent collapses; the native region
-expands again when the computed size becomes positive. This adaptation does not
-rewrite the application's properties. Nonfinite scroller-content sizes remain
-errors; Linux also rejects extents that exceed GTK's integer dimension range.
+Install SDK platform 36, build-tools 36.0.0, platform-tools, NDK r28 or newer,
+JDK 17 or newer, and Python 3. Set paths to your installed toolchains:
 
-Windows Scroller uses a WinUI `ScrollViewer` adapter. It forwards
-raw mouse-wheel input to Pax before native defaults and retains the original
-native event when an axis with no travel declines it, so a vertical ancestor
-can handle input over a horizontal-only child. Native mandatory snapping uses
-`IScrollSnapPointsInfo`; no ancestor offsets are changed manually. Server 2022/T4
-checks cover native axis routing, snapping, masking, clipping, retained placement,
-rich text, and default prevention in visible and captured native controls.
-Ordinary Debug and default baked Release Rust-callback wheel fixtures each
-passed 121 assertions across 14 cases with 30 native observations and normal
-retirement. Both used the ordinary CLI and automatic SDK without an override,
-including the DX12 cache-budget and startup-subtiming changes. Fresh snapping
-fixtures on that same core passed 36 checks each in ordinary Debug
-and workspace-default baked Release (opt-level `z`, LTO on, one codegen unit),
-using the ordinary CLI and automatic embedded SDK without an override.
+```sh
+rustup target add aarch64-linux-android
+export ANDROID_HOME=/path/to/Android/sdk
+export ANDROID_NDK_HOME=/path/to/android-ndk
+export JAVA_HOME=/path/to/jdk
+pax-cli build --target android
+pax-cli run --target android
+```
 
-The bundled website is a desktop robustness fixture. Its acceptance probes
-exercise the authored calculator and Paxflix routes, graph wheel and drag,
-gallery input, exact native source text across six drawers, route retirement,
-and return-home scrolling. The homepage's calculator and Paxflix previews are
-images; their links open the live demos. Separate probes cover native text
-selection and clipboard copy, code scrolling, responsive resize, and timed
-traversal. Qualification is tied to an exact source snapshot and package;
-these named scenarios do not establish exhaustive whole-website behavior or
-performance on other machines.
-The [Windows probe guide](https://github.com/paxdotdev/pax/blob/main/tests/src/native-platform-probes/windows/README.md#website-acceptance-workload)
-records exact package provenance, profiles, scope and measurement limits.
-A nonempty inner viewport currently consumes same-axis wheel input at its start
-or end; reversing direction scrolls that inner viewport again. Precision touchpads,
-touchscreens, open native popups, and Windows client versions still need
-qualification. See [wheel and movement limits](scrolling-viewports.md#position-versus-scroll-events)
-and [native-mask coverage](compositing-effects.md#coverage-has-limits).
+Start an ARM64 emulator or connect an `adb` device first. `run` installs and
+launches the app; `ANDROID_SERIAL` selects among connected devices. The CLI
+uses SDK tools directly, without Gradle, and does not install SDK components
+or start an emulator.
 
-These hosts retain the alpha-only punch-through approximation used by the
-web and Apple chassis. Translucent vectors overlapping native controls can be
-attenuated twice, making their colors appear too faint or revealing the wrong
-background contribution. This is a known limitation of the initial desktop
-targets; opaque occlusion and native input checks do not establish exact
-fractional blending. See [coverage limits](compositing-effects.md#coverage-has-limits)
-for a concrete color example and guidance on avoiding affected overlaps.
+| Build | Output under `.pax/build/android/` |
+| --- | --- |
+| Debug | `debug/app-debug.apk`, signed for local development |
+| Release | `release/app-unsigned.apk` |
+| Local release run | `release/app-development.apk`, signed with a development key |
 
-Both hosts bound export storage and apply backpressure while retained frames
-are in use. Scroller vector tiles acquire GPU backing only near the window and
-their ancestor clips, with a 384-pixel warm margin. Leaving that region releases
-the backing surfaces; returning recreates and repaints them. This does not
-unmount native controls or application state. Layers with content that escapes
-its scroller's clip domain retain their ordinary tile plan conservatively, so
-this optimization does not guarantee a fixed total surface count for every scene.
-Device loss is not recovered automatically. If the Linux driver
-cannot prove that a GPU operation completed, cleanup can remain pending while
-its resources stay retained. Linux's
-logical texture quotas do not establish a strict physical-driver-memory bound
-for outstanding GTK compositor reads. The shared renderer budgets its CPU
-geometry history by retained allocation capacity, including unused reserved
-space. This cache budget is not a limit on total process memory: visible-node
-geometry, allocator and driver pools, and screenshot capture have separate
-costs. For sustained-memory qualification, compare animated, paused, and resumed
-intervals without screenshot readback, then test capture separately. See
-[native timing and memory measurement](how-pax-runs.md#native-render-phase-timings)
-for the measurement limits. Validate sustained animation, resize,
-shutdown, input methods, and accessibility with the drivers and operating
-systems intended for distribution. The initial desktop workflow supports
-standalone windows. `pax_kit::Application::mount` remains Apple-only; the
-lower-level GTK mounting path has not been qualified. `Link` and
-`ctx.navigate_to` update the in-app location for current-target relative paths;
-absolute external URIs use the operating system's launcher. Native routing
-does not add a browser history stack or OS deep-link registration. See
-[native locations](routing.md#native-locations) for relative-path and encoding
-behavior. Under prolonged Windows publication
-backpressure, generic scene-pointer hit testing can observe newer runtime
-geometry than the displayed frame; native controls retain their stable event
-IDs. This input/presentation gap remains a qualification limit.
+Release builds use a baked program and omit development services. Configure
+packaging in `Cargo.toml`:
+
+```toml
+[package.metadata.pax.android]
+application_id = "com.example.myapp"
+version_code = 1
+min_sdk = 29
+target_sdk = 36
+compile_sdk = 36
+build_tools = "36.0.0"
+permissions = ["android.permission.INTERNET"]
+icon = "assets/icon.png"
+system_bar_icons = "dark"
+format = "both"
+```
+
+The Cargo version supplies `versionName`; `version_code` must be between 1 and
+2100000000. SDK versions must satisfy `29 <= min_sdk <= target_sdk <= compile_sdk`.
+The common `title` supplies the application label. Omit `icon` for Android's
+default, or provide an existing image. Permissions default to Internet access;
+use `[]` for an offline app. `system_bar_icons` selects `dark` or `light` icons
+without changing bar backgrounds; omitting it keeps the Android theme default.
+
+`format` accepts `apk` (default), `aab`, or `both`. App Bundles require
+`PAX_ANDROID_BUNDLETOOL` pointing to `bundletool-all.jar`. For signed release
+output, supply `PAX_ANDROID_KEYSTORE`, `PAX_ANDROID_KEY_ALIAS`,
+`PAX_ANDROID_STORE_PASSWORD`, and `PAX_ANDROID_KEY_PASSWORD` in the build
+environment. This produces `app-release.apk` and/or `app-release.aab`.
+Keep signing secrets outside source control. Local `run` uses its separate
+development key; store submission is a separate step.
+
+Configuration recreation retains application state. Backgrounding suspends
+display frames; process death requires application-owned persistence.
+Debug sessions support [template reload and inspection](developer-workflow.md#target-support-and-restart-boundaries);
+Rust changes require rebuilding. Native embedding, video, photo picking, and
+Apple glass controls are unsupported. Input methods, accessibility, and
+performance still need physical-device testing. See
+[Android fonts and assets](text-fonts-images.md#fonts-on-android) and
+[compositing limits](compositing-effects.md#coverage-has-limits).
 
 ## Build for Apple platforms
 
@@ -1474,7 +978,7 @@ configuration portable between workstations.
 
 | Key | Applies to | Meaning |
 | --- | --- | --- |
-| `title` | Common, web, Apple | Browser title or Apple display name; defaults to the Cargo package name |
+| `title` | Common, web, Apple; common value on Android | Browser title or application label; defaults to the Cargo package name |
 | `icon` | Common, web, Apple | Image used for generated icons, including the fallback web favicon |
 | `favicon` | Web | Explicit favicon file; takes priority over icon-derived favicon generation |
 | `background_color` | Web | Opaque `#RGB` or `#RRGGBB` host background, painted from inline HTML before JavaScript/Wasm loads |
@@ -1506,13 +1010,8 @@ supply defaults and public URLs; they do not enumerate parameterized pages.
 
 ### Apple property lists and entitlements
 
-Use Apple's exact keys in the target's `info_plist` and `entitlements` tables.
-There is no networking-only allowlist: a new Apple key normally needs no Pax
-compiler change. Pax preserves value types and writes actual XML property lists
-for Xcode to process and sign.
-
-For example, an app that connects to and hosts a TCP service on macOS can opt
-into both sandbox permissions:
+Use Apple's exact keys and value types in `info_plist` and `entitlements`.
+For macOS network access, for example:
 
 ```toml
 [package.metadata.pax.macos.entitlements]
@@ -1520,15 +1019,13 @@ into both sandbox permissions:
 "com.apple.security.network.server" = true
 ```
 
-Quote dotted entitlement keys so TOML treats each as one key. Client access
-permits outgoing TCP connections; server access permits listening for incoming
-connections. Once connected, both directions can send and receive. The generated
-macOS host retains its default sandbox and user-selected read-only file access;
-network access is opt-in. Async Workbench uses both network entitlements for its
-loopback TCP exercise. Verify networking in the signed release application:
-the unsigned debug host does not exercise the same sandbox restrictions.
+Quote dotted keys. Client permission allows outgoing connections; server
+permission allows listening. Both directions can send and receive once connected.
+The generated macOS host enables App Sandbox and user-selected read-only file
+access by default. Check permissions in the signed release app; the unsigned
+debug host does not exercise the same restrictions.
 
-An iOS app that discovers nearby services and uses universal links might declare:
+An iOS app using local service discovery and universal links might declare:
 
 ```toml
 [package.metadata.pax.ios.entitlements]
@@ -1539,16 +1036,12 @@ NSLocalNetworkUsageDescription = "Find and connect to nearby devices."
 NSBonjourServices = ["_example._tcp"]
 ```
 
-These are independent examples, not required settings for every async app.
-Associated domains also need the corresponding website association file.
-macOS client/server sandbox entitlements are not an iOS networking switch.
-Local-network privacy applies beneath the networking API, including Tokio;
-some multicast/broadcast operations need a separate entitlement. The mobile
-debug host adds a local-network usage description for the development connection
-when the app has not supplied one; release builds do not add that description.
+Associated domains also need a website association file. macOS networking
+entitlements do not apply to iOS. The mobile debug host adds a local-network
+usage description for its development connection if the app has none;
+release builds do not.
 
-To keep a larger dictionary in an authored file, or use native plist dates or
-binary data, specify a file beside the inline table:
+Larger dictionaries, plist dates, and binary data can live in authored files:
 
 ```toml
 [package.metadata.pax.ios]
@@ -1559,57 +1052,35 @@ entitlements_file = "apple/App.entitlements"
 NSCameraUsageDescription = "Scan the setup code on your device."
 ```
 
-Files must have dictionary roots and can use XML or binary plist encoding.
-They are overlays on the host's defaults, not complete replacement app manifests.
-TOML date/time literals are rejected; use a plist file for dates. Paths resolve
-relative to the directory containing the project's `Cargo.toml` unless absolute.
-Rebuild and relaunch after changing metadata or either source file.
+Files must have dictionary roots and may use XML or binary encoding. Paths
+resolve relative to `Cargo.toml`. Rebuild after metadata or file changes.
+Pax applies these overlays in order, with later values winning:
 
-Precedence is applied in this order, with later values winning:
-
-1. The copied native host's defaults.
+1. Native host defaults.
 2. Common `info_plist_file`, then common `info_plist`.
-3. The target's file, then its inline table. For iPadOS, apply the iOS file/table
-   first, followed by the iPadOS file/table.
+3. Target file, then target table. iPadOS applies iOS values before its own.
 
-Each override replaces the **whole top-level value**. Arrays are not concatenated
-and dictionaries are not recursively merged. An empty array or dictionary can
-clear an inherited collection; there is no key-deletion marker. Entitlements
-must live under `macos`, `ios`, or `ipados`; there is no common entitlements table
-that silently applies platform-specific permissions to every Apple target.
+Overrides replace whole top-level values: arrays are not concatenated and
+nested dictionaries are not merged. Empty collections clear inherited ones;
+there is no deletion marker. Entitlements belong under `macos`, `ios`, or
+`ipados`, not the common table. Use plist files for dates; TOML dates are rejected.
 
-Pax rejects authored entries for managed fields: `CFBundleIdentifier` uses
-`bundle_identifier`; `CFBundleName` and `CFBundleDisplayName` use `title`;
-`CFBundleShortVersionString` uses `marketing_version`; `CFBundleVersion` uses
-`build_number`. The host owns `CFBundleExecutable` and `CFBundlePackageType`.
-Application/team identifiers and debugger-access entitlements are owned by
-Xcode signing and provisioning. Conflicts are diagnosed in both source files
-and inline tables, including entries that another layer would override.
+Set identity through `bundle_identifier`, `title`, `marketing_version`, and
+`build_number`. Pax rejects direct overrides of their corresponding managed
+plist fields. Executable/package fields belong to the host; application/team
+identifiers and debugger access belong to Xcode signing.
 
-Configuration support does not imply that every capability has native Pax
-integration. Usage descriptions still need runtime authorization; restricted
-entitlements still need compatible signing/provisioning; background modes still
-need the native lifecycle APIs. In particular, enabling Tokio does not keep an
-iOS application executing after suspension. Privacy manifests are separate
-`PrivacyInfo.xcprivacy` resources and are not generated by these tables.
+Permission descriptions do not request runtime authorization or supply missing
+native APIs. Restricted entitlements need matching provisioning, and background
+modes need native lifecycle support. Privacy manifests are separate resources.
+See Apple's [entitlement keys](https://developer.apple.com/documentation/bundleresources/entitlements),
+[property-list keys](https://developer.apple.com/documentation/bundleresources/information-property-list),
+[local-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy),
+and [privacy manifests](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files).
 
-Use Apple's references for platform availability, types, allowed values, and
-additional requirements:
-
-- [Entitlement keys](https://developer.apple.com/documentation/bundleresources/entitlements)
-- [Information Property List keys](https://developer.apple.com/documentation/bundleresources/information-property-list)
-- [Configuring the macOS App Sandbox](https://developer.apple.com/documentation/xcode/configuring-the-macos-app-sandbox)
-- [Local-network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)
-- [Background execution modes](https://developer.apple.com/documentation/xcode/configuring-background-execution-modes)
-- [Code signing and provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles)
-- [Privacy manifest files](https://developer.apple.com/documentation/bundleresources/privacy-manifest-files)
-
-The generated source files are under `.pax/interface/macos/pax-app-macos/pax-app-macos/`
-or `.pax/interface/ios/pax-app-ios/pax-app-ios/`: `Info.plist` and
-`pax_app_macos.entitlements` or `pax_app_ios.entitlements`. Keep authored inputs
-outside `.pax`, which is recreated during builds. An ejected Apple interface
-must retain these files and wire its app target's `INFOPLIST_FILE` and
-`CODE_SIGN_ENTITLEMENTS` to them, with `GENERATE_INFOPLIST_FILE = NO`.
+Keep authored files outside `.pax`. An ejected Apple interface must connect
+its generated `Info.plist` and entitlements file to `INFOPLIST_FILE` and
+`CODE_SIGN_ENTITLEMENTS`, with `GENERATE_INFOPLIST_FILE = NO`.
 
 ### Application icons
 
@@ -1625,35 +1096,21 @@ override is supplied.
 
 ## Apple distribution
 
-Pax currently builds local macOS/iOS app bundles. Full production packaging and
-App Store publication have not been validated end to end on either platform.
-Treat the current bundles as inputs to a distribution workflow that still needs
-to be completed and qualified, not as a finished store-delivery pipeline.
+Pax builds local macOS, iOS, and iPadOS bundles. Production distribution has
+not been validated end to end; the CLI does not archive, upload, or notarize them.
 
-For macOS, finish the signing and distribution configuration appropriate to
-your audience. Direct distribution commonly uses Developer ID signing and
-notarization; store distribution follows the App Store process. Apple's
+For macOS, complete the signing and distribution steps for your audience:
+Developer ID signing and notarization for direct distribution, or the App Store
+workflow. For iOS/iPadOS, complete archive/export, distribution signing,
+provisioning, and upload. See Apple's
 [distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
-and [notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
-own those platform steps. Pax does not upload an archive or notarize the
-application for you.
+and [notarization guide](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution).
 
-For iOS and iPadOS, the CLI completes the local release app build and can
-development-sign and launch it on a selected device. Distribution still
-requires the appropriate Apple archive/export, distribution signing,
-provisioning, and upload workflow. A successful local release run does not
-establish TestFlight or App Store readiness.
-
-The generated mobile Xcode project is currently at
-`.pax/interface/ios/pax-app-ios/pax-app-ios.xcodeproj`; shared Swift packages
-and cartridge framework files are under `.pax/interface/common/`. These are
-generated working files and can be overwritten by later builds.
-
-A custom native host or manual Xcode integration requires its own release,
-resource, signing, and device validation. There is no verified end-to-end
-macOS or mobile App Store distribution recipe in this chapter yet. If TestFlight or App Store
-delivery is required for your project, plan and verify that distribution step
-separately from the CLI's local release workflow.
+The generated mobile project is
+`.pax/interface/ios/pax-app-ios/pax-app-ios.xcodeproj`, with shared packages and
+cartridge frameworks in `.pax/interface/common/`. Later builds can overwrite
+these files; keep authored configuration in project metadata or a customized
+interface. Verify distribution separately from a successful local release run.
 
 ## Before sharing a build
 
@@ -1665,13 +1122,10 @@ separately from the CLI's local release workflow.
 - Check application title, icon, version, and Apple identity/signing where applicable.
 - Keep one complete previous release and a repeatable build procedure.
 
-The shortest shipping loop is a small one: build, serve or install the artifact,
-exercise the important behavior, and repeat that check after deployment.
-
 ## Read more
 
-- [Getting Started](getting-started.md) — installation and a first successful run.
-- [Developer Workflow and Tools](developer-workflow.md) — editing, reload, and inspection.
-- [Routing](routing.md) — URL-driven UI and navigation.
-- [Text, Fonts, and Images](text-fonts-images.md) — media sources and loading behavior.
-- [How Pax Runs](how-pax-runs.md) — runtime, rendering backends, and release behavior.
+- [Getting Started](getting-started.md): installation and a first successful run.
+- [Developer Workflow and Tools](developer-workflow.md): editing, reload, and inspection.
+- [Routing](routing.md): URL-driven UI and navigation.
+- [Text, Fonts, and Images](text-fonts-images.md): media sources and loading behavior.
+- [How Pax Runs](how-pax-runs.md): runtime, rendering backends, and release behavior.
