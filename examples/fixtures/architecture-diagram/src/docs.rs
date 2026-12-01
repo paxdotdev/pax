@@ -373,8 +373,8 @@ pub fn for_part(id: &str) -> &'static [DocRef] {
         ],
         "present.patch" => &[
             DocRef {
-                title: "Accessibility & native controls",
-                page: "accessibility-native-controls",
+                title: "User interface controls",
+                page: "user-interface-controls",
             },
             DocRef {
                 title: "API · Native messages",
@@ -569,8 +569,8 @@ pub fn for_part(id: &str) -> &'static [DocRef] {
         ],
         "chassis.native" => &[
             DocRef {
-                title: "Accessibility & native controls",
-                page: "accessibility-native-controls",
+                title: "User interface controls",
+                page: "user-interface-controls",
             },
             DocRef {
                 title: "Text, fonts & images",
@@ -615,8 +615,8 @@ pub fn for_part(id: &str) -> &'static [DocRef] {
                 page: "compositing-effects",
             },
             DocRef {
-                title: "Accessibility & native controls",
-                page: "accessibility-native-controls",
+                title: "User interface controls",
+                page: "user-interface-controls",
             },
             DocRef {
                 title: "How Pax runs",

@@ -59,8 +59,8 @@ the widget but currently clears its selection; immediate and batched placement
 have the same behavior. Native
 masks use GSK paths and alpha masks; picking checks the same paths, so fully
 opaque vector occlusion passes input through and fractional occlusion retains
-native interaction. **The experimental v0 deliberately retains the existing
-web/Apple alpha-mask approximation for fractional visual composition:** the
+native interaction. **The alpha host retains the existing web/Apple alpha-mask approximation
+for fractional visual composition:** the
 actual fixture's 50% yellow vector over a white Textbox produces RGB
 `[251, 235, 201]` instead of `[247, 215, 148]` in both Debug and Release. The
 vector is already blended in the GPU tile, then the inverse native alpha mask

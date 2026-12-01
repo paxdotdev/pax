@@ -881,4 +881,4 @@ Continue with [Primitives](primitives.md) for custom runtime elements, or
 <a id="document-extraction-contracts"></a>
 
 For components that project their children through Rust, see
-[Component contracts for reader content](accessibility-native-controls.md#component-contracts-for-reader-content).
+[Component contracts for reader content](accessibility.md#component-contracts-for-reader-content).

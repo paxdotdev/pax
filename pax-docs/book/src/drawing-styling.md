@@ -4,10 +4,8 @@
 <!-- summary: Shapes, color, strokes, gradients, reusable visual settings, paths, SVG, and lighting. -->
 <!-- tags: drawing, styling, gradients, paths, svg, materials -->
 
-A few drawing decisions can give a small interface a recognizable character:
-a warm surface, a fine outline, a generous corner, a line that guides the eye.
-Pax's vector elements let you make those decisions in the same template that
-positions your text and controls.
+Pax's vector elements let you draw shapes, outlines, and gradients in the same
+template that positions your text and controls.
 
 This chapter builds on [Layout](layout-responsiveness.md) and
 [PAXEL](data-binding-expressions.md). The examples can go inside a component's
@@ -71,13 +69,13 @@ leaves one-quarter opacity for that paint.
 `hsl(150deg, 30%, 45%)` describes hue, saturation, and lightness;
 `hsla(150deg, 30%, 45%, 50%)` adds alpha. Named colors such as `WHITE`, `BLACK`,
 `BLUE`, and `TEAL` are convenient palette values. The colored names use Pax's
-palette—`RED`, for example, is not a synonym for `rgb(255, 0, 0)`. Use explicit
+palette: `RED`, for example, is not a synonym for `rgb(255, 0, 0)`. Use explicit
 channels when matching a design precisely. `TRANSPARENT` provides clear paint.
 
 For a vector, `fill` paints the interior and `stroke` paints its outline.
 An omitted fill uses one SLATE layer; an omitted stroke is an empty stack.
-Set `fill=[]` when you want only an outline. `fill=TRANSPARENT` also retains
-its existing meaning: one transparent fill layer.
+Set `fill=[]` when you want only an outline. `fill=TRANSPARENT` supplies one
+transparent fill layer.
 
 Opacity on a container also affects its descendants. The behavior of
 overlapping children and native elements belongs to
@@ -87,9 +85,8 @@ limits, covered in [Text and fonts](text-fonts-images.md#display-text).
 
 ## Paint layers
 
-`Paint` supplies color: a solid, linear gradient, radial gradient, mesh gradient, or a mixture
-produced by a transition. A `Fill` supplies an interior layer; a `Stroke`
-supplies an outline layer. Both own `paint`, `material`, and `opacity`.
+`Paint` supplies a solid color or gradient. A `Fill` supplies an interior layer;
+a `Stroke` supplies an outline layer. Both have `paint`, `material`, and `opacity`.
 Rectangle, Ellipse, and Path accept ordered lists for `fill` and `stroke`.
 Line and Handwriter accept a stroke list. The property names stay singular.
 
@@ -107,15 +104,13 @@ Index zero is on top within each list, matching element ordering. Every stroke
 is above every fill. The thin white outline here overlays the wider gradient.
 `fill=RED`, `fill={paint: RED}`, `fill=Fill {paint: RED}`, and `fill=[RED]`
 are equivalent. Mix paints and typed or untyped layer objects in one flat list.
-Use `[]` for no layers; nested lists, `None`, and mixing Fill with Stroke objects
-are errors. Bindings and settings use the same conversions; see
+Use `[]` for no layers. Bindings and settings use the same conversions; see
 [appearance values](data-binding-expressions.md#appearance-values).
 
 Each layer defaults to SLATE paint, unlit material, and opacity 1. Stroke also
 defaults to width 1px, butt caps, and miter joins. Handwriter's omitted stroke
 remains one black 3px round stroke; an explicit stroke replaces that default.
-Nonpositive widths draw nothing; nonfinite widths or opacity draw nothing and
-emit a development diagnostic. Finite opacity is clamped to [0, 1].
+Nonpositive widths draw nothing. Opacity is clamped to 0–1.
 
 Layer opacity multiplies paint alpha before source-over composition. Element
 opacity then fades the completed appearance once. Two opaque fills on an
@@ -123,18 +118,14 @@ element at 50% opacity give 50% alpha; two fills each at 50% layer opacity give
 75% alpha. Material is per layer and uses the element's lighting context.
 Blend modes and interleaving fills with strokes are not exposed yet.
 
-Paint coordinates use the complete local shape after smoothing, before stroke
-expansion or reveal trimming. Percentage and pixel endpoints include that
-bounds' origin. Stroke width, caps, joins, and reveal progress do not move the
-paint. A zero-width or zero-height domain expands that axis symmetrically to
-1px solely for sampling; empty geometry still draws nothing. Transforms carry
-paint and geometry together. This applies to all layers of a Path, including
-its subpaths, and to Handwriter's complete generated path.
+Paint coordinates follow the complete local shape after smoothing. Changing
+stroke width or reveal progress does not move the paint. Transforms carry
+paint and geometry together. A Path's subpaths share one paint domain.
 
 Native Text and controls retain their single-paint interfaces and existing
 solid-color limitations. They do not acquire appearance stacks or materials.
 Vello CPU supports vector layers, linear/radial gradient paints and alpha masks.
-Lighting materials use their unlit base paint. See
+Lighting materials use their base paint without lighting. See
 [CPU effect fallbacks](compositing-effects.md#cpu-effect-fallbacks) for authored alternatives.
 
 ### Migrating existing drawing code
@@ -144,8 +135,8 @@ Rename the old paint enum's constructors from `Fill::...` to `Paint::...`.
 Move primitive `material` onto each fill/stroke layer that should use it.
 In Rust, vector properties now hold `Vec<Fill>` and `Vec<Stroke>`;
 `Stroke::default()` means a 1px stroke, so use an empty vector for absence.
-Element opacity now applies once after the layers are assembled. Applications
-must rebuild rich and baked cartridges with the matching compiler/runtime.
+Element opacity now applies once after the layers are assembled. Rebuild the
+application after updating.
 
 ## Outlines and corners
 
@@ -245,10 +236,8 @@ There is no separate stop-opacity field. A translucent gradient over a
 surface can supply a highlight while preserving the underlying color.
 
 Fills also participate in [automatic settings transitions](animation-motion.md#automatic-settings-transitions).
-Gradient changes crossfade the two sampled paints, even with different stop
-counts or positions; transparent stops preserve their alpha. Solid colors
-interpolate their RGBA channels. This paint behavior does not require isolated
-group compositing or change how neighboring elements blend with each other.
+Gradient changes crossfade the two paints, even with different stop counts or
+positions. Solid colors interpolate their RGBA channels.
 
 ### Radial gradients
 
@@ -276,24 +265,17 @@ The 0% stop is at the focus; the 100% stop lies on the outer circle. Moving the
 focus creates directional highlights. A focus outside the outer circle creates
 a cone of paint, with transparent pixels outside that cone. Rotation, reflection,
 shear, and nonuniform scaling transform the whole gradient with its shape.
-GPU color fills and painted alpha masks share the same radial sampler; Vello CPU
-resolves the same local geometry through its two-circle radial gradient.
+WGPU and Vello CPU use the same local coordinates and radius.
 
 Radial stops accept percentages or logical pixels measured against the radius:
 with `radius: 90`, a stop at `45px` equals `50%`. Use ascending stops within
-0–100% (or the equivalent pixel range). Empty stops, nonpositive/nonfinite radii,
-nonfinite points, and singular transforms paint nothing. GPU gradients still use
-at most eight stops. Radial fills also participate in paint crossfades, including
-transitions to linear gradients and solids.
+0–100% (or the equivalent pixel range), a positive radius, and at most eight
+stops for WGPU.
 
-**Migration:** radial color fills previously differed between backends. GPU
-color fills projected along an axis whose length depended on `start`/`end`;
-Piet multiplied the radius by shape size and resolved points in a square.
-Painted GPU masks previously treated `start` as the center and used `end` only
-for orientation. Recheck existing radial artwork and masks: use equal points
-for a centered glow, set `end` to the intended outer center, and express the
-radius directly in local logical pixels. The serialized fields and Pax syntax
-are unchanged in both debug and release cartridges.
+**Migration:** older radial fills and masks used different coordinates across
+backends. Recheck existing artwork: use equal start and end points for a centered
+glow, set `end` to the intended outer center, and express the radius in local
+pixels.
 
 ### Mesh gradients
 
@@ -304,18 +286,15 @@ bicubic patches and automatic Bézier controls.
 
 ```pax
 <Rectangle width=100% height=240px
-    fill={
-        paint: @gradient {
-            mesh: {
-                rows: [
-                    [{position: [0%, 0%], color: CYAN},
-                     {position: [100%, 0%], color: FUCHSIA}],
-                    [{position: [0%, 100%], color: YELLOW},
-                     {position: [100%, 100%], color: CYAN}]
-                ]
-            }
+    fill=@gradient {
+        mesh: {
+            rows: [
+                [{position: [0%, 0%], color: CYAN},
+                 {position: [100%, 0%], color: FUCHSIA}],
+                [{position: [0%, 100%], color: YELLOW},
+                 {position: [100%, 100%], color: CYAN}]
+            ]
         }
-        material: {Material::unlit()}
     }/>
 ```
 
@@ -333,35 +312,21 @@ Rust declares `rows: Property<Vec<Vec<MeshPoint>>>`. `MeshPoint` has ordinary
 the field; transitioning between complete `Paint` values crossfades the two
 sampled fields, even when their grids have matching dimensions.
 
-Mesh paints work in WGPU fills, layered paints, strokes, and painted alpha
-masks, with normal clipping, material, and group-opacity behavior. For a
-`Path`, percentages resolve against its complete smoothed geometry, including
-its bounds' origin. Changing `draw_start`/`draw_end` or stroke width does not
-reposition the paint. A zero-width or zero-height paint domain uses one logical
-pixel on that axis. Direct Handwriter strokes use each generated path's domain;
-use a single painted rectangle behind a [Handwriter alpha mask](compositing-effects.md#painted-alpha-masks)
-to keep a continuous field across an entire word.
+Mesh paints work in WGPU fills, strokes, and painted alpha masks. To keep a
+continuous field across an entire Handwriter word, use a single painted
+rectangle behind a [Handwriter alpha mask](compositing-effects.md#painted-alpha-masks).
 
 The field is transparent outside the actual mesh coverage. Moving outer
 anchors inward can expose gaps; keep them around the area you want to cover,
-or add a lower fill. Curves can overshoot anchor positions and colors. Color
-interpolation uses premultiplied encoded-sRGB channels, with alpha clamped to
-0–1 and premultiplied color clamped to alpha; it is not linear-light
-interpolation. At folds, later patches in row order replace earlier ones
-without accumulating alpha. Explicit Bézier handles and irregular row lengths
-are not supported yet.
+or add a lower fill. Curves can overshoot anchor positions and colors. At folds,
+later patches in row order replace earlier ones. Explicit Bézier handles are
+not supported yet.
 
-The full mesh field requires **WGPU**. Vello CPU reports a bounded diagnostic
-and uses the premultiplied average of the control point colors as a flat paint.
-Use `@gpu` / `@cpu` to supply an alternate gradient or subtree. Native text
-controls do not support mesh text paint. Debug and baked
-release cartridges accept the same values and syntax. Invalid static grids
-are rejected during compilation; invalid dynamic grids paint nothing with a
-deduplicated diagnostic. GPU storage is bounded to 64 MiB per paint page and
-the device's texture dimensions/layer count. A field or paint mixture that
-exceeds those limits, or cannot meet the subdivision error budget within 128
-steps per patch axis, paints no mesh field and reports the limit rather than
-silently dropping endpoints or reducing quality.
+The full mesh field requires **WGPU**. Vello CPU uses a flat average of the
+anchor colors, weighted by alpha. Use `@gpu` / `@cpu` to supply an alternate
+gradient or subtree. Native text controls do not support mesh text paint.
+Invalid static grids are rejected during compilation. Invalid dynamic grids or
+meshes that exceed GPU rendering limits paint nothing and report a diagnostic.
 
 The runnable `examples/fixtures/mesh-gradients` study demonstrates nested bindings,
 whole-row bindings, a continuous Handwriter mask, a revealed stroke, and
@@ -407,11 +372,8 @@ the provider setup, scope, and override order. A child component imports the
 settings needed by its own template; placing a theme above it does not
 automatically style its internals.
 
-The canonical `examples/fixtures/runtime-settings-themes` example separates color,
-typography, and corners into providers and switches them with ordinary
-reactive state. It is a useful next step when one shared class has grown into
-a theme. Keep event handlers responsible for state changes and let bindings
-select the visual values, as described in [PAXEL](data-binding-expressions.md).
+The `examples/fixtures/runtime-settings-themes` example separates color,
+typography, and corners into providers and switches them with reactive state.
 
 `examples/paxflix` shows a shared runtime dark/light choice across nested
 components. Each visual component imports `CinemaTheme is_dark={!light_mode}`
@@ -610,55 +572,22 @@ generated template without writing files, use `--stdout`.
 ## A discrete display inside a scene
 
 The [LED Oscilloscope example](https://github.com/paxdotdev/pax/tree/main/examples/led-oscilloscope)
-separates a small logical display from its appearance. Rust samples three waves
-onto integer cells, then overwrites occupied cells with a bold bitmap marquee
-whose strokes are three LEDs thick. In landscape its 15×21-cell letters travel
-left across a 29-row display. In portrait the same upright letters stack in a
-29-column display and travel up with the waves; the control pairs sit below
-the screen. Spaces advance two-thirds as far as letters; cached strips support this spacing without
-laying out the message on every frame.
-Pax draws the resulting round lamps as a few paths grouped by color. This keeps
-the template tree small while preserving the individual bulbs and black gaps.
-Inactive lamp geometry is cached until the cabinet resizes.
+samples waves, text, and hand-drawn strokes onto a grid of cells. Pax draws the
+lit cells as paths grouped by color, keeping the template small while preserving
+the individual round bulbs and black gaps. The glow is a separate shader effect.
 
 ```pax
 <LedOscilloscope width=100% height=420px message="DREAM IT. BUILD IT."/>
 ```
 
-Import `led_oscilloscope::LedOscilloscope` from the example package to reuse it;
-its README describes responsive sizing, supported glyphs, and control behavior.
-The cabinet fills both assigned dimensions without an outer margin or width
-cap. Use `height=100%` in a viewport, or give it the height of an embedded panel.
-Each CMY wave has independent amplitude and frequency knobs; RATE controls
-animation speed. SATURATION defaults to zero (white) and blends text and drawings
-to a rainbow. Mouse drags retain the pressed knob across other controls and outside
-the cabinet. Clicking the LED panel opens the editor; Escape dismisses it without
-applying changes, including while its web textbox has focus.
-The foreground shader uses positions along the marquee's axis, so each strip retains its
-hue as it scrolls, including when the message wraps. This uses one shader pass
-and changing uniforms rather than creating additional paths for every color.
-Click or tap the display to open its fading message editor. The native textbox
-uppercases supported ASCII and drops unsupported characters; OK applies the
-message. A Draw tab accepts a signature-like message with a thick round brush.
-It keeps a smooth preview while editing, then samples the strokes into an
-LED mask on OK. A horizontal Scroller and a bound position slider provide
-room for a longer message; the canvas grows toward the right as it fills,
-and unused space after the last mark is omitted from playback. Leaving the
-pad or scrolling lifts the pen, and Clear resets the drawing;
-text and drawing drafts are retained independently. Both modes use the same
-foreground composition and scrolling. The editor uses [enter and exit transitions](animation-motion.md#enter-and-exit-transitions)
-and [native controls](accessibility-native-controls.md#a-small-editable-form).
-Narrow and portrait containers move the controls below the display; wide or
-short landscape containers keep them beside it. The visible cell count fits
-the available area without stretching the circular lamps. An example-owned `LedGlow` shader
-adds a soft colored halo and faint stationary grain underneath the original
-bulbs. It filters only the lit paths in two passes, keeping its capture size
-stable as the cells change so textures and pipelines can be reused. With
-foreground coloring, there are three filter passes per effect tile plus captures. This
-treatment requires WGPU and enables the opt-in `shaders` feature; see
-[shader containers](compositing-effects.md#experimental-shader-containers).
-Waveform and text cells have no partial coverage; the smooth outline and halo
-of a round bulb are independent of that discrete content.
+Import `led_oscilloscope::LedOscilloscope` from the example package to reuse it.
+The cabinet fills its assigned bounds and moves its controls below the display
+in narrow containers. Click or tap the display to edit the message or draw your
+own. The knobs control the waves, playback rate, and color saturation.
+
+The glow and foreground coloring require WGPU and the opt-in `shaders` feature.
+See [shader containers](compositing-effects.md#experimental-shader-containers)
+for effect authoring, and the example's README for its controls and rendering.
 It animates while visible and does not yet follow the system reduced-motion
 preference. See [motion choices](animation-motion.md#paths-interaction-and-motion-choices).
 
@@ -694,16 +623,16 @@ but not percentages. The light emits no visible surface to order by depth.
 Directional lights are also
 available through `shape=LightShape::Directional` and a `direction` vector.
 
-During staged mounting, a light inside a component begins contributing when the
-component is first presented. Once presented, a light outside the viewport can
-still illuminate visible surfaces within its scope.
+A light begins contributing when its component is first presented. Once
+presented, an offscreen light can still illuminate visible surfaces in its scope.
 
-LightSource now uses common `z`, with the same zero default as other elements.
-If an older light omitted its light-specific `z`, add `z=200px` to preserve
-its previous default depth. Explicit `z` continues to work, but now inherits
-ancestor depth and rotation. Rust code that accessed `LightSource::z` should
-set the node's common `z` instead. With the `3d` feature, materials and lights
-share unprojected world coordinates, and surface normals follow spatial transforms.
+**Migration:** light depth now uses common `z`, defaulting to zero. If an older
+light omitted its light-specific `z`, add `z=200px` to preserve its former height.
+With the `3d` feature, depth and rotation inherit from ancestors; see
+[Spatial lighting](2d-and-3d.md#spatial-lighting).
+
+### Strip lights
+
 For a continuous band of light, use `StripLight` from `pax-std`:
 
 ```pax
@@ -716,24 +645,17 @@ For a continuous band of light, use `StripLight` from `pax-std`:
 ```
 
 The strip runs along its local x-axis: `width` sets its length, its center sets
-position, and `rotate` sets orientation (`-60deg` is 30 degrees clockwise from
-vertical). Ancestor rotation and scaling transform both endpoints, including
-across native scrollers. Animate its position or bind it to scroll progress to
-move the reflection over a surface. Rougher materials soften the specular band;
-smoother materials tighten it. Like other lights, the emitter itself is invisible.
+position, and `rotate` sets orientation. Ancestor rotation and scaling transform
+both endpoints. Animate its position or bind it to scroll progress to move the
+reflection over a surface. Rougher materials soften the highlight.
 
-This is a finite, continuous **nearest-point line-light model**: each surface
-point receives light from the closest point on the segment. It uses one direct
-light slot, not a row of point lights. Intensity is independent of strip length;
-this is not physically integrated area illumination. `StripLight` also uses common
-`z`, defaulting to zero; set it explicitly to place the emitter above a surface.
-`StripLight` is a light primitive, so its own `z` sets emitter height even without
-the `3d` feature, just as for `LightSource`. With `3d`, ancestor depth and rotation
-affect the strip, with each node's depth applied once. Flat builds do not inherit
-spatial depth. `height` is a layout box,
-not emitter thickness. A zero-length strip behaves as a point light. The same
-behavior is available through `LightSource shape=LightShape::Strip`; use
-`LightSource` when switching shapes dynamically.
+Each surface point receives light from the closest point on the strip. Intensity
+is independent of strip length. `height` is a layout dimension, not emitter
+thickness; set `z` explicitly to lift the light above a surface. A zero-length
+strip behaves as a point light. Use `LightSource shape=LightShape::Strip` when
+switching between light shapes dynamically.
+
+### Choose a material
 
 Each fill and stroke layer has its own material; the default is **unlit**.
 Color and gradient shorthand, such as `fill=BLUE`, preserves its authored paint
@@ -747,38 +669,33 @@ for its neighbors. The [material reference](api/pax-runtime-api/drawing.md)
 describes explicit response coefficients.
 
 **Migration:** earlier versions defaulted omitted materials to matte. Add an
-explicit `Material::matte()` to fills, strokes, or solid materials whose light
-response you want to preserve. This applies to Rust defaults and low-level GPU
-drawing calls as well as Pax templates, in debug and release builds. No light
-declarations need changing. Unlit paints skip light evaluation and do not add
-light-driven redraw dependencies; a tile sharing other lit content can still
-need repainting.
+explicit `Material::matte()` to the fill, stroke, or solid material whose light
+response you want to preserve.
+
+### Frosted surfaces
 
 `Material::frosted(strength)` adds fine stationary grain and a broad highlight
-colored by the scene lights. Strength is clamped to 0–1; zero disables this
-additional sheen. The helper preserves the underlying paint through ambient
-lighting and uses no diffuse or ordinary specular contribution. Use
-`AmbientLight intensity=1` to keep the base color between highlights. For custom
-responses, `MaterialParams.frosted` controls the same sheen and `roughness`
-controls its width. Changing the frosted strength on an existing fill or stroke
-repaints that layer. Existing material presets default to `frosted=0`.
+colored by scene lights. Strength ranges from 0 to 1. Use
+`AmbientLight intensity=1` to keep the base color between highlights. For a
+custom response, `MaterialParams.frosted` controls the sheen and `roughness`
+controls its width.
 
 ```pax
 <LightFrame width=400px height=180px>
     <Ellipse x=50% y=50% width=320px height=120px
         fill={paint: rgb(50, 65, 95) material: {Material::frosted(0.8)}}/>
-    <LightSource x={(self.light_x)px} y=90px z=180px width=1px height=1px
+    <LightSource x=140px y=90px z=180px width=1px height=1px
         anchor=0px radius=1200px intensity=2.0 color=WHITE/>
     <AmbientLight intensity=1 color=WHITE/>
 </LightFrame>
 ```
 
 Animate the light's `x` to pass the highlight across the shape. Grain follows
-the surface's local coordinates, and shading retains the paint alpha. This is
-a frosted **surface appearance**: it does not blur or refract the backdrop.
-Materials render before enclosing shader effects; wrap this vector in
-[`Flashy`](compositing-effects.md#flashy) to add glints and flares from the same
-scoped light without another material capture pass. CPU retains the base paint.
+the surface's local coordinates. Frosted materials do not blur or refract the
+backdrop. Wrap the vector in [`Flashy`](compositing-effects.md#flashy) to add
+glints and flares from the same scoped light.
+
+### Light scope and renderer support
 
 LightFrame containment is one-way: outside lights can enter, while lights
 inside cannot affect parents or sibling frames. Canvas-layer reachability
@@ -786,62 +703,14 @@ still applies, and `AmbientLight` is layer-wide rather than confined by
 LightFrame. A primitive without eligible direct lights or authored ambient
 keeps its unlit appearance.
 
-Light contributions stay live as their properties animate or their containers
-scroll. Offscreen lights can still affect visible surfaces; viewport culling
-does not disable them. The runtime tracks light contributors and retains direct
-light membership across unrelated scene edits. After a structural change, it
-compares each recipient's canvas layer and `LightFrame` ancestry once. Stable
-light slots only require new or moved recipients to update their masks; changed
-slot selection or light scope recomputes membership within the affected layer.
-Scenes without authored lights do not scan their elements for lighting on redraw.
+Light positions and properties update reactively as they animate or their
+containers scroll. Offscreen lights can still illuminate visible surfaces.
 
-Unchanged surface-local lighting also reuses its GPU uniform without marking
-retained drawing dirty.
-Physical render tiles share the logical canvas's lighting coordinates: highlights
-remain continuous across tile boundaries, including when a tile is reused at a
-new scroll position. Tile placement does not move an authored light.
-
-On the GPU renderer, animating light values repaints only retained surface
-tiles containing vector draws eligible for those lights. Unlit materials and
-bitmap images do not make a tile depend on a light. Neither do vector paint
-layers whose alpha is entirely zero or whose per-paint opacity is zero. Their
-logical hit regions remain unchanged, and making the paint visible again uses
-the current lighting. Group opacity, clipping, and light-radius intersection
-are not used to infer that a draw is invisible.
-Cached opacity groups and
-mask-source captures likewise retain their pixels when only unrelated lights
-change. A tile that does need repainting redraws its composition using retained
-geometry; moving a light alone does not require tessellating its paths again.
-This applies on web and Apple GPU targets, in debug and release builds.
-
-Eligibility is conservative: it follows light slots, canvas-layer reachability
-and `LightFrame` scope, without testing the light radius against each shape.
-Authored ambient light can affect all lit materials in its reachable layers.
-Adding or removing unrelated UI does not by itself invalidate every canvas's
-lighting. Reparenting, layer changes, light selection, scrolling, and tile
-reassignment can still require broader updates, as can non-lighting work such
-as changed drawing order or native compositing. `LightFrame` does not allocate
-an isolated render surface.
-
-If you maintain a custom Rust lighting primitive, implement
-`InstanceNode::has_scene_lighting()` as `true` alongside
-`resolve_scene_light` or `resolve_scene_ambient_light`. This capability hook
-must stay true while the primitive is disabled or returns `None`; it describes
-its role, not its current contribution.
-Rust code constructing `SceneLight` directly must supply `half_extent` (or use
-`..Default::default()`). Use zero for point/directional lights; for strips, it is
-the unprojected world-space vector from the center to one endpoint.
-For value changes, call `RuntimeContext::mark_scene_lighting_dirty()` to schedule
-lighting resolution without requesting a full canvas redraw. Structural changes
-still use the runtime's normal scene invalidation.
-
-This feature is backend-dependent. GPU/WGPU rendering supports the material
-response, with a current limit of eight active direct lights in each canvas
-layer's lighting set, shared across its LightFrames. The Vello CPU fallback draws
-the ordinary fills and strokes without
-that response. Native Text, native controls, and bitmap Images are not lit
-vector materials. Texture maps and cast shadows are not implemented.
-Camera views are configured separately with [root `@camera`](2d-and-3d.md#controlling-the-root-camera). Keep information legible when lighting is absent.
+WGPU supports up to eight active direct lights per canvas layer, shared across
+its LightFrames. Vello CPU draws the base fills and strokes without the material
+response. Native Text, native controls, and bitmap Images are not lit vector
+materials. Texture maps and cast shadows are not implemented. Keep information
+legible when lighting is absent.
 
 Try [Materials in Compositing and Effects](compositing-effects.md#lighting-and-other-effects)
 to compare surface responses as scrolling moves a light through the scene.
@@ -854,7 +723,7 @@ For lighting on tilted surfaces and solids, see
 
 ## Read more
 
-Continue with [Native Controls](accessibility-native-controls.md) to add familiar
+Continue with [User Interface Controls](user-interface-controls.md) to add familiar
 inputs, [Animation and Motion](animation-motion.md) to change these values
 over time, and [Compositing](compositing-effects.md) to combine clipping,
 masking, and native content.

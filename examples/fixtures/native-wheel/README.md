@@ -4,7 +4,7 @@ A small end-to-end fixture for physical wheel/trackpad input, Rust `@wheel`
 handlers, bubbling, default prevention, and native Scroller ownership. It is
 intended for Debug and baked Release qualification on Windows and Linux, with
 web as a comparison target. Linux and web provide the handler/default-prevention
-contract. The experimental Windows ScrollViewer adapter implements the same raw
+contract. The Windows ScrollViewer adapter implements the same raw
 mouse-wheel bridge before native defaults. Its integrated NativeScene scrolling
 and mask/input contracts have passed on Server 2022/T4. Native child-control and
 scrollbar checks cover defaults and cancellation with visible and captured

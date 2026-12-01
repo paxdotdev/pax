@@ -53,7 +53,7 @@ components.
 
 Use `///@reader.h1` through `///@reader.h6` to mark headings in the generated
 web article, and `///@reader.ignore` to omit a subtree. See
-[Reading static web content](accessibility-native-controls.md#reading-static-web-content)
+[Reading static web content](accessibility.md#reading-static-web-content)
 for an example, component contracts, and extraction limits.
 
 ## Setting values

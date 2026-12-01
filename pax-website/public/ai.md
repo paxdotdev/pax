@@ -183,7 +183,7 @@ Start with the web target unless the user requests another platform. The web
 install/create/run workflow supports macOS, Debian/Ubuntu Linux, and Windows.
 Native macOS, iOS, and iPadOS builds require macOS and full Xcode.
 
-Android is experimental; native Windows and Linux hosts are alpha, with
+Native Android, Windows, and Linux hosts are alpha, with
 narrower control support and specific GPU requirements. Check the installed
 version and the [target guide](https://docs.pax.dev/targets-build-deploy.html)
 before promising a capability. GPU and CPU rendering do not have feature

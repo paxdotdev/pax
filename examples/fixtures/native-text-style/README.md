@@ -10,7 +10,7 @@ toggling, including deleting all text and typing into the empty multiline box.
 pax-cli run --path examples/fixtures/native-text-style --target web
 ```
 
-For the experimental desktop hosts, use `--target windows` or `--target linux`
+For the alpha desktop hosts, use `--target windows` or `--target linux`
 on that platform. The native launcher starts at 1024 × 840 logical pixels.
 The fixture explicitly requests the system Arial family; the toolkit may use a
 fallback where that family is unavailable. It does not bundle a font or assert

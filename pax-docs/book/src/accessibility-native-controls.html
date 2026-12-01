@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Controls and Accessibility - Pax Docs</title>
+    <link rel="canonical" href="user-interface-controls.html">
+    <!-- Keep bookmarks attached to the subject they originally addressed. -->
+    <script>
+      const accessibilitySections = new Set(["accessibility", "accessibility-today", "focus-and-keyboard-interaction", "test-a-task-from-start-to-finish", "target-considerations", "reading-static-web-content", "what-gets-extracted", "component-contracts-for-reader-content"]);
+      const section = window.location.hash.slice(1);
+      const page = accessibilitySections.has(section)
+        ? "accessibility.html" : "user-interface-controls.html";
+      const fragment = section === "accessibility-and-native-controls"
+        ? "#user-interface-controls" : window.location.hash;
+      window.location.replace(page + window.location.search + fragment);
+    </script>
+    <noscript>
+      <meta http-equiv="refresh" content="0; URL=user-interface-controls.html">
+    </noscript>
+  </head>
+  <body>
+    <p>This chapter is now <a href="user-interface-controls.html">User Interface Controls</a>
+      and <a href="accessibility.html">Accessibility</a>.</p>
+    <p>Continue to <a href="user-interface-controls.html#photopicker">PhotoPicker</a>,
+      <a href="accessibility.html#focus-and-keyboard-interaction">keyboard navigation</a>,
+      or <a href="accessibility.html#reading-static-web-content">static web reader content</a>.</p>
+  </body>
+</html>

@@ -1,9 +1,10 @@
 # Input & Native Controls
 
-This chapter has moved to [Accessibility and Native Controls](accessibility-native-controls.md).
+This chapter has moved to [User Interface Controls](user-interface-controls.md).
 
-- [Forms and bindings](accessibility-native-controls.md#native-controls)
-- [PhotoPicker](accessibility-native-controls.md#photopicker)
-- [Control reference](accessibility-native-controls.md#other-controls)
+- [Forms and bindings](user-interface-controls.md#native-controls)
+- [PhotoPicker](user-interface-controls.md#photopicker)
+- [Control reference](user-interface-controls.md#other-controls)
+- [Accessibility](accessibility.md)
 
-The book preserves the old HTML address as a redirect, including section links.
+The book preserves the old HTML address, including section links.

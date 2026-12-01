@@ -5,7 +5,7 @@
 <!-- summary: Give content a readable hierarchy, size and style native text, load fonts and image assets, and choose image fitting behavior. -->
 <!-- tags: text, fonts, images, assets, typography, wrapping -->
 
-Text and images give an interface much of its character. This chapter covers
+Text and images give an interface most of its content and much of its character. This chapter covers
 text sizing, font sources, and image fitting. The examples build on
 [Layout & Responsiveness](layout-responsiveness.md) and use `pax_kit::*`.
 
@@ -174,7 +174,7 @@ settings as described below.
 
 ### Fonts on Android
 
-The experimental Android host accepts installed families, bundled `.ttf` and
+The alpha Android host accepts installed families, bundled `.ttf` and
 `.otf` files, HTTPS font files, and simple `@font-face` stylesheets. WOFF and
 combining CSS Unicode-range subsets are unsupported. Bundle a complete font
 for predictable offline and multilingual coverage:
@@ -186,7 +186,7 @@ for predictable offline and multilingual coverage:
 ```
 
 Put the licensed font at that path and rebuild the APK after changing assets.
-See [Android packaging](targets-build-deploy.md#experimental-android).
+See [Android packaging](targets-build-deploy.md#android-alpha).
 
 System family names can resolve to device aliases, such as Arial to Roboto.
 An alias does not install the named typeface. Use a bundled font's actual family
@@ -219,7 +219,7 @@ heights unspecified and use autosized parents when following content should
 move. Fixed boxes may overflow or clip enlarged glyphs. Check fresh launches
 and live text-size changes on the target desktop.
 
-See [desktop setup and packaging](targets-build-deploy.md#experimental-windows-and-linux-desktop)
+See [desktop setup and packaging](targets-build-deploy.md#windows-and-linux-desktop-alpha)
 for deployment requirements.
 
 <a id="text-styling-on-experimental-desktop-hosts"></a>
@@ -339,7 +339,8 @@ for that distinction.
 For a conventional form field, start with Textbox. Its input/change events
 give the application explicit places for validation and committed actions.
 See [Events](event-handling-rust.md#use-event-data) and
-[Native Controls](accessibility-native-controls.md) for forms and focus behavior.
+[User Interface Controls](user-interface-controls.md) for forms, and
+[Accessibility](accessibility.md#focus-and-keyboard-interaction) for focus behavior.
 
 ### Markdown content
 
@@ -505,7 +506,7 @@ path. It has a string `url` property rather than an `ImageSource`:
 />
 ```
 
-For user-selected photos, see [Photo selection](accessibility-native-controls.md).
+For user-selected photos, see [Photo selection](user-interface-controls.md#photopicker).
 The source path rules differ by target:
 
 | Target | NativeImage sources |
@@ -558,7 +559,7 @@ reading order with the platform's assistive tools.
 
 Continue with [Drawing and Styling](drawing-styling.md) for shapes, fills,
 strokes, and visual surfaces. Read [Compositing](compositing-effects.md) for
-mixing native and rendered content, and [Native Controls](accessibility-native-controls.md)
+mixing native and rendered content, and [User Interface Controls](user-interface-controls.md)
 for input, selection, and form workflows.
 
 The API references list the remaining details for

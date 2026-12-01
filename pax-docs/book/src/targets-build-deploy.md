@@ -1,13 +1,13 @@
 # Targets, Build, and Deployment
-<!-- summary: Choose a target, build a release, and understand web, Apple, desktop, and experimental Android packaging. -->
+<!-- summary: Choose a target, build a release, and understand web, Apple, and alpha Android, Windows, and Linux packaging. -->
 <!-- tags: targets, build, deployment, web, macos, ios, ipados, windows, linux, android, assets, metadata -->
 
 A running development project is the starting point. To put it in someone
 else's hands, choose a target, build its artifacts, and check those artifacts
 in the environment where people will use them.
 
-Pax targets web, macOS, iOS, iPadOS, alpha Windows/Linux desktop, and experimental
-Android. Web releases can be served as static files. macOS has a release build path; distribution adds Apple's signing and
+Pax targets web, macOS, iOS, and iPadOS, with alpha support for Android, Windows,
+and Linux. Web releases can be served as static files. macOS has a release build path; distribution adds Apple's signing and
 packaging steps. iOS and iPadOS support debug and release builds, including
 local simulator and connected-device runs. [Apple distribution](#apple-distribution)
 requires additional signing and delivery steps.
@@ -66,7 +66,7 @@ The target is where the application runs. The workstation is where you compile i
 | iPad application | `ipados` | macOS | The same Apple toolchain, with an iPad simulator or device |
 | Windows desktop (alpha) | `windows` | Windows | Rust MSVC target, Visual Studio C++ tools, Windows SDK, Windows App Runtime 1.8, compatible DX12 GPU |
 | Linux desktop (alpha) | `linux` | Linux | Rust GNU target, GTK 4.14+, EGL/Vulkan development/runtime dependencies, compatible GPU/driver |
-| Experimental Android | `android` | macOS or Linux | ARM64 Rust target, Android SDK 36 / build-tools 36.0.0, NDK r28+, JDK 17+, Python 3, Vulkan-capable Android 10+ device or ARM64 emulator |
+| Android (alpha) | `android` | macOS or Linux | ARM64 Rust target, Android SDK 36 / build-tools 36.0.0, NDK r28+, JDK 17+, Python 3, Vulkan-capable Android 10+ device or ARM64 emulator |
 
 `ipad` is also accepted as an alias for `ipados`. The alpha desktop
 targets require building on the corresponding operating system; their native
@@ -196,7 +196,7 @@ iPadOS. `run` hands control to SwiftUI and normally never returns on mobile. Web
 builds compile the UI library and JavaScript explicitly invokes its `init_web`;
 importing the module does not mount it. Android uses an explicit Activity entry
 that initializes the UI library on the Android main thread; see
-[experimental Android](#experimental-android). Windows and Linux use
+[alpha Android](#android-alpha). Windows and Linux use
 alpha desktop hosts with the limits below.
 
 On macOS, `init_with!(InitOptions::default())?.run_with(WindowOptions { ... })`
@@ -243,7 +243,9 @@ cartridge can occupy a named [guest viewport](#host-a-macos-development-session)
 additional code and program data; measure the resulting application size and
 startup cost for substantial embedded examples.
 
-### Experimental Android
+<a id="experimental-android"></a>
+
+### Android (alpha)
 
 The `android` target packages an ARM64 APK with real Android controls and WGPU
 Vulkan vector layers. The package minimum is Android 10 (API 29), and the device
@@ -348,14 +350,14 @@ scrolling content container, so scrolling itself does not require a Pax repaint.
 Debug retains WGPU validation. Shader source debug metadata is omitted because
 some Android emulator Vulkan drivers reject the newer WGSL SPIR-V source tag.
 
-This target is still experimental. Debug sessions provide template reload and
+This target is alpha. Debug sessions provide template reload and
 [development inspection](developer-workflow.md#target-support-and-restart-boundaries).
 Rust changes require rebuilding and relaunching. Native embedding, video, photo
 picking, and Apple glass controls remain unsupported. Native
 [Markdown and source highlighting](text-fonts-images.md#markdown-content) use
 Android text spans. Physical-device
 performance, multilingual IME, and assistive-technology qualification remain
-required before an alpha release. Exact translucent vector/native blending has
+limited; test your intended devices and workflows. Exact translucent vector/native blending has
 the same approximate punch-through limitation as the desktop hosts.
 
 GPU backing tiles are bounded to 4096 pixels per axis and 64 live or retiring
@@ -457,7 +459,7 @@ Hidden/zero-size regions retain application state and cleanup scheduling.
 Collapsing a native region does not prevent readiness or queued UI delivery;
 its host skips drawable acquisition until the region has nonzero bounds. Closing
 is distinct from suspension. Native controls retain their existing chassis
-capabilities and restrictions; see [Accessibility and Native Controls](accessibility-native-controls.md).
+capabilities and restrictions; see [User Interface Controls](user-interface-controls.md).
 No raw-surface-only or shared-wgpu-device adapter is provided.
 
 #### Host a macOS development session
@@ -599,7 +601,7 @@ In the repository, use `cargo run -p increment` or `cargo run --example incremen
 The package form compiles fewer unrelated example dependencies. Application
 arguments follow Cargo's `--`; Pax initialization does not intercept them.
 Native Linux and Windows use the separate
-[alpha desktop workflow](#experimental-windows-and-linux-desktop),
+[alpha desktop workflow](#windows-and-linux-desktop-alpha),
 including its target-specific prerequisites and direct Cargo build steps.
 
 For a development session with template reload, serving, or simulator deployment:
@@ -1190,11 +1192,11 @@ existing native-host, GPU, and composition limits still apply.
 Start with plain Text, Textbox, Button, Checkbox, Slider, Dropdown, RadioList,
 Frame, Scroller, and EventBlocker. Additional
 control families and rich text behavior do not have full parity; see
-[native-control support](accessibility-native-controls.md#current-support).
+[native-control support](user-interface-controls.md#current-support).
 The default Roboto font is bundled for offline text and controls. Other fonts
 must use explicit system families or bundled files; general remote font sources
 are not supported. See
-[desktop fonts](text-fonts-images.md#fonts-on-experimental-desktop-hosts).
+[desktop fonts](text-fonts-images.md#fonts-on-windows-and-linux).
 
 For canvas `Image`, Windows queues bursts beyond eight active decoders while
 retaining its 32 MiB decoded-pixel limit per image; Linux decoding currently
@@ -1223,7 +1225,7 @@ expands again when the computed size becomes positive. This adaptation does not
 rewrite the application's properties. Nonfinite scroller-content sizes remain
 errors; Linux also rejects extents that exceed GTK's integer dimension range.
 
-Windows Scroller uses an experimental WinUI `ScrollViewer` adapter. It forwards
+Windows Scroller uses a WinUI `ScrollViewer` adapter. It forwards
 raw mouse-wheel input to Pax before native defaults and retains the original
 native event when an axis with no travel declines it, so a vertical ancestor
 can handle input over a horizontal-only child. Native mandatory snapping uses

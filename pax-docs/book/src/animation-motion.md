@@ -4,9 +4,9 @@
 <!-- summary: Timelines, shared playheads, Rust easing, lifecycle transitions, and animated layout changes. -->
 <!-- tags: animation, motion, timelines, easing, transitions -->
 
-Motion can help someone follow a change: a new note arrives, a panel settles
+Motion brings life to an interface -- it's the literal meaning of "animation," after all.  Motion can also help someone follow a change: a new note arrives, a panel settles
 into place, or a list closes the space left by a removed item. Pax lets you
-describe that motion alongside the interface, with Rust controlling the
+describe motion alongside the interface, with Rust controlling the
 state and actions that start it.
 
 This chapter builds on [Properties](state-properties.md),
@@ -15,10 +15,7 @@ Start with a property timeline, then give several tracks a shared playhead.
 Later sections cover enter/exit transitions and moving siblings in a Stacker.
 
 A property change applies immediately unless you give it an explicit animation
-or transition. Native static text follows the same rule: changing a theme's
-text color does not request an extra Core Animation crossfade on iOS or macOS.
-Pax samples the values for explicit timelines, including opacity and movement
-on entering or leaving components.
+or transition.
 
 For a hands-on preview, try [Transition Grid](#try-it-transition-grid):
 insert, remove, and reorder tiles while comparing their motion policies.
@@ -145,12 +142,9 @@ impl Example {
 }
 ```
 
-Reset and ease through the same local view so the transition starts at the new
-value immediately. A shared `Property::set` publication reaches the local view
-at the next UI settlement boundary; mixing that reset with an immediate local
-`ease_to` can start from the previous position. A zero-duration local ease is
-available on the next synchronous read, including a read through a dependent
-formula. A queued zero-duration segment follows the segments ahead of it.
+Reset and ease through the same [local view](state-properties.md#shared-state-and-local-views)
+so playback starts at the reset value. Mixing a shared `Property::set` with an
+immediate local `ease_to` can start from the previous position.
 
 In `src/lib.pax`:
 
@@ -264,23 +258,16 @@ the same time or frame [durations](#markers-duration-and-loops) and
 `TransitionCurve::Linear`, `TransitionCurve::OutQuad`, and so on. Zero,
 negative, and non-finite durations apply the target immediately.
 
-The first resolved appearance snaps into place, including components inserted
-by input, lifecycle handlers, or a clock-driven conditional. Their imported
-settings resolve during mounting, so an entrance fade uses the current theme
-from its first frame rather than fading from primitive defaults. After that,
-changing a provider's reactive values, replacing a provider, or changing selector
-membership animates each affected receiver property toward its new effective
-value. A change hidden by a later settings layer does not start motion.
-Interrupting motion samples its current value and starts a fresh transition
-with the full duration. An unchanged target does not restart it. Receivers
-keep independent playback state, even when they share a theme provider.
+The first appearance uses the current settings immediately. Later changes to
+the provider or selector membership animate affected properties toward their
+new values. Interrupting motion starts a fresh transition from the current
+appearance, using the full duration. An unchanged target does not restart it.
+Each receiving component animates independently.
 
-The winning import supplies the policy. Removing its setting uses the outgoing
-policy to return to the surviving local value or default. An incoming import
-with `None` applies immediately, and switching an active import to `None`
-finishes its motion immediately. Changing only a nonzero duration or curve
-affects the next target change. The outer import's policy also applies to
-settings exported through its transitive providers.
+The winning import supplies the policy. Removing its setting uses that policy
+to return to the surviving local value or default. Switching to `None` applies
+the destination immediately; changing only a nonzero duration or curve affects
+the next target change. The policy also covers nested settings providers.
 
 Interpolation follows each property's `Interpolatable` implementation:
 
@@ -294,28 +281,11 @@ Interpolation follows each property's `Interpolatable` implementation:
 | Vectors | Equal-length vectors interpolate element by element; a changed length switches immediately |
 | Other data | Uses the type's interpolation implementation, which may be discrete |
 
-Paint crossfades preserve each endpoint's gradient instead of pairing stops.
-Transparent colors mix with their alpha premultiplied, then the resulting paint
-is composited once. This is separate from group opacity and blend modes. Paint
-mix weights stay between zero and one, including with overshooting curves;
-colors retain the renderer's existing RGB encoding rather than switching to HSL
-or linear-light interpolation. Existing gradient limits still apply: the GPU
-uses at most eight stops per endpoint.
-[Radial gradients](drawing-styling.md#radial-gradients) resolve the same focal
-geometry in GPU color fills, painted masks, and the Vello CPU browser fallback.
-
-An interrupted crossfade starts with the visible mixture. Repeated toggles
-between a fixed set of themes combine repeated endpoints, so their paint cost
-stays bounded by that set. Continually introducing distinct gradients before
-motion completes retains those visible endpoints; sampling cost grows with
-their count until a transition finishes. WebGPU mixes them in the paint shader.
-Vello CPU adds the weighted paints in an isolated raster layer, then applies
-shape coverage and opacity once.
-
-`examples/paxflix` demonstrates the 400 ms policy on every visual component's
-`CinemaTheme` import. Open the profile menu and toggle Dark/Light mode; text,
-surfaces, outlines, artwork fades, and the hero's radial highlight transition while the catalog and scroll
-positions remain mounted. Toggle again during a fade to reverse it continuously.
+Paint crossfades preserve each endpoint's gradient, including its geometry and
+stop positions. An interruption starts from the visible mixture. Continually
+introducing distinct gradients before transitions finish increases sampling
+cost; repeated toggles between a fixed set of themes stay bounded by that set.
+See [gradients](drawing-styling.md#gradients) for paint limits.
 
 Common layout settings also participate. Unset positions, padding, rotation,
 scale, and opacity interpolate using their layout defaults. Switching width
@@ -330,13 +300,28 @@ separate source or use an explicit timeline when you need that control.
 
 This API applies one transition to all changed properties. Imported named
 timelines, per-property transition policies, and an `@change` lifecycle hook
-are not implemented. Receiver-owned playback and preserved settings provenance
-leave room for those additions without sharing clocks between theme consumers.
-The behavior is the same in debug and release cartridges; release builds do
-not gain hot reload from this feature.
+are not implemented. Settings transitions work in debug and release builds.
 
-The canonical `runtime-settings-themes` example lets you switch color,
-typography, and corner providers independently and interrupt their motion.
+Try the `runtime-settings-themes` example to switch color, typography, and
+corner providers independently. In `paxflix`, the profile menu's Dark/Light
+toggle demonstrates the same policy across a complete interface. Toggle again
+during a fade to interrupt it.
+
+### Appearance stack transitions
+
+Fill and stroke stacks transition independently and match entries by position.
+Equal-length stacks interpolate each pair's paint, material, opacity, and
+stroke width; cap and join switch at the end. Changing the list length switches
+to the destination immediately. Reordering changes the contents of positions,
+without matching stable layer identities.
+
+Paint crossfades produce one sampled paint, including linear-to-radial changes
+and unequal stop counts. They do not add extra source-over layers. See
+[Paint layers](drawing-styling.md#paint-layers) for the full value model.
+
+[Shader containers](compositing-effects.md#experimental-shader-containers)
+expose ordinary properties for effect parameters. Animate these with the same
+timelines or easing methods; filters do not introduce a separate clock.
 
 ## Imperative easing
 
@@ -379,10 +364,6 @@ See the [animation API](api/pax-runtime-api/animation.md) and
 [property API](api/pax-runtime-api/properties.md) for the full method and
 value-type contracts.
 
-<a id="structural-transitions"></a>
-<a id="in-transitions"></a>
-<a id="out-transitions"></a>
-
 To animate an existing instance between containers, use
 `node.animated(duration, easing).move_to_append_child(&destination)`. See
 [moving existing nodes](event-handling-rust.md#find-and-move-existing-nodes) for
@@ -404,57 +385,26 @@ the runnable `viewport-proximity` example, sampling limits, and handler code.
 
 ### Wind up a roll
 
-**Increment Cube** uses one count and a finite Rust motion controller to spin a
-translucent cube. Click or tap the cube itself. Each activation adds one full
-pending turn per axis, then aligns to the selected face, and increases the current
-speed. Directions are randomized when starting from rest. It always
-settles one second after the most recent activation, with the new count upright
-and square-on to the orthographic camera.
+**Increment Cube** shows motion that responds to repeated input. Click or tap
+the cube to increment its count and add another full turn per axis. Directions
+are randomized when starting from rest. Pressing compresses the cube; releasing
+adds a brief expansion as it rolls.
 
-The centered cube begins at zero, showing **CLICK** on its front face (**TAP**
-on mobile) instead of a number. The first activation rolls to **1**, then each
-activation advances by one. From 7 onward, each new value replaces the smallest,
-retaining the last six counts on different faces. Pressing compresses the cube; releasing
-expands it briefly before returning to normal. Mouse and touch cancellation
-relax the scale without incrementing. The example has no separate button or
-keyboard activation control.
-
-Captured mouse/touch sequences recognize the poke across moving faces; movement
-beyond 12 window pixels cancels activation. This avoids requiring the same leaf
-face under the pointer at both press and release, as ordinary `@click` does.
+Each activation restarts a one-second deadline. Rust samples cubic ease-outs
+from the current angles toward the accumulated turns, so rapid taps accelerate
+the roll without jumping to a new pose. The cube settles with the latest count
+upright. Inspect `src/motion.rs` for the interruption math and `src/input.rs`
+for the captured press/release handling.
 
 ```sh
 pax-cli run --path examples/increment-cube --target web
 ```
 
-The template's `if @gpu` branch contains the Cuboid. Its `else` supplies a flat
-CPU counter with the same invitation and press/release feedback. Each
-`CuboidFace` contains two siblings: a live native label and a
-[`RimRefraction`](compositing-effects.md#rimrefraction) around a translucent
-rectangle. This keeps each filtered surface on its own rotating plane without
-capturing the label. The standalone wrapper supplies a point light; the
-website instead lets the viewer's pointer light catch the nearest edge.
-Geometry, material, typography and motion bindings live in `@settings`.
-
-Only front-facing labels show ink. Rear labels stay mounted at zero opacity,
-preserving capture while avoiding overlapping numbers through the cube.
-
-Rust samples cubic ease-outs from the current angles to unwrapped targets;
-a new click retains pending turns and direction while restarting the deadline.
-Whole turns vary the path without changing the selected face's final pose.
-Tick dispatch continues at rest, but the Rust guard skips motion updates.
-There is no viewport proximity listener: active rolls continue while mounted.
-Motion is always enabled on GPU; this example does not read an
-operating-system motion preference. The stage uses
-`LayoutRole::Breakout` so rotating bounds do not expand the surrounding stack.
-
-The cube uses orthographic projection and the optional `3d` and `shaders`
-features. Spatial composition, material lighting, and the rim effect require WGPU.
-Translucent paint does not refract the backdrop, and native text retains the
-[compositor's coverage limits](compositing-effects.md#coverage-has-limits).
-See [Cuboids with live face content](layout-responsiveness.md#cuboids-with-live-face-content)
-for the spatial composition. The original minimal Increment remains available
-under `examples/fixtures/increment` and as the `increment` CLI starter.
+The 3D roll and rim effect require WGPU and the `3d` and `shaders` features.
+CPU rendering supplies a flat counter with the same press/release feedback.
+The example has no keyboard activation control and does not read the operating
+system's reduced-motion preference. See [3D primitives](2d-and-3d.md#3d-primitives)
+for the cube's spatial composition.
 
 <pax-example
   path="increment-cube"
@@ -462,6 +412,10 @@ under `examples/fixtures/increment` and as the `increment` CLI starter.
   height="540"
   files="src/increment.pax,src/lib.rs,src/motion.rs,src/input.rs,src/lib.pax">
 </pax-example>
+
+<a id="structural-transitions"></a>
+<a id="in-transitions"></a>
+<a id="out-transitions"></a>
 
 ## Enter and exit transitions
 
@@ -537,25 +491,16 @@ if self.show_note {
 Removing the card from the conditional starts its exit. Pax retains the
 mounted instance until its exit finishes, then unmounts it. The application
 state has already changed; the retained visual gives the change time to
-read. Cleanup tied to unmount happens at actual unmount, not at the first
-request to leave. Time-based lifecycle transitions finish on their millisecond
-clock even when rendering delivers fewer frames; frame-based transitions wait
-for the declared number of runtime ticks.
+read. Cleanup tied to unmount runs after the exit finishes.
 
-With a literal duration, lifecycle completion follows the playback clock. A `1000ms` exit finishes on
-the first runtime tick at or after one elapsed second; it does not also require
-60 runtime ticks. A frame-based exit still waits for its authored tick count.
-If separate tracks use different clocks, the instance stays mounted until
-both finish. Mixed-unit markers within one track use that track's clock and the
-nominal conversion described above. A literal duration bounds playback and
-completion even when a keyframe is placed beyond that duration. A track's own
-duration replaces the block default for both playback and completion.
+With a literal duration, a time-based exit finishes on the first runtime tick
+at or after its elapsed duration; a frame-based exit waits for its authored tick
+count. If separate tracks use different clocks, the instance stays mounted
+until both finish. A track's own duration overrides the block default.
 
-Expression-based lifecycle durations currently retain additional completion
-gates from non-percentage markers. They can keep an instance mounted after its
-playback ends, particularly when the expression and markers use different
-units. Prefer percentage markers with dynamic durations, and keep those
-expressions valid; unresolved values retain the existing fallback behavior.
+Use percentage markers with expression-based lifecycle durations. Other
+markers can keep an instance mounted after playback ends, especially when
+the duration and markers use different units.
 
 The runtime enforces a five-second exit timeout to avoid retaining a node
 indefinitely. An exit that exceeds that limit can be truncated with a warning.
@@ -687,80 +632,19 @@ scroll position, or Rust simulation can supply the value that several
 tracks sample. Keep the mapping explicit and bounded: translate the input
 into the timeline's position range, then let the tracks own the visuals.
 
-The `marionette` example uses shared and per-part playheads;
-`pax-logo` exposes progress for coordinated vector motion (its reusable
-`AnimatedPaxLogo` also accepts `background_mode=LogoBackgroundMode::Light` or
-`Dark` to invert the signboard against the surrounding surface); and
-`mouse-animation` derives a moving shape from a parametric path.
-`timeline-playground` explores longer sequences and mixed duration units.
-These are deeper source references after the small examples here.
+For larger examples, explore:
 
-The reusable logo enables `click_to_replay` by default: clicking or tapping
-restarts its 1440ms motion through the same `progress` property, even mid-play.
-The banner opens from left to right. The part still waiting to unfurl draws
-no edge, including when the logo supplies the source for a glow.
-Use `progress=bind:logo_progress` when a parent scrubber should stay synchronized.
-Set `click_to_replay=false` when an external timeline owns playback, or for an
-inert finished pose:
+- `marionette` for shared and per-part playheads.
+- `pax-logo` for a reveal synchronized with a moving light. Replay and scrubbing
+  share one progress control; the reusable
+  [AnimatedPaxLogo](api/pax-std/drawing/pax_logo/animated_pax_logo.md) can also be
+  driven from your own playhead with `click_to_replay=false`.
+- `mouse-animation` for a shape derived from a parametric path.
+- `timeline-playground` for longer sequences and mixed duration units.
 
-```pax
-<AnimatedPaxLogo width=920.72px height=463.95px
-    progress=1.0 click_to_replay=false/>
-```
-
-[`AnimatedPaxLogo` and `LogoBackgroundMode`](api/pax-std/drawing/pax_logo/animated_pax_logo.md)
-are in `pax-std` and are re-exported
-by `pax_kit`; `use pax_kit::*;` makes them available to a component's template.
-Scale an enclosing Group from the original 920.72 × 463.95 coordinate system.
-Click replay does not start animation on mount; the parent owns initial playback.
-For a settled drawing without animation masks or click behavior, use
-`StaticPaxLogo` with the same size and palette properties. The `pax-logo` starter
-owns the surrounding scene, controls, and light choreography; no example-crate
-dependency is needed to use the logo or shader.
-
-The starter enables `Radiance` by default on a dark background. Its
-`radiance_enabled` property and **Disable radiance** button select the plain
-logo instead. One parent-owned clock drives the 1440 ms unfurl and its
-left-to-right light accompaniment, then an accelerating slide left. It crosses
-the original path's 0% endpoint (x = 160) at 1960 ms and eases into −20% at
-2100 ms, dimming from 5 to **1.70** over those final 140 ms. Idle oscillates
-between **−20% and 120%** every **12 seconds**, extending the original
-(160, 225)–(820, 185) path to (28, 233)–(952, 177). Replay and logo clicks restart the complete
-sequence; dragging the reveal slider pauses and samples both the reveal and
-its light. The nested logo disables its own click replay to preserve that
-single owner. WGPU applies radiance; CPU retains the original reveal.
-
-The separate `logo-corona` fixture explores a monochrome shader treatment around
-the same animated logo. It keeps the corona's periodic phase independent of
-`progress`, so pausing the field does not prevent replay or scrubbing. Its
-standard-library `Corona` primitive supports light and dark palettes and an
-optional emission `tint`. Rays spread from the foreground-colored aperture,
-including its internal letter boundaries.
-The fixture starts with emission 1.00, reach 20 local pixels, flare amplitude
-0.80, falloff 2.70, motion 2.00×, and surface 0.04. **Tuned default** restores
-these values after editing the sliders.
-WGPU renders the effect and CPU retains the plain source logo. Run
-`pax-cli run --path examples/fixtures/logo-corona --target web` from the repository
-to compare them. See [Corona](compositing-effects.md#corona) for reusable properties
-and [shader containers](compositing-effects.md#experimental-shader-containers)
-for feature flags, capture boundaries, and native-overlap limits.
-
-The `logo-radiance` fixture offers a separate point-light study. A light behind
-the stencil pans right to left and back over 18 seconds; its shared position
-controls the direction of the projected fan. The original logo, including its
-dark letter silhouettes, stays crisp in front. The letters use a mostly opaque
-glass treatment with independent **Transmission** (initially 0.16) and
-**Glass sheen** (0.55) controls. Its sheen band remains vertical; light mode
-adds CMY beam dispersion with saturation 0.15. The separate `RimRefraction`
-shader preserves the contour-glint study but is not applied to the logo.
-Setting transmission and sheen to zero restores solid letters.
-The glass transmits this effect's projected light, not arbitrary content behind
-the container. Path and position sliders pause the light for inspection, while
-depth changes divergence. Run
-`pax-cli run --path examples/fixtures/logo-radiance --target web` to explore it.
-The shared `Radiance` effect approximates scattering through a shallow volume;
-it is not a full 3D refraction or caustics simulation. It uses the same WGPU
-shader-container restrictions and CPU plain-source fallback described above.
+The [Corona and Radiance examples](compositing-effects.md#built-in-effects)
+explore animated shader properties; their effect-specific controls are covered
+in Compositing and Effects.
 
 For handwriting or a drawn-line reveal, animate `draw_start` and
 `draw_end` on Path or Handwriter. Drawing owns the
@@ -788,26 +672,5 @@ masking, and mixed native/rendered surfaces.
 [Layout](layout-responsiveness.md) and the [Stacker API](api/pax-std/layout/stacker.md)
 cover ordinary container sizing. [Events](event-handling-rust.md) explains the
 handlers and lifecycle that drive state changes, while
-[Accessibility and Native Controls](accessibility-native-controls.md) covers
-keyboard and control behavior.
-
-### Appearance stack transitions
-
-Fill and stroke stacks transition independently and match entries by position.
-Equal-length stacks interpolate each pair's paint, material, opacity, and
-stroke width; cap and join switch at the end. Changing the list length switches
-to the destination immediately, matching other Vec transitions. Reordering
-changes the contents of positions, without matching stable layer identities.
-
-Paint crossfades remain one sampled paint, including linear-to-radial changes
-and unequal stop counts. They are not additional source-over layers. GPU
-paint/material/opacity edits reuse geometry. Visible strokes and captured
-alpha-mask source strokes use the same retained geometry for reveal progress;
-a changing mask reveal redraws its texture without rebuilding CPU outlines.
-Width/cap/join changes may require new tessellation. See
-[Paint layers](drawing-styling.md#paint-layers) for the full value model.
-
-Experimental [shader containers](compositing-effects.md#experimental-shader-containers)
-expose ordinary properties for effect parameters. A phase property can drive
-surface-anchored brush motion; stopping that phase does not stop changes in the
-captured source. Filters do not introduce a separate animation clock.
+[Accessibility](accessibility.md#focus-and-keyboard-interaction) covers
+keyboard navigation.

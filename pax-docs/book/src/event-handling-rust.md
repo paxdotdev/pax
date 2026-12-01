@@ -666,7 +666,7 @@ responder. On Windows/Linux, it suppresses toolkit handling of the canvas key.
 Cancelling native `@key_down` also suppresses `@key_press`. Prefer
 `@key_down`/`@key_up` for shortcuts and held-key state, and use native text
 controls for IME composition and software keyboards. See
-[Native Controls](accessibility-native-controls.md) for focus and accessibility.
+[Accessibility](accessibility.md#focus-and-keyboard-interaction) for focus and keyboard navigation.
 
 ## Events and coordinates
 

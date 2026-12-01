@@ -124,7 +124,7 @@ pax-cli run --target web --hot-reload=off
 
 ### Target support and restart boundaries
 
-The experimental Android host defaults to template reload (`pax`) in Debug.
+The alpha Android host defaults to template reload (`pax`) in Debug.
 `pax-cli run --target android` starts a design server and forwards its loopback
 port through `adb reverse`; keep the CLI running. Rust logic and bundled asset
 changes require rebuilding and relaunching. Release disables the development
@@ -144,7 +144,7 @@ GPU surfaces, asset uploads/failures, and recent frame durations. Timing arrays
 contain p50, p95, p99, maximum milliseconds, and total sample count. Emulator
 timings help find regressions but do not establish physical-device performance.
 
-On all supported targets, including experimental Windows, Linux, and Android,
+On all supported targets, including alpha Windows, Linux, and Android,
 the debug default is `pax`. `all` is accepted as a migration
 alias for `pax`. Direct runs require a restart to pick up Rust changes. Managed Mac runs watch Rust saves and rebuild the selected targets. Inline templates in `.rs` files also require a
 rebuild. A new component type or event handler may need compiled information
@@ -504,7 +504,7 @@ are filtered from the live list.
 ### Which targets expose the tools?
 
 The session-backed inspection, selector, ray-cast, and screenshot workflows
-below are implemented for web, macOS, and experimental Android debug apps. The `dev logs` command
+below are implemented for web, macOS, and alpha Android debug apps. The `dev logs` command
 currently supports web sessions only.
 
 iOS and iPadOS template hot reload is a separate capability; it does not imply

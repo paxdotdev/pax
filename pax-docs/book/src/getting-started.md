@@ -3,9 +3,9 @@
 <!-- tags: foundations, cargo, cli, build -->
 
 The web target gives macOS, Linux, and Windows users the same starting point.
-You can then explore [native Apple applications](targets-build-deploy.md#build-for-apple-platforms), including macOS and iOS, as well as
-[experimental Android](targets-build-deploy.md#experimental-android), or
-[alpha Windows and Linux desktop applications](targets-build-deploy.md#experimental-windows-and-linux-desktop).
+You can then explore [native Apple applications](targets-build-deploy.md#build-for-apple-platforms), including macOS and iOS, as well as the alpha targets for
+[Android](targets-build-deploy.md#android-alpha) and
+[Windows and Linux](targets-build-deploy.md#windows-and-linux-desktop-alpha).
 
 ## Quick start
 
@@ -44,7 +44,7 @@ Already running? Continue to [Project anatomy](#project-anatomy).
 You can develop Pax web applications on macOS, Debian/Ubuntu Linux, or Windows.
 Native macOS, iOS, and iPadOS development requires a macOS workstation with full
 Xcode. For native Linux or Windows work, follow the separate
-[alpha desktop prerequisites](targets-build-deploy.md#experimental-windows-and-linux-desktop).
+[alpha desktop prerequisites](targets-build-deploy.md#windows-and-linux-desktop-alpha).
 
 The installed CLI includes a web development server, so this setup does not require Node.js or npm.
 

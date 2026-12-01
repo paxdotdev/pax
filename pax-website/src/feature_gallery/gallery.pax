@@ -100,7 +100,7 @@
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="NATIVE / PLATFORM" title="Native Element Compositing"
                     summary="Transform, mask, and occlude selectable text and platform controls in the same scene-space composition as Pax vectors and images."
-                    proof="ONE COORDINATE SPACE" docs_label="NATIVE CONTROLS" docs_url="https://docs.pax.dev/input-native-controls.html">
+                    proof="ONE COORDINATE SPACE" docs_label="NATIVE CONTROLS" docs_url="https://docs.pax.dev/user-interface-controls.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="composite"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
@@ -166,7 +166,7 @@
                     category="NATIVE / PLATFORM" title="Photo Picker"
                     summary="Open the platform photo picker from slotted Pax content and receive the selected image through a typed event."
                     proof="PLATFORM PICKER EVENT" docs_label="PHOTO PICKER"
-                    docs_url="https://docs.pax.dev/input-native-controls.html#photopicker">
+                    docs_url="https://docs.pax.dev/user-interface-controls.html#photopicker">
                     <Group class="poster">
                         <Ellipse class="poster_dot_alt" x=92px y=58px width=22px height=22px anchor=50%/>
                         <Rectangle class="poster_mountain" x=72px y=88px width=112px height=32px rotate=-8deg/>

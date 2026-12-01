@@ -65,7 +65,7 @@ measured or explicit bounds change.
 
 Fractional coverage still uses a redirected visual and alpha-mask surface. Its
 rounded clip belongs to the displayed capture instead of being applied twice.
-The experimental `ScrollViewer` adapter preserves native mouse-wheel input with
+The `ScrollViewer` adapter preserves native mouse-wheel input with
 the captured source hidden. Its integrated NativeScene mask/input contract has
 passed on WinUI 1.8, Windows Server 2022, and an NVIDIA T4. Native child-control
 and scrollbar defaults/cancellation also pass with visible and captured controls.
@@ -256,7 +256,7 @@ matching ordinary native control sizing when responsive parents collapse. Positi
 updates restore the pane without replacing its native scroller. Nonfinite extents
 remain errors; authored values and shared layout are not rewritten.
 
-Scroller uses an experimental WinUI `ScrollViewer` adapter. It keeps authored
+Scroller uses a WinUI `ScrollViewer` adapter. It keeps authored
 pane dimensions and axis enablement separate from the native content dimensions.
 An authored-disabled axis has no native scrollable extent, including the shared
 0.5-pixel overflow tolerance. The original mouse-wheel event can then continue to

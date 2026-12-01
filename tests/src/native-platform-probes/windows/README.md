@@ -446,7 +446,7 @@ interface identity, immutable views, clamping/sorting/deduplication, axis
 notifications, clearing/refilling, extent changes, invalid input, and stable
 policy revisions for unchanged updates.
 
-The experimental ScrollViewer adapter uses `ChangeView` and final
+The ScrollViewer adapter uses `ChangeView` and final
 `ViewChanged(IsIntermediate=false)` notifications. Unlike ScrollView, it has no
 request correlation ID. Accepted authored requests are serialized; a newer target
 remains queued until the earlier final event, and an older deferred reply must

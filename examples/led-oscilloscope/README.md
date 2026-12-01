@@ -126,7 +126,7 @@ filter work; this is not a claim that animation is free. Offscreen suspension
 also stops the glow's source updates.
 
 The package enables `pax-kit/shaders`. This treatment requires the WGPU renderer
-(WebGPU on web); the legacy Piet backend does not support shader containers.
+(WebGPU on web); Vello CPU does not support these custom shader effects.
 Shader support adds runtime code even when no effect is mounted. See the
 [shader container guide](../../pax-docs/book/src/compositing-effects.md#experimental-shader-containers)
 for caching, compositing, and backend restrictions.

@@ -32,15 +32,6 @@ mode. Its motion is driven by frame-based Rust updates.
   files="src/lib.pax,src/lib.rs">
 </pax-example>
 
-On iOS and iPadOS, the chassis applies native scene updates and presents Metal
-surfaces in the same Core Animation transaction. Native text and Scroller
-occlusion masks are also resolved and applied synchronously in that update,
-so a new popup does not wait on separate mask callbacks to cover underlying
-rows. Unchanged masks reuse their applied image; changed masks use a raster
-cache or are generated before presentation. Cache misses therefore contribute
-to frame time. Image loading remains asynchronous; supply a placeholder if
-an image must be visible immediately.
-
 ## Choose the boundary
 
 Earlier siblings in a Pax template appear in front of later siblings. Put
@@ -50,12 +41,8 @@ container carries its descendants with it. See
 [element order](template-language.md#element-order) and
 [transforms](layout-responsiveness.md#transforms-and-origins) for those foundations.
 
-Native text, images, controls, and clipping containers follow inherited layout
-changes as well as changes to their own properties. Resizing or animating an
-ancestor updates their native geometry; a changed text width also requests a
-fresh measurement when its height is content-driven. This works in ordinary
-2D builds without enabling the optional `3d` feature. With `3d` enabled, native
-geometry follows the projected presentation instead.
+Native elements follow inherited layout and transforms alongside drawn content.
+For projected geometry, see [2D & 3D](2d-and-3d.md).
 
 Choose a container based on what should happen at its edge:
 
@@ -138,21 +125,6 @@ visible area; a child's transform does not free it from an ancestor's clip.
 Leave room inside that boundary for strokes and animated overshoot, or
 place the decoration outside the clipped subtree.
 
-An entrance animation may scale a native element to zero. While collapsed, it
-has no drawable area, so Pax clears its native occlusion mask instead of trying
-to invert that transform. The mask is recomputed when the element expands;
-small nonzero scales keep their normal masking behavior.
-
-Native controls also have geometric cutouts where drawn content overlaps them.
-Within a clipped, independently composited Scroller, those cutouts stay in
-content coordinates: scrolling the controls and drawings together does not
-rebuild their masks. Shared ancestor clips remain on the native containers;
-clips that apply only to an overlapping drawing remain part of its cutout.
-Moving or changing the drawing itself still updates the overlap. Backends or
-scenes that share a rendering layer across scrollers, or use escaped content,
-retain conservative reconciliation. Tile preparation and visibility tracking
-still follow scrolling independently of these masks.
-
 Image fitting and clipping are separate choices. An Image handles its own
 rectangular fit; a surrounding Frame can add rounded corners. See
 [image fitting](text-fonts-images.md#fit-an-image-into-its-bounds).
@@ -169,7 +141,7 @@ The `alpha` property selects how that second subtree is used:
 | Mode | Source behavior | Content support |
 | --- | --- | --- |
 | `alpha=false` (default) | Geometric coverage gives a hard clipping boundary | Rendered and native content |
-| `alpha=true` | Painted alpha controls how much content remains visible at each point | GPU-rendered canvas content |
+| `alpha=true` | Painted alpha controls how much content remains visible at each point | Canvas content on WGPU and Vello CPU |
 
 Use a Group when either side contains several elements. Here, the first
 Group contains a surface, native text, and a native button. The second
@@ -282,15 +254,10 @@ repeated subtree can combine supported source shapes; overlapping paints
 combine with source-over alpha, so two half-opacity shapes give 75%
 coverage where they overlap.
 
-A primitive source combines all its fill and stroke layers before applying
-its own opacity. Two opaque layers on one 50%-opaque source contribute 50%
-alpha; two 50%-opaque layers on an opaque source contribute 75%. Layer paint
-uses the full smoothed geometry bounds, independent of outline width or reveal.
-Alpha sources use the same retained vector draws and offscreen surfaces as
-ordinary group opacity. Group boundaries apply after their children compose:
-two overlapping opaque shapes under `Group opacity=50%` produce 50% coverage
-throughout, including their overlap. This differs from setting 50% opacity on
-each shape, which produces 75% in the overlap.
+A source combines its fill and stroke layers before applying its opacity.
+Group opacity applies after its children compose: overlapping opaque shapes
+inside `Group opacity=50%` produce 50% coverage throughout. Setting each shape
+to 50% instead produces 75% coverage in their overlap.
 
 Source-side Frames and nested Masks apply their vector clips. For example:
 
@@ -306,16 +273,10 @@ Source-side Frames and nested Masks apply their vector clips. For example:
 </Mask>
 ```
 
-The source is captured independently of the consuming content's ancestor clips
-and opacity. Its alpha is then feathered, if requested, and combined with the
-consumer's enclosing alpha mask. The content still uses its own ordinary clips
-and opacity; those factors are not applied again inside the source.
-
 Path strokes used as alpha sources respect `draw_start` and `draw_end`.
-A reusable vector-producing component can supply the source too. Its template
-expands and its mount handler runs normally; reactive properties, timelines and
-tick/pre-render handlers remain live until the source is removed. For example,
-A [mesh gradient](drawing-styling.md#mesh-gradients) on the painted surface keeps one continuous field across the word while handwriting reveals it.
+A component can supply the source too: its state and animations remain live.
+The content can use a solid paint or a [mesh gradient](drawing-styling.md#mesh-gradients)
+that stays continuous as the source reveals it.
 
 Handwriter can reveal a colored surface as its generated stroke is drawn:
 
@@ -328,31 +289,22 @@ Handwriter can reveal a colored surface as its generated stroke is drawn:
 </Mask>
 ```
 
-The source is a live component tree, but its output goes only to the mask. It
-does not create visible native surfaces or input targets. Native Text and
-controls—including Handwriter's invisible selectable text equivalent—do not
-contribute mask pixels. Keep a text equivalent outside the mask when a vector
-reveal carries meaning. Source mount handlers can still perform application
-side effects, so use the same lifetime/cleanup discipline as visible components.
-Detached sources do not receive viewport-proximity events: their local geometry
-supplies the mask and does not represent visible viewport content.
+The source produces no visible native surfaces or input targets. Native Text
+and controls, including Handwriter's selectable text equivalent, do not supply
+mask pixels. Keep meaningful text and interactive controls outside the source.
+Mount handlers still run, so their side effects need normal cleanup. Sources
+do not receive viewport-proximity events.
 
-This does not make every component a supported source: the rendered leaves
-must still be supported vector shapes. Scrollers and native leaves inside the
-source are excluded; this does not capture across native surfaces. The default
-geometric mode also differs from painted alpha:
-a Path's nonempty draw range contributes its complete stroke outline to
-geometric coverage, not the progressively drawn segment. Use `alpha=true` for
-handwriting reveals.
+Use `alpha=true` for a progressive stroke reveal. Geometry mode uses the
+complete stroke outline whenever the draw range is nonempty.
 
 Add `feather=2.0` to the Mask to soften its painted coverage. `feather` is the
 Gaussian standard deviation in logical pixels, rather than a percentage or a
 Pax length literal. It defaults to zero; negative values are treated as zero.
 It affects alpha masks only and does not blur the revealed content itself.
-Captures include a gutter for the blur's three-standard-deviation support,
-including nested feathering, so tile edges do not cut off nearby source pixels.
-If the padded capture exceeds the GPU texture-size limit, the mask hides its
-content and reports a rendering diagnostic.
+The capture includes space for the feathered edge. If it exceeds the renderer's
+texture-size limit, masked content is hidden and a diagnostic is reported.
+Vello CPU limits captures, including feathering, to 4096 pixels per dimension.
 
 Living Quilt uses `alpha=true feather=2.0` for its moving color waves. See the
 [live Living Quilt and its source](what-is-pax.md#try-it-living-quilt) for the
@@ -364,19 +316,6 @@ geometric clips further restrict the result. An empty or fully transparent
 alpha source hides all content. Alpha masking modulates individual canvas
 draws; it does not flatten the content into an isolated group before applying
 transparency.
-
-On WGPU, a source whose drawing bounds miss a tile's padded capture domain
-uses a shared transparent mask without allocating full-size capture surfaces.
-This does not suspend the source component or its reactive updates. Moving it
-back into the domain restores its coverage, and nearby off-tile geometry is
-still captured when its feathered edge can contribute.
-
-WGPU captures the intersecting source bounds and processes alpha only over those
-bounds plus the feather halo. Nested masks keep their own bounds and combine in
-surface coordinates. With zero feather, extracting captured alpha and multiplying
-the enclosing mask take one pass; no blur passes run. These optimizations are
-automatic in debug and release builds and preserve source-side opacity, clips,
-and stroke reveals.
 
 Alpha masks can reveal canvas content inside a Scroller, including a nested
 Scroller with intervening Frames or Masks. The source and content use the
@@ -405,31 +344,15 @@ contribute to the mask. Rotate a shallow ellipsoid to animate the aperture:
 </Mask>
 ```
 
-Spatial sources use the same depth and bounded group-fade compositor as the
-main canvas. Source geometry is isolated from visible scene ordering; it
-cannot occlude outside content. The [Surface / Solid fixture](https://github.com/paxproject/pax/tree/dev/examples/fixtures/solid-intersection)
+The source's projected silhouette, clips, and opacity supply coverage without
+occluding content outside the mask. The
+[Surface / Solid fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection)
 includes a **Mask study** with rotation, feather, opacity, and unmount controls.
-This enables solids as sources, not alpha-masked solid content: placing an
-Ellipsoid in the mask's first child remains unsupported. CPU rendering omits
-Ellipsoids. Shader containers inside detached sources remain unsupported.
-`Cuboid` preserves its existing paint behavior by using rectangular faces for
-alpha-masked content; eligible opaque bodies use a retained mesh elsewhere. See
-[Cuboids with live face content](layout-responsiveness.md#cuboids-with-live-face-content).
 
-On WGPU, paint, layer opacity, and stroke-reveal changes reuse retained geometry. A
-changing reveal redraws the source texture with GPU draw-range parameters; it
-does not trim and tessellate a new outline on the CPU. Unchanged captures reuse
-their pixels. Removing a source retires its retained draws, mask textures, and
-capture resources. Vello CPU replays dirty vector captures and reuses raster
-storage across tiles. Its feathered capture, including the three-sigma halo,
-must fit within 4096 pixels in each dimension; an oversized or nonfinite
-capture hides masked content and reports a bounded diagnostic.
-This limit is evaluated against the complete tile, including during a partial repaint.
-
-Changed vector paint can update existing GPU buffers when the draw owns them
-exclusively and their capacity is sufficient. Shared draws keep independent
-pixels by allocating a replacement when needed. This reduces allocation churn;
-it does not eliminate uploads or the cost of redrawing an animated capture.
+This supports an Ellipsoid as a source, not as alpha-masked content in the first
+child. CPU rendering omits Ellipsoids. Shader containers inside mask sources
+remain unsupported. See [3D primitives](2d-and-3d.md#3d-primitives) for solid
+rendering and platform limits.
 
 ## Opacity through a subtree
 
@@ -458,18 +381,6 @@ fades inside its parent, and a parent at 50% fades the assembled result again.
 Setting a child to `opacity=1` cannot cancel an ancestor's fade. A Group does
 not add clipping; use a Frame or Mask to restrict overflow.
 
-The WGPU renderer retains cropped opacity textures between frames. For ordinary
-2D opacity groups, when their bounds animate, it can reuse a texture with spare capacity instead of replacing
-it for each pixel-sized change. A new allocation adds up to one eighth on each
-axis, limited by the capture surface; a retained allocation never exceeds twice
-the current cropped pixel area. Substantial shrinkage or a changed aspect ratio
-reclaims excess capacity. Removing the capture releases its retained resources.
-This trades a bounded amount of texture memory for fewer allocations; animated
-content still needs drawing and copying. Spatial composition uses a separate
-surface-bounded allocation policy. Alpha-mask textures keep their exact source
-dimensions; [shader captures](#experimental-shader-containers) retain their own
-spare capacity while preserving exact visible bounds.
-
 Paint alpha remains useful for a different purpose. Lower a background's fill
 alpha to let content behind it show through while its label stays crisp. Set
 the container's opacity to fade its assembled canvas artwork. See
@@ -480,44 +391,20 @@ preserve internal opaque occlusion while fading, including a bounded form of
 outside depth interleaving; see [Spatial group fades](2d-and-3d.md#spatial-group-fades)
 for rendering and native-surface limits.
 
-**Current backend limits:** both renderers compose each canvas portion
-separately. Live native text and controls, and content in separate native
-Scroller surfaces, fade independently. Their overlap can therefore differ
-from an exact image of the whole mixed subtree. The native coverage masks
-below remain approximate. The focused `examples/fixtures/group-compositing` fixture
-has matching overlap probes on web WGPU, native macOS, iPhone/iPad simulators
-and a physical iPad. Its interrupted exit preserves edited native text on
-web, macOS and that iPad. These checks do not establish full accessibility
-coverage or performance for larger applications. Those historical platform
-checks predate the Vello CPU migration; CPU coverage is established separately
-by software pixel tests and browser checks.
-There is no author-selectable legacy mode.
+**Mixed-content limits:** native text and controls, and content in separate
+native Scroller surfaces, fade independently of canvas portions. Their overlap
+can differ from fading a single image of the whole subtree. Native coverage
+also has the [blending limits](#coverage-has-limits) described below.
 
-WGPU retains visible group content across opacity changes. At zero opacity,
-the group contributes no color pass. When it becomes visible again, it can
-reuse its previous capture if the content still matches. Source image,
-paint, transform, clip and lighting changes invalidate that content; outer
-translation and native mask updates still perform work. Group surfaces add
-memory and composition passes, so caching is not a guarantee of faster frames.
-Ordinary WGPU opacity groups use scratch surfaces bounded to their visible
-content, with spare capacity for small size changes. At full opacity, a valid
-capture can still be reused; changed content draws directly instead of refreshing
-an unnecessary capture. This preserves group blending during partial opacity.
-Vello CPU compares replayed drawing commands with the last presented frame.
-Unchanged tiles need no rasterization or upload. Changed tiles recompose the
-affected rectangle, including its backdrop, opacity groups, clips and masks;
-pixels elsewhere stay on the browser canvas. Tile reassignment or resizing
-requires a complete repaint. It reuses framebuffer storage across sequential
-tiles and does not retain composed group pixels separately. Fully opaque scopes bypass
-isolation and fully transparent scopes skip painting. Nested alpha sources
-require additional temporary raster storage. The browser still owns live
-native text and controls.
+Group opacity can require intermediate surfaces. Keep fading groups close to
+the content they need to contain; unchanged content can be reused, but animated
+descendants still add rendering work.
 
 Opacity does not unmount a component, disable a control, or manage keyboard
 focus. Keep those state and interaction decisions explicit. Likewise, a
 visual mask is not an accessibility description or a promise of pixel-exact
 hit testing for every control. See
-[Accessibility and Native Controls](accessibility-native-controls.md#focus-and-keyboard-interaction).
+[Accessibility](accessibility.md#focus-and-keyboard-interaction).
 
 ## Native compositing
 
@@ -528,7 +415,7 @@ ordering, even though they are not all painted into the same canvas.
 
 To make rendered content appear above a native control, Pax computes its
 coverage and masks the corresponding portion of the native surface. This
-is often called **punch-through** in the implementation. You normally
+is called **punch-through** in the implementation. You normally
 express the desired order through the template:
 
 ```pax
@@ -544,64 +431,11 @@ front of the Button. The later Rectangle stays behind both. Moving the
 ellipse updates that relationship; wrapping the composition in a Mask
 adds another visible boundary.
 
-On Apple targets, changing coverage can require CPU rasterization of native
-punch-through masks. These masks store one coverage byte per pixel, and unchanged
-results are cached. A moving or fading overlay can invalidate that cache every
-frame, so a large masked surface can still be expensive. Native and rendered
-content are published synchronously to keep their coverage aligned. The browser
-uses SVG/CSS masks; the Apple rasterization cost is not a measurement of that path.
-On macOS, editable text and form controls use live layer masks, preserving native
-caret and selection updates as coverage changes. Read-only Text under affine
-presentation uses snapshots that consume the same coverage, including fully
-hidden pixels and partial opacity; changing text reapplies the mask to the new
-snapshot. Experimental perspective hosts keep their native content live; see
-[perspective support](2d-and-3d.md#experimental-perspective).
-
-Safari and iOS WebKit apply native punch-through coverage directly through CSS
-when it is exactly one opaque, axis-aligned rectangle. This includes a panel
-whose other occluding shapes are safely inside that rectangle. Its coverage
-updates synchronously with native patches, without waiting for an image to
-encode or decode. Rounded corners, translucent coverage, protruding shapes,
-and geometry that cannot be proven rectangular retain the bitmap path; no
-authored opt-in or special navigation component is needed.
-
-For that bitmap path, decoding an SVG image does not guarantee that WebKit has
-rasterized it for CSS composition. Pax rasterizes the occluding paths and their
-clips at the screen's pixel density, cropped to their conservative bounds. An
-opaque CSS base minus this bitmap preserves the rest of the element without encoding a
-mostly empty viewport-sized image. Partial opacity is preserved; changing
-display density regenerates the bitmap.
-
-Where worker-side 2D canvas is available, rasterization and PNG encoding run in
-one worker shared by the mounted host's native masks, with one raster job active
-at a time. Bitmap decoding and the CSS handoff remain on the browser's main
-thread. This avoids synchronous PNG compression delaying input and rendered
-tile preparation. Hosts without worker-side canvas, or with a Content Security
-Policy that blocks `blob:` workers, retain main-thread preparation; correct
-coverage does not require weakening the site's policy. That fallback can still
-stall on large changing masks. Disposing the host terminates its mask worker.
-
-Pax keeps the previous ready mask until the replacement bitmap has decoded.
-There is at most one preparation in flight per element; rapid changes coalesce
-to the latest pending request rather than building a queue. Animated coverage
-can therefore lag the scene while preparation is busy. Before the first mask
-is ready, the surface retains its existing presentation. Preparation failure
-retains the last ready mask. Replacement releases the old bitmap and URL;
-clearing a mask, removing its element, or disposing the host cancels pending
-swaps and releases their resources. Switching to synchronous rectangular
-coverage also cancels obsolete jobs, whose completions cannot overwrite it.
-Other browsers retain their synchronous SVG-reference path. This handoff does
-not change tile budgets or guarantee
-readiness of incoming rendered content.
-
-Inside browser-owned scrollers, the Web host keeps native content above its
-sibling GPU canvases in a dedicated compositing wrapper. This prevents Safari
-from painting an accelerated canvas over native text despite the authored
-stacking order. The compositing hint belongs only to registered scroller-island
-wrappers and is released when they are replaced or disposed. Individual text
-and control elements are not pinned to composited rasters, so projected content
-can still rerasterize as its scale changes. Frame clips, native punch-through
-masks, and authored z-order remain in force; this does not change tile budgets.
+Large or frequently changing native masks can be expensive. On Apple targets,
+native and rendered content update together. Safari and iOS WebKit apply simple
+opaque rectangular coverage synchronously; other shapes use prepared bitmaps.
+During rapid changes, that bitmap coverage can lag the scene while a replacement
+is prepared. Test animated overlaps on the browsers and devices you intend to use.
 
 On macOS, masked Text snapshots include the text's painted overflow when
 `clip=false`; entering an overlap does not itself crop the label to its layout
@@ -611,85 +445,13 @@ covers its visible content when accurate masking of all overflow is required.
 
 ### Updating native content
 
-Only mounted scene nodes participate in native occlusion invalidation. Settings
-providers can remain reactive as detached sidecars without requesting visible
-coverage records. Mounted mask-source subtrees still invalidate their captured
-geometry and owning mask, including nested sources. This is a lifecycle boundary,
-not viewport culling: mounted offscreen content still participates, and mounting
-or removing content separately reconciles its scene membership.
-
-Ordinary leaf animation updates shared scene geometry and queries nearby native
-surfaces to refresh punch-through masks. Both the old and new coverage matter:
-a moving or disappearing shape must uncover the surface it leaves behind.
-`Path` retains its local fill/stroke coverage across placement and common-opacity
-changes, so moving a stroked path does not regenerate its stroke outline. The
-runtime still maps that shape into the current presentation and updates nearby
-native masks. Layout, shape, and paint changes invalidate the local coverage;
-each mounted occurrence owns its cache and releases it on unmount. This applies
-to both 2D and 3D runtime builds, independently of the rendering backend.
-Scroll-content geometry stays indexed in content coordinates, so scrolling a
-clipped, independently layered scroller queries the old and new visible regions
-without reindexing every descendant. Nested Scrollers and Frames retain their
-compositing topology during scroll-only movement: Pax refreshes affected container
-presentation bounds and nearby native masks in the descendant scroll islands.
-Rotated views use a conservative query envelope consistent with native masking.
-
-Moving, scaling, rotating, or resizing an existing clipped scroller also retains
-its content layer when that scroll island and its descendants remain isolated.
-The runtime refreshes the affected clip branch, container presentation bounds,
-and native masks, rather than rebuilding unrelated scene branches. Changes to
-viewport or content extents update surface planning without being treated as
-layer-ownership changes. This is shared-runtime behavior, not a web-only CSS
-shortcut; it still depends on the backend enabling isolated scroll layers.
-
-When an existing Frame or geometry Mask animates its clip, the shared runtime
-updates the drawables, native elements, and nested containers that inherit it,
-including those reached through layout-only groups. It checks native masks
-overlapping their old or new paint. Adding/removing a clip boundary still changes topology
-and requires full reconciliation. This does not change exact clipping into
-bounding-box clipping; bounds only narrow which native masks need recomputing.
-
-On macOS and iOS, the Swift native host also applies leaf patches to retained
-views by element ID. An unchanged native control keeps its view, selection, and
-focus. Opacity and stacking updates avoid rewriting native geometry; actual
-scale changes still use the platform's geometry path. On macOS, updated native
-content keeps its punch-through mask even when the mask geometry is unchanged.
-On macOS, clipped scroller islands containing native leaves can also detach
-offscreen Text and NativeImage views outside the renderer's warm region. This
-uses the same geometry index and platform prewarm margins as canvas rendering;
-it does not change the fixed margins of `@viewport_proximity_*` events. The
-runtime keeps the Pax nodes alive, and the native host retains each view and
-continues applying its patches. Re-entry restores that instance with its latest
-content, geometry, mask, and stacking order. This reduces the attached AppKit
-hierarchy, rather than the number of Pax nodes or retained native instances.
-
-Editable text, focused or selected text, text overflowing its layout bounds,
-glass-backed content, and other native controls stay attached. Enabling VoiceOver
-or Switch Control restores the full native hierarchy. This culling optimization
-is currently macOS-only; web, iOS, and iPadOS retain their existing behavior.
-Nested presentation containers and unclipped/escaping content keep the
-conservative view-detachment path (their native views stay attached).
-
-Adding or removing ordinary vector/native leaves retains unchanged coverage
-and recomputes nearby native masks from the old and new overlaps. Pax still
-walks the tree to establish paint order: a numeric z-order shift caused by an
-insertion is not treated as a change to every later drawing. The GPU renderer
-updates retained order, including cached tile replay, without rebuilding those
-drawings. Real reordering still updates composition and native punch-through;
-unchanged relative order preserves cached opacity and mask-source captures.
-Custom render backends that do not support retained order updates use redraw.
+Changes to layout, paint, clips, and stacking update the affected native
+surfaces automatically. Existing controls normally keep their native view,
+selection, and focus when their appearance changes. Moving a control between
+containers can affect focus; see [Accessibility](accessibility.md#focus-and-keyboard-interaction).
 
 During an [exit transition](animation-motion.md#retention-and-interrupted-motion),
-children remain mounted until their exits finish. Checking for completion does
-not itself invalidate scene topology while the retained children are unchanged.
-Animated paint, opacity, and geometry still update normally; actual removals or
-interrupted transitions continue to reconcile the mounted scene.
-
-Clip-boundary or scroller-ownership changes, singular scroller transforms,
-escaping unclippable branches, and scroll domains with
-disabled clipping or disabled scroll islands currently use full
-reconciliation. These optimizations do not guarantee a particular frame
-rate; layout, native controls, and GPU work still contribute to frame time.
+content remains mounted and continues updating until the exit finishes.
 
 ### Coverage has limits
 
@@ -711,28 +473,6 @@ current alpha-only native mask instead reveals dark purple (approximately
 `#400040`): it attenuates the already blended canvas color a second time.
 An alpha mask alone cannot supply the missing foreground color. Check final
 colors, including native text edges, rather than only the shape of the hole.
-
-The experimental Windows `ScrollViewer` adapter retains native mouse-wheel
-input when its visual is redirected through a fractional mask. Server 2022/T4
-NativeScene checks cover mask/input behavior and default prevention in visible
-and captured native controls. Ordinary Debug and default baked Release
-Rust-callback wheel fixtures each passed 121 assertions across 14 cases with
-30 native observations and normal retirement, using the ordinary CLI and
-automatic SDK without an override. These include the DX12 cache-budget and
-startup-subtiming changes. Fresh Debug and default baked Release snapping
-fixtures on that same core passed 36 checks each. CLI Release website checks cover demos,
-all 72 exact source occurrences, and local-route retirement/return. The package
-with the D3D12 cache allocation-budget correction and startup reconciliation
-diagnostics has aggregate coverage across an interrupted combined run and a
-successful resource-section/route replay; the earlier package passed one combined
-matrix. Selection, clipboard and responsive checks retain separate package
-provenance. See the
-[Windows probe guide](https://github.com/paxdotdev/pax/blob/main/tests/src/native-platform-probes/windows/README.md#website-acceptance-workload)
-and [desktop qualification boundary](targets-build-deploy.md#current-desktop-limits)
-for exact scope and omitted interactions. Touchscreens, precision touchpads,
-open native popups, and exhaustive whole-site behavior remain unqualified.
-The alpha-only color approximation above remains. Test both final colors and
-interactive overlaps on the target where they will ship.
 
 - A gradient with changing alpha has one estimated coverage opacity for
   the native mask, rather than a separate alpha value at each pixel.
@@ -780,13 +520,9 @@ default. It is a native surface that absorbs pointer input; it does not
 establish a keyboard focus trap. [Routing](routing.md) covers route-driven
 panels and their lifecycle.
 
-Windows and Linux also paint this solid background in the native layer. An
-opaque background hides the controls underneath; a translucent background
-dims them, and a fully transparent background still blocks pointer input.
-Changing `background` updates the retained surface without replacing its input
-node. Its color alpha combines with the node's `opacity`, clipping, and native
-occlusion mask. This does not change the separate approximation for translucent
-vectors above native content described earlier in this chapter.
+The background's alpha combines with the blocker's opacity and clips. A fully
+transparent background still blocks pointer input. This native dimming surface
+avoids relying on a translucent vector to tint every underlying surface.
 
 On native iOS and iPadOS, the blocker retains UIKit touch ownership so the
 content behind it cannot scroll. It forwards touch sequences into Pax's scene
@@ -899,30 +635,16 @@ pax-cli run --path examples/fixtures/occlusion --target web
 
 `neon-opacity` adds animated nested transparency and mixed controls.
 Its **PAUSE ANIMATION** control freezes the moving scene while keeping native
-input and frame delivery active. This makes stable-scene comparisons possible;
-the [fixture instructions](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/neon-opacity)
-also describe opt-in native resource counters and their measurement limits.
-Verify the target and renderer you intend to ship: web, macOS, iOS, and
-iPadOS share the authoring model, but their native surfaces and effect
-implementations have the qualifications described here.
-
-## Read more
-
-Continue with [Scrolling and Viewports](scrolling-viewports.md) for content
-coordinates and scroll-driven composition. Revisit
-[Layout](layout-responsiveness.md) for transforms and bounds,
-[Drawing](drawing-styling.md) for paint and geometry, and
-[Animation](animation-motion.md) for changing those values over time.
-The [Frame](api/pax-std/core/frame.md), [Mask](api/pax-std/core/mask.md), and
-[EventBlocker](api/pax-std/core/event_blocker.md) references list their public APIs.
+input active. Verify the target and renderer you intend to ship, especially
+when native surfaces and rendered effects overlap.
 
 ## Experimental shader containers
 
-A userland primitive can filter its rendered descendants with a sequence of
-WGSL fragment passes. `pax_std::shaders` provides `GaussianBlur`,
-`Impressionist`, `Corona`, `Radiance`, `RimRefraction`, `CloudGlass`, and `Flashy`, also exported by `pax_std::*` and `pax_kit::*`. They use the
-same public renderer extension API available to your own primitives. The
-`shader-studio` example imports these standard-library components.
+Shader containers filter rendered descendants. The standard library includes
+`GaussianBlur`, `Impressionist`, `Corona`, `Radiance`, `RimRefraction`,
+`CloudGlass`, `Flashy`, and `PoolFloorSurface`, available through `use pax_kit::*;`.
+Use these components for effects on drawn content; keep native labels and
+controls outside the filtered subtree.
 
 Shader containers are **opt-in**. Enable the `shaders` Cargo feature on
 your existing `pax-kit` dependency (keep any existing `path` and other features):
@@ -932,19 +654,10 @@ your existing `pax-kit` dependency (keep any existing `path` and other features)
 pax-kit = { version = "0.39.0", features = ["shaders"] }
 ```
 
-This enables both the standard-library effects and the generic renderer support
-for custom effects. Applications using `pax-std` directly can enable its feature
-of the same name. Existing applications using shader containers must add this
-feature before rebuilding. `shader-studio` already enables it.
-
-The feature is off by default in both debug and release builds. Without it,
-shader components, runtime hooks, capture/compositing code, and their runtime
-WGSL validation path are excluded. On web, this also avoids embedding the
-Naga WGSL parser/validator in the application Wasm. Ordinary drawing, opacity,
-and masks remain available. Cargo features are additive: if any dependency
-enables `shaders`, the support is included even when no effect is mounted.
-Template usage does not automatically enable the feature. When enabled,
-effect textures and pipelines are still allocated only when needed.
+Applications using `pax-std` directly can enable its `shaders` feature instead.
+The feature is off by default in both debug and release builds. Template usage
+does not enable it automatically; ordinary drawing, opacity, and masks do not
+require it.
 
 ```pax
 <Frame width=420px height=280px corner_radius=18>
@@ -955,106 +668,23 @@ effect textures and pipelines are still allocated only when needed.
 </Frame>
 ```
 
-This experimental slice captures vectors, renderer-backed `Image` nodes, and
-opaque `Ellipsoid` meshes when `3d` is also enabled.
-Native `Text`, `NativeImage`, controls, native materials, descendant Scrollers,
-and `unclippable` descendants cannot be captured; unsupported content produces
-a diagnostic. A shader container may live **inside** a Scroller. Effects inside
-detached mask sources are also unsupported. WGPU executes the shader; Vello CPU preserves the ordinary child content
-without applying the filter, as described below. The first target is web WebGPU, with
-Metal pixel tests covering the shared renderer.
+WGPU captures vectors, renderer-backed `Image` nodes, and opaque Ellipsoids
+when `3d` is also enabled. Native Text, NativeImage, controls, native materials,
+descendant Scrollers, and `unclippable` descendants cannot be captured.
+Unsupported content produces a diagnostic. A shader container may live inside
+a Scroller, but not inside a detached mask source. Vello CPU displays the
+children without the filter; see [CPU effect fallbacks](#cpu-effect-fallbacks).
 
-Custom shader primitives can request scene lighting by setting
-`ShaderEffect.lighting = Some(ShaderLighting::default())`; use `None` for filters
-that do not need it. The runtime supplies the container's world plane, scoped
-light mask, and camera. Existing Rust recipes must add `lighting: None` when
-upgrading. WGSL receives these helpers without declaring resources:
+Effects such as Flashy and CloudGlass use scoped [scene lighting](drawing-styling.md#light-scope-and-renderer-support).
+For custom WGSL filters, see [Shader primitives](primitives.md#shader-primitives)
+and the [shader lighting API](api/pax-runtime-api/shader_effect.md#lighting).
 
-- `scene_specular(p, normal, shininess)` returns summed RGB specular irradiance.
-  Position uses effect-local pixels; normal uses an orthonormal surface tangent
-  frame, so scaling the artwork preserves facet slopes. Shininess is positive.
-- `scene_world_position(p)` and `scene_world_normal(normal)` convert to world space.
-- `scene_light_count()` returns the number of eligible direct lights (up to eight);
-  lights outside this node's scope do not contribute.
-- `scene_ambient()` returns eligible ambient RGB illumination.
-
-Point, strip, and directional sampling uses the same calculation as vector
-materials. Opted-in effects invalidate when their eligible lights or camera
-change. Unlit source pixels can remain cached while only the shader reruns;
-light-reactive child materials also redraw their source. Changing lighting
-reuses shader pipelines and pass textures. Without opt-in the helpers return
-no illumination. Low-level renderer callers must provide the resolved
-`ShaderLighting` plane and mask themselves.
-
-For effects that shade each light separately, `scene_light_mask()` returns the
-eligible slots as bits. A slot identifies a light within this sample; membership
-can change when lights are enabled, moved between scopes, or replaced.
-`scene_incident_light(p, slot)` returns the world direction toward the emitter,
-`distance` in world pixels (negative for a directional light), and `rgb` with
-intensity and attenuation already applied. A strip samples its closest point.
-Ineligible or invalid slots return zero energy. At exact coincidence a finite
-light has zero direction and distance. `scene_view_direction(p)` points from the
-effect surface toward the viewer for both orthographic and perspective cameras.
-
-For example, this WGSL function collects rear illumination relative to the
-viewer. The geometric plane decides the side, so tilting the plane or reversing
-the camera also changes which lights shine through.
-
-```wgsl
-fn rear_illumination(p: vec2<f32>) -> vec3<f32> {
-    let plane = scene_world_normal(vec3<f32>(0, 0, 1));
-    let normal = select(-plane, plane, dot(plane, scene_view_direction(p)) >= 0.0);
-    var rgb = vec3<f32>(0.0);
-    var mask = scene_light_mask();
-    while mask != 0u {
-        let light = scene_incident_light(p, firstTrailingBit(mask));
-        mask &= mask - 1u;
-        rgb += light.rgb * max(-dot(normal, light.direction), 0.0);
-    }
-    return rgb;
-}
-```
-
-The [glass-bricks fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/glass-bricks)
-combines colored rear illumination with front reflections on a moulded rim.
-The shader approximates depth on a single opaque-backed plane. Each roaming
-point light clears the wall by its full radius before beginning another pass.
-Use **Brick size** to scale both dimensions of the square bricks and **Rear speed**
-to slow, hold, or accelerate the lights while preserving their individual speeds.
-Switch to **Light mode** to compare the material on white. The fixture exposes
-the inner lip and outer shoulder highlights separately, along with color,
-intensity and radius for each rear light.
-The appearance does not require sampling content behind the wall.
-
-The [curtain-panel fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/curtain-panel)
-uses a gathered height field to shade black sateen. Pause the draft and move
-the strip light to see the highlight travel across a stationary fold. Fold
-spacing stays in local pixels as the panel resizes. Relief affects shading
-on the container plane. The shader declares a
-[solid-color input](primitives.md#shader-primitives) and shades at half
-resolution by default. The resolution control also offers full resolution.
-The CPU renderer shows a plain dark panel.
-
-The `rain-pane` fixture uses these helpers with an analytic shared water contour
-over a dark captured Rectangle. Drops land across the glass as brief splotches,
-then develop smooth tails as they descend with seeded creep-and-slip timing.
-Nearby drops contribute to a shared potential before shading, giving contacts a
-fuller pooled shape. Its 0–12× rain-frequency control changes arrival cadence without
-speeding descent. Tight specular highlights leave the underlying source visible
-without a diffuse body-colour fill. The surface is passive and uses neither generated image uploads
-nor persistent fluid simulation.
-Three drifting cyan, magenta and yellow point lights demonstrate coloured illumination from ordinary
-scoped `LightSource` nodes, with white point and strip comparisons available.
-Those emitters and their animation belong to the example; `WetPane` consumes its
-host's scoped lighting and creates no lights of its own.
-The effect defines the tuned surface defaults, and the fixture initializes its
-controls from them; a host can override individual properties and drive `time`.
-Its water and light clocks can be paused independently,
-and its plain-Rectangle and identity-filter views separate the visual effect
-from capture overhead. Foreground Text and controls remain outside the capture.
-This is a web/WGPU study, not a texture-map material or backdrop-refraction API;
-CPU treatment is deferred. See the fixture's
-[controls and limitations](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/rain-pane).
+For examples of custom materials, explore the
+[glass bricks](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/glass-bricks),
+[curtain panel](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/curtain-panel),
+and [rain pane](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/rain-pane)
+fixtures. Each uses a shader on a plane; its README covers the controls and
+rendering limits.
 
 <a id="spatial-filter-composition"></a>
 
@@ -1076,62 +706,17 @@ with a shader into an `Overlay` preserves the effect above ordinary page content
 including during an animated transfer and after it docks. The caller still owns
 the effect's animation clock; keep advancing it while the moved content is visible.
 
-WGPU reuses capture textures when only their origin changes. Shader captures also
-retain spare texture capacity, so small animated changes in their pixel dimensions
-can reuse the source and pass textures. The visible capture bounds and sampling
-coordinates remain exact; unused storage neither stretches nor expands the output.
-Transformed or changed content still needs rendering. Growing past that capacity,
-substantially shrinking the capture, or changing its shader program can allocate
-new textures. Use `sample_input0`, `sample_input1`, and `input0_pixel_size` to address
-the active image; raw texture dimensions include the renderer's spare capacity.
-The runtime also [bounds unfinished GPU frames](how-pax-runs.md#from-a-property-change-to-the-screen),
-so a costly effect cannot build an unbounded queue of old animation states.
-The capture envelope includes descendant drawing bounds and sampling support,
-so a moving child that extends beyond the container can change that envelope
-although the container's layout size is fixed.
-On first display or when a scrolled-away surface is recreated, the renderer
-replays the complete filtered subtree from settled scene state. This does not
-advance the application clock or require an animation or geometry change to
-produce the first frame; stationary filters work too.
-Source paint and shader-parameter changes also update already-visible tiles
-while new scroll tiles are being prepared. A palette switch does not require
-replaying an animation or changing the source geometry.
-
-Effect bounds are checked against each tile's padded sampling domain before
-setting up capture attachments. Off-tile effects do not allocate or clear those
-attachments. Visible sources use scratch color and stencil attachments bounded
-to their aligned capture envelope, including sampling support and spare capacity,
-rather than the entire padded tile. The larger sampling domain defines coordinates;
-entering it does not allocate or clear a separate tile-sized stencil. This preserves coarse sampling alignment
-across adjacent tiles. A cached source needs no capture setup even when shader
-parameters change. This is a rendering optimization, not deferred component
-mounting; reactive updates and the sampling support of nearby effects remain
-active.
-
-Sampling domains are isolated per effect: an animated sibling's padding does not
-invalidate an unchanged source capture elsewhere on the tile. Nested effects
-include their ancestors' sampling needs, and detached alpha masks include the
-needs of the effects that actually consume them. This preserves off-tile samples
-without making every capture pay for the largest unrelated effect. Changes to an
-effect's own source, sampling domain, or dependencies still require recapture.
-
-Recapturing an unchanged subtree for a new scroll tile is rendering work, not
-a scene edit. It redraws the required canvas descendants without invalidating
-their settled layout or geometry, including through nested shader containers.
-The tile can then finish preparation and submission without waiting for an
-unrelated application change. Actual content and layout changes still follow
-the normal reactive update path.
-
-During incremental startup, shader captures follow mounted presentation children,
-just like ordinary drawing. Deferred children join the capture when they mount;
-an early viewport reveal does not force the remaining subtree to expand.
+Keep effects around the smallest useful subtree. Large captures, wide blur
+radii, and animated children increase rendering work. Changing only effect
+parameters can reuse the captured source, while changing its contents requires
+rendering it again.
 
 For an inexpensive exit, stop both source animation and shader `phase`, then
 fade a stationary ancestor Group. WGPU can reuse the assembled pixels across
 that opacity-only fade. Continuing paint, mask, or transform changes adds work;
 opacity alone does not freeze those descendants. To animate a radial color field
 without moving its capture bounds, animate the gradient's center inside fixed
-geometry. Keep effects around the smallest useful subtree.
+geometry.
 
 When filtered GPU content overlaps native content, native punch-through masks
 continue to use the **original geometry and coverage opacity**. Ordinary
@@ -1159,26 +744,15 @@ in your component module.
 </LightFrame>
 ```
 
-`scale_pitch` measures the distance between rows along the body in logical
-pixels and defaults to 43. A wider panel reveals more scales. `scale_overlap` (0–2, default 0.2)
-adjusts how far the tips cover the following row at that pitch. At 0 the rows
-meet edge to edge. Higher values expose less of each underlying scale.
+`scale_pitch` sets scale spacing in local pixels; `scale_overlap` controls how
+far tips cover the next row. Use `speed` for travel, `wave_amplitude` and
+`wave_frequency` for bending, and `roughness` for the reflection. Lights belong
+to the host and can move over a held pose.
 
-The default `speed=3.125` moves one pitch every 1.28 seconds. At 1× it takes four seconds. Zero holds the
-current pose, and values through 16 speed up both travel and bending. `wave_amplitude` (0–2, default 0.2) controls the bend
-and rib excursion. Zero gives straight travel. `wave_frequency` (0.25–3,
-default 1.15) controls how closely the bends follow each other. At 2× the bends
-are half as far apart and pass twice as often at the same travel speed. Scale
-spacing is still set by `scale_pitch`. `roughness` ranges from 0 (the polished default) to 1
-(broader reflections). The lights belong to the host. For pointer tracking,
-move an eligible point light over the panel, as demonstrated in the fixture.
-Lights can still move over a held pose.
-
-The GPU computes relief on a single plane. It supports scoped illumination
-and planar composition. Scale ridges affect shading only. The default shader
-output uses half backing resolution on each axis. Set `full_resolution=true` for
-fine-scale detail. The panel clock stops outside the viewport. A host can bind
-`speed=0.0` for reduced motion. The CPU renderer draws the selected base paint.
+The relief changes shading on a plane, not its geometry. The effect uses half
+resolution by default; set `full_resolution=true` for finer detail. Its clock
+stops offscreen, and `speed=0.0` holds the pose. CPU rendering shows the base paint.
+The fixture's README describes the controls and their ranges.
 
 ### Sunlit pool floors
 
@@ -1192,15 +766,11 @@ Depend on the fixture package with `default-features = false` and import
     floor_color=rgb(0,197,211)/>
 ```
 
-Density scales the pattern in logical pixels. A wider panel reveals more water.
-Amplitude controls refraction and focusing. Zero amplitude shows the base paint.
-Zero speed holds the current wave shapes, so a moving scoped light can still
-catch a reflection. The moving bands on the floor assume steady overhead sun.
-The wave troughs follow `floor_color`. White paint produces gray troughs and white crests.
-A scoped point, strip, or directional light adds a separate surface reflection.
-The effect uses the panel's own paint. Place native foreground text and controls
-above it as siblings. On CPU the panel displays the same floor color and the
-water clock stays idle.
+`density` sets pattern scale, `amplitude` controls refraction and focusing, and
+`speed=0.0` holds the wave shapes. Zero amplitude shows the base paint. A scoped
+light adds surface reflections independently of the moving bands on the floor.
+Keep native foreground text and controls above the effect as siblings.
+CPU rendering shows `floor_color` without animation.
 
 The fixture uses the standard [`PoolFloorSurface` shader](api/pax-std/shaders/pool_floor_surface.md). To fit water to a
 custom outline, project its painted shape into the shader and supply a wave
@@ -1210,14 +780,10 @@ the `ButtonRim` preset.
 
 ### Built-in effects
 
-`GaussianBlur.radius` is Gaussian standard deviation in local logical pixels,
-clamped to 0–48. Zero is identity. Its reference mode performs full-resolution
-horizontal and vertical convolution truncated at three standard deviations.
-The default mode smoothly blends to quarter-resolution convolution between
-6 and 10 logical pixels. That reduced-resolution result is an approximation;
-it trades fine detail for lower sampling cost at large radii. `reference=true`
-keeps the full-resolution result for comparison. Both operate on premultiplied
-RGBA in the renderer's capture color space, without a linear-light guarantee.
+`GaussianBlur.radius` is Gaussian standard deviation in local pixels, clamped
+to 0–48. Zero leaves the source unchanged. Large radii use a reduced-resolution
+approximation to lower sampling cost; `reference=true` keeps full resolution
+for comparison. See the [GaussianBlur API](api/pax-std/shaders/gaussian_blur.md).
 
 `Impressionist.mode` selects a procedural brush treatment. The enum is exported
 alongside the component as `ImpressionistMode`:
@@ -1239,39 +805,18 @@ alongside the component as `ImpressionistMode`:
 </Impressionist>
 ```
 
-These are techniques inspired by the painters, not reproductions of their
-compositions. The simulated paint relief is color shading, not actual surface
-geometry or scene lighting. Pale pigment stays within source coverage;
+The simulated paint relief changes color shading rather than surface geometry.
+Pale pigment stays within source coverage;
 transparent content does not acquire an opaque white background.
 
-Every mode samples the source's orientation before painting at full resolution.
-Signac and Seurat share a pointillist brush with different spacing, shape,
-direction, pigment, relief, and drift. When enough pixels share each dab, WGPU
-prepares its center and axis once per draw. The brush still computes coverage
-and shading at each output pixel. The authoring controls are `mode`, `size`,
-`seed`, and `phase`.
+`size` controls brush scale in local pixels, clamped to 4–32. Each mode has its
+own proportions, so a Seurat dot is smaller than a Gauguin sweep at the same
+setting. Changing size redistributes the marks; it does not scale the scene.
 
-`seed` fixes surface anchors and seeds the directional fields. `phase` is an
-absolute **motion position**, not elapsed time owned by the shader. It drives
-breathing and bounded mark movement around those anchors: broad slow drift
-in Gauguin, grouped shifts in Cezanne, and smaller motions in the pointillist
-modes. VanGogh also moves and deforms its swirl contours and ripples paint
-ridges along the strokes, so motion extends beyond the vortex centers.
-These motions work over a stationary source. They are procedural, not fluid
-simulation: they use no history texture or additional rendering pass. Mark
-colors and contour alignment still respond to changing source content.
-There is no motion tracking or previous-frame state.
-Stopping phase updates freezes brush motion while source updates continue.
-Identical source content, mode, seed, size, and phase give identical output.
-Changing mode switches the treatment immediately. Animating phase can reuse
-an unchanged source capture. Changing the mode or brush size can resize the
-capture because shorter sweeps and pointillist dabs need fewer source pixels
-beyond the tile edge. The visible paint still renders at the same resolution.
-`size` is an overall brush scale in local logical pixels, clamped to 4–32.
-Each mode applies its own proportions: a Seurat dot is smaller than a Gauguin
-sweep at the same setting. Size also scales directional patterns, including
-VanGogh's whorls. Changing it redistributes the marks rather than scaling the
-source scene. Its default value of zero resolves to the minimum size.
+`seed` fixes the marks' anchors. `phase` is a motion position controlled by your
+application. Advancing it moves the brush field; holding it still freezes that
+motion while source colors can continue to change. The same source, mode,
+seed, size, and phase produce the same result.
 
 For an interactive control, declare `pub brush_size: Property<f64>` on your
 component, initialize it to `24.0` in its mount handler, and bind both a Slider
@@ -1294,17 +839,11 @@ total elapsed time by a changing speed, which would jump the current pose.
 The same phase value always reconstructs the same motion position, so ordinary
 Pax property transitions can ease or scrub it without simulation state.
 
-See the API references for
-[`GaussianBlur`](api/pax-std/shaders/gaussian_blur.md) and
-[`Impressionist`](api/pax-std/shaders/impressionist.md).
+See the [Impressionist API](api/pax-std/shaders/impressionist.md) for the
+component's properties.
 
-These inputs are ordinary properties. Bind or animate them using existing
-[expressions and motion](animation-motion.md), without an effect-specific clock.
-The example keeps brush phase and source animation independently controllable
-and includes a selector for comparing all six modes on the same scene. Its
-brush-size slider starts at 24 and remembers a separate value per mode for
-the current session; reloading resets those values. A separate motion-speed
-slider ranges from −5× to 5×, initially 1×, and affects brush phase only.
+The `shader-studio` example compares all six modes and controls brush phase
+separately from source animation.
 
 Run the canonical example from the repository root:
 
@@ -1314,12 +853,8 @@ pax-cli run -p examples/fixtures/shader-studio -t web
 
 #### Corona
 
-`Corona` emits a moving, contour-following field around a two-color stencil.
-It works with arbitrary captured shapes, including internal boundaries, and
-keeps the full-resolution source geometry in front of the emissions. Clips,
-opacity, and partially revealed shapes inside the container contribute to the
-current stencil. The field is deterministic and periodic, with no simulation
-history.
+`Corona` emits a moving field around the contours of a two-color stencil,
+including internal boundaries. The source stays crisp in front of the emissions.
 
 ```pax
 <Corona width=400px height=260px tint=rgb(106,202,255) phase=0.25>
@@ -1340,44 +875,23 @@ the emitted color without recoloring the source or changing its emitting shape.
 Tint alpha scales emission coverage. The `surface` control independently shades
 the source toward `background`; set it to zero to retain the original colors.
 
-| Property | Default | Range / meaning |
-| --- | --- | --- |
-| `emission` | 1.00 | Emission opacity, clamped to 0–1. |
-| `reach` | 20 | Maximum distance in container-local logical pixels, 0–120. |
-| `amplitude` | 0.80 | Flare-length variation, 0–1. |
-| `falloff` | 2.70 | Distance attenuation exponent, 0.5–5. |
-| `surface` | 0.04 | Source tonal depth, 0–0.35. |
-| `phase` | 0 | Motion position in cycles, wrapped to 0–1. |
+Use `emission` for strength, `reach` for distance in local pixels, `amplitude`
+for flare-length variation, and `falloff` for attenuation. Advance `phase` in
+cycles to animate; holding it still freezes the field while the source can
+continue changing. The effect has no internal clock.
 
-Advance `phase` from the owning component to animate; holding it fixed freezes
-the field while source changes can continue. The `logo-corona` fixture starts
-at 0.08 cycles per second (its 2× motion preset). There is no internal clock or
-automatic operating-system reduced-motion integration. Outer transforms scale
-the whole effect, including its local-pixel reach and field pattern.
-
-Corona uses two passes: a half-resolution emission search and a full-resolution
-source composite. Its 144-local-pixel capture padding stays fixed while tuning
-reach. This is an experimental optical treatment with a bounded contour search,
-not a physical light simulation; large captures still need application-specific
-performance checks. CPU rendering preserves the plain source. For a live
-comparison, run `pax-cli run --path examples/fixtures/logo-corona --target web`.
-
-See the [`Corona` API reference](api/pax-std/shaders/corona.md) for its properties.
-
-For the Rust extension contract, see [shader primitives](primitives.md#shader-primitives).
-
+This is a stylized treatment, not a physical light simulation. CPU rendering
+preserves the plain source. Try `pax-cli run --path examples/fixtures/logo-corona --target web`
+and see the [Corona API](api/pax-std/shaders/corona.md) for ranges and defaults.
 
 <a id="radiant-aperture"></a>
 
 #### Radiance
 
-`Radiance` projects a two-color stencil about a caller-positioned light
-behind its plane. Moving the shared light turns the whole fan coherently. The
-full-resolution silhouette stays crisp; background-colored coverage can
-transmit light and catch an obsidian-like polished sheen. Its reflection band
-stays vertical as the light moves. All glass shading stays inside the original
-coverage. Contour glints are a separate [RimRefraction](#rimrefraction) effect;
-the logo examples and website hero do not apply it.
+`Radiance` projects light through a two-color stencil. Moving its light turns
+the fan while the original silhouette stays crisp. Background-colored coverage
+can transmit light and catch a polished sheen. Use [RimRefraction](#rimrefraction)
+for contour glints.
 
 ```pax
 <Radiance width=920.72px height=463.95px
@@ -1389,103 +903,31 @@ the logo examples and website hero do not apply it.
 </Radiance>
 ```
 
-Enable the `shaders` feature and match `foreground` and `background` to the
-source's distinct opaque solid colors. Arbitrary multicolor/gradient sources
-are unsupported. `light_color` defaults to white independently of that palette,
-so a black-on-light stencil still projects white beams. Its alpha scales light
-strength, including the sheen. To reproduce a previously colored
-projection, set `light_color` to the source's `foreground` color explicitly.
-Use an off-white surrounding surface to give white beams visible contrast.
-Transparent exteriors, antialiasing, masks, and partial
-reveals are captured. The shader has no internal clock; position and intensity
-can come from a timeline or application state.
+Match `foreground` and `background` to the source's distinct opaque solid
+colors. Arbitrary multicolor or gradient sources are unsupported.
+`light_color` defaults to white independently of that palette; its alpha scales
+light strength. For a colored projection, set it explicitly. Transparent
+exteriors, antialiasing, masks, and partial reveals remain supported.
 
-| Property | Default | Range / meaning |
-| --- | --- | --- |
-| `light_x`, `light_y` | 820, 185 | Container-local logical pixels |
-| `light_color` | White | Projected beam and sheen color; alpha scales light strength |
-| `light_depth` | 340 | 120–900 local pixels behind the stencil |
-| `brightness` | 2.20 | 0–6; zero bypasses rays and glass shading |
-| `reach` | 190 | 0–360 local pixels of projected travel |
-| `falloff` | 1 | 0.5–4 distance attenuation exponent |
-| `prism_dispersion` | 0 | 0–1 CMY separation of the projected field; zero disables it |
-| `prism_saturation` | 0.25 | 0–1 saturation of the separated light; zero is neutral |
-| `transmission` | 0.16 | 0–0.5 light transmission through background-colored coverage |
-| `polish` | 0.55 | 0–1 vertical moving sheen |
+`light_x` and `light_y` position the light in container-local pixels;
+`light_depth` places it behind the stencil. Animate those properties or
+`brightness` from your component. `reach` sets projected travel distance;
+a smaller reach also reduces the area the effect must render.
 
-For a prism-like fan on a light surface, set `prism_dispersion=1.0` and
-`prism_saturation=0.25` on `Radiance` for the restrained logo preset. Raise
-saturation toward 1 for a fully chromatic fan. Dispersion separates cyan,
-magenta, and yellow copies of the captured
-projection in directions transverse to the moving point light, capped at
-36 local pixels per side. Saturation removes the shared white component of
-the overlapping lobes while keeping their brightness separate.
-Equal lobes converge smoothly to neutral. Setting either control to zero
-restores the original light-color projection.
+Set `prism_dispersion=1.0` and `prism_saturation=0.25` for a restrained CMY fan.
+Raise saturation for stronger color. Setting either to zero restores the
+neutral or `light_color` projection.
 
-```pax
-<Radiance width=920.72px height=463.95px
-    light_x={self.light_x} light_y={self.light_y}
-    foreground=rgb(10, 12, 16) background=rgb(248, 248, 245)
-    prism_dispersion=1.0 prism_saturation=0.25>
-    <AnimatedPaxLogo width=920.72px height=463.95px progress=1.0
-        background_mode=LogoBackgroundMode::Light
-        fill=rgb(10, 12, 16) letter_fill=rgb(248, 248, 245)/>
-</Radiance>
-```
+`transmission` controls light through background-colored coverage, and `polish`
+controls its sheen. Set both to zero for solid source colors with exterior
+rays. This glass treatment uses the captured light field; it does not refract
+arbitrary scene content behind the container.
 
-This is continuous light dispersion; there is no particle emission API or
-simulation. The full-resolution source is never displaced, and the glass
-samples the same colored field for transmission. The vertical polished sheen
-retains `light_color`. The prism resamples the existing projection in the
-composite pass; it adds no ray marches or passes. Active dispersion adds up to
-36 local pixels of capture padding, proportional to `prism_dispersion`.
-Zero saturation disables that extra padding. This remains a
-stylized approximation rather than physically calibrated spectral transport.
-
-The `logo-radiance` fixture enables this experiment only in light mode, with
-**Ray dispersion**, **Ray saturation**, and **White light (A/B)** controls.
-The main logo example also enables dispersion in light mode. The reusable
-primitive and dark website hero keep neutral light unless dispersion is enabled.
-
-Setting transmission and polish to zero restores solid source coverage while
-retaining exterior rays. Glass transmission concerns this captured light
-field; it does not refract arbitrary scene content behind the container or
-change source alpha. The two-pass effect uses a half-resolution projection and
-a full-resolution source composite. Capture padding follows `reach` (clamped to
-0–360 local pixels), plus a 16-pixel filtering/refraction guard and any active
-prism dispersion. A restrained `reach=36` preset therefore reserves 52 pixels
-without dispersion, rather than the full tuning range. Moving the light or
-changing brightness does not resize this envelope; changing reach or dispersion
-can. Scaling an enclosing Group scales the whole treatment.
-
-Projection quality remains fixed at 96 evenly spaced stencil samples per
-half-resolution pixel. Transparent samples skip attenuation calculations, and
-opaque source pixels skip exterior-light sampling in the composite; partial
-coverage still blends the projected light at the original antialiased edge.
-CMY dispersion adds composite texture reads. Cost depends on capture size and
-whether the light is moving: lowering a nonzero brightness is an artistic
-adjustment, not a quality or performance setting. Pause the caller's light
-animation when the effect is not visible.
-
-This is a stylized 2.5D scattering approximation, not a calibrated optical
-simulation. The WGPU-only capture, native-child, hit-region, and CPU fallback
-limitations above apply. Web debug and baked release builds are validated;
-native parity and production performance remain unqualified.
-
-The `logo-radiance` fixture provides direct material/light controls and a
-**Black on light** / **White on dark** toggle that preserves those settings
-while switching both the source and shader palette. Brightness is remembered
-separately for each mode: initially 2.20 on dark and 5 on light. The main
-`pax-logo` example enables the effect by default behind `radiance_enabled`,
-follows its unfurl with an accelerating slide left, dimming to brightness
-1.70 as it passes the original left endpoint. Its 12-second idle loop spans
-−20% to 120% of the original path. See [Animation & Motion](animation-motion.md#paths-interaction-and-motion-choices)
-for choreography ownership. The website hero uses the same treatment and
-pauses its light clock while offscreen; its `HeroSection.radiance_enabled` flag
-selects the plain logo. See the
-[`Radiance` API reference](api/pax-std/shaders/radiance.md).
-
+The caller owns light animation. Pause it when the effect is hidden; lowering
+nonzero brightness alone does not reduce the rendering work. The
+[logo-radiance fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/logo-radiance)
+provides light, palette, and material controls. See the
+[Radiance API](api/pax-std/shaders/radiance.md) for ranges and defaults.
 
 #### Flashy
 
@@ -1501,7 +943,7 @@ across the artwork; no independent sparkle clock is needed.
         <Ellipse x=50% y=50% width=320px height=120px
             fill={paint: rgb(50, 65, 95) material: {Material::frosted(0.8)}}/>
     </Flashy>
-    <LightSource x={(self.light_x)px} y=90px z=180px width=1px height=1px
+    <LightSource x=200px y=90px z=180px width=1px height=1px
         anchor=0px radius=1200px intensity=2.0 color=WHITE/>
     <AmbientLight intensity=1 color=WHITE/>
 </LightFrame>
@@ -1530,34 +972,17 @@ nothing. Point, strip, and directional lights obey normal LightFrame scope.
 Flashy owns no clock. For the example, animate the light's `x` from `-100px` to
 `500px`. Fixed lights and phase freeze the lighting. To rock facets as well,
 animate `phase`; one turn loops seamlessly. Pause decorative motion when hidden
-and provide a pause control. Changing spacing or seed redistributes reflectors.
+and provide a pause control.
 
-Values from 0–1 add rays and haze. `flare=2` doubles their reach relative to 1;
-`flare=5` gives five times the reach. This does not move reflectors or broaden
-the pinpoint cores. Cores follow the projected facet shapes, while long
-starburst rays share a fixed orientation in the effect's local viewing frame.
-Transforming the container also transforms those rays.
+Increasing `flare` extends the rays and haze without broadening the pinpoint
+cores. Large flares cost more to render, and outer clips can cut them off.
+Keep the container close to its artwork. Animating light or phase preserves
+the reflector arrangement; changing spacing or seed redistributes it.
 
-WGPU prepares source coverage and scene lighting once per reflector in a
-draw-local grid. A full-resolution pass combines those values with each
-pixel's distance from the reflector. It visits nine cells at `flare<=1` and
-up to 121 cells at `flare=5`. Source, light and parameter changes refresh
-the result. When the projected grid is too large to prepare efficiently,
-WGPU evaluates reflectors directly. Keep the container close to
-the artwork; capture size and display resolution affect cost. Support is bounded
-to `0.95 * spacing * max(1, flare)`. Capture padding is `4.75 * spacing + 12`
-local pixels per side: enough for the maximum flare plus a filtering allowance.
-It follows clamped spacing, but stays fixed while flare, phase, brightness, and
-lights animate. Changing spacing can resize the capture; prefer light or phase
-animation for a stable reflector field. Outer clips can cut off flares.
-
-This remains a stylized surface treatment. Glints sample the container plane,
-not a depth/normal map of its children; use it for coplanar artwork. The frosted
-material uses each vector's own geometry. Neither performs backdrop blur or
-refraction. WGPU applies the treatment; CPU renders ordinary child paint.
-The [capture restrictions](#experimental-shader-containers) apply in debug and
-release. The interactive fixture includes lettering, a disc surface, shared
-light pause/scrub, independent material sheen and flare controls, and A/B:
+Flashy shades the container plane, not a depth or normal map of its children.
+Use it for coplanar artwork. It does not blur or refract the backdrop, and CPU
+rendering shows ordinary child paint. The fixture compares material sheen,
+glints, and light motion:
 
 ```sh
 pax-cli run --path examples/fixtures/flashy --target web
@@ -1583,7 +1008,7 @@ Pixels with no gas, bevel or reflection have zero alpha.
 
 ```pax
 <LightFrame width=320px height=56px>
-    <CloudGlass width=100% height=100% button_rim=true phase={self.phase}>
+    <CloudGlass width=100% height=100% button_rim=true phase=0.0>
         <Rectangle width=100% height=100% corner_radius=6 fill=WHITE/>
     </CloudGlass>
     <LightSource x=45% y=50% width=1px height=1px z=95px radius=640px intensity=0.9 color=WHITE/>
@@ -1631,36 +1056,16 @@ top and bottom edges. Moving the light sideways moves both glints with it.
 </LightFrame>
 ```
 
-At the captured contour the shader evaluates three slightly different bevel
-normals. Each lighting probe sums the scoped direct lights. The strongest
-of the three luminances starts revealing color at `light_threshold`, with a
-soft transition over the next 0.08 response units. Ambient illumination
-affects lit source materials only.
-For a broad light on a scene but a small glint on a button, set
-`light_span=0.22` on the rim (the `ButtonRim` preset). Each finite light's contribution fades along
-the contour, reaching zero half a span to either side of its projected
-position along that edge. These contributions add **before** the threshold:
-a pointer can catch a rim on its own or brighten it during a strip's sweep.
-Increase `light_span` to lengthen the illuminated stretch without changing
-its thickness (`rim_width`) or its activation threshold. The face, neighboring
-materials, and directional lights keep their usual response.
-Set `hue_cycles=1` (default) for approximately one cyan, one magenta, and one
-yellow band across each visible focused glint. Use `hue_cycles=2` to repeat
-the triplet twice within the same footprint, or `0.5` to stretch the colors
-over twice the distance. Independently, set `hue_travel=2` to roll the palette
-twice as the glint moves one surface width to the right or down. The brightest
-point changes hue without adding bands to the glint. At zero (the default),
-the colors keep their relative positions as the highlight moves. Neither
-setting uses a clock: hold the light to hold the colors, or retrace its path to
-reverse the roll. A corner or overlapping lights
-may show a partial or blended triplet. Unfocused and sphere modes ignore this dial.
-Use `intensity` to adjust highlight strength. In scene mode, the alpha
-of `light_color` scales the final tint blend. The example blends a 1 px
-rim at 75% opacity while preserving the button's own alpha. A centered
-light produces similarly broad bands on opposite edges. The bands cycle
-through cyan, magenta and yellow as the glint travels over the artwork.
-Reversing the motion retraces the colors. Sphere position, depth, radius
-and brightness apply only in the default mode.
+In scene mode, `light_threshold` controls when a glint appears and `rim_width`
+controls its thickness. Use `light_span=0.22` for a short focused glint from a
+point or strip light; increase it to illuminate more of the edge. Ambient
+light affects the source material, not the rim.
+
+`hue_cycles` sets CMY repetitions within the glint, while `hue_travel` rolls the
+palette as the light moves. Both follow light position rather than a clock.
+Use `intensity` for highlight strength and `light_color` alpha for tint opacity.
+The explicit light position, depth, radius, and brightness apply only in the
+default mode.
 
 A path's visible outline and transparent holes can both catch the light.
 Closely spaced or subpixel features can merge in the coverage samples. With
@@ -1674,40 +1079,9 @@ selected color receives the rim, including antialiased mixed pixels. Reverse
 those colors for white glass in black artwork. This palette mode does not
 support arbitrary multicolor or gradient sources; alpha mode does.
 
-| Property | Default | Range / meaning |
-| --- | --- | --- |
-| `surface_color` | `None` | Alpha silhouette; `Some(color)` selects one fill |
-| `contrast_color` | White | Other fill in palette mode |
-| `light_color` | White | Neutral highlight color. Alpha scales final tint opacity in scene mode and light strength in sphere mode. |
-| `scene_lighting` | false | Use scoped direct lights and the scene camera |
-| `light_threshold` | 0.30 | Nonnegative direct specular response at which the scene-lit rim starts to appear |
-| `light_span` | 0 | Scene mode: full along-edge falloff span for finite lights, as a fraction of container width (0–1); zero disables the additional falloff |
-| `hue_cycles` | 1 | CMY repeats across a visible focused glint from point or strip lights (0.25–8); independent of rim width and light span |
-| `hue_travel` | 0 | Palette turns per surface width of rightward or downward focused-glint travel (−8–8); negative values reverse the roll |
-| `light_x`, `light_y` | 820, 185 | Container-local logical pixels |
-| `light_depth` | 340 | 120–900 local pixels behind the surface |
-| `light_radius` | 60 | 1–160 local pixels; larger spheres broaden glints |
-| `brightness` | 5 | 0–6; zero bypasses the effect |
-| `intensity` | 0.795 | 0–1 tone-mapped contour tint strength |
-| `rim_width` | 3.4 | 0–8 local pixels inward; zero disables the effect |
-| `dispersion` | 0.98 | 0–1 angular separation, up to ±40 degrees |
-| `saturation` | 0.77 | 0–1 chromatic strength |
-
-These defaults preserve the last logo rim study independently of `Radiance`.
-The caller drives light motion. Stylized contour rays intersect a finite sphere
-in 3D, so glints travel along an edge instead of illuminating its entire length.
-Zero dispersion overlaps the CMY lobes into neutral light; zero saturation also
-removes color. Color and tone-mapped exposure remain separate to avoid washing
-out the highlights on white surfaces.
-
-Both modes use one full-resolution effect pass plus capture and composition.
-The pass reads the source pixel and up to four neighbors to find the edge.
-This lookup count is independent of the source path or mesh complexity.
-Sphere mode reserves 9 local pixels of sampling support. Scene mode reserves
-the rim width rounded up plus one local pixel. Moving a light keeps that
-margin fixed. Light-reactive child materials can require recapture even where
-the rim is below threshold. The glint changes surface color while preserving
-the silhouette and the backdrop. CPU rendering displays the ordinary children.
+Zero `dispersion` overlaps the CMY lobes into neutral light; zero `saturation`
+also removes color. The effect preserves the source silhouette and alpha.
+CPU rendering displays the ordinary children.
 
 Try `pax-cli run --path examples/fixtures/rim-refraction --target web` to
 compare the plain face, identity capture and CMY rim on both finishes.
@@ -1716,6 +1090,15 @@ The former `Radiance.rim_*` controls and `light_radius` have moved here:
 `rim_intensity`, `rim_dispersion`, and `rim_saturation` become `intensity`,
 `dispersion`, and `saturation`; `rim_width` and `light_radius` keep their names.
 Use a separate container around the intended source and pass the same light
-coordinates if both effects should share a light. The current logo treatment
-intentionally uses only `Radiance`.
+coordinates if both effects should share a light.
 See the [`RimRefraction` API reference](api/pax-std/shaders/rim_refraction.md).
+
+## Read more
+
+Continue with [Scrolling and Viewports](scrolling-viewports.md) for content
+coordinates and scroll-driven composition. Revisit
+[Layout](layout-responsiveness.md) for transforms and bounds,
+[Drawing](drawing-styling.md) for paint and geometry, and
+[Animation](animation-motion.md) for changing those values over time.
+The [Frame](api/pax-std/core/frame.md), [Mask](api/pax-std/core/mask.md), and
+[EventBlocker](api/pax-std/core/event_blocker.md) references list their public APIs.

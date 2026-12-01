@@ -65,7 +65,7 @@ pax-cli run --target ipados
 
 Use `pax-cli run --help` for development options, including `--port` on web.
 See Targets, Build & Deployment for mobile setup, devices, and distribution limits.
-The experimental ARM64 Android target uses `pax-cli run --target android` with
+The alpha ARM64 Android target uses `pax-cli run --target android` with
 an already connected adb device. Debug defaults to template hot reload `pax`;
 keep the CLI running for its design server and `adb reverse` connection. Rust
 logic and bundled assets require a rebuild/relaunch. `pax-cli dev` supports tree,

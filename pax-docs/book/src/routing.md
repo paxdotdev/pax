@@ -142,7 +142,7 @@ external web destination should open in a new browsing context:
 ```
 
 Give the wrapper and its content a useful interaction area. Link participates
-in Pax's event system; see [Accessibility & Native Controls](accessibility-native-controls.md)
+in Pax's event system; see [Accessibility](accessibility.md)
 for the current accessibility boundaries.
 
 ### Navigation from Rust
@@ -610,7 +610,7 @@ The build does not generate a sitemap.
 
 ### Extracted route text
 
-Generated entries include [static page text](accessibility-native-controls.md#reading-static-web-content)
+Generated entries include [static page text](accessibility.md#reading-static-web-content)
 for concrete routes. Extraction follows route matching and nested remainders;
 it does not invent parameter values or application data.
 

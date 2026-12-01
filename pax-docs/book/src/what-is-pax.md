@@ -5,8 +5,7 @@
 Pax is a language-first GUI framework for Rust. A Pax application combines
 declarative `.pax` templates, reactive properties and PAXEL expressions, Rust
 application logic, and a portable runtime. You can build for web browsers,
-macOS, iOS, and iPadOS, with experimental support for Android and alpha support
-for Windows and Linux desktop.
+macOS, iOS, and iPadOS, with alpha support for Android, Windows, and Linux.
 
 Pax combines application structure with direct control over layout, vector
 drawing, composition, and motion. Its language keeps those visual choices close
@@ -91,8 +90,7 @@ runtime to rendering, input, native elements, and platform services.
 | --- | --- |
 | Web browsers | Runs through WebAssembly, with GPU and CPU rendering paths. |
 | macOS, iOS, and iPadOS | Native Apple applications with GPU rendering. |
-| Windows and Linux desktop | Alpha native hosts with target-specific requirements and limits. |
-| Android | Experimental native host. |
+| Android, Windows, and Linux | Alpha native hosts with target-specific requirements and limits. |
 
 Web and desktop development are supported from macOS, Debian/Ubuntu Linux,
 and Windows; Apple targets require a suitable macOS and Xcode environment.
@@ -110,7 +108,7 @@ Pax also integrates native elements where platform behavior matters. Native
 text, form controls, and scrolling can share a scene and coordinate space with
 rendered shapes, images, paths, and motion. Native elements have their own
 clipping, masking, and styling limits, described in
-[Accessibility & Native Controls](accessibility-native-controls.md) and
+[User Interface Controls](user-interface-controls.md) and
 [Compositing & Effects](compositing-effects.md).
 
 [How Pax Runs](how-pax-runs.md) explains how the compiler, runtime, and chassis
@@ -140,7 +138,7 @@ by target. Evaluate the capabilities your application needs on its intended
 devices and rendering backends before shipping.
 
 Rust is the current application language. Native text and controls supply platform
-editing and selection. See [Accessibility and Native Controls](accessibility-native-controls.md)
+editing and selection. See [Accessibility](accessibility.md)
 for current keyboard behavior, image-alternative limitations and reader annotations.
 
 The framework, language, compiler, runtime, CLI, hot reload, source mapping,
