@@ -210,7 +210,8 @@ By default, the main clock stays paused until mounting completes.
 viewport is ready. On WebGPU, the main application can then advance while
 remaining content mounts; input is released when the loader's exit finishes.
 The scheduler ranks nearby deferred work from the revealed viewport even
-before the first scroll. An on-time frame can lend spare time to mounting.
+before the first scroll. An on-time frame can lend spare time to mounting. A late refresh
+can use the remainder of its 8.33 ms interval. Pending input takes priority.
 Without a loader, input waits for full mounting. The `init_web` Promise waits
 for mounting and initial presentation; aborting its signal cancels initialization.
 

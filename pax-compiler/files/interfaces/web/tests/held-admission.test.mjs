@@ -47,6 +47,17 @@ test('a held submission lends bounded time across refreshes and settlement repay
     sharedWorkBudget.remaining = 0.1; wait(6); sharedWorkBudget.remaining = 4;
     extra = 2; wait(7); wait(8);
     assert.deepEqual(grants, [0.75, 1.25, 2], 'a refresh with enough slack uses the allowance and charges any indivisible overrun');
+
+    admission.afterTick(1);
+    extra = 0;
+    now = 24.5;
+    admission.frame(9, 0);
+    admission.waitingForSubmission();
+    assert.ok(Math.abs(grants.at(-1) - 0.5) < 1e-8, 'a late delivery has only the remainder of the current 120 Hz interval');
+    admission.frame(10, 25);
+    now = 36;
+    admission.waitingForSubmission();
+    assert.equal(grants.length, 4, 'work after frame entry cannot roll its own deadline forward');
 });
 
 test('a repeated completed submission lends idle time once without needing a scroll', () => {

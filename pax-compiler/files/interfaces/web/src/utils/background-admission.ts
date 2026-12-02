@@ -94,7 +94,11 @@ export class BackgroundAdmission {
     }
     frame(epoch: number, timestamp: number) {
         this.epoch = epoch;
-        this.deadline = timestamp + framePeriod;
+        // A browser can deliver a scroll refresh after the first 120 Hz interval
+        // has already elapsed. Use the remainder of the current interval. Fix
+        // the deadline at entry so work in this callback cannot renew it.
+        const delay = this.hasScrollInput ? Math.max(0, performance.now() - timestamp) : 0;
+        this.deadline = timestamp + (1 + Math.floor(delay / framePeriod)) * framePeriod;
     }
     private slack() { return Math.min(sharedWorkBudget.remaining, this.deadline - performance.now()); }
     private grant(cap: number) {
