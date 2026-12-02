@@ -249,6 +249,8 @@ pub struct GpuContext {
     texture_pipelines: RefCell<HashMap<VectorPipelineKey, TexturePipelineResources>>,
     image_textures: RefCell<ImageTextureCache>,
     stencil_pipelines: RefCell<HashMap<VectorPipelineKey, StencilPipelineResources>>,
+    #[cfg(feature = "shaders")]
+    effect_passes: std::cell::OnceCell<effects::PassPipelines>,
     alpha_mask_resources: Rc<alpha_mask::AlphaMaskResources>,
     mesh_pipeline_resources: Rc<mesh_paint::MeshPipelineResources>,
     empty_mesh_page: Rc<mesh_paint::PaintPage>,
@@ -502,6 +504,8 @@ impl GpuContext {
             texture_pipelines: RefCell::new(HashMap::new()),
             image_textures: RefCell::new(image_textures),
             stencil_pipelines: RefCell::new(HashMap::new()),
+            #[cfg(feature = "shaders")]
+            effect_passes: Default::default(),
             alpha_mask_resources,
             mesh_pipeline_resources,
             empty_mesh_page,

@@ -6,6 +6,8 @@ use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderParameterType, ShaderPass
 use wgpu::util::DeviceExt;
 
 const MAX_EFFECT_BYTES: u64 = 256 * 1024 * 1024;
+// Keep one full effect chain available across a handoff between surface leases.
+const RECENT_PASS_LIMIT: usize = 8;
 
 // Row layout matches EffectDomain in effect.wgsl.
 pub(super) type EffectDomain = [[f32; 4]; 11];
@@ -32,7 +34,7 @@ pub(super) struct Effects {
     composite_layout: BindGroupLayout,
     composite: RenderPipeline,
     sampler: wgpu::Sampler,
-    pipelines: PassPipelines,
+    pipelines: HashMap<(PassKey, bool), Rc<CompiledPass>>,
     max_cell_dimension: u32,
     cells: Option<CellTexture>,
     output_bytes: u64,
@@ -147,56 +149,101 @@ impl PartialEq for PassKey {
 }
 impl Eq for PassKey {}
 
-struct PassPipelines {
-    cache: HashMap<(PassKey, bool), CompiledPass>,
+pub(super) struct PassPipelines {
     layout: BindGroupLayout,
     cell_layout: BindGroupLayout,
-    format: TextureFormat,
+    programs: RefCell<HashMap<(TextureFormat, PassKey, bool), std::rc::Weak<CompiledPass>>>,
+    recent: RefCell<std::collections::VecDeque<Rc<CompiledPass>>>,
 }
 
 impl PassPipelines {
+    fn new(device: &wgpu::Device) -> Self {
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Effect pass"),
+            entries: &[
+                uniform(0),
+                uniform(1),
+                texture(2),
+                texture(3),
+                sampler(4),
+                uniform(5),
+            ],
+        });
+        let mut field = texture(0);
+        field.ty = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: false },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let cell_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("Effect cell lookup"),
+            entries: &[field],
+        });
+        Self {
+            layout,
+            cell_layout,
+            programs: RefCell::default(),
+            recent: RefCell::default(),
+        }
+    }
+
     fn get(
-        &mut self,
+        &self,
         device: &wgpu::Device,
+        format: TextureFormat,
         recipe: &'static ShaderPass,
         prepared: bool,
         stats: &mut crate::ResourceChurnStats,
-    ) -> &CompiledPass {
-        self.cache
-            .entry((PassKey(recipe), prepared))
-            .or_insert_with(|| {
-                let source = shader_source(recipe, prepared)
-                    .unwrap_or_else(|error| panic!("shader effect: {error}"));
-                // Both entry points use the same author's code and uniform schema.
-                // Validate and compile the module once when this recipe first appears.
-                let module = shader_module(device, recipe.label, &source);
-                let layouts = [&self.layout, &self.cell_layout];
-                let prepare = prepared.then(|| {
-                    pipeline(
-                        device,
-                        &module,
-                        "fs_prepare_cells",
-                        recipe.label,
-                        &layouts[..1],
-                        effect_cells::FORMAT,
-                        1,
-                        false,
-                    )
-                });
-                let count = if prepared { 2 } else { 1 };
-                let shade = pipeline(
-                    device,
-                    &module,
-                    "fs_main",
-                    recipe.label,
-                    &layouts[..count],
-                    self.format,
-                    1,
-                    false,
-                );
-                stats.effect_pipeline_compilations += count as u64;
-                CompiledPass { prepare, shade }
-            })
+    ) -> Rc<CompiledPass> {
+        let key = (format, PassKey(recipe), prepared);
+        if let Some(program) = self
+            .programs
+            .borrow()
+            .get(&key)
+            .and_then(std::rc::Weak::upgrade)
+        {
+            return program;
+        }
+        let source = shader_source(recipe, prepared)
+            .unwrap_or_else(|error| panic!("shader effect: {error}"));
+        let module = shader_module(device, recipe.label, &source);
+        let layouts = [&self.layout, &self.cell_layout];
+        let prepare = prepared.then(|| {
+            pipeline(
+                device,
+                &module,
+                "fs_prepare_cells",
+                recipe.label,
+                &layouts[..1],
+                effect_cells::FORMAT,
+                1,
+                false,
+            )
+        });
+        let count = if prepared { 2 } else { 1 };
+        let shade = pipeline(
+            device,
+            &module,
+            "fs_main",
+            recipe.label,
+            &layouts[..count],
+            format,
+            1,
+            false,
+        );
+        stats.effect_pipeline_compilations += count as u64;
+        let program = Rc::new(CompiledPass { prepare, shade });
+        // Tiled scroll can retire the last user immediately before replacing it.
+        // Keep only compiled pipelines across that gap, never tile images or bindings.
+        let mut recent = self.recent.borrow_mut();
+        if recent.len() == RECENT_PASS_LIMIT {
+            recent.pop_front();
+        }
+        recent.push_back(Rc::clone(&program));
+        let mut programs = self.programs.borrow_mut();
+        programs.retain(|_, program| program.strong_count() != 0);
+        programs.insert(key, Rc::downgrade(&program));
+        program
     }
 }
 
@@ -383,17 +430,6 @@ fn pipeline(
 impl Effects {
     fn new(backend: &RenderBackend<'_>) -> Self {
         let device = &backend.device;
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Effect pass"),
-            entries: &[
-                uniform(0),
-                uniform(1),
-                texture(2),
-                texture(3),
-                sampler(4),
-                uniform(5),
-            ],
-        });
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Effect composition"),
             entries: &[uniform(0), uniform(1), texture(2), sampler(3)],
@@ -420,16 +456,6 @@ impl Effects {
             mag_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let mut field = texture(0);
-        field.ty = wgpu::BindingType::Texture {
-            sample_type: wgpu::TextureSampleType::Float { filterable: false },
-            view_dimension: wgpu::TextureViewDimension::D2,
-            multisampled: false,
-        };
-        let cell_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Effect cell lookup"),
-            entries: &[field],
-        });
         let can_render_cells = backend
             .context
             .adapter
@@ -447,12 +473,7 @@ impl Effects {
             composite_layout,
             composite,
             sampler,
-            pipelines: PassPipelines {
-                cache: HashMap::new(),
-                layout,
-                cell_layout,
-                format: backend.surface_config.format,
-            },
+            pipelines: HashMap::new(),
             outputs: HashMap::new(),
         }
     }
@@ -474,12 +495,12 @@ impl Effects {
                 false
             }
         });
-        self.pipelines.cache.retain(|(recipe, _), _| {
+        self.pipelines.retain(|(recipe, _), _| {
             self.outputs
                 .values()
                 .any(|o| o.recipe.passes.iter().any(|p| PassKey(p) == *recipe))
         });
-        if self.cells.is_some() && !self.pipelines.cache.keys().any(|(_, prepared)| *prepared) {
+        if self.cells.is_some() && !self.pipelines.keys().any(|(_, prepared)| *prepared) {
             self.cells = None;
         }
     }
@@ -583,6 +604,10 @@ impl RenderBackend<'_> {
         if self.effects.is_none() {
             self.effects = Some(Effects::new(self));
         }
+        let shared = self
+            .context
+            .effect_passes
+            .get_or_init(|| PassPipelines::new(&self.device));
         let effects = self.effects.as_mut().unwrap();
         if effects.outputs.get(&id).is_none_or(|o| {
             o.source != source
@@ -659,7 +684,7 @@ impl RenderBackend<'_> {
                 };
                 let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some(recipe.label),
-                    layout: &effects.pipelines.layout,
+                    layout: &shared.layout,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -782,15 +807,25 @@ impl RenderBackend<'_> {
                 CellTexture::ensure(
                     &mut effects.cells,
                     &self.device,
-                    &effects.pipelines.cell_layout,
+                    &shared.cell_layout,
                     g.size,
                     MAX_EFFECT_BYTES - effects.output_bytes,
                     stats,
                 )
             });
+            let prepared = grid.is_some();
             let pipelines = effects
                 .pipelines
-                .get(&self.device, recipe, grid.is_some(), stats);
+                .entry((PassKey(recipe), prepared))
+                .or_insert_with(|| {
+                    shared.get(
+                        &self.device,
+                        self.surface_config.format,
+                        recipe,
+                        prepared,
+                        stats,
+                    )
+                });
             let field = if let Some(grid) = grid {
                 let rect = [
                     grid.origin[0],

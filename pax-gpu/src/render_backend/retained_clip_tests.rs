@@ -4255,6 +4255,89 @@ fn shader_effect_pixels_clip_cache_and_tile_halo() {
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn shader_effect_shares_live_programs_and_keeps_tile_outputs_private() {
+    use pax_runtime_api::{
+        ShaderEffect, ShaderInput, ShaderParameter, ShaderParameterType, ShaderPass, ShaderProgram,
+        ShaderValue,
+    };
+    const TINT: ShaderPass = ShaderPass {
+        label: "tint",
+        source:
+            "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p) * parameters.tint; }",
+        parameters: &[ShaderParameter {
+            name: "tint",
+            ty: ShaderParameterType::Vec4,
+        }],
+        inputs: [ShaderInput::SolidColor([255; 4]); 2],
+        downsample: 1,
+    };
+    macro_rules! tint_programs {
+        ($($label:literal),+) => {
+            [$(ShaderProgram {
+                label: $label,
+                passes: &[ShaderPass { label: $label, ..TINT }],
+            }),+]
+        };
+    }
+    static PROGRAMS: [ShaderProgram; 9] =
+        tint_programs!("first", "a", "b", "c", "d", "e", "f", "g", "h");
+    let layer_a = MetalLayer::new();
+    let layer_b = MetalLayer::new();
+    let tile = |layer: &MetalLayer, context| {
+        let (backend, context) = pollster::block_on(unsafe {
+            RenderBackend::to_core_animation_layer_with_context(
+                layer.0.cast(),
+                RenderConfig::new(true, 32, 32, [1., 1.]),
+                context,
+            )
+        })
+        .unwrap();
+        (WgpuRenderer::new(backend), context)
+    };
+    let (mut a, context) = tile(&layer_a, None);
+    let (mut b, _) = tile(&layer_b, Some(context.clone()));
+    let draw = |renderer: &mut WgpuRenderer<'static>, program, rgba: [u8; 4], frame| {
+        let effect = ShaderEffect {
+            program,
+            parameters: vec![vec![ShaderValue::Vec4(rgba.map(|v| f32::from(v) / 255.))]],
+            lighting: None,
+            outset: 0.,
+        };
+        renderer.begin_shader_effect(7, 0, &effect, Transform2D::identity(), (24., 24.), &[], &[]);
+        renderer.end_shader_effect();
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        context
+            .device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        let pixels = renderer.take_screenshot_capture(frame).unwrap();
+        assert_pixel(&pixels, 12, 12, rgba);
+        assert_pixel(&pixels, 28, 28, [0; 4]);
+        renderer
+            .take_resource_churn_stats()
+            .effect_pipeline_compilations
+    };
+    assert_eq!(draw(&mut a, &PROGRAMS[0], [255, 0, 0, 255], 1), 1);
+    assert_eq!(draw(&mut b, &PROGRAMS[0], [0, 0, 255, 255], 1), 0);
+    drop(a);
+    assert_eq!(draw(&mut b, &PROGRAMS[0], [0, 255, 0, 255], 2), 0);
+    drop(b);
+    let (mut fresh, _) = tile(&layer_a, Some(context.clone()));
+    assert_eq!(draw(&mut fresh, &PROGRAMS[0], [255, 255, 0, 255], 1), 0);
+    // Eviction releases only device ownership. Once the tile also retires, the
+    // old program must compile again on this same device.
+    for (i, program) in PROGRAMS[1..].iter().enumerate() {
+        assert_eq!(draw(&mut fresh, program, [0, 255, 0, 255], i as u32 + 2), 1);
+    }
+    drop(fresh);
+    let (mut last, _) = tile(&layer_a, Some(context.clone()));
+    assert_eq!(draw(&mut last, &PROGRAMS[0], [255, 0, 0, 255], 1), 1);
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn shader_effect_solid_inputs_use_layout_and_release_capture_storage() {
     use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
     const RED: ShaderInput = ShaderInput::SolidColor([255, 0, 0, 128]);

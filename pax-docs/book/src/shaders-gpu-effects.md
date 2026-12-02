@@ -702,7 +702,9 @@ are limited to 256 MiB per physical tile.
 Parameter-only changes can reuse source pixels. A change outside a tile’s effect
 domain takes effect on its next draw if the effect or an overflowing child
 enters that tile. Changes to descendants,
-clips, lighting, or nested effects may require new captures. Programs live in
+clips, lighting, or nested effects may require new captures. Tiles with matching output format and cell evaluation mode can share compiled
+passes on the same GPU device. Each tile retains its own parameters and textures.
+Programs live in
 compiled Rust; public inputs use ordinary property serialization in both debug
 and baked release builds. See the [shader API](api/pax-runtime-api/shader_effect.md)
 for pass definitions and validation.
