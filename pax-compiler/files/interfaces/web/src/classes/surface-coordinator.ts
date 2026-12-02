@@ -6,7 +6,7 @@ import type {SurfaceTrace} from './surface-trace';
 import type {CanvasPool} from './canvas-pool';
 
 export type InstalledSurfacePlan = {
-    version: 2; revision: number; pending: string[];
+    version: 2; revision: number; pending: string[]; layersWithoutVisibleTiles: number[];
     surfaces: {id: string; layerId: number; generation: string; key: string; hostSignature: string;
         left: number; top: number; width: number; height: number;
         backingWidth: number; backingHeight: number; densityClamped: boolean;
@@ -89,15 +89,21 @@ export class SurfaceCoordinator {
         this.begin();
         const desired: string[] = [];
         const required = new Set<string>();
+        const layersWithoutVisibleTiles: number[] = [];
         let incoming: string | undefined;
         this.layers.syncLayerCanvasLayouts(layer => {
             const plan = planProvider(layer);
             if (plan) {
                 desired.push(...plan.surfaces.map(s => s.id));
+                let visible = false;
                 if (plan.active) for (const surface of plan.surfaces) {
-                    if (surface.replayPriority <= 0) required.add(surface.id);
+                    if (surface.replayPriority <= 0) {
+                        required.add(surface.id);
+                        visible = true;
+                    }
                     if (surface.replayPriority === incomingFirstDrawRank) incoming = surface.id;
                 }
+                if (!visible) layersWithoutVisibleTiles.push(layer);
             }
             return plan;
         }, (retiredLayers) => this.refresh(retiredLayers));
@@ -107,7 +113,7 @@ export class SurfaceCoordinator {
         // Publication follows every retirement/allocation/placement operation,
         // and precedes any initializer observing the newly installed targets.
         const installed: InstalledSurfacePlan = {version: 2, revision: ++this.revision,
-            pending: desired.filter(id => !this.canvases.has(id)), surfaces: []};
+            pending: desired.filter(id => !this.canvases.has(id)), surfaces: [], layersWithoutVisibleTiles};
         // An unresolved host may keep the original DOM assignment. Its lease
         // only gets the reserved rank while the current plan nominates it.
         const replayPriority = (id: string, canvas: HTMLCanvasElement) => {

@@ -795,6 +795,7 @@ pub struct PaxGpuRenderer {
     flushed_surfaces: RefCell<Vec<(usize, usize, ResourceChurnStats)>>,
     layer_factory: Rc<LayerFactory>,
     layer_initialization_priority: Rc<dyn Fn(usize) -> i32>,
+    layer_outside_viewport: Box<dyn Fn(usize) -> bool>,
     surface_ready_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     changed_layers: Rc<RefCell<Vec<usize>>>,
     image_map: HashMap<String, Image>,
@@ -917,6 +918,7 @@ impl PaxGpuRenderer {
             flushed_surfaces: Default::default(),
             layer_factory: Rc::new(layer_factory),
             layer_initialization_priority: Rc::new(|_| 0),
+            layer_outside_viewport: Box::new(|_| false),
             surface_ready_callback: Default::default(),
             changed_layers: Default::default(),
             image_map: Default::default(),
@@ -1070,6 +1072,17 @@ impl PaxGpuRenderer {
         priority: impl Fn(usize) -> i32 + 'static,
     ) -> Self {
         self.layer_initialization_priority = Rc::new(priority);
+        self
+    }
+
+    /// Certify that a layer has no required tiles in the host's current plan,
+    /// even when the layer has not acquired its first renderer yet.
+    #[doc(hidden)]
+    pub fn with_layer_viewport_exclusion(
+        mut self,
+        excluded: impl Fn(usize) -> bool + 'static,
+    ) -> Self {
+        self.layer_outside_viewport = Box::new(excluded);
         self
     }
 
@@ -2820,13 +2833,12 @@ impl RenderContext for PaxGpuRenderer {
             return false;
         }
         let states = self.backends.borrow();
-        // A new layer has no installed layout provider until bootstrap completes.
-        // On ready layers, pending additions can only fill missing identities.
-        // can_retain_visible_frame has already checked every required identity.
-        if states
-            .iter()
-            .any(|state| !matches!(state, RenderLayerState::Ready(_)))
-        {
+        // A new layer has no layout provider until bootstrap completes. Only the
+        // host's current plan can exclude it. On ready layers the identity check
+        // above already covers pending additions.
+        if states.iter().enumerate().any(|(layer, state)| {
+            !matches!(state, RenderLayerState::Ready(_)) && !(self.layer_outside_viewport)(layer)
+        }) {
             return false;
         }
         let changed = self.changed_layers.borrow();
@@ -3960,6 +3972,30 @@ mod tests {
         assert!(renderer.ordinary_surface_work_drained());
         renderer.replay_layers.borrow_mut().push(0);
         assert!(!renderer.ordinary_surface_work_drained());
+    }
+
+    #[test]
+    fn pending_layers_follow_current_viewport_demand_before_their_first_lease() {
+        let excluded = Rc::new(Cell::new(true));
+        let renderer = PaxGpuRenderer::new(|_, _| panic!("no GPU needed"))
+            .with_surface_content_preparation()
+            .with_layer_viewport_exclusion({
+                let excluded = excluded.clone();
+                move |layer| layer == 0 && excluded.get()
+            });
+        for state in [RenderLayerState::Pending, RenderLayerState::Failed] {
+            renderer.backends.borrow_mut().push(state);
+            assert!(renderer.ordinary_surface_work_drained());
+            excluded.set(false);
+            assert!(!renderer.ordinary_surface_work_drained());
+            excluded.set(true);
+            renderer.backends.borrow_mut().push(RenderLayerState::Pending);
+            assert!(
+                !renderer.ordinary_surface_work_drained(),
+                "the second layer is unclassified"
+            );
+            renderer.backends.borrow_mut().clear();
+        }
     }
 
     #[test]

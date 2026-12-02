@@ -16,6 +16,10 @@ pub(crate) struct InstalledSurfacePlan {
     pub revision: u32,
     pub surfaces: Vec<InstalledSurface>,
     pub pending: Vec<String>,
+    // The host can classify a layer before any of its canvases have a GPU lease.
+    // An older host or a layer absent from this revision leaves its demand unknown.
+    #[serde(default)]
+    pub layers_without_visible_tiles: HashSet<usize>,
 }
 
 #[derive(Clone, Deserialize)]
@@ -38,6 +42,10 @@ pub(crate) struct InstalledSurface {
 }
 
 impl InstalledSurfacePlan {
+    pub fn layer_outside_viewport(&self, layer: usize) -> bool {
+        !self.updating && self.layers_without_visible_tiles.contains(&layer)
+    }
+
     // Re-read at dispatch and after waits. A priority belongs to the current
     // committed demand, never to a job's enqueue time or an expired deadline.
     pub fn initialization_priority(
@@ -111,6 +119,17 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn viewport_exclusions_expire_as_soon_as_a_replacement_plan_begins() {
+        let mut current = plan(1);
+        assert!(!current.layer_outside_viewport(2));
+        current.layers_without_visible_tiles.insert(2);
+        assert!(current.layer_outside_viewport(2));
+        assert!(!current.layer_outside_viewport(1));
+        current.updating = true;
+        assert!(!current.layer_outside_viewport(2));
     }
 
     #[test]

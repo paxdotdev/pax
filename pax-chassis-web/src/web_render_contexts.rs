@@ -319,6 +319,7 @@ fn get_gpu_render_context(
     // The async mutex prevents concurrent first rows from each creating a device.
     let priority_document = window.document().unwrap();
     let priority_installed = installed.clone();
+    let viewport_plan = installed.clone();
     PaxGpuRenderer::new(move |layer, request| {
         let window = window.clone();
         let surface_policy = surface_policy;
@@ -490,6 +491,7 @@ fn get_gpu_render_context(
         })
     })
     .with_surface_content_preparation()
+    .with_layer_viewport_exclusion(move |layer| viewport_plan.borrow().layer_outside_viewport(layer))
     .with_layer_initialization_priority(move |layer| {
         priority_installed
             .borrow()

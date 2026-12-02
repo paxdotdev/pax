@@ -259,7 +259,9 @@ such as editing interactions and input-method behavior.
 
 On WebGPU, Pax requests GPU completion as it submits the batch, before
 requesting each tile bitmap. The browser publishes updated canvas pixels, native elements, and
-hit geometry together once the required drawing is ready. A slow frame can
+hit geometry together once the required drawing is ready. A layer wholly outside
+the viewport can still be waiting for its first surface. A tile that scrolls
+into view becomes part of the next viewport’s readiness check. A slow frame can
 leave a button and its drawn backplate at their previous position longer;
 the button still accepts input at that displayed position. Handlers can read
 newer application state while the GPU finishes the displayed update.

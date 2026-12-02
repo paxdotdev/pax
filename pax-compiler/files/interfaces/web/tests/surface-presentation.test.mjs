@@ -3,6 +3,24 @@ import assert from 'node:assert/strict';
 import {surfaceRequire} from './surface-test-loader.mjs';
 const {SurfaceCoordinator} = surfaceRequire('./surface-coordinator');
 
+test('only an explicitly planned layer outside current demand can skip initial GPU setup for presentation', () => {
+    const layers = {syncLayerCanvasLayouts(provider) { for (const id of [0, 1, 2, 3]) provider(id); }};
+    let installed;
+    const owner = new SurfaceCoordinator(new Map(), layers, () => {}, plan => { installed = plan; });
+    const sync = rank => owner.sync(id => [
+        {active: true, surfaces: [{id: 'missing', replayPriority: rank}]},
+        {active: false, surfaces: [{id: 'parked', replayPriority: -2}]},
+        {active: true, surfaces: []},
+        undefined,
+    ][id]);
+    sync(1);
+    assert.deepEqual(Array.from(installed.layersWithoutVisibleTiles), [0, 1, 2]);
+    sync(0);
+    assert.deepEqual(Array.from(installed.layersWithoutVisibleTiles), [1, 2]);
+    assert.ok(installed.pending.includes('missing'));
+    assert.equal(owner.presentationReady(), false);
+});
+
 test('visible tile priority can reverse while the same frame is in flight', () => {
     const {SurfaceCoordinator} = surfaceRequire('./surface-coordinator', {
         window: {innerWidth: 800, innerHeight: 600, devicePixelRatio: 2},
