@@ -1313,7 +1313,7 @@ fn scroll_surface(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
 
 #[test]
 fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal() {
-    use crate::engine::startup::selection_capture::footprint;
+    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
     let (ctx, root) = mount(vec![probe(
         Kind::Scroller,
         vec![probe(
@@ -1341,6 +1341,7 @@ fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal(
         assert!(f.clip.is_some());
         projected.push(f.bounds.unwrap());
         let r = f.host_bounds().unwrap();
+        assert_eq!(indexed_bounds(&ctx, &owner), (f.host, Some(r)));
         let first = *original.get_or_insert(r);
         for (a, b) in [
             (r.x0, first.x0),
@@ -1360,6 +1361,74 @@ fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal(
         .set(Some(Size::Pixels(9.0.into())));
     settle(&root, &ctx);
     assert_ne!(footprint(&ctx, &owner).host_bounds(), original);
+}
+
+#[test]
+fn admission_retains_affine_bounds_through_scroll_and_reads_layout_synchronously() {
+    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
+    use pax_runtime_api::properties::{DependencyEventQueue, PropertyReadScope};
+    let (ctx, root) = mount(vec![retained_probe(
+        Kind::Scroller,
+        vec![retained_probe(
+            Kind::Scroller,
+            vec![retained_probe(Kind::Native, vec![])],
+        )],
+    )]);
+    let outer = root.children.get()[0].children.get()[0].clone();
+    let inner = outer.children.get()[0].clone();
+    let owner = inner.children.get()[0].clone();
+    let common = inner.get_common_properties();
+    common
+        .borrow()
+        .rotate
+        .set(Some(pax_runtime_api::Rotation::Degrees(23.0.into())));
+    common
+        .borrow()
+        .scale_x
+        .set(Some(Size::Percent((-75.0).into())));
+    let verify = || {
+        let observed = indexed_bounds(&ctx, &owner);
+        let full = footprint(&ctx, &owner);
+        assert_eq!(observed.0, full.host);
+        let (a, b) = (observed.1.unwrap(), full.host_bounds().unwrap());
+        assert!(
+            (a.origin() - b.origin()).hypot() < 1e-8
+                && (a.width() - b.width()).abs() < 1e-8
+                && (a.height() - b.height()).abs() < 1e-8,
+            "{a:?} != {b:?}"
+        );
+        a
+    };
+    let original = verify();
+    let window_bounds = footprint(&ctx, &owner).bounds;
+    let scope = PropertyReadScope::enter(1024);
+    indexed_bounds(&ctx, &owner);
+    let signals = DependencyEventQueue::default();
+    let _watch = signals.watch(&scope.finish().unwrap(), 1);
+    for (a, b) in [(0., 0.), (42.5, 85.25), (300., 7.), (0., 0.)] {
+        scroll_surface(&ctx, &outer, a);
+        scroll_surface(&ctx, &inner, b);
+        assert_eq!(footprint(&ctx, &owner).bounds == window_bounds, a == 0.);
+        assert_eq!(verify(), original);
+        assert_eq!(
+            signals.pop(),
+            None,
+            "scroll invalidated bounds in the same chart"
+        );
+    }
+    owner
+        .get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(11.25.into())));
+    assert_ne!(verify(), original);
+    assert_eq!(signals.pop(), Some(1));
+    common.borrow().scale_x.set(Some(Size::Percent(0.0.into())));
+    let full = footprint(&ctx, &owner);
+    assert_eq!(
+        indexed_bounds(&ctx, &owner),
+        (full.host, full.host_bounds())
+    );
 }
 
 #[test]
@@ -2799,7 +2868,7 @@ fn perspective_camera() -> pax_manifest::LiteralBlockDefinition {
 #[cfg(feature = "3d")]
 #[test]
 fn admission_uses_logical_scroll_axes_for_camera_projected_hosts() {
-    use crate::engine::startup::selection_capture::footprint;
+    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
     let (mut engine, _, handle, _, _) =
         crate::node_query::tests::flight_fixture_with_content_and_camera(
             probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])]),
@@ -2826,6 +2895,7 @@ fn admission_uses_logical_scroll_axes_for_camera_projected_hosts() {
             .unwrap();
         let raw = sample.bounds.unwrap();
         let bounds = sample.host_bounds().unwrap();
+        assert_eq!(indexed_bounds(&ctx, &owner), (sample.host, Some(bounds)));
         assert!((bounds.x0 - (raw[0] - viewport.x0)).abs() < 1e-8);
         assert!((bounds.y0 - (raw[1] - viewport.y0 + y)).abs() < 1e-8);
     }

@@ -598,7 +598,9 @@ Stable keys preserve item identity; they do not defer initialization.
 
 On WebGPU, mounting follows the part of each nested scroller exposed through
 its ancestors. A settled nested viewport can inform mount order before its
-browser host appears. Paging across the exposed part of a shelf gives new
+browser host appears. An unclipped item with affine placement can reuse its
+bounds in the enclosing scroller as that scroller moves. A layout change
+refreshes those bounds for the next scheduling decision. Paging across the exposed part of a shelf gives new
 content the foreground mount allowance, up to 2 ms per grant.
 
 An exposed scroller prepares one local viewport on either side at rest. At

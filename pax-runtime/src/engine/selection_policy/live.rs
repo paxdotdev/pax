@@ -7,7 +7,7 @@ use super::{
 };
 use crate::engine::startup::{
     projected_height::Loans,
-    selection_capture::{footprint, Footprint},
+    selection_capture::{footprint, indexed_bounds},
     MountKey, PendingMount,
 };
 use crate::engine::surface_preparation::PreparationHost;
@@ -41,7 +41,7 @@ pub(crate) struct Counts {
 struct Anchor {
     node: Weak<ExpandedNode>,
     users: usize,
-    observation: Option<Watched<Footprint>>,
+    observation: Option<Watched<Owner>>,
 }
 struct Ticket {
     work: PendingMount,
@@ -302,10 +302,16 @@ impl Mounts {
             );
             return;
         };
-        // The same dependency capture backed the independent Web validation.
         let fp = Watched::observe(
             a.observation.as_mut(),
-            || footprint(ctx, &node),
+            || {
+                let (domain, bounds) = indexed_bounds(ctx, &node);
+                Owner {
+                    domain,
+                    bounds,
+                    epoch: node.mount_epoch.get(),
+                }
+            },
             &self.signals,
             u64::from(id),
             &mut self.watch_stats,
@@ -315,15 +321,7 @@ impl Mounts {
         } else {
             self.overflow.insert(id);
         }
-        let f = &fp.value;
-        self.index.put_owner(
-            id,
-            Owner {
-                domain: f.host,
-                bounds: f.host_bounds(),
-                epoch: f.epoch,
-            },
-        );
+        self.index.put_owner(id, fp.value.clone());
         a.observation = Some(fp);
         self.counts.geometry_reads += 1;
     }
