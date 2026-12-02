@@ -45,7 +45,11 @@ pub(crate) fn extract(manifest: &PaxManifest, path: &str) -> Result<StaticDocume
     };
     let scope = Rc::new(Scope {
         component,
-        values: Values::new(),
+        values: if component.has_root_initializer {
+            Values::new()
+        } else {
+            with_defaults(component, Values::new())
+        },
         slots: vec![],
     });
     let segments: Vec<_> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -266,7 +270,7 @@ impl<'a> Extractor<'a> {
         let Some(component) = self.manifest.components.get(&node.type_id) else {
             return Ok(String::new());
         };
-        let props = properties(scope, node, &self.imported_fields);
+        let props = with_defaults(component, properties(scope, node, &self.imported_fields));
         match component.document {
             Some(DocumentKind::Text) => {
                 let text_field = self
@@ -387,6 +391,18 @@ fn route_remainder(pattern: &str, path: &[&str]) -> Option<usize> {
         consumed += 1;
     }
     (consumed == path.len()).then_some(consumed)
+}
+
+// The runtime evaluates defaults in dependency order against the final sibling
+// values. An unknown caller binding must still mask the declaration.
+fn with_defaults(component: &ComponentDefinition, mut values: Values) -> Values {
+    for declaration in &component.defaults {
+        if !values.contains_key(&declaration.name) {
+            let v = value(&declaration.value, &values);
+            values.insert(declaration.name.clone(), v);
+        }
+    }
+    values
 }
 
 fn properties(scope: &Scope, node: &TemplateNodeDefinition, imported: &BTreeSet<String>) -> Values {
@@ -845,6 +861,9 @@ mod tests {
             let type_id = ids[name].clone();
             let source = templates.iter().find(|(n, _)| *n == name).map(|(_, s)| *s);
             let mut component = ComponentDefinition {
+                default_source: None,
+                has_root_initializer: false,
+                defaults: vec![],
                 document: kind,
                 type_id: type_id.clone(),
                 is_main_component: name == "App",

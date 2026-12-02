@@ -408,6 +408,9 @@ fn assert_compiled_exit_lifetime(
         components: std::collections::BTreeMap::from([(
             id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 camera: None,
                 type_id: id.clone(),

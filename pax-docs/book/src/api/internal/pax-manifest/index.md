@@ -4,6 +4,7 @@
 
 ## Submodules
 - [appearance](appearance.md)
+- [defaults](defaults.md)
 - [document](document.md)
 - [program_ir](program_ir.md)
 - [selectors](selectors.md)
@@ -62,6 +63,21 @@ Default view configuration; active only on the mounted application root.
 
 ##### `route_branch`
 Type: `Option`<[`RouteBranchDescriptor`](../../../api/internal/pax-manifest/index.md#routebranchdescriptor)>
+
+##### `has_root_initializer`
+Type: `bool`
+
+An explicit runnable initializer supplies every field of the mounted root.
+
+##### `defaults`
+Type: `Vec`<[`PropertyDefault`](../../../api/internal/pax-manifest/defaults.md#propertydefault)>
+
+Per-instance input defaults in sibling dependency order.
+
+##### `default_source`
+Type: `Option`<[`DefaultSource`](../../../api/internal/pax-manifest/defaults.md#defaultsource)>
+
+Source coordinates used exclusively by the project design server.
 
 ---
 

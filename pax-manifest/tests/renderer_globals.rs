@@ -31,6 +31,9 @@ fn manifest_with_setting(name: &str, value: ValueDefinition) -> PaxManifest {
         components: BTreeMap::from([(
             id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: id,
                 is_main_component: true,

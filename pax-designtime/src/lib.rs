@@ -537,12 +537,13 @@ impl DesigntimeManager {
                 match admission {
                     TemplateAdmission::Apply => {
                         let revision = update.revision;
-                        if let Err(err) = self.orm.replace_template(
+                        if let Err(err) = self.orm.replace_template_with_defaults(
                             update.type_id,
                             update.new_template,
                             update.settings_block,
                             update.timelines,
                             update.camera,
+                            update.defaults,
                         ) {
                             self.revision_gate.reject_manifest();
                             revision_messages.push(AgentMessage::TemplateResult {

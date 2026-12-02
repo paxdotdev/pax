@@ -26,6 +26,9 @@
     {% if vd.LiteralValue %}
         {{to_pax_value(value=vd.LiteralValue) }}
     {% endif %}
+    {% if vd.List %}
+        [ {% for item in vd.List %}{{self::render_value_definition(vd=item)}}{% if not loop.last %}, {% endif %}{% endfor %} ]
+    {% endif %}
     {% if vd.Block %}
         {{self::render_literal_block(lb=vd.Block)}}
     {% endif %}

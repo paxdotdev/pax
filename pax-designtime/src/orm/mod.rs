@@ -617,6 +617,31 @@ impl PaxManifestORM {
         timelines: Vec<TimelineDefinition>,
         camera: Option<pax_manifest::LiteralBlockDefinition>,
     ) -> Result<usize, String> {
+        let defaults = self
+            .manifest
+            .components
+            .get(&component_type_id)
+            .map(|c| c.defaults.clone())
+            .unwrap_or_default();
+        self.replace_template_with_defaults(
+            component_type_id,
+            template,
+            settings_block,
+            timelines,
+            camera,
+            defaults,
+        )
+    }
+
+    pub fn replace_template_with_defaults(
+        &mut self,
+        component_type_id: TypeId,
+        template: ComponentTemplate,
+        settings_block: Vec<SettingsBlockElement>,
+        timelines: Vec<TimelineDefinition>,
+        camera: Option<pax_manifest::LiteralBlockDefinition>,
+        defaults: Vec<pax_manifest::defaults::PropertyDefault>,
+    ) -> Result<usize, String> {
         if !self.manifest.components.contains_key(&component_type_id) {
             return Err(format!(
                 "design-server template update targets missing component {}",
@@ -639,6 +664,7 @@ impl PaxManifestORM {
         component.settings = Some(settings_block.clone());
         component.timelines.clone_from(&timelines);
         component.camera.clone_from(&camera);
+        component.defaults.clone_from(&defaults);
         prospective_manifest
             .validate_runtime_capabilities(pax_manifest::pax_runtime_api::SUPPORTS_3D)
             .map_err(str::to_owned)?;
@@ -657,6 +683,8 @@ impl PaxManifestORM {
             timelines,
             camera,
         );
+        let mut command = command;
+        command.defaults = Some(defaults);
         let resp = self.execute_command(command)?;
         Ok(resp.get_id())
     }

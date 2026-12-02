@@ -234,6 +234,9 @@ mod tests {
             components: BTreeMap::from([(
                 ty.clone(),
                 ComponentDefinition {
+                    has_root_initializer: false,
+                    defaults: Vec::new(),
+                    default_source: None,
                     document: None,
                     type_id: ty.clone(),
                     is_main_component: true,

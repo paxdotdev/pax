@@ -29,6 +29,9 @@ fn mesh_rows_survive_rich_binary_program_ir_and_rust_baking() {
         components: BTreeMap::from([(
             id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: id,
                 is_main_component: true,

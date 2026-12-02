@@ -29,12 +29,12 @@ impl Default for Example {
             floor_color: water.floor_color,
             hex: Property::default(),
             valid_color: Property::new(true),
-            playing: Property::new(true),
+            playing: Property::default(),
             full_resolution: water.full_resolution,
             mode: Property::new(0),
-            point_light: Property::new(true),
-            lamp_x: Property::new(68.),
-            lamp_y: Property::new(35.),
+            point_light: Property::default(),
+            lamp_x: Property::default(),
+            lamp_y: Property::default(),
         }
     }
 }

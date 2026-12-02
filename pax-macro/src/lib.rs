@@ -785,6 +785,23 @@ pub fn __pax_expand(
             .into();
     }
     validate_config(&input, &config).unwrap();
+    if let Data::Struct(data) = &mut input.data {
+        for field in &mut data.fields {
+            // Source analysis reads the original Pax tokens before Rust sees the field.
+            if field.attrs.iter().any(|a| a.path.is_ident("pax_default")) {
+                let eligible = matches!(field.vis, syn::Visibility::Public(_))
+                    && get_field_type(field).is_some_and(|(_, wrapped)| wrapped);
+                if let Err(error) = pax_manifest::defaults::parsing::field_annotation(
+                    field,
+                    eligible,
+                    config.is_primitive || config.svg_path.is_some(),
+                ) {
+                    return error.to_compile_error().into();
+                }
+                field.attrs.retain(|a| !a.path.is_ident("pax_default"));
+            }
+        }
+    }
     if let Data::Struct(data) = &input.data {
         let is_component = config.is_primitive
             || config.file_path.is_some()

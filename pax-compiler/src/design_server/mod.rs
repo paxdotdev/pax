@@ -38,9 +38,10 @@ use std::time::{Duration, Instant};
 
 use websocket::PrivilegedAgentWebSocket;
 
+mod build_cache;
+mod defaults;
 #[allow(unused)]
 mod llm;
-mod build_cache;
 mod project;
 mod revision;
 pub use project::serve_project;
@@ -217,6 +218,7 @@ struct WatcherState {
 }
 
 pub struct AppState {
+    default_authoring: Mutex<defaults::Authoring>,
     managed: Option<project::Managed>,
     serve_dir: Mutex<PathBuf>,
     userland_project_root: Mutex<PathBuf>,
@@ -241,6 +243,7 @@ pub struct AppState {
 impl AppState {
     pub fn new_empty() -> Self {
         Self {
+            default_authoring: Mutex::default(),
             managed: None,
             serve_dir: Mutex::new(PathBuf::new()),
             userland_project_root: Mutex::new(PathBuf::new()),
@@ -297,6 +300,7 @@ impl AppState {
         let startup_recovery_rebuild =
             restored_snapshot && hot_reload.reloads_logic() && logic_reload.is_some();
         let state = AppState {
+            default_authoring: Mutex::default(),
             managed: None,
             serve_dir: Mutex::new(serve_dir),
             userland_project_root: Mutex::new(project_root),
@@ -1515,6 +1519,13 @@ fn serve(
     let runtime = actix_web::rt::System::new().block_on(async {
         let listener = TcpListener::bind((DEFAULT_BIND_HOST, requested_port.unwrap_or(0)))?;
         let port = listener.local_addr()?.port();
+        let _authoring_grant = dev_session::global_dev_dir()
+            .map_err(std::io::Error::other)
+            .and_then(|registry| state.default_authoring.lock().unwrap().publish(
+                &registry, &state.userland_project_root.lock().unwrap(), port,
+            ))
+            .inspect_err(|err| log::warn!("component default editing unavailable: {err}"))
+            .ok();
         let mut project_registration = None;
         if let Some(session) = state.dev_session.lock().unwrap().as_mut() {
             session.design_server_addr = Some(format!("ws://{LOOPBACK_DISPLAY_HOST}:{port}"));
@@ -1589,6 +1600,10 @@ fn serve(
                         .exclude("/_pax/instances"),
                 )
                 .app_data(state.clone())
+                .route(
+                    pax_message::default_authoring::ENDPOINT,
+                    web::post().to(defaults::handle),
+                )
                 .service(project_instances)
                 .service(project_server_id)
                 .service(web_socket)
@@ -1850,6 +1865,9 @@ mod tests {
         components.insert(
             example_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: example_type_id.clone(),
                 is_main_component: true,
@@ -1870,6 +1888,9 @@ mod tests {
         components.insert(
             group_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: group_type_id,
                 is_main_component: false,

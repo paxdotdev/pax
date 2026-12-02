@@ -18,9 +18,10 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"PAXM\x00BIN";
+// Version 9 adds component defaults and their source ownership to the rich manifest.
 // Version 8 combines scalar-body metadata and receiving-property flags with
 // camera declarations; the two branches previously used incompatible v7 schemas.
-const VERSION: u8 = 8;
+const VERSION: u8 = 9;
 
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -76,6 +77,9 @@ struct BinaryPaxManifest {
 #[derive(Serialize, Deserialize)]
 #[serde(crate = "pax_message::serde")]
 struct BinaryComponentDefinition {
+    default_source: Option<crate::defaults::DefaultSource>,
+    has_root_initializer: bool,
+    defaults: Vec<crate::defaults::PropertyDefault>,
     type_id: TypeId,
     is_main_component: bool,
     is_primitive: bool,
@@ -146,6 +150,9 @@ impl BinaryPaxManifest {
 impl From<&ComponentDefinition> for BinaryComponentDefinition {
     fn from(definition: &ComponentDefinition) -> Self {
         Self {
+            default_source: definition.default_source.clone(),
+            has_root_initializer: definition.has_root_initializer,
+            defaults: definition.defaults.clone(),
             type_id: definition.type_id.clone(),
             is_main_component: definition.is_main_component,
             is_primitive: definition.is_primitive,
@@ -167,6 +174,9 @@ impl From<&ComponentDefinition> for BinaryComponentDefinition {
 impl BinaryComponentDefinition {
     fn into_component_definition(self) -> ComponentDefinition {
         ComponentDefinition {
+            has_root_initializer: self.has_root_initializer,
+            defaults: self.defaults,
+            default_source: self.default_source,
             document: None,
             type_id: self.type_id,
             is_main_component: self.is_main_component,
@@ -1117,6 +1127,9 @@ mod tests {
             components: BTreeMap::from([(
                 type_id.clone(),
                 ComponentDefinition {
+                    has_root_initializer: false,
+                    defaults: Vec::new(),
+                    default_source: None,
                     document: None,
                     type_id: type_id.clone(),
                     is_main_component: true,
@@ -1178,6 +1191,9 @@ mod tests {
             components: BTreeMap::from([(
                 type_id.clone(),
                 ComponentDefinition {
+                    has_root_initializer: false,
+                    defaults: Vec::new(),
+                    default_source: None,
                     document: None,
                     type_id: type_id.clone(),
                     is_main_component: true,
@@ -1312,6 +1328,9 @@ mod tests {
         components.insert(
             type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: type_id.clone(),
                 is_main_component: true,

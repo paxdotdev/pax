@@ -2185,7 +2185,17 @@ pub fn assemble_component_definition(
         template_source_file_path.to_owned(),
     );
 
-    let new_def = LoweredTemplate::parse(pax, tpc).link(
+    let lowered = LoweredTemplate::parse(pax, tpc);
+    let types = ctx
+        .type_table
+        .get(&self_type_id)
+        .map(|t| t.property_definitions.as_slice())
+        .unwrap_or_default();
+    let defaults = lowered
+        .component_defaults(pax, None, types)
+        .unwrap_or_else(|err| panic!("{template_source_file_path}: {err}"));
+    let new_def = lowered.link(
+        defaults,
         &mut ctx,
         is_main_component,
         route_branch,
@@ -2201,6 +2211,7 @@ pub fn assemble_component_definition(
 #[doc(hidden)]
 #[derive(Serialize, Deserialize)]
 pub struct LoweredTemplate {
+    default_ranges: Result<BTreeMap<String, crate::defaults::DeclarationRange>, String>,
     template: ComponentTemplate,
     settings: Vec<SettingsBlockElement>,
     timelines: Vec<TimelineDefinition>,
@@ -2212,6 +2223,8 @@ impl LoweredTemplate {
         let ast = parse_pax_str(Rule::pax_component_definition, pax).expect("Unsuccessful parse");
         parse_template_from_component_definition_string(&mut context, pax, ast.clone());
         Self {
+            default_ranges: crate::defaults::parsing::source_block(ast.clone())
+                .map(|block| block.entries),
             template: context.template,
             settings: parse_settings_from_component_definition_string(ast.clone()),
             camera: parse_camera_from_component_definition_string(ast.clone()),
@@ -2219,8 +2232,33 @@ impl LoweredTemplate {
         }
     }
 
+    pub fn component_defaults(
+        &self,
+        source: &str,
+        public_fields: Option<&BTreeMap<String, crate::defaults::FieldSource>>,
+        types: &[PropertyDefinition],
+    ) -> Result<Vec<crate::defaults::PropertyDefault>, String> {
+        let ranges = self.default_ranges.as_ref().map_err(Clone::clone)?;
+        if ranges.is_empty() {
+            return Ok(Vec::new());
+        }
+        let inferred;
+        let fields = if let Some(fields) = public_fields {
+            fields
+        } else {
+            inferred = types
+                .iter()
+                .filter(|field| field.flags.is_property_wrapped)
+                .map(|field| (field.name.clone(), crate::defaults::FieldSource::default()))
+                .collect();
+            &inferred
+        };
+        crate::defaults::parsing::lower(source, ranges, fields, types)
+    }
+
     pub fn link(
         mut self,
+        defaults: Vec<crate::defaults::PropertyDefault>,
         ctx: &mut ParsingContext,
         is_main_component: bool,
         route_branch: Option<RouteBranchDescriptor>,
@@ -2237,6 +2275,9 @@ impl LoweredTemplate {
         );
         ctx.template_node_definitions = self.template.clone();
         ComponentDefinition {
+            has_root_initializer: false,
+            defaults,
+            default_source: None,
             document: None,
             is_primitive: false,
             is_struct_only_component: false,
@@ -2272,6 +2313,9 @@ pub fn assemble_struct_only_component_definition(
     let modified_module_path = clean_module_path(module_path);
 
     let new_def = ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id: self_type_id,
         is_main_component: false,
@@ -2298,6 +2342,9 @@ pub fn assemble_primitive_definition(
     let modified_module_path = clean_module_path(module_path);
 
     ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         is_primitive: true,
         is_struct_only_component: false,

@@ -203,6 +203,7 @@ impl DiscoveredSettingsProvider {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RuntimeSettingsSource {
+    ComponentDefault,
     ComponentSettings,
     ImportedLayer {
         provider_id: ExpandedNodeIdentifier,

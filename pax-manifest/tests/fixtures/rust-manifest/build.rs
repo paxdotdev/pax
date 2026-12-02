@@ -63,6 +63,9 @@ fn manifest() -> PaxManifest {
         Some("src/quoted \"main\".pax".into()),
     );
     let mut main = ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         camera: None,
         type_id: root.clone(),

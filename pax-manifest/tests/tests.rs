@@ -1907,6 +1907,9 @@ mod tests {
     #[cfg(feature = "code_serialization")]
     fn test_serialize_timeline_block() {
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: TypeId::build_singleton("Example", Some("Example")),
             is_main_component: false,
@@ -2042,6 +2045,9 @@ mod tests {
         });
 
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: component_type_id.clone(),
             is_main_component: false,
@@ -2221,6 +2227,9 @@ mod tests {
         });
 
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: component_type_id.clone(),
             is_main_component: false,

@@ -2350,6 +2350,9 @@ fn root_exit_opacity_binds_and_reaches_children_in_rich_and_binary_manifests() {
         ..Default::default()
     });
     let component = |type_id, template, is_main_component| ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id,
         template,
@@ -2396,11 +2399,19 @@ fn root_exit_opacity_binds_and_reaches_children_in_rich_and_binary_manifests() {
         )],
         ..Default::default()
     }];
+    root.defaults.push(pax_manifest::defaults::PropertyDefault {
+        name: "value".into(),
+        value: literal(23.0),
+    });
+    root.has_root_initializer = true;
+    let mut leaf = component(leaf_type.clone(), None, false);
+    leaf.defaults.push(pax_manifest::defaults::PropertyDefault {
+        name: "value".into(),
+        value: literal(17.0),
+    });
+    leaf.has_root_initializer = true;
     let rich = PaxManifest {
-        components: BTreeMap::from([
-            (root_type.clone(), root),
-            (leaf_type.clone(), component(leaf_type, None, false)),
-        ]),
+        components: BTreeMap::from([(root_type.clone(), root), (leaf_type, leaf)]),
         main_component_type_id: root_type,
         type_table: HashMap::new(),
         assets_dirs: vec![],
@@ -2422,6 +2433,15 @@ fn root_exit_opacity_binds_and_reaches_children_in_rich_and_binary_manifests() {
             };
             let root = engine.mount_root_component(instance);
             let leaf = root.children.get()[0].clone();
+            assert_eq!(
+                values(&root).0,
+                if supplied_properties { 7.0 } else { 23.0 }
+            );
+            assert_eq!(
+                values(&leaf).0,
+                17.0,
+                "nested runnable uses its declaration"
+            );
             assert_eq!(leaf.computed_opacity.get(), 1.0);
             engine.begin_presentation_exit();
             for (millis, opacity) in [(0, 1.0), (125, 0.5), (250, 0.0)] {
@@ -2438,6 +2458,119 @@ fn root_exit_opacity_binds_and_reaches_children_in_rich_and_binary_manifests() {
             }
         }
     }
+}
+
+#[test]
+fn component_defaults_capture_caller_handles_and_reveal_the_next_layer() {
+    use pax_manifest::defaults::PropertyDefault;
+    let (engine, root) = fixture();
+    let source = LocalProperty::new(0.8);
+    let bind = setting(
+        "untouched",
+        ValueDefinition::DoubleBinding(PaxIdentifier::new("source")),
+    );
+    let mount = |coefficient, caller: Option<ValueDefinition>| {
+        let mut settings = vec![bind.clone()];
+        if let Some(value) = caller {
+            settings.push(setting("value", value));
+        }
+        let mut plan = plan(settings, None, None);
+        Rc::get_mut(&mut plan).unwrap().defaults = vec![
+            PropertyDefault {
+                name: "untouched".into(),
+                value: literal(1.0),
+            },
+            PropertyDefault {
+                name: "value".into(),
+                value: expression(&format!("self.untouched * {coefficient}")),
+            },
+        ];
+        child(
+            &root,
+            &engine.runtime_context,
+            template(&plan),
+            HashMap::from([(
+                "source".into(),
+                Variable::new_from_typed_property(source.clone()),
+            )]),
+        )
+    };
+    let inherited = mount(0.65, None);
+    let explicit = mount(0.65, Some(literal(0.9)));
+    assert_eq!(values(&inherited), (0.52, 0.8));
+    assert_eq!(values(&explicit), (0.9, 0.8));
+    drop((inherited, explicit));
+    let inherited = mount(0.5, None);
+    let explicit = mount(0.5, Some(literal(0.9)));
+    let layered = mount(0.5, Some(expression("@base + 1")));
+    assert_eq!(values(&inherited), (0.4, 0.8));
+    assert_eq!(values(&layered), (1.4, 0.8));
+    source.set(0.6);
+    assert_eq!(values(&inherited), (0.3, 0.6));
+    assert_eq!(values(&explicit), (0.9, 0.6));
+    assert_eq!(values(&layered), (1.3, 0.6));
+    assert_eq!(values(&mount(0.5, None)).0, 0.3);
+}
+
+#[cfg(feature = "designtime")]
+#[test]
+fn retained_root_applies_only_changed_defaults_and_restores_the_original_rust_evaluator() {
+    use pax_manifest::defaults::PropertyDefault;
+    let (mut engine, _) = fixture();
+    let input = LocalProperty::new(4.0);
+    let input_copy = input.clone();
+    let rust_value = LocalProperty::computed(move || input_copy.get() * 2.0, &[input.untyped()]);
+    let rust_slot = rust_value.untyped().get_id();
+    let props = Rc::new(RefCell::new(
+        Probe {
+            value: rust_value,
+            ..Default::default()
+        }
+        .to_pax_any(),
+    ));
+    let root_args = |value: Option<f64>, previous: Option<&PropertiesInit>| {
+        let mut args = args();
+        if let Some(value) = value {
+            let mut plan = plan(vec![], None, None);
+            Rc::get_mut(&mut plan).unwrap().defaults = vec![PropertyDefault {
+                name: "value".into(),
+                value: literal(value),
+            }];
+            args.prototypical_properties = PropertiesInit::Template {
+                descriptor: &ERASED,
+                plan,
+            };
+        }
+        args.prototypical_properties = args
+            .prototypical_properties
+            .adopt_for_mount(props.clone(), previous);
+        ComponentInstance::instantiate(args)
+    };
+    let instance = root_args(Some(3.0), None);
+    let root = engine.mount_root_component(instance.clone());
+    assert_eq!(values(&root).0, 3.0);
+    root.with_properties_unwrapped(|p: &mut Probe| p.value.set(42.0));
+    let next = root_args(
+        Some(3.0),
+        Some(&instance.base().instance_prototypical_properties),
+    );
+    let root = engine.mount_root_component(next.clone());
+    assert_eq!(values(&root).0, 42.0);
+    let changed = root_args(
+        Some(5.0),
+        Some(&next.base().instance_prototypical_properties),
+    );
+    let root = engine.mount_root_component(changed.clone());
+    assert_eq!(values(&root).0, 5.0);
+    let reset = root_args(None, Some(&changed.base().instance_prototypical_properties));
+    let root = engine.mount_root_component(reset);
+    assert_eq!(values(&root).0, 8.0);
+    input.set(6.0);
+    assert_eq!(values(&root).0, 12.0);
+    assert_eq!(
+        root.with_properties_unwrapped(|p: &mut Probe| p.value.untyped().get_id()),
+        rust_slot
+    );
 }
 
 #[test]
@@ -2459,6 +2592,9 @@ fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
     let mut template = ComponentTemplate::new(root_type.clone(), None);
     let leaf_id = template.add_root_node_back(leaf_plan.node.clone());
     let component = |type_id, template, is_main_component| ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id,
         template,
@@ -2747,6 +2883,9 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
         controls.push(id);
     }
     let component = |type_id, template, is_main_component| ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id,
         template,

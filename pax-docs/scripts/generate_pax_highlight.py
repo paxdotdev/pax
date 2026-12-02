@@ -86,7 +86,7 @@ def extract_tokens(grammar: str) -> dict[str, list[str]]:
     return {
         "directives": sorted({
             literal
-            for rule in ("settings_block_declaration", "timeline_block_declaration", "gradient_inline_value")
+            for rule in ("settings_block_declaration", "defaults_block_declaration", "timeline_block_declaration", "gradient_inline_value")
             for literal in extract_rule_literals(grammar, rule)
             if IDENT_RE.match(literal)
         }),

@@ -15,6 +15,9 @@ fn camera_survives_source_rich_binary_program_ir_and_rust_baking() {
     let camera = parse(source).unwrap();
     let id = TypeId::build_singleton("Example", Some("crate::Example"));
     let component = ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id: id.clone(),
         is_main_component: true,

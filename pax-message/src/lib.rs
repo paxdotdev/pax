@@ -1,3 +1,4 @@
+pub mod default_authoring;
 pub mod http_api;
 pub mod reflection;
 

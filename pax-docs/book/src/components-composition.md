@@ -201,10 +201,12 @@ Use ordinary Rust module paths and public re-exports to make components
 available. Reusable libraries must expose the component and value types their
 templates use, including types from dependencies.
 
-Without `init:`, the root uses `Default::default()`. An initializer accepts
-`&InitContext` and returns `AppResult<App>`. It runs when that root is mounted,
-not when the component is used as a child. Keep slow work asynchronous; see
-[Application setup](application-lifecycle-async.md#application-setup).
+Without `init:`, Pax constructs the root with Rust `Default` and applies its
+declared property defaults. An initializer accepts `&InitContext` and returns
+`AppResult<App>`. Its return value supplies the complete root. When the same
+component appears as a child, it inherits its ordinary declarations. See
+[default precedence](state-properties.md#precedence-and-reset) and
+[application setup](application-lifecycle-async.md#application-setup).
 
 With several runnable roots, select one through `InitOptions::entry`, such as
 `Some("crate::ui::App".into())`, or the browser's `entry` mount option. One active

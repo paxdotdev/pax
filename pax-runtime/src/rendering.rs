@@ -133,6 +133,12 @@ impl CommonPropertiesInit {
 
 /// Structured initialization for node-local typed properties.
 pub enum PropertiesInit {
+    #[cfg(feature = "designtime")]
+    AdoptedRoot {
+        properties: Rc<RefCell<PaxAny>>,
+        bindings: Box<Self>,
+        declarations: std::collections::BTreeMap<String, (Vec<u8>, Rc<dyn Fn()>)>,
+    },
     DescriptorDefault(&'static ErasedComponentDescriptor),
     DescriptorInline {
         descriptor: &'static ErasedComponentDescriptor,
@@ -157,6 +163,61 @@ impl PropertiesInit {
     /// The allocation is shared directly; no descriptor default or value
     /// conversion may replace its property identities or Rust dependencies.
     pub fn adopt(self, properties: Rc<RefCell<PaxAny>>) -> Self {
+        self.adopt_for_mount(properties, None)
+    }
+
+    pub(crate) fn adopt_for_mount(
+        self,
+        properties: Rc<RefCell<PaxAny>>,
+        prior_root: Option<&Self>,
+    ) -> Self {
+        #[cfg(feature = "designtime")]
+        {
+            use std::collections::BTreeMap;
+            let mut bindings = self;
+            let mut previous = match prior_root {
+                Some(Self::AdoptedRoot { declarations, .. }) => declarations.clone(),
+                _ => BTreeMap::new(),
+            };
+            let mut declarations = BTreeMap::new();
+            if let Self::Template { descriptor, plan } = &mut bindings {
+                let scope = std::cell::OnceCell::new();
+                let mut unchanged = std::collections::BTreeSet::new();
+                for declaration in &plan.defaults {
+                    let signature = serde_json::to_vec(&declaration.value)
+                        .expect("serializable component default");
+                    let restore = if let Some((old, restore)) = previous.remove(&declaration.name) {
+                        if old == signature {
+                            unchanged.insert(declaration.name.clone());
+                        }
+                        restore
+                    } else {
+                        let scope = scope.get_or_init(|| (descriptor.build_property_scope)(
+                            descriptor.typed_descriptor, &properties.borrow(),
+                        ));
+                        scope[&declaration.name].save_binding()
+                    };
+                    declarations.insert(declaration.name.clone(), (signature, restore));
+                }
+                if !unchanged.is_empty() {
+                    // Only a reload filters the plan. Its traverser has just
+                    // constructed a private plan for this mount.
+                    Rc::get_mut(plan).expect("fresh root reload plan").defaults
+                        .retain(|d| !unchanged.contains(&d.name));
+                }
+            }
+            for (_, restore) in previous.into_values() {
+                restore();
+            }
+            Self::AdoptedRoot {
+                properties,
+                bindings: Box::new(bindings),
+                declarations,
+            }
+        }
+        #[cfg(not(feature = "designtime"))]
+        let _ = prior_root;
+        #[cfg(not(feature = "designtime"))]
         Self::Factory(Box::new(move |stack, node| {
             if node.is_none() {
                 Some(properties.clone())
@@ -169,6 +230,8 @@ impl PropertiesInit {
     fn requires_pre_node_binding(&self) -> bool {
         match self {
             Self::Factory(_) => true,
+            #[cfg(feature = "designtime")]
+            Self::AdoptedRoot { .. } => true,
             Self::DescriptorInline {
                 defined_properties, ..
             } => defined_properties
@@ -182,6 +245,8 @@ impl PropertiesInit {
     /// Allocate the component's own defaults once before node-local binding.
     pub(crate) fn allocate(&self, stack: Rc<RuntimePropertiesStackFrame>) -> Rc<RefCell<PaxAny>> {
         match self {
+            #[cfg(feature = "designtime")]
+            Self::AdoptedRoot { properties, .. } => properties.clone(),
             Self::DescriptorDefault(descriptor)
             | Self::DescriptorInline { descriptor, .. }
             | Self::Template { descriptor, .. } => {
@@ -200,6 +265,18 @@ impl PropertiesInit {
         expanded_node: Option<Rc<ExpandedNode>>,
     ) -> Option<Rc<RefCell<PaxAny>>> {
         match self {
+            #[cfg(feature = "designtime")]
+            Self::AdoptedRoot {
+                properties,
+                bindings,
+                ..
+            } => {
+                if expanded_node.is_none() {
+                    Some(properties.clone())
+                } else {
+                    bindings.materialize(stack_frame, expanded_node)
+                }
+            }
             PropertiesInit::DescriptorDefault(descriptor) => expanded_node
                 .is_none()
                 .then(|| Rc::new(RefCell::new((descriptor.create_properties)()))),
@@ -235,20 +312,22 @@ impl PropertiesInit {
                 let columns = plan.resolve(expanded_node.as_ref());
                 if let Some(node) = expanded_node {
                     let properties = Rc::clone(&node.properties.borrow());
-                    (descriptor.apply_defined_properties)(
-                        descriptor.typed_descriptor,
+                    plan.bind_component(
+                        descriptor,
                         &mut properties.borrow_mut(),
                         &columns,
+                        None,
                         &stack_frame,
                         Some(&node),
                     );
                     None
                 } else {
                     let mut properties = (descriptor.create_properties)();
-                    (descriptor.apply_defined_properties)(
-                        descriptor.typed_descriptor,
+                    plan.bind_component(
+                        descriptor,
                         &mut properties,
                         &columns,
+                        None,
                         &stack_frame,
                         None,
                     );
@@ -1088,10 +1167,11 @@ impl BaseInstance {
                 let columns = plan.resolve(Some(node));
                 bind_common_properties_from_columns(node, &columns, &node.stack, mode);
                 let properties = Rc::clone(&node.properties.borrow());
-                (descriptor.apply_defined_properties)(
-                    descriptor.typed_descriptor,
+                plan.bind_component(
+                    descriptor,
                     &mut properties.borrow_mut(),
                     &columns,
+                    None,
                     &node.stack,
                     Some(node),
                 );
@@ -1134,10 +1214,11 @@ impl BaseInstance {
         );
         if let Some(descriptor) = descriptor {
             let properties = Rc::clone(&node.properties.borrow());
-            (descriptor.apply_defined_properties)(
-                descriptor.typed_descriptor,
+            plan.bind_component(
+                descriptor,
                 &mut properties.borrow_mut(),
-                &patch.columns,
+                &current,
+                Some(&patch.columns),
                 &node.stack,
                 Some(node),
             );

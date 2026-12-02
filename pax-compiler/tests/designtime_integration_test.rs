@@ -62,6 +62,9 @@ fn create_basic_manifest(source_path: String) -> PaxManifest {
     components.insert(
         component_type_id.clone(),
         ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: component_type_id.clone(),
             is_main_component: false,

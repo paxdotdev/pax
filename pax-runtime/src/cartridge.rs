@@ -724,6 +724,7 @@ pub struct TemplatePropertyPlan {
     base_defined_properties: BTreeMap<String, ValueDefinition>,
     component_settings: Option<PreparedRuntimeSettings>,
     timelines: TimelineSelectors,
+    pub(crate) defaults: Vec<pax_manifest::defaults::PropertyDefault>,
     inline_columns: OnceCell<RuntimeResolvedPropertyColumns>,
     pub(crate) requires_pre_node_binding: bool,
     #[cfg(test)]
@@ -747,6 +748,7 @@ impl TemplatePropertyPlan {
         let component_settings = component_settings.map(PreparedRuntimeSettings::from);
         let timelines = TimelineSelectors::new(&node, timelines, component_settings.as_ref());
         Self {
+            defaults: Vec::new(),
             inline_columns: OnceCell::new(),
             node,
             base_defined_properties,
@@ -755,6 +757,77 @@ impl TemplatePropertyPlan {
             requires_pre_node_binding,
             #[cfg(test)]
             resolutions: std::cell::Cell::new(0),
+        }
+    }
+
+    fn with_defaults(mut self, defaults: &[pax_manifest::defaults::PropertyDefault]) -> Self {
+        self.defaults = defaults.to_vec();
+        self
+    }
+
+    pub(crate) fn bind_component(
+        &self,
+        descriptor: &ErasedComponentDescriptor,
+        props: &mut PaxAny,
+        all: &RuntimeResolvedPropertyColumns,
+        patch: Option<&RuntimeResolvedPropertyColumns>,
+        stack: &Rc<RuntimePropertiesStackFrame>,
+        node: Option<&ExpandedNode>,
+    ) {
+        let changed = patch.unwrap_or(all);
+        let apply = |props: &mut PaxAny, columns: &RuntimeResolvedPropertyColumns| {
+            (descriptor.apply_defined_properties)(
+                descriptor.typed_descriptor,
+                props,
+                columns,
+                stack,
+                node,
+            )
+        };
+        if self.defaults.is_empty() {
+            apply(props, changed);
+            return;
+        }
+        // A two-way caller binding may replace the sibling's handle. Install
+        // independent caller columns first, then capture each default's actual
+        // input handles in the dependency order established by the compiler.
+        let mut ordinary = changed.clone();
+        for d in &self.defaults {
+            ordinary.remove(&d.name);
+        }
+        apply(props, &ordinary);
+        let mut rebound: std::collections::HashSet<&str> =
+            changed.keys().map(String::as_str).collect();
+        for d in &self.defaults {
+            let deps = d.siblings();
+            if patch.is_some()
+                && !rebound.contains(d.name.as_str())
+                && !deps.iter().any(|name| rebound.contains(name))
+            {
+                continue;
+            }
+            let scope = if deps.is_empty() {
+                None
+            } else {
+                let mut scope =
+                    (descriptor.build_property_scope)(descriptor.typed_descriptor, props);
+                scope.retain(|name, _| deps.contains(&name.as_str()));
+                Some(RuntimePropertiesStackFrame::new(scope))
+            };
+            let mut entries = vec![runtime_property_entry(
+                RuntimeSettingsSource::ComponentDefault,
+                None,
+                None,
+                scope,
+                d.value.clone(),
+                None,
+                None,
+            )];
+            if let Some(overrides) = all.get(&d.name) {
+                entries.extend(overrides.iter().cloned());
+            }
+            apply(props, &BTreeMap::from([(d.name.clone(), entries)]));
+            rebound.insert(d.name.as_str());
         }
     }
 
@@ -1396,13 +1469,27 @@ pub trait DefinitionToInstanceTraverser {
         id: &str,
         properties: Rc<RefCell<PaxAny>>,
     ) -> Rc<crate::ComponentInstance> {
+        self.adopt_main_component(id, properties, None)
+    }
+
+    fn adopt_main_component(
+        &self,
+        id: &str,
+        properties: Rc<RefCell<PaxAny>>,
+        prior_root: Option<&crate::PropertiesInit>,
+    ) -> Rc<crate::ComponentInstance> {
         let main_component_type_id = self.get_manifest().main_component_type_id.clone();
-        let mut args = self.build_component_args(&main_component_type_id);
+        let apply_defaults =
+            !self.get_manifest().components[&main_component_type_id].has_root_initializer;
+        let mut args =
+            self.build_component_args_with_defaults(&main_component_type_id, apply_defaults);
         args.template_node_identifier = Some(pax_manifest::UniqueTemplateNodeIdentifier::build(
             TypeId::build_singleton(id, Some("RootComponent")),
             pax_manifest::TemplateNodeId::build(0),
         ));
-        args.prototypical_properties = args.prototypical_properties.adopt(properties);
+        args.prototypical_properties = args
+            .prototypical_properties
+            .adopt_for_mount(properties, prior_root);
         crate::ComponentInstance::instantiate(args)
     }
 
@@ -1413,7 +1500,6 @@ pub trait DefinitionToInstanceTraverser {
         };
 
         let wrapper_type_id = TypeId::build_singleton(id, Some("RootComponent"));
-
         let mut args = self.build_component_args(&main_component_type_id);
         args.template_node_identifier = Some(pax_manifest::UniqueTemplateNodeIdentifier::build(
             wrapper_type_id,
@@ -1442,6 +1528,14 @@ pub trait DefinitionToInstanceTraverser {
     fn build_component_args(
         &self,
         type_id: &pax_manifest::TypeId,
+    ) -> crate::rendering::InstantiationArgs {
+        self.build_component_args_with_defaults(type_id, true)
+    }
+
+    fn build_component_args_with_defaults(
+        &self,
+        type_id: &TypeId,
+        apply_defaults: bool,
     ) -> crate::rendering::InstantiationArgs {
         let manifest: std::cell::Ref<pax_manifest::PaxManifest> = self.get_manifest();
         if let None = manifest.components.get(type_id) {
@@ -1495,10 +1589,23 @@ pub trait DefinitionToInstanceTraverser {
             };
             prototypical_properties = crate::PropertiesInit::DescriptorInline {
                 descriptor,
-                defined_properties: component_self_timeline_properties,
+                defined_properties: component_self_timeline_properties.clone(),
             };
         }
 
+        if apply_defaults && !component.defaults.is_empty() {
+            let plan = TemplatePropertyPlan::new(
+                TemplateNodeDefinition::default(),
+                component_self_timeline_properties,
+                None,
+                &[],
+            )
+            .with_defaults(&component.defaults);
+            prototypical_properties = crate::PropertiesInit::Template {
+                descriptor,
+                plan: Rc::new(plan),
+            };
+        }
         crate::rendering::InstantiationArgs {
             prototypical_common_properties,
             prototypical_properties,
@@ -2005,12 +2112,16 @@ pub trait DefinitionToInstanceTraverser {
             manifest.get_inline_properties(containing_component_type_id, node_id, &node);
         manifest
             .merge_component_self_timelines_with_properties(&node.type_id, &mut inline_properties);
-        let plan = Rc::new(TemplatePropertyPlan::new(
-            node,
-            inline_properties,
-            containing_component_settings,
-            &containing_component.timelines,
-        ));
+        let defaults = &manifest.components[&node.type_id].defaults;
+        let plan = Rc::new(
+            TemplatePropertyPlan::new(
+                node,
+                inline_properties,
+                containing_component_settings,
+                &containing_component.timelines,
+            )
+            .with_defaults(defaults),
+        );
         args.prototypical_properties = crate::PropertiesInit::Template {
             descriptor: node_component_descriptor,
             plan: Rc::clone(&plan),
@@ -2195,7 +2306,7 @@ where
                             .compute(cloned_stack.clone())
                             .unwrap_or_else(|error| {
                                 log::warn!(
-                                    "Failed to compute expr: {}: {}",
+                                    "Failed to compute {property_name} expression {}: {}",
                                     expression_label,
                                     error
                                 );
@@ -3765,7 +3876,7 @@ where
                             .compute(cloned_stack.clone())
                             .unwrap_or_else(|error| {
                                 log::warn!(
-                                    "Failed to compute expr: {}: {}",
+                                    "Failed to compute {property_name} expression {}: {}",
                                     expression_label,
                                     error
                                 );

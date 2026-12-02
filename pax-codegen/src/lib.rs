@@ -57,6 +57,9 @@ pub fn add_runtime_root(manifest: &mut PaxManifest) {
     manifest.components.insert(
         wrapper.clone(),
         ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: wrapper,
             is_main_component: false,

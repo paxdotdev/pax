@@ -12,6 +12,7 @@ use pax_runtime_api::{CoercionRules, HelperFunctions, Interpolatable, PaxValue, 
 pub mod appearance;
 pub mod binary;
 pub mod capabilities;
+pub mod defaults;
 pub mod document;
 #[cfg(feature = "parsing")]
 pub mod parsing;
@@ -291,6 +292,15 @@ pub struct ComponentDefinition {
     pub camera: Option<LiteralBlockDefinition>,
     #[serde(default)]
     pub route_branch: Option<RouteBranchDescriptor>,
+    /// An explicit runnable initializer supplies every field of the mounted root.
+    #[serde(default)]
+    pub has_root_initializer: bool,
+    /// Per-instance input defaults in sibling dependency order.
+    #[serde(default)]
+    pub defaults: Vec<defaults::PropertyDefault>,
+    /// Source coordinates used exclusively by the project design server.
+    #[serde(default)]
+    pub default_source: Option<defaults::DefaultSource>,
 }
 
 impl ComponentDefinition {

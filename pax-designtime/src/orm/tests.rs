@@ -17,6 +17,9 @@ mod tests {
         components.insert(
             type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: type_id.clone(),
                 is_main_component: false,
@@ -389,6 +392,9 @@ mod tests {
         server_manifest.components.insert(
             added_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: added_type_id,
                 is_main_component: false,

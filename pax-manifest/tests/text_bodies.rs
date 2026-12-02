@@ -131,6 +131,9 @@ fn rich_and_baked_roundtrips_keep_only_required_body_data() {
     manifest.components.insert(
         id.clone(),
         ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: id.clone(),
             is_main_component: true,
@@ -212,6 +215,9 @@ fn source_edits_serialize_current_values_not_stale_body_text() {
         }
         let expected = body_values(&template);
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: TypeId::build_singleton("test::Group", Some("Group")),
             is_main_component: true,

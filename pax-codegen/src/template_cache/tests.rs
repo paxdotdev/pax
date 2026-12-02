@@ -135,6 +135,7 @@ fn cached_lowering_links_current_rust_lifecycle_methods() {
     let parsed = entry.lower(text, context());
     let mount_handlers = |lowered: LoweredTemplate| {
         let definition = lowered.link(
+            Vec::new(),
             &mut ParsingContext::default(),
             true,
             None,

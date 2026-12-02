@@ -1,0 +1,13 @@
+<Group x=24px y=24px width=260px height=256px>
+    <Button width=240px height=36px label="Increase density" @button_click=self.increase/>
+    <WaveSample y=52px width=240px height=36px label="Inherited" density=bind:density/>
+    <WaveSample y=104px width=240px height=36px label="Overridden" density=bind:density amplitude=9/>
+    <Textbox y=156px width=240px height=36px text={"Primitive: " + self.reading}/>
+    <Textbox y=208px width=240px height=36px text={"Primitive override: " + self.pinned_reading}/>
+    <WaveReading density=bind:density reading=bind:reading/>
+    <WaveReading density=bind:density amplitude=9 reading=bind:pinned_reading/>
+</Group>
+
+@defaults {
+    density: 2
+}

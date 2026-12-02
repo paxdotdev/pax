@@ -63,6 +63,13 @@
 </Scroller>
 <Rectangle width=100% height=100% fill=rgb(244,245,239)/>
 
+@defaults {
+    playing: true
+    point_light: true
+    lamp_x: 68.0
+    lamp_y: 35.0
+}
+
 @settings {
     @mount: mount
     .label { height: 22px style: {font: "Arial", font_size: 15px, fill: rgb(14,51,56)} }

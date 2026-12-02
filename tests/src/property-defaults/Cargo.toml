@@ -1,0 +1,17 @@
+[package]
+name = "property-defaults"
+version = "0.39.2"
+edition = "2021"
+publish = false
+
+[package.metadata.pax]
+title = "Wave samples"
+
+[dependencies]
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+designtime = ["pax-kit/designtime"]

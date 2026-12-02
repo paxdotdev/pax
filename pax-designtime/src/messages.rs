@@ -393,4 +393,6 @@ pub struct UpdateTemplateRequest {
     /// The default camera configuration for this component.
     #[serde(default)]
     pub camera: Option<pax_manifest::LiteralBlockDefinition>,
+    #[serde(default)]
+    pub defaults: Vec<pax_manifest::defaults::PropertyDefault>,
 }

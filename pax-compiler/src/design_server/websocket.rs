@@ -1566,6 +1566,9 @@ pub(super) fn parse_pax_source_update(
                 .as_ref()
                 .is_some_and(|file_path| source_paths_match(file_path, source_path, project_root))
             {
+                if let Some(other) = &matched_component {
+                    return Err(format!("{source_path} is shared by {other} and {type_id}; rebuild to update all owners"));
+                }
                 matched_component = Some(type_id.clone());
                 matched_component_module_path = Some(component.module_path.clone());
                 original_template = Some(template.clone());
@@ -1576,6 +1579,9 @@ pub(super) fn parse_pax_source_update(
     let self_type_id = matched_component.ok_or_else(|| {
         format!("no component in the manifest is backed by source path {source_path}")
     })?;
+    if let Some(source) = &manifest.components[&self_type_id].default_source {
+        template_map.extend(source.tags.clone());
+    }
     let component_module_path = matched_component_module_path
         .ok_or_else(|| "component definition is missing a module path".to_string())?;
     let original_template =
@@ -1604,6 +1610,22 @@ pub(super) fn parse_pax_source_update(
         let ast =
             pax_language::parse_pax_str(pax_language::Rule::pax_component_definition, content)
                 .map_err(|err| format!("failed to parse Pax source: {err}"))?;
+        let block = pax_manifest::defaults::parsing::source_block(ast.clone())?;
+        let defaults = if block.entries.is_empty() {
+            Vec::new()
+        } else {
+            let component = &manifest.components[&self_type_id];
+            let source = component
+                .default_source
+                .as_ref()
+                .ok_or("rebuild to discover the component's public default fields")?;
+            pax_manifest::defaults::parsing::lower(
+                content,
+                &block.entries,
+                &source.fields,
+                component.get_property_definitions(&manifest.type_table),
+            )?
+        };
         let mut settings =
             pax_manifest::parsing::parse_settings_from_component_definition_string(ast.clone());
         let timelines =
@@ -1630,6 +1652,7 @@ pub(super) fn parse_pax_source_update(
                 template_version: 0,
             },
             type_id: self_type_id,
+            defaults,
             new_template: tpc.template,
             settings_block: settings,
             timelines,
@@ -1837,6 +1860,7 @@ mod tests {
                     None,
                     pax_designtime::messages::UpdateTemplateRequest {
                         revision: stamp.clone(),
+                        defaults: Vec::new(),
                         type_id: component.clone(),
                         new_template: ComponentTemplate::new(component.clone(), None),
                         settings_block: vec![],
@@ -2441,6 +2465,9 @@ mod tests {
         components.insert(
             type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: type_id.clone(),
                 is_main_component: true,
@@ -2601,6 +2628,9 @@ mod tests {
         components.insert(
             example_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: example_type_id.clone(),
                 is_main_component: true,
@@ -2621,6 +2651,9 @@ mod tests {
         components.insert(
             group_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: group_type_id.clone(),
                 is_main_component: false,

@@ -784,6 +784,10 @@ impl Command<GetAllTemplateNodeRequest> for GetAllTemplateNodeRequest {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct ReplaceTemplateRequest {
+    #[serde(default)]
+    pub(crate) defaults: Option<Vec<pax_manifest::defaults::PropertyDefault>>,
+    #[serde(default)]
+    previous_defaults: Option<Vec<pax_manifest::defaults::PropertyDefault>>,
     component_type_id: TypeId,
     new_template: ComponentTemplate,
     settings_block: Vec<SettingsBlockElement>,
@@ -813,6 +817,8 @@ impl ReplaceTemplateRequest {
             settings_block,
             timelines,
             camera,
+            defaults: None,
+            previous_defaults: None,
             _cached_prev_camera: None,
             _cached_prev_template: None,
             _cached_prev_settings_block: None,
@@ -868,6 +874,10 @@ impl Command<ReplaceTemplateRequest> for ReplaceTemplateRequest {
         component.settings = Some(self.settings_block.clone());
         component.timelines.clone_from(&self.timelines);
         component.camera.clone_from(&self.camera);
+        if let Some(defaults) = &self.defaults {
+            self.previous_defaults =
+                Some(std::mem::replace(&mut component.defaults, defaults.clone()));
+        }
 
         let mut current = pax_manifest::program_ir::ProgramComponent::from(&*component);
         let current_camera = current.camera.take();
@@ -902,6 +912,9 @@ impl Undo for ReplaceTemplateRequest {
             .clone_from(&self._cached_prev_settings_block);
         component.timelines = self._cached_prev_timelines.clone().unwrap_or_default();
         component.camera.clone_from(&self._cached_prev_camera);
+        if let Some(defaults) = self.previous_defaults.take() {
+            component.defaults = defaults;
+        }
         Ok(())
     }
 }
@@ -1270,6 +1283,9 @@ impl Command<ConvertToComponentRequest> for ConvertToComponentRequest {
         }
 
         let new_component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: new_component_type_id.clone(),
             is_main_component: false,

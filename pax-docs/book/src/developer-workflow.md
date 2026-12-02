@@ -11,6 +11,38 @@ Start with a project from [Getting Started](getting-started.md). Commands in
 this chapter run from that project's directory unless stated otherwise. The
 web examples need an open browser tab connected to the running application.
 
+## Editing a component definition
+
+A tool editing the active component with an empty stage selection targets the
+declaring type and a public property. An assignment on a selected child belongs
+to that child's node in the containing template. For example, changing a
+`WaveSample` declaration affects callers that inherit it. Changing
+`<WaveSample amplitude=9/>` affects that use. See
+[default precedence](state-properties.md#precedence-and-reset).
+
+The local design server accepts JSON `POST` requests at
+`/_pax/authoring/defaults`. A local client reads the server's grant from
+`authoring/server-<port>.json` in the Pax development registry, checks the
+project path, and sends the secret as a Bearer token. The request forms are
+defined in `pax_message::default_authoring`.
+
+| Action | Request | Result |
+| --- | --- | --- |
+| `describe` | `owner`, the canonical type ID | Declaring file, source form, eligible fields with types, exact authored RHS and UTF-8 byte ranges, editability, active revision stamp and source version |
+| `commit` | Unique `id`, `owner`, `property`, returned `stamp` and `source_version`, and `change` | Saved version, activation and undo ID for a change |
+| `undo` | New `id` and the saved `edit` ID | Restore the previous bytes if the file still matches the edit |
+
+For example, send `{"action":"describe","owner":"crate::WaveSample"}`. Use
+`{"set":"{ self.density * 0.25 }"}` as the commit's `change` to set a formula,
+or `"remove"` to remove its declaration. A field with origin `rust` has no
+authored RHS. A dependency's canonical definition can be inspected from its
+consumer and edited in its owning project. Invalid edits and stale stamps
+return HTTP 409. Re-describe after a conflict. Retrying an identical completed
+transaction ID returns its result while it remains in the server's recent
+history. After a successful save, `activation` indicates template reload,
+rebuild, required restart, or an unchanged document. Reopen Rust-backed
+definitions after rebuilding.
+
 ## Hot reloading
 
 Development `pax-cli run` sessions reload `.pax` templates by default. Rust

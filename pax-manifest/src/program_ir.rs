@@ -13,9 +13,8 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"PAXP\x00IR\x00";
-// Camera declarations and scalar-body fields shared v6 on separate branches.
-// The combined runtime schema must reject either older binary layout.
-const VERSION: u8 = 7;
+// Version 8 adds the inputs needed to install per-instance defaults in a baked program.
+const VERSION: u8 = 8;
 
 /// Runtime-facing semantic program model derived from a rich `PaxManifest`.
 ///
@@ -35,6 +34,10 @@ pub struct ProgramIR {
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(crate = "pax_message::serde")]
 pub struct ProgramComponent {
+    #[serde(default)]
+    pub has_root_initializer: bool,
+    #[serde(default)]
+    pub defaults: Vec<crate::defaults::PropertyDefault>,
     pub type_id: TypeId,
     pub is_main_component: bool,
     pub is_primitive: bool,
@@ -84,6 +87,15 @@ impl From<&PaxManifest> for ProgramIR {
 impl From<&ComponentDefinition> for ProgramComponent {
     fn from(definition: &ComponentDefinition) -> Self {
         Self {
+            has_root_initializer: definition.has_root_initializer,
+            defaults: definition
+                .defaults
+                .iter()
+                .map(|d| crate::defaults::PropertyDefault {
+                    name: d.name.clone(),
+                    value: sanitize_value_definition(&d.value),
+                })
+                .collect(),
             type_id: definition.type_id.clone(),
             is_main_component: definition.is_main_component,
             is_primitive: definition.is_primitive,
@@ -490,6 +502,9 @@ mod tests {
         components.insert(
             component_type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: component_type_id.clone(),
                 is_main_component: true,

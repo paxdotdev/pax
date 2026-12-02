@@ -8,6 +8,9 @@ const PHASES: [&str; 5] = ["mount", "tick", "pre_render", "pre_unmount", "unmoun
 
 fn component(type_id: TypeId, owner: &str) -> ComponentDefinition {
     ComponentDefinition {
+        has_root_initializer: false,
+        defaults: Vec::new(),
+        default_source: None,
         document: None,
         type_id,
         is_main_component: owner == "owner",

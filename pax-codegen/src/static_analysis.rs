@@ -150,7 +150,17 @@ pub fn build_manifest_from_metadata(
     registry.ensure_root_package_scanned()?;
     let main_item = registry.root_main_component()?.clone();
 
-    build_definitions(project_dir, &mut registry, &[main_item], options)
+    let explicit_initializer = registry.runnables.iter().any(|declaration| {
+        declaration.package_name == registry.root_package_name && declaration.initializer.is_some()
+    });
+    let root = main_item.type_id();
+    let mut manifest = build_definitions(project_dir, &mut registry, &[main_item], options)?;
+    manifest
+        .components
+        .get_mut(&root)
+        .unwrap()
+        .has_root_initializer |= explicit_initializer;
+    Ok(manifest)
 }
 
 /// Analyze all explicit runnable roots in one pass over their shared component
@@ -298,8 +308,15 @@ fn build_program_catalog(
             engine_import_path: declaration.engine_import_path,
         });
     }
-    let (items, entries): (Vec<_>, Vec<_>) = roots.into_values().unzip();
-    let definitions = build_definitions(project_dir, registry, &items, options)?;
+    let (items, entries): (Vec<_>, Vec<RunnableEntry>) = roots.into_values().unzip();
+    let mut definitions = build_definitions(project_dir, registry, &items, options)?;
+    for entry in &entries {
+        definitions
+            .components
+            .get_mut(&entry.root)
+            .unwrap()
+            .has_root_initializer = entry.declarations.iter().any(|d| d.initializer.is_some());
+    }
     Ok(ProgramCatalog::new(entries, definitions))
 }
 
@@ -467,6 +484,7 @@ fn build_item_recursive(
         },
     );
 
+    let mut source_tags = BTreeMap::new();
     let mut component_definition = match &item.kind {
         PaxItemKind::FullComponent {
             raw_pax,
@@ -523,18 +541,31 @@ fn build_item_recursive(
                 template_map.insert(dependency_identifier, dependency_type_id);
             }
 
+            source_tags.extend(
+                template_map
+                    .iter()
+                    .map(|(name, ty)| (name.clone(), ty.clone())),
+            );
             let context = TemplateNodeParseContext::for_component(
                 &ctx.type_table,
                 template_map,
                 route_branch_descriptors,
                 self_type_id.clone(),
-                source_path.into_owned(),
+                source_path.to_string(),
             );
             let lowered = match cache {
                 Some(entry) => entry.lower(raw_pax, context),
                 None => LoweredTemplate::parse(raw_pax, context),
             };
+            let defaults = lowered
+                .component_defaults(
+                    raw_pax,
+                    item.default_source.as_ref().map(|s| &s.fields),
+                    &property_definitions,
+                )
+                .map_err(|err| eyre!("{source_path} ({}): {err}", item.rust_path))?;
             lowered.link(
+                defaults,
                 ctx,
                 is_main_component,
                 item.route_branch.clone(),
@@ -564,6 +595,32 @@ fn build_item_recursive(
         }
     };
 
+    if let Some(source) = &item.default_source {
+        if let pax_manifest::defaults::DefaultOwner::Fields { version } = &source.owner {
+            let entries: BTreeMap<_, _> = source
+                .fields
+                .iter()
+                .filter_map(|(name, f)| Some((name.clone(), f.declaration.clone()?)))
+                .collect();
+            if !entries.is_empty() {
+                let text = fs::read_to_string(&source.path)?;
+                if &rust_source_version(&text) != version {
+                    return Err(eyre!("{} changed during default discovery; rebuild with the saved source", source.path));
+                }
+                component_definition.defaults = pax_manifest::defaults::parsing::lower(
+                    &text,
+                    &entries,
+                    &source.fields,
+                    &property_definitions,
+                )
+                .map_err(|e| eyre!("{} ({}): {e}", source.path, item.rust_path))?;
+            }
+        }
+        let mut source = source.clone();
+        source.tags = source_tags;
+        component_definition.default_source = Some(source);
+    }
+    component_definition.has_root_initializer = item.has_root_initializer;
     component_definition.document = item.document;
     ctx.component_definitions
         .insert(self_type_id, component_definition);
@@ -1473,7 +1530,16 @@ fn register_struct_item(
         !matches!(&kind, PaxItemKind::StructOnly),
     )?;
     let data = build_struct_data_summary(&item_struct)?;
+    let default_source = scan_default_source(
+        &item_struct,
+        &config,
+        &kind,
+        source_file_path,
+        source_file_contents,
+    )?;
     registry.insert(ScannedPaxItem {
+        has_root_initializer: item_struct.attrs.iter().any(|a| a.path.is_ident("init")),
+        default_source,
         ident: item_struct.ident.to_string(),
         rust_path: import_path.clone(),
         import_path,
@@ -1504,6 +1570,8 @@ fn register_enum_item(
     let kind = build_item_kind(package_context, source_file_path, &config)?;
     let data = build_enum_data_summary(&item_enum);
     registry.insert(ScannedPaxItem {
+        has_root_initializer: item_enum.attrs.iter().any(|a| a.path.is_ident("init")),
+        default_source: None,
         ident: item_enum.ident.to_string(),
         rust_path: import_path.clone(),
         import_path,
@@ -1603,6 +1671,138 @@ fn build_item_kind(
     }
 
     Ok(PaxItemKind::StructOnly)
+}
+
+/// Check that a proposed inline template or field edit also forms valid Rust source.
+pub fn validate_rust_source(source: &str) -> Result<()> {
+    syn::parse_file(source)?;
+    Ok(())
+}
+
+fn rust_source_version(source: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(source.as_bytes()))
+}
+
+fn argument_range(attr: &Attribute, source: &str) -> Result<std::ops::Range<usize>> {
+    let group = attr
+        .tokens
+        .clone()
+        .into_iter()
+        .find_map(|t| match t {
+            proc_macro2::TokenTree::Group(g)
+                if g.delimiter() == proc_macro2::Delimiter::Parenthesis =>
+            {
+                Some(g)
+            }
+            _ => None,
+        })
+        .ok_or_else(|| eyre!("expected parenthesized arguments"))?;
+    let span = group.span();
+    let start = line_column_to_offset(source, span.start())?;
+    let end = line_column_to_offset(source, span.end())?;
+    let raw = source
+        .get(start..end)
+        .ok_or_else(|| eyre!("attribute outside source"))?;
+    if !raw.starts_with('(') || !raw.ends_with(')') {
+        return Err(eyre!("attribute span does not match source"));
+    }
+    Ok(start + 1..end - 1)
+}
+
+fn scan_default_source(
+    item: &ItemStruct,
+    config: &PaxConfig,
+    kind: &PaxItemKind,
+    path: &Path,
+    text: &str,
+) -> Result<Option<pax_manifest::defaults::DefaultSource>> {
+    use pax_manifest::defaults::{DeclarationRange, DefaultOwner, DefaultSource, FieldSource};
+    let field_owner = config.is_primitive || config.svg_path.is_some();
+    let mut fields = BTreeMap::new();
+    for field in &item.fields {
+        let eligible = matches!(field.vis, syn::Visibility::Public(_))
+            && !field.attrs.iter().any(|a| {
+                a.path.is_ident("pax") && a.parse_args::<syn::Ident>().is_ok_and(|i| i == "rust")
+            })
+            && get_field_type(field).is_ok_and(|(_, wrapped)| wrapped);
+        let mut declaration = None;
+        let mut conditional_declaration = false;
+        if let Some(attr) =
+            pax_manifest::defaults::parsing::field_annotation(field, eligible, field_owner)
+                .map_err(|e| {
+                    eyre!(
+                        "{}: {}.{}: {e}",
+                        path.display(),
+                        item.ident,
+                        field.ident.as_ref().unwrap()
+                    )
+                })?
+        {
+            let args = argument_range(attr, text)?;
+            let raw = &text[args.clone()];
+            let start = args.start + raw.len() - raw.trim_start().len();
+            let value = start..start + raw.trim().len();
+            let start = line_column_to_offset(text, attr.span().start())?;
+            let end = line_column_to_offset(text, attr.span().end())?;
+            // cfg_attr expansion synthesizes the outer brackets. Its original
+            // source can contain other attributes in the same argument list.
+            let entry = if text.get(start..end).is_some_and(|s| {
+                syn::parse::Parser::parse_str(Attribute::parse_outer, s)
+                    .is_ok_and(|a| a.len() == 1 && a[0].path.is_ident("pax_default"))
+            }) {
+                start..end
+            } else {
+                conditional_declaration = true;
+                line_column_to_offset(text, attr.path.span().start())?..args.end + 1
+            };
+            declaration = Some(DeclarationRange { value, entry });
+        }
+        if eligible {
+            fields.insert(
+                field.ident.as_ref().unwrap().to_string(),
+                FieldSource {
+                    insert: if field_owner {
+                        line_column_to_offset(text, field.vis.span().start())?
+                    } else {
+                        0
+                    },
+                    declaration,
+                    conditional_declaration,
+                },
+            );
+        }
+    }
+    let version = || rust_source_version(text);
+    let (path, owner) = match kind {
+        PaxItemKind::StructOnly => return Ok(None),
+        _ if field_owner => (path, DefaultOwner::Fields { version: version() }),
+        PaxItemKind::FullComponent {
+            associated_pax_file_path: Some(p),
+            ..
+        } => (p.as_path(), DefaultOwner::Template),
+        PaxItemKind::FullComponent { .. } => {
+            let attr = item
+                .attrs
+                .iter()
+                .find(|a| a.path.is_ident("inlined"))
+                .ok_or_else(|| eyre!("missing inline template"))?;
+            (
+                path,
+                DefaultOwner::Inline {
+                    version: version(),
+                    body: argument_range(attr, text)?,
+                },
+            )
+        }
+        PaxItemKind::Primitive { .. } => unreachable!(),
+    };
+    Ok(Some(DefaultSource {
+        path: path.to_string_lossy().into_owned(),
+        owner,
+        fields,
+        tags: BTreeMap::new(),
+    }))
 }
 
 fn build_struct_data_summary(item_struct: &ItemStruct) -> Result<DataSummary> {
@@ -2835,6 +3035,8 @@ impl StaticRegistry {
 
 #[derive(Clone)]
 struct ScannedPaxItem {
+    has_root_initializer: bool,
+    default_source: Option<pax_manifest::defaults::DefaultSource>,
     ident: String,
     import_path: String,
     rust_path: String,
@@ -3057,6 +3259,9 @@ mod tests {
             assert_eq!(rich.main_component_type_id, entry.root);
             assert_eq!(baked.main_component_type_id, entry.root);
             for other in catalog.entries() {
+                let custom = other.root.to_string() == "crate::Left";
+                assert_eq!(rich.components[&other.root].has_root_initializer, custom);
+                assert_eq!(baked.components[&other.root].has_root_initializer, custom);
                 assert_eq!(
                     rich.components[&other.root].is_main_component,
                     other.root == entry.root
@@ -3844,6 +4049,8 @@ pax-kit = {{ path = "{}" }}
             .map(|(module_path, _)| module_path.to_string())
             .unwrap_or_default();
         ScannedPaxItem {
+            has_root_initializer: false,
+            default_source: None,
             ident: ident.to_string(),
             import_path: import_path.to_string(),
             rust_path: import_path.to_string(),

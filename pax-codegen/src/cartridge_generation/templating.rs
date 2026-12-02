@@ -108,6 +108,9 @@ mod tests {
             manifest.components.insert(
                 type_id.clone(),
                 ComponentDefinition {
+                    has_root_initializer: false,
+                    defaults: Vec::new(),
+                    default_source: None,
                     document: None,
                     type_id: type_id.clone(),
                     is_main_component: path == "crate::Example",

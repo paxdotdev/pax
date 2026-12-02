@@ -36,6 +36,8 @@ pub struct Variable {
     converted_to_pax_value: Rc<PaxValueAdapter>,
     rust_type: std::any::TypeId,
     prepare_value: Option<fn(&UntypedProperty)>,
+    #[cfg(feature = "designtime")]
+    save_binding: fn(&UntypedProperty) -> Rc<dyn Fn()>,
 }
 
 impl Variable {
@@ -99,7 +101,22 @@ impl Variable {
             converted_to_pax_value,
             rust_type: std::any::TypeId::of::<T>(),
             prepare_value: None,
+            #[cfg(feature = "designtime")]
+            save_binding: |untyped| {
+                let slot = LocalProperty::<T>::new_from_untyped(untyped.clone());
+                let baseline = LocalProperty::<T>::default();
+                baseline.replace_with_lazy(slot.clone());
+                Rc::new(move || slot.replace_with(baseline.clone()))
+            },
         }
+    }
+
+    /// Capture the current evaluator and dependencies before installing a source
+    /// default on a retained development root. Invoking the returned function
+    /// restores the original binding in the same property slot.
+    #[cfg(feature = "designtime")]
+    pub fn save_binding(&self) -> Rc<dyn Fn()> {
+        (self.save_binding)(&self.untyped_property)
     }
 
     // Only CommonProperties opts in: its known plain value types need neither

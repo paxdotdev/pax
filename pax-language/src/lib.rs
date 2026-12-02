@@ -76,6 +76,8 @@ fn renamed_rules(rule: &Rule) -> String {
         Rule::string => "double quoted string".to_string(),
         Rule::inner => "string".to_string(),
         Rule::char => "char".to_string(),
+        Rule::default_value_input => "property default value".to_string(),
+        Rule::defaults_block_declaration => "component defaults".to_string(),
         Rule::settings_block_declaration => "settings block".to_string(),
         Rule::settings_block_element => "settings block element".to_string(),
         Rule::settings_conditional => "settings conditional".to_string(),

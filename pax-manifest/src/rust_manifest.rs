@@ -99,8 +99,10 @@ impl RustManifestWriter {
 
     fn component_definition(&self, definition: &ComponentDefinition) -> String {
         format!(
-            "{mp}::ComponentDefinition {{ document: None, type_id: {type_id}, is_main_component: {is_main_component}, is_primitive: {is_primitive}, is_struct_only_component: {is_struct_only_component}, module_path: {module_path}, primitive_instance_import_path: {primitive_instance_import_path}, template: {template}, settings: {settings}, timelines: {timelines}, camera: {camera}, route_branch: {route_branch} }}",
+            "{mp}::ComponentDefinition {{ has_root_initializer: {has_root_initializer}, default_source: None, defaults: {defaults}, document: None, type_id: {type_id}, is_main_component: {is_main_component}, is_primitive: {is_primitive}, is_struct_only_component: {is_struct_only_component}, module_path: {module_path}, primitive_instance_import_path: {primitive_instance_import_path}, template: {template}, settings: {settings}, timelines: {timelines}, camera: {camera}, route_branch: {route_branch} }}",
             mp = self.manifest_path,
+            has_root_initializer = definition.has_root_initializer,
+            defaults = self.vec(&definition.defaults, |d| format!("{}::defaults::PropertyDefault {{ name: {}, value: {} }}", self.manifest_path, rust_string(&d.name), self.value_definition(&d.value))),
             type_id = self.type_id(&definition.type_id),
             is_main_component = definition.is_main_component,
             is_primitive = definition.is_primitive,

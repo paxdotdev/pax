@@ -26,6 +26,8 @@ End-of-input
 BEGIN TEMPLATE
 ///
 
+##### `defaults_block_declaration`
+##### `default_value_input`
 ##### `root_tag_pair`
 ##### `any_tag_pair`
 ##### `open_tag`

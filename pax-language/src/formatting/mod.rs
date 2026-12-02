@@ -189,6 +189,17 @@ mod tests {
     }
 
     #[test]
+    fn component_defaults_format_idempotently_with_their_comments_and_formula() {
+        let source =
+            "<Group/> @defaults { // wave inputs\n density: 1 amplitude: {self.density * 0.65} }";
+        let formatted = format_pax_template(source.into()).unwrap();
+        assert!(formatted.contains("// wave inputs"));
+        assert!(formatted.contains("amplitude:"));
+        assert!(formatted.contains("density * 0.65"));
+        assert_eq!(format_pax_template(formatted.clone()).unwrap(), formatted);
+    }
+
+    #[test]
     fn canonicalizes_static_classes_and_final_newline() {
         let directory = temp_directory();
         let path = directory.join("component.pax");

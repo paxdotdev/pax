@@ -3,6 +3,7 @@
 <!-- tags: api, pax-message -->
 
 ## Submodules
+- [default_authoring](default_authoring.md)
 - [http_api](http_api.md)
 
 ## Structs

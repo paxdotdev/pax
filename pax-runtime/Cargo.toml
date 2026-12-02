@@ -36,7 +36,7 @@ scroll-selection-shadow = ["dep:serde_json"]
 3d = ["pax-runtime-api/3d", "pax-gpu/3d"]
 # Opt-in GPU subtree filters, including runtime WGSL validation.
 shaders = ["pax-runtime-api/shaders", "pax-gpu/shaders"]
-designtime = ["dep:pax-designtime", "dep:serde_json", "pax-language/parser", "pax-manifest/designtime"]
+designtime = ["pax-runtime-api/designtime", "dep:pax-designtime", "dep:serde_json", "pax-language/parser", "pax-manifest/designtime"]
 
 [dev-dependencies]
 serde_json = "1.0.114"

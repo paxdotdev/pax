@@ -71,6 +71,7 @@ struct SerializedComponentMutation {
     settings: Option<Vec<SettingsBlockElement>>,
     timelines: Vec<TimelineDefinition>,
     camera: Option<pax_manifest::LiteralBlockDefinition>,
+    defaults: Vec<pax_manifest::defaults::PropertyDefault>,
 }
 
 impl From<ComponentDefinition> for SerializedComponentMutation {
@@ -81,6 +82,7 @@ impl From<ComponentDefinition> for SerializedComponentMutation {
             settings: component.settings,
             timelines: component.timelines,
             camera: component.camera,
+            defaults: component.defaults,
         }
     }
 }
@@ -798,6 +800,7 @@ fn apply_serialized_component_mutation(
     target.settings = mutation.settings;
     target.timelines = mutation.timelines;
     target.camera = mutation.camera;
+    target.defaults = mutation.defaults;
 }
 
 fn apply_template_to_manifest(
@@ -812,6 +815,7 @@ fn apply_template_to_manifest(
     component.settings = Some(update.settings_block.clone());
     component.timelines = update.timelines.clone();
     component.camera = update.camera.clone();
+    component.defaults.clone_from(&update.defaults);
     Ok(())
 }
 
@@ -834,6 +838,9 @@ mod tests {
         components.insert(
             type_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: type_id.clone(),
                 is_main_component: true,
@@ -871,6 +878,7 @@ mod tests {
     fn template_update(manifest: &PaxManifest, label: &str) -> UpdateTemplateRequest {
         let type_id = manifest.main_component_type_id.clone();
         UpdateTemplateRequest {
+            defaults: Vec::new(),
             revision: RevisionStamp {
                 logic_revision_id: String::new(),
                 template_version: 0,
@@ -1463,6 +1471,9 @@ mod tests {
         initial.components.insert(
             second_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: second_id.clone(),
                 is_main_component: false,
@@ -1547,6 +1558,9 @@ mod tests {
         initial.components.insert(
             second_id.clone(),
             ComponentDefinition {
+                has_root_initializer: false,
+                defaults: Vec::new(),
+                default_source: None,
                 document: None,
                 type_id: second_id.clone(),
                 is_main_component: false,

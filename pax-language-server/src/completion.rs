@@ -429,6 +429,15 @@ pub fn get_event_completions(delim: &str) -> Vec<CompletionItem> {
 pub fn get_block_declaration_completions() -> Vec<CompletionItem> {
     let mut completions = Vec::new();
 
+    completions.push(CompletionItem {
+        label: "defaults".into(),
+        detail: Some("Declare default values for this component's public properties".into()),
+        kind: Some(CompletionItemKind::CLASS),
+        insert_text: Some("defaults {\n\t$0\n}".into()),
+        insert_text_format: Some(InsertTextFormat::SNIPPET),
+        ..Default::default()
+    });
+
     let mut completion = CompletionItem::new_simple(
         String::from("settings"),
         String::from("Define classes and id selectors"),

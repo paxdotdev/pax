@@ -29,6 +29,27 @@ it does not automatically improve performance.
 This chapter assumes familiarity with Rust, [properties](state-properties.md),
 and [component composition](components-composition.md).
 
+### Field defaults
+
+A primitive or SVG-backed component can put a Pax literal or PAXEL formula on
+a public property field. For example, these two fields inside a
+`#[primitive(...)]` struct produce amplitude 0.52 for a caller supplying
+`density=0.8`.
+
+```rust
+#[pax_default(1.0)]
+pub density: Property<f64>,
+#[pax_default({self.density * 0.65})]
+pub amplitude: Property<f64>,
+```
+
+The annotation accepts the same RHS as a template's `@defaults` block.
+Changing a field annotation rebuilds the Rust source. Direct calls to the Rust
+type's `default()` still use its Rust implementation. See
+[initial values and precedence](state-properties.md#initial-values). Run
+`pax-cli run --target web --path tests/src/property-defaults` from the repository
+root to compare the template and primitive instances as their density changes.
+
 ## Authoring primitives
 
 ### Declare and connect a runtime node

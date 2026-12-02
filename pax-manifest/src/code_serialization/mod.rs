@@ -197,7 +197,15 @@ fn to_timeline_marker(args: &HashMap<String, tera::Value>) -> tera::Result<tera:
 }
 
 /// Serialize one component definition back into Pax source.
-pub fn press_code_serialization_template(args: ComponentDefinition) -> Result<String, String> {
+pub fn press_code_serialization_template(mut args: ComponentDefinition) -> Result<String, String> {
+    if args.is_primitive
+        || args
+            .default_source
+            .as_ref()
+            .is_some_and(|s| matches!(s.owner, crate::defaults::DefaultOwner::Fields { .. }))
+    {
+        args.defaults.clear();
+    }
     let mut tera = Tera::default();
 
     tera.register_function("to_pax_value", to_pax_value);

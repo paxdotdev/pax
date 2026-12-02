@@ -378,24 +378,27 @@ pub fn apply_designtime_userland_reload(
         return;
     }
 
+    // A chassis may poll the design transport between ticks. Rebinding a
+    // retained root and its shared properties needs its owning graph here.
+    let _graph = engine.runtime_context.property_graph.enter();
     let reload_queue = designtime_manager.borrow_mut().take_reload_queue();
     for reload_type in reload_queue {
         match reload_type {
             reload_type @ (ReloadType::Tree | ReloadType::Camera) => {
                 // Template reload must keep the initialized root and its Rust
                 // dependencies. Only a process/page restart reruns initialization.
-                let properties = engine
+                let mounted = engine
                     .runtime_context
-                    .userland_root_expanded_node
-                    .borrow()
-                    .as_ref()
-                    .expect("mounted userland root")
-                    .properties
-                    .borrow()
-                    .clone();
-                let root = definition_to_instance_traverser
-                    .get_main_component_with_properties(USERLAND_COMPONENT_ROOT, properties)
-                    as Rc<dyn InstanceNode>;
+                    .get_userland_root_expanded_node()
+                    .expect("mounted userland root");
+                let root = {
+                    let instance = mounted.instance_node.borrow();
+                    definition_to_instance_traverser.adopt_main_component(
+                        USERLAND_COMPONENT_ROOT,
+                        mounted.properties.borrow().clone(),
+                        Some(&instance.base().instance_prototypical_properties),
+                    ) as Rc<dyn InstanceNode>
+                };
                 if matches!(reload_type, ReloadType::Camera) {
                     let node = engine
                         .runtime_context

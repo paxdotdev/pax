@@ -183,6 +183,7 @@ fn get_formatting_rules(pest_rule: Rule) -> Vec<Box<dyn FormattingRule>> {
             vec![Box::new(AttributeEventBindingDefaultRule)]
         }
         Rule::double_binding => vec![Box::new(AttributeDoubleBindingDefaultRule)],
+        Rule::defaults_block_declaration => vec![Box::new(DefaultsBlockRule)],
         Rule::settings_block_declaration => vec![Box::new(SettingsBlockDeclarationDefaultRule)],
         Rule::settings_event_binding => vec![Box::new(SettingsEventBindingDefaultRule)],
         Rule::settings_conditional => vec![Box::new(SettingsConditionalDefaultRule)],
@@ -274,7 +275,8 @@ fn get_formatting_rules(pest_rule: Rule) -> Vec<Box<dyn FormattingRule>> {
             vec![Box::new(WrapExpressionRule), Box::new(ForwardRule)]
         }
         Rule::template_list_value => vec![Box::new(WrapExpressionRule), Box::new(ForwardRule)],
-        Rule::root_tag_pair
+        Rule::default_value_input
+        | Rule::root_tag_pair
         | Rule::xo_literal
         | Rule::literal_value
         | Rule::settings_block_element
@@ -403,6 +405,13 @@ impl FormattingRule for PaxComponentDefinitionDefaultRule {
         if formatted_tags.len() > 0 {
             component.push(formatted_tags)
         }
+
+        component.extend(
+            children
+                .iter()
+                .filter(|child| child.node_type == Rule::defaults_block_declaration)
+                .map(|child| child.formatted_node.clone()),
+        );
 
         let mut formatted_settings = String::new();
         for (i, setting) in settings.enumerate() {
@@ -813,6 +822,19 @@ impl FormattingRule for crate::formatting::rules::SettingsEventBindingDefaultRul
         children.get(0).unwrap().formatted_node.clone()
             + ": "
             + &children.get(1).unwrap().formatted_node
+    }
+}
+
+#[derive(Clone)]
+struct DefaultsBlockRule;
+impl FormattingRule for DefaultsBlockRule {
+    fn format(&self, _: Pair<Rule>, children: Vec<Child>) -> String {
+        let body = children
+            .into_iter()
+            .map(|c| c.formatted_node)
+            .collect::<Vec<_>>()
+            .join("\n");
+        format!("@defaults {{\n{}\n}}", indent_every_line_of_string(body))
     }
 }
 

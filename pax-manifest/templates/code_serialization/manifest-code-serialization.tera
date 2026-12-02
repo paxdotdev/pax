@@ -30,6 +30,12 @@
 }
 {% endif %}
 
+{% if defaults and defaults | length > 0 %}
+@defaults {
+{% for d in defaults %}    {{ d.name }}: {{ macros::render_value_definition(vd=d.value) }},
+{% endfor %}}
+{% endif %}
+
 {% if camera %}
 @camera {{ macros::render_literal_block(lb=camera) }}
 {% endif %}

@@ -815,6 +815,9 @@ mod tests {
             ..Default::default()
         });
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: main.clone(),
             is_main_component: true,
@@ -839,6 +842,9 @@ mod tests {
 
     fn manifest_with_template(main: TypeId, template: ComponentTemplate) -> PaxManifest {
         let component = ComponentDefinition {
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
             document: None,
             type_id: main.clone(),
             is_main_component: true,

@@ -37,30 +37,74 @@ Changing a plain Rust field does not trigger a reactive update.
 
 ## Initial values
 
-By default, `#[pax]` derives Rust's `Default` trait for the component.
-`Property<T>::default()` creates a property containing `T::default()`: the
-title starts as an empty string and progress starts at zero.
+An ordinary mounted component starts with its Rust `Default`. The `#[pax]`
+macro derives it unless you provide `#[custom(Default)]` and an
+`impl Default for Notes`. A derived `Property<String>` starts empty and a
+derived `Property<f64>` starts at zero.
 
-To give this panel its initial content, add `#[custom(Default)]` alongside
-the existing attributes on `Notes`, then supply the implementation:
+To supply initial content for the panel, put this block in `lib.pax`.
+Remove the initialization writes in `on_mount` if you are continuing from the
+PAXEL example.
 
-```rust
-impl Default for Notes {
-    fn default() -> Self {
-        Self {
-            title: Property::new("Field notes".to_string()),
-            progress: Property::new(0.25),
-        }
-    }
+```pax
+@defaults {
+    title: "Field notes"
+    progress: 0.25
 }
 ```
 
-Each component instance receives its own properties. If you're continuing
-from the PAXEL example, remove the initialization writes from `on_mount`.
-Use `on_mount` for setup that needs `NodeContext` or established bindings, as
-the computed-property example below does. See [Events & Rust](event-handling-rust.md)
-for lifecycle methods and [Components & Composition](components-composition.md)
-for values supplied by a parent.
+A literal initializes each instance independently. A formula computes a
+one-way binding from that instance's public sibling properties. For example,
+a `WaveSample` with public `density: Property<f64>` and
+`amplitude: Property<f64>` can declare the following in its template.
+
+```pax
+@defaults {
+    amplitude: {self.density * 0.5}
+    density: 1
+}
+```
+
+`<WaveSample/>` starts at amplitude 0.5. With `density=2` it starts at 1.
+With `density=bind:density`, a caller changing density to 3 updates the
+amplitude to 1.5. A second instance with `amplitude=9` stays at 9. Try both
+from the repository root with `pax-cli run --target web --path tests/src/property-defaults`
+and click **Increase density**.
+
+Use one top-level `@defaults` block per template, including templates in
+`#[inlined(...)]`. Both `density` and `self.density` refer to the current
+instance. Forward references work. A self-reference or a cycle through other
+defaults is a compile error, even if a caller overrides the property. Formulas
+can use PAXEL operations over sibling inputs. Caller variables, viewport
+globals and `@base` belong to different scopes. Use a public property to pass
+a caller value in. A [template-less primitive](primitives.md#field-defaults)
+declares the same RHS on its Rust field.
+
+### Precedence and reset
+
+For each property, Pax applies these layers from lowest to highest.
+
+1. The value or binding constructed by Rust, whether `Default` is handwritten or derived.
+2. The component's source declaration, if present.
+3. The containing template's matching type, class and ID settings, followed by imported settings in provider order.
+4. The inline assignment on the instance, including an expression or a two-way `bind:` assignment.
+
+A disabled conditional falls through. In a caller setting, `@base` reads the
+preceding layer, which can include a source default. Removing an inline
+assignment reveals the next applicable setting or default. Removing the
+declaration itself reveals the Rust fallback on instances that inherit it.
+A Rust handler calling `set` changes the live instance and leaves the source
+untouched. During template hot reload, an unchanged root declaration preserves
+its live value. Removing a root declaration restores the binding it displaced.
+
+Direct Rust construction such as `Notes::default()` uses the Rust initializer.
+An explicit `runnable! { root: App, init: initialize }` supplies the complete
+root, including its property handles and computed bindings. The same type
+mounted as a child still follows the precedence above. Keep setup that needs a
+`NodeContext` in lifecycle handlers. Keep shared handles, computed Rust
+closures, helper calls and `#[pax(rust)]` fields in Rust. Source tools can add
+or edit a declaration for a public property while preserving its underlying
+Rust implementation.
 
 ## Reading and updating state
 
