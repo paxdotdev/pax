@@ -257,7 +257,8 @@ element its required updates; user input returns through the chassis to the
 runtime and application handlers. The platform still handles native concerns
 such as editing interactions and input-method behavior.
 
-On WebGPU, the browser publishes updated canvas pixels, native elements, and
+On WebGPU, Pax requests GPU completion as it submits the batch, before
+requesting each tile bitmap. The browser publishes updated canvas pixels, native elements, and
 hit geometry together once the required drawing is ready. A slow frame can
 leave a button and its drawn backplate at their previous position longer;
 the button still accepts input at that displayed position. Handlers can read

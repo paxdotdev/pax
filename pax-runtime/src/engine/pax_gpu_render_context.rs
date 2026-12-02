@@ -1560,6 +1560,16 @@ impl PaxGpuRenderer {
                             super::preparation_diagnostics::Stage::Submit,
                         );
                         renderer.renderer.submit_command_buffers(command_buffers);
+                        #[cfg(target_arch = "wasm32")]
+                        if self.render_turn_depth > 0 && !present_indices.is_empty() {
+                            // Request completion before the browser snapshots this batch.
+                            // On Firefox the reverse order can delay delivery by a full
+                            // GPU polling interval. The turn still fences any later work.
+                            renderer
+                                .renderer
+                                .shared_gpu_context()
+                                .fence_pending_submissions(self.render_frame);
+                        }
                         drop(preparation_timing);
                         drop(submit_timing);
                         #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]

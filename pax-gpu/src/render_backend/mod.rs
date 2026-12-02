@@ -642,6 +642,13 @@ impl GpuContext {
     /// Fence all submissions made by the admitted rendering turn on this device.
     /// Empty turns consume no allowance. Completion never waits on the host thread.
     pub fn finish_render_turn(&self, frame: RenderFrame) {
+        self.fence_pending_submissions(frame);
+    }
+
+    /// Request completion through the most recent submission. Further submissions
+    /// in the same frame extend its fence without consuming another frame slot.
+    #[doc(hidden)]
+    pub fn fence_pending_submissions(&self, frame: RenderFrame) {
         if self.unfenced_submission.replace(false) {
             let completion = self.frame_pacing.submitted(frame);
             self.queue
