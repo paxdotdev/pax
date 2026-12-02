@@ -117,7 +117,7 @@ impl SurfaceWorkReport {
     }
 }
 
-/// Replay rank reserved for one admitted, unsubmitted tile ahead of a moving viewport.
+/// Replay rank reserved for one admitted, unsubmitted tile selected for an optional first draw.
 #[doc(hidden)]
 pub const INCOMING_FIRST_DRAW_RANK: i32 = 1;
 
@@ -149,7 +149,7 @@ pub struct RenderWorkState {
 }
 
 impl RenderWorkState {
-    /// Allow the current host grant to service the selected incoming tile once this epoch.
+    /// Allow the current host grant to service the selected optional tile once this epoch.
     #[doc(hidden)]
     pub fn set_incoming_surface_selected(&mut self, selected: bool) {
         self.incoming_selected = selected;

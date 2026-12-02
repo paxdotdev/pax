@@ -62,6 +62,26 @@ test('batched observations preserve activity across snapshots and expire it', ()
     assert.equal(results[2].ranks[0].coverage,4);
 });
 
+test('the first unsubmitted nearby tile can draw at rest once visible tiles are ready', () => {
+    const host = {id: 1, parent: null, bounds: [0,0,100,100], viewport: [100,100],
+        content: [100,1000], offset: [0,0], observed: [0,0], basis: [1,0,0,1],
+        active: true, geometry: 'page'};
+    const tiles = [0,110,150].map((y,i) => ({id: String(i), owner: 1, rect: [0,y,100,y+30],
+        retained: true, ready: false, pixels: 3000}));
+    const admit = (ready, capacity = 3) => ({version: 2, now: 0, capacity,
+        candidates: tiles.map((tile, i) => ({...tile, ready: ready.includes(i)}))});
+    const [, cold, first, second, complete, denied] = sharedSurfaceDecisions([
+        {version: 1, now: 0, viewport: [0,0,100,100], hosts: [host]},
+        admit([]), admit([0]), admit([0,1]), admit([0,1,2]), admit([0], 1),
+    ]);
+    assert.deepEqual(first.ranks.map(r => r.coverage), [0,4,4]);
+    assert.equal(cold.incomingFirstDraw, null);
+    assert.equal(first.incomingFirstDraw, 1);
+    assert.equal(second.incomingFirstDraw, 2);
+    assert.equal(complete.incomingFirstDraw, null);
+    assert.equal(denied.incomingFirstDraw, null);
+});
+
 test('a viewport jump resets canvas prediction and the next scroll establishes it again', () => {
     const prepare = (now, y) => ({version: 1, now, viewport: [0,0,100,100], hosts: [{
         id: 1, parent: null, bounds: [0,0,100,100], visible: [0,0,100,100],

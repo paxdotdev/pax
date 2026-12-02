@@ -559,11 +559,21 @@ pub(crate) fn schedule(
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
     let result = shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
-    let incoming_first_draw = result
+    let mut unready = result
         .admitted
         .iter()
         .copied()
-        .find(|&i| candidates[i].coverage == Coverage::MovingAhead && !candidates[i].ready);
+        .filter(|&i| !candidates[i].ready)
+        .peekable();
+    // At rest an admitted tile can wait indefinitely behind a visible animation.
+    // Give it the same bounded first draw only if it heads the pending work.
+    let nearby = unready
+        .peek()
+        .copied()
+        .filter(|&i| candidates[i].coverage == Coverage::StationaryNear);
+    let incoming_first_draw = unready
+        .find(|&i| candidates[i].coverage == Coverage::MovingAhead)
+        .or(nearby);
     Ok(Decision {
         incoming_first_draw,
         admitted: result.admitted,

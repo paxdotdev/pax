@@ -605,7 +605,8 @@ content the foreground mount allowance, up to 2 ms per grant.
 
 An exposed scroller prepares one local viewport on either side at rest. At
 a content edge the unused distance shifts to the other side. During a pause,
-nearby artwork can draw once admitted. A jump gives the destination first
+nearby artwork can draw once admitted, including before the first scroll while
+the current viewport animates. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 
