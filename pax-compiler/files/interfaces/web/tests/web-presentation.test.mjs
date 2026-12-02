@@ -325,6 +325,26 @@ test('scroll observations coalesce across a rejected fence and preserve command 
     ]);
 });
 
+test('native scroll intent supersedes only older moves for that scroller and axis', () => {
+    const {owner, state, applied} = harness();
+    const scroller = (id, fields) => ({ScrollerUpdate: {id, ...fields}});
+    owner.receive([scroller(4, {scroll_x: 10, scroll_y: 3}), scroller(5, {scroll_x: 77})]);
+    owner.settled();
+    owner.receive([scroller(4, {scroll_x: 11}), scroller(4, {scroll_x: 500, content_origin_x: -500}),
+        scroller(4, {scroll_x: 42, parent_frame: null})]);
+    owner.nativeScrollIntent(4, true, false);
+    owner.receive([scroller(4, {scroll_x: 22})]);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    owner.settled();
+    assert.ok(owner.publish());
+    assert.deepEqual(applied.map(m => m.ScrollerUpdate), [
+        {id: 4, scroll_y: 3}, {id: 5, scroll_x: 77}, {id: 4},
+        {id: 4, scroll_x: 500, content_origin_x: -500}, {id: 4, scroll_x: 42, parent_frame: null},
+        {id: 4, scroll_x: 22},
+    ]);
+});
+
 test('a late fence holds its native prefix, image and input and preserves later messages', () => {
     const {canvas, owner, state, log} = harness();
     canvas.submit('old');

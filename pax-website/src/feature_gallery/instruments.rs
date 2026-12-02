@@ -7,6 +7,106 @@ pub struct InstrumentInk {
     pub light_mode: Property<bool>,
 }
 
+#[pax]
+#[file("feature_gallery/composing_stick.pax")]
+pub struct ComposingStick {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/index_dividers.pax")]
+pub struct IndexDividers {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/paperclip_proof.pax")]
+pub struct PaperclipProof {
+    pub light_mode: Property<bool>,
+    pub registered: Property<f64>,
+    pub bend: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/duck_pond.pax")]
+pub struct DuckPond {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    pub depth: Property<usize>,
+}
+
+#[pax]
+#[file("feature_gallery/moon_finder.pax")]
+pub struct MoonFinder {
+    pub light_mode: Property<bool>,
+    pub plate: Property<usize>,
+    pub turn: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/ticket_punch.pax")]
+pub struct TicketPunch {
+    pub light_mode: Property<bool>,
+    pub position: Property<f64>,
+    pub press: Property<f64>,
+    pub selected: Property<usize>,
+    pub count: Property<usize>,
+    pub branch: Property<bool>,
+}
+
+#[pax]
+#[has_helpers]
+#[file("feature_gallery/shop_bell.pax")]
+pub struct ShopBell {
+    pub light_mode: Property<bool>,
+    pub phase: Property<f64>,
+    pub open: Property<bool>,
+    pub flip: Property<f64>,
+    pub struck_at: Property<f64>,
+}
+
+impl ShopBell {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        let open = self.open.local();
+        let phase = self.phase.local();
+        let struck = self.struck_at.local();
+        struck.set(-10.0);
+        let previous = std::cell::Cell::new(open.get());
+        ctx.subscribe(&[open.untyped()], move || {
+            if previous.replace(open.get()) != open.get() {
+                struck.set(phase.get());
+            }
+        });
+    }
+}
+
+#[helpers]
+impl ShopBell {
+    pub fn swing(phase: f64, struck_at: f64) -> f64 {
+        let t = phase - struck_at;
+        if phase < 0.0 || !(0.0..1.35).contains(&t) {
+            return 0.0;
+        }
+        32.0 * (t * 13.0).sin() * (1.0 - t / 1.35).powi(2)
+    }
+}
+
+#[pax]
+#[file("feature_gallery/pocket_guide.pax")]
+pub struct PocketGuide {
+    pub light_mode: Property<bool>,
+    pub spread: Property<f64>,
+    pub edition: Property<String>,
+}
+
+impl PocketGuide {
+    pub fn mount(&mut self, _: &NodeContext) {
+        self.edition.set(concat!("v", env!("CARGO_PKG_VERSION")).into());
+    }
+}
+
 struct HarborTide(LocalProperty<f64>);
 impl Store for HarborTide {}
 

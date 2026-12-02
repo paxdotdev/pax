@@ -5,7 +5,6 @@ const {chromium} = require('playwright');
 
 const text = (page, value) => page.locator('.native-leaf').filter({hasText: value}).first();
 const button = (page, label) => page.getByRole('button', {name: label, exact: true}).first();
-
 async function enterGallery(page) {
     const heading = text(page, /^Simple meets powerful$/);
     await page.mouse.move(8, 690);
@@ -37,6 +36,78 @@ async function showCard(page, rail, title) {
     assert.fail(title + ' did not enter the viewport: offsets ' + positions.join(', '));
 }
 
+// Native gestures bypass the JS setter. Any writes here while the browser is
+// scrolling would move the rail out from underneath the user's gesture.
+async function observePositionWrites(rail, eventName) {
+    await rail.evaluate((e, name) => {
+        const native = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollLeft');
+        e.testWrites = [];
+        e.addEventListener(name, () => { e.testGestureActive = true; }, {passive: true, capture: true});
+        Object.defineProperty(e, 'scrollLeft', {
+            get() { return native.get.call(this); },
+            set(x) {
+                if (e.testGestureActive) e.testWrites.push(x - native.get.call(this));
+                native.set.call(this, x);
+            },
+        });
+    }, eventName);
+}
+async function takePositionSample(rail) {
+    return rail.evaluate(e => {
+        e.testGestureActive = false;
+        return [e.scrollLeft, e.testWrites.splice(0)];
+    });
+}
+
+test('horizontal input owns the gallery gutter through momentum', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1440, height: 900}});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        const y = await rail.evaluate(e => e.getBoundingClientRect().top + 7);
+        await page.mouse.move(425, y);
+        const left = () => rail.evaluate(e => e.scrollLeft);
+        const start = await left();
+        await page.waitForFunction(({rail, start}) => rail.scrollLeft > start + 2, {rail, start});
+        await observePositionWrites(rail, 'wheel');
+        for (const sign of [-1, 1]) {
+            const before = await left();
+            for (let i = 0; i < 12; i++) await page.mouse.wheel(sign * 20, 0);
+            await page.waitForTimeout(180);
+            const [after, writes] = await takePositionSample(rail);
+            assert((after - before) * sign > 220, `native movement: ${before} → ${after}`);
+            assert.deepEqual(writes, [], 'no automatic offsets during the wheel burst or its quiet period');
+            await page.waitForFunction(({rail, after}) => rail.scrollLeft > after + 3, {rail, after});
+        }
+    } finally { await browser.close(); }
+});
+
+test('horizontal touch swipes can start in empty gallery gutters', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 430, height: 840}, hasTouch: true, isMobile: true});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        const cdp = await page.context().newCDPSession(page);
+        const y = await rail.evaluate(e => e.getBoundingClientRect().top + 7);
+        await observePositionWrites(rail, 'touchstart');
+        for (const [x, sign] of [[335, -1], [85, 1]]) {
+            const before = await rail.evaluate(e => e.scrollLeft);
+            await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+            for (let i = 1; i <= 12; i++) {
+                await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: x + sign * i * 16, y}]});
+                await page.waitForTimeout(22);
+            }
+            await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+            await page.waitForTimeout(180);
+            const [after, writes] = await takePositionSample(rail);
+            assert((before - after) * sign > 140, `native swipe: ${before} → ${after}`);
+            assert.deepEqual(writes, [], 'no automatic offsets during the swipe or its quiet period');
+            await page.waitForFunction(({rail, after}) => rail.scrollLeft > after + 3, {rail, after});
+        }
+    } finally { await browser.close(); }
+});
 
 async function checkKeyReturns(page, clip, reduced) {
     const result = await page.evaluate(async ({clip, reduced}) => {
@@ -93,6 +164,14 @@ const scenes = [
     ['Custom Cursors', /^Map\s*\//, 'api/pax-runtime-api/cursor.html'],
     ['Declarative Routing', null, 'routing.html'],
     ['Hosted Fonts', null, 'text-fonts-images.html#font-values'],
+    ['Mixed Units', null, 'data-binding-expressions.html#literals'],
+    ['Breakout Layout', null, 'layout-responsiveness.html#layout-role'],
+    ['SVG Ejection', null, 'drawing-styling.html#bring-in-an-svg'],
+    ['Scene Ray-Casting', null, 'developer-workflow.html#find-what-occupies-a-screen-point'],
+    ['Reactive Image Sources', null, 'text-fonts-images.html#image-sources'],
+    ['History-Aware Links', null, 'routing.html#routes-and-history'],
+    ['Subscriptions & Effects', null, 'state-properties.html#subscriptions-and-effects'],
+    ['Local Docs & Examples', null, 'developer-workflow.html#read-docs-and-example-source-locally'],
 ];
 
 // Measure from the card title: the media frame's center is 132px above it,
@@ -113,10 +192,11 @@ async function artworkPixels([first, second]) {
         bitmap.close();
         return ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
     }
-    const [a, b] = await Promise.all([decode(first), decode(second)]);
-    let moved = 0, colored = 0, low = 255, high = 0;
+    const [a, b] = await Promise.all([decode(first), second && decode(second)]);
+    let moved = 0, colored = 0, lit = 0, low = 255, high = 0;
     for (let k = 0; k < a.length; k += 4) {
-        if (Math.abs(a[k] - b[k]) > 12) moved++;
+        if (b && Math.abs(a[k] - b[k]) > 12) moved++;
+        if (a[k] > 120) lit++;
         const max = Math.max(a[k], a[k+1], a[k+2]);
         const min = Math.min(a[k], a[k+1], a[k+2]);
         // The site’s light paper is deliberately warm; it isn’t colored artwork.
@@ -124,7 +204,7 @@ async function artworkPixels([first, second]) {
         low = Math.min(low, min);
         high = Math.max(high, max);
     }
-    return {moved, colored, pixels: a.length / 4, range: high - low};
+    return {moved, colored, lit, pixels: a.length / 4, range: high - low};
 }
 
 for (const [width, renderer, theme, motion] of [
@@ -162,6 +242,27 @@ for (const [width, renderer, theme, motion] of [
                 const box = await text(page, new RegExp('^' + title + '$')).boundingBox();
                 const editable = title === '3D-transformed forms';
                 const clip = artClip(box);
+                if (title === 'Subscriptions & Effects') {
+                    await page.waitForFunction(({x, y, width, height}) =>
+                        [...document.querySelectorAll('.native-leaf')].some(e => {
+                            const r = e.getBoundingClientRect();
+                            return /^(OPEN|CLOSED)$/.test(e.textContent.trim()) && r.height > 15 &&
+                                r.x >= x && r.right <= x + width && r.y >= y && r.bottom <= y + height;
+                        }), clip);
+                }
+                if (title === 'Reactive Image Sources') {
+                    // The dial and label can animate even with an empty aperture.
+                    const scale = clip.width / 240;
+                    const disc = {x: Math.round(clip.x + 42 * scale), y: Math.round(clip.y + 30 * scale),
+                        width: Math.round(60 * scale), height: Math.round(60 * scale)};
+                    let lit = 0;
+                    for (let attempt = 0; attempt < 8 && lit < 40 * scale * scale; attempt++) {
+                        const frame = await page.screenshot({clip: disc});
+                        ({lit} = await page.evaluate(artworkPixels, [frame.toString('base64')]));
+                        if (!lit) await page.waitForTimeout(150);
+                    }
+                    assert(lit >= 40 * scale * scale, 'an illuminated lunar plate is visible inside the aperture');
+                }
                 const capture = () => page.screenshot({clip});
                 const first = await capture();
                 if (process.env.PAX_GALLERY_PROOFS) {

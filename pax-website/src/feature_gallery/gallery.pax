@@ -185,7 +185,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="LANGUAGE" title="Mixed Units"
-                    summary="Combine pixels, percentages, angles, and time values directly in expressions such as a full-width region minus a fixed inset."
+                    summary="Combine percentages and pixels in one expression to size content relative to its container while keeping fixed insets."
                     docs_label="UNIT LITERALS" docs_url="https://docs.pax.dev/data-binding-expressions.html#literals">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="units"/>
                 </FeatureCard>
@@ -224,8 +224,7 @@
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="RENDERING" title="SVG Ejection"
                     summary="Convert a supported SVG subset at build time into editable Pax Path source that can be styled, inspected, and animated."
-                    docs_label="PATH EXAMPLE"
-                    docs_url="https://github.com/paxdotdev/pax/tree/dev/examples/fixtures/path-drawing">
+                    docs_label="SVG IMPORT" docs_url="https://docs.pax.dev/drawing-styling.html#bring-in-an-svg">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="svg"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
@@ -245,15 +244,8 @@
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="DEV TOOLING" title="Scene Ray-Casting"
                     summary="Ask a running app for the z-sorted node stack beneath a screenshot pixel and connect a visual result back to scene structure."
-                    docs_label="DEV CLI SOURCE"
-                    docs_url="https://github.com/paxdotdev/pax/blob/dev/pax-cli/src/dev.rs#L216">
-                    <Group class="poster">
-                        <Ellipse class="poster_crosshair" x=154px y=76px width=28px height=28px anchor=50%/>
-                        <Rectangle class="poster_axis" x=154px y=42px width=1px height=68px/>
-                        <Rectangle class="poster_axis" x=120px y=76px width=68px height=1px/>
-                        <Rectangle class="poster_panel_accent" x=96px y=48px width=142px height=78px/>
-                        <Rectangle class="poster_panel" x=38px y=28px width=188px height=104px/>
-                    </Group>
+                    docs_label="SCENE RAY-CASTING" docs_url="https://docs.pax.dev/developer-workflow.html#find-what-occupies-a-screen-point">
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="pond"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="DEV TOOLING" title="Inspectable Examples"
@@ -267,11 +259,7 @@
                     summary="Opt badges, tooltips, dropdowns, and overlays out of parent measurement while keeping their coordinates, clipping, and hit testing local."
                     docs_label="LAYOUT ROLES"
                     docs_url="https://docs.pax.dev/layout-responsiveness.html#layout-role">
-                    <Group class="poster">
-                        <Rectangle class="poster_panel_accent" x=188px y=18px width=76px height=44px/>
-                        <Rectangle class="poster_panel" x=54px y=44px width=180px height=82px/>
-                        <Rectangle class="poster_outline" x=42px y=32px width=204px height=106px/>
-                    </Group>
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="breakout"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="LANGUAGE" title="Target-Aware Settings"
@@ -339,36 +327,20 @@
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="TEXT / MEDIA" title="Reactive Image Sources"
                     summary="Bind asset paths or URL-backed image sources to state so rendered imagery can change without imperative host-element management."
-                    docs_label="IMAGE SOURCES"
-                    docs_url="https://docs.pax.dev/text-fonts-images.html#image-sources">
-                    <Group class="poster">
-                        <Text class="poster_arrow" x=119px y=64px width=50px height=28px>↔</Text>
-                        <Rectangle class="poster_native" x=38px y=24px width=94px height=112px/>
-                        <Rectangle class="poster_native" x=156px y=24px width=94px height=112px/>
-                    </Group>
+                    docs_label="IMAGE SOURCES" docs_url="https://docs.pax.dev/text-fonts-images.html#image-sources">
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="moon"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="RUNTIME / APPLICATION" title="History-Aware Links"
-                    summary="Navigate same-origin routes through browser history while retaining ordinary new-window behavior for external destinations."
-                    docs_label="LINK API" docs_url="https://docs.pax.dev/api/pax-std/core/link.html">
-                    <Group class="poster">
-                        <Text class="poster_code" x=24px y=28px width=238px height=24px>/docs  →  /examples</Text>
-                        <Text class="poster_arrow" x=122px y=84px width=44px height=24px>→</Text>
-                        <Rectangle class="poster_panel_accent" x=158px y=76px width=104px height=48px/>
-                        <Rectangle class="poster_panel" x=24px y=76px width=104px height=48px/>
-                    </Group>
+                    summary="Same-origin links participate in browser history. Back and Forward revisit existing entries; following a new link after Back replaces the forward history."
+                    docs_label="ROUTES AND HISTORY" docs_url="https://docs.pax.dev/routing.html#routes-and-history">
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="tickets"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="RUNTIME / APPLICATION" title="Subscriptions & Effects"
                     summary="Subscribe Rust side effects to property changes while keeping ordinary derived values inside Pax's deterministic reactive graph."
-                    docs_label="SUBSCRIPTIONS"
-                    docs_url="https://docs.pax.dev/state-properties.html#subscriptions-and-effects">
-                    <Group class="poster">
-                        <Text class="poster_code" x=82px y=38px width=120px height=22px>subscribe</Text>
-                        <Ellipse class="poster_dot_alt" x=50px y=76px width=20px height=20px anchor=50%/>
-                        <Ellipse class="poster_dot" x=232px y=76px width=26px height=26px anchor=50%/>
-                        <Rectangle class="poster_track" x=60px y=75px width=162px height=2px/>
-                    </Group>
+                    docs_label="SUBSCRIPTIONS" docs_url="https://docs.pax.dev/state-properties.html#subscriptions-and-effects">
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="bell"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="LAYOUT" title="Multi-Axis Properties"
@@ -392,14 +364,9 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="DEV TOOLING" title="Local Docs & Examples"
-                    summary="Open the documentation shipped with the current CLI and move from prose into first-party runnable examples from the same repository revision."
-                    docs_label="GETTING STARTED" docs_url="https://docs.pax.dev/getting-started.html">
-                    <Group class="poster">
-                        <Text class="poster_code_light" x=52px y=44px width=182px height=24px>$ pax-cli docs</Text>
-                        <Rectangle class="poster_code_line_light" x=52px y=82px width=146px height=6px/>
-                        <Rectangle class="poster_code_line_signal" x=52px y=106px width=112px height=6px/>
-                        <Rectangle class="poster_code_panel" x=34px y=24px width=220px height=112px/>
-                    </Group>
+                    summary="Read reference articles and example source from the snapshot bundled with your installed Pax CLI, without a network connection."
+                    docs_label="LOCAL DOCS AND EXAMPLES" docs_url="https://docs.pax.dev/developer-workflow.html#read-docs-and-example-source-locally">
+                    <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="guidebook"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="NATIVE / PLATFORM" title="Custom Cursors"

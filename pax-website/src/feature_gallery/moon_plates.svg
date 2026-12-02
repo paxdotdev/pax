@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 288 96" width="288" height="96">
+  <!-- The same engraved globe, with three different terminators.
+       Export the three equal cells into assets/gallery/moon-{0,1,2}.png. -->
+  <defs>
+    <clipPath id="disc"><circle cx="48" cy="48" r="44"/></clipPath>
+    <g id="moon">
+      <circle cx="48" cy="48" r="44" fill="#ddd"/>
+      <g fill="#aaa">
+        <path d="M25 14q13-9 24-5l4 14-10 5 1 11-12 3-7-10-12-5z"/>
+        <path d="M55 27q6-8 12-6l9 9 9 1 3 14-10 6-14-6-4-10z"/>
+        <path d="M20 53l10-6 10 4 2 9-6 5-15-2z"/>
+      </g>
+      <g fill="#bcbcbc" stroke="#efefef" stroke-width="1.6">
+        <circle cx="62" cy="63" r="8"/><circle cx="24" cy="69" r="5"/>
+        <circle cx="77" cy="54" r="3.5"/><circle cx="46" cy="78" r="3"/>
+        <circle cx="47" cy="46" r="5"/><circle cx="61" cy="15" r="3"/>
+        <circle cx="70" cy="75" r="3"/><circle cx="18" cy="38" r="2.5"/>
+      </g>
+    </g>
+  </defs>
+  <use xlink:href="#moon"/>
+  <path clip-path="url(#disc)" d="M48 4 A44 44 0 0 0 48 92 C85 83 85 13 48 4Z" fill="#282828" opacity=".91"/>
+  <g transform="translate(96)"><use xlink:href="#moon"/><path clip-path="url(#disc)" d="M48 4 A44 44 0 0 0 48 92Z" fill="#282828" opacity=".91"/></g>
+  <g transform="translate(192)"><use xlink:href="#moon"/></g>
+</svg>

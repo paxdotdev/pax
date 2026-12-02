@@ -13,7 +13,8 @@ export type WheelInputSample = {
     deltaY: number;
 };
 
-type InputOptions = {passive?: boolean; record?: (sample: WheelInputSample) => void; pageScrollDelegated?: () => boolean};
+type InputOptions = {passive?: boolean; record?: (sample: WheelInputSample) => void; pageScrollDelegated?: () => boolean;
+    nativeScrollIntent?: (target: EventTarget | null, x: boolean, y: boolean) => void};
 
 // The mount's passive capture listener dispatches into Pax exactly once. A
 // descendant's non-passive listener only applies that dispatch's decision.
@@ -226,6 +227,8 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
     }, true);
     addWindowListener('wheel', (evt) => {
         const enteredAt = options.record ? performance.now() : 0;
+        if (!evt.ctrlKey) options.nativeScrollIntent?.(evt.target,
+            evt.deltaX !== 0 || (evt.shiftKey && evt.deltaY !== 0), !evt.shiftKey && evt.deltaY !== 0);
         let event = {
             "Wheel": {
                 ...scenePoint(evt.clientX, evt.clientY),
@@ -334,6 +337,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         }
     }, true);
     addWindowListener('touchstart', (evt: TouchEvent) => {
+        options.nativeScrollIntent?.(evt.target, true, true);
         let event = {
             "TouchStart": {
                 "touches": getTouchMessages(evt.touches)

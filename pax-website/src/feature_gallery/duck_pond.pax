@@ -1,0 +1,41 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=13px y=20px width=159px height=101px>
+        <Group x={(25 + 82 * self.travel)px} y={(79 - 36 * self.travel)px} width=24px height=24px anchor=50%>
+            <Ellipse class="sight" x=50% y=50% width=13px height=13px/>
+            for i in 0..2 {
+                <Rectangle class="ink" x={(i * 17)px} y=11px width=7px height=2px/>
+                <Rectangle class="ink" x=11px y={(i * 17)px} width=2px height=7px/>
+            }
+        </Group>
+        <Ellipse class="ink" x=96px y=29px width=4px height=4px/>
+        <Path class="graphite" width=100% height=100% elements=[PathElement::Point(102px,40px), PathElement::Line,
+            PathElement::Point(122px,41px), PathElement::Cubic(120px,47px,110px,50px), PathElement::Point(102px,49px), PathElement::Close]/>
+        <Path class="pencil" width=100% height=100% elements=[PathElement::Point(41px,52px), PathElement::Cubic(51px,64px,72px,69px), PathElement::Point(79px,51px)]/>
+        <Path class="stock" width=100% height=100% elements=[PathElement::Point(23px,41px), PathElement::Cubic(39px,51px,55px,43px), PathElement::Point(70px,45px),
+            PathElement::Cubic(73px,35px,70px,18px), PathElement::Point(87px,16px), PathElement::Cubic(100px,13px,109px,24px), PathElement::Point(109px,40px),
+            PathElement::Cubic(113px,56px,95px,76px), PathElement::Point(72px,77px), PathElement::Cubic(49px,79px,29px,70px), PathElement::Point(23px,41px), PathElement::Close]/>
+        for i in 0..3 {
+            <Path class="pencil" x={(11 + i * 45)px} y={(83 - i %% 2 * 6)px} width=32px height=5px
+                elements=[PathElement::Point(0%,10%), PathElement::Cubic(36%,96%,60%,94%), PathElement::Point(100%,10%)]/>
+        }
+        <Rectangle class="silver" width=100% height=100% corner_radius=8/>
+    </Group>
+    <Group x=181px y=20px width=94px height=101px>
+        <Text class="imprint" x=8px y=3px width=80px height=18px>HIT STACK</Text>
+        for row in 0..3 {
+            <Group x=7px y={(24 + row * 23)px} width=80px height=21px>
+                if row <= self.depth {
+                    <Text class="layer" x=6px width=69px height=21px>{row == self.depth ? "water" : (self.depth == 2 && row == 0 ? "bill" : "duck")}</Text>
+                    <Rectangle class="ink" width=100% height=100% corner_radius=2/>
+                }
+                <Rectangle class="silver" width=100% height=100% corner_radius=2/>
+            </Group>
+        }
+        <Rectangle class="stock" width=100% height=100% corner_radius=4/>
+    </Group>
+</Group>
+@settings {
+    .sight { _raycastable: false fill: [] stroke: {paint: rgb(40,40,40), width: 1.5px, material: {Material::unlit()}} }
+    .layer { selectable: false _raycastable: false style: {font: "monospace" font_size: 12px fill: WHITE align_vertical: TextAlignVertical::Center} }
+}

@@ -1,7 +1,9 @@
 use super::instruments::{
-    Bookshelf, CoatTicket, CoinTray, CuckooClock, DeliSlip, DepartureBoard, Dollhouse, FieldTag, GateBoard, Letterpress,
-    JewelTrays, MapDesk, MeshPostcard, MixingDesk, Pinball, PortraitLocket, RacePlate, ReaderStudy,
-    FilmMounts, PaperTheater, PivotDials, SlideProjector, SourceWindmill, TideHarbor, TypeKeys, WatchCradle,
+    Bookshelf, CoatTicket, CoinTray, ComposingStick, CuckooClock, DeliSlip, DepartureBoard,
+    Dollhouse, DuckPond, FieldTag, FilmMounts, GateBoard, IndexDividers, JewelTrays, Letterpress,
+    MapDesk, MeshPostcard, MixingDesk, MoonFinder, PaperclipProof, PaperTheater, Pinball, PivotDials,
+    PocketGuide, PortraitLocket, RacePlate, ReaderStudy, ShopBell, SlideProjector, SourceWindmill,
+    TicketPunch, TideHarbor, TypeKeys, WatchCradle,
 };
 use crate::site_theme::ReducedMotion;
 use pax_kit::*;
@@ -92,6 +94,40 @@ impl FeatureStudy {
         }
         match self.kind.get().as_str() {
             "easing" => return, // The three authored keyframe tracks read phase directly.
+            "svg" => {
+                self.crossing.set_if_neq(stroke(phase, 0.25, 1.6) - stroke(phase, 5.2, 6.2));
+                self.progress.set_if_neq(stroke(phase, 1.8, 3.1) - stroke(phase, 4.0, 5.15));
+                return;
+            }
+            "pond" => {
+                // Sample water, body, then the overlap of bill and head. No inspector queries.
+                let travel = 0.55 * stroke(phase, 0.45, 1.55) + 0.45 * stroke(phase, 2.45, 3.45)
+                    - stroke(phase, 5.1, 6.25);
+                self.slide.set_if_neq(if travel > 0.94 { 2 } else if travel > 0.30 { 1 } else { 0 });
+                self.progress.set_if_neq(travel);
+                return;
+            }
+            "moon" => {
+                let beat = phase.rem_euclid(1.6);
+                self.progress.set_if_neq(stroke(beat, 0.15, 0.85));
+                self.slide.set_if_neq([0, 1, 2, 1][(((phase + 1.0) / 1.6) as usize) % 4]);
+                return;
+            }
+            "tickets" => {
+                let (cursor, count, branch, position, pressure) = ticket_pose(phase);
+                self.slide.set_if_neq(cursor);
+                self.quantity.set_if_neq(count);
+                self.alternate.set_if_neq(branch);
+                self.progress.set_if_neq(position);
+                self.crossing.set_if_neq(pressure);
+                return;
+            }
+            "bell" => {
+                let t = phase.rem_euclid(3.2);
+                self.present.set_if_neq((0.42..3.62).contains(&phase));
+                self.progress.set_if_neq(1.0 - 0.88 * (stroke(t, 0.12, 0.42) - stroke(t, 0.42, 0.72)));
+                return;
+            }
             "fonts" => {
                 // Swap trays between strokes; change the printed sheet only on contact.
                 let beat = phase.rem_euclid(3.2);
@@ -168,6 +204,19 @@ fn stroke(t: f64, start: f64, end: f64) -> f64 {
     u * u * (3.0 - 2.0 * u)
 }
 
+fn ticket_pose(phase: f64) -> (usize, usize, bool, f64, f64) {
+    // At the fourth stop, Back revisits Market. Only the next punch replaces Pier with Hill.
+    let stops = [0, 1, 2, 1, 2];
+    let step = (phase / 1.5) as usize % 5;
+    let beat = phase.rem_euclid(1.5);
+    let before = (step + 4) % 5;
+    let travel = stroke(beat, 0.05, 0.55);
+    let position = (1.0 - travel) * stops[before] as f64 + travel * stops[step] as f64;
+    let printed = if beat < 0.72 { before } else { step };
+    let pressure = if step == 3 { 0.0 } else { stroke(beat, 0.55, 0.72) - stroke(beat, 0.8, 1.02) };
+    (stops[printed], (printed + 1).min(3), printed == 4, position, pressure)
+}
+
 fn mixer_pose(t: f64) -> (f64, f64, f64) {
     let crossing = stroke(t, 1.1, 2.9) - stroke(t, 5.6, 6.35);
     let fader = 0.8 - 0.74 * stroke(t, 0.8, 2.9) + 0.74 * stroke(t, 3.0, 4.6);
@@ -181,6 +230,7 @@ fn mixer_pose(t: f64) -> (f64, f64, f64) {
 fn study_period(kind: &str) -> f64 {
     match kind {
         "easing" => 3.2,
+        "tickets" => 7.5,
         "keys" | "slots" | "route" => 5.4,
         "theme" | "classes" | "autosize" | "computed" => 4.0,
         "enter" => 5.0,
@@ -212,8 +262,16 @@ mod tests {
             include_str!("studies.pax"),
             include_str!("gallery.pax"),
             include_str!("tide_harbor.pax"),
+            include_str!("composing_stick.pax"),
+            include_str!("index_dividers.pax"),
             include_str!("tide_boat.pax"),
             include_str!("tide_clock.pax"),
+            include_str!("paperclip_proof.pax"),
+            include_str!("duck_pond.pax"),
+            include_str!("moon_finder.pax"),
+            include_str!("ticket_punch.pax"),
+            include_str!("shop_bell.pax"),
+            include_str!("pocket_guide.pax"),
             include_str!("paper_theater.pax"),
             include_str!("pivot_dials.pax"),
             include_str!("film_mounts.pax"),
@@ -271,10 +329,27 @@ mod tests {
             );
             count += 1;
         }
-        assert_eq!(count, 44);
+        assert_eq!(count, 50);
         assert_eq!(gallery.matches("<FeatureCard ").count(), 54);
         assert!(!gallery.contains("&amp;"));
         assert!(!gallery.contains("SiteTheme::cyan"));
+    }
+
+    #[test]
+    fn ticket_back_revisits_without_punching_then_replaces_forward_ticket() {
+        let poses = (0..5).map(|i| ticket_pose(i as f64 * 1.5 + 0.75)).collect::<Vec<_>>();
+        assert_eq!(poses.iter().map(|p| (p.0, p.1, p.2)).collect::<Vec<_>>(),
+            [(0, 1, false), (1, 2, false), (2, 3, false), (1, 3, false), (2, 3, true)]);
+        assert_eq!(poses[3].4, 0.0);
+        assert!(poses[4].4 > 0.8);
+    }
+
+    #[test]
+    fn bell_has_a_transient_response_and_stays_still_in_reduced_motion() {
+        assert!(ShopBell::swing(3.55, 3.45) > 18.0);
+        assert_eq!(ShopBell::swing(5.0, 3.45), 0.0);
+        assert_eq!(ShopBell::swing(0.0, 3.45), 0.0);
+        assert_eq!(ShopBell::swing(-10.0, -10.0), 0.0);
     }
 
     #[test]
@@ -299,6 +374,14 @@ mod tests {
         );
         assert!(include_str!("studies.pax").contains("passenger=\"Miso\""));
         for drawing in [
+            include_str!("paperclip_proof.pax"),
+            include_str!("duck_pond.pax"),
+            include_str!("moon_finder.pax"),
+            include_str!("ticket_punch.pax"),
+            include_str!("shop_bell.pax"),
+            include_str!("pocket_guide.pax"),
+            include_str!("composing_stick.pax"),
+            include_str!("index_dividers.pax"),
             include_str!("tide_harbor.pax"),
             include_str!("tide_boat.pax"),
             include_str!("tide_clock.pax"),

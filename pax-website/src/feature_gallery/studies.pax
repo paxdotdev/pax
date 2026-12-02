@@ -87,7 +87,31 @@ if self.kind != "caps" && self.kind != "metadata" {
         if self.kind == "departures" { <DepartureBoard width=100% height=100% light_mode={self.light_mode} phase={self.phase}/> }
         if self.kind == "reader" { <ReaderStudy width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
         if self.kind == "hot" { <Pinball score={self.score} width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "path" || self.kind == "svg" {
+        if self.kind == "svg" {
+            <PaperclipProof width=100% height=100% light_mode={self.light_mode}
+                registered={self.reduced_motion ? 1 : self.crossing} bend={self.reduced_motion ? 1 : self.progress}/>
+        }
+        if self.kind == "pond" {
+            <DuckPond width=100% height=100% light_mode={self.light_mode}
+                travel={self.reduced_motion ? 1 : self.progress} depth={self.reduced_motion ? 2 : self.slide}/>
+        }
+        if self.kind == "moon" {
+            <MoonFinder width=100% height=100% light_mode={self.light_mode}
+                plate={self.reduced_motion ? 1 : self.slide} turn={self.reduced_motion ? 1 : self.progress}/>
+        }
+        if self.kind == "tickets" {
+            <TicketPunch width=100% height=100% light_mode={self.light_mode} position={self.reduced_motion ? 1 : self.progress}
+                press={self.reduced_motion ? 0 : self.crossing} selected={self.reduced_motion ? 1 : self.slide}
+                count={self.reduced_motion ? 3 : self.quantity} branch={!self.reduced_motion && self.alternate}/>
+        }
+        if self.kind == "bell" {
+            <ShopBell width=100% height=100% light_mode={self.light_mode} open={self.reduced_motion || self.present}
+                flip={self.reduced_motion ? 1 : self.progress} phase={self.reduced_motion ? -10 : self.phase}/>
+        }
+        if self.kind == "guidebook" {
+            <PocketGuide width=100% height=100% light_mode={self.light_mode} spread={self.reduced_motion ? 1 : self.progress}/>
+        }
+        if self.kind == "path" {
             <Group x=24px y=12px width=240px height=108px>
                 <Ellipse class="paper" x=8% y=76% width=7px height=7px anchor=50%/>
                 <Ellipse class="paper" x=92% y=24% width=7px height=7px anchor=50%/>
@@ -190,12 +214,10 @@ if self.kind != "caps" && self.kind != "metadata" {
             <Rectangle class="wire" x={(21 + self.progress * 172)px} y=17px width=74px height=108px/>
         }
         if self.kind == "units" {
-            <Text class="code" x=28px y=12px width=240px height=20px>width = 100% - 25px</Text>
-            <Group x=28px y=45px width={(130 + self.progress * 104)px} height=62px>
-                <Text class="note" x={100% - 25px} anchor_x=0% y=17px width=25px height=22px>25</Text>
-                <Rectangle class="paper" x=0px y=1px width={100% - 25px} height=60px corner_radius=4/>
-                <Rectangle class="wire" width=100% height=100%/>
-            </Group>
+            <ComposingStick width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 0.7 : self.progress}/>
+        }
+        if self.kind == "breakout" {
+            <IndexDividers width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 1 : self.progress}/>
         }
         if self.kind == "autosize" { <DeliSlip width=100% height=100% light_mode={self.light_mode} full={self.present}/> }
         if self.kind == "route" { <Dollhouse width=100% height=100% light_mode={self.light_mode} room={self.reduced_motion ? 1 : self.slide}/> }

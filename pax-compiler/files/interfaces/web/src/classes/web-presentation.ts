@@ -16,6 +16,7 @@ type Revision = {
     tiles: Map<HTMLCanvasElement, Tile>;
     messages: any[];
     scrollObservations: Map<string, any>;
+    scrollCommands?: Map<number, Set<any>>;
 };
 
 // One tick can replace an arbitrarily large branch. Above this watermark
@@ -234,7 +235,14 @@ export class WebPresentation {
                 this.apply([message]);
                 continue;
             }
-            const key = scrollObservationKey(message.ScrollerUpdate);
+            const patch = message.ScrollerUpdate;
+            if (patch && !('parent_frame' in patch) && (patch.scroll_x != null || patch.scroll_y != null)) {
+                const byId = this.working.scrollCommands ??= new Map();
+                let commands = byId.get(patch.id);
+                if (!commands) byId.set(patch.id, commands = new Set());
+                commands.add(patch);
+            }
+            const key = scrollObservationKey(patch);
             const observations = this.working.scrollObservations;
             if (key === undefined) {
                 if (observations.size) flushObservations(this.working);
@@ -248,6 +256,27 @@ export class WebPresentation {
                 observations.delete(key);
             }
             observations.set(key, message);
+        }
+    }
+
+    get hasQueuedScrollCommands() {
+        return !!(this.working.scrollCommands?.size || this.sealed?.batch.scrollCommands?.size);
+    }
+
+    // User input is newer than a movement command waiting for bitmap publication.
+    // Keep structural positioning (especially a loop rebase) atomic with its layout.
+    nativeScrollIntent(id: number, x: boolean, y: boolean) {
+        for (const batch of [this.working, this.sealed?.batch]) {
+            const commands = batch?.scrollCommands?.get(id);
+            if (!commands) continue;
+            for (const p of commands) {
+                if (x && p.content_origin_x == null && p.size_inner_pane_x == null && p.size_x == null && p.snap_points_x == null)
+                    delete p.scroll_x;
+                if (y && p.content_origin_y == null && p.size_inner_pane_y == null && p.size_y == null && p.snap_points_y == null)
+                    delete p.scroll_y;
+                if (p.scroll_x == null && p.scroll_y == null) commands.delete(p);
+            }
+            if (!commands.size) batch!.scrollCommands!.delete(id);
         }
     }
 

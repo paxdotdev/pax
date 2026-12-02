@@ -1,0 +1,37 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=50% y=26px width=242px height=94px>
+        <Group y=12px width={(152 + 90 * self.travel)px} height=60px>
+            // The type bed uses the same mixed-unit expression printed on the rule.
+            <Group x=12px y=6px width={100% - 24px} height=44px>
+                for i in 0..3 {
+                    <Group x={(i * 33.3333)%} anchor_x=0% width=33.3333% height=100%>
+                        <Text class="slug_letter" width=100% height=100% text={i == 0 ? "P" : (i == 1 ? "A" : "X")}/>
+                        <Rectangle class="stock" y=2px width={100% - 2px} height=34px corner_radius=2/>
+                        <Rectangle class="graphite" width={100% - 2px} height=100% corner_radius=2/>
+                    </Group>
+                }
+            </Group>
+            for i in 0..2 {
+                <Group x={i == 0 ? 0% : 100%} width=12px height=56px>
+                    <Rectangle class="ink" x=50% y=12px width=6px height=1px rotate=-30deg/>
+                    <Ellipse class="silver" x=50% y=9px width=7px height=7px/>
+                    <Rectangle class="graphite" width=100% height=100% corner_radius=2/>
+                </Group>
+            }
+            <Rectangle class="ink" y=3px width=100% height=51px/>
+            <Rectangle class="silver" y=50px width=100% height=10px corner_radius=2/>
+        </Group>
+        <Group y=76px width=100% height=12px>
+            for i in 0..25 {
+                <Rectangle class="graphite" x={(i * 10)px} width=1px height={i %% 5 == 0 ? 9px : 4px}/>
+            }
+            <Rectangle class="silver" width=100% height=1px/>
+        </Group>
+        <Text class="formula" y=91px width=100% height=17px>100% − 24px</Text>
+    </Group>
+</Group>
+@settings {
+    .slug_letter { selectable: false _raycastable: false style: {font: "serif" font_size: 26px fill: rgb(39,39,39) align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Top} }
+    .formula { selectable: false _raycastable: false style: {font: "monospace" font_size: 10px fill: {self.light_mode ? rgb(68,68,68) : rgb(192,192,192)} align_horizontal: TextAlignHorizontal::Center} }
+}

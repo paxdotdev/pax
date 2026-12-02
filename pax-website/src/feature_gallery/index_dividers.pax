@@ -1,0 +1,28 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    for i in 0..2 {
+        <Group x={(28 + 128 * i)px} y=12px width=104px height=120px>
+            <Text class="caption" width=100% height=18px text={i == 0 ? "FLOW" : "BREAKOUT"}/>
+            <Stacker y=26px width=100% autosize=true gutter=6px>
+                <Group width=104px autosize=true>
+                    <Group x=66px y=12px width=23px height={(20 + 22 * self.travel)px}
+                        layout_role={i == 0 ? LayoutRole::Default : LayoutRole::Breakout}>
+                        <Rectangle class="ink" x=50% y={100% - 6px} width=9px height=2px/>
+                        <Rectangle class="silver" width=100% height=100% corner_radius=3/>
+                    </Group>
+                    <Text class="imprint" x=8px y=6px width=54px height=18px>A — 01</Text>
+                    <Rectangle class="stock" width=104px height=32px corner_radius=3/>
+                </Group>
+                <Group width=58px height=23px>
+                    <Text class="imprint" x=8px width=46px height=22px>B — 02</Text>
+                    <Rectangle class="silver" width=100% height=100% corner_radius=2/>
+                </Group>
+            </Stacker>
+            // Fixed datum aligns with the upper edge of B before either tab extends.
+            <Path class="diagram_line" y=64px width=104px height=1px elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,0%)]/>
+        </Group>
+    }
+</Group>
+@settings {
+    .caption { selectable: false _raycastable: false style: {font: "monospace" font_size: 10px fill: {self.light_mode ? rgb(68,68,68) : rgb(192,192,192)}} }
+}

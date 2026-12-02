@@ -351,6 +351,13 @@ export class NativeElementPool {
 
     onAdmissionScroll?: (id: number, page: boolean) => void;
 
+    nativeScrollerForTarget(target: EventTarget | null): number | undefined {
+        const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
+        if (!leaf) return;
+        const id = Number(leaf.getAttribute('pax_id'));
+        if (this.nodesLookup.get(id) === leaf) return id;
+    }
+
     private observeScrollerPositions() {
         this.scrollerMeasurementStates.forEach((state, id) => {
             let leaf = this.nodesLookup.get(id);

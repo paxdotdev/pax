@@ -1,0 +1,26 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x={(28 + self.position * 80)px} y={(9 + self.press * 12)px} width=58px height=31px>
+        <Rectangle class="graphite" x=22px y=14px width=13px height=14px corner_radius=2/>
+        <Rectangle class="silver" x=6px y=6px width=46px height=13px corner_radius=5/>
+        <Ellipse class="ink" x=24px y=8px width=8px height=8px/>
+    </Group>
+    <Rectangle class="silver" x=32px y=18px width=222px height=3px/>
+    for i in 0..3 {
+        <Group x={(19 + i * 80)px} y=46px width=76px height=75px>
+            if i < self.count {
+                <Text class="imprint" x=7px y=6px width=62px height=14px>{"TKT / 0" + (i == 2 && self.branch ? 4 : i + 1)}</Text>
+                <Text class="place" x=6px y=24px width=65px height=21px>{i == 0 ? "Quay" : (i == 1 ? "Market" : (self.branch ? "Hill" : "Pier"))}</Text>
+                for j in 0..7 {
+                    <Rectangle class="graphite" x={(6 + j * 9)px} y=50px width=5px height=1px/>
+                }
+                <Ellipse class="ink" x=7px y=59px width=7px height=7px/>
+                <Rectangle class={i == self.selected ? "stock" : "silver"} width=100% height=100% corner_radius=4/>
+            }
+            <Rectangle class="graphite" width=100% y=73px height=2px/>
+        </Group>
+    }
+</Group>
+@settings {
+    .place { selectable: false _raycastable: false style: {font: "Georgia" font_size: 16px fill: rgb(35,35,35) align_vertical: TextAlignVertical::Center} }
+}

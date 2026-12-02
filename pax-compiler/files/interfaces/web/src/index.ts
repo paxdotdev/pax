@@ -777,6 +777,11 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     resizeHandler();
     teardownEventListeners = setupEventListeners(chassis, mount as HTMLElement, {
         passive: liveSession?.options.wheelEvents !== 'cancellable',
+        nativeScrollIntent: (target, x, y) => {
+            if (!presentation?.hasQueuedScrollCommands) return;
+            const id = nativePool.nativeScrollerForTarget(target);
+            if (id !== undefined) presentation.nativeScrollIntent(id, x, y);
+        },
         pageScrollDelegated: () => nativePool.hasActivePageScrollDelegation(),
         record: perfTraceEnabled ? sample => nativePool.recordWheelInput(sample) : undefined,
     });

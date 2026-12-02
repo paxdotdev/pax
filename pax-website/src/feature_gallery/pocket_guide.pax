@@ -1,0 +1,37 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=144px y=19px width=120px height=99px anchor_x=100% scale_x={((1 - self.spread) * 100)%}
+        opacity={Math::min(1, (1 - self.spread) * 5)}>
+        <Text class="cover" x=10px y=37px width=100px height=20px opacity={Math::max(0, 1 - 4 * self.spread)}>pax-cli docs</Text>
+        <Rectangle class="silver" x=10px y=30px width=84px height=1px/>
+        <Rectangle class="silver" x=10px y=60px width=84px height=1px/>
+        <Rectangle class="ink" width=100% height=100% corner_radius=5 stroke={paint: rgb(155,155,155), width: 1px, material: {Material::unlit()}}/>
+    </Group>
+    <Rectangle class="graphite" x=142px y=19px width=4px height=99px/>
+    <Group x=144px y=19px width=120px height=99px anchor_x=0% scale_x={((0.12 + 0.88 * self.spread) * 100)%}>
+        <Text class="imprint" x=9px y=8px width=99px height=15px>02 / EXAMPLE</Text>
+        <Text class="entry" x=9px y=27px width=99px height=21px>Increment</Text>
+        <Text class="source" x=9px y=50px width=99px height=14px>{"<Text>"}</Text>
+        <Text class="source" x=13px y=64px width=95px height=14px>{"{num_clicks}"}</Text>
+        <Text class="imprint" x=9px y=80px width=85px height=14px>{self.edition}</Text>
+        <Rectangle class="silver" x=9px y=24px width=94px height=1px/>
+        <Rectangle class="stock" x=1px y=2px width=113px height=94px corner_radius=3/>
+        <Rectangle class="graphite" width=118px height=100% corner_radius=4/>
+    </Group>
+    <Group x=144px y=19px width=120px height=99px anchor_x=100%>
+        <Text class="imprint" x=12px y=8px width=101px height=15px>01 / REFERENCE</Text>
+        <Text class="entry" x=12px y=27px width=99px height=21px>Group</Text>
+        <Text class="source" x=12px y=51px width=93px height=15px>x, y, width</Text>
+        <Text class="source" x=12px y=64px width=93px height=14px>height, rotate</Text>
+        <Text class="imprint" x=12px y=80px width=85px height=14px>{self.edition}</Text>
+        <Rectangle class="silver" x=12px y=24px width=94px height=1px/>
+        <Rectangle class="stock" x=3px y=2px width=115px height=94px corner_radius=3/>
+        <Rectangle class="graphite" width=120px height=100% corner_radius=4/>
+    </Group>
+</Group>
+@settings {
+    @mount: mount
+    .entry { selectable: false _raycastable: false style: {font: "Georgia" font_size: 17px fill: rgb(40,40,40)} }
+    .source { selectable: false _raycastable: false style: {font: "monospace" font_size: 10px fill: rgb(64,64,64)} }
+    .cover { selectable: false _raycastable: false style: {font: "monospace" font_size: 12px fill: rgb(242,242,242)} }
+}

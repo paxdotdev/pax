@@ -1,0 +1,37 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    // The registration carriage runs along a rail above the two sheets.
+    <Group x={(80 + 120 * self.registered)px} y=9px width=12px height=23px>
+        <Ellipse class="ink" x=3px y=2px width=6px height=6px/>
+        <Rectangle class="graphite" x=4px y=6px width=4px height=17px/>
+    </Group>
+    <Rectangle class="silver" x=23px y=12px width=240px height=4px corner_radius=2/>
+    for i in 0..2 {
+        <Group x={(30 + i * 120)px} y=24px width=106px height=104px>
+            <Text class="imprint" x=9px y=82px width=89px height=16px>{i == 0 ? "01  .svg" : "02  .pax"}</Text>
+            <Group x=14px y=1px width=78px height=78px>
+                if i == 1 {
+                    <Group opacity={self.registered}>
+                        <Ellipse class="node" x={(34 - 23 * self.bend)%} y={(61 - 20 * self.bend)%} width=7px height=7px anchor=50%/>
+                        <Ellipse class="node" x=60% y=35% width=5px height=5px anchor=50%/>
+                        <Ellipse class="node" x=69% y=44% width=5px height=5px anchor=50%/>
+                    </Group>
+                }
+                // Ejected from assets/gallery/paperclip.svg. Only the free end
+                // is editable; at zero bend the two proofs have identical paths.
+                <Path width=100% height=100% draw_end={i == 0 ? 1 : self.registered} fill=[] stroke={
+                    paint: rgb(66,66,66) width: 4.7px cap: StrokeCap::Round join: StrokeJoin::Round material: {Material::unlit()}
+                } elements={[PathElement::Point((34 - i * 23 * self.bend)%, (61 - i * 20 * self.bend)%),
+                    PathElement::Line, PathElement::Point(60%,35%), PathElement::Cubic(67%,28%,76%,37%), PathElement::Point(69%,44%),
+                    PathElement::Line, PathElement::Point(39%,74%), PathElement::Cubic(27%,86%,9%,68%), PathElement::Point(21%,56%),
+                    PathElement::Line, PathElement::Point(57%,20%), PathElement::Cubic(75%,2%,103%,29%), PathElement::Point(85%,47%),
+                    PathElement::Line, PathElement::Point(48%,84%)]}/>
+            </Group>
+            <Rectangle class="silver" x=7px y=81px width=92px height=1px/>
+            <Rectangle class="stock" width=100% height=100% corner_radius=3/>
+        </Group>
+    }
+</Group>
+@settings {
+    .node { _raycastable: false fill: {paint: WHITE, material: {Material::unlit()}} stroke: {paint: rgb(43,43,43), width: 1.4px, material: {Material::unlit()}} }
+}

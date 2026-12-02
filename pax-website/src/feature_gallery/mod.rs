@@ -17,7 +17,7 @@ const CARD_GAP_PX: f64 = 14.0;
 const MARQUEE_SPEED_PX_PER_SECOND: f64 = 30.0;
 const OVERSCAN_CARDS: i64 = 2;
 const SCROLLER_CHROME_PX: f64 = 12.0;
-const TOUCH_MOMENTUM_SETTLE_MILLIS: f64 = 600.0;
+const NATIVE_SCROLL_SETTLE_MILLIS: f64 = 600.0;
 const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
 
 // Nearby artboards receive geometry samples as the rail moves. Only crossing
@@ -130,9 +130,9 @@ pub struct MarqueeCarousel {
     pub _window_base_virtual_index: Property<i64>,
     pub _last_projected_child_count: Property<usize>,
     pub _last_viewport_width_px: Property<f64>,
-    pub _last_viewport_height_px: Property<f64>,
     pub _last_stride_px: Property<f64>,
     pub _expected_scroll_x: Property<f64>,
+    pub _touch_down: Property<bool>,
     pub _resume_after_millis: Property<f64>,
     pub _last_outer_scroll_y: Property<f64>,
     pub _outer_resume_after_millis: Property<f64>,
@@ -158,9 +158,9 @@ impl Default for MarqueeCarousel {
             _window_base_virtual_index: Property::new(0),
             _last_projected_child_count: Property::new(usize::MAX),
             _last_viewport_width_px: Property::new(-1.0),
-            _last_viewport_height_px: Property::new(-1.0),
             _last_stride_px: Property::new(-1.0),
             _expected_scroll_x: Property::new(0.0),
+            _touch_down: Property::new(false),
             _resume_after_millis: Property::new(0.0),
             _last_outer_scroll_y: Property::new(0.0),
             _outer_resume_after_millis: Property::new(0.0),
@@ -169,6 +169,34 @@ impl Default for MarqueeCarousel {
 }
 
 impl MarqueeCarousel {
+    fn yield_to_native_scroll(&self, ctx: &NodeContext) {
+        self._resume_after_millis
+            .set(ctx.elapsed_time_millis() as f64 + NATIVE_SCROLL_SETTLE_MILLIS);
+    }
+
+    pub fn wheel(&mut self, ctx: &NodeContext, event: Event<Wheel>) {
+        // The native default will move the rail after this event. Do not wait
+        // for its position to round-trip through the two-way binding.
+        if event.delta_x != 0.0 || event.modifiers.iter().any(|key| matches!(key, ModifierKey::Shift)) {
+            self.yield_to_native_scroll(ctx);
+        }
+    }
+
+    pub fn touch_start(&mut self, ctx: &NodeContext, _: Event<TouchStart>) {
+        self._touch_down.set(true);
+        self.yield_to_native_scroll(ctx);
+    }
+
+    pub fn touch_end(&mut self, ctx: &NodeContext, _: Event<TouchEnd>) {
+        self._touch_down.set(false);
+        self.yield_to_native_scroll(ctx);
+    }
+
+    pub fn touch_cancel(&mut self, ctx: &NodeContext, _: Event<TouchCancel>) {
+        self._touch_down.set(false);
+        self.yield_to_native_scroll(ctx);
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._last_outer_scroll_y.set(self.outer_scroll_y.get());
         self._last_frame_millis
@@ -193,8 +221,16 @@ impl MarqueeCarousel {
         let expected_scroll_x = self._expected_scroll_x.get();
         if (scroll_x - expected_scroll_x).abs() > 0.5 {
             self._resume_after_millis
-                .set(now + TOUCH_MOMENTUM_SETTLE_MILLIS);
+                .set(now + NATIVE_SCROLL_SETTLE_MILLIS);
             self._expected_scroll_x.set(scroll_x);
+        }
+
+        if self._touch_down.get() || now < self._resume_after_millis.get() {
+            // Even a visually equivalent loop rebase is a native scroll command
+            // and can interrupt inertia. Window the cards without moving the rail.
+            self.sync_window_for_scroll(scroll_x + self._content_origin_x.get());
+            self._last_frame_millis.set(now);
+            return;
         }
 
         let (normalized_scroll_x, origin) =
@@ -223,8 +259,7 @@ impl MarqueeCarousel {
             || self.held.get()
             || outer_scroll_paused
             || self.hover_paused.get()
-            || self.touch_paused.get()
-            || now < self._resume_after_millis.get();
+            || self.touch_paused.get();
         if paused {
             return;
         }
@@ -273,9 +308,10 @@ impl MarqueeCarousel {
         let previous_content_width = self._content_width_px.get();
         let geometry_changed = count != self._last_projected_child_count.get()
             || (viewport_width - self._last_viewport_width_px.get()).abs() > 0.01
-            || (viewport_height - self._last_viewport_height_px.get()).abs() > 0.01
             || (stride - previous_stride).abs() > 0.01;
 
+        self._card_height_px
+            .set_if_neq((viewport_height - SCROLLER_CHROME_PX).max(0.0));
         if !force && !geometry_changed {
             return true;
         }
@@ -292,7 +328,6 @@ impl MarqueeCarousel {
         };
         self._last_projected_child_count.set_if_neq(count);
         self._last_viewport_width_px.set_if_neq(viewport_width);
-        self._last_viewport_height_px.set_if_neq(viewport_height);
         self._last_stride_px.set_if_neq(stride);
         self._content_width_px.set_if_neq(content_width);
         // Resize/content edits are real geometry changes, not equivalent resets.
@@ -303,8 +338,6 @@ impl MarqueeCarousel {
             } else {
                 viewport_width
             });
-        self._card_height_px
-            .set_if_neq((viewport_height - SCROLLER_CHROME_PX).max(0.0));
         self._scroll_pos_x.set_if_neq(next_scroll_x);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
         let base = if stride > 0.0 {

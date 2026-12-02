@@ -206,6 +206,13 @@ and scroll handlers receive the latest observed position on the next
 application frame. Intermediate observations may coalesce; the final position
 is delivered when scrolling stops.
 
+For an auto-scrolling rail, pause the timer on wheel or touch input across
+the whole viewport, including gaps between items. Keep it paused while
+the bound offset changes, then resume from that offset after a quiet interval.
+On the WebGPU presentation path, a new gesture supersedes an older
+position-only command still waiting to be displayed on that scroller and axis.
+This doesn't prevent your code from issuing a new command during the gesture.
+
 Content shrinkage and viewport resizing can constrain the position. On Apple
 hosts, a requested offset can become visible again when content regrows, unless
 user scrolling or another write replaces it. Linux reports the clamped offset

@@ -1,0 +1,31 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=32px y=12px width=224px height=116px>
+        <Image x=20px y=10px width=84px height=84px fit=ImageFit::Fit _raycastable=false
+            source={ImageSource::Url(self.plate == 0 ? "assets/gallery/moon-0.png" : (self.plate == 1 ? "assets/gallery/moon-1.png" : "assets/gallery/moon-2.png"))}/>
+        // Quarter is the initial plate and precedes both other detents. Keep it
+        // in the aperture while a newly selected asset decodes for the first time.
+        <Image x=20px y=10px width=84px height=84px fit=ImageFit::Fit _raycastable=false source="assets/gallery/moon-1.png"/>
+        <Ellipse class="ink" x=11px y=3px width=102px height=102px/>
+        <Ellipse class="silver" x=8px y=1px width=108px height=108px/>
+        <Text class="imprint" x=125px y=16px width=94px height=15px>LUNAR ATLAS</Text>
+        <Text class="phase_name" x=125px y=31px width=96px height=23px>{self.plate == 0 ? "Crescent" : (self.plate == 1 ? "Quarter" : "Full")}</Text>
+        for i in 0..3 {
+            <Ellipse class={i == self.plate ? "ink" : "silver"} x={(128 + i * 18)px} y=64px width=6px height=6px/>
+        }
+        <Group x=120px y=81px width=84px height=21px>
+            <Frame width=100% height=100% corner_radius=5>
+                for i in 0..12 {
+                    <Rectangle class="silver" x={(i * 8 - 7 + self.turn * 7)px} y=3px width=3px height=15px/>
+                }
+                <Rectangle class="graphite" width=100% height=100%/>
+            </Frame>
+        </Group>
+        <Ellipse class="graphite" x=211px y=6px width=4px height=4px/>
+        <Rectangle class="stock" y=4px width=100% height=108px corner_radius=12/>
+        <Rectangle class="graphite" y=3px width=100% height=113px corner_radius=13/>
+    </Group>
+</Group>
+@settings {
+    .phase_name { selectable: false _raycastable: false style: {font: "Georgia" font_size: 17px fill: rgb(39,39,39) align_vertical: TextAlignVertical::Center} }
+}

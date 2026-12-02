@@ -1,0 +1,32 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=20px y=23px width=248px height=99px>
+        <Group x=184px y=10px width=47px height=62px anchor_x=50% anchor_y=0% rotate={(ShopBell::swing(self.phase, self.struck_at))deg}>
+            <Ellipse class="graphite" x=18px y=47px width=12px height=13px/>
+            <Path class="silver" width=100% height=100% stroke={paint: rgb(68,68,68), width: 1.5px, material: {Material::unlit()}}
+                elements=[PathElement::Point(4px,50px), PathElement::Cubic(16px,42px,8px,16px), PathElement::Point(21px,13px),
+                    PathElement::Line, PathElement::Point(26px,13px), PathElement::Cubic(40px,17px,32px,42px), PathElement::Point(44px,50px), PathElement::Close]/>
+            <Rectangle class="ink" x=3px y=49px width=42px height=4px corner_radius=2/>
+            <Rectangle class="graphite" x=21px y=0px width=5px height=16px/>
+        </Group>
+        <Group x=14px y=21px width=119px height=74px>
+            <Path class="pencil" width=119px height=36px elements=[PathElement::Point(12px,29px), PathElement::Line,
+                PathElement::Point(59px,0px), PathElement::Line, PathElement::Point(107px,29px)]/>
+            <Group x=0px y=48px width=119px height=46px anchor_y=50% scale_y={(self.flip * 100)%}>
+                <Text class="lettering" width=100% height=100%>{self.open ? "OPEN" : "CLOSED"}</Text>
+                <Ellipse class="silver" x=7px y=5px width=4px height=4px/>
+                <Ellipse class="silver" x=108px y=5px width=4px height=4px/>
+                <Rectangle class="stock" x=2px y=2px width=115px height=42px corner_radius=4/>
+                <Rectangle class="graphite" width=100% height=100% corner_radius=5/>
+            </Group>
+        </Group>
+        <Ellipse class="stock" x=181px y=5px width=6px height=6px/>
+        <Ellipse class="stock" x=70px y=5px width=6px height=6px/>
+        <Rectangle class="graphite" x=71px y=7px width=4px height=17px/>
+        <Rectangle class="graphite" x=39px y=4px width=180px height=8px corner_radius=3/>
+    </Group>
+</Group>
+@settings {
+    @mount: mount
+    .lettering { selectable: false _raycastable: false style: {font: "Georgia" font_size: 21px fill: rgb(34,34,34) align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center} }
+}

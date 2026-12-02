@@ -399,6 +399,9 @@ far end of the loop, avoiding needless geometry churn on quick reversals.
 On web, a loop recenter changes the finite native pane's origin and scroll
 position together; the content-space viewport, cards, and painted tile coordinates
 stay put. This avoids replacing the whole visible band at a loop boundary.
+Wheel and touch input anywhere on the rail, including its gutters, pauses
+automatic motion. Native scrolling and momentum run without recentering; after
+the offset settles, the marquee resumes from the browser's position.
 The internal `ScrollerHost` origin integration is web-only, not a public
 cross-platform infinite-scroller API. Resize and authored content changes remain
 real layout changes and may require repainting.
@@ -441,6 +444,13 @@ they neither open a picker nor take over the visitor’s pointer or touch.
 The routing dollhouse changes its illustrated address without navigating the
 site. The letterpress prints the same two text samples using the site's bundled
 Manrope and IBM Plex Mono fonts. Both use the visible study's existing clock.
+
+The paperclip proof uses editable geometry ejected from `assets/gallery/paperclip.svg`.
+The moon finder binds one `Image.source` to three local plates; the shop sign
+rings a silent bell through a property subscription. The duck pond and ticket
+punch are illustrations: they neither call the scene inspector nor modify
+browser history. The pocket guide pairs local documentation with example source
+and stamps both with the same edition.
 
 Card allocation waits for positive, finite card and viewport dimensions. The
 mounted set changes only when authored children change, not when scrolling.
