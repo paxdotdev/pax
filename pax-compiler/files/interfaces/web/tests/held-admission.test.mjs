@@ -28,10 +28,10 @@ test('a held submission lends bounded time across refreshes and settlement repay
     assert.equal(parkVisibleGroups, false, 'keep groups for scheduling and present ready output');
     admission.begin();
     assert.equal(admission.observedScroll(17, false), false);
-    assert.equal(viewportRequests, 0);
+    assert.equal(viewportRequests, 1, 'parked work uses the revealed viewport before any scroll');
     admission.enableInput(); admission.frame(1, now);
     admission.observedScroll(17, false); admission.observedScroll(18, false);
-    assert.equal(viewportRequests, 1, 'a nested offset change enables viewport order without a gesture');
+    assert.equal(viewportRequests, 1, 'nested offsets use the existing spatial order');
     admission.waitingForSubmission();
     assert.deepEqual(grants, [], 'programmatic movement keeps the foreground animation allowance');
     assert.equal(admission.observedScroll(4, true), true, 'the host can stop tracking first exposure');
@@ -83,6 +83,52 @@ test('a repeated completed submission lends idle time once without needing a scr
     sharedWorkBudget.remaining = 0.7; present(10, 6n);
     admission.observedScroll(4, true); present(11, 6n);
     assert.deepEqual(grants, [2, 0.7]);
+});
+
+test('a resting viewport prepares once per published refresh within its remaining allowance', () => {
+    const module = {exports: {}}, grants = [];
+    let now = 0, pending = false, legal = true, complete = true;
+    const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}), setTimeout() {},
+        performance: {now: () => now}, document: {hidden: false}, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pending}}, AbortController,
+    });
+    const chassis = {
+        configure_admission_resumption() {}, configure_visible_groups() {},
+        enable_indexed_mounts() {}, share_viewport_demand() {}, prioritize_background_owners() {},
+        begin_background_mounting: () => true, admission_can_continue: () => legal,
+        web_submission_complete: () => complete,
+        has_pending_properties: () => !legal,
+        service_background_mounts(n) { grants.push(n); return true; },
+    };
+    const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
+    admission.begin();
+    admission.frame(1, now);
+    admission.beforeTick(5n);
+    admission.enableInput();
+    admission.afterSubmission(5n, () => 5n);
+    admission.beforeTick(); admission.beforeTick(4n);
+    assert.deepEqual(grants, [], 'an unsubmitted retained pose or a different sealed fence cannot lend this grant');
+    admission.beforeTick(5n); admission.beforeTick(5n);
+    assert.deepEqual(grants, [1]);
+    admission.frame(2, now);
+    pending = true; admission.beforeTick(5n); pending = false;
+    legal = false; admission.beforeTick(5n); legal = true;
+    admission.afterTick(10); admission.beforeTick(5n); admission.afterTick(1);
+    now = 9; admission.beforeTick(5n);
+    assert.deepEqual(grants, [1], 'input, unsettled work and a missed deadline defer the grant');
+    admission.frame(3, now); sharedWorkBudget.remaining = 0.6; admission.beforeTick(5n);
+    assert.deepEqual(grants, [1, 0.6]);
+    complete = false;
+    admission.afterSubmission(6n, () => 6n);
+    admission.frame(4, now); sharedWorkBudget.remaining = 4; admission.beforeTick(6n);
+    assert.deepEqual(grants, [1, 0.6], 'a slow fence preserves the upcoming GPU-wait grant');
+    admission.afterSubmission(7n, () => 7n);
+    assert.deepEqual(grants, [1, 0.6, 2], 'the actual wait can use the full allowance');
+    admission.frame(5, now);
+    admission.observedScroll(1, true); admission.beforeTick(7n);
+    assert.deepEqual(grants, [1, 0.6, 2, 2], 'scroll retains the full interactive allowance');
 });
 
 test('a reversal consumes the nested scroller or the delegated document at its live offset', () => {

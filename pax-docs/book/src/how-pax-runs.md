@@ -209,6 +209,8 @@ By default, the main clock stays paused until mounting completes.
 `loader_exit = "first_viewport"` starts the loader's exit once the initial
 viewport is ready. On WebGPU, the main application can then advance while
 remaining content mounts; input is released when the loader's exit finishes.
+The scheduler ranks nearby deferred work from the revealed viewport even
+before the first scroll. An on-time frame can lend spare time to mounting.
 Without a loader, input waits for full mounting. The `init_web` Promise waits
 for mounting and initial presentation; aborting its signal cancels initialization.
 

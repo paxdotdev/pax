@@ -614,12 +614,13 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             if (!fromFrame) frameInProgress = true;
             try {
                 if (presentation?.hasPendingFrame) {
-                    // Submitted bitmaps, native messages and input are sealed together.
-                    // A capacity wake can prepare the next batch from settled state.
+                    // Spend a capacity wake on preparation only while the GPU
+                    // is busy. A ready frame gets the next display opportunity.
                     const tileBudget = 1;
-                    if (!fromFrame && presentation.awaitingFence && preparedBehindEpoch !== renderEpoch
-                        && sharedWorkBudget.remaining >= tileBudget && !chassis.has_pending_properties()
-                        && chassis.render_work_is_settled()) {
+                    const fence = presentation.pendingFence;
+                    if (!fromFrame && fence !== undefined && preparedBehindEpoch !== renderEpoch
+                        && sharedWorkBudget.remaining >= tileBudget && !chassis.web_submission_complete(fence)
+                        && !chassis.has_pending_properties() && chassis.render_work_is_settled()) {
                         preparedBehindEpoch = renderEpoch;
                         const report = sharedWorkBudget.run(tileBudget, budget => chassis.service_render_work(budget));
                         recordService?.({...report, preparing_behind_submission: true});
@@ -994,16 +995,17 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
         const retainVisibleFrame = (frame: WebPresentation) => sharedWorkBudget.remaining > 0 &&
             sharedWorkBudget.run(3, () => frame.retain());
         let retainNextPose = false;
+        let publishedFence: bigint | undefined;
         if (presentation?.hasPendingFrame) {
             const retained = presentation.hasRetainedFrame;
             nativePool.observeFrameInputs();
             nativePool.syncRenderSurfaceLayouts(true);
-            const awaitingFence = presentation.awaitingFence;
+            const fence = presentation.pendingFence;
             if (!presentation.publish(() => sharedWorkBudget.remaining > 0 &&
                 sharedWorkBudget.run(3, budget => chassis.submit_retained_frame(budget)))) {
                 if (presentation.hasPendingFrame) {
                     if (presentation.awaitingFence) {
-                        if (!awaitingFence) admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
+                        if (fence === undefined) admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
                         else admission?.waitingForSubmission();
                     }
                     return;
@@ -1011,6 +1013,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
                 // A surface changed after submission. Repair the same revision.
                 ordinaryRenderPending = true;
             } else {
+                publishedFence = fence;
                 // Input that arrived during submission already superseded this
                 // pose. Capture its successor at the next tick's first draw.
                 retainNextPose = retained && !chassis.render_work_is_settled();
@@ -1074,7 +1077,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
             pendingViewportResize = undefined;
             if (chassis.startup_input_pending()) chassis.replay_startup_input();
             nativePool.sampleFrameInputs();
-            admission?.beforeTick();
+            admission?.beforeTick(publishedFence);
             const foregroundStart = admission ? performance.now() : 0;
             if (presentation?.tracksGroups) {
                 // Let this tick settle a newly ready group before recording its artwork.

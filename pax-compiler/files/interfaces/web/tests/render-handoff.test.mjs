@@ -210,6 +210,7 @@ test('a held revision settles drawing feedback and waits for its fence before ad
         const presentation = {
             awaitingFence: false, ready: false, canSettleFeedback: () => true,
             get hasPendingFrame() {return this.awaitingFence;},
+            get pendingFence() {return this.awaitingFence ? 1n : undefined;},
             retain() {calls.push('retain'); this.awaitingFence = true; return true;},
             receiveSettled(messages) {calls.push(...messages);},
             publish() {if (!this.ready) return false; this.awaitingFence = false; return true;},

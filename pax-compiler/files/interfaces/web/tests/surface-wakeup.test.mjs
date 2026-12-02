@@ -241,8 +241,8 @@ test('one capacity wake can prepare the next batch while a submitted frame waits
     assert.equal(h.publications(), 2);
 });
 
-test('tile preparation waits for settled geometry, pending properties and a full allowance', () => {
-    for (const blocked of ['geometry', 'properties', 'allowance']) {
+test('tile preparation waits for settled geometry and spare time on an outstanding submission', () => {
+    for (const blocked of ['geometry', 'properties', 'allowance', 'completed fence']) {
         const h = harness('', true);
         h.gpuReady(false);
         if (blocked === 'allowance') h.renderCost(4);
@@ -250,6 +250,7 @@ test('tile preparation waits for settled geometry, pending properties and a full
         const before = {...h.calls};
         if (blocked === 'properties') h.pending(true);
         if (blocked === 'geometry') h.settled(false);
+        if (blocked === 'completed fence') h.gpuReady(true);
         h.pool.capacity();
         h.drain();
         assert.deepEqual(h.calls, before);

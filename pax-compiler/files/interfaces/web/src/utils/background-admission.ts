@@ -15,12 +15,13 @@ function inputPending() {
 export class BackgroundAdmission {
     private phase: 'prepared' | 'draining' | 'settling' | 'finished' = 'prepared';
     private input = false;
-    private viewportOrder: 'initial' | 'observed' | 'interactive' = 'initial';
+    private hasScrollInput = false;
     private previouslyServed = -1;
     private ticks = 0;
     private lastGrantTick = 0;
     private foregroundLate = false;
     private lastSubmittedFence?: bigint;
+    private immediatelyCompletedFence?: bigint;
     private heldPreparationMs = 0;
     private deadline = 0;
     private epoch = 0;
@@ -77,21 +78,17 @@ export class BackgroundAdmission {
 
     begin(): boolean {
         if (!this.chassis.begin_background_mounting()) return false;
+        this.chassis.prioritize_background_owners();
         this.phase = 'draining';
         return true;
     }
     enableInput() { this.input = true; }
-    private get hasScrollInput() { return this.viewportOrder === 'interactive'; }
-    /** Once interactive, further position observations cannot promote admission again. */
+    /** Programmatic movement updates demand without claiming an interactive grant. */
     observedScroll(id: number, foreground: boolean): boolean {
         if (!this.input || this.phase !== 'draining') return false;
         if (this.hasScrollInput) return true;
-        if (this.viewportOrder === 'initial') {
-            this.chassis.prioritize_background_owners();
-            this.viewportOrder = 'observed';
-        }
         if (foreground || (id === this.gestureHost && performance.now() - this.gestureAt <= 500)) {
-            this.viewportOrder = 'interactive';
+            this.hasScrollInput = true;
         }
         return this.hasScrollInput;
     }
@@ -108,9 +105,17 @@ export class BackgroundAdmission {
         if (!sharedWorkBudget.run(allowance, b => this.chassis.service_background_mounts(b))) this.phase = 'settling';
         return this.phase === 'draining';
     }
-    beforeTick() {
+    beforeTick(publishedFence?: bigint) {
         this.ticks++;
         if (this.phase !== 'draining' || !this.input || this.previouslyServed === this.epoch || inputPending()) return;
+        // Once the previous pose is on screen, use a bounded slice to prepare
+        // the resting viewport's neighbors before sampling the next animation.
+        if (publishedFence !== undefined && publishedFence === this.immediatelyCompletedFence &&
+            !this.hasScrollInput && !this.foregroundLate && !document.hidden &&
+            this.chassis.admission_can_continue()) {
+            this.grant(1);
+            return;
+        }
         if (!this.hasScrollInput && this.ticks - this.lastGrantTick < 8) return;
         if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) this.grant(this.hasScrollInput ? mountAllowance : 0.5);
     }
@@ -137,10 +142,17 @@ export class BackgroundAdmission {
     }
     afterSubmission(fence: bigint | undefined, currentFence: () => bigint | undefined) {
         const sameSubmission = fence === this.lastSubmittedFence;
+        const alreadyServed = this.previouslyServed === this.epoch;
         this.lastSubmittedFence = fence;
-        if (this.phase !== 'draining' || !this.input || document.hidden || this.previouslyServed === this.epoch ||
-            fence === undefined || (!this.hasScrollInput && this.foregroundLate) || inputPending()) return;
-        if (this.chassis.web_submission_complete(fence)) {
+        this.immediatelyCompletedFence = undefined;
+        if (this.phase !== 'draining' || !this.input || document.hidden || fence === undefined || (alreadyServed && this.hasScrollInput) ||
+            (!this.hasScrollInput && this.foregroundLate) || inputPending()) return;
+        const complete = this.chassis.web_submission_complete(fence);
+        // A fresh fence that finishes immediately offers no waiting time. Only
+        // borrow after publication in that case, so a real GPU wait keeps its grant.
+        if (complete && !sameSubmission) this.immediatelyCompletedFence = fence;
+        if (alreadyServed) return;
+        if (complete) {
             // The sealed frame reused finished pixels. Without active scroll input,
             // lend its remaining time only after foreground work had first service.
             if (!this.hasScrollInput && sameSubmission && this.slack() > minimumSlack && this.chassis.admission_can_continue()) {
