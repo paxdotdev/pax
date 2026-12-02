@@ -90,6 +90,10 @@ function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
 export class WebPresentation {
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage; hidden?: Uint32Array};
+    // A render continuation can publish before the next foreground turn.
+    // Keep its fence until that turn accounts for admission and advances the clock.
+    private publishedFence?: bigint;
+    private publishedInTurn = false;
     private armed = false;
     private disposed = false;
     private fronts = new Map<HTMLCanvasElement, DisplayedTile>();
@@ -286,11 +290,13 @@ export class WebPresentation {
         return fence !== undefined && this.chassis.web_submission_complete(fence);
     }
 
-    get hasPendingFrame() { return !!this.sealed; }
+    get hasPendingFrame() { return !!this.sealed || this.publishedFence !== undefined; }
     get hasRetainedFrame() { return this.sealed?.retained ?? false; }
-    get awaitingFence() { return this.sealed?.fence !== undefined; }
-    get pendingFence() { return this.sealed?.fence; }
+    get awaitingFence() { return this.pendingFence !== undefined; }
+    get pendingFence() { return this.sealed?.fence ?? this.publishedFence; }
     get tracksGroups() { return !!this.groups; }
+
+    finishTurn() { this.publishedInTurn = false; }
 
     advanceGroups(releasedText?: ReadonlySet<number>) {
         const batches = this.sealed ? [this.working.messages, this.sealed.batch.messages] : [this.working.messages];
@@ -301,7 +307,7 @@ export class WebPresentation {
         this.receive(messages);
         // Settlement can make the last attachment eligible. Include its native
         // patches in the readiness check before recording artwork or hit geometry.
-        if (this.armed && !this.sealed && !this.disposed && this.groups?.advance([this.working.messages])) {
+        if (this.armed && !this.hasPendingFrame && !this.disposed && this.groups?.advance([this.working.messages])) {
             this.receive(this.chassis.settle_render_feedback());
         }
     }
@@ -309,7 +315,7 @@ export class WebPresentation {
     // Detach native messages and hit geometry while the retained tile scenes
     // still describe that pose. New input remains live during GPU submission.
     retain(): boolean {
-        if (!this.armed || this.sealed || this.disposed) return false;
+        if (!this.armed || this.hasPendingFrame || this.disposed) return false;
         const coverage = this.coverage();
         if (coverage === undefined || !this.chassis.retain_visible_frame()) return false;
         this.seal(coverage);
@@ -325,7 +331,7 @@ export class WebPresentation {
     // During bootstrap native work still applies directly. Once armed, admit
     // another animation sample only after this revision reaches the display.
     settled(): boolean {
-        if (this.sealed || this.disposed) return false;
+        if (this.hasPendingFrame || this.disposed) return false;
         const coverage = this.coverage();
         if (coverage === undefined) return !this.armed;
         if (!this.armed) {
@@ -339,10 +345,21 @@ export class WebPresentation {
         const fence = this.chassis.web_submission_fence();
         if (fence === undefined || !this.chassis.prepare_displayed_input()) return false;
         this.seal(coverage, fence);
-        return true;
+        // A foreground turn can publish a late pose, tick, then seal its successor.
+        // Give the browser a chance to paint the first pose before replacing it.
+        if (!this.publishedInTurn && this.publishReady()) this.publishedFence = fence;
+        return this.hasPendingFrame;
     }
 
     publish(submitRetained?: () => boolean) {
+        if (this.publishedFence !== undefined) {
+            this.publishedFence = undefined;
+            return true;
+        }
+        return this.publishReady(submitRetained);
+    }
+
+    private publishReady(submitRetained?: () => boolean) {
         const sealed = this.sealed;
         if (!sealed) return false;
         if (sealed.fence === undefined && this.coverage()?.signature === sealed.coverage.signature) {
@@ -404,11 +421,13 @@ export class WebPresentation {
         }
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
+        this.publishedInTurn = true;
         return true;
     }
 
     dispose() {
         this.disposed = true;
+        this.publishedFence = undefined;
         this.groups?.publish([]);
         this.root.removeEventListener('pax-tile-submission', this.submitted);
         for (const [source, front] of this.fronts) {

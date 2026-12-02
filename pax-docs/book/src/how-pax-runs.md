@@ -228,7 +228,10 @@ On the WebGPU first-viewport path, newly added native text and canvas artwork
 can appear on different frames while a component is mounting. Once presented,
 placement and hit geometry follow the displayed scene. Wrap a card in one `Link`
 to let clicks on a displayed child bubble to it. Once the visible tiles are
-ready, offscreen redraws can wait until after publication. Slow fonts, required
+ready, offscreen redraws can wait until after publication. An ordinary frame can
+publish as soon as its required pixels, native updates, and hit geometry are
+ready. After publishing a late frame, the host gives the browser a chance to
+paint it before publishing its successor. Slow fonts, required
 measurement subtrees, and expensive mount handlers can still delay readiness.
 Incremental mounting is not a strict frame-time guarantee.
 

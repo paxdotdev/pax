@@ -1119,6 +1119,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
 }
 
 function finishEngineTurn(chassis: PaxChassisWeb, mount: Element) {
+    presentation?.finishTurn();
     frameInProgress = false;
     if (pendingAsyncInterruptFlush && chassis === currentChassis && mount === currentMount) {
         pendingAsyncInterruptFlush = false;

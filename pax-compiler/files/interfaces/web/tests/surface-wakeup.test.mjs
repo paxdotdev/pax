@@ -223,6 +223,19 @@ test('completion during presentation gets a host continuation without an applica
     assert.deepEqual(h.calls, {tick: 1, layout: 3, render: 3});
 });
 
+test('a ready foreground draw reaches the display before the next animation tick', () => {
+    const h = harness('', true);
+    h.controls.frame();
+    assert.equal(h.publications(), 2, 'bootstrap and the first ordinary pose are visible');
+    assert.equal(h.calls.tick, 1);
+    h.chassis.complete();
+    h.drain();
+    assert.equal(h.publications(), 2, 'a capacity wake cannot replay the pose');
+    h.controls.frame();
+    assert.equal(h.calls.tick, 2);
+    assert.equal(h.publications(), 3);
+});
+
 test('one capacity wake can prepare the next batch while a submitted frame waits for its fence', () => {
     const h = harness('', true);
     h.gpuReady(false);

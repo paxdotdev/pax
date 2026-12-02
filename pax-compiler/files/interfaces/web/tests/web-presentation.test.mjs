@@ -64,6 +64,48 @@ function harness(onApply = () => {}, groups, arm = true) {
     return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
 }
 
+test('a ready ordinary frame publishes at seal and gives the foreground its fence exactly once', () => {
+    const {canvas, owner, state, log} = harness();
+    state.complete = state.fence;
+    owner.receive([{TextUpdate: {id: 7}}]);
+    canvas.submit('hero');
+    assert.ok(owner.settled());
+    assert.deepEqual(log, ['TextUpdate', 'draw hero', 'input']);
+    assert.equal(owner.pendingFence, state.fence);
+    owner.finishTurn();
+
+    owner.receive([{ButtonUpdate: {id: 8}}]);
+    assert.equal(owner.settled(), false);
+    assert.equal(owner.retain(), false);
+    assert.ok(owner.publish());
+    assert.equal(owner.hasPendingFrame, false);
+    assert.equal(owner.pendingFence, undefined);
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, ['TextUpdate', 'draw hero', 'input']);
+    assert.ok(owner.settled());
+    assert.deepEqual(log.slice(3), ['ButtonUpdate', 'input']);
+});
+
+test('a coverage change during input capture repairs the same native prefix before publishing', () => {
+    const {canvas, owner, chassis, state, log} = harness();
+    state.complete = state.fence;
+    owner.receive([{ButtonCreate: {id: 5}}]);
+    canvas.submit('old lease');
+    chassis.prepare_displayed_input = () => {
+        state.coverage = 'replacement';
+        canvas.dataset.surfaceGeneration = '2';
+        return true;
+    };
+    assert.equal(owner.settled(), false);
+    assert.equal(owner.hasPendingFrame, false);
+    assert.deepEqual(log, ['close old lease']);
+
+    owner.receive([{ButtonUpdate: {id: 5}}]);
+    canvas.submit('replacement');
+    assert.ok(owner.settled());
+    assert.deepEqual(log.slice(1), ['ButtonCreate', 'ButtonUpdate', 'draw replacement', 'input']);
+});
+
 test('a published title keeps its pose and hit geometry until its first illustration can join it', async () => {
     const {canvas, owner, state, log} = harness();
     state.required.clear();
@@ -229,8 +271,9 @@ test('a failed optional capture does not hold other pixels and reports its cause
     assert.match(warnings[0], /Could not present Pax tile warm .*unavailable/);
     state.required = new Set(['warm']);
     state.coverage = 'promoted';
-    owner.settled();
-    assert.throws(() => owner.publish(), /Could not present Pax tile warm .*unavailable/);
+    owner.finishTurn();
+    assert.throws(() => owner.settled(), /Could not present Pax tile warm .*unavailable/);
+    assert.deepEqual(log, ['input']);
 });
 
 test('initial reveal waits for a visible snapshot; obsolete deliveries release their images', async () => {
