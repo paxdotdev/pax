@@ -98,7 +98,7 @@ fn is_font_license(path: &Path) -> bool {
     matches!(
         name.as_str(),
         "ofl.txt" | "license" | "license.txt" | "copying" | "copying.txt"
-    ) || (name.starts_with("ofl-") && name.ends_with(".txt"))
+    ) || ((name.starts_with("ofl-") || name.starts_with("license-")) && name.ends_with(".txt"))
 }
 
 #[cfg(test)]

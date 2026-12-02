@@ -132,8 +132,10 @@ locals {
 }
 
 data "aws_ami" "machine" {
-  count  = var.machine == null ? 0 : 1
-  owners = [local.vendor_image ? local.vendor_images[var.machine.os].owner_id : var.account_id]
+  count = var.machine == null ? 0 : 1
+  # Retained disks can outlive Marketplace discovery for their original AMI.
+  include_deprecated = var.retained_guest_resume
+  owners             = [local.vendor_image ? local.vendor_images[var.machine.os].owner_id : var.account_id]
   filter {
     name   = "image-id"
     values = [var.machine.ami_id]

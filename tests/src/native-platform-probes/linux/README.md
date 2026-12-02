@@ -1,5 +1,9 @@
 # Linux native composition probes
 
+For the maintained Ubuntu 24.04 / NVIDIA T4 test environment, launch the
+promoted Linux development AMI and use its authenticated Xorg desktop.
+[Approved test images and launch procedure](../../../../scripts/native-gpu-lab/SESSIONS.md#approved-windows-and-linux-test-images)
+
 ## Website application workload
 
 `pax-website` is the complete-application desktop robustness workload. On a

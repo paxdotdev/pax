@@ -66,6 +66,10 @@ def check_lab(values, aws, now):
     profile = aws("iam", "get-instance-profile", "--instance-profile-name", values["iam_instance_profile"])["InstanceProfile"]
     if not owned(profile, lab) or profile["Arn"].split(":")[4] != account:
         raise ValueError("Guest instance profile ownership mismatch")
+    check_expiry(aws, lab, now)
+
+
+def check_expiry(aws, lab, now):
     fn = aws("lambda", "get-function", "--function-name", f"{lab}-expiry")
     config = fn["Configuration"]
     if not owned(fn, lab) or config["State"] != "Active" or config["LastUpdateStatus"] != "Successful":

@@ -1,0 +1,9 @@
+{
+  "increment": [
+    {"text": "0 clicks", "family": "Roboto", "style": "normal", "weight": 300, "size": 26, "segment": "clicks"}
+  ],
+  "native-font-sources": [
+    {"text": "Source Sans 3 Light · Café", "family": "Source Sans 3", "style": "normal", "weight": 300, "size": 32, "segment": ""},
+    {"text": "Source Sans 3 Bold Italic · Café", "family": "Source Sans 3", "style": "italic", "weight": 700, "size": 32, "segment": ""}
+  ]
+}

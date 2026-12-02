@@ -2,7 +2,17 @@
 # Start a real NVIDIA Xorg console for the disposable pilot, not Xvfb/Xdcv.
 set -euo pipefail
 [[ $EUID -eq 0 && $(cat /sys/class/dmi/id/sys_vendor) == 'Amazon EC2' ]]
-[[ $(nvidia-smi --query-gpu=driver_version --format=csv,noheader) == 595.91.07 ]]
+expected_driver=595.91.07
+if [[ $# -gt 0 ]]; then
+    [[ $# -eq 2 && $1 == --expected-driver && $2 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+        echo 'Usage: start-linux-pilot-xorg.sh [--expected-driver VERSION]' >&2
+        exit 2
+    }
+    expected_driver=$2
+elif [[ -f /opt/pax-lab/development.json ]]; then
+    expected_driver=$(python3 -c 'import json;print(json.load(open("/opt/pax-lab/development.json"))["linux"]["driver"])')
+fi
+[[ $(nvidia-smi --query-gpu=driver_version --format=csv,noheader) == "$expected_driver" ]]
 id pax >/dev/null
 if [[ -e /tmp/.X11-unix/X0 ]] || systemctl is-active --quiet pax-pilot-xorg.service; then
     echo 'An X server is already present; inspect and reuse its authenticated session instead of replacing it' >&2

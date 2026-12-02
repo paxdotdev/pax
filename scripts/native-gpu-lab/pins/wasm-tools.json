@@ -1,0 +1,26 @@
+{
+  "linux": {
+    "wasm-pack": {
+      "url": "https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.0/wasm-pack-v0.15.0-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "c09f971ecaed9a2efc80fdcea7a00ef6b53c7fadc8c57d1f61b53a6aa66b668a",
+      "directory": "wasm-pack-v0.15.0-x86_64-unknown-linux-musl"
+    },
+    "wasm-bindgen": {
+      "url": "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-unknown-linux-musl.tar.gz",
+      "sha256": "9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f",
+      "directory": "wasm-bindgen-0.2.130-x86_64-unknown-linux-musl"
+    }
+  },
+  "windows": {
+    "wasm-pack": {
+      "url": "https://github.com/wasm-bindgen/wasm-pack/releases/download/v0.15.0/wasm-pack-v0.15.0-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "518dc51180c7bc864699c9279b3bc99025bc109123e0249a34ba34d130a509bf",
+      "directory": "wasm-pack-v0.15.0-x86_64-pc-windows-msvc"
+    },
+    "wasm-bindgen": {
+      "url": "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/0.2.130/wasm-bindgen-0.2.130-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "844d23f1b56097549b936dd2e0d561fadebc1e8c9e985d5068b6b919654104ad",
+      "directory": "wasm-bindgen-0.2.130-x86_64-pc-windows-msvc"
+    }
+  }
+}

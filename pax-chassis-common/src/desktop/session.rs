@@ -40,6 +40,7 @@ pub struct DesktopEngineContainer {
 }
 
 struct Session {
+    fonts: &'static [super::BundledFontFace],
     #[cfg(feature = "designtime")]
     dev: super::dev::NativeDev,
     engine: PaxEngine,
@@ -59,6 +60,11 @@ struct Session {
 }
 
 impl DesktopEngineContainer {
+    /// Binds the authored-to-packaged font table for this cartridge instance.
+    pub fn set_bundled_fonts(&self, fonts: &'static [super::BundledFontFace]) {
+        self.session.borrow_mut().fonts = fonts;
+    }
+
     /// Retains a prepared engine and creates its negotiated GPU lazily, on the
     /// same UI thread. Application activation remains an explicit host step.
     pub fn new(engine: PaxEngine, factory: DesktopGpuFactory) -> Self {
@@ -74,6 +80,7 @@ impl DesktopEngineContainer {
         Self {
             owner: thread::current().id(),
             session: RefCell::new(Session {
+                fonts: &[],
                 #[cfg(feature = "designtime")]
                 dev: Default::default(),
                 engine,
@@ -322,15 +329,17 @@ impl Session {
             self.dev.poll(&self.engine, traverser.as_ref(), manager);
         }
         self.engine.set_viewport_size((width as f64, height as f64));
-        let messages = self.engine.tick();
+        #[allow(unused_mut)]
+        let mut messages = self.engine.tick();
+        #[cfg(any(target_os = "linux", target_os = "windows"))]
+        super::fonts::resolve(&mut messages, self.fonts).map_err(|error| self.fail(error))?;
         for message in &messages {
             if let NativeMessage::ScrollerDelete(id) = message {
                 self.interrupts.forget_scroller(*id);
             }
         }
         #[allow(unused_mut)] // Only Windows/Linux extend the shared message JSON.
-        let mut result =
-            json!({"ok":true,"messages":messages,"layerCount":self.engine.runtime_context.layer_count.get(),"planGeneration":self.engine.runtime_context.layer_canvas_plan_generation()});
+        let mut result = json!({"ok":true,"messages":messages,"layerCount":self.engine.runtime_context.layer_count.get(),"planGeneration":self.engine.runtime_context.layer_canvas_plan_generation()});
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         super::rich_text::enrich_native_messages(&mut result["messages"])
             .map_err(|error| self.fail(error))?;

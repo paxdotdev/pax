@@ -1,0 +1,22 @@
+{
+  "account_id": "REVIEW_REQUIRED",
+  "state_bucket": "shared-private-state-bucket",
+  "lanes": {
+    "linux": {
+      "instance": "retained-linux-instance-id",
+      "lab": "pax1038-linux",
+      "ami": "ami-09c24fc4cd6915a69",
+      "artifact_bucket": "private-linux-artifacts",
+      "backend": "/absolute/private/linux-backend.hcl",
+      "tfvars": "/absolute/private/linux.tfvars.json"
+    },
+    "windows": {
+      "instance": "retained-windows-instance-id",
+      "lab": "pax1038-gpu",
+      "ami": "ami-0421bb7b41b9c7828",
+      "artifact_bucket": "private-windows-artifacts",
+      "backend": "/absolute/private/windows-backend.hcl",
+      "tfvars": "/absolute/private/windows.tfvars.json"
+    }
+  }
+}

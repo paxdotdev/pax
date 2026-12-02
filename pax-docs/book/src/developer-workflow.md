@@ -525,6 +525,12 @@ or canonical example path.
 
 #### Native contributor loop
 
+Maintainers test rendering, desktop input and packaged builds on private
+Windows Server 2022 and Ubuntu 24.04 development images with NVIDIA T4 GPUs.
+The runbook lists the promoted AMIs and explains how to stage a checkout and
+verify a build. Guest disks and Cargo caches stay in AWS.
+[Approved Windows and Linux test images](https://github.com/paxdotdev/pax/blob/HEAD/scripts/native-gpu-lab/SESSIONS.md#approved-windows-and-linux-test-images)
+
 Install the [desktop prerequisites](targets-build-deploy.md#desktop-prerequisites).
 On Windows, use:
 

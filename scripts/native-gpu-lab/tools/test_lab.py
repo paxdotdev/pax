@@ -2,10 +2,13 @@
 
 import copy
 from datetime import datetime, timedelta, timezone
+import importlib.util
 import json
 from pathlib import Path
+import tarfile
+import tempfile
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from check_inputs import validate
 from check_sources import check_sources
@@ -258,6 +261,35 @@ class BuildGuardTests(unittest.TestCase):
         for deadline in ["2026-10-15T11:59:00Z", "2026-10-15T12:30:00Z", "2026-10-15T16:00:01Z"]:
             with self.assertRaisesRegex(ValueError, "deadline"):
                 validate_request(dict(self.values, approval_reference="approved-in-chat", expires_at=deadline), NOW)
+
+
+class PackageArchiveTests(unittest.TestCase):
+    def test_bundle_requires_original_hashes_and_excludes_unrelated_files(self):
+        helper = Path(__file__).resolve().parents[1] / "guest/linux-pilot-packages.py"
+        spec = importlib.util.spec_from_file_location("pilot_packages", helper)
+        packages = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packages)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "lists").mkdir()
+            (root / "cache/archives").mkdir(parents=True)
+            record = {"file": "font.deb", "sha256": "reviewed"}
+            (root / "transaction.json").write_text(json.dumps({"archives": [record]}))
+            for name in ("apt-plan.txt", "ubuntu.sources", "requested-packages.txt", "lists/noble_InRelease",
+                         "lists/noble_Packages.lz4", "cache/archives/font.deb", "unrelated.log"):
+                (root / name).write_bytes(b"fixture")
+            with patch.object(packages, "archive_manifest", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "original transaction"):
+                    packages.bundle_transaction(root, root / "bad.tar.gz")
+                self.assertFalse((root / "bad.tar.gz").exists())
+            with patch.object(packages, "archive_manifest", return_value=[record]), patch.object(packages.subprocess, "run") as verify:
+                for name in ("first.tar.gz", "second.tar.gz"):
+                    packages.bundle_transaction(root, root / name)
+                self.assertEqual(verify.call_args.args[0][0], "gpgv")
+            self.assertEqual((root / "first.tar.gz").read_bytes(), (root / "second.tar.gz").read_bytes())
+            with tarfile.open(root / "first.tar.gz") as archive:
+                self.assertIn("cache/archives/font.deb", archive.getnames())
+                self.assertNotIn("unrelated.log", archive.getnames())
 
 
 if __name__ == "__main__":

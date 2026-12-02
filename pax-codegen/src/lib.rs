@@ -9,6 +9,8 @@ pub mod configured_source;
 pub mod program_catalog;
 #[doc(hidden)]
 pub mod project_layout;
+pub mod font_sources;
+pub mod native_fonts;
 pub mod static_analysis;
 pub mod svg_import;
 mod template_cache;

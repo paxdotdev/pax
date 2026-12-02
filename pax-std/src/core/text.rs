@@ -955,9 +955,10 @@ impl PartialEq<TextStyleMessage> for TextStyle {
 /// native Web-font loader itself does not resolve relative URLs into bundle
 /// resources. Browser-only aliases do not name the registered Apple family.
 /// Windows and Linux resolve Pax's built-in default Roboto source to the
-/// standard library's packaged normal/italic font files. Other remote sources
-/// require explicit local assets on those hosts; the default does not enable
-/// a general remote font loader.
+/// standard library's packaged normal/italic font files. For other HTTPS
+/// sources, the desktop packager bundles locked TTF/OTF faces. Declare
+/// Rust-selected sources in `[[package.metadata.pax.fonts]]` and run
+/// `pax-cli fonts` before building directly with Cargo.
 ///
 /// Font shorthand has no positional ("magic index") fields: named keys are
 /// canonical, and positional list/tuple forms are not accepted. Use the

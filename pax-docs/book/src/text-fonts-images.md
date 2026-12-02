@@ -207,7 +207,48 @@ app-relative URL for a bundled font file. Select the file's actual family:
 
 Supply the licensed font file in the application's assets. Both hosts also
 accept `/assets/fonts/Manrope.ttf` as an asset-root alias. The default Roboto
-works offline. Other remote font files and stylesheet URLs are unsupported.
+works offline.
+
+For an HTTPS source, the Windows and Linux packagers collect literal font
+declarations from reachable templates, settings, and timelines. A Rust handler
+can also select the font at runtime. Declare those sources in the cartridge
+package's `Cargo.toml` so the packager knows which files to include.
+
+```toml
+[[package.metadata.pax.fonts]]
+family = "Source Sans 3"
+url = "https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;1,700&display=swap"
+```
+
+This source supplies normal weight 300 and italic weight 700. Pass the same
+family and URL to `Font::Web` and select the corresponding style and weight.
+For direct HTTPS TTF/OTF files and stylesheets from other providers, add
+`license = "licenses/Typeface.txt"` or a direct HTTPS link to the redistribution
+notice. For supported Google Fonts families the packager retrieves the
+family's OFL notice. Review the license before distributing the app.
+
+Run `pax-cli fonts --path .` to resolve declarations on the build host. A
+Windows or Linux CLI build also resolves new declarations. Commit
+`pax-fonts.lock` and `pax-fonts/` together. The lock records the face URLs,
+styles, weight ranges, Unicode character coverage, and hashes of the font and
+license bytes. Direct Cargo builds use these project inputs offline. With
+Cargo dependencies already cached, `CARGO_NET_OFFLINE=true pax-cli fonts --path .`
+checks them without a download. Use `pax-cli fonts --refresh --path .` to fetch
+updated upstream files and review the resulting changes. Rebuild the desktop
+application after adding a source or refreshing its bytes so the cartridge
+and packaged assets contain the same faces.
+
+Stylesheets must map each selected face to a single complete TTF or OTF.
+Static faces and variable weight ranges must agree with the font's own
+tables. WOFF/WOFF2, CSS Unicode-range subsets, redirects and ambiguous
+overlapping faces produce build errors. A dynamically selected face absent
+from the package produces a native host error naming the source, weight and
+style. The package includes its fonts and notices for offline execution.
+
+The resolver accepts up to 64 declared sources and 128 packaged faces. Each
+font file can be up to 16 MiB, and each stylesheet or license up to 1 MiB.
+One resolution pass can download up to 64 MiB total. The packaged fonts and
+notices also have a combined 64 MiB limit.
 
 Windows honors the accessibility text-size setting independently of display DPI.
 Linux follows GTK's effective font resolution, which depends on the desktop's

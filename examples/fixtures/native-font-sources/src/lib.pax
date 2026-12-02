@@ -1,0 +1,9 @@
+<Text id=light_face x=20px y=20px width=85% height=58px text="Source Sans 3 Light · Café"
+    style={font: {light} font_size: 32px fill: BLACK}/>
+<Text id=bold_italic_face x=20px y=98px width=85% height=58px text="Source Sans 3 Bold Italic · Café"
+    style={font: {bold_italic} font_size: 32px fill: BLACK}/>
+<Rectangle width=100% height=100% fill=WHITE/>
+
+@settings {
+    @mount: mount
+}

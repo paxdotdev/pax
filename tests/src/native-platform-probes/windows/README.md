@@ -15,7 +15,9 @@ image recipe. The authorized October 15 pilot launched the vendor image and
 passed actual Pax/WGPU hardware export, offscreen rendering, and all 37 native
 interactive checks on a Tesla T4 using explicit native COM UIA readback. This establishes
 the bounded probe on Server 2022; it does not establish Windows 10 client support
-or release performance. Packer image creation remains unexercised.
+or release performance. For current Windows testing, use the promoted private
+development AMI and connect to the standard-user DCV desktop before running
+input checks. [Approved test images and launch procedure](../../../../scripts/native-gpu-lab/SESSIONS.md#approved-windows-and-linux-test-images)
 
 The scene keeps a real WinUI `TextBox` inside nested native `ScrollViewer`
 controls. Two transparent `CompositionDrawingSurface` tiles overlay it. A
@@ -354,6 +356,27 @@ decorations are checked by the native contract.
 The autosize fixture's fixed-height negative control explicitly sets `clip=true`.
 Its checker compares implicit axes with native measurements and constrained axes
 with the authored box; intrinsic text peers need not fill an explicit width.
+
+## Packaged remote fonts
+
+Run `check-native-font-sources.ps1` in the connected Windows desktop for
+each relocated Increment and `native-font-sources` distribution. Build the
+DirectWrite helper with `build-font-metrics.ps1`. Supply the fixture name,
+relocated executable, project `pax-fonts.lock`, helper executable, and a
+new output directory. Before launch, enable an all-profile outbound firewall
+block for each exact test executable. The probe checks the label's process,
+window, package-relative font URI, glyph geometry, face hash and license hash.
+
+Increment's initial “0 clicks” has almost the same width in Roboto Light and
+Arial on Server 2022. For that example, copy the entire distribution to a
+second directory outside the original. In the copy only, replace the locked
+Roboto TTF with `%WINDIR%\Fonts\segoeui.ttf`, keeping the original filename.
+Give this copy its own outbound block and pass its executable as
+`-ControlExecutable`. The probe compares every package file, checks the same
+label in both processes, and requires the substituted file to produce distinct
+Segoe UI glyph widths. Keep the control local to the guest. The multi-face
+fixture uses each whole label to distinguish Source Sans 3 from both installed
+fallback families. Repeat both checks in Debug and baked Release.
 
 ## Navigation, default fonts, and a newly created project
 

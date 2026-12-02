@@ -355,6 +355,7 @@
                     engine, userland_definition_to_instance_traverser, designtime_manager,
                     <% if !build_config.android { %><%= engine_import_path %>::<% if build_config.windows { %>pax_chassis_windows<% } else { %>pax_chassis_linux<% } %>::create_backend,<% } %>
                 );
+                <% if catalog && !build_config.android { %>container.set_bundled_fonts(__PAX_NATIVE_FONT_FACES);<% } %>
                 Box::into_raw(Box::new(container))
             }
             <% } else { %>
@@ -382,6 +383,7 @@
                     engine,
                     <% if !build_config.android { %><%= engine_import_path %>::<% if build_config.windows { %>pax_chassis_windows<% } else { %>pax_chassis_linux<% } %>::create_backend,<% } %>
                 );
+                <% if catalog && !build_config.android { %>container.set_bundled_fonts(__PAX_NATIVE_FONT_FACES);<% } %>
                 Box::into_raw(Box::new(container))
             }
             <% } %>

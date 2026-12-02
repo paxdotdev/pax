@@ -2,7 +2,7 @@
 
 This directory provisions the PAX-1038 qualification lab for Windows Server 2022
 Desktop Experience and Ubuntu 24.04 x86-64 on NVIDIA T4 `g4dn.xlarge` instances
-in Oregon. The October 15 pilot is authorized with separate $20 planning envelopes
+in Oregon. The October 15 pilot was authorized with separate $20 planning envelopes
 for Windows and Linux, including Marketplace acceptance and artifact uploads.
 Each guest has a four-hour stop deadline. These envelopes are not automatic
 billing caps; later runs need their own recorded execution scope.
@@ -11,6 +11,11 @@ The current scope and review discussion live in
 [PAX-1038](https://linear.app/paxdev/issue/PAX-1038/native-windows-and-linux-support).
 This README documents the files and their operating contract. It does not add
 Windows or Linux to Pax's supported application targets.
+
+For a new Windows or Linux desktop test, start with the
+[approved test images and launch procedure](SESSIONS.md#approved-windows-and-linux-test-images).
+The session runbook also covers retained guests, exclusive leases, source
+staging, remote builds and evidence verification.
 
 ## Files and ownership
 
@@ -103,6 +108,20 @@ That client's log is `~/.local/share/NICE/dcvviewer/log/viewer.log`; other clien
 versions may use a different location. A stale log from another version is not
 evidence about the current connection.
 
+On macOS DCV 2026.0, the current log is
+`~/Library/Logs/com.nicesoftware.dcvviewer/viewer.log`. If the viewer stays
+on **Connecting**, check for both a server authentication timeout and the
+absence of a Windows logon for the task account. Reopen the verified
+SSM-forwarded endpoint with `transport=websocket` and `proxytype=DIRECT`.
+If the client never prompts for credentials, the operator can launch a
+one-use connection file containing the session ID, task username and
+ephemeral password. Verify the guest certificate fingerprint through SSM
+before opening the file. Create it in an owner-only temporary directory with
+mode 600, use `certificatevalidationpolicy=ask-user`, then unlink it once
+the viewer has read it. Confirm a live connection with `dcv describe-session`
+and the intended desktop user with the owner of `explorer.exe`.
+See [Amazon DCV connection files](https://docs.aws.amazon.com/dcv/latest/userguide/using-connection-file.html).
+
 Windows native input qualification requires a currently connected DCV desktop.
 The existing idle timeout can disconnect it during long build waits; a subsequent
 input preflight can then observe `SetCursorPos`/`GetCursorPos` returning `(0,0)`.
@@ -110,13 +129,15 @@ Preserve that failed precondition and reconnect before rerunning the checker.
 Do not weaken the idle timeout, desktop-access checks, or security settings to
 make an unattended input run pass.
 
-Packer uses SSH on Linux and TLS/NTLM WinRM on Windows, through a separate builder
-security group restricted to the operator's `/32`. The Windows builder uses a
+The original Packer recipe uses SSH on Linux and TLS/NTLM WinRM on Windows,
+through a separate builder security group restricted to the operator's `/32`. The Windows builder uses a
 temporary self-signed certificate, so Packer disables certificate verification
 for that connection. It uses the EC2-generated Administrator password, not a
 password in Terraform state or user data. The baked image removes the temporary
-listener/certificate and disables WinRM at first boot. This cleanup still needs
-an actual launch test. No automatic desktop login or reusable password is baked.
+listener/certificate and disables WinRM at first boot. That recipe requires its
+own fresh-launch cleanup check. The [development candidate recipe](SESSIONS.md)
+provisions through SSM. Its first-boot check verifies the absence of builder
+staging, the Packer certificate and firewall rule, and automatic desktop login.
 
 After launch, establish desktop credentials through an interactive SSM session,
 or generate an ephemeral password inside the disposable guest and return it
@@ -317,14 +338,30 @@ retaining, rather than a prerequisite for learning whether the GPU gate passes.
    The pre-approval foundation preview uses a scratch local backend because
    the future state bucket does not exist; it is not a saved executable plan.
 5. Prepare the Windows offline-layout archive using `tools/prepare_vs_layout.ps1`
-   on a Windows workstation. This downloads and verifies the selected components
+   on a Windows build guest for the cloud lab. This downloads and verifies the selected components
    without installing VS. It checks the fixed-version bootstrapper's hash and
    Microsoft signature, verifies the layout, then emits a ZIP and `layout-pin.json`.
    Archive the whole layout, including its installer, catalog and channel. After
    approval, upload that ZIP under `inputs/<sha256>/vs-layout.zip` in the lab
    artifact bucket with `--metadata sha256=<sha256>`, then set its exact URI/hash
    in `windows.inputs.local.json`. `pins/vs-layout.json` records the locally
-   completed and verified 17.14.42 archive; no upload has been performed.
+   completed and verified original 17.14.42 archive. For the retained Windows
+   development environment, [pins/vs-layout-dev.json](pins/vs-layout-dev.json)
+   identifies the independently generated archive used on that guest. Its
+   4,640,291,851 bytes are available in the private Windows artifact bucket at
+   `inputs/<sha256>/vs-layout.zip`. The guest digest and the full-object S3
+   checksum were verified after a server-side copy.
+   To keep the multi-gigabyte layout in AWS with the existing guest permissions,
+   upload the verified ZIP from the guest to its private task prefix under
+   `runs/`. The operator can copy that S3 object server-side into the approved
+   content-addressed `inputs/` key and verify its version, byte count and hash.
+   Store the small layout receipt locally. To preserve an existing Ubuntu
+   transaction on its build guest, run
+   `python3 guest/linux-pilot-packages.py bundle "$setup_dir" "$new_archive"`.
+   It checks the original package hashes and signed InRelease files and
+   includes their package indexes. Upload and verify the resulting archive
+   through the same cloud storage path. Replay it only against its audited
+   base image and prerequisite transactions.
    Do not start a Windows image build with an incomplete archive or a moving
    bootstrapper-only input. The layout preparation command may download a newer
    installer engine; the resulting archive hash pins those bytes for all builds.

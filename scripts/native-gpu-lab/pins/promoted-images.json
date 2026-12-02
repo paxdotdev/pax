@@ -1,0 +1,15 @@
+{
+  "region": "us-west-2",
+  "approved_on": "2026-12-01",
+  "acceptance": "https://linear.app/paxdev/issue/PAX-1078#comment-82ca12b3-b7e2-4e2c-9fe4-d3d53d033c3c",
+  "windows": {
+    "ami": "ami-0911e3bc49c94cbd1",
+    "parent": "ami-06159db33cb7c4d87",
+    "recipe": "42e3252fb3147661ac7a06b6c1568b6c8727a5dab7403c61fe38dac342bb0f75"
+  },
+  "linux": {
+    "ami": "ami-00da964cdd606a703",
+    "parent": "ami-0f5ceb68868c17b20",
+    "recipe": "086bd1abcb77e8f7f42f91918ff3aa6345d56439f43d8df8b5f4792248607053"
+  }
+}

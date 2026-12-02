@@ -1,0 +1,28 @@
+{
+  "windows": {
+    "ami_id": "ami-06159db33cb7c4d87",
+    "owner_id": "679593333241",
+    "name": "vgpu21.1-nv-windows-server-2022-vWS-621.40-v202611222052-prod-77u2eeb33lmrm",
+    "product_code": "94q3a4v8r6v0ump6a2anaes19",
+    "region": "us-west-2",
+    "publisher": "NVIDIA",
+    "version": "vGPU 21.1",
+    "listing": "https://aws.amazon.com/marketplace/pp/prodview-f4reygwmtxipu",
+    "verified_at": "2026-12-01",
+    "architecture": "x86_64",
+    "driver": "621.40"
+  },
+  "linux": {
+    "ami_id": "ami-0f5ceb68868c17b20",
+    "owner_id": "679593333241",
+    "name": "vgpu21.1.0-nv-ubuntu-24-lts-vWS-620.73.04-v202611190601-prod-3755r2gl3dkew",
+    "product_code": "b28sbaklxxxc41u3ewjwa7df6",
+    "region": "us-west-2",
+    "publisher": "NVIDIA",
+    "version": "vGPU 21.1.0",
+    "listing": "https://aws.amazon.com/marketplace/pp/prodview-fkv4hqrlaflww",
+    "verified_at": "2026-12-01",
+    "architecture": "x86_64",
+    "driver": "620.73.04"
+  }
+}

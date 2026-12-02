@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "rust": "1.96.0",
+  "targets": ["wasm32-unknown-unknown"],
+  "node": "22.22.3",
+  "npm": "10.9.8",
+  "cargo_tools": {
+    "wasm-pack": "0.15.0",
+    "wasm-bindgen-cli": "0.2.130",
+    "wasm_split_cli_support": "0.2.4"
+  },
+  "linux": {
+    "vendor_image_pin": "vendor-images.json#linux",
+    "host_target": "x86_64-unknown-linux-gnu",
+    "driver": "595.91.07",
+    "kernel": "6.17.0-1019-aws",
+    "node_archive": "https://nodejs.org/dist/v22.22.3/node-v22.22.3-linux-x64.tar.xz",
+    "node_sha256": "2e5d13569282d016861fae7c8f935e741693c269101a5bebcf761a5376d1f99f",
+    "native_packages": ["build-essential", "pkg-config", "libssl-dev", "libgtk-4-dev", "libepoxy-dev", "libjson-glib-dev", "libfontconfig1-dev", "libvulkan1"],
+    "apt_transactions": [
+      {
+        "file": "setup-transaction.tar.gz",
+        "sha256": "92dde5c97c69d878b4bd114764e1808e84406473bc9405b57207a63580d01a9d",
+        "bytes": 156154539,
+        "packages": 228
+      },
+      {
+        "file": "development-transaction.tar.gz",
+        "sha256": "89ee346a48ce9429078e536e2a81e575d86fbaea775061683958c3c64628eb02",
+        "bytes": 37868096,
+        "packages": 6
+      }
+    ],
+    "desktop": "NVIDIA Xorg",
+    "renderer": "ngl"
+  },
+  "windows": {
+    "vendor_image_pin": "vendor-images.json#windows",
+    "host_target": "x86_64-pc-windows-msvc",
+    "driver": "596.86",
+    "node_archive": "https://nodejs.org/dist/v22.22.3/node-v22.22.3-win-x64.zip",
+    "node_sha256": "6c8d54f635feff4df76c2ca80f45332eb2ff57d25226edce36592e51a177ee33",
+    "vs_layout_pin": "vs-layout-dev.json",
+    "vs_components": "../guest/buildtools.vsconfig",
+    "runtime_installer_pins": ["artifacts.json#vc_redist", "artifacts.json#winappsdk"],
+    "splitter_build_rust": "1.95.0",
+    "desktop": "connected DCV desktop",
+    "renderer": "DX12"
+  }
+}

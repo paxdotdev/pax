@@ -14,6 +14,8 @@ env:
   SCCACHE_CACHE_SIZE: "1G"
 
 jobs:
+  # For NVIDIA desktop rendering and input tests, use the private test images
+  # documented in scripts/native-gpu-lab/SESSIONS.md#approved-windows-and-linux-test-images.
   cargo-native-entry:
     strategy:
       fail-fast: false

@@ -605,9 +605,76 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
             || request.snapshot.facts["target_os = \"linux\""]
             || request.snapshot.facts["target_os = \"android\""],
     )?;
+    let mut font_rows = Vec::new();
+    let native_desktop = request.snapshot.facts["target_os = \"windows\""]
+        || request.snapshot.facts["target_os = \"linux\""];
+    if native_desktop || std::env::var_os("PAX_DISCOVER_NATIVE_FONTS").is_some() {
+        use pax_codegen::native_fonts;
+        let sources = native_fonts::sources(
+            &manifest,
+            catalog.entries().iter().map(|e| e.root.clone()),
+            &owner_package.metadata["pax"],
+        )?;
+        let discovery = std::env::var_os("PAX_DISCOVER_NATIVE_FONTS").is_some();
+        let mut prepared = true;
+        if native_desktop && !sources.is_empty() {
+            match native_fonts::prepare(&project, &sources) {
+                Ok((lock, root)) => {
+                    let lock_path = project.join(native_fonts::LOCK);
+                    output.push_str(&format!("const _: &[u8] = include_bytes!({lock_path:?});"));
+                    manifest
+                        .assets_dirs
+                        .push(root.to_string_lossy().into_owned());
+                    pax_codegen::static_analysis::validate_asset_paths(&manifest.assets_dirs)?;
+                    let mut inputs = std::collections::BTreeSet::new();
+                    for locked in lock.sources {
+                        if let Some(license) = &locked.source.license {
+                            if !license.starts_with("https://") {
+                                inputs.insert(project.join(license));
+                            }
+                        }
+                        for face in locked.faces {
+                            for name in [face.file(), face.notice()] {
+                                inputs.insert(project.join(native_fonts::CACHE).join(&name));
+                                inputs.insert(root.join(native_fonts::CACHE).join(&name));
+                            }
+                            let asset = format!("{}/{}", native_fonts::CACHE, face.file());
+                            font_rows.push((
+                                locked.source.family.clone(),
+                                locked.source.url.clone(),
+                                face.style,
+                                face.weight,
+                                asset,
+                            ));
+                        }
+                    }
+                    for path in inputs {
+                        output.push_str(&format!("const _: &[u8] = include_bytes!({path:?});"));
+                    }
+                }
+                // A CLI discovery pass exposes the manifest so the packager can resolve new sources.
+                Err(_) if discovery && crate::is_root_crate() => {
+                    prepared = false;
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if crate::is_root_crate() {
+            if let Some(path) = std::env::var_os("PAX_MANIFEST_OUTPUT") {
+                let path = PathBuf::from(path).with_extension("fonts.json");
+                let bytes = serde_json::to_vec(&native_fonts::Discovery { sources, prepared })?;
+                if std::fs::read(&path).ok().as_deref() != Some(&bytes) {
+                    std::fs::write(&path, bytes)?;
+                }
+                output.push_str(&format!("const _: &[u8] = include_bytes!({path:?});"));
+            }
+        }
+    }
     for name in [
         "PAX_DIR",
         "PAX_MANIFEST_OUTPUT",
+        "PAX_NATIVE_FONT_LOCK",
+        "PAX_DISCOVER_NATIVE_FONTS",
         "PAX_CARTRIDGE_MANIFEST_DIR",
         "PAX_BUILD_TARGET",
         "PAX_BUILD_DESIGNTIME",
@@ -675,6 +742,17 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     let designtime = crate::designtime_enabled();
     let mut generated = pax_codegen::generate(&manifest, designtime, !designtime);
     let mut hasher = Sha256::new();
+    if native_desktop {
+        let ty = format!("{engine}::pax_chassis_common::desktop::BundledFontFace");
+        let rows: Vec<_> = font_rows.iter().map(|(family, source, style, weight, asset)| {
+            format!("{ty} {{family:{family:?},source:{source:?},style:{style:?},weight:{weight:?},asset:{asset:?}}}")
+        }).collect();
+        generated.push_str(&format!(
+            "const __PAX_NATIVE_FONT_FACES: &[{ty}] = &[{}];",
+            rows.join(",")
+        ));
+        hasher.update(serde_json::to_vec(&font_rows)?);
+    }
     hasher.update(pax_manifest::binary::to_vec(&manifest)?);
     hasher.update([u8::from(designtime)]);
     hasher.update(serde_json::to_vec(&(

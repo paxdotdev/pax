@@ -320,6 +320,10 @@ fn cli() -> App<'static, 'static> {
                 )
                 .arg(ARG_HOT_RELOAD.clone().hidden(true)),
         )
+        .subcommand(App::new("fonts")
+            .about("Resolve and verify native desktop font assets")
+            .arg(Arg::with_name("path").long("path").takes_value(true).default_value("."))
+            .arg(Arg::with_name("refresh").long("refresh").help("Resolve source URLs again and update pax-fonts.lock")))
         .subcommand(docs::command())
         .subcommand(dev::command())
         .subcommand(svg_import::command())
@@ -413,6 +417,10 @@ fn perform_nominal_action(
     lifecycle_observer: Option<Arc<dyn RunLifecycleObserver>>,
 ) -> Result<(), Report> {
     match matches.subcommand() {
+        ("fonts", Some(args)) => pax_compiler::prepare_native_fonts(
+            Path::new(args.value_of("path").unwrap()),
+            args.is_present("refresh"),
+        ),
         ("run", Some(args)) => {
             #[cfg(not(target_os = "macos"))]
             if args.is_present("background") {

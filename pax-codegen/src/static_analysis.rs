@@ -1436,7 +1436,9 @@ fn scan_child_module(
         return Ok(());
     }
 
-    let child_file_path = if registry.configured_sources.is_some() {
+    let child_file_path = if registry.configured_sources.is_some()
+        || item_mod.attrs.iter().any(|attr| attr.path.is_ident("path"))
+    {
         crate::configured_source::module_file(
             &item_mod,
             source_file_path,

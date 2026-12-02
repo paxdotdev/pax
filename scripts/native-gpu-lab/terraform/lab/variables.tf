@@ -85,3 +85,9 @@ variable "machine" {
     error_message = "Root storage must be an integer between the OS default (Windows 100 GiB, Linux 60 GiB) and 200 GiB."
   }
 }
+
+variable "retained_guest_resume" {
+  type        = bool
+  default     = false
+  description = "Include deprecated exact AMI pins when planning a verified deadline-only resume."
+}

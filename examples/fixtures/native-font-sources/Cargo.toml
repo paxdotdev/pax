@@ -1,0 +1,29 @@
+[package]
+publish = false
+name = "native-font-sources"
+version = "0.39.2"
+edition = "2021"
+default-run = "native-font-sources"
+
+[package.metadata.pax]
+title = "Native font sources"
+
+[[package.metadata.pax.fonts]]
+family = "Source Sans 3"
+url = "https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;1,700&display=swap"
+
+[dependencies]
+pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["standalone", "designtime"]
+standalone = ["pax-kit/host"]
+designtime = ["pax-kit/designtime"]
+
+[[bin]]
+name = "native-font-sources"
+path = "src/main.rs"
+required-features = ["standalone"]

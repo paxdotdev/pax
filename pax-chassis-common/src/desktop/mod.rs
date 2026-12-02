@@ -7,6 +7,9 @@
 use pax_gpu::render_backend::SharedGpuContext;
 use serde::{Deserialize, Serialize};
 
+mod fonts;
+pub use fonts::BundledFontFace;
+
 #[cfg(feature = "designtime")]
 mod dev;
 mod session;

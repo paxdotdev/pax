@@ -1,6 +1,6 @@
 # EC2 guest only. RuntimeOnly stages the probe runtime on a pinned NVIDIA AMI;
 # the default builds the full Packer development image.
-param([switch]$RuntimeOnly)
+param([switch]$RuntimeOnly, [switch]$VendorDevelopment)
 
 # No credentials are accepted from the manifest.
 $ErrorActionPreference = 'Stop'
@@ -13,6 +13,11 @@ if ($os.Caption -notmatch 'Windows Server 2022' -or $env:PROCESSOR_ARCHITECTURE 
 $inputs = Get-Content C:\Windows\Temp\pax-lab-inputs.json -Raw | ConvertFrom-Json
 if ($inputs.schema -ne 1 -or $inputs.guest_os -ne 'windows' -or $inputs.rust_version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid manifest' }
 $ids = @('rustup', 'grid', 'dcv', 'vs_layout', 'git', 'vc_redist', 'winappsdk')
+if ($VendorDevelopment) {
+    $ids = @($ids | Where-Object { $_ -ne 'grid' })
+    $driver = (& nvidia-smi --query-gpu=driver_version --format=csv,noheader | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $driver -ne $inputs.driver) { throw 'Installed vendor driver differs from the development image pin' }
+}
 if (Compare-Object $ids @($inputs.artifacts.PSObject.Properties.Name)) { throw 'Unexpected artifact IDs' }
 foreach ($id in $ids) {
     $a = $inputs.artifacts.$id
@@ -28,7 +33,8 @@ Copy-Item C:\Windows\Temp\pax-lab-inputs.json "$root\inputs.json"
 Start-Transcript "$root\setup.log" | Out-Null
 function Fetch([string]$id, [string]$extension) {
     $a = $inputs.artifacts.$id
-    $output = Join-Path $downloads "$id.$extension"
+    $filename = if ($id -eq 'rustup') { "rustup-init.$extension" } else { "$id.$extension" }
+    $output = Join-Path $downloads $filename
     $uri = [Uri]$a.uri
     if ($uri.Scheme -eq 's3') {
         Read-S3Object -BucketName $uri.Host -Key $uri.AbsolutePath.TrimStart('/') -File $output -Region us-west-2 | Out-Null
@@ -60,10 +66,12 @@ try {
     if (-not $RuntimeOnly) {
         # Keep the complete layout's installer, catalog and channel together.
         $layout = Join-Path $downloads 'vs-layout'
-        Expand-Archive -Path $files.vs_layout -DestinationPath $layout
+        New-Item -ItemType Directory -Path $layout | Out-Null
+        & tar.exe -xf $files.vs_layout -C $layout
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot extract the pinned VS layout' }
         Install "$layout\vs_BuildTools.exe" "--quiet --wait --norestart --noWeb --noUpdateInstaller --installPath C:\BuildTools --config C:\Windows\Temp\pax-buildtools.vsconfig --channelUri `"$layout\ChannelManifest.json`""
         Install $files.git '/VERYSILENT /NORESTART /SP-'
-        Install $files.grid '-s -noreboot'
+        if (-not $VendorDevelopment) { Install $files.grid '-s -noreboot' }
     }
     Install $files.vc_redist '/install /quiet /norestart'
     Install 'msiexec.exe' "/i `"$($files.dcv)`" /quiet /norestart DISABLE_SERVER_AUTOSTART=1 /l*v `"$root\dcv-install.log`""

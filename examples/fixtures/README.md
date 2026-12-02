@@ -71,6 +71,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [architecture-diagram](architecture-diagram) | Engine architecture reference and diagram export tool |
 | [async-workbench](async-workbench) | Async ownership, cancellation, startup and embedding probe |
 | [native-text-layout](native-text-layout) | Native text measurement, wrapping, autosized parents, and accessibility text-size probe |
+| [native-font-sources](native-font-sources) | Rust-selected normal/light and bold/italic faces from one Cargo-declared stylesheet |
 | [native-text-style](native-text-style) | Text block/line alignment, underline, reactive typography, native editor and form surfaces |
 | [native-navigation](native-navigation) | Native route resolution, declarative links, packaged default fonts, and receiving-package probe |
 | [accessibility-form](accessibility-form) | Keyboard traversal, VoiceOver, and a native control moving between clipping and overlay layers |

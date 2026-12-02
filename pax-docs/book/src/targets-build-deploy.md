@@ -583,6 +583,12 @@ with an already-open app as well as a fresh load.
 
 ## Windows and Linux desktop (alpha)
 
+For authored HTTPS fonts, include the cartridge's `pax-fonts.lock` and
+`pax-fonts/` when moving the source tree to a clean build machine.
+`pax-cli fonts --path <cartridge-directory>` prepares these inputs for
+direct Cargo builds. The desktop distribution carries the selected font
+files and notices with the application. See [Fonts on Windows and Linux](text-fonts-images.md#fonts-on-windows-and-linux).
+
 Windows uses WinUI 3 controls; Linux uses GTK 4. Both hosts compose native
 controls with GPU-rendered vectors and require compatible GPU hardware.
 Neither provides a CPU presentation fallback.
@@ -593,6 +599,9 @@ shows startup data, editing, Rust handlers, scrolling, animation, and bundled
 assets. Current checks cover Windows Server 2022 and Ubuntu 24.04 on NVIDIA T4
 hardware. Test other systems, drivers, display scales, and input devices before
 distributing to them.
+
+For the images and probes Pax maintainers use to test these desktop targets,
+see the [native contributor loop](developer-workflow.md#native-contributor-loop).
 
 ### Desktop prerequisites
 
