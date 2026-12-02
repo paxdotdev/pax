@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from 'esbuild';
 import {surfaceRequire} from './surface-test-loader.mjs';
-import {sharedSurfaceDecision} from './shared-surface-policy.mjs';
+import {sharedSurfaceDecision, sharedSurfaceDecisions} from './shared-surface-policy.mjs';
 
 const source = readFileSync(new URL('../src/classes/native-element-pool.ts', import.meta.url), 'utf8');
 
@@ -189,8 +189,8 @@ test('zero-sized SVG clip wrappers use their path bounds, not an empty DOM rect'
         getBoundingClientRect: () => ({left: 0, top: -50, right: 0, bottom: -50}), parentElement: h.pool.mount};
     const leaf = {getBoundingClientRect: () => ({left: 100, top: 150, right: 600, bottom: 450}),
         parentElement: wrapper};
-    const result = h.prototype.getPresentationRecordForLeaf.call(h.pool, 42, leaf);
-    assert.deepEqual(JSON.parse(JSON.stringify(result.presentedClipBounds)),
+    const result = h.prototype.getIntermediateScrollerClip.call(h.pool, {leaf});
+    assert.deepEqual(JSON.parse(JSON.stringify(result)),
         {left: 100, top: 150, right: 600, bottom: 450});
 });
 
@@ -202,28 +202,22 @@ test('a fixed Safari island stays visible after its sibling document has scrolle
     h.pool.readVisiblePageViewport = () => ({width: 430, height: 790, offsetX: 3, offsetY: 7});
     h.pool.readPageScrollPosition = () => ({scrollX: 10, scrollY: 2600});
     const measure = () => ({left: 0, top: 0, right: 440, bottom: 64});
-    const record = (leaf, state, read) => JSON.parse(JSON.stringify(
-        h.prototype.getWarmthPresentationRecord.call(h.pool, 2, leaf, state, read)));
-    const root = h.prototype.getWarmthPresentationRecord.call(h.pool, 1, content,
-        {viewportWidth:440, viewportHeight:780, transform:[1,0,0,1,0,0]},
-        () => assert.fail('use the delegated viewport, not the document-sized DOM leaf'));
-    assert.deepEqual(JSON.parse(JSON.stringify(root)), {
-        presentedBounds: {left:10, top:2600, right:450, bottom:3397},
-        presentedClipBounds: {left:13, top:2607, right:443, bottom:3397},
-    });
-    assert.deepEqual(record(fixed, {}, measure), {
-        presentedBounds: {left: 10, top: 2600, right: 450, bottom: 2664},
-        presentedClipBounds: {left: 13, top: 2607, right: 443, bottom: 3397},
-    });
+    const sample = h.prototype.preparationViewport.call(h.pool);
+    assert.deepEqual(JSON.parse(JSON.stringify(sample.bounds)), {left:13, top:2607, right:443, bottom:3397});
+    const bounds = (id, leaf, state, read) => JSON.parse(JSON.stringify(
+        h.prototype.preparationBounds.call(h.pool, id, leaf, state, sample, read)));
+    assert.deepEqual(bounds(1, content, {viewportWidth:440, viewportHeight:780},
+        () => assert.fail('use the delegated viewport, not the document-sized DOM leaf')),
+        {left:10, top:2600, right:450, bottom:3397});
+    assert.deepEqual(bounds(2, fixed, {}, measure), {left: 10, top: 2600, right: 450, bottom: 2664});
     // Moving a scaled inner scroller changes its shelf's displayed position
     // without changing the shelf's authored transform or the page scroll.
     for (const innerOffset of [0, 850, 2850, 850, 0]) {
         const top = 200 - innerOffset * 0.5;
-        const shelf = record(content, {transform: [0.5,0,0,0.5,10,2800]},
+        const shelf = bounds(2, content, {transform: [0.5,0,0,0.5,10,2800]},
             () => ({left: 0, top, right: 220, bottom: top + 100}));
-        assert.deepEqual(shelf.presentedBounds,
+        assert.deepEqual(shelf,
             {left: 10, top: top + 2600, right: 230, bottom: top + 2700});
-        assert.deepEqual(shelf.presentedClipBounds, {left: 13, top: 2607, right: 443, bottom: 3397});
     }
 });
 
@@ -242,12 +236,12 @@ test('shared preparation measures presentation clips without independently paddi
     }
     add(1, undefined, rect(0, 0, 1000, 900), 1000, 900);
     add(2, 1, rect(100, 100, 600, 450), 1000, 700); // 0.5x embedding
-    add(3, 2, rect(100, 900, 600, 1000), 1000, 200);
+    add(3, 2, rect(100, 1600, 600, 1700), 1000, 200);
     add(4, 2, rect(100, 200, 600, 300), 1000, 200);
-    add(5, 3, rect(100, 900, 500, 950), 800, 100);
+    add(5, 3, rect(100, 1600, 500, 1650), 800, 100);
     Object.assign(h.pool, {
         scrollerHosts: hosts, scrollerMeasurementStates: states,
-        getWarmthPresentationRecord: id => records.get(id),
+        preparationBounds: id => records.get(id).presentedBounds,
         getParentScrollerId: host => host.parentId,
         getIntermediateScrollerClip: () => undefined,
         estimateScrollerWarmSurfaceCost: () => 1,
@@ -257,7 +251,7 @@ test('shared preparation measures presentation clips without independently paddi
     assert.equal(candidates.get(3).intent, 'cold', 'stationary ancestors do not grant an independent child runway');
     assert.equal(candidates.get(4).visibleBounds.top, 200);
     assert.ok(candidates.get(5).visibleBounds.bottom <= candidates.get(5).visibleBounds.top);
-    assert.equal(candidates.get(4).coverageKey,'|0,0,1000,400',
+    assert.equal(candidates.get(4).coverageKey,'|0,0,1000,800',
         'the actually visible child may enumerate its own bounded retention margin');
     const canvas={dataset:{surfaceContentRevision:'a',surfaceSubmittedRevision:'a',surfaceGeneration:'1',surfacePreparedAt:'9900'}};
     h.pool.canvases.set('test',canvas);
@@ -282,7 +276,7 @@ test('shared preparation measures presentation clips without independently paddi
     assert.ok(events.some(e => e.id === 2 && e.event === 'preparation-branch-recovered'));
 
     const promotions = [];
-    h.pool.onAdmissionScroll = (id, page) => promotions.push([id, page]);
+    h.pool.onAdmissionScroll = (id, foreground) => promotions.push([id, foreground]);
     states.get(3).admissionScrollPending = true;
     states.get(4).admissionScrollPending = true;
     h.prototype.buildWarmScrollerCandidates.call(h.pool, 12040);
@@ -292,4 +286,17 @@ test('shared preparation measures presentation clips without independently paddi
     h.prototype.buildWarmScrollerCandidates.call(h.pool, 12050);
     h.prototype.buildWarmScrollerCandidates.call(h.pool, 12060);
     assert.deepEqual(promotions, [[4, false], [3, false]], 'an earlier displacement is served once on exposure');
+
+    let previous;
+    h.pool.chassis.prepare_surface_hosts = snapshot => {
+        const prepared = sharedSurfaceDecisions(previous ? [previous, snapshot] : [snapshot]).at(-1);
+        previous = snapshot;
+        return prepared;
+    };
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12070);
+    states.get(4).lastMeasuredPresentationScrollY = 600;
+    states.get(4).admissionScrollPending = true;
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12080);
+    h.prototype.buildWarmScrollerCandidates.call(h.pool, 12090);
+    assert.deepEqual(promotions.slice(2), [[4, true]], 'a disjoint scroll in a visible nested host gets foreground service once');
 });

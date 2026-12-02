@@ -43,6 +43,13 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
         );
     }
     for i in 0..2 {
+        let near = crate::engine::surface_preparation::stationary_reach(
+            h.offset[i],
+            h.origin[i],
+            h.content[i],
+            h.viewport[i],
+            s.safety * h.viewport[i],
+        );
         for sign in [-1i8, 1] {
             let mut local = [0., 0.];
             let dir = s.direction[i];
@@ -53,12 +60,11 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
             } else {
                 Tier::NestedVisible
             };
-            let scale = if moving && sign == -dir && dir != 0 {
-                s.reverse
-            } else {
-                s.safety
-            };
-            local[i] = scale * h.viewport[i] * f64::from(sign);
+            let side = usize::from(sign > 0);
+            local[i] = near[side];
+            if moving && sign == -dir && dir != 0 {
+                local[i] = f64::from(sign) * local[i].abs().max(s.reverse * h.viewport[i]);
+            }
             add(tier, local);
         }
     }

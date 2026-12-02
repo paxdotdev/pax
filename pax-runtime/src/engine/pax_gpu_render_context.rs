@@ -1759,58 +1759,32 @@ impl PaxGpuRenderer {
         let mut replay = std::mem::take(&mut *replay_layers);
         replay.sort_unstable();
         replay.dedup();
-        // Legacy native targets retain whole-layer replay. Settled candidates
-        // and web batches share admission/creation's current priority order.
-        let states = self.backends.borrow();
-        let priorities: Vec<_> = replay
-            .iter()
-            .map(|layer| {
-                let Some(RenderLayerState::Ready((target, provider))) = states.get(*layer) else {
-                    return (*layer, 0, false);
-                };
-                let layout = provider();
-                let indices = self.targeted_replay_scope(*layer);
-                let rank = if let Some(indices) = indices {
-                    // A partial initialization can omit earlier host entries;
-                    // physical renderer indices are not installed-plan indices.
-                    replay_identity_priority(
-                        &layout,
-                        indices.into_iter().filter_map(|i| {
-                            target
-                                .renderers
-                                .get(i)
-                                .map(|r| (r.key.as_str(), r.host_signature.as_str()))
-                        }),
-                    )
-                } else {
-                    layout
-                        .surfaces
-                        .iter()
-                        .map(|s| s.replay_priority)
-                        .min()
-                        .unwrap_or(0)
-                };
-                (*layer, rank, target.incremental_initialization)
+        let global = include_lower_priorities || {
+            let states = self.backends.borrow();
+            replay.iter().any(|&layer| {
+                matches!(states.get(layer), Some(RenderLayerState::Ready((target, _)))
+                    if target.incremental_initialization)
             })
+        };
+        if !global {
+            return replay;
+        }
+
+        // Dispatch stops at the first job outside its priority cutoff. Use
+        // exactly its rank here, including when a layer has no installed target.
+        let mut ranked: Vec<_> = replay
+            .iter()
+            .map(|&layer| (self.surface_replay_priority(layer), layer))
             .collect();
-        if include_lower_priorities || priorities.iter().any(|(_, _, global)| *global) {
-            let minimum = priorities
-                .iter()
-                .map(|(_, rank, _)| *rank)
-                .min()
-                .unwrap_or(0);
-            replay.retain(|layer| {
-                let (_, rank, _) = priorities.iter().find(|(id, _, _)| id == layer).unwrap();
-                let selected = include_lower_priorities || *rank <= 0 || *rank == minimum;
-                if !selected {
-                    replay_layers.push(*layer);
-                }
-                selected
-            });
-            replay.sort_by_key(|layer| {
-                let (_, rank, _) = priorities.iter().find(|(id, _, _)| id == layer).unwrap();
-                (*rank, *layer)
-            });
+        ranked.sort_unstable();
+        let minimum = ranked.first().map(|&(rank, _)| rank);
+        replay.clear();
+        for (rank, layer) in ranked {
+            if include_lower_priorities || rank <= 0 || Some(rank) == minimum {
+                replay.push(layer);
+            } else {
+                replay_layers.push(layer);
+            }
         }
         replay
     }
@@ -2832,22 +2806,54 @@ impl RenderContext for PaxGpuRenderer {
     }
 
     fn ordinary_surface_work_drained(&self) -> bool {
-        // A host or asynchronous initializer can introduce a tile whose first
-        // replay has not been selected yet. Leave classification to the planner
-        // whenever it has outstanding assignments (including speculative ones).
-        self.prepare_surface_content
-            && self.changed_layers.borrow().is_empty()
-            && self.ready_layers.borrow().is_empty()
-            && self.replay_layers.borrow().is_empty()
-            && self.pending_layer_initializations.borrow().is_empty()
-            && self.layer_initializations_in_flight.get() == 0
-            && self
-                .backends
-                .borrow()
-                .iter()
-                .all(|state| matches!(state, RenderLayerState::Ready(_)))
-            && self.can_retain_visible_frame()
-            && self.visible_submissions_drained()
+        if !self.can_retain_visible_frame() || !self.visible_submissions_drained() {
+            return false;
+        }
+        let states = self.backends.borrow();
+        // A new layer has no installed layout provider until bootstrap completes.
+        // On ready layers, pending additions can only fill missing identities.
+        // can_retain_visible_frame has already checked every required identity.
+        if states
+            .iter()
+            .any(|state| !matches!(state, RenderLayerState::Ready(_)))
+        {
+            return false;
+        }
+        let changed = self.changed_layers.borrow();
+        let ready = self.ready_layers.borrow();
+        if changed.iter().chain(ready.iter()).any(|&layer| {
+            let Some(RenderLayerState::Ready((_, provider))) = states.get(layer) else {
+                return true;
+            };
+            let layout = provider();
+            layout.active && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
+        }) {
+            return false;
+        }
+        let replay = self.surface_replay.borrow();
+        self.replay_layers.borrow().iter().all(|&layer| {
+            let Some(RenderLayerState::Ready((target, provider))) = states.get(layer) else {
+                return false;
+            };
+            let layout = provider();
+            if !layout.active || layout.surfaces.iter().all(|s| s.replay_priority > 0) {
+                return true;
+            }
+            // A reversal can promote a later batch on this logical layer.
+            // Check every queued physical identity against current host demand.
+            replay
+                .pending_replay_indices(layer)
+                .is_some_and(|mut indices| {
+                    indices.all(|i| {
+                        target.renderers.get(i).is_some_and(|r| {
+                            layout
+                                .surfaces
+                                .iter()
+                                .all(|s| s.replay_priority > 0 || !r.matches_surface(s))
+                        })
+                    })
+                })
+        })
     }
 
     fn visible_submissions_drained(&self) -> bool {
@@ -3510,22 +3516,18 @@ impl RenderContext for PaxGpuRenderer {
             }
             Some(RenderLayerState::Failed) => false,
             Some(RenderLayerState::Ready((target, _))) => {
-                if !target.active {
-                    return false;
+                // Removal edits retained state even while the layer has no lease.
+                // Waking it just to delete would force a replay of its surviving nodes.
+                if target.active {
+                    target.prepare_for_render();
                 }
-                target.prepare_for_render();
-                let candidate_indices = 0..target.renderers.len();
                 let mut removed_indices = Vec::new();
-                for index in candidate_indices {
-                    let Some(renderer) = target.renderers.get_mut(index) else {
-                        continue;
-                    };
-                    if renderer.renderer.remove_node(node_id) {
+                for (index, tile) in target.renderers.iter_mut().enumerate() {
+                    if tile.renderer.remove_node(node_id) {
                         removed_indices.push(index);
                     }
                 }
-                let removed = !removed_indices.is_empty();
-                if removed {
+                if !removed_indices.is_empty() {
                     self.mark_render_surfaces_dirty(layer, removed_indices);
                 }
                 true
@@ -3943,9 +3945,9 @@ mod tests {
             assert!(!renderer.ordinary_surface_work_drained());
             renderer.backends.borrow_mut().clear();
         }
+        // A removed layer's async completion can outlive its last assignment.
         renderer.layer_initializations_in_flight.set(1);
-        assert!(!renderer.ordinary_surface_work_drained());
-        renderer.layer_initializations_in_flight.set(0);
+        assert!(renderer.ordinary_surface_work_drained());
         renderer.replay_layers.borrow_mut().push(0);
         assert!(!renderer.ordinary_surface_work_drained());
     }
@@ -3993,6 +3995,35 @@ mod tests {
         layout.borrow_mut().active = false;
         assert_eq!(renderer.ordinary_layer_priority(0), Some(i32::MAX));
         assert_eq!(renderer.ordinary_layer_priority(1), Some(i32::MAX));
+    }
+
+    #[test]
+    fn inactive_layer_removal_retires_only_the_requested_drawing() {
+        let mut renderer = PaxGpuRenderer::new(|_, _| panic!("removal cannot allocate a surface"))
+            .with_surface_content_preparation();
+        renderer
+            .backends
+            .borrow_mut()
+            .push(RenderLayerState::Ready((
+                LayerTarget::new(Vec::new(), false),
+                Box::pin(|| LayerSurfaceLayout {
+                    active: false,
+                    surfaces: Vec::new(),
+                }),
+            )));
+        let bounds = Rect::new(0.0, 0.0, 10.0, 10.0);
+        assert!(renderer.begin_surface_recording(0));
+        for id in [1, 2] {
+            assert!(renderer.begin_node_with_bounds(0, id, 0, bounds, 0));
+            renderer.fill(0, bounds.to_path(0.1), &pax_runtime_api::Paint::default());
+            assert!(renderer.end_node(0, id));
+        }
+        assert!(renderer.end_surface_recording(0));
+        assert_eq!(renderer.missing_surface_drawings(0, &[1, 2]), Some(vec![]));
+        assert!(renderer.remove_node(0, 1));
+        assert!(renderer.remove_node(0, 1));
+        assert_eq!(renderer.missing_surface_drawings(0, &[1, 2]), Some(vec![1]));
+        assert!(renderer.dirty_render_surfaces.borrow().is_empty());
     }
 
     #[test]
@@ -4501,6 +4532,30 @@ mod tests {
                 .collect();
             assert_eq!(candidates, vec![2, 0]);
             assert!(renderer.take_settled_surface_replays().is_empty());
+
+            // A parked or uninitialized layer cannot precede a runnable warm
+            // tile. The selection cutoff uses the same rank at dispatch.
+            let empty_layout = Box::pin(|| LayerSurfaceLayout {
+                active: false,
+                surfaces: Vec::new(),
+            });
+            renderer.backends.borrow_mut().extend([
+                RenderLayerState::Pending,
+                RenderLayerState::Ready((LayerTarget::new(Vec::new(), false), empty_layout)),
+                RenderLayerState::Failed,
+            ]);
+            for layer in [4, 2, 5, 6, 0] {
+                renderer.defer_surface_replay(layer);
+            }
+            let candidates: Vec<_> = renderer
+                .take_settled_surface_replays()
+                .into_iter()
+                .map(|job| (job.layer, renderer.surface_replay_priority(job.layer)))
+                .collect();
+            assert_eq!(
+                candidates,
+                vec![(2, 2), (0, 4), (4, i32::MAX), (5, i32::MAX), (6, i32::MAX)]
+            );
         }
     }
 

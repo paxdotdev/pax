@@ -29,15 +29,20 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
         }
     };
     for i in 0..2 {
+        // Position a two-radius interval inside the scrollable range.
+        let range = (h.content[i] - h.viewport[i]).max(0.);
+        let position = (h.offset[i] - h.origin[i]).clamp(0., range);
+        let width = (2. * scene.safety * h.viewport[i]).min(range);
+        let low = (position - width / 2.).clamp(0., range - width);
         for sign in [-1i8, 1] {
             let in_front = heading[i] == sign;
-            let scale = if heading[i] == -sign {
-                scene.reverse
-            } else {
-                scene.safety
-            };
             let mut displacement = [0.; 2];
-            displacement[i] = f64::from(sign) * h.viewport[i] * scale;
+            let end = if sign < 0 { low } else { low + width };
+            displacement[i] = end - position;
+            if heading[i] == -sign {
+                displacement[i] =
+                    f64::from(sign) * displacement[i].abs().max(scene.reverse * h.viewport[i]);
+            }
             add(
                 if in_front {
                     Tier::Leading

@@ -20,6 +20,7 @@ fn h(id: Id, parent: Domain, b: Rect, axis: usize, offset: f64) -> Host {
         offset: off,
         origin: [0.; 2],
         basis: [1., 0., 0., 1.],
+        projective: false,
         travel: [0.; 2],
     }
 }
@@ -146,7 +147,7 @@ fn clipped_nested_bands_donation_and_partial_discovery() {
     r.entry(21, 2, 108., 139.); // needs page and horizontal shelf scroll
     r.entry(22, 3, 66., 35.); // needs only the currently visible branch to scroll
     r.entry(23, 1, 30., -65.);
-    r.entry(24, 1, 30., 260.);
+    r.entry(24, 1, 30., 340.); // beyond both the stationary region and mounting lead
     r.expect(20, Tier::Leading);
     r.delete(20);
     r.expect(23, Tier::OtherWarm);
@@ -681,7 +682,7 @@ fn mount_lead_tracks_the_active_heading_and_keeps_the_tile_region() {
         Tier::Leading
     );
     assert_eq!(
-        owner_band(&scene, 272., MOUNT_LEAD_VIEWPORTS),
+        owner_band(&scene, 302., MOUNT_LEAD_VIEWPORTS),
         Tier::Forward
     );
     scene.direction = [0, -1];

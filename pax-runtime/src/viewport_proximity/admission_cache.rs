@@ -262,6 +262,8 @@ pub(crate) struct AdmissionChanges {
     pub(crate) enabled: bool,
     pub(crate) revision: u64,
     forget: Vec<u32>,
+    // Exists only while the indexed startup selector can use an unpublished host.
+    pub(crate) scroller_lifetimes: Option<std::collections::BTreeSet<u32>>,
 }
 impl RuntimeContext {
     pub(crate) fn admission_ancestry_changed(&self) {

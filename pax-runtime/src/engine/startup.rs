@@ -187,6 +187,7 @@ pub struct StartupReport {
 
 impl RuntimeContext {
     pub(super) fn settled_admission(&self) {
+        Mounts::settle_hosts(self);
         let mut state = self.startup.borrow_mut();
         state.awaiting_background_settlement = false;
         self.visible_groups
@@ -2698,6 +2699,50 @@ mod tests {
                 1
             );
         });
+    }
+
+    #[test]
+    fn unpublished_scrollers_track_mount_lifetimes_through_settlement() {
+        let engine = new_engine();
+        let ctx = &engine.runtime_context;
+        let original = crate::ScrollerSurfaceState {
+            viewport_width: 150.,
+            viewport_height: 100.,
+            ..Default::default()
+        };
+        ctx.set_scroller_surface_state(1, original);
+        assert!(ctx.admission_changes.borrow().scroller_lifetimes.is_none());
+        engine.enable_indexed_mounts(0.);
+        let changed = || {
+            ctx.admission_changes
+                .borrow()
+                .scroller_lifetimes
+                .as_ref()
+                .unwrap()
+                .iter()
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(changed(), [1]);
+        ctx.settled_admission();
+        assert!(changed().is_empty());
+        ctx.set_scroller_surface_state(
+            1,
+            crate::ScrollerSurfaceState {
+                viewport_width: 200.,
+                ..original
+            },
+        );
+        assert!(changed().is_empty());
+        ctx.set_scroller_surface_state(7, original);
+        ctx.remove_scroller_surface_state(1);
+        ctx.set_scroller_surface_state(1, original);
+        ctx.remove_scroller_surface_state(7);
+        assert_eq!(changed(), [1, 7]);
+        ctx.settled_admission();
+        assert!(changed().is_empty());
+        assert!(ctx.get_scroller_surface_state(1).is_some());
+        assert!(ctx.get_scroller_surface_state(7).is_none());
     }
 
     #[test]

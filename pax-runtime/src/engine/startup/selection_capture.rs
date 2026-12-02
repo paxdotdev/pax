@@ -33,7 +33,7 @@ pub(in crate::engine) struct Footprint {
     pub(in crate::engine) clip: Option<[f64; 4]>,
     // Translation from this sample's window coordinates into the host's
     // indexed coordinates. The next browser observation can already be newer.
-    host_bias: [f64; 2],
+    pub(in crate::engine) host_bias: [f64; 2],
 }
 impl Footprint {
     pub(in crate::engine) fn host_bounds(&self) -> Option<Rect> {

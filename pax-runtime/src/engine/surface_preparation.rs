@@ -42,9 +42,9 @@ impl Default for PreparationPolicy {
         Self {
             horizon_ms: 250.0,
             max_viewports: 6.0,
-            safety_viewports: 0.5,
+            safety_viewports: 1.0,
             reversal_viewports: 1.0,
-            retention_viewports: 1.0,
+            retention_viewports: 1.5,
             reserve_viewports: 6.0,
             reserve_tail_ms: 1500.0,
         }
@@ -285,14 +285,13 @@ fn swept_intersection(clips: &[MovingClip]) -> CoverageRect {
             .map(|c| translated(c.rect, c.delta, t))
             .reduce(intersect)
             .unwrap();
-        // At entry/exit, a zero-width edge still bounds the immediately adjacent
-        // nonempty interval. Excluding it loses the leading edge of the sweep.
-        if r.right >= r.left && r.bottom >= r.top {
-            out.left = out.left.min(r.left);
-            out.top = out.top.min(r.top);
-            out.right = out.right.max(r.right);
-            out.bottom = out.bottom.max(r.bottom);
-        }
+        // The feasible interval already establishes overlap. Its endpoints
+        // bound the adjacent visible pixels, even if evaluating a crossing
+        // rounds the touching edges a fraction of a pixel apart.
+        out.left = out.left.min(r.left);
+        out.top = out.top.min(r.top);
+        out.right = out.right.max(r.right);
+        out.bottom = out.bottom.max(r.bottom);
     }
     if out.has_area() {
         out
@@ -394,13 +393,17 @@ fn trajectory(
         delta: motion,
     }];
     for (h, delta) in chain.iter().zip(deltas) {
-        clips.push(MovingClip {
-            rect: h.geometry.bounds,
-            delta: motion,
-        });
-        if let Some(rect) = h.intermediate_clip {
+        // Translation distributes over intersection. A host and its intervening
+        // clip share the ancestor motion, as do adjacent nonmoving ancestors.
+        let aperture = h
+            .intermediate_clip
+            .map_or(h.geometry.bounds, |clip| intersect(h.geometry.bounds, clip));
+        let last = clips.last_mut().unwrap();
+        if last.delta == motion {
+            last.rect = intersect(last.rect, aperture);
+        } else {
             clips.push(MovingClip {
-                rect,
+                rect: aperture,
                 delta: motion,
             });
         }
@@ -412,6 +415,24 @@ fn trajectory(
         clip.delta = [motion[0] - clip.delta[0], motion[1] - clip.delta[1]];
     }
     clips
+}
+
+// A symmetric margin has a fixed total width. At an end of a finite pane,
+// shift the unused part to the side that can scroll.
+pub(super) fn stationary_reach(
+    offset: f64,
+    origin: f64,
+    extent: f64,
+    viewport: f64,
+    radius: f64,
+) -> [f64; 2] {
+    let range = (extent - viewport).max(0.0);
+    let before = (offset - origin).clamp(0.0, range);
+    let after = range - before;
+    [
+        -before.min(radius + (radius - after).max(0.0)),
+        after.min(radius + (radius - before).max(0.0)),
+    ]
 }
 
 fn clamped_travel(host: &PreparationHost, axis: usize, travel: f64) -> f64 {
@@ -556,13 +577,17 @@ pub fn prepare_hosts(
                         };
                         reserve.push((trajectory(&chain, viewport, &deltas), age));
                     }
-                    for sign in [-1.0, 1.0] {
-                        for (span, paths) in [
-                            (policy.safety_viewports, &mut safety),
-                            (policy.retention_viewports, &mut retention),
-                        ] {
-                            let travel =
-                                clamped_travel(h, axis, sign * span * h.geometry.viewport[axis]);
+                    for (span, paths) in [
+                        (policy.safety_viewports, &mut safety),
+                        (policy.retention_viewports, &mut retention),
+                    ] {
+                        for travel in stationary_reach(
+                            h.geometry.offset[axis],
+                            h.content_origin[axis],
+                            h.content[axis],
+                            h.geometry.viewport[axis],
+                            span * h.geometry.viewport[axis],
+                        ) {
                             if travel.abs() <= 0.001 {
                                 continue;
                             }
@@ -860,7 +885,7 @@ mod tests {
             ),
             (
                 3,
-                host(3, Some(1), r(0.0, 500.0, 400.0, 200.0), [5000.0, 200.0]),
+                host(3, Some(1), r(0.0, 1050.0, 400.0, 200.0), [5000.0, 200.0]),
             ),
         ]);
         let p = prepare_hosts(
@@ -877,15 +902,15 @@ mod tests {
         );
         // A shelf beyond safety is enumerated only for retaining old content.
         assert_eq!(
-            p[&3].rank(r(0.0, 500.0, 400.0, 100.0), false).0,
+            p[&3].rank(r(0.0, 1050.0, 400.0, 100.0), false).0,
             Coverage::OutsidePreparation
         );
         assert_eq!(
-            p[&3].rank(r(0.0, 500.0, 400.0, 100.0), true).0,
+            p[&3].rank(r(0.0, 1050.0, 400.0, 100.0), true).0,
             Coverage::FartherPreparation
         );
         assert_eq!(
-            p[&3].rank(r(450.0, 500.0, 100.0, 100.0), true).0,
+            p[&3].rank(r(450.0, 1050.0, 100.0, 100.0), true).0,
             Coverage::OutsidePreparation
         );
         assert_eq!(
@@ -922,6 +947,59 @@ mod tests {
         assert_eq!(p[&2].deadline(r(0.0, 400.0, 100.0, 100.0)), Some(100.0));
         assert_eq!(p[&2].deadline(r(500.0, 400.0, 100.0, 100.0)), None);
     }
+    #[test]
+    fn equal_motion_clips_keep_the_full_sweep_and_tile_entry_times() {
+        let viewport = r(0., 0., 100., 80.);
+        let outer = host(1, None, viewport, [200., 300.]);
+        let mut inner = host(2, Some(1), r(-12., 50., 180., 80.), [400., 400.]);
+        inner.intermediate_clip = Some(r(10., 40., 110., 130.));
+        let mut content = host(3, Some(2), r(15., 65., 160., 45.), [400., 400.]);
+        for clip in [r(20., 60., 55., 35.), r(250., 60., 35., 35.)] {
+            content.intermediate_clip = Some(clip);
+            for travel in [[0., 0.], [0., 75.], [40., -20.]] {
+                let compact = trajectory(
+                    &[&outer, &inner, &content],
+                    viewport,
+                    &[travel, [0.; 2], [0.; 2]],
+                );
+                assert_eq!(compact.len(), if travel == [0.; 2] { 1 } else { 2 });
+                let case = |rect, delta| MovingClip { rect, delta };
+                let separate = [
+                    case(viewport, travel),
+                    case(outer.geometry.bounds, travel),
+                    case(inner.geometry.bounds, [0.; 2]),
+                    case(inner.intermediate_clip.unwrap(), [0.; 2]),
+                    case(content.geometry.bounds, [0.; 2]),
+                    case(clip, [0.; 2]),
+                ];
+                assert_eq!(swept_intersection(&compact), swept_intersection(&separate));
+                for y in (0..160).step_by(7) {
+                    for x in (0..160).step_by(7) {
+                        let tile = r(f64::from(x), f64::from(y), 13., 11.);
+                        assert_eq!(
+                            intersection_start(&compact, tile),
+                            intersection_start(&separate, tile)
+                        );
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn nested_scroll_enumerates_tiles_exposed_just_before_the_shelf_leaves() {
+        let viewport = r(0., 0., 320., 240.);
+        let outer = host(1, None, viewport, [320., 2000.]);
+        let shelf = host(2, Some(1), r(0., 269., 320., 120.), [2000., 120.]);
+        let tile = r(512., 256., 256., 256.);
+        let sweep =
+            PreparedHost::observed_exposure(&[&outer, &shelf], viewport, &[[0., 750.], [400., 0.]]);
+        // Halfway through the gesture, the exposed content reaches x=520
+        // and the shelf still has 14 visible pixels of height.
+        assert!(sweep.intersects(tile));
+        assert!(sweep.bounds.intersects(tile), "{:?}", sweep.bounds);
+        assert!(!sweep.intersects(r(768., 256., 256., 256.)));
+    }
+
     #[test]
     fn thin_child_crossing_between_endpoints_is_not_missed() {
         let clips = [
@@ -980,6 +1058,19 @@ mod tests {
     }
 
     #[test]
+    fn stationary_interval_moves_inside_a_finite_pane() {
+        // A signed content origin and native overscroll use the nearest reachable pose.
+        let reach = |at| stationary_reach(at, -100., 1100., 100., 100.);
+        assert_eq!(reach(-140.), [0., 200.]);
+        assert_eq!(reach(-90.), [-10., 190.]);
+        assert_eq!(reach(400.), [-100., 100.]);
+        assert_eq!(reach(890.), [-190., 10.]);
+        assert_eq!(reach(950.), [-200., 0.]);
+        assert_eq!(stationary_reach(15., 0., 150., 100., 100.), [-15., 35.]);
+        assert_eq!(stationary_reach(12., 0., 90., 100., 100.), [0., 0.]);
+    }
+
+    #[test]
     fn exact_tile_boundary_has_idle_coverage_and_pause_does_not_remove_it() {
         let hosts =
             BTreeMap::from([(1, host(1, None, r(0.0, 0.0, 400.0, 640.0), [400.0, 5000.0]))]);
@@ -997,7 +1088,20 @@ mod tests {
             Coverage::StationaryNear
         );
         assert_eq!(
-            p[&1].rank(r(0.0, 1280.0, 400.0, 640.0), true).0,
+            p[&1].rank(r(0.0, 1280.0, 400.0, 640.0), false).0,
+            Coverage::StationaryNear
+        );
+        let retained_edge = r(0.0, 1920.0, 400.0, 640.0);
+        assert_eq!(
+            p[&1].rank(retained_edge, false).0,
+            Coverage::OutsidePreparation
+        );
+        assert_eq!(
+            p[&1].rank(retained_edge, true).0,
+            Coverage::FartherPreparation
+        );
+        assert_eq!(
+            p[&1].rank(r(0.0, 2560.0, 400.0, 640.0), true).0,
             Coverage::OutsidePreparation
         );
     }
@@ -1242,14 +1346,14 @@ mod tests {
             Coverage::StationaryNear
         );
         assert_eq!(
-            p[&1].rank(r(20.0, 260.0, 200.0, 20.0), false).0,
+            p[&1].rank(r(20.0, 495.0, 200.0, 20.0), false).0,
             Coverage::OutsidePreparation
         );
         assert_eq!(
-            p[&1].rank(r(20.0, 260.0, 200.0, 20.0), true).0,
+            p[&1].rank(r(20.0, 495.0, 200.0, 20.0), true).0,
             Coverage::FartherPreparation
         );
-        assert_eq!(p[&1].prepared, r(0.0, 0.0, 400.0, 600.0));
+        assert_eq!(p[&1].prepared, r(0.0, 0.0, 400.0, 1000.0));
     }
 }
 

@@ -221,7 +221,9 @@ treating provisional layout bounds as measured content.
 
 On the WebGPU first-viewport path, newly added native text and canvas artwork
 can appear on different frames while a component is mounting. Once presented,
-placement and hit geometry follow the displayed scene. Slow fonts, required
+placement and hit geometry follow the displayed scene. Wrap a card in one `Link`
+to let clicks on a displayed child bubble to it. Once the visible tiles are
+ready, offscreen redraws can wait until after publication. Slow fonts, required
 measurement subtrees, and expensive mount handlers can still delay readiness.
 Incremental mounting is not a strict frame-time guarantee.
 

@@ -82,17 +82,18 @@ export class BackgroundAdmission {
     }
     enableInput() { this.input = true; }
     private get hasScrollInput() { return this.viewportOrder === 'interactive'; }
-    observedScroll(id: number, page: boolean) {
-        if (!this.input || this.hasScrollInput || this.phase !== 'draining') return;
-        // Any moved viewport can expose unmounted content, including a nested
-        // scrollbar jump. Gesture ownership separately controls the work allowance.
+    /** Once interactive, further position observations cannot promote admission again. */
+    observedScroll(id: number, foreground: boolean): boolean {
+        if (!this.input || this.phase !== 'draining') return false;
+        if (this.hasScrollInput) return true;
         if (this.viewportOrder === 'initial') {
             this.chassis.prioritize_background_owners();
             this.viewportOrder = 'observed';
         }
-        if (page || (id === this.gestureHost && performance.now() - this.gestureAt <= 500)) {
+        if (foreground || (id === this.gestureHost && performance.now() - this.gestureAt <= 500)) {
             this.viewportOrder = 'interactive';
         }
+        return this.hasScrollInput;
     }
     frame(epoch: number, timestamp: number) {
         this.epoch = epoch;

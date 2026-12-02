@@ -991,6 +991,22 @@ impl RuntimeContext {
         Rc::clone(&self.screenshot_map)
     }
 
+    pub(crate) fn track_mount_scroller_lifetimes(&self) {
+        self.admission_changes.borrow_mut().scroller_lifetimes = Some(
+            self.scroller_surface_states
+                .borrow()
+                .keys()
+                .copied()
+                .collect(),
+        );
+    }
+
+    fn scroller_lifetime_changed(&self, id: u32) {
+        if let Some(changes) = &mut self.admission_changes.borrow_mut().scroller_lifetimes {
+            changes.insert(id);
+        }
+    }
+
     /// Remember browser-owned scroller state for native compositing and scroll transforms.
     pub fn set_scroller_surface_state(
         &self,
@@ -1002,6 +1018,7 @@ impl RuntimeContext {
             use std::collections::hash_map::Entry;
             match states.entry(id) {
                 Entry::Vacant(slot) => {
+                    self.scroller_lifetime_changed(id);
                     slot.insert(MountedScroller {
                         state,
                         #[cfg(feature = "designtime")]
@@ -1100,7 +1117,12 @@ impl RuntimeContext {
 
     /// Remove cached scroller surface state.
     pub fn remove_scroller_surface_state(&self, id: u32) {
-        borrow_mut!(self.scroller_surface_states).remove(&id);
+        if borrow_mut!(self.scroller_surface_states)
+            .remove(&id)
+            .is_some()
+        {
+            self.scroller_lifetime_changed(id);
+        }
         self.invalidate_scroll_input(id);
         self.invalidate_viewport_presentation();
         self.mark_layer_canvas_plans_dirty();
@@ -1645,9 +1667,9 @@ impl RuntimeContext {
     }
 
     pub(crate) fn mark_viewport_occlusion_dirty(&self) {
-        // Displayed input also captures the viewport. Keep its independent
-        // invalidation even when the compositor can retain paint order.
-        self.invalidate_input_topology(None);
+        // A viewport change invalidates live query bounds. Displayed input
+        // reads the viewport and tracks per-node geometry independently.
+        self.scene_geometry.borrow_mut().input.topology_dirty = true;
         self.occlusion_dirty.set(true);
         self.occlusion_state.borrow_mut().viewport_changed = true;
         self.mark_lighting_topology_dirty();

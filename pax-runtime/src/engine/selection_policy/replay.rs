@@ -16,6 +16,7 @@ struct RawHost {
     viewport: [f64; 2],
     offset: [f64; 2],
     observed: [f64; 2],
+    projection: Option<[f64; 16]>,
     basis: [f64; 4],
     content: [f64; 2],
     content_origin: [f64; 2],
@@ -127,6 +128,7 @@ fn decode_obs(o: &Observation) -> (Scene, BTreeMap<Id, [f64; 2]>) {
                 origin: h.content_origin,
                 offset: h.offset,
                 basis: h.basis,
+                projective: h.projection.is_some(),
                 travel: [0., 0.],
             },
         );
@@ -480,6 +482,7 @@ fn captured_pose_survives_a_new_observation_and_old_recordings_keep_their_basis(
             content: [1440., 7000.],
             origin: [0.; 2],
             basis: [1., 0., 0., 1.],
+            projective: false,
             travel: [0.; 2],
         },
     );

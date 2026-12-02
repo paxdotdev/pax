@@ -66,8 +66,8 @@ struct Scroll {
 #[derive(Clone)]
 struct Node {
     identity: InputIdentity,
-    // Weak ownership is used only during dispatch validation, never geometry
-    // queries. It also distinguishes a new ExpandedNode reusing an ID/epoch.
+    // Capture and dispatch can validate the original incarnation. Geometry
+    // queries use only the immutable values below.
     mounted: Weak<ExpandedNode>,
     parent: Option<usize>,
     template_parent: Option<usize>,
@@ -98,22 +98,23 @@ struct Node {
 }
 
 impl Node {
-    fn live_for_recapture(&self, ctx: &RuntimeContext) -> Option<Rc<ExpandedNode>> {
-        if let Some(node) = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(self.identity.id)) {
+    fn capture_source(&self, ctx: &RuntimeContext) -> Option<Rc<ExpandedNode>> {
+        let id = ExpandedNodeIdentifier(self.identity.id);
+        if let Some(node) = ctx.get_expanded_node_by_eid(id) {
             return Some(node);
         }
-        // A projected if/for is kept alive by its slot owner, not the mounted
-        // node cache. It is still a lexical link in this unchanged topology.
-        // This lookup is for refreshing records, never for dispatching input.
+        // Projection keeps a flattened if/for in lexical event routes even
+        // though it has no mounted entry. Capture may read that same controller
+        // while membership is unchanged. Dispatch validates recipients separately.
         if !self.flattened_slot_controller {
             return None;
         }
-        let node = self.mounted.upgrade()?;
-        (node.attached.get() == 0
-            && node.mount_epoch.get() == self.identity.mount_epoch
-            && node.instance_node.borrow().base().flags().invisible_to_slot
-            && !node.is_render_source())
-        .then_some(node)
+        self.mounted.upgrade().filter(|node| {
+            node.attached.get() == 0
+                && node.mount_epoch.get() == self.identity.mount_epoch
+                && borrow!(node.instance_node).base().flags().invisible_to_slot
+                && !node.is_render_source()
+        })
     }
 
     fn payload_bytes(&self) -> usize {
@@ -204,12 +205,6 @@ impl std::ops::Index<usize> for InputNodes {
 }
 
 impl CapturedInputView {
-    #[cfg(test)]
-    pub(crate) fn shares_record(&self, other: &Self, id: ExpandedNodeIdentifier) -> bool {
-        let index = id.to_u32() as usize;
-        Rc::ptr_eq(&self.nodes[index], &other.nodes[index])
-    }
-
     fn target_at(&self, index: usize) -> CapturedInputTarget {
         CapturedInputTarget {
             identity: self.nodes[index].identity.in_view(self.view),
@@ -252,6 +247,16 @@ impl CapturedInputView {
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
+
+    #[cfg(test)]
+    pub(crate) fn shares_record(&self, other: &Self, id: ExpandedNodeIdentifier) -> bool {
+        let key = id.to_u32() as usize;
+        self.nodes
+            .get(key)
+            .zip(other.nodes.get(key))
+            .is_some_and(|(a, b)| Rc::ptr_eq(a, b))
+    }
+
     pub fn payload_bytes(&self) -> usize {
         self.payload_bytes
     }
@@ -1451,7 +1456,6 @@ pub(crate) struct InputCaptureRecord {
 
 impl RuntimeContext {
     pub(crate) fn capture_input_record(&self, node: &Rc<ExpandedNode>) -> InputCaptureRecord {
-        let viewport = self.shared_globals().viewport.get();
         let instance = borrow!(node.instance_node);
         let shape = instance.prepare_hit_shape(&node);
 
@@ -1503,7 +1507,7 @@ impl RuntimeContext {
                 )
                 .bounds
             })
-            .unwrap_or(viewport.bounds);
+            .unwrap_or_else(|| self.shared_globals().viewport.get().bounds);
         let projected = node.presentation_transform_and_bounds.get();
         let record = Node {
             identity: InputIdentity {
@@ -1709,7 +1713,7 @@ impl InputPublisher {
                 let Some(old) = previous.nodes.get(id as usize) else {
                     continue;
                 };
-                let Some(node) = old.live_for_recapture(ctx) else {
+                let Some(node) = old.capture_source(ctx) else {
                     return self.capture_topology(ctx, limits, None);
                 };
                 if old.mounted.ptr_eq(&Rc::downgrade(&node))
@@ -1726,7 +1730,11 @@ impl InputPublisher {
                 }
                 dirty.insert(id);
             }
-            if dirty.is_empty() && poses.is_empty() {
+            let viewport = ctx.shared_globals().viewport.get().bounds;
+            if dirty.is_empty()
+                && poses.is_empty()
+                && viewport == (previous.viewport.width, previous.viewport.height)
+            {
                 return Ok(previous);
             }
             let mut next = (*previous).clone();
@@ -1740,7 +1748,7 @@ impl InputPublisher {
                 let Some(old) = previous.nodes.get(id as usize) else {
                     continue;
                 };
-                let Some(node) = old.live_for_recapture(ctx) else {
+                let Some(node) = old.capture_source(ctx) else {
                     return self.capture_topology(ctx, limits, None);
                 };
                 let updated = self.record(ctx, &node)?;
@@ -1764,8 +1772,7 @@ impl InputPublisher {
                 record.exit |= old.retained_exit;
                 next.nodes.0.insert(id as usize, Rc::new(record));
             }
-            let viewport = ctx.shared_globals().viewport.get();
-            next.viewport = pax_runtime_api::Viewport::new(viewport.bounds.0, viewport.bounds.1);
+            next.viewport = pax_runtime_api::Viewport::new(viewport.0, viewport.1);
             #[cfg(feature = "3d")]
             {
                 next.spatial_possible = ctx.shared_globals().renderer_is_gpu

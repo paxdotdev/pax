@@ -3,6 +3,7 @@
 mod activity;
 mod indexed;
 pub(in crate::engine) mod live;
+mod pending_hosts;
 mod reference;
 mod regions;
 #[cfg(any(test, feature = "scroll-selection-shadow"))]
@@ -63,6 +64,7 @@ struct Host {
     content: [f64; 2],
     origin: [f64; 2],
     basis: [f64; 4],
+    projective: bool,
     travel: [f64; 2],
 }
 impl Host {

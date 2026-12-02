@@ -57,6 +57,7 @@ pub(in crate::engine) enum Unit {
 pub(in crate::engine) struct Mounts {
     index: Indexed,
     meter: Service,
+    pending_hosts: super::pending_hosts::PendingHosts,
     base: Scene,
     demand: Rc<ViewportDemand>,
     activity: Activity,
@@ -114,6 +115,7 @@ impl Mounts {
             check_limit: 0,
             check_stride: 1,
             meter: Default::default(),
+            pending_hosts: Default::default(),
             counts: Default::default(),
             overflow: Default::default(),
         }
@@ -143,6 +145,7 @@ impl Mounts {
         observed: &[(Id, [f64; 2])],
         horizon: f64,
     ) {
+        self.pending_hosts.observed(hosts);
         let mut scene = Scene::new(rect(viewport));
         for (&id, h) in hosts {
             let g = &h.geometry;
@@ -161,6 +164,7 @@ impl Mounts {
                     content: h.content,
                     origin: h.content_origin,
                     basis: g.basis,
+                    projective: g.projection.is_some(),
                     travel: [0.; 2],
                 },
             );
@@ -179,6 +183,34 @@ impl Mounts {
         self.horizon = horizon;
         self.new_scene = true;
     }
+    pub(in crate::engine) fn settle_hosts(ctx: &RuntimeContext) {
+        let ids = {
+            let mut state = ctx.startup.borrow_mut();
+            if !state.accepts_mount_input() {
+                return;
+            }
+            let Some(live) = state.live_mounts.as_mut() else {
+                return;
+            };
+            let mut signals = ctx.admission_changes.borrow_mut();
+            if let Some(changes) = &mut signals.scroller_lifetimes {
+                for id in std::mem::take(changes) {
+                    let pending = !live.base.hosts.contains_key(&id)
+                        && ctx.get_scroller_surface_state(id).is_some();
+                    live.new_scene |= live.pending_hosts.lifetime_changed(id, pending);
+                }
+            }
+            live.pending_hosts.ids().collect::<Vec<_>>()
+        };
+        // A clip provider may synchronously read other properties. Keep the
+        // live scheduler available during those reads, as it is during mount.
+        for id in ids {
+            let sample = super::pending_hosts::Sample::capture(ctx, id);
+            if let Some(live) = ctx.startup.borrow_mut().live_mounts.as_mut() {
+                live.new_scene |= live.pending_hosts.update(id, sample);
+            }
+        }
+    }
     pub(in crate::engine) fn begin_grant(&mut self) {
         self.meter.begin_grant();
         self.counts.grant_count += 1;
@@ -193,9 +225,9 @@ impl Mounts {
                 .any(|h| h.travel != [0., 0.])
         {
             let demand = self.demand_at(self.now());
-            let next = &demand.scene;
-            if &self.index.scene != next {
-                self.index.observe(next.clone());
+            let next = self.pending_hosts.mount_scene(&demand.scene);
+            if self.index.scene != *next {
+                self.index.observe(next.into_owned());
                 self.meter.observe(&self.index.scene);
             }
             self.new_scene = false;
@@ -607,7 +639,12 @@ impl crate::PaxEngine {
         }
     }
     pub fn enable_indexed_mounts(&self, at: f64) {
-        self.runtime_context.startup.borrow_mut().live_mounts = Some(Mounts::new(at));
+        let ctx = &self.runtime_context;
+        let mut state = ctx.startup.borrow_mut();
+        if state.accepts_mount_input() {
+            ctx.track_mount_scroller_lifetimes();
+        }
+        state.live_mounts = Some(Mounts::new(at));
     }
     pub fn mount_scroll_intent(&self, host: Option<u32>, dx: f64, dy: f64) {
         let mut state = self.runtime_context.startup.borrow_mut();

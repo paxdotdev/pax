@@ -537,7 +537,9 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 try { job(); } finally { finishEngineTurn(chassis, mount); }
             });
             groups = new AdmissionGroups(chassis, nativePool);
-            nativePool.onAdmissionScroll = (id, page) => admission?.observedScroll(id, page);
+            nativePool.onAdmissionScroll = (id, foreground) => {
+                if (admission?.observedScroll(id, foreground)) nativePool.onAdmissionScroll = undefined;
+            };
         }
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
             () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups);

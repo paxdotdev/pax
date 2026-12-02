@@ -27,14 +27,15 @@ test('a held submission lends bounded time across refreshes and settlement repay
     const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
     assert.equal(parkVisibleGroups, false, 'keep groups for scheduling and present ready output');
     admission.begin();
-    admission.observedScroll(17, false);
+    assert.equal(admission.observedScroll(17, false), false);
     assert.equal(viewportRequests, 0);
     admission.enableInput(); admission.frame(1, now);
     admission.observedScroll(17, false); admission.observedScroll(18, false);
     assert.equal(viewportRequests, 1, 'a nested offset change enables viewport order without a gesture');
     admission.waitingForSubmission();
     assert.deepEqual(grants, [], 'programmatic movement keeps the foreground animation allowance');
-    admission.observedScroll(4, true);
+    assert.equal(admission.observedScroll(4, true), true, 'the host can stop tracking first exposure');
+    assert.equal(admission.observedScroll(17, false), true);
     assert.equal(viewportRequests, 1);
     const wait = epoch => {admission.frame(epoch, now); admission.waitingForSubmission();};
     sharedWorkBudget.remaining = 0.75; wait(1);

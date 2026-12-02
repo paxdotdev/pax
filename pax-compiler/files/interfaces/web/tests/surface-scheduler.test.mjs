@@ -72,7 +72,57 @@ test('a viewport jump resets canvas prediction and the next scroll establishes i
         prepare(0,0), prepare(16,50), prepare(32,900), prepare(48,925),
     ]);
     assert.deepEqual(landing[0].prepared, sharedSurfaceDecisions([prepare(32,900)])[0][0].prepared);
+    assert.equal(landing[0].disjointScroll, true);
+    assert.equal(next[0].disjointScroll, undefined, 'incremental movement does not repeat the jump');
     assert.ok(next[0].prepared[3] > landing[0].prepared[3] + 25);
+});
+
+test('a scrollbar replaces the clipped visible content at the exact page boundary', () => {
+    const prepare = (now, top, y) => ({version: 1, now, viewport: [0,0,100,100], hosts: [
+        {id: 1, parent: null, bounds: [0,0,100,100], viewport: [100,100], content: [100,1000],
+            offset: [0,0], observed: [0,0], basis: [1,0,0,1], active: true, geometry: 'page'},
+        {id: 2, parent: 1, bounds: [0,top,100,top+100], viewport: [100,100], content: [100,1000],
+            offset: [0,y], observed: [0,y], basis: [1,0,0,1], active: true, geometry: 'shelf'},
+    ]});
+    for (const top of [0, 68]) {
+        const height = 100 - top;
+        const [,overlap,landing] = sharedSurfaceDecisions([
+            prepare(0, top, 0), prepare(16, top, height - 0.25), prepare(32, top, 2 * height - 0.25),
+        ]);
+        assert.equal(overlap[1].disjointScroll, undefined);
+        assert.equal(landing[1].disjointScroll, true);
+        assert.deepEqual(landing[1].returnRegion, overlap[1].required);
+        assert.equal(landing[0].disjointScroll, undefined);
+    }
+    // Both clipped strips changed when layout moved the shelf across the screen.
+    // Its own one-pixel scroll did not move one strip onto the other.
+    const [,layout] = sharedSurfaceDecisions([prepare(0, -80, 0), prepare(16, 80, 1)]);
+    assert.equal(layout[1].disjointScroll, undefined);
+    assert.equal(layout[1].returnRegion, undefined);
+});
+
+test('smoothly replacing a clipped viewport earns the same mount allowance as a jump', () => {
+    const prepare = (now, y, top = 60, trackMountExposure = true, width = 100) => ({
+        version: 1, now, trackMountExposure, viewport: [0,0,100,100], hosts: [{
+            id: 1, parent: null, bounds: [0,top,width,top+100], viewport: [width,100],
+            content: [width,1500], offset: [0,y], observed: [0,y], basis: [1,0,0,1],
+            active: true, geometry: 'shelf',
+        }],
+    });
+    const decisions = frames => sharedSurfaceDecisions(frames).map(([p]) => p);
+    const smooth = decisions([0,17,14,30,39,40,44].map((y,i) => prepare(i*16,y)));
+    assert.deepEqual(smooth.map(p => p.disjointScroll === true), [false,false,false,false,false,true,false]);
+    assert.ok(smooth.every(p => p.returnRegion === undefined), 'each displayed tile still overlaps its predecessor');
+    assert.equal(decisions([prepare(0,0),prepare(16,40)])[1].disjointScroll, true);
+    for (const frames of [
+        [prepare(0,0),prepare(16,25),prepare(32,25,120),prepare(48,40),prepare(64,58)],
+        [prepare(0,0),prepare(16,25),prepare(32,25,60,true,80),prepare(48,40,60,true,80)],
+        [prepare(0,0),prepare(16,25),prepare(32,39,60,false),prepare(48,55)],
+        [prepare(0,0),prepare(16,20),prepare(32,20,-60),prepare(48,21,-60)],
+    ]) {
+        assert.ok(decisions(frames).every(p => p.disjointScroll === undefined),
+            'hidden hosts, a changed coordinate space, finished tracking, and ancestor-only travel reset or preserve overlap');
+    }
 });
 
 test('only current submitted tiles in the last disjoint viewport can survive a return', () => {
@@ -89,7 +139,13 @@ test('only current submitted tiles in the last disjoint viewport can survive a r
     const [,,held] = sharedSurfaceDecisions([...atLanding, schedule(16)]);
     assert.deepEqual(held.ranks.map(r => r.coverage), [0,8,7,7,7]);
     assert.deepEqual(held.admitted, [0,1]);
-    for (const observation of [prepare(6000,900), prepare(25,900,120), prepare(25,1800)]) {
+    const reading = [...atLanding, prepare(60000,900)];
+    const afterReading = sharedSurfaceDecisions([...reading, schedule(60000)]).at(-1);
+    assert.deepEqual(afterReading.ranks.map(r => r.coverage), [0,8,7,7,7]);
+    assert.deepEqual(afterReading.admitted, [0,1]);
+    const pressure = sharedSurfaceDecisions([...reading, {...schedule(60000), capacity: 1}]).at(-1);
+    assert.deepEqual(pressure.admitted, [0], 'the current view owns the last slot');
+    for (const observation of [prepare(8,900), prepare(25,900,120), prepare(25,1800)]) {
         const results = sharedSurfaceDecisions([...atLanding, observation, schedule(observation.now)]);
         assert.equal(results.at(-1).ranks[1].coverage, 7);
     }
@@ -106,13 +162,17 @@ test('nested shelves retain their own last exposure across unrelated jumps', () 
     const moves = [prepare(0,0), prepare(16,900), prepare(32,1800)];
     const [initial, landing, next, removed] = sharedSurfaceDecisions([...moves, prepare(48,0,false)]);
     assert.equal(initial[1].returnRegion, undefined);
+    assert.deepEqual(landing.map(p => p.disjointScroll), [true, undefined, undefined],
+        'only the scroller that moved between two visible nonoverlapping views replaced its contents');
     assert.deepEqual(landing[1].returnRegion, initial[1].required);
     assert.equal(landing[2].returnRegion, undefined);
     assert.deepEqual(next[1].returnRegion, initial[1].required);
     assert.deepEqual(next[2].returnRegion, landing[2].required);
-    const expired = sharedSurfaceDecisions([...moves, prepare(5017, 1800)]).at(-1);
-    assert.equal(expired[1].returnRegion, undefined);
-    assert.deepEqual(expired[2].returnRegion, landing[2].required);
+    for (const now of [5017, 60000]) {
+        const resting = sharedSurfaceDecisions([...moves, prepare(now, 1800)]).at(-1);
+        assert.equal(resting[1].returnRegion, undefined);
+        assert.deepEqual(resting[2].returnRegion, landing[2].required);
+    }
     assert.deepEqual(removed.map(p => p.id), [1]);
 });
 
@@ -159,10 +219,10 @@ test('safety survives idle boundaries; retention reuses ready content but yields
     const candidates=[
         {id:'visible',owner:1,rect:[0,500,100,600],retained:true,ready:true,pixels:10000},
         {id:'safety',owner:1,rect:[0,600,100,650],retained:false,ready:false,pixels:5000},
-        {id:'retained',owner:1,rect:[0,660,100,690],retained:true,ready:true,pixels:3000},
-        {id:'cold',owner:1,rect:[0,410,100,440],retained:false,ready:false,pixels:3000},
-        {id:'unsubmitted',owner:1,rect:[0,410,100,440],retained:true,ready:false,pixels:3000},
-        {id:'too-far',owner:1,rect:[0,710,100,740],retained:true,ready:true,pixels:3000},
+        {id:'retained',owner:1,rect:[0,710,100,740],retained:true,ready:true,pixels:3000},
+        {id:'cold',owner:1,rect:[0,360,100,390],retained:false,ready:false,pixels:3000},
+        {id:'unsubmitted',owner:1,rect:[0,360,100,390],retained:true,ready:false,pixels:3000},
+        {id:'too-far',owner:1,rect:[0,760,100,790],retained:true,ready:true,pixels:3000},
     ];
     const schedule=capacity=>({version:2,now:5000,capacity,hosts:[],candidates});
     const [,room,pressure]=sharedSurfaceDecisions([prepare,schedule(64),schedule(2)]);

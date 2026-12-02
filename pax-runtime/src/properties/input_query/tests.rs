@@ -948,6 +948,67 @@ fn displayed_one_pixel_edit_preserves_the_old_hit_and_skips_unrelated_shapes() {
 }
 
 #[test]
+fn resizing_the_viewport_preserves_fixed_hit_shapes_and_updates_event_context() {
+    use crate::properties::input_capture::InputPublisher;
+    let shape_reads = Rc::new(Cell::new(0));
+    let leaf = HitNode::new(vec![], true, false, None, shape_reads.clone());
+    let parent = HitNode::new(vec![leaf], true, true, None, Default::default());
+    let fluid = HitNode::new(vec![], true, false, None, Default::default());
+    let (mut engine, root) = fixture(vec![parent, fluid]);
+    let children = root.children.get();
+    let parent = &children[0];
+    let leaf = parent.children.get()[0].clone();
+    let fluid = &children[1];
+    place(parent, 5., 5., 50., 50.);
+    place(&leaf, 5., 5., 20., 20.);
+    place(fluid, 0., 80., 1., 20.);
+    fluid
+        .get_common_properties()
+        .borrow()
+        .width
+        .set(Some(Size::Percent(50.into())));
+    engine.tick();
+
+    let mut publisher = InputPublisher::default();
+    let old = publisher.capture(&engine.runtime_context).unwrap();
+    engine.set_viewport_size((840., 620.));
+    engine.tick();
+    shape_reads.set(0);
+    let ctx = &engine.runtime_context;
+    let next = publisher.capture(ctx).unwrap();
+    assert_eq!(
+        shape_reads.get(),
+        0,
+        "fixed descendant retained its local shape"
+    );
+    let fresh = InputPublisher::default().capture(ctx).unwrap();
+    let offsets = HashMap::new();
+    for (view, width, height, hits_wider_child) in [
+        (&old, 800., 600., false),
+        (&next, 840., 620., true),
+        (&fresh, 840., 620., true),
+    ] {
+        let target = view
+            .hit_targets(kurbo::Point::new(15., 15.), &offsets, false)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.identity.id == leaf.id.to_u32())
+            .unwrap();
+        let event = view.event_context(ctx, target, &offsets).unwrap().unwrap();
+        let viewport = event.viewport.get();
+        assert_eq!((viewport.width, viewport.height), (width, height));
+        assert_eq!(event.bounds_parent.get(), (50., 50.));
+        assert_eq!(
+            view.hit_targets(kurbo::Point::new(410., 85.), &offsets, false)
+                .unwrap()
+                .iter()
+                .any(|t| t.identity.id == fluid.id.to_u32()),
+            hits_wider_child
+        );
+    }
+}
+
+#[test]
 fn displayed_capture_reuses_equal_geometry_and_honors_other_changes_in_the_same_tick() {
     let calls = Rc::new(Cell::new(0));
     let instance = HitNode::new(vec![], true, false, None, calls.clone());

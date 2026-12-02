@@ -162,7 +162,7 @@ export class PaxChassisWeb {
   get_layer_canvas_plan(layer: number): any;
   get_layer_canvas_plan_for_transform(layer: number, a: number, b: number, c: number, d: number, now: number): any;
   schedule_surfaces(snapshot: any): any;
-  prepare_surface_hosts(snapshot: any): {id: number; visible: number[]; required: number[]; prepared: number[]; returnRegion?: number[]; horizonMs: number; unavailableReason?: string}[];
+  prepare_surface_hosts(snapshot: any): {id: number; visible: number[]; required: number[]; prepared: number[]; returnRegion?: number[]; disjointScroll?: boolean; horizonMs: number; unavailableReason?: string}[];
 /**
 * @param {number} layer
 * @param {number} request_id

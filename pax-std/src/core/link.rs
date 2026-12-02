@@ -11,10 +11,8 @@ use pax_runtime::bind_content_autosize;
 #[pax]
 #[engine_import_path("pax_engine")]
 #[inlined(
+    slot()
     <Rectangle id=_link_raycast_ignore fill={paint: TRANSPARENT, material: {Material::unlit()}}/>
-    for i in 0..self._projected_children {
-        slot(i)
-    }
 
     @settings {
         @mouse_over: self.mouse_over
@@ -46,7 +44,7 @@ pub struct Link {
     pub autosize_x: Property<Option<bool>>,
     /// Optional override for whether autosize manages the `y` axis.
     pub autosize_y: Property<Option<bool>>,
-    // Number of slotted children to render.
+    // Keep the projected count available to existing property readers.
     pub _projected_children: Property<usize>,
 }
 
@@ -71,7 +69,7 @@ impl From<Target> for NavigationTarget {
 }
 
 impl Link {
-    // Binds slot count and reactive autosize behavior for the generated inline template.
+    // Keep slot count and autosizing reactive as the caller changes its content.
     pub fn on_mount(&mut self, ctx: &NodeContext) {
         let s = ctx.projected_children_count.clone();
         let deps = [s.untyped()];

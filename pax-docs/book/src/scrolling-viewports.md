@@ -593,6 +593,17 @@ hold state, and run their lifecycle handlers. Releasing distant drawing
 surfaces does not unmount components or defer image decoding and data loading.
 Stable keys preserve item identity; they do not defer initialization.
 
+On WebGPU, mounting follows the part of each nested scroller exposed through
+its ancestors. A settled nested viewport can inform mount order before its
+browser host appears. Paging across the exposed part of a shelf gives new
+content the foreground mount allowance, up to 2 ms per grant.
+
+An exposed scroller prepares one local viewport on either side at rest. At
+a content edge the unused distance shifts to the other side. During a pause,
+nearby artwork can draw once admitted. A jump gives the destination first
+service. With spare capacity the renderer can retain compatible submitted
+tiles from a previous view for up to five seconds to help on an immediate return.
+
 For a large data set, consider application-level paging or loading bounded
 batches. Generated content needs its own preparation region: a plot that
 creates paths only for the current viewport has nothing to draw just beyond

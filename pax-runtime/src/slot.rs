@@ -750,7 +750,9 @@ mod tests {
         let slot = active_slot_sites(&receiver).pop().unwrap();
         let face = slot.children.get()[0].clone();
         assert_eq!(face.render_parent_node().unwrap().id, slot.id);
-        assert_eq!(face.template_parent.upgrade().unwrap().attached.get(), 0);
+        let controller = face.template_parent.upgrade().unwrap();
+        assert_eq!(controller.attached.get(), 0);
+        assert!(ctx.get_expanded_node_by_eid(controller.id).is_none());
         let press = |face: &Rc<ExpandedNode>| {
             face.dispatch_mouse_down(
                 Event::new(MouseDown {
@@ -767,14 +769,20 @@ mod tests {
         };
         assert!(press(&face), "live routing reaches the receiver");
         let mut publisher = crate::properties::input_capture::InputPublisher::default();
-        let initial = publisher.capture(&ctx).unwrap();
-        let controller = face.template_parent.upgrade().unwrap();
-        assert!(ctx.get_expanded_node_by_eid(controller.id).is_none());
-        ctx.mark_node_input_dirty(controller.id.to_u32());
         let front = publisher.capture(&ctx).unwrap();
-        assert!(initial.shares_record(&front, root.id), "refreshing the lexical link must not rebuild unrelated records");
+        ctx.mark_node_input_dirty(controller.id.to_u32());
+        let explicit = publisher.capture(&ctx).unwrap();
+        assert!(front.shares_record(&explicit, root.id));
+        controller.measured_size.set(Some((12., 18.)));
+        let refreshed = publisher.capture(&ctx).unwrap();
+        assert!(!refreshed.shares_record(&front, controller.id));
+        assert!(refreshed.shares_record(&front, face.id));
+        controller.presentation_transform_and_bounds.invalidate();
+        engine.settle_render_feedback();
+        let next = publisher.capture(&ctx).unwrap();
+        assert!(next.shares_record(&refreshed, face.id));
         {
-            let _displayed = front.enter(&ctx, &Default::default()).unwrap();
+            let _displayed = next.enter(&ctx, &Default::default()).unwrap();
             assert!(press(&face), "displayed routing must reach the same receiver");
         }
         visible.set(false);

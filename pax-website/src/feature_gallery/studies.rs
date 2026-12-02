@@ -40,14 +40,12 @@ impl FeatureStudy {
             self.reduced_motion
                 .replace_with(LocalProperty::computed(move || reduced.get(), &deps));
         }
-        if self.kind.get() == "computed" {
-            let quantity = self.quantity.local();
-            let dependencies = [quantity.untyped()];
-            self.total.replace_with(LocalProperty::computed(
-                move || 12 * quantity.get(),
-                &dependencies,
-            ));
-        }
+        let quantity = self.quantity.local();
+        let dependencies = [quantity.untyped()];
+        self.total.replace_with(LocalProperty::computed(
+            move || 12 * quantity.get(),
+            &dependencies,
+        ));
         if self.kind.get() == "keys" {
             let slide = self.slide.local();
             let deps = [slide.untyped()];

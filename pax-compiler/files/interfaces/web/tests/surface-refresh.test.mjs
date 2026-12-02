@@ -400,10 +400,9 @@ function geometryHarness() {
         scrollerHosts: new Map([[1, {leaf, canvasHost: {dataset: {}}}]]),
         scrollerMeasurementStates: new Map([[1, state]]),
         nodesLookup: new Map([[1, leaf]]),
-        getWarmthPresentationRecord() {
+        preparationBounds() {
             reads++;
-            return {presentedBounds: {left: 0, top: 0, right: 100, bottom: 100},
-                presentedClipBounds: {left: 0, top: 0, right: 900, bottom: 700}};
+            return {left: 0, top: 0, right: 100, bottom: 100};
         },
         getIntermediateScrollerClip: () => undefined,
         getParentScrollerId: () => undefined,
@@ -435,9 +434,24 @@ test('continuations reuse geometry but still observe time and new submissions', 
     assert.equal(h.preparations[2].readiness[0][0], 'ready:3:2');
     h.pool.surfaceCapacityAvailable();
     h.pool.syncRenderSurfaceLayouts(true);
+    assert.equal(h.preparations[3].readiness.length, 0, 'a completed assignment contributes one latency sample');
     assert.equal(h.reads(), 1, 'capacity release does not invalidate geometric observations');
     h.pool.syncRenderSurfaceLayouts();
     assert.equal(h.reads(), 2, 'ordinary application frames refresh observations');
+});
+
+test('a rejected preparation leaves newly submitted tiles available for the next observation', () => {
+    const h = geometryHarness(), tile = canvas(1);
+    Object.assign(tile.dataset, {surfaceContentRevision: '2', surfaceSubmittedRevision: '2',
+        surfacePreparedAt: '1', surfaceGeneration: '3'});
+    h.pool.canvases.set('ready', tile);
+    const prepare = h.pool.chassis.prepare_surface_hosts;
+    h.pool.chassis.prepare_surface_hosts = () => { throw Error('rejected observation'); };
+    assert.throws(() => h.pool.syncRenderSurfaceLayouts(), /rejected observation/);
+    assert.equal(tile.dataset.surfacePreparationLatency, undefined);
+    h.pool.chassis.prepare_surface_hosts = prepare;
+    h.pool.syncRenderSurfaceLayouts();
+    assert.equal(h.preparations[0].readiness[0][0], 'ready:3:2');
 });
 
 test('continuation reversal observation refreshes planning without publishing input', () => {
@@ -463,10 +477,10 @@ test('continuations report nested exposure and local scrolling in the same obser
     h.pool.scrollerMeasurementStates.set(2, child);
     h.pool.scrollerHosts.set(2, {id: 2, leaf, canvasHost: {dataset: {}}});
     h.pool.getParentScrollerId = hosts => hosts.id === 2 ? 1 : undefined;
-    h.pool.getWarmthPresentationRecord = id => {
+    h.pool.preparationBounds = id => {
         const top = id === 2 ? 150 - h.state.lastMeasuredPresentationScrollY : 0;
         const bounds = {left: 0, top, right: 100, bottom: top + 100};
-        return {presentedBounds: bounds, presentedClipBounds: bounds};
+        return bounds;
     };
     h.pool.emitScrollerPosition = () => {throw Error('observation published scroll input');};
     for (const [outer, inner] of [[100, 80], [30, 20]]) {

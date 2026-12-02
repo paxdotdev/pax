@@ -623,6 +623,33 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
         assert_eq!(renderer.flushed_surfaces.borrow().len(), 1);
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
 
+        // Both tiles have current drawings. Queued work on b may cross the
+        // ordinary draw deadline. A later batch on visible a still matters.
+        renderer.replay_layers.borrow_mut().push(0);
+        renderer.set_targeted_replay_batches(0, vec![vec![1]], HashMap::new());
+        assert!(renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces[1].replay_priority = -1;
+        assert!(!renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces[1].replay_priority = 10;
+        renderer.set_targeted_replay_batches(0, vec![vec![1], vec![0]], HashMap::new());
+        assert!(!renderer.ordinary_surface_work_drained());
+        renderer.clear_targeted_replay_scope(0);
+        assert!(!renderer.ordinary_surface_work_drained());
+        renderer.replay_layers.borrow_mut().clear();
+        let mut missing = c.clone();
+        missing.replay_priority = 10;
+        layout.borrow_mut().surfaces.push(missing);
+        assert!(renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces[2].replay_priority = 0;
+        assert!(!renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces.pop();
+        renderer.changed_layers.borrow_mut().push(0);
+        assert!(!renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces[0].replay_priority = 10;
+        assert!(renderer.ordinary_surface_work_drained());
+        layout.borrow_mut().surfaces[0].replay_priority = -2;
+        renderer.changed_layers.borrow_mut().clear();
+
         #[cfg(feature = "3d")]
         {
             // The warm tile still owns node 2 even if several newer poses never
@@ -856,11 +883,36 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
     assert_eq!(renderer.flushed_surfaces.borrow().len(), 2);
     assert!(renderer.drawings.get(0, 3).is_some());
 
+    // Retiring a node on a sleeping layer should complete in place.
+    with_target(&mut renderer, LayerTarget::deactivate);
+    assert!(renderer.remove_node(0, 2));
+    assert!(renderer.remove_node(0, 2));
+    assert!(renderer.drawings.get(0, 2).is_none());
+    assert!(renderer.drawings.get(0, 3).is_some());
+    with_target(&mut renderer, |target| {
+        assert!(!target.active);
+        for tile in &mut target.renderers {
+            assert!(
+                !tile.renderer.remove_node(2),
+                "sleeping tile retained a deleted node"
+            );
+        }
+        #[cfg(feature = "3d")]
+        {
+            let ids = HashSet::from([2, 3]);
+            let mut retained = HashSet::new();
+            for tile in &target.renderers {
+                tile.renderer.collect_retained_nodes(&ids, &mut retained);
+            }
+            assert_eq!(retained, HashSet::from([3]));
+        }
+        target.activate();
+    });
+    assert!(renderer.remove_node(0, 3));
+
     // A cached leaf carries a complete detached alpha-source program and its clip
     // owner. Replaying it at another density must not rerun source components or
     // turn the masked image into an unmasked rectangle.
-    renderer.remove_node(0, 2);
-    renderer.remove_node(0, 3);
     assert!(renderer.begin_node(0, 10, 0, 0));
     renderer.save(0);
     renderer.begin_alpha_source(0, kurbo::Affine::IDENTITY, 0, 0.0);

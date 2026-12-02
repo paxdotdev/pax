@@ -141,6 +141,10 @@ external web destination should open in a new browsing context:
 </Link>
 ```
 
+Children receive hits in their authored order and clicks bubble to the enclosing
+`Link`. Empty space within its bounds also activates the link. On the web,
+a native scroll gesture can start on the linked text.
+
 Give the wrapper and its content a useful interaction area. Link participates
 in Pax's event system; see [Accessibility](accessibility.md)
 for the current accessibility boundaries.

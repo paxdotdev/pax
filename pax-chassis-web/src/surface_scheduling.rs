@@ -38,7 +38,8 @@ pub(crate) struct Host {
     id: u32,
     parent: Option<u32>,
     bounds: [f64; 4],
-    visible: [f64; 4],
+    // Only the legacy single-pass scheduler takes an independently supplied visible clip.
+    visible: Option<[f64; 4]>,
     viewport: [f64; 2],
     offset: [f64; 2],
     observed: [f64; 2],
@@ -63,6 +64,8 @@ pub(crate) struct PreparationSnapshot {
     viewport: [f64; 4],
     hosts: Vec<Host>,
     #[serde(default)]
+    track_mount_exposure: bool,
+    #[serde(default)]
     readiness: Vec<(String, f64)>,
 }
 
@@ -75,15 +78,55 @@ impl PreparationSnapshot {
     }
 }
 
+#[derive(Clone, Copy)]
+struct ReturnRegion {
+    bounds: CoverageRect,
+    left_at: f64,
+    latest_jump: bool,
+}
+
+fn same_content_space(old: &PreparationHost, new: &PreparationHost) -> bool {
+    old.geometry.parent == new.geometry.parent
+        && old.geometry.viewport == new.geometry.viewport
+        && old.content == new.content
+        && old.content_origin == new.content_origin
+}
+
+#[derive(Clone, Copy)]
+struct ScrollView {
+    required: CoverageRect,
+    offset: [f64; 2],
+}
+
+impl ScrollView {
+    fn replaced_by(self, next: Self) -> bool {
+        // A parent can expose a different strip without scrolling this host.
+        // The old aperture must reach the new one under the host's own motion.
+        let dx = next.offset[0] - self.offset[0];
+        let dy = next.offset[1] - self.offset[1];
+        !self.required.intersects(next.required)
+            && CoverageRect {
+                left: self.required.left + dx,
+                top: self.required.top + dy,
+                right: self.required.right + dx,
+                bottom: self.required.bottom + dy,
+            }
+            .intersects(next.required)
+    }
+}
+
 pub(crate) struct PreparedTransaction {
     pub demand: Option<std::rc::Rc<pax_runtime::engine::selection_policy::ViewportDemand>>,
     pub now: f64,
     pub hosts: BTreeMap<u32, PreparationHost>,
     pub plans: BTreeMap<u32, PreparedHost>,
+    disjoint_scrolls: HashSet<u32>,
+    // Kept only for moving, visible hosts while mounting awaits its first foreground grant.
+    mount_origins: BTreeMap<u32, ScrollView>,
     // The last nonoverlapping viewport, in this host's content coordinates.
     // Its rectangle suggests reuse. Current tile descriptors and submission
     // state decide whether any backing is actually eligible.
-    return_regions: BTreeMap<u32, (CoverageRect, f64)>,
+    return_regions: BTreeMap<u32, ReturnRegion>,
 }
 
 #[derive(Serialize)]
@@ -95,6 +138,8 @@ pub(crate) struct PreparedSummary {
     prepared: [f64; 4],
     #[serde(skip_serializing_if = "Option::is_none")]
     return_region: Option<[f64; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    disjoint_scroll: Option<bool>,
     horizon_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<&'static str>,
@@ -102,28 +147,65 @@ pub(crate) struct PreparedSummary {
 
 impl PreparedTransaction {
     pub fn return_region(&self, id: u32) -> Option<CoverageRect> {
-        self.return_regions.get(&id).map(|&(region, _)| region)
+        self.return_regions.get(&id).map(|region| region.bounds)
     }
 
-    fn remember_returns(&mut self, previous: &Self, mut jumps: HashSet<u32>) {
+    fn observe_scrolls(
+        &mut self,
+        previous: &Self,
+        moved: HashSet<u32>,
+        track_mount_exposure: bool,
+    ) {
         const RETURN_WINDOW_MS: f64 = 5_000.;
-        if (jumps.is_empty() && previous.return_regions.is_empty())
-            || self.now < previous.now
-            || self.now - previous.now > RETURN_WINDOW_MS
+        if self.now < previous.now
+            || (moved.is_empty()
+                && previous.return_regions.is_empty()
+                && (!track_mount_exposure || previous.mount_origins.is_empty()))
         {
             return;
         }
-        jumps.retain(|id| {
-            previous
-                .plans
-                .get(id)
-                .zip(self.plans.get(id))
-                .is_some_and(|(old, new)| {
-                    old.required.has_area()
-                        && new.required.has_area()
-                        && !old.required.intersects(new.required)
-                })
-        });
+        let mut jumps = HashSet::new();
+        let carried = previous
+            .mount_origins
+            .keys()
+            .filter(|id| track_mount_exposure && !moved.contains(id));
+        for &id in moved.iter().chain(carried) {
+            let scrolled = moved.contains(&id);
+            let Some(new) = self.hosts.get(&id) else {
+                continue;
+            };
+            let old = &previous.hosts[&id];
+            let last = ScrollView {
+                required: previous.plans[&id].required,
+                offset: old.geometry.offset,
+            };
+            let now = ScrollView {
+                required: self.plans[&id].required,
+                offset: new.geometry.offset,
+            };
+            if !same_content_space(old, new)
+                || old.geometry.basis != new.geometry.basis
+                || old.geometry.projection != new.geometry.projection
+                || previous.plans[&id].unavailable_reason.is_some()
+                || self.plans[&id].unavailable_reason.is_some()
+                || !last.required.has_area()
+                || !now.required.has_area()
+            {
+                continue;
+            }
+            if scrolled && last.replaced_by(now) {
+                jumps.insert(id);
+            }
+            if track_mount_exposure {
+                let start = previous.mount_origins.get(&id).copied().unwrap_or(last);
+                if scrolled && start.replaced_by(now) {
+                    self.disjoint_scrolls.insert(id);
+                } else {
+                    self.mount_origins.insert(id, start);
+                }
+            }
+        }
+        let new_jump = !jumps.is_empty();
         for (&id, plan) in &self.plans {
             let Some(old_plan) = previous.plans.get(&id) else {
                 continue;
@@ -132,16 +214,13 @@ impl PreparedTransaction {
             let old = &previous.hosts[&id];
             if plan.unavailable_reason.is_some()
                 || old_plan.unavailable_reason.is_some()
-                || host.geometry.parent != old.geometry.parent
-                || host.geometry.viewport != old.geometry.viewport
-                || host.content != old.content
-                || host.content_origin != old.content_origin
+                || !same_content_space(old, host)
             {
                 continue;
             }
             let mut ancestor = Some(id);
             let mut displaced = false;
-            if !jumps.is_empty() {
+            if new_jump {
                 while let Some(owner) = ancestor {
                     if jumps.contains(&owner) {
                         displaced = true;
@@ -150,22 +229,30 @@ impl PreparedTransaction {
                     ancestor = self.hosts[&owner].geometry.parent;
                 }
             }
-            // An unrelated jump can leave this shelf entirely offscreen. Its
-            // own last exposed region still has the original expiration time.
             if displaced && (old_plan.required.has_area() || plan.required.has_area()) {
                 // A parent's jump can remove a shelf from view without changing
                 // the shelf's own scroll offset. Its submitted pixels were part
                 // of the same displayed viewport.
                 if old_plan.required.has_area() && !plan.required.intersects(old_plan.required) {
-                    self.return_regions
-                        .insert(id, (old_plan.required, self.now));
+                    self.return_regions.insert(
+                        id,
+                        ReturnRegion {
+                            bounds: old_plan.required,
+                            left_at: self.now,
+                            latest_jump: true,
+                        },
+                    );
                 }
-            } else if let Some(&(region, at)) = previous.return_regions.get(&id) {
-                if self.now - at <= RETURN_WINDOW_MS {
-                    self.return_regions.insert(id, (region, at));
+            } else if let Some(mut region) = previous.return_regions.get(&id).copied() {
+                // Keep the most recent view while its submitted tiles fit. An
+                // older nested view has only its original short return window.
+                region.latest_jump &= !new_jump;
+                if region.latest_jump || self.now - region.left_at <= RETURN_WINDOW_MS {
+                    self.return_regions.insert(id, region);
                 }
             }
         }
+        self.disjoint_scrolls.extend(jumps);
     }
 
     pub fn summaries(&self) -> Vec<PreparedSummary> {
@@ -177,6 +264,7 @@ impl PreparedTransaction {
                 required: edges(p.required),
                 prepared: edges(p.prepared),
                 return_region: self.return_region(id).map(edges),
+                disjoint_scroll: self.disjoint_scrolls.contains(&id).then_some(true),
                 horizon_ms: p.horizon_ms(),
                 unavailable_reason: p.unavailable_reason,
             })
@@ -201,10 +289,14 @@ pub(crate) fn prepare(
         return Err("invalid preparation observation version/time/viewport");
     }
     let mut hosts = BTreeMap::new();
-    let mut jumps = HashSet::new();
+    let mut moved = HashSet::new();
     for h in snapshot.hosts {
-        if activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry) {
-            jumps.insert(h.id);
+        activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
+        if previous
+            .and_then(|p| p.hosts.get(&h.id))
+            .is_some_and(|old| old.geometry.offset != h.offset)
+        {
+            moved.insert(h.id);
         }
         let content = h.content.ok_or("missing preparation content extent")?;
         let content_origin = h.content_origin;
@@ -242,22 +334,28 @@ pub(crate) fn prepare(
     );
     let mut prepared = PreparedTransaction {
         demand: None,
+        disjoint_scrolls: HashSet::new(),
+        mount_origins: BTreeMap::new(),
         return_regions: BTreeMap::new(),
         now: snapshot.now,
         hosts,
         plans,
     };
     if let Some(prior) = previous {
-        prepared.remember_returns(prior, jumps);
+        prepared.observe_scrolls(prior, moved, snapshot.track_mount_exposure);
     }
     Ok(prepared)
 }
 
-fn validate_host(h: &Host) -> Result<(), &'static str> {
+fn validate_legacy_host(h: &Host) -> Result<(), &'static str> {
+    let visible = h
+        .visible
+        .as_ref()
+        .ok_or("missing legacy surface visibility")?;
     if !h
         .bounds
         .iter()
-        .chain(h.visible.iter())
+        .chain(visible.iter())
         .chain(h.viewport.iter())
         .chain(h.offset.iter())
         .chain(h.observed.iter())
@@ -284,7 +382,7 @@ fn observation(h: Host) -> HostObservation {
         id: h.id,
         parent: h.parent,
         bounds: rect(h.bounds),
-        visible: rect(h.visible),
+        visible: h.visible.map(rect).unwrap_or_default(),
         viewport: h.viewport,
         offset: h.offset,
         basis: h.basis,
@@ -363,25 +461,9 @@ pub(crate) fn schedule(
     // a second copy of the DOM observations would reintroduce global rejection
     // when that transaction has already quarantined a malformed branch.
     for h in snapshot.hosts.into_iter().filter(|_| snapshot.version == 1) {
-        validate_host(&h)?;
+        validate_legacy_host(&h)?;
         activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
-        if hosts
-            .insert(
-                h.id,
-                HostObservation {
-                    id: h.id,
-                    parent: h.parent,
-                    bounds: rect(h.bounds),
-                    visible: rect(h.visible),
-                    viewport: h.viewport,
-                    offset: h.offset,
-                    basis: h.basis,
-        projection: h.projection.and_then(|m| pax_runtime::api::math::ProjectedPlane::new(pax_runtime::api::math::Transform3::<pax_runtime::api::math::Generic>::new(m), true)),
-                    active: h.active,
-                },
-            )
-            .is_some()
-        {
+        if hosts.insert(h.id, observation(h)).is_some() {
             return Err("duplicate surface host observation");
         }
     }
@@ -438,10 +520,21 @@ pub(crate) fn schedule(
             );
         }
         if let (Some(demand), Some(priorities)) = (demand, &mut priorities) {
-            let projected = c.owner.and_then(|id| prepared?.hosts.get(&id))
-                .map_or(rect(c.rect), |h| shared::project_surface(rect(c.rect), &h.geometry));
-            priorities.push(demand.priority(c.owner,
-                [projected.left, projected.top, projected.right, projected.bottom]));
+            let projected = c
+                .owner
+                .and_then(|id| prepared?.hosts.get(&id))
+                .map_or(rect(c.rect), |h| {
+                    shared::project_surface(rect(c.rect), &h.geometry)
+                });
+            priorities.push(demand.priority(
+                c.owner,
+                [
+                    projected.left,
+                    projected.top,
+                    projected.right,
+                    projected.bottom,
+                ],
+            ));
         }
         candidates.push(candidate);
     }
@@ -466,9 +559,11 @@ pub(crate) fn schedule(
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
     let result = shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
-    let incoming_first_draw = result.admitted.iter().copied().find(|&i| {
-        candidates[i].coverage == Coverage::MovingAhead && !candidates[i].ready
-    });
+    let incoming_first_draw = result
+        .admitted
+        .iter()
+        .copied()
+        .find(|&i| candidates[i].coverage == Coverage::MovingAhead && !candidates[i].ready);
     Ok(Decision {
         incoming_first_draw,
         admitted: result.admitted,

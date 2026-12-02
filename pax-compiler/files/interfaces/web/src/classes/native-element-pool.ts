@@ -349,7 +349,7 @@ export class NativeElementPool {
         this.observeScrollerPositions();
     }
 
-    onAdmissionScroll?: (id: number, page: boolean) => void;
+    onAdmissionScroll?: (id: number, foreground: boolean) => void;
 
     nativeScrollerForTarget(target: EventTarget | null): number | undefined {
         const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
@@ -1774,38 +1774,34 @@ export class NativeElementPool {
         const candidates = new Map<number, ScrollerWarmCandidate>();
         const observations: any[] = [];
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
-        let viewport = [0,0,window.innerWidth,window.innerHeight];
-        if (isIOSWebKitBrowser() && this.activePageScrollScrollerId != null) {
-            const p = this.readPageScrollPosition(), v = this.readVisiblePageViewport(p);
-            viewport = [p.scrollX + v.offsetX,p.scrollY + v.offsetY,
-                p.scrollX + v.offsetX + v.width,p.scrollY + v.offsetY + v.height];
-        }
+        const sample = this.preparationViewport();
+        const viewport = edges(sample.bounds);
         for (const [id,hosts] of this.scrollerHosts) {
             const state = this.scrollerMeasurementStates.get(id);
             if (!state) continue;
-            const record = this.getWarmthPresentationRecord(id,hosts.leaf,state,measure);
+            const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure);
             const parentId = this.getParentScrollerId(hosts);
             const width = state.viewportWidth ?? hosts.leaf.clientWidth;
             const height = state.viewportHeight ?? hosts.leaf.clientHeight;
             let clip = this.getIntermediateScrollerClip(hosts,parentId,measure);
             // Page-delegating WebKit reports document-space presentation bounds.
-            if (clip && isIOSWebKitBrowser() && this.activePageScrollScrollerId != null) {
-                const p = this.readPageScrollPosition();
+            if (clip && sample.pageScroll) {
+                const p = sample.pageScroll;
                 clip = {left:clip.left+p.scrollX, right:clip.right+p.scrollX,
                     top:clip.top+p.scrollY, bottom:clip.bottom+p.scrollY};
             }
-            observations.push({id,parent:parentId ?? null,bounds:edges(record.presentedBounds),
-                visible:edges(record.presentedClipBounds),viewport:[width,height],
+            observations.push({id,parent:parentId ?? null,bounds:edges(bounds),
+                viewport:[width,height],
                 content:[state.contentWidth ?? width,state.contentHeight ?? height],
                 contentOrigin:[state.contentOriginX ?? 0,state.contentOriginY ?? 0],
                 offset:[state.lastMeasuredPresentationScrollX,state.lastMeasuredPresentationScrollY],
                 observed:[state.lastMeasuredPresentationScrollX,state.lastMeasuredPresentationScrollY],
                 projection: state.presentationProjection ?? null,
-                basis: state.presentationProjection ? [1,0,0,1] : state.transform?.slice(0,4) ?? [rectWidth(record.presentedBounds)/Math.max(1,width),0,0,rectHeight(record.presentedBounds)/Math.max(1,height)],
+                basis: state.presentationProjection ? [1,0,0,1] : state.transform?.slice(0,4) ?? [rectWidth(bounds)/Math.max(1,width),0,0,rectHeight(bounds)/Math.max(1,height)],
                 intermediateClip:clip ? edges(clip) : null, active:true,
                 // A view change invalidates motion history; only observed local scroll deltas predict scrolling.
                 geometry:[parentId,width,height,state.contentWidth,state.contentHeight,...(state.transform ?? [])].join(':')});
-            candidates.set(id,{id,hosts,state,record,parentId,intent:'cold',
+            candidates.set(id,{id,hosts,state,parentId,intent:'cold',
                 visibleBounds:{left:0,top:0,right:0,bottom:0},distance:0,
                 mandatory:state.isRootScroller || state.delegatesToPageScroll});
         }
@@ -1829,17 +1825,21 @@ export class NativeElementPool {
         // submissions and current time (intent decay, reversal protection, and
         // preparation horizon), then admission sees current physical capacity.
         const readiness: [string, number][] = [];
+        const sampled: HTMLCanvasElement[] = [];
         this.canvases.forEach((canvas, id) => {
             const d = canvas.dataset;
-            if (!d.surfaceContentRevision || d.surfaceSubmittedRevision !== d.surfaceContentRevision
+            if (d.surfacePreparationLatency != null || !d.surfaceContentRevision
+                || d.surfaceSubmittedRevision !== d.surfaceContentRevision
                 || d.surfacePreparedAt == null) return;
-            // Sample once on observing a submitted revision, not every idle
-            // frame. This includes queue/record/submit latency, with at most
-            // one observation interval of conservative overestimate.
-            d.surfacePreparationLatency ??= String(Math.max(0, now - Number(d.surfacePreparedAt)));
-            readiness.push([`${id}:${d.surfaceGeneration}:${d.surfaceContentRevision}`, Number(d.surfacePreparationLatency)]);
+            readiness.push([`${id}:${d.surfaceGeneration}:${d.surfaceContentRevision}`,
+                Math.max(0, now - Number(d.surfacePreparedAt))]);
+            sampled.push(canvas);
         });
-        const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:observations,readiness});
+        const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:observations,readiness,
+            trackMountExposure: this.onAdmissionScroll !== undefined});
+        // A successful observation consumes the sample. A new assignment or
+        // content revision clears it, including when a pooled canvas is reused.
+        sampled.forEach((canvas, i) => { canvas.dataset.surfacePreparationLatency = String(readiness[i][1]); });
         if (this.mount && prepared.length) {
             const horizon = String(prepared[0].horizonMs);
             if (this.mount.dataset.surfacePreparationHorizon !== horizon) {
@@ -1870,7 +1870,7 @@ export class NativeElementPool {
             // before promoting that scroller's first observed movement.
             if (c.state.admissionScrollPending && c.intent === 'active') {
                 c.state.admissionScrollPending = false;
-                this.onAdmissionScroll?.(c.id, false);
+                this.onAdmissionScroll?.(c.id, p.disjointScroll === true);
             }
             c.coverageKey = `${p.unavailableReason ?? ''}|${p.prepared.join(',')}`;
             if (p.returnRegion) c.coverageKey += `|${p.returnRegion.join(',')}`;
@@ -1880,115 +1880,38 @@ export class NativeElementPool {
         return candidates;
     }
 
-    private getPresentationRecordForLeaf(
-        scrollerId: number,
-        leaf: HTMLElement,
-        measure = (element: HTMLElement) => element.getBoundingClientRect(),
-    ): { presentedBounds: AxisAlignedRect; presentedClipBounds: AxisAlignedRect } {
-        let rect = measure(leaf);
-        let viewport = {
-            left: 0,
-            top: 0,
-            right: window.innerWidth ?? rect.right,
-            bottom: window.innerHeight ?? rect.bottom,
-        };
-        let clipBounds = viewport;
-        if (!isIOSWebKitBrowser()) {
-            // Use conservative bounds for arbitrary clip paths. A transformed
-            // native overlay may have a huge box, but a fixed Frame still clips
-            // current visibility. Future preparation is evaluated separately.
-            for (let node = leaf.parentElement; node && node !== this.mount; node = node.parentElement) {
-                const style = node.style;
-                if (/hidden|clip|scroll|auto/.test(style.overflow + style.overflowX + style.overflowY)) {
-                    const bounds = measure(node);
-                    clipBounds = intersectRects(clipBounds, bounds);
-                }
-                if (node.dataset.clipBounds) {
-                    const bounds = JSON.parse(node.dataset.clipBounds) as AxisAlignedRect;
-                    const origin = measure(node);
-                    clipBounds = intersectRects(clipBounds, {
-                        left: bounds.left + origin.left, top: bounds.top + origin.top,
-                        right: bounds.right + origin.left, bottom: bounds.bottom + origin.top,
-                    });
-                }
-            }
-            return {
-                presentedBounds: {
-                    left: rect.left,
-                    top: rect.top,
-                    right: rect.right,
-                    bottom: rect.bottom,
-                },
-                presentedClipBounds: clipBounds,
-            };
+    private preparationViewport(): SurfaceViewport {
+        const ios = isIOSWebKitBrowser();
+        if (ios && this.activePageScrollScrollerId != null) {
+            const pageScroll = this.readPageScrollPosition();
+            const visible = this.readVisiblePageViewport(pageScroll);
+            const left = pageScroll.scrollX + visible.offsetX;
+            const top = pageScroll.scrollY + visible.offsetY;
+            return {ios, pageScroll, bounds: {left, top, right: left + visible.width, bottom: top + visible.height}};
         }
-        let record = this.presentationRecords.get(scrollerId);
-        if (record?.presentedBounds && record.presentedClipBounds) {
-            return {
-                presentedBounds: record.presentedBounds,
-                presentedClipBounds: record.presentedClipBounds,
-            };
-        }
-        if (isIOSWebKitBrowser()) {
-            let node: HTMLElement | null = leaf;
-            while (node != null) {
-                if (node.classList.contains(SCROLLER_CONTAINER)) {
-                    let nodeRect = measure(node);
-                    clipBounds = intersectRects(clipBounds, {
-                        left: nodeRect.left,
-                        top: nodeRect.top,
-                        right: nodeRect.right,
-                        bottom: nodeRect.bottom,
-                    });
-                }
-                if (node === this.mount) {
-                    break;
-                }
-                node = node.parentElement;
-            }
-        }
-        return {
-            presentedBounds: {
-                left: rect.left,
-                top: rect.top,
-                right: rect.right,
-                bottom: rect.bottom,
-            },
-            presentedClipBounds: clipBounds,
-        };
+        return {ios, bounds: {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}};
     }
 
-    private getWarmthPresentationRecord(
-        scrollerId: number,
-        leaf: HTMLElement,
-        state: ScrollerMeasurementState,
-        measure = (element: HTMLElement) => element.getBoundingClientRect(),
-    ): { presentedBounds: AxisAlignedRect; presentedClipBounds: AxisAlignedRect } {
-        if (isIOSWebKitBrowser() && this.activePageScrollScrollerId != null) {
-            const pageScroll = this.readPageScrollPosition();
-            const visibleViewport = this.readVisiblePageViewport(pageScroll);
-            const x = pageScroll.scrollX + visibleViewport.offsetX;
-            const y = pageScroll.scrollY + visibleViewport.offsetY;
-            const presentedClipBounds = {left: x, top: y,
-                right: x + visibleViewport.width, bottom: y + visibleViewport.height};
-            if (scrollerId === this.activePageScrollScrollerId) {
-                // The browser owns this viewport. In document coordinates its
-                // origin moves with page scroll; its content does not. Keeping
-                // the initial scene transform here clips the entire page branch
-                // out of preparation after the first screen.
-                return {presentedBounds: {left: pageScroll.scrollX, top: pageScroll.scrollY,
-                    right: Math.max(pageScroll.scrollX + (state.viewportWidth ?? leaf.clientWidth), presentedClipBounds.right),
-                    bottom: Math.max(pageScroll.scrollY + (state.viewportHeight ?? leaf.clientHeight), presentedClipBounds.bottom)},
-                    presentedClipBounds};
+    private preparationBounds(id: number, leaf: HTMLElement, state: ScrollerMeasurementState,
+        sample: SurfaceViewport, measure: (element: HTMLElement) => AxisAlignedRect): AxisAlignedRect {
+        if (sample.pageScroll) {
+            const {scrollX, scrollY} = sample.pageScroll;
+            if (id === this.activePageScrollScrollerId) {
+                // In document coordinates the browser viewport moves while its content stays put.
+                return {left: scrollX, top: scrollY,
+                    right: Math.max(scrollX + (state.viewportWidth ?? leaf.clientWidth), sample.bounds.right),
+                    bottom: Math.max(scrollY + (state.viewportHeight ?? leaf.clientHeight), sample.bounds.bottom)};
             }
-            // The DOM rect includes all enclosing native scroll offsets and
-            // their transforms. Translate it once into the document space
-            // shared with the root and clips, including for fixed siblings.
-            const r = measure(leaf);
-            return {presentedBounds: {left: r.left + pageScroll.scrollX, top: r.top + pageScroll.scrollY,
-                right: r.right + pageScroll.scrollX, bottom: r.bottom + pageScroll.scrollY}, presentedClipBounds};
+            const rect = measure(leaf);
+            return {left: rect.left + scrollX, top: rect.top + scrollY,
+                right: rect.right + scrollX, bottom: rect.bottom + scrollY};
         }
-        return this.getPresentationRecordForLeaf(scrollerId, leaf, measure);
+        if (sample.ios) {
+            const record = this.presentationRecords.get(id);
+            if (record?.presentedBounds && record.presentedClipBounds) return record.presentedBounds;
+        }
+        // Rust intersects the viewport, nested hosts and intervening clips in one coordinate system.
+        return measure(leaf);
     }
 
     private updatePresentationRecord(
@@ -5013,10 +4936,6 @@ type ScrollerWarmCandidate = {
     id: number;
     hosts: ScrollerDomHosts;
     state: ScrollerMeasurementState;
-    record: {
-        presentedBounds: AxisAlignedRect;
-        presentedClipBounds: AxisAlignedRect;
-    };
     parentId?: number;
     intent: ScrollerWarmIntent;
     visibleBounds: AxisAlignedRect;
@@ -5030,6 +4949,12 @@ type AxisAlignedRect = {
     top: number;
     right: number;
     bottom: number;
+};
+
+type SurfaceViewport = {
+    ios: boolean;
+    bounds: AxisAlignedRect;
+    pageScroll?: {scrollX: number; scrollY: number};
 };
 
 type PresentationRecord = {

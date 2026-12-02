@@ -153,7 +153,10 @@ impl RenderContext for RecordingRenderer {
     }
     fn ordinary_surface_work_drained(&self) -> bool {
         self.cold_preparation
-            && self.jobs.is_empty()
+            && self
+                .jobs
+                .iter()
+                .all(|job| self.surface_replay_priority(job.layer) > 0)
             && self.in_flight.is_empty()
             && self.initializations.is_empty()
             && self.visible_submissions_drained()
@@ -935,6 +938,8 @@ fn ordinary_slice_reports_the_last_visible_draw_and_waits_for_its_followup() {
         engine.render(&mut renderer);
         renderer.cold_preparation = true;
         renderer.ordinary_priorities.insert(1, 0);
+        renderer.priorities.insert(0, 4);
+        renderer.jobs.push(replay_job(0));
         if followup {
             renderer.followups.insert(1, 1);
         }
@@ -953,6 +958,7 @@ fn ordinary_slice_reports_the_last_visible_draw_and_waits_for_its_followup() {
         assert_eq!(report.ordinary_layers, 1);
         assert!(report.pending, "optional work still yields to the host");
         assert_eq!(report.visible_pending, followup || failed);
+        assert!(renderer.jobs.iter().any(|job| job.layer == 0));
     }
 }
 

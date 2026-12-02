@@ -312,18 +312,24 @@ pub struct SurfaceReplayCoordinator {
 }
 
 impl SurfaceReplayCoordinator {
+    pub(super) fn pending_replay_indices(
+        &self,
+        layer: usize,
+    ) -> Option<impl Iterator<Item = usize> + '_> {
+        let batches = self.targeted_replay_queues.get(layer)?;
+        (!batches.is_empty()).then(|| batches.iter().flatten().copied())
+    }
+
     pub(crate) fn pending_replay_surfaces(&self, layer: usize) -> Vec<(usize, Vec<Rect>)> {
-        self.targeted_replay_queues
-            .get(layer)
+        self.pending_replay_indices(layer)
             .into_iter()
-            .flatten()
             .flatten()
             .map(|index| {
                 (
-                    *index,
+                    index,
                     self.targeted_replay_bounds
                         .get(layer)
-                        .and_then(|bounds| bounds.get(index))
+                        .and_then(|bounds| bounds.get(&index))
                         .cloned()
                         .unwrap_or_default(),
                 )
