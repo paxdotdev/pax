@@ -82,6 +82,16 @@ impl WgpuRenderer<'_> {
             } else {
                 self.depth_planes.remove(&node_id);
             }
+            #[cfg(feature = "shaders")]
+            if self
+                .effect_recordings
+                .iter()
+                .rev()
+                .any(|e| e.owner == node_id)
+            {
+                // The boundary compares its final plane in end_shader_effect.
+                return;
+            }
             self.scene_dirty = true;
         }
     }

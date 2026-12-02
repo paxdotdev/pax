@@ -699,7 +699,9 @@ keep it stable during parameter animation. Too small a value clips output or
 creates tile seams; too large a value increases memory and work. Output textures
 are limited to 256 MiB per physical tile.
 
-Parameter-only changes can reuse source pixels. Changes to descendants,
+Parameter-only changes can reuse source pixels. A change outside a tile’s effect
+domain takes effect on its next draw if the effect or an overflowing child
+enters that tile. Changes to descendants,
 clips, lighting, or nested effects may require new captures. Programs live in
 compiled Rust; public inputs use ordinary property serialization in both debug
 and baked release builds. See the [shader API](api/pax-runtime-api/shader_effect.md)

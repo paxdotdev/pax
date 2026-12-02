@@ -26,6 +26,10 @@ impl EffectCapture {
 pub(super) struct EffectRecording {
     clips: Vec<ClipReference>,
     saves: Vec<SceneStateSave>,
+    #[cfg(feature = "3d")]
+    pub(super) owner: u32,
+    #[cfg(feature = "3d")]
+    pub(super) previous_depth: Option<pax_runtime_api::DepthPlane>,
 }
 pub(super) struct EffectNode {
     pub(super) id: u32,
@@ -85,36 +89,58 @@ impl WgpuRenderer<'_> {
         let mut recipe = DefaultHasher::new();
         std::ptr::hash(effect.program, &mut recipe);
         parameters.hash(&mut recipe);
+        effect.lighting.is_some().hash(&mut recipe);
+        if let Some(lighting) = effect.lighting {
+            let frame = lighting.surface;
+            for vector in [frame.origin, frame.tangent_x, frame.tangent_y, frame.normal] {
+                vector.map(f32::to_bits).hash(&mut recipe);
+            }
+            lighting.light_mask.hash(&mut recipe);
+        }
+        let recipe_signature = recipe.finish();
         assert!(
             self.current_node.is_none() && self.source_recordings.is_empty(),
             "shader effects cannot be used as detached mask sources"
         );
         let projection = projection.post_affine(kurbo_affine(self.current_transform()));
         #[cfg(feature = "3d")]
-        {
+        let previous_depth = {
             // The filter resolves its children into an image. Outside geometry
             // intersects that image's container plane, not the source fragments.
             // This projection already includes the tile's base transform.
+            let previous = self.depth_planes.get(&id).copied();
             if let Some(mut plane) = projection.depth_plane() {
-                plane.presentation_layer = self
-                    .depth_planes
-                    .get(&id)
-                    .map_or(0, |p| p.presentation_layer);
+                plane.presentation_layer = previous.map_or(0, |p| p.presentation_layer);
                 self.depth_planes.insert(id, plane);
             } else {
                 self.depth_planes.remove(&id);
             }
-        }
+            previous
+        };
         let local = kurbo::Rect::new(0., 0., size.0, size.1);
         let layout = projected_box(
             Box2D::new(point(0., 0.), point(size.0 as f32, size.1 as f32)),
             projection,
         );
-        let replay = self
-            .effect_captures
-            .get(&id)
-            .is_none_or(|old| old.children != children || old.projection != projection);
-        let signature = self.effect_captures.get(&id).map_or(0, |e| e.signature);
+        let old = self.effect_captures.get(&id);
+        let replay = old.is_none_or(|old| old.children != children || old.projection != projection);
+        let signature = old.map_or(0, |e| e.signature);
+        let clips = std::mem::take(&mut self.clip_stack);
+        // The last flush tested the full sampling domain, including overflowing
+        // descendants and ancestor filter halos. Parameter edits alone cannot
+        // bring a culled output onto the tile. Descendant edits still dirty it.
+        let redraw = match (self.scene.get(&id), old) {
+            (Some(RetainedNode::Effect(node)), Some(old)) => {
+                replay
+                    || old.local_bounds != local
+                    || old.effect.outset != effect.outset
+                    || !std::ptr::eq(old.effect.program, effect.program)
+                    || node.z_index != z
+                    || node.clip_stack != clips
+                    || (node.visible && old.recipe_signature != recipe_signature)
+            }
+            _ => true,
+        };
         self.effect_nodes.retain(|_, owner| *owner != id);
         self.effect_nodes
             .extend(children.iter().map(|child| (*child, id)));
@@ -124,7 +150,7 @@ impl WgpuRenderer<'_> {
             EffectCapture {
                 effect: effect.clone(),
                 parameters,
-                recipe_signature: recipe.finish(),
+                recipe_signature,
                 projection,
                 layout,
                 local_bounds: local,
@@ -132,26 +158,31 @@ impl WgpuRenderer<'_> {
                 signature,
             },
         );
-        let clips = std::mem::take(&mut self.clip_stack);
-        self.scene.insert(
-            id,
-            RetainedNode::Effect(EffectNode {
+        if redraw {
+            self.scene.insert(
                 id,
-                visible: false,
-                z_index: z,
-                bounds: layout,
-                #[cfg(feature = "3d")]
-                paint_bounds: layout,
-                clip_stack: clips.clone(),
-            }),
-        );
+                RetainedNode::Effect(EffectNode {
+                    id,
+                    visible: false,
+                    z_index: z,
+                    bounds: layout,
+                    #[cfg(feature = "3d")]
+                    paint_bounds: layout,
+                    clip_stack: clips.clone(),
+                }),
+            );
+            self.order_dirty = true;
+            self.scene_dirty = true;
+        }
         self.effect_recordings.push(EffectRecording {
             clips,
             saves: std::mem::take(&mut self.saves),
+            #[cfg(feature = "3d")]
+            owner: id,
+            #[cfg(feature = "3d")]
+            previous_depth,
         });
         self.set_node_opacity_scopes(id, scopes);
-        self.order_dirty = true;
-        self.scene_dirty = true;
         replay
     }
 
@@ -165,6 +196,13 @@ impl WgpuRenderer<'_> {
             .effect_recordings
             .pop()
             .expect("balanced shader effect");
+        #[cfg(feature = "3d")]
+        {
+            // The runtime can replace the inferred plane with the owner's explicit
+            // presentation plane while recording. Only the final plane is drawn.
+            self.scene_dirty |=
+                self.depth_planes.get(&saved.owner).copied() != saved.previous_depth;
+        }
         self.clip_stack = saved.clips;
         self.saves = saved.saves;
     }
@@ -428,13 +466,7 @@ impl WgpuRenderer<'_> {
         }
         let capture = self.effect_captures.get_mut(&id).unwrap();
         let effect = &capture.effect;
-        effect.lighting.is_some().hash(&mut hash);
         if let Some(lighting) = effect.lighting {
-            let frame = lighting.surface;
-            for vector in [frame.origin, frame.tangent_x, frame.tangent_y, frame.normal] {
-                vector.map(f32::to_bits).hash(&mut hash);
-            }
-            lighting.light_mask.hash(&mut hash);
             lighting::LightingDependencies {
                 direct: lighting.light_mask,
                 lit: true,

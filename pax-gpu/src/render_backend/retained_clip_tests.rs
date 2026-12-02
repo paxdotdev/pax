@@ -4374,6 +4374,160 @@ fn shader_effect_solid_inputs_use_layout_and_release_capture_storage() {
     }
 }
 
+// A screenshot request forces a redraw. Verify ordinary rendering submitted
+// the change before requesting a separate pixel capture.
+#[cfg(feature = "shaders")]
+fn submit_changed_scene(renderer: &mut WgpuRenderer) {
+    renderer.flush_deferred();
+    let batch = renderer.take_pending_command_buffers();
+    assert!(!batch.is_empty());
+    renderer.submit_command_buffers(batch);
+    renderer.complete_submitted_work();
+    renderer.present_deferred_frame();
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_effect_keeps_uniform_edits_for_an_overflowing_child() {
+    use pax_runtime_api::{
+        ShaderEffect, ShaderInput, ShaderParameter, ShaderParameterType, ShaderPass, ShaderProgram,
+        ShaderValue,
+    };
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "retained tint",
+        passes: &[ShaderPass {
+            label: "tint.wgsl",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return parameters.tint * sample_input0(p).a; }",
+            parameters: &[ShaderParameter { name: "tint", ty: ShaderParameterType::Vec4 }],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let mut effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![ShaderValue::Vec4([1., 0., 0., 1.])]],
+        lighting: None,
+        outset: 0.,
+    };
+    let record = |renderer: &mut WgpuRenderer, effect: &ShaderEffect, child_x: Option<f32>| {
+        renderer.begin_shader_effect(
+            1,
+            0,
+            effect,
+            Transform2D::translation(128., 0.),
+            (12., 12.),
+            &[],
+            &[2],
+        );
+        if let Some(x) = child_x {
+            renderer.begin_node(2, 1, 0);
+            renderer.fill_path(
+                rect(x, 0., 12., 12.),
+                Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+            );
+            renderer.end_node(2);
+        }
+        renderer.end_shader_effect();
+    };
+    record(&mut renderer, &effect, Some(128.));
+    renderer.flush();
+    effect.parameters[0][0] = ShaderValue::Vec4([0., 0., 1., 1.]);
+    record(&mut renderer, &effect, None);
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+
+    record(&mut renderer, &effect, Some(0.));
+    submit_changed_scene(&mut renderer);
+    renderer.request_screenshot_capture(1);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert_pixel(
+        &renderer.take_screenshot_capture(1).unwrap(),
+        6,
+        6,
+        [0, 0, 255, 255],
+    );
+    record(&mut renderer, &effect, None);
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+
+    effect.parameters[0][0] = ShaderValue::Vec4([0., 1., 0., 1.]);
+    record(&mut renderer, &effect, None);
+    renderer.flush_deferred();
+    assert!(!renderer.take_pending_command_buffers().is_empty());
+}
+
+#[cfg(all(feature = "shaders", feature = "3d"))]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn shader_effect_redraws_when_its_final_depth_changes() {
+    use pax_runtime_api::{DepthPlane, ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static BLUE: ShaderProgram = ShaderProgram {
+        label: "blue plane",
+        passes: &[ShaderPass {
+            label: "blue.wgsl",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+            parameters: &[],
+            inputs: [ShaderInput::SolidColor([0, 0, 255, 255]); 2],
+            downsample: 1,
+        }],
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let plane = |z| DepthPlane {
+        coefficients: [0., 0., z],
+        ..Default::default()
+    };
+    let effect = ShaderEffect {
+        program: &BLUE,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    renderer.begin_node(2, 1, 0);
+    renderer.fill_path(
+        rect(0., 0., 24., 24.),
+        Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+    );
+    renderer.end_node(2);
+    renderer.set_node_depth_plane(2, Some(plane(1.)));
+    for (frame, explicit) in [Some(2.), Some(2.), None, Some(2.), Some(2.)]
+        .into_iter()
+        .enumerate()
+    {
+        renderer.begin_shader_effect(1, 0, &effect, Transform2D::identity(), (24., 24.), &[], &[]);
+        if frame == 4 {
+            // An explicit draw inside the scope observes the inferred plane.
+            submit_changed_scene(&mut renderer);
+        }
+        if let Some(z) = explicit {
+            renderer.set_node_depth_plane(1, Some(plane(z)));
+        }
+        renderer.end_shader_effect();
+        if frame == 1 {
+            renderer.flush_deferred();
+            assert!(renderer.take_pending_command_buffers().is_empty());
+        } else {
+            submit_changed_scene(&mut renderer);
+            renderer.request_screenshot_capture(frame as u32);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(
+                &pixels,
+                12,
+                12,
+                if explicit.is_some() {
+                    [0, 0, 255, 255]
+                } else {
+                    [0, 255, 0, 255]
+                },
+            );
+        }
+    }
+}
+
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]

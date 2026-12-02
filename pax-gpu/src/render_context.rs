@@ -1496,6 +1496,13 @@ impl<'w> WgpuRenderer<'w> {
 
     fn flush_internal(&mut self, defer_submit: bool) {
         self.resource_churn_stats.flushes += 1;
+        // A caller can explicitly draw while recording an effect. That draw
+        // observes the current plane and becomes the baseline for its end.
+        #[cfg(all(feature = "shaders", feature = "3d"))]
+        for recording in &mut self.effect_recordings {
+            let plane = self.depth_planes.get(&recording.owner).copied();
+            self.scene_dirty |= std::mem::replace(&mut recording.previous_depth, plane) != plane;
+        }
         let active_alpha_masks = self.retain_reachable_sources();
         self.render_backend.alpha_masks.retain(&active_alpha_masks);
         self.render_backend
