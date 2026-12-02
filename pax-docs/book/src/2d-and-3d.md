@@ -179,7 +179,7 @@ pax-cli run --path examples/fixtures/solid-intersection --target web
 
 ### Extruding a cross-section
 
-Use `Extruder` to give a filled ellipse or rectangle depth. The following
+Use `Extruder` to give a filled ellipse, rectangle or compound path depth. The following
 circle makes a cylinder 100 logical pixels long. Its child supplies the
 outline and matte material. Tilting the Extruder reveals the wall and the cap.
 
@@ -223,7 +223,8 @@ Both caps use the original leaf's paint coordinates. Each wall carries the
 color at its boundary through the depth of the solid. Rotating the solid
 carries the paint with it. A lit material shades each face using its own normal.
 Use the same [linear gradient syntax](drawing-styling.md#gradients) as for a
-flat shape. Percentages and pixel distances refer to the unscaled source leaf.
+flat shape. A path resolves gradient coordinates in the bounding box of its
+smoothed outline. A rectangle or ellipse uses its layout bounds.
 Use at least two opaque stops in ascending order. Repeating a position makes
 a sharp edge, as at 40% and 58% above. The GPU samples the first eight stops.
 To animate the paint, bind a stop color or position inside the gradient.
@@ -258,7 +259,8 @@ Its node or an ancestor can fade the assembled result.
 - Use 2–16 stops in strictly increasing order, with endpoints at 0 and 1.
   Scales must be finite and positive. The default profile keeps the outline
   at its authored size throughout.
-- Use square-corner rectangles or ellipses with one opaque solid-color or linear-gradient fill.
+- Use square-corner rectangles, ellipses, or one compound path with an opaque
+  solid-color or linear-gradient fill. All three support varying profiles.
   Ellipse walls have 64 perimeter segments with smooth normals. Rectangle
   corners, cap boundaries and changes in profile slope retain sharp normals.
   A lit material responds to lights on every surface.
@@ -280,6 +282,66 @@ perspective. **Restore near plane** returns to your previous view.
 
 ```sh
 pax-cli run --path examples/fixtures/extrusion --target web
+```
+
+#### Extruding a logo or cutout
+
+Put one `Path` inside an `Extruder` and give it a filled outline through
+`elements`. The following sign has two contours. The inner rectangle runs in
+the opposite direction and cuts a window through both caps. Its four inside
+walls carry the gradient colors at the edges of the window.
+
+```pax
+<Extruder width=160px height=100px start=-10px end=10px rotate_y=25deg
+    profile=[{t: 0.0, scale: 1.0}, {t: 1.0, scale: 0.65}]>
+    <Path width=100% height=100% fill=@gradient {
+        0%: rgb(250,198,98)
+        100%: rgb(131,62,113)
+    } elements=[
+        PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,0%),
+        PathElement::Line, PathElement::Point(100%,100%), PathElement::Line, PathElement::Point(0%,100%), PathElement::Close,
+        PathElement::Point(25%,25%), PathElement::Line, PathElement::Point(25%,75%),
+        PathElement::Line, PathElement::Point(75%,75%), PathElement::Line, PathElement::Point(75%,25%), PathElement::Close
+    ]/>
+</Extruder>
+```
+
+All contours in the path share one fill, material and layout-center pivot.
+As in a flat path, nonzero winding preserves same-direction overlaps and
+separate islands. A new contour inside a hole can add an island back.
+The fill closes open contours with a straight segment. Pax builds walls only
+where filled space meets empty space. In this example the far cap, including
+its window, is 65% of the starting size. Intermediate stops can narrow and
+widen the whole cross-section along its length. An off-center hole moves
+toward the pivot as it shrinks. A sightline can meet its sloping wall even
+when it passes through the opening on the first cap.
+
+Use the path's `elements` property for the whole outline. Command child nodes
+under the path or another source leaf in the same Extruder omit this solid.
+
+A compound path extrusion can generate up to 262,144 vertices and 262,144
+triangles, including both caps. Each boundary segment adds four vertices and
+two triangles between consecutive profile stops. If either limit is exceeded,
+the solid disappears and releases its hit area. Simplify the outline or
+remove intermediate stops to bring it back.
+
+Lines, quadratic Béziers and cubic Béziers use the same source coordinates
+and smoothing as a flat path. Curves are tessellated at a tolerance of
+0.1 source logical pixels. Lighting follows the Bézier tangent around a curved
+wall, including the inside of a hole. The rim where each wall meets a cap
+stays sharp, as does a change in profile slope. Editing stop positions or
+scales reuses the same cap triangulation and ring buffers. Adding or removing
+a stop rebuilds the rings. Editing the outline or its resolved layout size
+retessellates the source. A button behind a cutout remains visible and clickable
+where a ray can pass through the opening.
+
+Run the Pax logo and choose **Face on**. Drag **Far-end scale** from 1.00×
+toward 0.20× to see the gradient contract with the cap. Rotate the logo to
+inspect the X's inner walls. Click **Tap** wherever the button is visible
+through the opening. [Path commands and SVG import](drawing-styling.md#paths-and-svg)
+
+```sh
+pax-cli run --path examples/fixtures/extruded-logo --target web
 ```
 
 The [Extruder API reference](api/pax-std/drawing/extruder.md#extruder) lists

@@ -10103,6 +10103,113 @@ fn extrusion_profile_uploads_only_uniforms_and_matches_cpu_pixels() {
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn extrusion_tapered_cutout_matches_cpu_inner_wall_lighting() {
+    use pax_runtime_api::mesh3::{
+        extrusion::{SectionEdge, TriangulatedSection},
+        MeshProjection, OpaqueMeshDraw,
+    };
+
+    let points = vec![
+        [-1., -1.],
+        [1., -1.],
+        [1., 1.],
+        [-1., 1.],
+        [0.1, -0.4],
+        [0.8, -0.4],
+        [0.8, 0.4],
+        [0.1, 0.4],
+    ];
+    let mut faces = Vec::new();
+    let mut edges = Vec::new();
+    for (i, [nx, ny]) in [[0., -1.], [1., 0.], [0., 1.], [-1., 0.]]
+        .into_iter()
+        .enumerate()
+    {
+        let a = i as u32;
+        let b = (a + 1) % 4;
+        faces.extend([[a, b, b + 4], [a, b + 4, a + 4]]);
+        edges.push(SectionEdge {
+            ends: [a, b],
+            normals: [[nx, ny]; 2],
+        });
+        edges.push(SectionEdge {
+            ends: [b + 4, a + 4],
+            normals: [[-nx, -ny]; 2],
+        });
+    }
+    let mesh = TriangulatedSection::new(points, faces, edges)
+        .unwrap()
+        .extrude(&[[0., 0.5], [1., 1.]])
+        .unwrap();
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    renderer.set_scene_lighting(crate::SceneLighting {
+        active: true,
+        ambient_is_authored: true,
+        ambient_intensity: 0.1,
+        lights: vec![crate::SceneLight {
+            shape: crate::LightShape::Point,
+            position: [24., 16., 40.],
+            half_extent: [0.; 3],
+            direction: [0., 0., -1.],
+            color: Color::rgba(1., 1., 1., 1.),
+            intensity: 1.,
+            radius: 400.,
+        }],
+        ..Default::default()
+    });
+    let world = [
+        15., 0., 0., 0., 0., 15., 0., 0., 0., 0., 3., 0., 16., 16., 0., 1.,
+    ];
+    let [cpu, gpu] = [mesh.baked(), mesh].map(|mesh| {
+        renderer.begin_node(1, 1, 1);
+        renderer.draw_convex_mesh(
+            &OpaqueMeshDraw {
+                mesh,
+                world,
+                surface: MeshProjection::new(world, false).unwrap(),
+                paint: pax_runtime_api::Color::WHITE.into(),
+                material: pax_runtime_api::ResolvedMaterial::Unlit,
+            },
+            Color::rgba(1., 1., 1., 1.),
+            crate::Material::matte(),
+        );
+        renderer.end_node(1);
+        renderer.request_screenshot_capture(0);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let frame = renderer.take_screenshot_capture(0).unwrap();
+        renderer.remove_node(1);
+        frame
+    });
+    // At y=16 the right hole boundary projects to x=22 at the back cap
+    // and x=28 at the front. Its inward normal has signed support -0.8.
+    // Sightlines at x=19 miss both caps and walls; x=23..26 sees the lit wall.
+    for frame in [&cpu, &gpu] {
+        assert_pixel(frame, 19, 16, [0; 4]);
+    }
+    for y in 14..18 {
+        for x in 23..27 {
+            let i = (32 * y + x) * 4;
+            assert!(
+                cpu.rgba[i] > 80 && cpu.rgba[i + 3] == 255,
+                "CPU inner wall at ({x},{y})"
+            );
+            let expected = &cpu.rgba[i..i + 4];
+            let actual = &gpu.rgba[i..i + 4];
+            assert!(
+                expected
+                    .iter()
+                    .zip(actual)
+                    .all(|(a, b)| a.abs_diff(*b) <= 1),
+                "inner wall at ({x},{y}): GPU {actual:?}, CPU {expected:?}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn extrusion_gradient_matches_flat_caps_and_continues_down_a_tapered_wall() {
     use api::mesh3::{
         extrusion::{extrude, ExtrusionSection},

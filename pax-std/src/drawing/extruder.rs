@@ -1,4 +1,4 @@
-use crate::{core::render_source, Ellipse, Group, Rectangle};
+use crate::{core::render_source, Ellipse, Group, Path, Rectangle};
 use pax_engine::{
     api::{Depth, Fill, Layer, LocalProperty, Paint, Property, RenderContext, ResolvedMaterial},
     pax,
@@ -9,9 +9,9 @@ use pax_runtime::{
 };
 use pax_runtime_api::mesh3::TriangleMesh;
 use pax_runtime_api::{
-    math::{Generic, Transform3},
+    math::{Generic, Transform3, Vector3},
     mesh3::{
-        extrusion::{extrude, ExtrusionSection},
+        extrusion::{extrude, validate_profile, ExtrusionSection},
         OpaqueMeshPaint, PosedMesh, SectionLinearGradient,
     },
     use_RefCell,
@@ -23,7 +23,9 @@ use std::{
 };
 
 mod body;
+mod path;
 use body::ExtrudedBody;
+use path::PathSection;
 use_RefCell!();
 
 /// A sample along an extrusion's length. Scale is a positive multiplier around
@@ -51,7 +53,11 @@ impl pax_runtime_api::Interpolatable for ExtrusionStop {
 /// A filled ellipse makes a cylinder by default. Change the scale at successive
 /// distances to make a column or a closed ceramic silhouette. An opaque solid color
 /// or linear gradient covers the caps and continues down the walls. The paint scales
-/// with each section before lighting. Requires the GPU renderer and the 3d feature.
+/// with each section before lighting. A single compound `Path` can supply cutouts,
+/// islands and concave edges. Its contours scale together about the leaf layout center.
+/// Bind its `elements` property. A path sweep can generate up to 262,144 vertices
+/// and 262,144 triangles. Simplify the path or use fewer stops if it exceeds either limit.
+/// Requires the GPU renderer and the 3d feature.
 #[pax]
 #[custom(Default)]
 #[engine_import_path("pax_engine")]
@@ -82,10 +88,26 @@ impl Default for Extruder {
 type Matrix = Transform3<Generic>;
 type SourceResult<T> = Result<T, &'static str>;
 
+#[derive(Clone)]
+enum SectionKind {
+    Primitive(ExtrusionSection),
+    Path(Rc<PathSection>),
+}
+
+impl PartialEq for SectionKind {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Primitive(a), Self::Primitive(b)) => a == b,
+            (Self::Path(a), Self::Path(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Section {
     source: u32,
-    kind: ExtrusionSection,
+    kind: SectionKind,
     placement: Matrix,
     paint: OpaqueMeshPaint,
     material: ResolvedMaterial,
@@ -95,6 +117,7 @@ fn appearance(
     fills: &[Fill],
     strokes: bool,
     bounds: (f64, f64),
+    paint_offset: [f64; 2],
 ) -> SourceResult<(OpaqueMeshPaint, ResolvedMaterial)> {
     if strokes {
         return Err("source strokes are unsupported");
@@ -108,7 +131,7 @@ fn appearance(
     let paint = match fill.paint.local().get() {
         Paint::Solid(color) if color.to_rgba_0_1()[3] == 1. => color.into(),
         Paint::LinearGradient(g) => OpaqueMeshPaint::LinearGradient(Rc::new(
-            SectionLinearGradient::resolve(&g, bounds)
+            SectionLinearGradient::resolve_with_offset(&g, bounds, paint_offset)
                 .ok_or("source linear gradient requires a finite axis and at least two ordered opaque stops")?,
         )),
         _ => return Err("source requires an opaque solid color or linear gradient"),
@@ -119,6 +142,7 @@ fn appearance(
 fn collect_sections(
     node: &ExpandedNode,
     parent: Matrix,
+    previous_path: Option<(u32, &Rc<PathSection>)>,
     sections: &mut Vec<Section>,
 ) -> SourceResult<()> {
     let local = node.local_spatial_geometry().get();
@@ -144,7 +168,7 @@ fn collect_sections(
             .is_some()
     {
         for child in node.children.get() {
-            collect_sections(&child, placement, sections)?;
+            collect_sections(&child, placement, previous_path, sections)?;
         }
         return Ok(());
     }
@@ -158,15 +182,21 @@ fn collect_sections(
     {
         return Err("each source shape must be a leaf; place several shapes inside a Group");
     }
+    let (w, h) = local.bounds;
+    if ![w, h].iter().all(|v| v.is_finite() && *v > 0.) {
+        return Err("source width and height must be finite and positive");
+    }
+    let mut bounds = kurbo::Rect::new(0., 0., w, h);
     let (kind, (paint, material)) = if let Some(result) =
         node.try_with_properties_unwrapped(|p: &mut Ellipse| {
             appearance(
                 &p.fill.local().get(),
                 !p.stroke.local().get().is_empty(),
                 local.bounds,
+                [0.; 2],
             )
         }) {
-        (ExtrusionSection::Ellipse, result?)
+        (SectionKind::Primitive(ExtrusionSection::Ellipse), result?)
     } else if let Some(result) = node.try_with_properties_unwrapped(|p: &mut Rectangle| {
         let r = p.corner_radius.local().get().resolve_in_graph();
         if [r.top_left, r.top_right, r.bottom_left, r.bottom_right]
@@ -179,34 +209,38 @@ fn collect_sections(
             &p.fill.local().get(),
             !p.stroke.local().get().is_empty(),
             local.bounds,
+            [0.; 2],
         )
     }) {
-        (ExtrusionSection::Rectangle, result?)
+        (SectionKind::Primitive(ExtrusionSection::Rectangle), result?)
+    } else if let Some(result) =
+        node.try_with_properties_unwrapped(|p: &mut Path| -> SourceResult<_> {
+            let previous = previous_path
+                .filter(|(id, _)| *id == node.id.to_u32())
+                .map(|(_, p)| p);
+            let path = PathSection::resolve(p, local.bounds, previous)?;
+            bounds = path.bounds;
+            let paint = appearance(
+                &p.fill.local().get(),
+                !p.stroke.local().get().is_empty(),
+                (bounds.width(), bounds.height()),
+                path.paint_offset,
+            )?;
+            Ok((SectionKind::Path(path), paint))
+        })
+    {
+        result?
     } else {
-        return Err("supported sources are filled Ellipse and Rectangle leaves inside Groups; place live controls beside the Extruder");
+        return Err(
+            "use filled Ellipse, Rectangle or Path leaves; place live controls beside the Extruder",
+        );
     };
-    let (w, h) = local.bounds;
-    if ![w, h].iter().all(|v| v.is_finite() && *v > 0.) {
-        return Err("source width and height must be finite and positive");
-    }
-    let unit_to_leaf = Matrix::new([
-        w / 2.,
-        0.,
-        0.,
-        0.,
-        0.,
-        h / 2.,
-        0.,
-        0.,
-        0.,
-        0.,
-        1.,
-        0.,
-        w / 2.,
-        h / 2.,
-        0.,
-        1.,
-    ]);
+    let unit_to_leaf = Matrix::translate(Vector3::new(w * 0.5, h * 0.5, 0.))
+        * Matrix::scale(Vector3::new(
+            bounds.width() * 0.5,
+            bounds.height() * 0.5,
+            1.,
+        ));
     sections.push(Section {
         source: node.id.to_u32(),
         kind,
@@ -242,17 +276,19 @@ impl Body {
     }
 }
 
-fn disjoint_sections(sections: &[Section], scale: f64) -> bool {
+fn validate_separation(sections: &[Section], scale: f64) -> SourceResult<()> {
     if sections.len() < 2 {
-        return true;
+        return Ok(());
     }
     // A positive homothety of a convex centered section is nested in every
     // larger sample. Its largest ring therefore decides contact anywhere in the sweep.
     let outlines: Vec<_> = sections
         .iter()
         .map(|section| {
-            let polygon: Vec<_> = section
-                .kind
+            let SectionKind::Primitive(kind) = section.kind else {
+                return Err("use one compound Path per Extruder");
+            };
+            let polygon: Vec<_> = kind
                 .outline()
                 .map(|[x, y]| {
                     let [x, y, _, _] = section.placement.transform_homogeneous([
@@ -270,10 +306,10 @@ fn disjoint_sections(sections: &[Section], scale: f64) -> bool {
                 .fold(kurbo::Rect::from_points(polygon[0], polygon[0]), |r, &p| {
                     r.union_pt(p)
                 });
-            (polygon, bounds)
+            Ok((polygon, bounds))
         })
-        .collect();
-    outlines.iter().enumerate().all(|(i, (a, ar))| {
+        .collect::<SourceResult<_>>()?;
+    let separated = outlines.iter().enumerate().all(|(i, (a, ar))| {
         outlines[..i].iter().all(|(b, br)| {
             if ar.x1 < br.x0 || br.x1 < ar.x0 || ar.y1 < br.y0 || br.y1 < ar.y0 {
                 return true;
@@ -297,7 +333,10 @@ fn disjoint_sections(sections: &[Section], scale: f64) -> bool {
             };
             separated(a, b) || separated(b, a)
         })
-    })
+    });
+    separated
+        .then_some(())
+        .ok_or("source bodies must have a gap at every profile stop")
 }
 
 struct DrawChild {
@@ -309,6 +348,9 @@ struct DrawChild {
 struct Assembly {
     gpu: bool,
     stops: RefCell<Vec<[f32; 2]>>,
+    // A dense outline can fit at two stops and exceed the budget at sixteen.
+    // Keep its tessellation across that edit even while it has no drawable body.
+    path_section: Cell<Option<(u32, Rc<PathSection>)>>,
     bodies: RefCell<Vec<Rc<Body>>>,
     children: RefCell<HashMap<u32, DrawChild>>,
     diagnostic: Cell<Option<&'static str>>,
@@ -316,6 +358,7 @@ struct Assembly {
 
 impl Assembly {
     fn update(&self, node: &ExpandedNode) -> SourceResult<()> {
+        let cached_path = self.path_section.take();
         if !self.gpu {
             return Err("requires the GPU renderer");
         }
@@ -346,9 +389,20 @@ impl Assembly {
                 s[0] = 1. - s[0];
             }
         }
+        validate_profile(&stops)?;
+        let old = self.bodies.borrow();
+        let previous_path = cached_path.as_ref().map(|(id, path)| (*id, path));
         let mut sections = Vec::new();
         for child in node.sidecar_children.borrow().iter() {
-            collect_sections(child, Matrix::identity(), &mut sections)?;
+            collect_sections(child, Matrix::identity(), previous_path, &mut sections)?;
+        }
+        if let [Section {
+            source,
+            kind: SectionKind::Path(path),
+            ..
+        }] = sections.as_slice()
+        {
+            self.path_section.set(Some((*source, path.clone())));
         }
         let depth = Matrix::new([
             1.,
@@ -368,7 +422,6 @@ impl Assembly {
             start / 2. + end / 2.,
             1.,
         ]);
-        let old = self.bodies.borrow();
         let same_profile = *self.stops.borrow() == stops;
         let same_geometry = same_profile
             && old.len() == sections.len()
@@ -386,26 +439,32 @@ impl Assembly {
             return Ok(());
         }
         let widest = stops.iter().map(|s| f64::from(s[1])).fold(0., f64::max);
-        if !same_geometry && !disjoint_sections(&sections, widest) {
-            return Err("source bodies must have a gap at every profile stop");
+        if !same_geometry {
+            validate_separation(&sections, widest)?;
         }
         let mut new = Vec::with_capacity(sections.len());
         let by_source: HashMap<_, _> = old.iter().map(|b| (b.section.source, b)).collect();
         let mut meshes = HashMap::new();
         if same_profile {
             for b in old.iter() {
-                meshes.insert(b.section.kind, b.mesh.clone());
+                if let SectionKind::Primitive(kind) = b.section.kind {
+                    meshes.insert(kind, b.mesh.clone());
+                }
             }
         }
         for section in sections {
             let local = section.placement * depth;
-            let mesh = match meshes.get(&section.kind) {
-                Some(mesh) => Rc::clone(mesh),
-                None => {
-                    let mesh = extrude(section.kind, &stops)?;
-                    meshes.insert(section.kind, mesh.clone());
-                    mesh
-                }
+            let mesh = match &section.kind {
+                SectionKind::Path(path) => match by_source.get(&section.source) {
+                    Some(b) if same_profile && b.section.kind == section.kind => b.mesh.clone(),
+                    _ => path.geometry.extrude(&stops)?,
+                },
+                SectionKind::Primitive(kind) => match meshes.entry(*kind) {
+                    std::collections::hash_map::Entry::Occupied(e) => e.get().clone(),
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(extrude(*kind, &stops)?).clone()
+                    }
+                },
             };
             let previous = by_source
                 .get(&section.source)

@@ -21,7 +21,7 @@ impl From<Color> for OpaqueMeshPaint {
 /// A linear gradient resolved in the source leaf's unscaled logical bounds.
 #[derive(Debug, PartialEq)]
 pub struct SectionLinearGradient {
-    /// Gradient origin in centered unit-section coordinates (both axes run from -1 to 1).
+    /// Gradient origin relative to the scale pivot, in half-width and half-height units.
     pub origin: [f32; 2],
     /// Dotting the displacement from the origin with this vector gives the distance
     /// along the gradient in logical pixels, including on non-square sections.
@@ -33,6 +33,16 @@ impl SectionLinearGradient {
     /// Resolves an opaque gradient with ordered stops. The GPU samples the first eight
     /// stops, matching vector paint. Coincident stops preserve a hard color boundary.
     pub fn resolve(gradient: &LinearGradient, bounds: (f64, f64)) -> Option<Self> {
+        Self::resolve_with_offset(gradient, bounds, [0.; 2])
+    }
+
+    /// Resolves an opaque gradient for a section whose paint bounds are offset from the pivot.
+    /// The offset locates the center of the paint bounds in half-width and half-height units.
+    pub fn resolve_with_offset(
+        gradient: &LinearGradient,
+        bounds: (f64, f64),
+        offset: [f64; 2],
+    ) -> Option<Self> {
         let (w, h) = bounds;
         if !(w > 0. && h > 0.) || gradient.stops.len() < 2 {
             return None;
@@ -45,7 +55,10 @@ impl SectionLinearGradient {
         if !length.is_finite() || length <= f64::from(f32::EPSILON) {
             return None;
         }
-        let origin = [(2. * x / w - 1.) as f32, (2. * y / h - 1.) as f32];
+        let origin = [
+            (2. * x / w - 1. + offset[0]) as f32,
+            (2. * y / h - 1. + offset[1]) as f32,
+        ];
         let axis = [
             (dx / length * w * 0.5) as f32,
             (dy / length * h * 0.5) as f32,

@@ -219,8 +219,8 @@ stops in ascending order. Percentage stops resolve along the gradient axis;
 pixel stops use its local logical-pixel length on WGPU and Vello CPU. WGPU uses
 at most eight stops.
 
-A rectangle or ellipse can carry an opaque linear gradient across the caps
-and walls of a 3D extrusion. [Extruding a cross-section](2d-and-3d.md#extruding-a-cross-section)
+A rectangle, ellipse or compound path can carry an opaque linear gradient across
+both caps and down the boundary walls of a 3D extrusion. [Extruding a cross-section](2d-and-3d.md#extruding-a-cross-section)
 
 Omitting the `linear` block gives a left-to-right gradient, from `[0%, 0%]`
 to `[100%, 0%]`:
@@ -437,6 +437,9 @@ cuts a hole. This also preserves overlaps within imported font outlines.
 Earlier GPU builds used even-odd winding for ordinary fills, which could cut
 out overlapping regions. If your drawing relied on that cancellation, reverse
 the intended hole's contour so it also works with non-zero winding.
+
+Give a filled path depth by placing it inside an `Extruder`. Its holes become
+through-holes. Its outline, holes, islands and paint scale together along the profile. [Extruding a logo or cutout](2d-and-3d.md#extruding-a-logo-or-cutout)
 
 For data-driven drawings, keep a `Property<Vec<PathElement>>` in Rust and
 bind it to `elements`. Updating the property changes the drawing through

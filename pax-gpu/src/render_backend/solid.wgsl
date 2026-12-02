@@ -50,7 +50,7 @@ fn profile_stop(instance: u32, ring: u32) -> vec2<f32> {
             let span = u32(vertex.section.x);
             let d = profile_stop(instance, span + 1u) - profile_stop(instance, span);
             let slope = d / max(d.x, abs(d.y));
-            normal = normalize(vec3<f32>(normal.xy * slope.x, -slope.y));
+            normal = normalize(vec3<f32>(normal.xy * slope.x, -slope.y * dot(normal.xy, vertex.position.xy)));
         }
     }
     let local = vec4<f32>(position, 1.0);

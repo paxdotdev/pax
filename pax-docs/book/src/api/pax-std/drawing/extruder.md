@@ -8,7 +8,11 @@ Sweeps opaque, filled cross-sections along local Z and closes both ends.
 A filled ellipse makes a cylinder by default. Change the scale at successive
 distances to make a column or a closed ceramic silhouette. An opaque solid color
 or linear gradient covers the caps and continues down the walls. The paint scales
-with each section before lighting. Requires the GPU renderer and the 3d feature.
+with each section before lighting. A single compound `Path` can supply cutouts,
+islands and concave edges. Its contours scale together about the leaf layout center.
+Bind its `elements` property. A path sweep can generate up to 262,144 vertices
+and 262,144 triangles. Simplify the path or use fewer stops if it exceeds either limit.
+Requires the GPU renderer and the 3d feature.
 
 #### Properties
 ##### `start`

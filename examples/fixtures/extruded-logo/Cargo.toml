@@ -1,0 +1,25 @@
+[package]
+publish = false
+name = "extruded-logo"
+version = "0.39.2"
+edition = "2021"
+default-run = "extruded-logo"
+
+[package.metadata.pax]
+title = "Pax logo in relief"
+
+[dependencies]
+pax-kit = { version = "0.39.2", path = "../../../pax-kit", features = ["3d"] }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["standalone", "designtime"]
+standalone = ["pax-kit/host"]
+designtime = ["pax-kit/designtime"]
+
+[[bin]]
+name = "extruded-logo"
+path = "src/main.rs"
+required-features = ["standalone"]

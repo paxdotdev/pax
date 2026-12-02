@@ -13,6 +13,8 @@ non-zero winding: overlapping contours with the same direction
 stay filled; reverse an inner contour's direction to create a hole.
 Path geometry may draw outside the element's layout bounds; use a `Frame` or `Mask` when
 that overflow should be clipped.
+With the 3d feature, a single Path authored through `elements` can supply
+the filled contours and paint of an `Extruder`. Its scale profile applies to all contours.
 
 #### Properties
 ##### `elements`

@@ -40,7 +40,8 @@ the surrounding native interface with the solids omitted.
 
 Both ends of every extrusion are closed. To build a hollow pot, a mesh needs
 an inner wall connected to the outside by a rim and a floor. The torus has a
-real through-hole in its authored triangles.
+real through-hole in its authored triangles. The [Pax logo in relief](../extruded-logo)
+forms a through-hole directly from a gradient-filled compound `Path`.
 
 ## Packaged GLB models
 

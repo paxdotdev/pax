@@ -33,6 +33,8 @@ mod coverage_tests;
 /// stay filled; reverse an inner contour's direction to create a hole.
 /// Path geometry may draw outside the element's layout bounds; use a `Frame` or `Mask` when
 /// that overflow should be clipped.
+/// With the 3d feature, a single Path authored through `elements` can supply
+/// the filled contours and paint of an `Extruder`. Its scale profile applies to all contours.
 #[pax]
 #[custom(Default)]
 #[engine_import_path("pax_engine")]
@@ -431,7 +433,10 @@ fn path_local_coverage_bounds(path: &BezPath, smoothing: PathSmoothing, stroke_w
     path.bounding_box().inflate(stroke_padding, stroke_padding)
 }
 
-fn build_local_bez_path(elements: &[PathElement], bounds: (f64, f64)) -> Option<BezPath> {
+pub(super) fn build_local_bez_path(
+    elements: &[PathElement],
+    bounds: (f64, f64),
+) -> Option<BezPath> {
     let mut bez_path = BezPath::new();
     let mut itr_elems = elements.iter();
 

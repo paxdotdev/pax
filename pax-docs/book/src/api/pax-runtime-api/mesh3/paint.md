@@ -12,7 +12,7 @@ A linear gradient resolved in the source leaf's unscaled logical bounds.
 ##### `origin`
 Type: [`f32`; 2]
 
-Gradient origin in centered unit-section coordinates (both axes run from -1 to 1).
+Gradient origin relative to the scale pivot, in half-width and half-height units.
 
 ##### `axis`
 Type: [`f32`; 2]
@@ -26,6 +26,12 @@ along the gradient in logical pixels, including on non-square sections.
 
 Resolves an opaque gradient with ordered stops. The GPU samples the first eight
 stops, matching vector paint. Coincident stops preserve a hard color boundary.
+
+##### `resolve_with_offset`
+<pre><code class="api-signature language-rust ignore">pub fn resolve_with_offset(gradient: &amp;<a href="../../../api/pax-runtime-api/drawing.md#lineargradient">LinearGradient</a>, bounds: (f64, f64), offset: [f64; 2]) -&gt; Option&lt;Self&gt;</code></pre>
+
+Resolves an opaque gradient for a section whose paint bounds are offset from the pivot.
+The offset locates the center of the paint bounds in half-width and half-height units.
 
 ##### `stops`
 <pre><code class="api-signature language-rust ignore">pub fn stops(&amp;self) -&gt; &amp;[(f32, <a href="../../../api/pax-runtime-api/color.md#color">Color</a>)]</code></pre>

@@ -417,3 +417,220 @@ fn separate_source_roots_keep_their_centers_and_reject_off_plane_or_collapsed_le
     assert_eq!(owner.children.get().len(), 2);
     root.recurse_unmount(&ctx);
 }
+
+#[test]
+fn compound_path_reuses_its_tessellation_and_tracks_edits_to_geometry_paint_and_extent() {
+    use crate::PathInstance;
+    use pax_runtime_api::PathElement::{Close, Line, Point};
+    let ctx = Rc::new(crate::test_support::runtime_context());
+    let _graph = ctx.property_graph.enter();
+    let point = |x: i64, y: i64| Point(Size::Pixels(x.into()), Size::Pixels(y.into()));
+    let mut elements = vec![
+        point(-20, 10),
+        Line,
+        point(60, 10),
+        Line,
+        point(60, 50),
+        Line,
+        point(-20, 50),
+        Close,
+        point(0, 20),
+        Line,
+        point(0, 40),
+        Line,
+        point(40, 40),
+        Line,
+        point(40, 20),
+        Close,
+    ];
+    let path = Path {
+        elements: Property::new(elements.clone()),
+        fill: Property::new(vec![linear_paint(Color::BLUE).into()]),
+        ..Default::default()
+    };
+    let mut leaf = args(path, 0., 100., 100.);
+    leaf.properties_scope = PropertiesScopeInit::Factory(Box::new(|props| {
+        let props = props.borrow();
+        let path = Path::ref_from_pax_any(&props).unwrap();
+        [
+            (
+                "elements".into(),
+                pax_runtime_api::Variable::new_from_typed_property(path.elements.clone()),
+            ),
+            (
+                "fill".into(),
+                pax_runtime_api::Variable::new_from_typed_property(path.fill.clone()),
+            ),
+        ]
+        .into()
+    }));
+    let mut ext = args(Extruder::default(), 0., 100., 100.);
+    ext.children = Some(RefCell::new(vec![PathInstance::instantiate(leaf)]));
+    let instance = ExtruderInstance::instantiate(ext);
+    let mut host = args((), 0., 100., 100.);
+    host.component_template = Some(RefCell::new(vec![instance.clone()]));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+    root.recurse_update(&ctx);
+    ctx.drain_node_effects();
+    let owner = &root.children.get()[0];
+    let source = &owner.sidecar_children.borrow()[0].clone();
+    let pose = || instance.prepare_hit_shape(owner).meshes().unwrap()[0].clone();
+    let original = pose();
+    assert!(original.depth_at(20., 30.).is_none());
+    assert_eq!(original.depth_at(-10., 30.).unwrap(), 100.);
+    let assembly = &instance.assemblies.borrow()[&owner.id.to_u32()].clone();
+    let gradient = || {
+        let bodies = assembly.bodies.borrow();
+        let OpaqueMeshPaint::LinearGradient(g) = &bodies[0].section.paint else {
+            panic!("expected a gradient")
+        };
+        g.clone()
+    };
+    // The path spans [-20,60] in a 100px layout. Its gradient uses the 80px outline.
+    assert_eq!(gradient().stops()[1].0, 80.);
+    assert_eq!(gradient().axis, [40., 0.]);
+    assert_eq!(gradient().origin, [-1.75, -2.]);
+    source.with_properties_unwrapped(|p: &mut Path| {
+        p.fill.local().get()[0]
+            .paint
+            .local()
+            .set(linear_paint(Color::WHITE));
+    });
+    assert!(Rc::ptr_eq(&original, &pose()));
+    assert_eq!(gradient().stops()[1].1, Color::WHITE);
+    let profile = |a, b| {
+        owner.with_properties_unwrapped(|p: &mut Extruder| {
+            p.profile.local().set(vec![
+                ExtrusionStop { t: 0., scale: a },
+                ExtrusionStop { t: 1., scale: b },
+            ]);
+        })
+    };
+    profile(0.5, 0.5);
+    owner.with_properties_unwrapped(|p: &mut Extruder| {
+        p.start.local().set(Depth::from(15.));
+        p.end.local().set(Depth::from(-30.));
+    });
+    let scaled = pose();
+    assert!(Rc::ptr_eq(original.mesh.topology(), scaled.mesh.topology()));
+    // The scale pivot is the leaf center (50,50). The hole and the overflow move with it.
+    assert_eq!(scaled.depth_at(20., 40.).unwrap(), 15.);
+    assert!(scaled.depth_at(35., 40.).is_none());
+    profile(1., 0.5);
+    let taper = pose();
+    assert!(Rc::ptr_eq(original.mesh.topology(), taper.mesh.topology()));
+    assert!(taper.depth_at(33., 37.).is_none());
+    // The full-size cap has a hole at (20,34). Its sloping inner wall is the
+    // first surface hit, where x = 50 - 50 * scale at scale 0.6.
+    assert!((taper.depth_at(20., 34.).unwrap() + 21.).abs() < 1e-4);
+    assert_eq!(taper.depth_at(-10., 30.).unwrap(), 15.);
+    profile(0., 1.);
+    assert!(matches!(instance.prepare_hit_shape(owner), HitShape::Empty));
+    profile(1., 1.);
+    assert!(pose().depth_at(20., 30.).is_none());
+    elements.truncate(8); // Remove the reversed inner contour.
+    let edited_from = pose();
+    source.with_properties_unwrapped(|p: &mut Path| p.elements.local().set(elements));
+    ctx.drain_node_effects();
+    let draw = owner.children.get()[0].clone();
+    let edited = draw
+        .instance_node
+        .borrow()
+        .resolve_opaque_mesh(&draw)
+        .unwrap();
+    assert!(Rc::ptr_eq(&edited, &pose()));
+    assert_eq!(edited.depth_at(20., 30.).unwrap(), 15.);
+    assert!(!Rc::ptr_eq(
+        edited.mesh.topology(),
+        edited_from.mesh.topology()
+    ));
+    source.with_properties_unwrapped(|p: &mut Path| p.elements.local().set(Vec::new()));
+    assert!(matches!(instance.prepare_hit_shape(owner), HitShape::Empty));
+    root.recurse_unmount(&ctx);
+}
+
+#[test]
+fn over_budget_profile_retires_the_body_and_recovers_with_fewer_stops() {
+    use pax_runtime_api::PathElement::{Close, Line, Point};
+    let ctx = Rc::new(crate::test_support::runtime_context());
+    let _graph = ctx.property_graph.enter();
+    let point = |x: i64, y: i64| Point(Size::Pixels(x.into()), Size::Pixels(y.into()));
+    let mut elements = Vec::new();
+    // At 16 stops these 1,089 disjoint squares exceed the vertex budget.
+    for row in 0..33 {
+        for col in 0..33 {
+            let (x, y) = (3 * col, 3 * row);
+            elements.extend([
+                point(x, y),
+                Line,
+                point(x + 1, y),
+                Line,
+                point(x + 1, y + 1),
+                Line,
+                point(x, y + 1),
+                Close,
+            ]);
+        }
+    }
+    let path = Path {
+        elements: Property::new(elements),
+        fill: Property::new(vec![Color::RED.into()]),
+        ..Default::default()
+    };
+    let mut ext = args(Extruder::default(), 0., 100., 100.);
+    ext.children = Some(RefCell::new(vec![crate::PathInstance::instantiate(args(
+        path, 0., 100., 100.,
+    ))]));
+    let instance = ExtruderInstance::instantiate(ext);
+    let mut host = args((), 0., 100., 100.);
+    host.component_template = Some(RefCell::new(vec![instance.clone()]));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+    root.recurse_update(&ctx);
+    ctx.drain_node_effects();
+    let owner = &root.children.get()[0];
+    let assembly = instance.assemblies.borrow()[&owner.id.to_u32()].clone();
+    let set_stops = |count| {
+        owner.with_properties_unwrapped(|p: &mut Extruder| {
+            p.profile.local().set(
+                (0..count)
+                    .map(|i| ExtrusionStop {
+                        t: f64::from(i) / f64::from(count - 1),
+                        scale: 1.,
+                    })
+                    .collect(),
+            );
+        })
+    };
+    let original = match &assembly.bodies.borrow()[0].section.kind {
+        SectionKind::Path(path) => Rc::downgrade(path),
+        _ => panic!("expected path"),
+    };
+    set_stops(16);
+    assert!(matches!(instance.prepare_hit_shape(owner), HitShape::Empty));
+    ctx.drain_node_effects();
+    assert!(owner.children.get().is_empty());
+    assert!(assembly.diagnostic.get().unwrap().contains("262,144"));
+    let retained = original
+        .upgrade()
+        .expect("retain the cap while over budget");
+    set_stops(2);
+    ctx.drain_node_effects();
+    assert!(assembly.diagnostic.get().is_none());
+    let children = owner.children.get();
+    let body = &children[0];
+    let pose = body
+        .instance_node
+        .borrow()
+        .resolve_opaque_mesh(body)
+        .unwrap();
+    assert!(pose.depth_at(0.5, 0.5).is_some());
+    assert!(pose.depth_at(2.5, 0.5).is_none());
+    assert!(Rc::ptr_eq(
+        &pose,
+        &instance.prepare_hit_shape(owner).meshes().unwrap()[0]
+    ));
+    assert!(
+        matches!(&assembly.bodies.borrow()[0].section.kind, SectionKind::Path(path) if Rc::ptr_eq(path, &retained))
+    );
+    root.recurse_unmount(&ctx);
+}
