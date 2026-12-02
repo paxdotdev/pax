@@ -322,6 +322,26 @@ fn remove_path_if_exists(path: &Path) -> Result<(), eyre::Report> {
     }
 }
 
+// SwiftPM processes ordinary resources by basename. GLB source bindings need
+// their full directory hierarchy, including distinct files with the same name.
+fn stage_mesh_resources(assets: &Path, destination: &Path) -> eyre::Result<()> {
+    remove_path_if_exists(destination)?;
+    fs::create_dir_all(destination)?;
+    for item in walkdir::WalkDir::new(assets) {
+        let item = item?;
+        let path = item.path();
+        if item.file_type().is_file()
+            && path.extension().and_then(std::ffi::OsStr::to_str)
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("glb"))
+        {
+            let resource = destination.join(path.strip_prefix(assets)?);
+            fs::create_dir_all(resource.parent().unwrap())?;
+            fs::rename(path, resource)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(unix)]
 fn replace_symlink(link_path: &Path, target: &Path) -> Result<(), eyre::Report> {
     remove_path_if_exists(link_path)?;
@@ -1039,14 +1059,13 @@ pub fn build_apple_project_with_cartridge(
     let _ = remove_path_if_exists(&executable_resources_bundle_path);
     let _ = remove_path_if_exists(&executable_dot_app_path);
 
-    let asset_dest = pax_dir
+    let asset_target = pax_dir
         .join(INTERFACE_DIR_NAME)
         .join("common")
         .join("pax-swift-cartridge")
         .join("Sources")
-        .join("PaxCartridgeAssets")
-        .join("Resources")
-        .join("assets");
+        .join("PaxCartridgeAssets");
+    let asset_dest = asset_target.join("Resources").join("assets");
     fs::create_dir_all(&asset_dest)?;
     for asset_src in assets_dirs {
         let asset_src = PathBuf::from(asset_src);
@@ -1055,6 +1074,8 @@ pub fn build_apple_project_with_cartridge(
                 .map_err(|err| eyre!("Error copying assets: {}", err))?;
         }
     }
+
+    stage_mesh_resources(&asset_dest, &asset_target.join("MeshAssets"))?;
 
     let build_for_physical_device = matches!(
         resolved_ios_device.as_ref().map(|device| device.kind),
@@ -3345,6 +3366,28 @@ fn is_simulator_booted(device_udid: &str, process_child_ids: &Arc<Mutex<Vec<u64>
 mod tests {
     use super::*;
     use std::ffi::OsStr;
+
+    #[test]
+    fn mesh_resources_keep_nested_names_and_retire_files_on_rebuild() {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("assets");
+        let models = directory.path().join("MeshAssets");
+        fs::create_dir_all(assets.join("left")).unwrap();
+        fs::create_dir_all(assets.join("right")).unwrap();
+        fs::write(assets.join("left/shape.glb"), b"left").unwrap();
+        fs::write(assets.join("right/shape.glb"), b"right").unwrap();
+        fs::write(assets.join("image.png"), b"image").unwrap();
+        stage_mesh_resources(&assets, &models).unwrap();
+        assert_eq!(fs::read(models.join("left/shape.glb")).unwrap(), b"left");
+        assert_eq!(fs::read(models.join("right/shape.glb")).unwrap(), b"right");
+        assert!(!assets.join("left/shape.glb").exists());
+        assert!(assets.join("image.png").exists());
+
+        fs::write(assets.join("right/shape.glb"), b"new").unwrap();
+        stage_mesh_resources(&assets, &models).unwrap();
+        assert!(!models.join("left/shape.glb").exists());
+        assert_eq!(fs::read(models.join("right/shape.glb")).unwrap(), b"new");
+    }
 
     #[test]
     fn selected_program_exports_replace_both_apple_bindings_and_metadata() {

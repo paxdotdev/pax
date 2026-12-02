@@ -353,7 +353,7 @@ mod tests {
     }
 }
 
-// Only this paint contract can be represented by the opaque mesh renderer.
+// The cuboid fast path shares a single uniform color across its six faces.
 pub(super) fn mesh_fill(fills: &[Fill]) -> Option<Color> {
     if fills.len() != 1 || fills[0].opacity.local().get().to_float_0_1() != 1. {
         return None;

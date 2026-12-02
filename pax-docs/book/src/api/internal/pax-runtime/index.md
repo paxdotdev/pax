@@ -10,6 +10,7 @@
 - [container](container.md)
 - [engine](engine.md)
 - [layout](layout.md)
+- [mesh_assets](mesh_assets.md)
 - [node_query](node_query.md)
 - [node_inspection](node_inspection.md)
 - [work_profile](work_profile.md)

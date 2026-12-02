@@ -21,7 +21,7 @@ type Revision = {
 // One tick can replace an arbitrarily large branch. Above this watermark
 // pace further feedback against GPU progress before calling its producer.
 const feedbackMessageWatermark = 2048;
-const immediate = new Set(['ImageLoad', 'Navigate', 'SetCursor', 'Screenshot']);
+const immediate = new Set(['MeshLoad', 'MeshCancel', 'ImageLoad', 'Navigate', 'SetCursor', 'Screenshot']);
 
 function revision(): Revision {
     return {tiles: new Map(), messages: [], scrollObservations: new Map()};

@@ -705,6 +705,11 @@ pub extern "C" fn pax_interrupt(
     let interrupt = interrupt_wrapped.unwrap();
     let mut prevent_default = false;
     match &interrupt {
+        NativeInterrupt::MeshLoaded { request, data, error } => {
+            engine
+                .runtime_context
+                .finish_mesh_load(*request, data, error.as_deref());
+        }
         NativeInterrupt::Image(args) => match args {
             ImageLoadInterruptArgs::Reference(_ref_args) => {
                 #[cfg(any(target_os = "ios", target_os = "macos"))]

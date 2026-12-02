@@ -50,7 +50,7 @@ pub(super) struct Profile {
 }
 
 impl Profile {
-    fn stop(&self, ring: usize) -> [f32; 2] {
+    pub(super) fn stop(&self, ring: usize) -> [f32; 2] {
         let pair = self.parameters[ring / 2];
         let i = (ring % 2) * 2;
         [pair[i], pair[i + 1]]

@@ -1,0 +1,15 @@
+BoxInterleaved.glb
+Copyright 2017 Cesium. Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+Unmodified from the Khronos glTF Sample Assets collection.
+https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/BoxInterleaved
+
+AvocadoGeometry.glb
+Avocado by Microsoft, 2017. CC0 1.0 Universal.
+https://creativecommons.org/publicdomain/zero/1.0/
+This copy retains the original positions, normals, indices and scene transform.
+Textures, materials, texture coordinates and tangents were removed for the gallery.
+https://github.com/KhronosGroup/glTF-Sample-Assets/tree/e124e8d8d7330a5372bc2b4d00d39a4a9d7997ea/Models/Avocado
+
+torus.glb
+Created for Pax with Blender. See blender/export_torus.py in this fixture.

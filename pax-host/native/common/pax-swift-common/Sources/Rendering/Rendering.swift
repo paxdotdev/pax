@@ -800,6 +800,7 @@ public final class NativeScrollerHostRegistry {
 
 /// Native models, surface registries and input routes owned by one mounted cartridge.
 public final class PaxNativeHostState {
+    let meshFiles = MeshFileReads()
     public static let shared = PaxNativeHostState(dispatcher: .shared)
     public let dispatcher: NativeInterruptDispatcher
     public let textElements = TextElements()
@@ -834,6 +835,7 @@ public final class PaxNativeHostState {
     public static func reset() { shared.clear() }
 
     public func clear() {
+        meshFiles.clear()
         textElements.reset()
         frameElements.reset()
         scrollerElements.reset()

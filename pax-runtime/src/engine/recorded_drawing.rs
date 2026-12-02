@@ -73,7 +73,14 @@ impl Command {
             #[cfg(feature = "3d")]
             Self::Solid(draw) => gpu.draw_convex_mesh(
                 draw,
-                super::pax_gpu_render_context::to_pax_gpu_color(&draw.color),
+                match &draw.paint {
+                    pax_runtime_api::mesh3::OpaqueMeshPaint::Solid(color) => {
+                        super::pax_gpu_render_context::to_pax_gpu_color(color)
+                    }
+                    pax_runtime_api::mesh3::OpaqueMeshPaint::LinearGradient(_) => {
+                        pax_gpu::Color::rgba(1., 1., 1., 1.)
+                    }
+                },
                 super::pax_gpu_render_context::to_pax_gpu_material(&draw.material),
             ),
             Self::Begin(id, z, lights) => {

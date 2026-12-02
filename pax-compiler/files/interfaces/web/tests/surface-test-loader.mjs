@@ -20,7 +20,7 @@ export function surfaceRequire(name, globals = {}) {
         return module.exports;
     }
     const modules = new Set(['./surface-coordinator', './surface-host-policy',
-        './surface-scheduler', './surface-trace', './surface-capture', './trace-ring', './image-loader', './native-message-profile']);
+        './surface-scheduler', './surface-trace', './surface-capture', './trace-ring', './image-loader', './mesh-loader', './native-message-profile']);
     if (!modules.has(name)) return {};
     const module = {exports: {}};
     const source = readFileSync(new URL(`../src/classes/${name.slice(2)}.ts`, import.meta.url), 'utf8');

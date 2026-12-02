@@ -26,7 +26,7 @@ let package = Package(
         ),
         .target(
             name: "PaxCartridgeAssets",
-            resources: [.process("Resources")]
+            resources: [.process("Resources"), .copy("MeshAssets")]
         )
     ]
 )

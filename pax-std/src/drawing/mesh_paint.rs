@@ -1,4 +1,7 @@
-use pax_runtime::api::{mesh3::OpaqueMeshDraw, Color, RenderContext, ResolvedMaterial};
+use pax_runtime::api::{
+    mesh3::{OpaqueMeshDraw, OpaqueMeshPaint},
+    RenderContext, ResolvedMaterial,
+};
 use pax_runtime::{ExpandedNode, RuntimeContext};
 use std::{cell::RefCell, collections::HashMap};
 
@@ -25,12 +28,12 @@ impl MeshPaint {
 
     /// Draws this node's prepared opaque mesh using its ordinary depth, lighting,
     /// clipping and opacity scopes. Material resolution is cached per paint revision.
-    pub fn render(
+    pub fn render<P: Into<OpaqueMeshPaint>>(
         &self,
         node: &ExpandedNode,
         ctx: &RuntimeContext,
         rc: &mut dyn RenderContext,
-        opaque_color: impl FnOnce() -> Option<Color>,
+        opaque_paint: impl FnOnce() -> Option<P>,
         resolve_material: impl FnOnce() -> ResolvedMaterial,
         warn_unsupported: impl FnOnce(),
     ) {
@@ -40,7 +43,7 @@ impl MeshPaint {
         let Some(scope) = crate::common::begin_bounded_canvas_node(rc, node, ctx) else {
             return;
         };
-        if let Some(color) = rc.is_gpu().then(opaque_color).flatten() {
+        if let Some(paint) = rc.is_gpu().then(opaque_paint).flatten() {
             let geometry = ctx.canvas_geometry_for_node(node);
             if let Some(solid) = &geometry.solid {
                 let surface = if node.is_render_source() && node.has_perspective_camera() {
@@ -68,7 +71,7 @@ impl MeshPaint {
                         mesh: solid.mesh.clone(),
                         world: solid.transform,
                         surface,
-                        color,
+                        paint: paint.into(),
                         material,
                     },
                 );

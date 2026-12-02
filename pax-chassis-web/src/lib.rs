@@ -989,6 +989,15 @@ impl PaxChassisWeb {
                 }
                 false
             }
+            NativeInterrupt::MeshLoaded { request, error, .. } => {
+                use wasm_bindgen::JsCast;
+                let bytes = additional_payload
+                    .dyn_ref::<Uint8Array>()
+                    .map(Uint8Array::to_vec)
+                    .unwrap_or_default();
+                ctx.finish_mesh_load(*request, &bytes, error.as_deref());
+                false
+            }
             NativeInterrupt::Image(args) => match args {
                 ImageLoadInterruptArgs::Reference(_ref_args) => false,
                 ImageLoadInterruptArgs::Data(data_args) => {
@@ -2987,6 +2996,12 @@ fn native_interrupt_from_js(value: JsValue) -> NativeInterrupt {
             button,
             modifiers,
         })
+    } else if let Some(payload) = js_variant(&value, "MeshLoaded") {
+        NativeInterrupt::MeshLoaded {
+            request: js_u32(&payload, "request"),
+            data: Vec::new(),
+            error: js_optional_string(&payload, "error"),
+        }
     } else if let Some(payload) = js_variant(&value, "Image") {
         NativeInterrupt::Image(parse_image_load_interrupt(&payload))
     } else if let Some(payload) = js_variant(&value, "AddedLayer") {
@@ -3519,6 +3534,7 @@ fn startup_feedback(interrupt: &NativeInterrupt) -> bool {
         NativeInterrupt::TextMeasurementResponse(_)
             | NativeInterrupt::ChassisResizeRequestCollection(_)
             | NativeInterrupt::Image(_)
+            | NativeInterrupt::MeshLoaded { .. }
             | NativeInterrupt::AddedLayer(_)
             | NativeInterrupt::RenderSurfaceUpdate(_)
             | NativeInterrupt::BrowserConfig(_)

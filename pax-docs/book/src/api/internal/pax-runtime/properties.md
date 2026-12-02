@@ -90,6 +90,16 @@ Resolve conservative scroller surface admission through all ancestor clips.
 Padding is in window pixels. Invalid or collapsed geometry has no resident
 surface until the next valid plan; it does not unmount application state.
 
+##### `acquire_mesh_asset`
+<pre><code class="api-signature language-rust ignore">pub fn acquire_mesh_asset(&amp;self, path: &amp;str, node: u32) -&gt; Result&lt;Rc&lt;<a href="../../../api/internal/pax-runtime/mesh_assets.md#meshasset">MeshAsset</a>&gt;, &amp;&#39;static str&gt;</code></pre>
+
+Shares a packaged GLB read and decode across all currently mounted users.
+
+##### `release_mesh_asset`
+<pre><code class="api-signature language-rust ignore">pub fn release_mesh_asset(&amp;self, asset: &amp;Rc&lt;<a href="../../../api/internal/pax-runtime/mesh_assets.md#meshasset">MeshAsset</a>&gt;, node: u32)</code></pre>
+
+Retires a node's subscription, cancelling an unfinished read when its last user leaves.
+
 ##### `mouse_click_target`
 <pre><code class="api-signature language-rust ignore">pub fn mouse_click_target(self: &amp;Rc&lt;Self&gt;, button: <a href="../../../api/pax-runtime-api/events.md#mousebutton">MouseButton</a>, ray: Point2&lt;<a href="../../../api/pax-runtime-api/platform.md#window">Window</a>&gt;) -&gt; Option&lt;Rc&lt;ExpandedNode&gt;&gt;</code></pre>
 
@@ -270,6 +280,11 @@ Published contributors can illuminate the layer from outside the viewport.
 <pre><code class="api-signature language-rust ignore">pub fn depth_plane_in_presentation(&amp;self, node: &amp;ExpandedNode, plane: Option&lt;<a href="../../../api/pax-runtime-api/rendering.md#depthplane">DepthPlane</a>&gt;) -&gt; Option&lt;<a href="../../../api/pax-runtime-api/rendering.md#depthplane">DepthPlane</a>&gt;</code></pre>
 
 Attach the node's independent presentation domain to canvas/native depth.
+
+##### `finish_mesh_load`
+<pre><code class="api-signature language-rust ignore">pub fn finish_mesh_load(&amp;self, request: u32, bytes: &amp;[u8], error: Option&lt;&amp;str&gt;)</code></pre>
+
+Completes a chassis read. Old requests may finish after a source changes or unmounts.
 
 ##### `get_elements_beneath_ray`
 <pre><code class="api-signature language-rust ignore">pub fn get_elements_beneath_ray(&amp;self, root: Option&lt;Rc&lt;ExpandedNode&gt;&gt;, ray: Point2&lt;<a href="../../../api/pax-runtime-api/platform.md#window">Window</a>&gt;, limit_one: bool, accum: Vec&lt;Rc&lt;ExpandedNode&gt;&gt;, hit_invisible: bool) -&gt; Vec&lt;Rc&lt;ExpandedNode&gt;&gt;</code></pre>

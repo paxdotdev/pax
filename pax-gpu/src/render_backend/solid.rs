@@ -1,5 +1,5 @@
 //! Opaque retained meshes share the canvas stencil but resolve mutual depth on GPU.
-use super::data::GpuMaterial;
+use super::data::{GpuGradient, GpuMaterial};
 use bytemuck::{Pod, Zeroable};
 use pax_runtime_api::mesh3::{ConvexMesh, MeshTopology};
 use std::{
@@ -14,7 +14,8 @@ use wgpu::util::DeviceExt;
 struct Vertex {
     position: [f32; 3],
     normal: [f32; 3],
-    uv: [f32; 2],
+    // Profile-span index for GPU deformation, section scale for CPU-baked positions.
+    section: [f32; 2],
 }
 
 #[repr(C)]
@@ -40,11 +41,19 @@ struct Geometry {
 // The array also appears in solid.wgsl and fits a minimum-sized uniform binding.
 const PAGE_SIZE: usize = 32;
 const _: () = assert!(PAGE_SIZE * std::mem::size_of::<Uniform>() <= 16 * 1024);
+const _: () = assert!(PAGE_SIZE * std::mem::size_of::<GpuGradient>() <= 16 * 1024);
 
 pub(crate) struct InstancePage {
-    buffer: wgpu::Buffer,
+    instances: Records<Uniform>,
+    gradients: Records<GpuGradient>,
     bind_group: wgpu::BindGroup,
-    records: RefCell<[Uniform; PAGE_SIZE]>,
+}
+
+// The two tables share instance slots. A profile animation uploads only its pose
+// records; a color-stop animation can update just the corresponding paint records.
+struct Records<T> {
+    buffer: wgpu::Buffer,
+    values: RefCell<[T; PAGE_SIZE]>,
     dirty: Cell<u32>,
 }
 
@@ -74,33 +83,58 @@ impl Resource {
         }
     }
 
-    pub(crate) fn stage(&self, value: Uniform, pages: &mut Vec<Rc<InstancePage>>) -> bool {
-        let mut records = self.page.records.borrow_mut();
-        let current = &mut records[self.slot as usize];
-        if bytemuck::bytes_of(current) == bytemuck::bytes_of(&value) {
-            return false;
-        }
-        *current = value;
-        let dirty = self.page.dirty.get();
-        if dirty == 0 {
+    pub(crate) fn stage(
+        &self,
+        value: Uniform,
+        gradient: Option<&GpuGradient>,
+        pages: &mut Vec<Rc<InstancePage>>,
+    ) -> bool {
+        let was_clean =
+            self.page.instances.dirty.get() == 0 && self.page.gradients.dirty.get() == 0;
+        let pose_changed = self.page.instances.stage(self.slot, &value);
+        let paint_changed = gradient.is_some_and(|g| self.page.gradients.stage(self.slot, g));
+        if was_clean && (pose_changed || paint_changed) {
             pages.push(self.page.clone());
         }
-        self.page.dirty.set(dirty | (1u32 << self.slot));
-        true
+        pose_changed || paint_changed
     }
 }
 
-impl InstancePage {
+impl<T: Pod> Records<T> {
+    fn new(device: &wgpu::Device, label: &str) -> Self {
+        Self {
+            buffer: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: std::mem::size_of::<[T; PAGE_SIZE]>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            values: RefCell::new([T::zeroed(); PAGE_SIZE]),
+            dirty: Cell::new(0),
+        }
+    }
+
+    fn stage(&self, slot: u32, value: &T) -> bool {
+        let mut records = self.values.borrow_mut();
+        let current = &mut records[slot as usize];
+        if bytemuck::bytes_of(current) == bytemuck::bytes_of(value) {
+            return false;
+        }
+        *current = *value;
+        self.dirty.set(self.dirty.get() | (1u32 << slot));
+        true
+    }
+
     fn upload(&self, queue: &wgpu::Queue) {
         let mut dirty = self.dirty.replace(0);
-        let records = self.records.borrow();
+        let records = self.values.borrow();
         while dirty != 0 {
             let start = dirty.trailing_zeros();
             let count = (dirty >> start).trailing_ones();
             let end = start + count;
             queue.write_buffer(
                 &self.buffer,
-                start as u64 * std::mem::size_of::<Uniform>() as u64,
+                start as u64 * std::mem::size_of::<T>() as u64,
                 bytemuck::cast_slice(&records[start as usize..end as usize]),
             );
             dirty &= u32::MAX.checked_shl(end).unwrap_or(0);
@@ -122,6 +156,7 @@ impl Renderer {
         let source = [
             include_str!("scene_lighting.wgsl"),
             include_str!("lighting.wgsl"),
+            include_str!("gradient_stops.wgsl"),
             include_str!("solid.wgsl"),
         ]
         .join("\n");
@@ -131,7 +166,7 @@ impl Renderer {
         });
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("solid uniforms"),
-            entries: &(0..3)
+            entries: &(0..4)
                 .map(|binding| wgpu::BindGroupLayoutEntry {
                     binding,
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
@@ -212,10 +247,14 @@ impl Renderer {
                 let vertices: Vec<_> = topology
                     .vertices()
                     .iter()
-                    .map(|v| Vertex {
+                    .enumerate()
+                    .map(|(i, v)| Vertex {
                         position: v.position,
                         normal: v.normal,
-                        uv: v.uv,
+                        section: [
+                            v.uv[1],
+                            topology.baked_section_scales().map_or(1., |s| s[i]),
+                        ],
                     })
                     .collect();
                 let vb = bytemuck::cast_slice(&vertices);
@@ -245,12 +284,8 @@ impl Renderer {
             .upgrade()
             .filter(|_| self.next_slot < PAGE_SIZE as u32)
             .unwrap_or_else(|| {
-                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("solid instances"),
-                    size: std::mem::size_of::<[Uniform; PAGE_SIZE]>() as u64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
+                let instances = Records::new(device, "solid instances");
+                let gradients = Records::new(device, "solid section gradients");
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("solid instances"),
                     layout: &self.layout,
@@ -265,15 +300,18 @@ impl Renderer {
                         },
                         wgpu::BindGroupEntry {
                             binding: 2,
-                            resource: buffer.as_entire_binding(),
+                            resource: instances.buffer.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: gradients.buffer.as_entire_binding(),
                         },
                     ],
                 });
                 let page = Rc::new(InstancePage {
-                    buffer,
+                    instances,
+                    gradients,
                     bind_group,
-                    records: RefCell::new([Uniform::zeroed(); PAGE_SIZE]),
-                    dirty: Cell::new(0),
                 });
                 self.page = Rc::downgrade(&page);
                 self.next_slot = 0;
@@ -324,6 +362,7 @@ mod tests {
         let source = [
             include_str!("scene_lighting.wgsl"),
             include_str!("lighting.wgsl"),
+            include_str!("gradient_stops.wgsl"),
             include_str!("solid.wgsl"),
         ]
         .join("\n");
@@ -334,31 +373,29 @@ mod tests {
         )
         .validate(&module)
         .unwrap();
-        let ty = module
-            .types
-            .iter()
-            .find(|(_, t)| t.name.as_deref() == Some("Solid"))
-            .unwrap()
-            .1;
-        let naga::TypeInner::Struct { span, .. } = ty.inner else {
-            panic!()
-        };
-        assert_eq!(span as usize, std::mem::size_of::<super::Uniform>());
-        let (_, solids) = module
-            .global_variables
-            .iter()
-            .find(|(_, v)| v.name.as_deref() == Some("solids"))
-            .unwrap();
-        let naga::TypeInner::Array {
-            size: naga::ArraySize::Constant(count),
-            stride,
-            ..
-        } = module.types[solids.ty].inner
-        else {
-            panic!("expected solid instance array")
-        };
-        assert_eq!(count.get() as usize, super::PAGE_SIZE);
-        assert_eq!(stride, span);
+        for (name, host_stride) in [
+            ("solids", std::mem::size_of::<super::Uniform>()),
+            (
+                "section_gradients",
+                std::mem::size_of::<super::GpuGradient>(),
+            ),
+        ] {
+            let (_, table) = module
+                .global_variables
+                .iter()
+                .find(|(_, v)| v.name.as_deref() == Some(name))
+                .unwrap();
+            let naga::TypeInner::Array {
+                size: naga::ArraySize::Constant(count),
+                stride,
+                ..
+            } = module.types[table.ty].inner
+            else {
+                panic!("expected an instance table for {name}");
+            };
+            assert_eq!(count.get() as usize, super::PAGE_SIZE);
+            assert_eq!(stride as usize, host_stride, "{name}");
+        }
     }
 }
 
@@ -412,7 +449,8 @@ impl super::RenderBackend<'_> {
     }
     pub(crate) fn upload_solid_instances(&self, pages: Vec<Rc<InstancePage>>) {
         for page in pages {
-            page.upload(&self.queue);
+            page.instances.upload(&self.queue);
+            page.gradients.upload(&self.queue);
         }
     }
     pub(crate) fn clear_solid_depth(&mut self) {

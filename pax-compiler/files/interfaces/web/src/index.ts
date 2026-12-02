@@ -599,7 +599,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             requestFrameFlush(chassis, mount);
         });
     });
-    nativePool.attach(chassis, mount, liveSession?.options.pageScroll ?? false);
+    nativePool.attach(chassis, mount, liveSession?.options.pageScroll ?? false, liveSession?.options.cartridgeUrl);
     {
         let preparedBehindEpoch = -1;
         const pump = new CooperativeRenderScheduler(fromFrame => {
@@ -1315,6 +1315,11 @@ function processMessage(unwrapped_msg: any, chassis: PaxChassisWeb, objectManage
     } else if (unwrapped_msg["EventBlockerDelete"]) {
         let msg = unwrapped_msg["EventBlockerDelete"];
         nativePool.eventBlockerDelete(msg)
+    } else if (unwrapped_msg["MeshLoad"]) {
+        const {request, path} = unwrapped_msg["MeshLoad"];
+        void nativePool.loadMesh(request, path);
+    } else if (unwrapped_msg["MeshCancel"] !== undefined) {
+        nativePool.cancelMesh(unwrapped_msg["MeshCancel"]);
     } else if (unwrapped_msg["ImageLoad"]){
         let msg = unwrapped_msg["ImageLoad"];
         let patch: ImageLoadPatch = objectManager.getFromPool(IMAGE_LOAD_PATCH);

@@ -11,6 +11,8 @@ pub mod designtime_support;
 pub mod engine;
 pub mod form_event;
 pub mod layout;
+#[cfg(feature = "3d")]
+pub mod mesh_assets;
 mod mouse_input;
 mod wheel_input;
 pub mod node_query;

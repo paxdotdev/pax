@@ -9,6 +9,8 @@ GPU resources. Known closed convex shapes use a faster visibility calculation.
 
 ## Submodules
 - [mesh3::extrusion](mesh3/extrusion.md)
+- [mesh3::glb](mesh3/glb.md)
+- [mesh3::paint](mesh3/paint.md)
 - [mesh3::projection](mesh3/projection.md)
 
 ## Structs
@@ -17,6 +19,11 @@ Immutable vertex and index buffers shared across profile changes. Parametric
 meshes keep unit outlines here and expose evaluated geometry via [TriangleMesh::vertices].
 
 #### Implementations
+##### `baked_section_scales`
+<pre><code class="api-signature language-rust ignore">pub fn baked_section_scales(&amp;self) -&gt; Option&lt;&amp;[f32]&gt;</code></pre>
+
+Per-vertex section scale when extrusion positions are already CPU-deformed.
+
 ##### `indices`
 <pre><code class="api-signature language-rust ignore">pub fn indices(&amp;self) -&gt; &amp;[u32]</code></pre>
 
@@ -61,8 +68,11 @@ Type: [`MeshProjection`](../../api/pax-runtime-api/mesh3/projection.md#meshproje
 
 Local mesh to homogeneous canvas-content coordinates, with camera clipping.
 
-##### `color`
-Type: [`Color`](../../api/pax-runtime-api/color.md#color)
+##### `paint`
+Type: [`OpaqueMeshPaint`](../../api/pax-runtime-api/mesh3/paint.md#opaquemeshpaint)
+
+Opaque base paint sampled before surface lighting. For a uniform color, use
+`paint: color.into()` when constructing the draw.
 
 ##### `material`
 Type: [`ResolvedMaterial`](../../api/pax-runtime-api/drawing.md#resolvedmaterial)
@@ -151,6 +161,11 @@ area contribute no pixels or hit area.
 <pre><code class="api-signature language-rust ignore">pub fn indices(&amp;self) -&gt; &amp;[u32]</code></pre>
 
 Triangle indices shared by the rendered and CPU-evaluated surface.
+
+##### `local_bounds`
+<pre><code class="api-signature language-rust ignore">pub fn local_bounds(&amp;self) -&gt; [[f64; 2]; 3]</code></pre>
+
+Indexed local positions' minimum and maximum on each axis (X, Y, Z).
 
 ##### `posed`
 <pre><code class="api-signature language-rust ignore">pub fn posed(self: &amp;Rc&lt;Self&gt;, transform: [f64; 16]) -&gt; Option&lt;Rc&lt;<a href="../../api/pax-runtime-api/mesh3.md#posedmesh">PosedMesh</a>&gt;&gt;</code></pre>

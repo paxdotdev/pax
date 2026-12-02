@@ -9,7 +9,10 @@ use std::rc::Rc;
 use crate::DepthPlane;
 
 pub mod extrusion;
+pub mod glb;
+pub mod paint;
 pub mod projection;
+pub use paint::{OpaqueMeshPaint, SectionLinearGradient};
 pub use projection::{MeshProjection, ProjectedConvexMesh, ProjectedMesh};
 
 /// Compatibility name for the original convex mesh API.
@@ -44,6 +47,8 @@ pub struct TriangleMesh {
 pub struct MeshTopology {
     vertices: Rc<[MeshVertex]>,
     indices: Rc<[u32]>,
+    // GPU deformation gets this value from the ring stop; baked vertices need it explicitly.
+    baked_section_scales: Option<Box<[f32]>>,
     // UV seams may duplicate positions, but a triangle corner need not be
     // revisited for every incident face when computing surface bounds/hulls.
     surface_vertices: Rc<[u32]>,
@@ -51,6 +56,11 @@ pub struct MeshTopology {
 }
 
 impl MeshTopology {
+    /// Per-vertex section scale when extrusion positions are already CPU-deformed.
+    pub fn baked_section_scales(&self) -> Option<&[f32]> {
+        self.baked_section_scales.as_deref()
+    }
+
     /// Vertex attributes for the engine's solid vertex stage.
     pub fn vertices(&self) -> &[MeshVertex] {
         &self.vertices
@@ -76,6 +86,7 @@ impl MeshTopology {
         Rc::new(Self {
             vertices: vertices.into(),
             indices: indices.into(),
+            baked_section_scales: None,
             surface_vertices: surface_vertices.into(),
             edges: edges.into(),
         })
@@ -83,6 +94,11 @@ impl MeshTopology {
 }
 
 impl TriangleMesh {
+    /// Indexed local positions' minimum and maximum on each axis (X, Y, Z).
+    pub fn local_bounds(&self) -> [[f64; 2]; 3] {
+        self.bounds
+    }
+
     /// Creates opaque, two-sided geometry with measured local bounds. The index
     /// sequence contains three entries per triangle. Geometric faces with zero
     /// area contribute no pixels or hit area.
@@ -250,6 +266,13 @@ impl TriangleMesh {
                 // connectivity and its acceleration data with the parametric mesh.
                 let topology = Rc::new(MeshTopology {
                     vertices: self.evaluated_vertices(profile).clone(),
+                    baked_section_scales: Some(
+                        self.topology
+                            .vertices
+                            .iter()
+                            .map(|v| profile.stop(v.position[2] as usize)[1])
+                            .collect(),
+                    ),
                     indices: self.topology.indices.clone(),
                     surface_vertices: self.topology.surface_vertices.clone(),
                     edges: self.topology.edges.clone(),
@@ -671,6 +694,8 @@ pub struct OpaqueMeshDraw {
     pub world: [f64; 16],
     /// Local mesh to homogeneous canvas-content coordinates, with camera clipping.
     pub surface: MeshProjection,
-    pub color: crate::Color,
+    /// Opaque base paint sampled before surface lighting. For a uniform color, use
+    /// `paint: color.into()` when constructing the draw.
+    pub paint: OpaqueMeshPaint,
     pub material: crate::ResolvedMaterial,
 }

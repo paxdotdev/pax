@@ -1912,6 +1912,7 @@ Events and data packets sent from the chassis back into the Pax runtime.
 ##### `Accel`([`AccelInterruptArgs`](../../../api/internal/pax-message/index.md#accelinterruptargs))
 ##### `DropFile`([`DropFileArgs`](../../../api/internal/pax-message/index.md#dropfileargs))
 ##### `Screenshot`([`ImageLoadInterruptArgs`](../../../api/internal/pax-message/index.md#imageloadinterruptargs))
+##### `MeshLoaded` { `request`: `u32`, `data`: `Vec`<`u8`>, `error`: `Option`<`String`> }
 ---
 
 ### `NativeMessage`
@@ -1968,6 +1969,8 @@ Messages emitted by the runtime to create, update, delete, or configure native/c
 ##### `Navigate`([`NavigationPatch`](../../../api/internal/pax-message/index.md#navigationpatch))
 ##### `SetCursor`([`SetCursorPatch`](../../../api/internal/pax-message/index.md#setcursorpatch))
 ##### `Screenshot`([`ScreenshotPatch`](../../../api/internal/pax-message/index.md#screenshotpatch))
+##### `MeshLoad` { `request`: `u32`, `path`: `String` }
+##### `MeshCancel`(`u32`)
 ---
 
 ### `TextAlignHorizontalMessage`

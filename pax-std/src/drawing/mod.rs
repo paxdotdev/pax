@@ -1,4 +1,8 @@
 #[cfg(feature = "3d")]
+pub mod mesh3d;
+#[cfg(feature = "3d")]
+pub use mesh3d::*;
+#[cfg(feature = "3d")]
 pub mod extruder;
 #[cfg(feature = "3d")]
 pub use extruder::*;

@@ -1,6 +1,6 @@
 use crate::{core::render_source, Ellipse, Group, Rectangle};
 use pax_engine::{
-    api::{Color, Depth, Fill, Layer, LocalProperty, Property, RenderContext, ResolvedMaterial},
+    api::{Depth, Fill, Layer, LocalProperty, Paint, Property, RenderContext, ResolvedMaterial},
     pax,
 };
 use pax_runtime::{
@@ -12,7 +12,7 @@ use pax_runtime_api::{
     math::{Generic, Transform3},
     mesh3::{
         extrusion::{extrude, ExtrusionSection},
-        PosedMesh,
+        OpaqueMeshPaint, PosedMesh, SectionLinearGradient,
     },
     use_RefCell,
 };
@@ -49,8 +49,9 @@ impl pax_runtime_api::Interpolatable for ExtrusionStop {
 
 /// Sweeps opaque, filled cross-sections along local Z and closes both ends.
 /// A filled ellipse makes a cylinder by default. Change the scale at successive
-/// distances to make a column or a closed ceramic silhouette. The opaque fill's
-/// material covers both caps and walls. Requires the GPU renderer and the 3d feature.
+/// distances to make a column or a closed ceramic silhouette. An opaque solid color
+/// or linear gradient covers the caps and continues down the walls. The paint scales
+/// with each section before lighting. Requires the GPU renderer and the 3d feature.
 #[pax]
 #[custom(Default)]
 #[engine_import_path("pax_engine")]
@@ -86,17 +87,33 @@ struct Section {
     source: u32,
     kind: ExtrusionSection,
     placement: Matrix,
-    color: Color,
+    paint: OpaqueMeshPaint,
     material: ResolvedMaterial,
 }
 
-fn appearance(fills: &[Fill], strokes: bool) -> SourceResult<(Color, ResolvedMaterial)> {
+fn appearance(
+    fills: &[Fill],
+    strokes: bool,
+    bounds: (f64, f64),
+) -> SourceResult<(OpaqueMeshPaint, ResolvedMaterial)> {
     if strokes {
         return Err("source strokes are unsupported");
     }
-    let color =
-        super::cuboid::mesh_fill(fills).ok_or("source requires one opaque solid-color fill")?;
-    Ok((color, fills[0].material.local().get().resolve_in_graph()))
+    let [fill] = fills else {
+        return Err("source requires exactly one fill");
+    };
+    if fill.opacity.local().get().to_float_0_1() != 1. {
+        return Err("source fill opacity must be one");
+    }
+    let paint = match fill.paint.local().get() {
+        Paint::Solid(color) if color.to_rgba_0_1()[3] == 1. => color.into(),
+        Paint::LinearGradient(g) => OpaqueMeshPaint::LinearGradient(Rc::new(
+            SectionLinearGradient::resolve(&g, bounds)
+                .ok_or("source linear gradient requires a finite axis and at least two ordered opaque stops")?,
+        )),
+        _ => return Err("source requires an opaque solid color or linear gradient"),
+    };
+    Ok((paint, fill.material.local().get().resolve_in_graph()))
 }
 
 fn collect_sections(
@@ -141,9 +158,13 @@ fn collect_sections(
     {
         return Err("each source shape must be a leaf; place several shapes inside a Group");
     }
-    let (kind, (color, material)) = if let Some(result) =
+    let (kind, (paint, material)) = if let Some(result) =
         node.try_with_properties_unwrapped(|p: &mut Ellipse| {
-            appearance(&p.fill.local().get(), !p.stroke.local().get().is_empty())
+            appearance(
+                &p.fill.local().get(),
+                !p.stroke.local().get().is_empty(),
+                local.bounds,
+            )
         }) {
         (ExtrusionSection::Ellipse, result?)
     } else if let Some(result) = node.try_with_properties_unwrapped(|p: &mut Rectangle| {
@@ -154,7 +175,11 @@ fn collect_sections(
         {
             return Err("source rectangles require square corners");
         }
-        appearance(&p.fill.local().get(), !p.stroke.local().get().is_empty())
+        appearance(
+            &p.fill.local().get(),
+            !p.stroke.local().get().is_empty(),
+            local.bounds,
+        )
     }) {
         (ExtrusionSection::Rectangle, result?)
     } else {
@@ -186,7 +211,7 @@ fn collect_sections(
         source: node.id.to_u32(),
         kind,
         placement: placement * unit_to_leaf,
-        color,
+        paint,
         material,
     });
     Ok(())
@@ -345,17 +370,23 @@ impl Assembly {
         ]);
         let old = self.bodies.borrow();
         let same_profile = *self.stops.borrow() == stops;
-        if same_profile
+        let same_geometry = same_profile
             && old.len() == sections.len()
+            && old.iter().zip(&sections).all(|(old, s)| {
+                old.section.source == s.source
+                    && old.section.kind == s.kind
+                    && old.local == s.placement * depth
+            });
+        if same_geometry
             && old
                 .iter()
                 .zip(&sections)
-                .all(|(old, s)| old.section == *s && old.local == s.placement * depth)
+                .all(|(b, s)| b.section.paint == s.paint && b.section.material == s.material)
         {
             return Ok(());
         }
         let widest = stops.iter().map(|s| f64::from(s[1])).fold(0., f64::max);
-        if !disjoint_sections(&sections, widest) {
+        if !same_geometry && !disjoint_sections(&sections, widest) {
             return Err("source bodies must have a gap at every profile stop");
         }
         let mut new = Vec::with_capacity(sections.len());
@@ -424,8 +455,9 @@ impl Assembly {
             let id = body.section.source;
             let child = if let Some(child) = previous.remove(&id) {
                 if !Rc::ptr_eq(&child.body.borrow(), &body) {
-                    child.body.replace(body);
-                    dirty.push(child.node.clone());
+                    let old = child.body.replace(body.clone());
+                    let moved = old.local != body.local || !Rc::ptr_eq(&old.mesh, &body.mesh);
+                    dirty.push((child.node.clone(), moved));
                 }
                 child
             } else {
@@ -453,9 +485,11 @@ impl Assembly {
             let attached = node.attach_children(children.clone(), ctx, &node.parent_frame);
             node.children.set(attached);
         }
-        for child in dirty {
+        for (child, moved) in dirty {
             ctx.mark_canvas_node_dirty(child.id);
-            ctx.mark_node_occlusion_dirty(child.id.to_u32());
+            if moved {
+                ctx.mark_node_occlusion_dirty(child.id.to_u32());
+            }
             ctx.set_canvas_dirty(child.occlusion.get().render_layer_id);
         }
         ctx.mark_node_input_dirty(node.id.to_u32());

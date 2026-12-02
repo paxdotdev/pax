@@ -219,6 +219,9 @@ stops in ascending order. Percentage stops resolve along the gradient axis;
 pixel stops use its local logical-pixel length on WGPU and Vello CPU. WGPU uses
 at most eight stops.
 
+A rectangle or ellipse can carry an opaque linear gradient across the caps
+and walls of a 3D extrusion. [Extruding a cross-section](2d-and-3d.md#extruding-a-cross-section)
+
 Omitting the `linear` block gives a left-to-right gradient, from `[0%, 0%]`
 to `[100%, 0%]`:
 

@@ -1,23 +1,28 @@
 <Scroller width=100% height=100% scroll_height=928px>
     <Group width=100% height=928px>
-        <Group x=5% anchor_x=0% y=28px width=90% height=84px z=190px>
+        <Group x=5% anchor_x=0% y=28px width=90% height=84px>
             <Text class="title" width=100% height=52px>Profile studies</Text>
             <Text class="copy" y=55px width=100% height=26px>One cross-section, shaped along its length.</Text>
         </Group>
         <Frame x=4% anchor_x=0% y=126px width=92% height=290px>
+            <Button class="control" id=column_view_button x=47% y=8px anchor_x=50% width=118px height=26px
+                label={self.column_view == 0 ? "View front cap" : self.column_view == 1 ? "View back cap" : "View walls"}
+                @button_click=self.turn_column/>
             <LightFrame width=100% height=100%>
                 <Extruder id=cylinder x=17% y=64% anchor=50% width=82px height=82px end=112px rotate_x=70deg @click=self.touch_solid>
                     <Group width=100% height=100%>
                         <Ellipse width=100% height=100% fill={paint: rgb(131, 171, 157), material: {Material::matte()}}/>
                     </Group>
                 </Extruder>
-                <Extruder id=column x=47% y=66% anchor=50% width=76px height=76px end=138px rotate_x=69deg rotate_y={(12.0 + self.angle)deg}
+                <Extruder id=column x=47% y=66% anchor=50% width=76px height=76px end=138px
+                    rotate_x={self.column_view == 0 ? 69deg : 0deg}
+                    rotate_y={self.column_view == 0 ? (12.0 + self.angle)deg : (self.column_view == 1 ? 0deg : 180deg)}
                     profile=[{t: 0.0, scale: 0.72}, {t: 0.4, scale: {self.belly}}, {t: 1.0, scale: 0.64}] @click=self.touch_solid>
                     <Group width=100% height=100%>
                         if self.square {
-                            <Rectangle width=100% height=100% rotate=24deg anchor=50% x=50% y=50% fill={paint: rgb(207, 165, 109), material: {Material::matte()}}/>
+                            <Rectangle class="column_paint" width=100% height=100% rotate=24deg anchor=50% x=50% y=50%/>
                         } else {
-                            <Ellipse width=100% height=100% fill={paint: rgb(207, 165, 109), material: {Material::matte()}}/>
+                            <Ellipse class="column_paint" width=100% height=100%/>
                         }
                     </Group>
                 </Extruder>
@@ -29,11 +34,11 @@
                     <Button class="control" id=neck_button x=79% y=28% anchor=50% width=134px height=27px z={(self.depth)px} label="Behind vase" @button_click=self.touch_native/>
                 }
                 <Text class="caption" x=17% y=86% anchor=50% width=100px height=26px>Cylinder</Text>
-                <Text class="caption" x=47% y=86% anchor=50% width=100px height=26px>Column</Text>
+                <Text class="caption" x=47% y=86% anchor=50% width=112px height=26px>Striped column</Text>
                 <Text class="caption" x=79% y=86% anchor=50% width=100px height=26px>Capped vase</Text>
                 <LightSource x=20% y=0px width=1px height=1px z=400px radius=1300px intensity=2.3 color=rgb(255,239,216)/>
                 <AmbientLight color=rgb(205,211,235) intensity=0.52/>
-                <Rectangle width=100% height=100% z=-600px fill=rgb(42,49,49)/>
+                <Rectangle class="backdrop" fill=rgb(42,49,49)/>
             </LightFrame>
         </Frame>
         <Group x=5% anchor_x=0% y=440px width=90% height=200px>
@@ -42,7 +47,7 @@
             <Text class="caption_dark" y=42px width=115px height=28px>Button depth</Text>
             <Slider id=depth y=42px x=122px width={100% - 122px} height=26px min=-180.0 max=180.0 step=1.0 value=bind:self.depth/>
             <Button class="control" id=animate y=88px width={@viewport.width < 460 ? 34% : 132px} height=32px label={self.motion == 0 ? "Motion · still" : self.motion == 1 ? "Motion · profile" : self.motion == 2 ? "Motion · pose" : "Motion · topology"} @button_click=self.play/>
-            <Button class="control" id=camera x={@viewport.width < 460 ? 52% : 142px} y=88px width={@viewport.width < 460 ? 30% : 118px} height=32px label={self.perspective ? "Orthographic" : "Perspective"} @button_click=self.camera/>
+            <Button class="control" id=camera x={@viewport.width < 460 ? 52% : 142px} y=88px width={@viewport.width < 460 ? 30% : 118px} height=32px label={self.perspective || self.cut ? "Orthographic" : "Perspective"} @button_click=self.camera/>
             <Button class="control" id=controls x={@viewport.width < 460 ? 100% : 270px} y=88px width={@viewport.width < 460 ? 30% : 104px} height=32px label={self.show_native ? "Hide targets" : "Show targets"} @button_click=self.controls/>
             <Button class="control" id=cut x=0px y=130px width=132px height=30px label={self.cut ? "Restore near plane" : "Cut near plane"} @button_click=self.clip/>
             <Button class="control" id=pair x=142px y=130px width=170px height=30px label={self.pair ? "Remove second section" : "Add second section"} @button_click=self.add_section/>
@@ -50,7 +55,10 @@
         </Group>
         <Frame id=ring_panel x=4% anchor_x=0% y=656px width=92% height=244px>
             <LightFrame width=100% height=100%>
-                <BlenderTorus id=torus x=72% y=50% anchor=50% width=158px height=158px rotate_x=20deg rotate_y=-15deg @click=self.touch_solid/>
+                <Mesh3D id=imported_mesh x=72% y=50% anchor=50% width=158px height=158px
+                    source={self.mesh_choice == 0 ? "assets/models/torus.glb" : self.mesh_choice == 1 ? "assets/models/BoxInterleaved.glb" : "assets/models/AvocadoGeometry.glb"}
+                    color={self.mesh_choice == 2 ? rgb(150,175,114) : rgb(120,156,185)}
+                    material={Material::glossy(0.35)} rotate_x=20deg rotate_y=-15deg @click=self.touch_solid/>
                 if self.show_native {
                     <Button class="control" id=ring_button x=72% y=50% anchor=50% width=120px height=30px z={(self.depth)px} label="Ring" @button_click=self.touch_native/>
                 }
@@ -66,20 +74,34 @@
                     <Button class="control" id=gap_button x=25% y=48% anchor=50% width=141px height=28px z={(self.depth)px} label="Gap" @button_click=self.touch_native/>
                 }
                 <Text class="caption" x=25% y=88% anchor=50% width=180px height=26px>Independent sections</Text>
-                <Text class="caption" x=72% y=88% anchor=50% width=145px height=26px>Blender torus</Text>
+                <Button class="control" x=72% y=88% anchor=50% width=145px height=28px label={self.mesh_choice == 0 ? "Show Cesium box" : self.mesh_choice == 1 ? "Show avocado" : "Show Blender torus"} @button_click=self.switch_mesh/>
                 <LightSource width=1px height=1px x=40% y=0px z=330px radius=1300px intensity=2.3/>
                 <AmbientLight intensity=0.52/>
-                <Rectangle width=100% height=100% z=-600px fill=rgb(42,49,49)/>
+                <Rectangle class="backdrop" fill=rgb(42,49,49)/>
             </LightFrame>
         </Frame>
-        <Rectangle width=100% height=100% z=-1000px fill=rgb(244,239,229)/>
     </Group>
 </Scroller>
-<Rectangle width=100% height=100% z=-2000px fill=rgb(244,239,229)/>
+<Rectangle class="backdrop" fill=rgb(244,239,229)/>
 
 @settings {
+    .column_paint {
+        fill={paint: @gradient {
+            0%: rgb(45,112,123)
+            40%: rgb(102,176,163)
+            40%: rgb(246,218,150)
+            58%: rgb(255,229,167)
+            58%: rgb(206,111,78)
+            100%: rgb(164,73,64)
+        }, material: {Material::matte()}}
+    }
     @mount: mount
     @pre_render: tick
+    .backdrop {
+        x: 50% y: 50% anchor: 50% z: {(Example::backdrop_z())px}
+        width: {100% + (Example::backdrop_bleed(@viewport.width, @viewport.height))px}
+        height: {100% + (Example::backdrop_bleed(@viewport.height, @viewport.height))px}
+    }
     .control { style: {font_size: 14px, fill: WHITE, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center} color: rgb(80, 95, 91) corner_radius: 5.0 }
     .title { style: {font: "Georgia", font_size: 38px, fill: rgb(48,52,48)} }
     .copy { style: {font_size: 15px, fill: rgb(77,82,74)} }
@@ -88,10 +110,10 @@
 }
 
 @camera {
-    projection: {perspective ? CameraMode::Perspective : CameraMode::Orthographic}
-    position: {[50%, 50%, (perspective ? @viewport.height * 0.866025403784 : 0)px]}
+    projection: {perspective || cut ? CameraMode::Perspective : CameraMode::Orthographic}
+    position: {[50%, 50%, (perspective || cut ? Example::camera_distance(@viewport.height) : 0)px]}
     vertical_fov: 60deg
-    near: {(cut ? Math::max(1.0, @viewport.height * 0.866025403784 - 12.0) : 1.0)px}
+    near: {(cut ? Math::max(1.0, Example::camera_distance(@viewport.height) - 12.0) : 1.0)px}
     far: 10000px
 }
 

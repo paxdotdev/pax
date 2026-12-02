@@ -1,9 +1,9 @@
 //! Opaque triangle surfaces resolve mutual depth on GPU. The mixed-paint fallback
 //! gives ordered planar paint the complement of each solid's front coverage.
 use super::*;
-use crate::render_backend::solid;
+use crate::render_backend::{data::GpuGradient, solid};
 use pax_runtime_api::math::{Generic, Transform3};
-use pax_runtime_api::mesh3::{OpaqueMeshDraw, ProjectedConvexMesh};
+use pax_runtime_api::mesh3::{OpaqueMeshDraw, OpaqueMeshPaint, ProjectedConvexMesh};
 
 type Matrix = Transform3<Generic>;
 type Polygon = Vec<[f64; 2]>;
@@ -13,6 +13,7 @@ pub(super) struct RetainedSolid {
     world: [f64; 16],
     projection_viewport: Option<kurbo::Rect>,
     color: Color,
+    gradient: Option<Box<GpuGradient>>,
     pub material: Material,
     pub light_mask: u32,
     pub clip_stack: Vec<ClipReference>,
@@ -39,6 +40,7 @@ impl RetainedSolid {
             .hash(hash);
         self.pose.projection.clips_depth().hash(hash);
         bytemuck::bytes_of(&self.color.rgba).hash(hash);
+        self.gradient.as_deref().map(bytemuck::bytes_of).hash(hash);
         bytemuck::bytes_of(&to_gpu_material(self.material)).hash(hash);
         self.light_mask.hash(hash);
     }
@@ -157,11 +159,28 @@ impl WgpuRenderer<'_> {
                     .map(|[x, y]| point(x as f32, y as f32)),
             ),
         };
+        let gradient = match &draw.paint {
+            OpaqueMeshPaint::Solid(_) => None,
+            OpaqueMeshPaint::LinearGradient(g) => {
+                let mut paint = GpuGradient {
+                    position: g.origin,
+                    main_axis: g.axis,
+                    stop_count: g.stops().len() as u32,
+                    ..Default::default()
+                };
+                for (i, (distance, color)) in g.stops().iter().enumerate() {
+                    paint.stops[i] = *distance;
+                    paint.colors[i] = color.to_rgba_0_1().map(|v| v as f32);
+                }
+                Some(Box::new(paint))
+            }
+        };
         pending.kind = PendingNodeKind::Solid(RetainedSolid {
             pose,
             world: draw.world,
             projection_viewport,
             color,
+            gradient,
             material,
             light_mask: pending.light_mask,
             clip_stack: self.clip_stack.clone(),
@@ -227,10 +246,10 @@ impl WgpuRenderer<'_> {
                     s.light_mask,
                     u32::from(s.pose.projection.clips_depth()),
                     u32::from(profile.is_some()),
-                    0,
+                    u32::from(s.gradient.is_some()),
                 ],
             };
-            if resource.stage(uniform, &mut pages) && retained {
+            if resource.stage(uniform, s.gradient.as_deref(), &mut pages) && retained {
                 self.resource_churn_stats.solid_uniform_updates += 1;
             }
         }

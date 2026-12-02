@@ -65,6 +65,8 @@ pub enum NativeMessage {
     Navigate(NavigationPatch),
     SetCursor(SetCursorPatch),
     Screenshot(ScreenshotPatch),
+    MeshLoad { request: u32, path: String },
+    MeshCancel(u32),
 }
 
 /// Retained web input projections. They do not paint or allocate render surfaces.
@@ -140,6 +142,13 @@ pub enum NativeInterrupt {
     Accel(AccelInterruptArgs),
     DropFile(DropFileArgs),
     Screenshot(ImageLoadInterruptArgs),
+    MeshLoaded {
+        request: u32,
+        #[serde(default, with = "serde_bytes")]
+        data: Vec<u8>,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 #[derive(Deserialize)]

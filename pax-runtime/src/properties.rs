@@ -156,6 +156,8 @@ pub struct RuntimeContext {
     local_outlines: RefCell<crate::scene_geometry::local_outlines::LocalOutlines>,
     scene_geometry: RefCell<crate::scene_geometry::SceneGeometry>,
     #[cfg(feature = "3d")]
+    pub(crate) mesh_assets: crate::mesh_assets::MeshAssets,
+    #[cfg(feature = "3d")]
     pub(crate) retained_motion: RefCell<crate::scene_geometry::retained_motion::RetainedMotion>,
     #[cfg(test)]
     input_query_unindexed: Cell<bool>,
@@ -341,6 +343,8 @@ impl RuntimeContext {
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
             #[cfg(feature = "3d")]
+            mesh_assets: Default::default(),
+            #[cfg(feature = "3d")]
             retained_motion: Default::default(),
             #[cfg(test)]
             input_query_unindexed: Default::default(),
@@ -421,6 +425,8 @@ impl RuntimeContext {
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
             #[cfg(feature = "3d")]
+            mesh_assets: Default::default(),
+            #[cfg(feature = "3d")]
             retained_motion: Default::default(),
             #[cfg(test)]
             input_query_unindexed: Default::default(),
@@ -500,6 +506,8 @@ impl RuntimeContext {
             canvas_node_orders: Default::default(),
             local_outlines: Default::default(),
             scene_geometry: Default::default(),
+            #[cfg(feature = "3d")]
+            mesh_assets: Default::default(),
             #[cfg(feature = "3d")]
             retained_motion: Default::default(),
             #[cfg(test)]
@@ -3266,6 +3274,14 @@ impl RuntimeContext {
             next.set(id.checked_add(1).expect("expanded node identity exhausted"));
             ExpandedNodeIdentifier(id)
         })
+    }
+
+    /// Completes a chassis read. Old requests may finish after a source changes or unmounts.
+    pub fn finish_mesh_load(&self, request: u32, bytes: &[u8], error: Option<&str>) {
+        #[cfg(feature = "3d")]
+        self.mesh_assets.finish(self, request, bytes, error);
+        #[cfg(not(feature = "3d"))]
+        let _ = (request, bytes, error);
     }
 
     pub fn enqueue_native_message(&self, message: NativeMessage) {

@@ -1401,6 +1401,17 @@ struct PaxViewMacos: View {
         }
 
 
+        func meshAssetURL(_ relative: String) -> URL? {
+            guard let roots = hostSession?.configuration.resourceDirectories else { return nil }
+            for root in roots {
+                for directory in [root.appendingPathComponent("MeshAssets"), root] {
+                    let file = directory.appendingPathComponent(relative)
+                    if FileManager.default.fileExists(atPath: file.path) { return file }
+                }
+            }
+            return nil
+        }
+
         func handleImageLoad(patch: ImageLoadPatch) {
             do {
                 guard let engine = hostSession?.engine, let fullPatchPath = patch.path, let imageURL = hostSession?.configuration.imageURL(fullPatchPath) else {

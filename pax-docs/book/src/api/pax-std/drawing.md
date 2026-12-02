@@ -3,6 +3,7 @@
 <!-- tags: api, pax-std -->
 
 ## Submodules
+- [drawing::mesh3d](drawing/mesh3d.md)
 - [drawing::extruder](drawing/extruder.md)
 - [drawing::ellipsoid](drawing/ellipsoid.md)
 - [drawing::cuboid](drawing/cuboid.md)

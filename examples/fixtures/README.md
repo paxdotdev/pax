@@ -28,7 +28,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [breakout](breakout) | Stateful game and collision simulation |
 | [color-picker](color-picker) | Standard ColorPicker with a two-way bound preview |
 | [example-host](example-host) | Projected content and source drawer teaching example |
-| [extrusion](extrusion) | Profiled cylinders, columns and ceramic solids, disjoint sections, and live controls through a Blender torus |
+| [extrusion](extrusion) | Profiled cylinders, gradient-painted columns, ceramic solids, disjoint sections, and packaged Blender, Cesium and Microsoft GLB meshes alongside live controls |
 | [fireworks](fireworks) | Scroll-driven procedural motion; dependency of legacy examples |
 | [flashy](flashy) | Seeded sequin glints, atmospheric flares, vector lettering, and a fabric surface |
 | [increment](increment) | Minimal template-to-Rust click counter; still available as a CLI starter |

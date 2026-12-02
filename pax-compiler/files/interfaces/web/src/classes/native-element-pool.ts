@@ -13,6 +13,7 @@ import {ButtonUpdatePatch} from "./messages/button-update-patch";
 import {PhotoPickerUpdatePatch} from "./messages/photo-picker-update-patch";
 import {ImageLoadPatch} from "./messages/image-load-patch";
 import {ImageLoader} from "./image-loader";
+import {MeshLoader} from "./mesh-loader";
 import {ContainerStyle, RenderLayerManager, setLeafLocalOpacity} from "./render-layer-context";
 import {ObjectManager} from "../pools/object-manager";
 import {
@@ -80,6 +81,7 @@ export class NativeElementPool {
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
+    private meshLoader?: MeshLoader;
     private imageLoader?: ImageLoader;
     private admittedPlans = new Map<number, LayerCanvasPlan>();
     private lastAdmissionSignature?: string;
@@ -186,7 +188,7 @@ export class NativeElementPool {
         return typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
     }
 
-    attach(chassis: PaxChassisWeb, mount: Element, allowPageScroll = false){
+    attach(chassis: PaxChassisWeb, mount: Element, allowPageScroll = false, cartridgeUrl = document.baseURI){
         this.allowPageScroll = allowPageScroll;
         this.chassis = chassis;
         this.mount = mount instanceof HTMLElement ? mount : undefined;
@@ -197,6 +199,10 @@ export class NativeElementPool {
                     take: () => chassis.take_work_profile?.() ?? null,
                 } : undefined);
         }
+        this.meshLoader = new MeshLoader(cartridgeUrl, (request, bytes, error) => {
+            chassis.interrupt({MeshLoaded: {request, error}}, bytes);
+            this.postAsyncInterruptFlush?.();
+        });
         this.imageLoader = new ImageLoader({
             loaded: path => chassis.image_loaded(path),
             decode: (path, signal) => {
@@ -303,6 +309,8 @@ export class NativeElementPool {
         this.activePageScrollScrollerId = undefined;
         this.pageSnapHost = undefined;
         this.pageSnapOwnerScrollerId = undefined;
+        this.meshLoader?.dispose();
+        this.meshLoader = undefined;
         this.postAsyncInterruptFlush = undefined;
         this.surfaceWorkWake = undefined;
         this.chassis = undefined;
@@ -3732,6 +3740,14 @@ export class NativeElementPool {
         }
     }
     
+    cancelMesh(request: number) {
+        this.meshLoader?.cancel(request);
+    }
+
+    loadMesh(request: number, path: string) {
+        return this.meshLoader?.load(request, path);
+    }
+
     async imageLoad(patch: ImageLoadPatch, chassis: PaxChassisWeb) {
         if (this.chassis !== chassis) {
             return

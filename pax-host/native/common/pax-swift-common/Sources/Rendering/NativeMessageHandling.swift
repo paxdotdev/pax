@@ -43,6 +43,54 @@ public struct DirtyResolvedMasks {
     }
 }
 
+final class MeshFileReads {
+    private var active: [UInt32: BlockOperation] = [:]
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "dev.pax.mesh-assets"
+        queue.qualityOfService = .userInitiated
+        queue.maxConcurrentOperationCount = 1
+        return queue
+    }()
+
+    func clear() {
+        queue.cancelAllOperations()
+        active.removeAll()
+    }
+
+    func cancel(_ request: UInt32) {
+        active.removeValue(forKey: request)?.cancel()
+    }
+
+    func load(_ request: UInt32, url: URL?, dispatcher: NativeInterruptDispatcher) {
+        cancel(request)
+        let read = BlockOperation()
+        active[request] = read
+        read.addExecutionBlock { [weak self, weak read, weak dispatcher] in
+            guard let read, !read.isCancelled else { return }
+            var data = Data()
+            var failure: String?
+            do {
+                guard let url else { throw CocoaError(.fileNoSuchFile) }
+                let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                guard let size, size <= 32 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+                data = try Data(contentsOf: url, options: .mappedIfSafe)
+                guard data.count <= 32 * 1024 * 1024 else { throw CocoaError(.fileReadTooLarge) }
+            } catch {
+                data = Data()
+                failure = error.localizedDescription
+            }
+            guard !read.isCancelled else { return }
+            DispatchQueue.main.async { [weak read, data, failure] in
+                guard let self, let read, let dispatcher, self.active[request] === read else { return }
+                self.active.removeValue(forKey: request)
+                dispatchMeshLoaded(request: request, data: data, error: failure, dispatcher: dispatcher)
+            }
+        }
+        queue.addOperation(read)
+    }
+}
+
 public protocol NativeMessageHandling: AnyObject {
     var nativeState: PaxNativeHostState { get }
     var textElements: TextElements { get }
@@ -60,12 +108,19 @@ public protocol NativeMessageHandling: AnyObject {
     var eventBlockerElements: EventBlockerElements { get }
     var glassSurfaceElements: GlassSurfaceElements { get }
 
+    func meshAssetURL(_ relative: String) -> URL?
     func handleImageLoad(patch: ImageLoadPatch)
     func handleNavigate(patch: NavigationPatchMessage)
     func didUpdateTextElement(_ textElement: TextElement, measureGeneration: UInt64?)
 }
 
 public extension NativeMessageHandling {
+    func meshAssetURL(_ relative: String) -> URL? {
+        guard let bundleURL = Bundle.main.url(forResource: "PaxSwiftCartridge_PaxCartridgeAssets", withExtension: "bundle"),
+              let root = Bundle(url: bundleURL)?.resourceURL else { return nil }
+        return root.appendingPathComponent("MeshAssets").appendingPathComponent(relative)
+    }
+
     var nativeState: PaxNativeHostState { .shared }
     var textElements: TextElements { nativeState.textElements }
     var frameElements: FrameElements { nativeState.frameElements }
@@ -1075,6 +1130,17 @@ public extension NativeMessageHandling {
                 dirty.culling = true
             }
 #endif
+            if let mesh = message["MeshLoad"], let rawID = mesh["request"]?.asUInt,
+               let request = UInt32(exactly: rawID),
+               let path = mesh["path"]?.asString, path.hasPrefix("assets/") {
+                let relative = String(path.dropFirst(7))
+                let safe = relative.split(separator: "/", omittingEmptySubsequences: false)
+                    .allSatisfy { !$0.isEmpty && $0 != ".." && $0 != "." }
+                nativeState.meshFiles.load(request, url: safe ? meshAssetURL(relative) : nil, dispatcher: nativeState.dispatcher)
+            }
+            if let rawID = message["MeshCancel"]?.asUInt, let request = UInt32(exactly: rawID) {
+                nativeState.meshFiles.cancel(request)
+            }
             if let imageLoadMessage = message["ImageLoad"] {
                 handleImageLoad(patch: ImageLoadPatch(fb: imageLoadMessage))
             }

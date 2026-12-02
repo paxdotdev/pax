@@ -7250,7 +7250,7 @@ fn solid_instance_pages_preserve_each_cube_across_edits_and_removal() {
                     mesh: cube.clone(),
                     world,
                     surface: MeshProjection::new(world, false).unwrap(),
-                    color: pax_runtime_api::Color::RED,
+                    paint: pax_runtime_api::Color::RED.into(),
                     material: pax_runtime_api::ResolvedMaterial::Unlit,
                 },
                 color,
@@ -7326,7 +7326,7 @@ fn assert_opaque_mesh_intersection_and_retention(mesh: std::rc::Rc<pax_runtime_a
                 mesh: mesh.clone(),
                 world: pose,
                 surface: pax_runtime_api::mesh3::MeshProjection::new(pose, false).unwrap(),
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -7439,7 +7439,7 @@ fn overlapping_opaque_solids_respect_concave_clips_and_planar_opacity() {
             mesh: mesh.clone(),
             world: pose,
             surface: pax_runtime_api::mesh3::MeshProjection::new(pose, false).unwrap(),
-            color: pax_runtime_api::Color::RED,
+            paint: pax_runtime_api::Color::RED.into(),
             material: pax_runtime_api::ResolvedMaterial::Unlit,
         }
     };
@@ -7614,7 +7614,7 @@ fn camera_clipped_solids_match_depth_and_keep_shared_topology() {
                 mesh: mesh.clone(),
                 world: world.coeffs(),
                 surface: projection,
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -7839,7 +7839,7 @@ fn spatial_group_fade_keeps_hidden_surfaces_hidden_across_external_geometry() {
                     mesh: mesh.clone(),
                     world: *pose,
                     surface: pax_runtime_api::mesh3::MeshProjection::new(*pose, false).unwrap(),
-                    color: pax_runtime_api::Color::RED,
+                    paint: pax_runtime_api::Color::RED.into(),
                     material: pax_runtime_api::ResolvedMaterial::Unlit,
                 },
                 if index == 0 {
@@ -8053,7 +8053,7 @@ fn spatial_fade_disjoint_components_and_overflow_are_bounded() {
                 mesh: ConvexMesh::sphere(16, 8),
                 world: pose,
                 surface: pax_runtime_api::mesh3::MeshProjection::new(pose, false).unwrap(),
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -8191,7 +8191,7 @@ fn spatial_fade_reuses_opacity_but_invalidates_camera_projection_and_clip_planes
                 mesh: mesh.clone(),
                 world: world.coeffs(),
                 surface: projection,
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -8285,7 +8285,7 @@ fn receiver_bounded_solid_masks_match_full_tile_on_crossings_and_reversals() {
                     mesh: mesh.clone(),
                     world: pose,
                     surface: MeshProjection::new(pose, false).unwrap(),
-                    color: pax_runtime_api::Color::RED,
+                    paint: pax_runtime_api::Color::RED.into(),
                     material: pax_runtime_api::ResolvedMaterial::Unlit,
                 },
                 color,
@@ -8454,7 +8454,7 @@ fn contained_solid_masks_return_on_motion_clip_changes_and_removal() {
                         mesh: mesh.clone(),
                         world: pose,
                         surface: MeshProjection::new(pose, false).unwrap(),
-                        color: pax_runtime_api::Color::RED,
+                        paint: pax_runtime_api::Color::RED.into(),
                         material: pax_runtime_api::ResolvedMaterial::Unlit,
                     },
                     color,
@@ -8539,7 +8539,7 @@ fn shared_solid_relations_reuse_stencils_and_retire_tile_dependencies() {
                 mesh: mesh.clone(),
                 world: pose,
                 surface: MeshProjection::new(pose, false).unwrap(),
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -8679,7 +8679,7 @@ fn spatial_captures_match_main_scene_depth_fades_and_retire() {
                         mesh: mesh.clone(),
                         world,
                         surface: pax_runtime_api::mesh3::MeshProjection::new(world, false).unwrap(),
-                        color: pax_runtime_api::Color::RED,
+                        paint: pax_runtime_api::Color::RED.into(),
                         material: pax_runtime_api::ResolvedMaterial::Unlit,
                     },
                     Color::rgba(1., 0., 0., 1.),
@@ -8857,7 +8857,7 @@ fn filtered_solid_uses_container_depth_against_outside_surfaces() {
                 mesh: mesh.clone(),
                 world,
                 surface: pax_runtime_api::mesh3::MeshProjection::new(world, false).unwrap(),
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             Color::rgba(1., 0., 0., 1.),
@@ -8948,7 +8948,7 @@ fn spatial_alpha_source_feather_matches_across_tiles_and_camera_clipping() {
                         mesh: mesh.clone(),
                         world: world.coeffs(),
                         surface: MeshProjection::new((view * world).coeffs(), true).unwrap(),
-                        color: pax_runtime_api::Color::WHITE,
+                        paint: pax_runtime_api::Color::WHITE.into(),
                         material: pax_runtime_api::ResolvedMaterial::Unlit,
                     },
                     Color::rgba(1., 1., 1., 1.),
@@ -9131,7 +9131,7 @@ fn overlay_domains_isolate_solid_depth_and_retire_composition_state() {
                 mesh: mesh.clone(),
                 world: pose,
                 surface: MeshProjection::new(pose, false).unwrap(),
-                color: pax_runtime_api::Color::WHITE,
+                paint: pax_runtime_api::Color::WHITE.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             },
             color,
@@ -9898,7 +9898,7 @@ fn opaque_depth_preserves_rear_occlusion_with_edge_on_faces_and_tiles() {
                             mesh: mesh.clone(),
                             world: bead,
                             surface: MeshProjection::new(bead, false).unwrap(),
-                            color: pax_runtime_api::Color::WHITE,
+                            paint: pax_runtime_api::Color::WHITE.into(),
                             material: pax_runtime_api::ResolvedMaterial::Unlit,
                         },
                         Color::rgba(1., 1., 1., 1.),
@@ -10064,7 +10064,7 @@ fn extrusion_profile_uploads_only_uniforms_and_matches_cpu_pixels() {
                 mesh: if baked { mesh.baked() } else { mesh },
                 world,
                 surface: MeshProjection::new(world, false).unwrap(),
-                color: pax_runtime_api::Color::RED,
+                paint: pax_runtime_api::Color::RED.into(),
                 material: pax_runtime_api::ResolvedMaterial::Unlit,
             };
             renderer.begin_node(1, 1, 1);
@@ -10100,6 +10100,178 @@ fn extrusion_profile_uploads_only_uniforms_and_matches_cpu_pixels() {
         }
     }
 }
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn extrusion_gradient_matches_flat_caps_and_continues_down_a_tapered_wall() {
+    use api::mesh3::{
+        extrusion::{extrude, ExtrusionSection},
+        MeshProjection, OpaqueMeshDraw, OpaqueMeshPaint, SectionLinearGradient,
+    };
+    use pax_runtime_api as api;
+    let layer = MetalLayer::new();
+    let backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 128, 128, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = backend.device.clone();
+    let mut renderer = WgpuRenderer::new(backend);
+    let capture = |renderer: &mut WgpuRenderer| {
+        renderer.request_screenshot_capture(0);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        renderer.take_screenshot_capture(0).unwrap()
+    };
+    let stops = [
+        (0., api::Color::RED),
+        (24., api::Color::RED),
+        (24., api::Color::BLUE),
+        (64., api::Color::GREEN),
+    ];
+    let gpu_color = |color: &api::Color| Color {
+        rgba: color.to_rgba_0_1().map(|c| c as f32),
+    };
+    renderer.begin_node(1, 0, 0);
+    renderer.fill_path(
+        rect(32., 32., 64., 64.),
+        Fill::Gradient {
+            gradient_type: crate::GradientType::Linear,
+            pos: point(32., 32.),
+            main_axis: Vector2D::new(64., 0.),
+            off_axis: Vector2D::new(0., 64.),
+            stops: stops
+                .iter()
+                .map(|(d, c)| crate::GradientStop {
+                    color: gpu_color(c),
+                    stop: *d,
+                })
+                .collect(),
+        },
+    );
+    renderer.end_node(1);
+    let flat = capture(&mut renderer);
+    renderer.remove_node(1);
+
+    let gradient = |first: api::Color| {
+        let mut g = api::LinearGradient {
+            start: (api::Size::ZERO(), api::Size::ZERO()),
+            end: (api::Size::Percent(100.into()), api::Size::ZERO()),
+            stops: stops
+                .iter()
+                .map(|(d, c)| {
+                    api::GradientStop::get(c.clone(), api::Size::Pixels((*d as f64).into()))
+                })
+                .collect(),
+        };
+        g.stops[0].color = first.clone();
+        g.stops[1].color = first;
+        OpaqueMeshPaint::LinearGradient(Rc::new(
+            SectionLinearGradient::resolve(&g, (64., 64.)).unwrap(),
+        ))
+    };
+    let mesh = extrude(ExtrusionSection::Rectangle, &[[0., 0.5], [1., 1.5]]).unwrap();
+    for baked in [false, true] {
+        let mesh = if baked { mesh.baked() } else { mesh.clone() };
+        let draw = |renderer: &mut WgpuRenderer, world, paint| {
+            renderer.begin_node(2, 1, 0);
+            renderer.draw_convex_mesh(
+                &OpaqueMeshDraw {
+                    mesh: mesh.clone(),
+                    world,
+                    surface: MeshProjection::new(world, false).unwrap(),
+                    paint,
+                    material: api::ResolvedMaterial::Unlit,
+                },
+                Color::rgba(1., 1., 1., 1.),
+                crate::Material::unlit(),
+            );
+            renderer.end_node(2);
+            capture(renderer)
+        };
+        // Give the facing cap the same screen footprint as the flat reference.
+        for (scale, sign) in [(1.5, 1.), (0.5, -1.)] {
+            let k = 32. / scale;
+            let world = [
+                k,
+                0.,
+                0.,
+                0.,
+                0.,
+                k * sign,
+                0.,
+                0.,
+                0.,
+                0.,
+                20. * sign,
+                0.,
+                64.,
+                64.,
+                0.,
+                1.,
+            ];
+            let cap = draw(&mut renderer, world, gradient(api::Color::RED));
+            for x in 34..94 {
+                let i = (64 * 128 + x) * 4;
+                let err = cap.rgba[i..i + 4]
+                    .iter()
+                    .zip(&flat.rgba[i..i + 4])
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(
+                    err <= 1,
+                    "cap at {x}, baked={baked}, z sign={sign}, error={err}"
+                );
+            }
+        }
+        // Facing the wall makes axial progress a known function of screen Y.
+        // Sample both triangles and several intermediate widths along the taper.
+        let wall = [
+            32., 0., 0., 0., 0., 0., 24., 0., 0., -40., 0., 0., 64., 64., 0., 1.,
+        ];
+        let image = draw(&mut renderer, wall, gradient(api::Color::RED));
+        for y in (30usize..99).step_by(5) {
+            let scale = 1. + (64. - (y as f64 + 0.5)) / 80.;
+            for x in 20usize..108 {
+                let source = 0.5 + (x as f64 + 0.5 - 64.) / (64. * scale);
+                if !(0.03..0.97).contains(&source) || (source - 0.375).abs() < 0.025 {
+                    continue;
+                }
+                let i = (y * 128 + x) * 4;
+                let j = (64 * 128 + (32. + 64. * source).floor() as usize) * 4;
+                let err = image.rgba[i..i + 4]
+                    .iter()
+                    .zip(&flat.rgba[j..j + 4])
+                    .map(|(a, b)| a.abs_diff(*b))
+                    .max()
+                    .unwrap();
+                assert!(err <= 5, "wall at ({x}, {y}), baked={baked}, error={err}");
+            }
+        }
+        renderer.take_resource_churn_stats();
+        let edited = draw(&mut renderer, wall, gradient(api::Color::WHITE));
+        assert_pixel(
+            &image,
+            44,
+            64,
+            api::Color::RED
+                .to_rgba_0_1()
+                .map(|c| (255. * c).round() as u8),
+        );
+        assert_pixel(&edited, 44, 64, [255; 4]);
+        assert_eq!(
+            renderer
+                .take_resource_churn_stats()
+                .solid_geometry_upload_bytes,
+            0
+        );
+        renderer.remove_node(2);
+    }
+}
+
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn wide_compound_stencil_draws_the_last_triangle() {

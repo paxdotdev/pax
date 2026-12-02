@@ -1,7 +1,20 @@
 use super::*;
 use crate::{EllipseInstance, GroupInstance, RectangleInstance};
 use pax_runtime::{CommonPropertiesInit, ComponentInstance, PropertiesInit, PropertiesScopeInit};
-use pax_runtime_api::{math::Point2, pax_value::ToFromPaxAny, CommonProperties, HitShape, Size};
+use pax_runtime_api::{
+    math::Point2, pax_value::ToFromPaxAny, Color, CommonProperties, HitShape, Size,
+};
+
+fn linear_paint(last: Color) -> Paint {
+    Paint::linearGradient(
+        (Size::ZERO(), Size::ZERO()),
+        (Size::Percent(100.into()), Size::ZERO()),
+        vec![
+            pax_runtime_api::GradientStop::get(Color::RED, Size::ZERO()),
+            pax_runtime_api::GradientStop::get(last, Size::Percent(100.into())),
+        ],
+    )
+}
 
 fn args<T: ToFromPaxAny + Clone + 'static>(props: T, x: f64, w: f64, h: f64) -> InstantiationArgs {
     InstantiationArgs {
@@ -138,6 +151,37 @@ fn disjoint_children_share_one_hit_target_and_recover_from_invalid_profiles() {
     ctx.drain_node_effects();
     assert_eq!(node.children.get().len(), 2);
     let source = node.sidecar_children.borrow()[0].children.get()[0].clone();
+    let original = bodies();
+    let recolor = |color| {
+        source.with_properties_unwrapped(|p: &mut Rectangle| {
+            p.fill.local().get()[0]
+                .paint
+                .local()
+                .set(linear_paint(color))
+        })
+    };
+    for color in [Color::BLUE, Color::WHITE] {
+        recolor(color.clone());
+        ctx.drain_node_effects();
+        let assembly = instance.assemblies.borrow()[&node.id.to_u32()].clone();
+        let retained = assembly.bodies.borrow();
+        let OpaqueMeshPaint::LinearGradient(paint) = &retained[0].section.paint else {
+            panic!("a stop edit should reach the retained draw before input is queried");
+        };
+        assert_eq!(paint.stops().last().unwrap().1, color);
+        drop(retained);
+        let current = bodies();
+        assert!(Rc::ptr_eq(&original[0], &current[0]));
+        assert!(Rc::ptr_eq(&original[1], &current[1]));
+        assert!(hit(10.) && hit(60.) && !hit(35.));
+    }
+    recolor(Color::TRANSPARENT);
+    assert!(matches!(instance.prepare_hit_shape(&node), HitShape::Empty));
+    ctx.drain_node_effects();
+    assert!(node.children.get().is_empty());
+    recolor(Color::BLUE);
+    ctx.drain_node_effects();
+    assert!(hit(10.));
     source.with_properties_unwrapped(|p: &mut Rectangle| {
         p.fill.local().get()[0].opacity.local().set(0.5.into())
     });
@@ -226,7 +270,7 @@ fn separately_ordered_native_mask_keeps_the_gap_beside_a_neck() {
     );
     ext.children = Some(RefCell::new(vec![EllipseInstance::instantiate(args(
         Ellipse {
-            fill: Property::new(vec![Color::RED.into()]),
+            fill: Property::new(vec![linear_paint(Color::BLUE).into()]),
             ..Default::default()
         },
         0.,
@@ -345,7 +389,7 @@ fn separate_source_roots_keep_their_centers_and_reject_off_plane_or_collapsed_le
     let sections = assembly.bodies.borrow();
     assert_eq!(sections.len(), 2);
     for (body, (x, color)) in sections.iter().zip([(20., Color::RED), (75., Color::BLUE)]) {
-        assert_eq!(body.section.color, color);
+        assert_eq!(body.section.paint, color.into());
         assert_eq!(
             body.section
                 .placement

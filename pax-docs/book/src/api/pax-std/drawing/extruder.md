@@ -6,8 +6,9 @@
 ### `Extruder`
 Sweeps opaque, filled cross-sections along local Z and closes both ends.
 A filled ellipse makes a cylinder by default. Change the scale at successive
-distances to make a column or a closed ceramic silhouette. The opaque fill's
-material covers both caps and walls. Requires the GPU renderer and the 3d feature.
+distances to make a column or a closed ceramic silhouette. An opaque solid color
+or linear gradient covers the caps and continues down the walls. The paint scales
+with each section before lighting. Requires the GPU renderer and the 3d feature.
 
 #### Properties
 ##### `start`

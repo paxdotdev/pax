@@ -168,7 +168,7 @@ non-finite dimensions and singular poses have no coverage.
 Node/group opacity can [fade the assembled solid](#spatial-group-fades).
 Translucent surface colors and alpha-masked solid content are unsupported
 and omit the ellipsoid with a diagnostic. CPU rendering also omits it.
-Use opaque indexed triangles for custom meshes with concavities or holes. Transparent shells are unsupported.
+For a model with concavities or holes, [load an opaque GLB mesh](#loading-a-glb-mesh).
 
 Try [Surface / Solid](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection)
 for depth, clipping, rotation, and live controls:
@@ -199,17 +199,35 @@ Width and height establish the layout space for the source. The painted
 solid can extend beyond those layout bounds.
 
 Give each stop in `profile` a distance fraction `t` and a positive `scale`.
-Pax interpolates linearly between consecutive sections. The rectangle below
-starts narrow, widens at 40% of its length and tapers toward the other cap.
-Bind a scale to a numeric property to reshape the column during animation.
+Pax interpolates linearly between consecutive sections. This rectangle starts
+narrow, widens at 40% of its length and tapers toward the other cap. Its gold
+stripe follows the same point on each section, growing and narrowing with the
+column. Bind a scale to a numeric property to reshape it during animation.
 
 ```pax
 <Extruder width=76px height=76px end=138px rotate_x=69deg
     profile=[{t: 0.0, scale: 0.72}, {t: 0.4, scale: 1.0}, {t: 1.0, scale: 0.64}]>
     <Rectangle width=100% height=100% rotate=24deg anchor=50% x=50% y=50%
-        fill={paint: rgb(207, 165, 109), material: {Material::matte()}}/>
+        fill={paint: @gradient {
+            0%: rgb(45,112,123)
+            40%: rgb(102,176,163)
+            40%: rgb(246,218,150)
+            58%: rgb(255,229,167)
+            58%: rgb(206,111,78)
+            100%: rgb(164,73,64)
+        }, material: {Material::matte()}}/>
 </Extruder>
 ```
+
+Both caps use the original leaf's paint coordinates. Each wall carries the
+color at its boundary through the depth of the solid. Rotating the solid
+carries the paint with it. A lit material shades each face using its own normal.
+Use the same [linear gradient syntax](drawing-styling.md#gradients) as for a
+flat shape. Percentages and pixel distances refer to the unscaled source leaf.
+Use at least two opaque stops in ascending order. Repeating a position makes
+a sharp edge, as at 40% and 58% above. The GPU samples the first eight stops.
+To animate the paint, bind a stop color or position inside the gradient.
+Tweening between whole gradients produces a paint blend, which the Extruder omits.
 
 A ceramic silhouette can widen into a belly, narrow at the neck and widen
 again at the lip. In the profile study, `belly` is a numeric component
@@ -240,13 +258,13 @@ Its node or an ancestor can fade the assembled result.
 - Use 2–16 stops in strictly increasing order, with endpoints at 0 and 1.
   Scales must be finite and positive. The default profile keeps the outline
   at its authored size throughout.
-- Use square-corner rectangles or ellipses with one opaque solid-color fill.
+- Use square-corner rectangles or ellipses with one opaque solid-color or linear-gradient fill.
   Ellipse walls have 64 perimeter segments with smooth normals. Rectangle
   corners, cap boundaries and changes in profile slope retain sharp normals.
   A lit material responds to lights on every surface.
 - Keep a gap between leaves along the entire sweep. Touching or overlapping
   bodies, zero extent, collapsed sections, out-of-plane source transforms,
-  strokes, gradients, rounded corners and native controls inside the source
+  strokes, radial or mesh gradients, paint blends, rounded corners and native controls inside the source
   omit the extrusion. Correcting a property restores it. Apply opacity to the
   Extruder or an ancestor. The GPU supports hard clips on the assembled solid.
   Alpha masks on its contents and translucent surface paints are unsupported.
@@ -254,9 +272,11 @@ Its node or an ancestor can fade the assembled result.
   same clipped triangles, including gaps and camera cuts. CPU rendering omits
   the solid and leaves the surrounding interface usable.
 
-Run the profile study to compare the cylinder, column, capped vase and a
-fixed Blender torus. Move the button depth through the surfaces and try the
-same clicks under perspective.
+Run the profile study to compare the cylinder, striped column, capped vase and a
+Blender torus. Use **View front cap**, **View back cap** and **View walls**
+to follow the stripe around the column. Move the button depth through the surfaces and try the
+same clicks under perspective. **Cut near plane** slices the models in
+perspective. **Restore near plane** returns to your previous view.
 
 ```sh
 pax-cli run --path examples/fixtures/extrusion --target web
@@ -264,6 +284,49 @@ pax-cli run --path examples/fixtures/extrusion --target web
 
 The [Extruder API reference](api/pax-std/drawing/extruder.md#extruder) lists
 the properties and stop fields.
+
+### Loading a GLB mesh
+
+Place a glTF 2.0 binary in your application's `assets/` directory and set
+`Mesh3D.source` to its packaged path. In Blender, export a single mesh with
+one opaque material using **glTF Binary (.glb)**. The profile study includes
+a torus you can use with this snippet.
+
+```pax
+<Mesh3D source="assets/models/torus.glb" width=158px height=158px
+    color=rgb(120,156,185) material={Material::glossy(0.35)}
+    rotate_x=20deg rotate_y=-15deg/>
+```
+
+Pax applies the file's scene transforms, converts glTF's upward Y axis to
+Pax's downward Y axis, then scales the mesh uniformly to fit its width and
+height. Its bounding-box center sits at the center of the layout rectangle
+and at local Z=0. The fit maps glTF meters to layout pixels, using the same
+scale for depth. Place the result with the usual Pax position, anchor and
+rotation properties.
+
+Supply an opaque Pax color and material. A lit material uses the mesh's
+normals and nearby Pax lights. The loader generates flat face normals when
+the file omits them. Pax draws both sides of each triangle. glTF textures,
+PBR materials and vertex colors are ignored. Real holes expose native
+controls behind them. Hard clips, camera
+cuts, picking and native coverage follow the triangles. Place live controls
+on sibling planes.
+
+You can bind `source` to switch models at runtime. While a file is loading,
+missing or unsupported, that node draws nothing and leaves the area available
+for input. A successful replacement updates drawing and input together.
+Instances with the same path share the decoded geometry while mounted.
+
+Use one mesh instance with one opaque triangle primitive in the default
+scene, or in the only scene when no default is specified. The file must have
+an embedded geometry buffer. Indexed and unindexed triangles and interleaved
+float positions and normals are supported. Skins, animations, morph targets,
+sparse geometry accessors, required extensions, transparency and external
+geometry buffers are unsupported. Each file can contain up to 32 MiB,
+262,144 source vertices and 262,144 triangles. Use a smaller mesh when its
+silhouette must move across live controls. Web and macOS support GPU drawing.
+The CPU renderer omits the mesh. See the [Mesh3D API reference](api/pax-std/drawing/mesh3d.md#mesh3d).
 
 ## Controlling the root camera
 
@@ -445,6 +508,7 @@ Spatial rendering is experimental. Choose the target and renderer deliberately:
 | Capability | Support |
 | --- | --- |
 | Geometric depth, Ellipsoid and Extruder | GPU renderer. CPU projects flat transforms in document order and omits these solids. |
+| Packaged GLB meshes (`Mesh3D`) | Web and macOS GPU renderers. CPU rendering leaves native controls visible and interactive. |
 | Perspective | GPU web, macOS, and iOS. CPU and native Windows, Linux, and Android use the default orthographic view with a diagnostic. GPU browsers on those systems support perspective. |
 | Native controls on projected surfaces | Controls keep their mounted state. Perspective support does not establish full assistive-technology coverage or support for separately hosted menus, popovers, and keyboard suggestion UI. |
 

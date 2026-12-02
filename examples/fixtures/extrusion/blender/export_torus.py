@@ -1,18 +1,18 @@
-"""Run with Blender's Python (bpy). Produces the fixture's fixed triangle buffers."""
+"""Rebuild assets/models/torus.glb in Blender's Python environment."""
+from math import radians
 from pathlib import Path
-import struct
 import bpy
 
 bpy.ops.mesh.primitive_torus_add(major_segments=32, minor_segments=12,
                                  major_radius=0.73, minor_radius=0.27)
-mesh = bpy.context.active_object.data
-mesh.calc_loop_triangles()
-destination = Path(__file__).resolve().parent
-with (destination / "torus.vertices").open("wb") as out:
-    for vertex in mesh.vertices:
-        out.write(struct.pack("<6f", *vertex.co, *vertex.normal))
-with (destination / "torus.indices").open("wb") as out:
-    for face in mesh.loop_triangles:
-        out.write(struct.pack("<3H", *face.vertices))
-print(f"Blender {bpy.app.version_string}, {len(mesh.vertices)} vertices, {len(mesh.loop_triangles)} triangles")
+torus = bpy.context.active_object
+torus.name = "Pax torus"
+# Stand the torus upright in the exported Y-up scene.
+torus.rotation_euler.x = radians(90)
+for polygon in torus.data.polygons:
+    polygon.use_smooth = True
 
+destination = Path(__file__).resolve().parents[1] / "assets" / "models" / "torus.glb"
+bpy.ops.export_scene.gltf(filepath=str(destination), export_format="GLB",
+                          use_selection=True, export_yup=True, export_texcoords=False,
+                          export_normals=True, export_materials="NONE")

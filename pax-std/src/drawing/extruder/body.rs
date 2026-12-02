@@ -137,7 +137,7 @@ impl InstanceNode for ExtrudedBody {
             node,
             ctx,
             rc,
-            || Some(body.section.color.clone()),
+            || Some(body.section.paint.clone()),
             || body.section.material.clone(),
             || {},
         );

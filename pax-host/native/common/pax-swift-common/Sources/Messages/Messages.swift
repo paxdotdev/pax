@@ -513,6 +513,16 @@ public func dispatchTouchCancel(touches: [TouchInterruptMessage]) {
     dispatchTouchInterrupt(type: "TouchCancel", touches: touches)
 }
 
+public func dispatchMeshLoaded(request: UInt32, data: Data, error: String?, dispatcher: NativeInterruptDispatcher) {
+    dispatchNativeInterrupt(dispatcher) { builder in
+        builder.addMapWithStringKey("MeshLoaded") { message in
+            message.addWithStringKey("request", UInt(request))
+            message.addWithStringKey("data", data)
+            if let error { message.addStringWithStringKey("error", error) }
+        }
+    }
+}
+
 public func dispatchFormButtonClick(id: PaxNodeId, dispatcher: NativeInterruptDispatcher = .shared) {
     dispatchNativeInterrupt(dispatcher) { builder in
         builder.addMapWithStringKey("FormButtonClick") { messageBuilder in

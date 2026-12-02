@@ -35,6 +35,7 @@ fn geometry_shader_source_with_depth(capacity: VectorUniformCapacity, depth: boo
         include_str!("scene_lighting.wgsl"),
         include_str!("lighting.wgsl"),
         include_str!("radial_gradient.wgsl"),
+        include_str!("gradient_stops.wgsl"),
         include_str!("geometry.wgsl"),
     ]
     .join("\n")
