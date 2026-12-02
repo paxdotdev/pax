@@ -1,6 +1,6 @@
 # 2D & 3D
 <!-- summary: Extend a flat interface with depth, tilted surfaces, solids, lighting, and camera projection in the same scene. -->
-<!-- tags: 2d, 3d, spatial, orthographic, perspective, camera, depth, lighting -->
+<!-- tags: 2d, 3d, spatial, orthographic, perspective, camera, depth, lighting, extruder, extrusion -->
 
 A 2D scene is the flat case of Pax's spatial model. Each element has a local
 XY plane; a flat interface arranges those planes at Z=0. The default view is
@@ -107,6 +107,12 @@ The fixture commands in this article run from the Pax repository root.
 
 ## 3D primitives
 
+Use an [Extruder](#extruder) when you can draw the cross-section of your
+solid in 2D. It can turn a circle into a tapered column or a flat logo into a
+sign with cutouts. For a curved volume defined by three diameters, use an
+[Ellipsoid](#opaque-curved-solids). For a model authored in Blender or another
+3D tool, [load a GLB mesh](#loading-a-glb-mesh).
+
 <a id="cuboids-with-live-face-content"></a>
 
 [`Cuboid`](api/pax-std/drawing/cuboid.md) supplies six rectangular faces.
@@ -168,7 +174,6 @@ non-finite dimensions and singular poses have no coverage.
 Node/group opacity can [fade the assembled solid](#spatial-group-fades).
 Translucent surface colors and alpha-masked solid content are unsupported
 and omit the ellipsoid with a diagnostic. CPU rendering also omits it.
-For a model with concavities or holes, [load an opaque GLB mesh](#loading-a-glb-mesh).
 
 Try [Surface / Solid](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/solid-intersection)
 for depth, clipping, rotation, and live controls:
@@ -177,11 +182,15 @@ for depth, clipping, rotation, and live controls:
 pax-cli run --path examples/fixtures/solid-intersection --target web
 ```
 
-### Extruding a cross-section
+<a id="extruding-a-cross-section"></a>
 
-Use `Extruder` to give a filled ellipse, rectangle or compound path depth. The following
-circle makes a cylinder 100 logical pixels long. Its child supplies the
-outline and matte material. Tilting the Extruder reveals the wall and the cap.
+### Extruder
+
+An `Extruder` sweeps a filled 2D shape along its local Z axis, joins the
+outlines with walls, and caps both ends. The child supplies the outline,
+paint, and material. With the [`3d` feature enabled](#add-depth-to-a-flat-interface)
+and the GPU renderer, this circle makes a cylinder 80 pixels across and 100
+pixels long. The tilt brings its cap and wall into view.
 
 ```pax
 <Extruder width=80px height=80px rotate_x=70deg>
@@ -198,8 +207,16 @@ a sweep on the source plane. Swapping the endpoints reverses the sweep.
 Width and height establish the layout space for the source. The painted
 solid can extend beyond those layout bounds.
 
-Give each stop in `profile` a distance fraction `t` and a positive `scale`.
-Pax interpolates linearly between consecutive sections. This rectangle starts
+#### Shape the solid with a profile
+
+Each `profile` stop sets the scale of a cross-section at a fraction of the
+distance from `start` (`t: 0.0`) to `end` (`t: 1.0`). A scale of `1.0` keeps
+the source dimensions. A scale of `0.5` halves both width and height around
+the leaf's center. With no profile, the cross-section stays the same size
+throughout. To vary it, use 2–16 stops with strictly increasing `t` values
+from 0 to 1 and finite, positive scales.
+
+Pax interpolates linearly between consecutive stops. This rectangle starts
 narrow, widens at 40% of its length and tapers toward the other cap. Its gold
 stripe follows the same point on each section, growing and narrowing with the
 column. Bind a scale to a numeric property to reshape it during animation.
@@ -248,17 +265,18 @@ distances. The ceramic base and lip keep their diameters.
 The profile shapes the outer wall and both ends are capped. Making an open
 pot with a usable interior requires an inner wall, a rim and a floor.
 
-Each filled leaf sweeps around its own center, after its local layout resolves.
-The profile scales both in-plane axes together. Group and leaf transforms
-place each section in the source plane. All sections share the
-same extent and profile, and each keeps its own opaque fill and material.
+#### Arrange multiple shapes and live controls
+
+Group disjoint rectangles and ellipses inside one `Extruder` to make separate
+bodies. Position and rotate the children in the source plane as usual. Each
+body keeps its leaf's fill and material and scales around its own layout
+center. All bodies share the same `start`, `end`, and `profile`. For a sign
+with a through-hole, use a single [compound path](#extruding-a-logo-or-cutout).
+
 Place live controls on sibling planes. You can see and click a control beside
 a neck or between disjoint bodies. Clicking a body targets the Extruder.
 Its node or an ancestor can fade the assembled result.
 
-- Use 2–16 stops in strictly increasing order, with endpoints at 0 and 1.
-  Scales must be finite and positive. The default profile keeps the outline
-  at its authored size throughout.
 - Use square-corner rectangles, ellipses, or one compound path with an opaque
   solid-color or linear-gradient fill. All three support varying profiles.
   Ellipse walls have 64 perimeter segments with smooth normals. Rectangle
@@ -335,15 +353,26 @@ a stop rebuilds the rings. Editing the outline or its resolved layout size
 retessellates the source. A button behind a cutout remains visible and clickable
 where a ray can pass through the opening.
 
-Run the Pax logo and choose **Face on**. Drag **Far-end scale** from 1.00×
-toward 0.20× to see the gradient contract with the cap. Rotate the logo to
-inspect the X's inner walls. Click **Tap** wherever the button is visible
-through the opening. [Path commands and SVG import](drawing-styling.md#paths-and-svg)
+In the Pax logo below, choose **Face on**. Click **Tap** through the X, then
+click a painted face and compare the two hit counts. Drag **Far-end scale**
+from 1.00× toward 0.20×. The starting outline holds its size while the opposite
+cap, its gradient, and its X shrink together. Rotate the logo to see which
+inside wall now crosses your line of sight.
+
+<pax-example
+  path="extruded-logo"
+  title="Pax logo in relief"
+  height="620"
+  files="src/lib.pax,src/lib.rs">
+</pax-example>
+
+Run the same example locally from the repository root.
 
 ```sh
 pax-cli run --path examples/fixtures/extruded-logo --target web
 ```
 
+For your own artwork, see [Path commands and SVG import](drawing-styling.md#paths-and-svg).
 The [Extruder API reference](api/pax-std/drawing/extruder.md#extruder) lists
 the properties and stop fields.
 
