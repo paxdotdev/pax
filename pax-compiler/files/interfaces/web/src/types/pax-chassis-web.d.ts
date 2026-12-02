@@ -150,6 +150,7 @@ export class PaxChassisWeb {
 /**
 * @returns {number}
 */
+  observe_device_pixel_ratio(ratio: number): number;
   layer_canvas_plan_generation(): number;
   surface_policy_revision(): number;
   install_surface_plan(snapshot: import('../classes/surface-coordinator').InstalledSurfacePlan): void;

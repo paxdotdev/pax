@@ -13,10 +13,9 @@ use pax_engine::pax_manifest::cartridge_generation::TRANSITION_PHASE_ENTER;
 use pax_engine::*;
 use pax_runtime::api::{borrow, borrow_mut, Layer, NodeContext};
 use pax_runtime::{
-    bind_content_measurement_effect, measured_size_needs_update, resolve_padded_autosize_axis,
-    BaseInstance, Container, ContainerFrame, ContentMeasurementGeometry, ExpandedNode,
-    InstanceFlags, InstanceNode, InstantiationArgs, LayoutHull, ReceivedChildrenSource,
-    RuntimeContext,
+    bind_intrinsic_layout_effect, measured_size_needs_update, resolve_padded_autosize_axis,
+    BaseInstance, Container, ContainerFrame, ExpandedNode, InstanceFlags, InstanceNode,
+    InstantiationArgs, LayoutHull, ReceivedChildrenSource, RuntimeContext,
 };
 
 const STACKER_REFLOW_FRAMES: u64 = 12;
@@ -485,10 +484,14 @@ impl Container for Stacker {
             let height_explicit = common_props.height.get().is_some();
             drop(common_props);
 
-            let active_measurements = active_children
-                .iter()
-                .map(|child| measure_child_bounds(&node, child))
-                .collect::<Vec<_>>();
+            let active_measurements = if autosize {
+                active_children
+                    .iter()
+                    .map(|child| measure_child_bounds(&node, child))
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             let active_layout = compute_stacker_layout(
                 direction.clone(),
                 bounds,
@@ -551,15 +554,19 @@ impl Container for Stacker {
             let prior_frames_map = prior_frames.borrow().clone();
             let flow_children =
                 flow_ordered_children(&snapshots, &prior_frames_map, &current_frames, &direction);
-            let flow_measurements = flow_children
-                .iter()
-                .filter_map(|snapshot| {
-                    children
-                        .iter()
-                        .find(|child| child.id == snapshot.id)
-                        .map(|child| measure_child_bounds(&node, child))
-                })
-                .collect::<Vec<_>>();
+            let flow_measurements = if autosize {
+                flow_children
+                    .iter()
+                    .filter_map(|snapshot| {
+                        children
+                            .iter()
+                            .find(|child| child.id == snapshot.id)
+                            .map(|child| measure_child_bounds(&node, child))
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
             let flow_layout = compute_stacker_layout(
                 direction.clone(),
                 bounds,
@@ -656,11 +663,11 @@ impl Container for Stacker {
             return;
         };
         let update_layout_callback = Rc::clone(&update_layout);
-        bind_content_measurement_effect(
+        bind_intrinsic_layout_effect(
             &node,
             ctx,
             "stacker layout",
-            ContentMeasurementGeometry::Intrinsic,
+            autosize,
             &deps,
             move |_node, _ctx| {
                 update_layout_callback();
@@ -2409,6 +2416,73 @@ mod tests {
             .unwrap();
         assert_eq!(exiting.frame, frame(0.0, 40.0, 100.0, 30.0));
         assert!(!exiting.animate);
+    }
+
+    #[test]
+    fn top_down_stacker_ignores_child_sizes_but_tracks_flow_and_autosize_policy() {
+        let leaves = (0..2)
+            .map(|_| TestLeaf::instantiate(primitive_args(Vec::new())) as Rc<dyn InstanceNode>)
+            .collect();
+        let autosize = Property::new(false);
+        let stacker = StackerInstance::instantiate(stacker_args_with(
+            leaves,
+            Stacker {
+                autosize: autosize.clone(),
+                ..Default::default()
+            },
+        ));
+        let context = Rc::new(crate::test_support::runtime_context());
+        let root = ExpandedNode::initialize_root(
+            ComponentInstance::instantiate(component_args(vec![stacker])),
+            &context,
+        );
+        root.recurse_update(&context);
+        context.drain_node_effects();
+        let node = root.children.get()[0].clone();
+        let children = node.children.get();
+        let before = children[1].container_frame.get().unwrap();
+        let common = children[0].get_common_properties();
+        context.enable_work_profiling();
+        context.begin_work_profile();
+        common.borrow().height.set(Some(Size::Pixels(30.into())));
+        context.drain_node_effects();
+        assert_eq!(children[1].container_frame.get().unwrap(), before);
+        assert!(context
+            .take_work_profile()
+            .unwrap()
+            .effect_categories
+            .iter()
+            .all(|(name, _)| name != "stacker layout"));
+
+        common
+            .borrow()
+            .layout_role
+            .set(Some(pax_engine::api::LayoutRole::Breakout));
+        context.drain_node_effects();
+        assert!(children[0].container_frame.get().is_none());
+        assert_eq!(
+            children[1].container_frame.get().unwrap().transform.m[5],
+            0.0
+        );
+        common.borrow().layout_role.set(None);
+        context.drain_node_effects();
+        assert_eq!(children[1].container_frame.get().unwrap(), before);
+
+        children[1]
+            .get_common_properties()
+            .borrow()
+            .height
+            .set(Some(Size::Pixels(20.into())));
+        autosize.set(true);
+        context.drain_node_effects();
+        assert_eq!(node.measured_size.get().unwrap().1, 50.0);
+        common.borrow().height.set(Some(Size::Pixels(40.into())));
+        context.drain_node_effects();
+        assert_eq!(node.measured_size.get().unwrap().1, 60.0);
+        autosize.set(false);
+        context.drain_node_effects();
+        assert!(node.measured_size.get().is_none());
+        root.recurse_unmount(&context);
     }
 
     #[test]

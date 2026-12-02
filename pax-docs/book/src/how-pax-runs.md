@@ -214,6 +214,9 @@ before the first scroll. An on-time frame can lend spare time to mounting.
 Without a loader, input waits for full mounting. The `init_web` Promise waits
 for mounting and initial presentation; aborting its signal cancels initialization.
 
+When a Web mount recovers from zero width or height, the host accepts its
+restored size immediately so drawing can resume.
+
 Layout can change as text measurements, fonts, and deferred children become
 available. Derive responsive sizes from reactive bounds rather than copying
 them in per-frame handlers. Startup slices do not repeat `@mount`, `@tick`, or

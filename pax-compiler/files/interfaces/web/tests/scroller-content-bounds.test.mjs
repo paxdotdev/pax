@@ -12,6 +12,15 @@ function load(path, require = () => ({}), browser = {}) {
     return module.exports;
 }
 
+test('ordinary preparation follows the pinch-zoomed area in DOM viewport coordinates', () => {
+    const window = {innerWidth:1000, innerHeight:800, scrollX:150, scrollY:900,
+        visualViewport:{offsetLeft:35, offsetTop:80, width:400, height:300}};
+    const {NativeElementPool} = load('../src/classes/native-element-pool.ts',
+        () => ({isIOSWebKitBrowser:() => false}), {window});
+    const pool = Object.create(NativeElementPool.prototype);
+    assert.deepEqual({...pool.preparationViewport().bounds}, {left:35, top:80, right:435, bottom:380});
+});
+
 test('delegated root scroll survives Safari toolbar changes but not a resized or nested scroller', () => {
     const window = {innerWidth:440, innerHeight:796};
     const browser = {window, document:{documentElement:{}}, navigator:{userAgent:'iPhone AppleWebKit Safari'}};
@@ -37,6 +46,23 @@ test('delegated root scroll survives Safari toolbar changes but not a resized or
     assert.equal(owns({sizeX:876,sizeY:440}), true);
     state.isRootScroller = false;
     assert.equal(owns({sizeX:876,sizeY:440}), false);
+});
+
+test('releasing page scroll clears delegated engine geometry even at a nonzero offset', () => {
+    const window = {scrollTo() {}};
+    const {NativeElementPool} = load('../src/classes/native-element-pool.ts', undefined, {window});
+    const pool = Object.create(NativeElementPool.prototype);
+    const interrupts = [], leaf = {}, state = {delegatesToPageScroll:true};
+    Object.assign(pool, {activePageScrollScrollerId:1, publishedPageViewport:{scrollY:900},
+        readPageScrollPosition:() => ({scrollX:0, scrollY:900}),
+        setLeafPageScrollMode() {}, setDocumentPageScrollMode() {},
+        uninstallPageScrollActivityListeners() {}, activateScrollerMeasurement() {},
+        chassis:{interrupt:message => interrupts.push(Object.keys(message)[0])}});
+    pool.setPageScrollDelegation(1, leaf, state, false, 400, 800, 2000, 0, 900);
+    assert.deepEqual(interrupts, ['VisualViewportDetached']);
+    assert.equal(pool.publishedPageViewport, undefined);
+    assert.equal(leaf.scrollTop, 900);
+    assert.equal(state.delegatesToPageScroll, false);
 });
 
 test('desktop-mode iPad uses Safari scroll policy; a Mac or Chromium does not', () => {

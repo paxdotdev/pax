@@ -564,7 +564,10 @@ Text, form controls, vectors, and images can share the content tree. A web root
 Scroller that fits the viewport and scrolls only vertically can use page
 scrolling; you still use Scroller properties. Fixed siblings remain in viewport
 space. On iPhone Safari, address-bar changes adjust the visible area without
-changing the root Scroller's layout height.
+changing the root Scroller's layout height. During pinch zoom, WebGPU tile
+preparation follows the exposed area. Moving between displays updates surface
+density independently of layout. Native vector masks retain at least one raster
+pixel per CSS pixel when browser zoom takes the device-pixel ratio below one.
 
 For a toolbar that stays in place, keep it outside the Scroller as a sibling,
 usually reserving space for it in the surrounding layout. A child at `y=0px`

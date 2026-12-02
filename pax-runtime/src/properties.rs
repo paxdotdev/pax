@@ -194,6 +194,7 @@ pub struct RuntimeContext {
     layer_scroller_owners: RefCell<HashMap<usize, ExpandedNodeIdentifier>>,
     root_scroller_id: Cell<Option<u32>>,
     visual_viewport_state: Cell<Option<VisualViewportState>>,
+    web_backing_density: Cell<f64>,
     safe_area_insets: LocalProperty<SafeAreaInsets>,
 }
 
@@ -253,7 +254,7 @@ impl ScrollerSurfaceState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 /// Browser visual viewport state used when page scrolling participates in root scroller behavior.
 pub struct VisualViewportState {
     pub width: f64,
@@ -378,6 +379,7 @@ impl RuntimeContext {
             layer_scroller_owners: Default::default(),
             root_scroller_id: Cell::new(None),
             visual_viewport_state: Cell::new(None),
+            web_backing_density: Cell::new(1.0),
             safe_area_insets: LocalProperty::default(),
         }
     }
@@ -462,6 +464,7 @@ impl RuntimeContext {
             layer_scroller_owners: Default::default(),
             root_scroller_id: Cell::new(None),
             visual_viewport_state: Cell::new(None),
+            web_backing_density: Cell::new(1.0),
             safe_area_insets: LocalProperty::default(),
         }
     }
@@ -546,6 +549,7 @@ impl RuntimeContext {
             layer_scroller_owners: Default::default(),
             root_scroller_id: Cell::new(None),
             visual_viewport_state: Cell::new(None),
+            web_backing_density: Cell::new(1.0),
             safe_area_insets: LocalProperty::default(),
         }
     }
@@ -1399,6 +1403,22 @@ impl RuntimeContext {
 
     /// Cache the browser visual viewport state for root scroller math.
     pub fn set_visual_viewport_state(&self, state: VisualViewportState) {
+        if state.width < 0.0
+            || state.height < 0.0
+            || ![
+                state.width,
+                state.height,
+                state.offset_x,
+                state.offset_y,
+                state.page_scroll_x,
+                state.page_scroll_y,
+            ]
+            .into_iter()
+            .all(f64::is_finite)
+            || self.visual_viewport_state.get() == Some(state)
+        {
+            return;
+        }
         self.visual_viewport_state.set(Some(state));
         if let Some(id) = self.root_scroller_id.get() {
             self.invalidate_scroll_input(id);
@@ -1410,7 +1430,9 @@ impl RuntimeContext {
 
     /// Clear cached visual viewport state.
     pub fn clear_visual_viewport_state(&self) {
-        self.visual_viewport_state.set(None);
+        if self.visual_viewport_state.take().is_none() {
+            return;
+        }
         if let Some(id) = self.root_scroller_id.get() {
             self.invalidate_scroll_input(id);
         }
@@ -1422,6 +1444,21 @@ impl RuntimeContext {
     /// Return cached browser visual viewport state, if available.
     pub fn get_visual_viewport_state(&self) -> Option<VisualViewportState> {
         self.visual_viewport_state.get()
+    }
+
+    /// The accepted CSS-to-device pixel ratio for Web surface plans.
+    pub fn web_backing_density(&self) -> f64 {
+        self.web_backing_density.get()
+    }
+
+    /// Accept a display-density observation without changing the layout viewport.
+    pub fn observe_web_backing_density(&self, observed: f64) -> f64 {
+        if observed.is_finite() && observed > 0.0 && observed != self.web_backing_density.get() {
+            self.web_backing_density.set(observed);
+            self.mark_layer_canvas_plans_dirty();
+            self.set_all_canvases_dirty();
+        }
+        self.web_backing_density.get()
     }
 
     /// Ensure the dirty-canvas table has entries up to the requested layer count.

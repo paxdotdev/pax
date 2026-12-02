@@ -62,7 +62,7 @@ export class RenderLayerManager {
     private effects: SvgEffectManager;
     private maskImages = new Map<HTMLElement, PreparedMaskImage>();
     private maskRasterizer?: NativeMaskRasterizer;
-    private maskPixelRatio = typeof window !== 'undefined' ? Math.max(window.devicePixelRatio || 1, 1) : 1;
+    private maskPixelRatio = 1;
 
     constructor(objectManager: ObjectManager) {
         this.objectManager = objectManager;

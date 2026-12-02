@@ -141,6 +141,8 @@ pub enum NativeInterrupt {
     SafeAreaInsets(SafeAreaInsets),
     RouteChange(RouteChangeInterruptArgs),
     VisualViewportUpdate(VisualViewportUpdateArgs),
+    /// The browser no longer owns scrolling for the root scroller.
+    VisualViewportDetached,
     Gyro(GyroInterruptArgs),
     Accel(AccelInterruptArgs),
     DropFile(DropFileArgs),

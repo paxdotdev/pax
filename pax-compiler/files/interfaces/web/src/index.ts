@@ -729,6 +729,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
         // during iOS Safari toolbar collapse: delegated page scroll should reveal more of the page
         // through the browser-owned visual viewport, not by continuously changing engine layout.
         let { width, height } = measureViewport();
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) return;
         if (
             nativePool.hasActivePageScrollDelegation()
             && Math.abs(width - lastViewportWidth) <= 0.5
@@ -756,7 +757,10 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     // Resolve responsive control flow once per admitted scene. While its
     // pixels are pending, repeated viewport changes only replace the sample.
     const resizeHandler = () => {
-        if (presentation && (ordinaryRenderPending || presentation.hasPendingFrame)) {
+        // A collapsed layout can have no drawable tile to finish. Its first
+        // positive size must be able to wake the renderer that admission awaits.
+        if (lastViewportWidth > 0 && lastViewportHeight > 0
+            && presentation && (ordinaryRenderPending || presentation.hasPendingFrame)) {
             pendingViewportResize = applyResize;
         } else {
             pendingViewportResize = undefined;

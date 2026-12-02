@@ -400,9 +400,7 @@ impl PaxChassisWeb {
             // here would erase the benefit of preserving its clean surviving surfaces.
             self.render_context.refresh_layers(&[layer_id]);
         } else {
-            let window = window().unwrap();
-            let width = window.inner_width().unwrap().as_f64().unwrap_or(0.0);
-            let height = window.inner_height().unwrap().as_f64().unwrap_or(0.0);
+            let (width, height) = engine.runtime_context.globals().viewport.get().bounds;
             self.render_context.resize(width as usize, height as usize);
             engine.runtime_context.set_all_canvases_dirty();
             engine.runtime_context.mark_all_canvas_nodes_dirty();
@@ -830,14 +828,12 @@ impl PaxChassisWeb {
     }
 
     pub fn refresh_render_surfaces(&mut self) {
-        let window = window().unwrap();
-        let width = window.inner_width().unwrap().as_f64().unwrap_or(0.0);
-        let height = window.inner_height().unwrap().as_f64().unwrap_or(0.0);
-        {
+        let (width, height) = {
             let engine = self.engine.borrow();
             engine.runtime_context.set_all_canvases_dirty();
             engine.runtime_context.mark_all_canvas_nodes_dirty();
-        }
+            engine.runtime_context.globals().viewport.get().bounds
+        };
         self.render_context.resize(width as usize, height as usize);
     }
 
@@ -1256,6 +1252,10 @@ impl PaxChassisWeb {
                         page_scroll_y: args.page_scroll_y,
                     },
                 );
+                false
+            }
+            NativeInterrupt::VisualViewportDetached => {
+                engine.runtime_context.clear_visual_viewport_state();
                 false
             }
             NativeInterrupt::Gyro(args) => {
@@ -2111,6 +2111,13 @@ impl PaxChassisWeb {
         js_value_serde::to_value(&(messages, timings, compositing, input))
     }
 
+    pub fn observe_device_pixel_ratio(&self, ratio: f64) -> f64 {
+        self.engine
+            .borrow()
+            .runtime_context
+            .observe_web_backing_density(ratio)
+    }
+
     pub fn layer_canvas_plan_generation(&self) -> u32 {
         self.engine
             .borrow()
@@ -2323,7 +2330,7 @@ impl PaxChassisWeb {
     ) -> JsValue {
         let engine = self.engine.borrow();
         let ctx = &engine.runtime_context;
-        let base_density = window().unwrap().device_pixel_ratio();
+        let base_density = ctx.web_backing_density();
         let owner = ctx
             .get_layer_scroller_owner(layer)
             .and_then(|id| ctx.get_expanded_node_by_eid(id));
@@ -3117,6 +3124,8 @@ fn native_interrupt_from_js(value: JsValue) -> NativeInterrupt {
             query: js_string_multimap(&payload, "query"),
             fragment: js_optional_string(&payload, "fragment"),
         })
+    } else if js_variant(&value, "VisualViewportDetached").is_some() {
+        NativeInterrupt::VisualViewportDetached
     } else if let Some(payload) = js_variant(&value, "VisualViewportUpdate") {
         NativeInterrupt::VisualViewportUpdate(VisualViewportUpdateArgs {
             width: js_f64(&payload, "width"),
@@ -3571,6 +3580,7 @@ fn startup_feedback(interrupt: &NativeInterrupt) -> bool {
             | NativeInterrupt::SafeAreaInsets(_)
             | NativeInterrupt::RouteChange(_)
             | NativeInterrupt::VisualViewportUpdate(_)
+            | NativeInterrupt::VisualViewportDetached
             | NativeInterrupt::ScrollerPosition(_)
             | NativeInterrupt::Screenshot(_)
     )

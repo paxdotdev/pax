@@ -127,23 +127,20 @@ pub fn resolve_content_autosize_measurement_with_axes(
     autosize_width: bool,
     autosize_height: bool,
 ) -> Option<(f64, f64)> {
-    if width_explicit && height_explicit {
-        return None;
-    }
-    if !autosize_width && !autosize_height {
+    let measure_x = !width_explicit && autosize_width;
+    let measure_y = !height_explicit && autosize_height;
+    if !measure_x && !measure_y {
         return None;
     }
 
-    if (!width_explicit && autosize_width) || (!height_explicit && autosize_height) {
-        if let Some(node) = ctx.expanded_node.upgrade() {
-            ctx.runtime_context.register_startup_measurement(
-                &node,
-                crate::engine::startup::StartupAxes {
-                    x: !width_explicit && autosize_width,
-                    y: !height_explicit && autosize_height,
-                },
-            );
-        }
+    if let Some(node) = ctx.expanded_node.upgrade() {
+        ctx.runtime_context.register_startup_measurement(
+            &node,
+            crate::engine::startup::StartupAxes {
+                x: measure_x,
+                y: measure_y,
+            },
+        );
     }
 
     let bounds = ctx.bounds_self.get();
@@ -242,6 +239,7 @@ fn rebind_content_measurement_effect<F>(
     runtime_context: &Rc<crate::RuntimeContext>,
     listener_name: &'static str,
     geometry: ContentMeasurementGeometry,
+    measure_intrinsic: bool,
     extra_deps: &[UntypedProperty],
     effect: F,
 ) where
@@ -319,7 +317,9 @@ fn rebind_content_measurement_effect<F>(
         for child in node_ctx.received_children.get().iter() {
             let child_cp = child.get_common_properties();
             deps.push(borrow!(child_cp).layout_role.untyped());
-            deps.push(child.subtree_layout_hull.untyped());
+            if measure_intrinsic {
+                deps.push(child.subtree_layout_hull.untyped());
+            }
         }
         None
     };
@@ -392,6 +392,7 @@ pub fn bind_content_autosize(
                     &node.get_node_context(&context),
                     name,
                     ContentMeasurementGeometry::Placed,
+                    None,
                     &[],
                     move |node, ctx| sync_content_autosize_with_axes(node, ctx, axes.0, axes.1),
                 );
@@ -439,9 +440,36 @@ pub fn bind_content_measurement_effect<F>(
         ctx,
         listener_name,
         geometry,
+        None,
         extra_deps,
         effect,
     );
+}
+
+/// Bind a container that always follows child flow roles and only reads intrinsic
+/// child sizes while its sizing policy requests them.
+#[doc(hidden)]
+pub fn bind_intrinsic_layout_effect<F>(
+    node: &Rc<ExpandedNode>,
+    ctx: &NodeContext,
+    name: &'static str,
+    measure: LocalProperty<bool>,
+    deps: &[UntypedProperty],
+    effect: F,
+) where
+    F: Fn(&Rc<ExpandedNode>, &NodeContext) + Clone + 'static,
+{
+    if !node.content_measurement_bound.replace(true) {
+        install_content_measurement_effect(
+            node,
+            ctx,
+            name,
+            ContentMeasurementGeometry::Intrinsic,
+            Some(measure),
+            deps,
+            effect,
+        );
+    }
 }
 
 fn install_content_measurement_effect<F>(
@@ -449,16 +477,23 @@ fn install_content_measurement_effect<F>(
     ctx: &NodeContext,
     listener_name: &'static str,
     geometry: ContentMeasurementGeometry,
+    measure_intrinsic: Option<LocalProperty<bool>>,
     extra_deps: &[UntypedProperty],
     effect: F,
 ) where
     F: Fn(&Rc<ExpandedNode>, &NodeContext) + Clone + 'static,
 {
+    let mut rebind_deps = vec![ctx.received_children.untyped()];
+    if let Some(policy) = &measure_intrinsic {
+        rebind_deps.push(policy.untyped());
+    }
+    let measures_children = move || measure_intrinsic.as_ref().is_none_or(LocalProperty::get);
     rebind_content_measurement_effect(
         expanded_node,
         &ctx.runtime_context,
         listener_name,
         geometry,
+        measures_children(),
         extra_deps,
         effect.clone(),
     );
@@ -485,6 +520,7 @@ fn install_content_measurement_effect<F>(
                     &runtime_context,
                     listener_name,
                     geometry,
+                    measures_children(),
                     &extra_deps,
                     effect.clone(),
                 );
@@ -492,7 +528,7 @@ fn install_content_measurement_effect<F>(
             // Rebinding reads the received-child list itself. Depending on its
             // unit-valued notifier without reading that notifier leaves it
             // dirty, which can suppress invalidation on subsequent changes.
-            &[ctx.received_children.untyped()],
+            &rebind_deps,
             &rebind_name,
         ));
     ctx.runtime_context

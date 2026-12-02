@@ -805,6 +805,45 @@ fn presentation_lineages_and_clip_shapes_share_work_and_observe_native_scroll_im
 }
 
 #[test]
+fn web_display_observations_only_invalidate_when_accepted_state_changes() {
+    let (engine, _) = fixture(vec![]);
+    let ctx = &engine.runtime_context;
+    let bounds = ctx.globals().viewport.get().bounds;
+    for ratio in [2.0, 0.8] {
+        let before = ctx.layer_canvas_plan_generation();
+        assert_eq!(ctx.observe_web_backing_density(ratio), ratio);
+        let after = ctx.layer_canvas_plan_generation();
+        assert_ne!(before, after);
+        for duplicate_or_invalid in [ratio, 0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(ctx.observe_web_backing_density(duplicate_or_invalid), ratio);
+            assert_eq!(ctx.layer_canvas_plan_generation(), after);
+        }
+    }
+    let viewport = crate::VisualViewportState {
+        width: 400.0,
+        height: 300.0,
+        offset_y: 20.0,
+        ..Default::default()
+    };
+    ctx.set_visual_viewport_state(viewport);
+    let generation = ctx.layer_canvas_plan_generation();
+    ctx.set_visual_viewport_state(viewport);
+    ctx.set_visual_viewport_state(crate::VisualViewportState {
+        page_scroll_y: f64::NAN,
+        ..viewport
+    });
+    assert_eq!(ctx.layer_canvas_plan_generation(), generation);
+    assert_eq!(ctx.get_visual_viewport_state(), Some(viewport));
+    ctx.clear_visual_viewport_state();
+    let cleared = ctx.layer_canvas_plan_generation();
+    assert_ne!(generation, cleared);
+    ctx.clear_visual_viewport_state();
+    assert_eq!(ctx.layer_canvas_plan_generation(), cleared);
+    assert_eq!(ctx.get_visual_viewport_state(), None);
+    assert_eq!(ctx.globals().viewport.get().bounds, bounds);
+}
+
+#[test]
 fn retained_scroll_follows_reactive_writes_page_delegation_and_reparenting() {
     use crate::VisualViewportState;
     let calls = Rc::new(Cell::new(0));

@@ -1914,6 +1914,9 @@ Events and data packets sent from the chassis back into the Pax runtime.
 ##### `SafeAreaInsets`([`SafeAreaInsets`](../../../api/internal/pax-message/index.md#safeareainsets))
 ##### `RouteChange`([`RouteChangeInterruptArgs`](../../../api/internal/pax-message/index.md#routechangeinterruptargs))
 ##### `VisualViewportUpdate`([`VisualViewportUpdateArgs`](../../../api/internal/pax-message/index.md#visualviewportupdateargs))
+##### `VisualViewportDetached`
+The browser no longer owns scrolling for the root scroller.
+
 ##### `Gyro`([`GyroInterruptArgs`](../../../api/internal/pax-message/index.md#gyrointerruptargs))
 ##### `Accel`([`AccelInterruptArgs`](../../../api/internal/pax-message/index.md#accelinterruptargs))
 ##### `DropFile`([`DropFileArgs`](../../../api/internal/pax-message/index.md#dropfileargs))

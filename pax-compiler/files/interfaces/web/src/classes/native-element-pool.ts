@@ -184,13 +184,20 @@ export class NativeElementPool {
     }
 
     private allowPageScroll = false;
-    private backingPixelRatio() {
-        return typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    private devicePixelRatio = 1;
+
+    private syncBackingDensity() {
+        const observedRatio = window.devicePixelRatio ?? 1;
+        if (this.chassis && observedRatio !== this.devicePixelRatio) {
+            this.devicePixelRatio = this.chassis.observe_device_pixel_ratio(observedRatio);
+        }
+        this.layers.updateMaskPixelRatio(Math.max(1, this.devicePixelRatio));
     }
 
     attach(chassis: PaxChassisWeb, mount: Element, allowPageScroll = false, cartridgeUrl = document.baseURI){
         this.allowPageScroll = allowPageScroll;
         this.chassis = chassis;
+        this.syncBackingDensity();
         this.mount = mount instanceof HTMLElement ? mount : undefined;
         if (this.mount && new URLSearchParams(window.location.search).has('pax_surface_trace')) {
             this.surfaceTrace = new SurfaceTrace(this.mount, 2048, id => chassis.inspect_node?.(id),
@@ -306,6 +313,10 @@ export class NativeElementPool {
         this.canvasOwners = undefined;
         this.lastLayerCanvasPlanGeneration = undefined;
         this.lastLayerCanvasPlanDevicePixelRatio = undefined;
+        this.devicePixelRatio = 1;
+        this.layoutViewport = undefined;
+        this.publishedPageViewport = undefined;
+        this.presentedPageScrollY = undefined;
         this.activePageScrollScrollerId = undefined;
         this.pageSnapHost = undefined;
         this.pageSnapOwnerScrollerId = undefined;
@@ -1877,7 +1888,7 @@ export class NativeElementPool {
         }
         if (this.surfaceTrace) this.recordSurfaceFramePhase("surface.prepare",
             performance.now() - prepareStart);
-        return candidates;
+        return observation;
     }
 
     private preparationViewport(): SurfaceViewport {
@@ -1889,7 +1900,12 @@ export class NativeElementPool {
             const top = pageScroll.scrollY + visible.offsetY;
             return {ios, pageScroll, bounds: {left, top, right: left + visible.width, bottom: top + visible.height}};
         }
-        return {ios, bounds: {left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight}};
+        // DOM rectangles use layout-viewport coordinates, including when pinch zoom
+        // exposes an offset subrectangle of that viewport.
+        const visual = window.visualViewport;
+        const left = visual?.offsetLeft ?? 0, top = visual?.offsetTop ?? 0;
+        return {ios, bounds: {left, top, right: left + (visual?.width ?? window.innerWidth),
+            bottom: top + (visual?.height ?? window.innerHeight)}};
     }
 
     private preparationBounds(id: number, leaf: HTMLElement, state: ScrollerMeasurementState,
@@ -1995,8 +2011,8 @@ export class NativeElementPool {
     }
 
     private syncWarmScrollerHosts(continuation = false, densityReplanned = false, now = performance.now()): boolean {
-        let hosts: Map<number, ScrollerWarmCandidate>;
-        try { hosts = this.buildWarmScrollerCandidates(now, continuation); }
+        let observation;
+        try { observation = this.buildWarmScrollerCandidates(now, continuation); }
         catch (error) {
             // Incomplete measurements must not retire compatible survivors.
             this.surfacePlanPending = true;
@@ -2004,6 +2020,7 @@ export class NativeElementPool {
             this.surfaceTrace?.record('preparation-rejected', {reason:String(error)});
             return false;
         }
+        const {candidates: hosts, viewport} = observation;
         const admissionStart = this.surfaceTrace ? performance.now() : 0;
         const candidates: SurfaceCandidate[] = [];
         const owners = new Map<number, ScrollerWarmCandidate>();
@@ -2062,12 +2079,13 @@ export class NativeElementPool {
             }
         });
         const resources = this.canvasPool?.capacitySnapshot();
-        const density = this.backingPixelRatio();
+        const density = this.devicePixelRatio;
+        const [left, top, right, bottom] = viewport;
         const shared = this.chassis!.schedule_surfaces({version: 2, now,
             layers: layerIds,
             capacity: Math.max(0, browserCanvasPoolBudget() - pendingCount - (resources?.retiring ?? 0)),
-            resources: {viewportPixels: Math.ceil(window.innerWidth * density)
-                    * Math.ceil(window.innerHeight * density),
+            resources: {viewportPixels: Math.ceil((right - left) * density)
+                    * Math.ceil((bottom - top) * density),
                 unreleasedPixels: pendingPixels + (resources?.retiringPixels ?? 0),
                 unavailableSurfaces: pendingCount + (resources?.retiring ?? 0)},
             candidates: candidates.map(c => ({id: c.surface.id, owner: c.branch < 0 ? null : c.branch,
@@ -2214,10 +2232,10 @@ export class NativeElementPool {
             snapshot => this.chassis?.install_surface_plan?.(snapshot),
             () => this.chassis?.begin_surface_plan?.(), this.surfaceTrace,
             () => this.canvasPool?.capacitySnapshot());
+        this.syncBackingDensity();
         let layerCanvasPlanGeneration = this.chassis?.layer_canvas_plan_generation() ?? -1;
         let policyRevision = this.chassis?.surface_policy_revision?.() ?? 0;
-        const devicePixelRatio = this.backingPixelRatio();
-        this.layers.updateMaskPixelRatio(devicePixelRatio);
+        const devicePixelRatio = this.devicePixelRatio;
         let planInputsChanged =
             this.lastLayerCanvasPlanGeneration !== layerCanvasPlanGeneration
             || this.lastSurfacePolicyRevision !== policyRevision
@@ -2531,18 +2549,8 @@ export class NativeElementPool {
             this.activePageScrollScrollerId = undefined;
             this.uninstallPageScrollActivityListeners();
             this.setDocumentPageScrollMode(false);
-            const pageScroll = this.readPageScrollPosition();
-            const visibleViewport = this.readVisiblePageViewport(pageScroll);
-            this.chassis?.interrupt({
-                "VisualViewportUpdate": {
-                    "width": visibleViewport.width,
-                    "height": visibleViewport.height,
-                    "offset_x": 0,
-                    "offset_y": 0,
-                    "page_scroll_x": pageScroll.scrollX,
-                    "page_scroll_y": pageScroll.scrollY,
-                },
-            }, undefined);
+            this.publishedPageViewport = undefined;
+            this.chassis?.interrupt({VisualViewportDetached: {}}, undefined);
         }
 
         state.delegatesToPageScroll = active;

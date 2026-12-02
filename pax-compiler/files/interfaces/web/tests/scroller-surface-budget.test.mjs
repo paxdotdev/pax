@@ -41,7 +41,8 @@ function harness(ios, devicePixelRatio = 1) {
     Object.assign(pool, {
         mount: {dataset: {}}, scrollerHosts: new Map([...candidates].map(([id, c]) => [id, c.hosts])),
         scrollerMeasurementStates: new Map(),
-        buildWarmScrollerCandidates: () => candidates,
+        devicePixelRatio,
+        buildWarmScrollerCandidates: () => ({candidates, viewport: [0, 0, 1000, 900]}),
         estimateWarmLayerCanvasCount: () => 1,
         surfacePlanPending: false,
         canvases: new Map(), layerCanvasPlanCache: new Map(),
@@ -91,8 +92,10 @@ for (const ios of [false, true]) {
     });
 }
 
-test('physical viewport budget follows the native display density', () => {
+test('physical viewport budget follows the observed visible extent and display density', () => {
     const {pool} = harness(true, 3);
+    const observation = pool.buildWarmScrollerCandidates();
+    pool.buildWarmScrollerCandidates = () => ({...observation, viewport: [10, 1100, 410, 1400]});
     const schedule = pool.chassis.schedule_surfaces;
     let pixels;
     pool.chassis.schedule_surfaces = snapshot => {
@@ -100,7 +103,7 @@ test('physical viewport budget follows the native display density', () => {
         return schedule(snapshot);
     };
     pool.syncWarmScrollerHosts();
-    assert.equal(pixels, 3000 * 2700);
+    assert.equal(pixels, 1200 * 900);
 });
 
 test('excess density is replanned before an overloaded plan reaches the DOM', () => {
@@ -247,7 +250,7 @@ test('shared preparation measures presentation clips without independently paddi
         estimateScrollerWarmSurfaceCost: () => 1,
         chassis: {prepare_surface_hosts: sharedSurfaceDecision},
     });
-    const candidates = h.prototype.buildWarmScrollerCandidates.call(h.pool, 10000);
+    const candidates = h.prototype.buildWarmScrollerCandidates.call(h.pool, 10000).candidates;
     assert.equal(candidates.get(3).intent, 'cold', 'stationary ancestors do not grant an independent child runway');
     assert.equal(candidates.get(4).visibleBounds.top, 200);
     assert.ok(candidates.get(5).visibleBounds.bottom <= candidates.get(5).visibleBounds.top);
@@ -262,7 +265,7 @@ test('shared preparation measures presentation clips without independently paddi
     const events = [];
     h.pool.surfaceTrace = {record: (event, fields) => events.push({event, ...fields}), recordPhase() {}};
     states.get(2).viewportWidth = -28;
-    const rejected = h.prototype.buildWarmScrollerCandidates.call(h.pool, 12010);
+    const rejected = h.prototype.buildWarmScrollerCandidates.call(h.pool, 12010).candidates;
     assert.equal(rejected.get(1).intent, 'active', 'invalid child does not stop its parent');
     assert.equal(rejected.get(2).intent, 'cold');
     assert.equal(rejected.get(4).intent, 'cold', 'invalid ancestry cannot grant child coverage');
@@ -270,7 +273,7 @@ test('shared preparation measures presentation clips without independently paddi
     h.prototype.buildWarmScrollerCandidates.call(h.pool, 12020);
     assert.equal(events.length, 4, 'unchanged branch rejection is not traced every frame');
     states.get(2).viewportWidth = 1000;
-    const recovered = h.prototype.buildWarmScrollerCandidates.call(h.pool, 12030);
+    const recovered = h.prototype.buildWarmScrollerCandidates.call(h.pool, 12030).candidates;
     assert.equal(recovered.get(4).intent, 'active');
     assert.equal(hosts.get(2).canvasHost.dataset.preparationRejection, undefined);
     assert.ok(events.some(e => e.id === 2 && e.event === 'preparation-branch-recovered'));

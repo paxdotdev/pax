@@ -405,6 +405,11 @@ Native presentation with camera clipping retained for projected clip paths.
 
 Create a runtime context for normal app execution.
 
+##### `observe_web_backing_density`
+<pre><code class="api-signature language-rust ignore">pub fn observe_web_backing_density(&amp;self, observed: f64) -&gt; f64</code></pre>
+
+Accept a display-density observation without changing the layout viewport.
+
 ##### `occlusion_stats`
 <pre><code class="api-signature language-rust ignore">pub fn occlusion_stats(&amp;self) -&gt; <a href="../../../api/internal/pax-runtime/engine/occlusion.md#occlusionstats">OcclusionStats</a></code></pre>
 
@@ -511,6 +516,11 @@ Resolves a local painted contour in this engine's bounded CPU geometry cache.
 
 Update hot scroll offsets for an existing native scroller surface without touching
 structural state.
+
+##### `web_backing_density`
+<pre><code class="api-signature language-rust ignore">pub fn web_backing_density(&amp;self) -&gt; f64</code></pre>
+
+The accepted CSS-to-device pixel ratio for Web surface plans.
 
 ##### `window_to_canvas_mapping`
 <pre><code class="api-signature language-rust ignore">pub fn window_to_canvas_mapping(&amp;self, layer: usize) -&gt; Option&lt;<a href="../../../api/pax-runtime-api/math/projection.md#planarprojection">PlanarProjection</a>&gt;</code></pre>

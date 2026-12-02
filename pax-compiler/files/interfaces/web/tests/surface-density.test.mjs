@@ -44,7 +44,8 @@ for (const f of fixtures) {
             canvases: new Map([['tile', canvas]]),
             layerCanvasPlanCache: new Map(),
             surfacePlanPending: false,
-            chassis: {layer_canvas_plan_generation: () => 1, surface_policy_revision: () => 0,
+            devicePixelRatio: 1,
+            chassis: {observe_device_pixel_ratio: ratio => ratio, layer_canvas_plan_generation: () => 1, surface_policy_revision: () => 0,
                 interrupt: e => refreshes.push(e.RenderSurfaceUpdate.layer_id)},
             layers: {syncLayerCanvasLayouts() {}, updateMaskPixelRatio() {}}, syncWarmScrollerHosts() { return true; },
         });

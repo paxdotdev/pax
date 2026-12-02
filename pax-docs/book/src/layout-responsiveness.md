@@ -248,12 +248,16 @@ With `autosize=true`, these are the defaults:
 `autosize_x` and `autosize_y` override these choices. Use `autosize=true`
 alongside Stacker's axis overrides. Explicit dimensions still win.
 
-A Group, Frame, or Link measures its children for its own size only while an
+A Group, Frame, Link, or Tooltip measures its children for its own size only while an
 omitted dimension has autosizing enabled. If a binding enables autosizing
 or removes an explicit dimension at runtime, the container uses the current
 children, including any that changed while measurement was off. For example,
 a Link with an explicit width, an omitted height, and `autosize_y=false`
 follows its container's available height as the container resizes.
+
+With `autosize=false`, changes to intrinsic child size leave Stacker cells in
+place. Adding a child or changing its breakout role redistributes the cells.
+Enabling autosize picks up the current child sizes.
 
 Autosize needs a measurable starting point. A parent whose height depends
 only on a child at `height=100%` creates a circular calculation. Use concrete

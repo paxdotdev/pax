@@ -30,7 +30,8 @@ function harness(entries) {
         canvases: new Map(entries),
         layerCanvasPlanCache: new Map(),
         surfacePlanPending: false,
-        chassis: {layer_canvas_plan_generation: () => 1,
+        devicePixelRatio: 1,
+        chassis: {observe_device_pixel_ratio: ratio => ratio, layer_canvas_plan_generation: () => 1,
             interrupt: event => refreshes.push(event.RenderSurfaceUpdate.layer_id)},
         layers: {syncLayerCanvasLayouts() {}, updateMaskPixelRatio() {}},
         syncWarmScrollerHosts() { return true; },
@@ -73,6 +74,20 @@ test('mask density follows display changes even when warm-host planning is defer
     h.pool.syncRenderSurfaceLayouts(true);
     assert.deepEqual(densities, [2]);
     viewport.devicePixelRatio = 1;
+});
+
+test('a continuation uses the engine-accepted density for surfaces and keeps masks at least 1x', () => {
+    const h = harness([]), samples = [], masks = [];
+    h.pool.chassis.observe_device_pixel_ratio = ratio => { samples.push(ratio); return 0.8; };
+    h.pool.layers.updateMaskPixelRatio = ratio => masks.push(ratio);
+    viewport.devicePixelRatio = 0.8;
+    try {
+        h.pool.syncRenderSurfaceLayouts(true);
+        assert.equal(h.pool.lastLayerCanvasPlanDevicePixelRatio, 0.8);
+        h.pool.syncRenderSurfaceLayouts(true);
+        assert.deepEqual(samples, [0.8]);
+        assert.deepEqual(masks, [1, 1]);
+    } finally { viewport.devicePixelRatio = 1; }
 });
 
 test('a plan wake does not refresh unchanged survivors or issue a global refresh', () => {
@@ -292,7 +307,9 @@ function settlingPlanHarness(change) {
     Object.assign(pool, {
         canvases: new Map([['tile', tile]]), layerCanvasPlanCache: new Map(),
         surfacePlanPending: false,
-        buildWarmScrollerCandidates: () => new Map(),
+        devicePixelRatio: 1,
+        buildWarmScrollerCandidates: () => ({candidates: new Map(),
+            viewport: [0, 0, viewport.innerWidth, viewport.innerHeight]}),
         layers: {layerIds: () => [0], updateMaskPixelRatio() {}, syncLayerCanvasLayouts(provider) {
             const s = provider(0).surfaces[0];
             installs++;
