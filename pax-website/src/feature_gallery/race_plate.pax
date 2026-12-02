@@ -1,0 +1,22 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=64px y=11px width=160px height=94px>
+        for i in 0..2 {
+            for j in 0..2 {
+                <Ellipse class="graphite" x={(9 + 138 * i)px} y={(8 + 73 * j)px} width=5px height=5px/>
+            }
+        }
+        <Text class={self.leg == 0 ? "home_ink" : "away_ink"} width=100% y=5px height=17px>ROAD  SERIES</Text>
+        <Text selectable=false _raycastable=false style={font: "Georgia" font_size: 52px fill: {self.leg == 0 ? rgb(37,37,37) : rgb(241,241,241)} align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center} width=100% y=22px height=60px>07</Text>
+        <Rectangle class={self.leg == 2 ? "leader" : "plain"} fill=[] x=5px y=5px width=150px height=84px corner_radius=9/>
+        <Rectangle class={self.leg == 0 ? "home" : (self.leg == 1 ? "away" : ["away", "leader"])} width=100% height=100% corner_radius=12/>
+    </Group>
+</Group>
+@settings {
+    .home { _raycastable: false fill: {paint: rgb(236,236,236), material: {Material::unlit()}} }
+    .away { _raycastable: false fill: {paint: rgb(42,42,42), material: {Material::unlit()}} }
+    .plain { _raycastable: false fill: [] }
+    .leader { _raycastable: false stroke: {paint: rgb(183,183,183), width: 2px, material: {Material::unlit()}} }
+    .home_ink { selectable: false style: {font: "monospace" fill: rgb(37,37,37) font_size: 10px align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center} }
+    .away_ink { selectable: false style: {font: "monospace" fill: rgb(241,241,241) font_size: 10px align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center} }
+}

@@ -15,6 +15,8 @@
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
     ///#ignore
     <LightFrame width=100% height=100% _raycastable=false>
+        <Rectangle class="backdrop_edge_fade" y=50px/>
+        <Rectangle class="backdrop_edge_fade" y={100% - 50px} rotate=180deg/>
         <Snakeskin id=steerable_skin width=100% height=100% opacity={self.light_mode ? 42% : 75%} visible=bind:skin_visible/>
         if @gpu && self.skin_visible {
             <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px rotate=90deg

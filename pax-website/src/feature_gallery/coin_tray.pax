@@ -1,0 +1,21 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Frame x=21px y=8px width=246px height=100px corner_radius=7>
+        for i in 0..3 {
+            <Group x={(12 + 79 * i)px} y=12px width=63px height=76px>
+                <Text class="imprint" y=63px width=100% height=16px style={font: "monospace" font_size: 9px fill: WHITE align_horizontal: TextAlignHorizontal::Center}>{i == 0 ? "MATTE" : (i == 1 ? "GLOSS" : "METAL")}</Text>
+                <Group x=4px y=2px width=55px height=55px>
+                    <Text class="imprint" y=10px width=100% height=35px style={font: "Georgia" font_size: 26px fill: rgb(64,64,64) align_horizontal: TextAlignHorizontal::Center}>✦</Text>
+                    <Ellipse class="pencil" x=4px y=4px width=47px height=47px/>
+                    if i == 0 {
+                        <Ellipse width=100% height=100% _raycastable=false fill={material: {Material::unlit()}, paint: @gradient {linear: {start: [{(-60 + self.travel * 80)%},0%], end: [{(90 + self.travel * 80)%},85%]}, 0%: rgb(142,142,142), 50%: rgb(211,211,211), 100%: rgb(149,149,149)}}/>
+                    } else {
+                        <Ellipse width=100% height=100% _raycastable=false fill={material: {Material::unlit()}, paint: @gradient {linear: {start: [{(-64 + self.travel * 100)%},0%], end: [{(64 + self.travel * 100)%},32%]}, 0%: rgb(112,112,112), 36%: {i == 1 ? rgb(136,136,136) : rgb(80,80,80)}, 48%: {i == 1 ? rgb(168,168,168) : WHITE}, 54%: WHITE, 60%: {i == 1 ? rgb(135,135,135) : rgb(211,211,211)}, 83%: rgb(110,110,110), 100%: rgb(153,153,153)}}/>
+                    }
+                </Group>
+                <Ellipse class="graphite" y=1px width=63px height=63px/>
+            </Group>
+        }
+        <Rectangle class="ink" width=100% height=100% corner_radius=7/>
+    </Frame>
+</Group>

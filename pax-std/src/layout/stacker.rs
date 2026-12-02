@@ -417,6 +417,7 @@ impl Container for Stacker {
         let reflow_transition_for_update = reflow_transition.clone();
         let expanded_node = ctx.expanded_node.clone();
         let prior_frames = Rc::new(RefCell::new(HashMap::new()));
+        let measurement_only = RefCell::new(std::collections::HashSet::new());
         let last_named_transition_warning = Rc::new(RefCell::new(None::<String>));
         let update_layout = Rc::new(move || {
             let received_children = received_children_for_update.get();
@@ -502,6 +503,31 @@ impl Container for Stacker {
                 height_explicit,
             );
 
+            // A newly mounted native leaf can have a wrapping width before its
+            // intrinsic height comes back. Don't publish the equal-cell bootstrap
+            // layout (or clear our own settled size) for that measurement round trip.
+            if node.measured_size.get().is_some()
+                && active_layout
+                    .missing_extent
+                    .is_some_and(|(i, axis)| awaiting_intrinsic_extent(&active_children[i], axis))
+            {
+                let settled = prior_frames.borrow();
+                let mut measuring = measurement_only.borrow_mut();
+                measuring.clear();
+                for (child, cell) in active_children.iter().zip(&active_layout.cell_specs) {
+                    if !settled.contains_key(&child.id) {
+                        measuring.insert(child.id);
+                        // Give new rows real measurement bounds but no visible or
+                        // hittable footprint until all of them can be placed together.
+                        child.container_frame.set_if_neq(Some(ContainerFrame {
+                            transform: Transform2::scale(0.0),
+                            bounds: (cell.width_px, cell.height_px),
+                        }));
+                    }
+                }
+                return;
+            }
+
             let mut snapshots: Vec<_> = active_children
                 .iter()
                 .map(|child| StackerChildSnapshot {
@@ -515,8 +541,11 @@ impl Container for Stacker {
                 exiting: true,
                 entering: false,
             }));
+            // Measurement-only placements are not reflow animation origins.
+            let measuring = measurement_only.take();
             let current_frames: HashMap<_, _> = children
                 .iter()
+                .filter(|child| measuring.is_empty() || !measuring.contains(&child.id))
                 .filter_map(|child| child.container_frame.get().map(|frame| (child.id, frame)))
                 .collect();
             let prior_frames_map = prior_frames.borrow().clone();
@@ -571,7 +600,7 @@ impl Container for Stacker {
 
                 if placement.animate {
                     let frames = reflow_transition.frames.get();
-                    if child.container_frame.get().is_none() {
+                    if !current_frames.contains_key(&child.id) {
                         if let Some(seed_frame) = placement.seed_frame {
                             child.container_frame.set_if_neq(Some(seed_frame));
                         }
@@ -1195,6 +1224,33 @@ impl ChildMeasurement {
 struct StackerLayoutResult {
     cell_specs: Vec<StackerCell>,
     measured_size: Option<(f64, f64)>,
+    missing_extent: Option<(usize, Axis)>,
+}
+
+fn awaiting_intrinsic_extent(child: &Rc<ExpandedNode>, axis: Axis) -> bool {
+    use pax_runtime::engine::startup::StartupAxes;
+    let axes = StartupAxes {
+        x: matches!(axis, Axis::X),
+        y: matches!(axis, Axis::Y),
+    };
+    let common = child.get_common_properties();
+    let common = common.borrow();
+    let (size, position) = match axis {
+        Axis::X => (common.width.get(), common.x.get()),
+        Axis::Y => (common.height.get(), common.y.get()),
+    };
+    if size.is_some_and(size_depends_on_parent) || position.is_some_and(size_depends_on_parent) {
+        return false;
+    }
+    drop(common);
+    if !child.instance_node.borrow().has_current_extent(child, axes) {
+        return true;
+    }
+    child.children.read(|children| {
+        children
+            .iter()
+            .any(|c| !c.is_layout_breakout() && awaiting_intrinsic_extent(c, axis))
+    })
 }
 
 fn expand_measured_size_for_padding(
@@ -1229,6 +1285,7 @@ fn compute_stacker_layout(
         return StackerLayoutResult {
             cell_specs: standard_cell_specs,
             measured_size: None,
+            missing_extent: None,
         };
     }
 
@@ -1256,6 +1313,7 @@ fn compute_stacker_layout(
         return StackerLayoutResult {
             cell_specs: standard_cell_specs,
             measured_size: None,
+            missing_extent: None,
         };
     }
 
@@ -1288,6 +1346,7 @@ fn compute_stacker_layout(
                 return StackerLayoutResult {
                     cell_specs: standard_cell_specs,
                     measured_size: None,
+                    missing_extent: Some((index, main_axis)),
                 };
             };
             measured_main
@@ -1306,6 +1365,7 @@ fn compute_stacker_layout(
                 return StackerLayoutResult {
                     cell_specs: standard_cell_specs,
                     measured_size: None,
+                    missing_extent: Some((index, cross_axis)),
                 };
             };
             measured_cross
@@ -1317,6 +1377,7 @@ fn compute_stacker_layout(
             return StackerLayoutResult {
                 cell_specs: standard_cell_specs,
                 measured_size: None,
+                missing_extent: None,
             };
         }
 
@@ -1389,6 +1450,7 @@ fn compute_stacker_layout(
     StackerLayoutResult {
         cell_specs,
         measured_size,
+        missing_extent: None,
     }
 }
 
@@ -2433,6 +2495,94 @@ mod tests {
                 assert_eq!(hit(y + 0.5), cells[i].id);
             }
         }
+    }
+
+    #[test]
+    fn newly_inserted_wrapping_row_does_not_publish_bootstrap_cells() {
+        use crate::core::text::{Text, TextInstance};
+        fn sized(mut args: InstantiationArgs, h: Option<f64>) -> InstantiationArgs {
+            args.prototypical_common_properties =
+                CommonPropertiesInit::Factory(Box::new(move |_, _| {
+                    Some(Rc::new(RefCell::new(CommonProperties {
+                        width: LocalProperty::new(Some(Size::Pixels(100.into()))),
+                        height: LocalProperty::new(h.map(|v| Size::Pixels(v.into()))),
+                        ..Default::default()
+                    })))
+                }));
+            args
+        }
+        let items = LocalProperty::new(source(&[]));
+        let mut args = sized(primitive_args(vec![]), None);
+        args.prototypical_properties = PropertiesInit::Factory(Box::new(|_, n| {
+            n.is_none().then(|| {
+                Rc::new(RefCell::new(
+                    Text {
+                        text: Property::new("Butter on the side".into()),
+                        ..Default::default()
+                    }
+                    .to_pax_any(),
+                ))
+            })
+        }));
+        let repeat = RepeatInstance::instantiate(repeat_args(
+            items.clone(),
+            vec![TextInstance::instantiate(args)],
+        ));
+        let fixed = |h| {
+            TestLeaf::instantiate(sized(primitive_args(vec![]), Some(h))) as Rc<dyn InstanceNode>
+        };
+        let stack = StackerInstance::instantiate(sized(
+            stacker_args_with(
+                vec![fixed(15.0), repeat, fixed(5.0)],
+                Stacker {
+                    autosize: Property::new(true),
+                    gutter: Property::new(Size::Pixels(2.into())),
+                    ..Default::default()
+                },
+            ),
+            None,
+        ));
+        let ctx = Rc::new(crate::test_support::runtime_context());
+        let root = ExpandedNode::initialize_root(
+            ComponentInstance::instantiate(component_args(vec![stack])),
+            &ctx,
+        );
+        root.recurse_update(&ctx);
+        let stack = root.children.get()[0].clone();
+        let first = stack.children.get()[0].clone();
+        let last = stack.children.get()[1].clone();
+        assert_eq!(stack.measured_size.get(), Some((100., 22.)));
+        let settled = (first.container_frame.get(), last.container_frame.get());
+        items.set(source(&["toast", "note"]));
+        root.recurse_update(&ctx);
+        let rows = stack.children.get();
+        for row in &rows[1..3] {
+            let frame = row.container_frame.get().unwrap();
+            assert_eq!(
+                frame.bounds.0, 100.,
+                "wrapped text has its measurement width"
+            );
+            assert_eq!(frame.transform, Transform2::scale(0.0));
+        }
+        rows[1].set_measured_size(100., 16.);
+        ctx.drain_node_effects();
+        assert_eq!(stack.measured_size.get(), Some((100., 22.)));
+        assert_eq!(
+            (first.container_frame.get(), last.container_frame.get()),
+            settled
+        );
+        rows[2].set_measured_size(100., 28.);
+        ctx.drain_node_effects();
+        assert_eq!(stack.measured_size.get(), Some((100., 70.)));
+        assert_eq!(last.container_frame.get().unwrap().transform.m[5], 65.);
+        assert_eq!(rows[2].container_frame.get().unwrap().transform.m[5], 35.);
+        items.set(source(&[]));
+        root.recurse_update(&ctx);
+        assert_eq!(
+            (first.container_frame.get(), last.container_frame.get()),
+            settled
+        );
+        root.recurse_unmount(&ctx);
     }
 
     #[test]

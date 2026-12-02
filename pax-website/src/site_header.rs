@@ -1,4 +1,4 @@
-use crate::{NavLogo, SiteTheme};
+use crate::{NavLogo, SiteTheme, WaveAction};
 use pax_kit::*;
 
 /// Shared navigation for the full website and the static blog's embedded header.

@@ -1,398 +1,340 @@
 use pax_kit::*;
 
-// Shared print stock, type, and control treatment for the pocket-sized instruments.
+// Only FeatureStudy owns a clock. These small drawings consume its visible phase.
 #[pax]
 #[file("feature_gallery/instrument_ink.pax")]
-pub struct InstrumentInk {}
+pub struct InstrumentInk {
+    pub light_mode: Property<bool>,
+}
+
+struct HarborTide(LocalProperty<f64>);
+impl Store for HarborTide {}
+
+#[pax]
+#[file("feature_gallery/tide_harbor.pax")]
+pub struct TideHarbor {
+    pub light_mode: Property<bool>,
+    pub level: Property<f64>,
+}
+
+impl TideHarbor {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        ctx.provide_store(HarborTide(self.level.local()))
+            .expect("the harbor provides its own tide");
+    }
+}
+
+#[pax]
+#[file("feature_gallery/tide_boat.pax")]
+pub struct TideBoat {
+    pub level: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/tide_clock.pax")]
+pub struct TideClock {
+    pub level: Property<f64>,
+}
+
+impl HarborTide {
+    fn subscribe(&self) -> LocalProperty<f64> {
+        let level = self.0.clone();
+        let deps = [level.untyped()];
+        LocalProperty::computed(move || level.get(), &deps)
+    }
+}
+
+fn harbor_level(ctx: &NodeContext) -> LocalProperty<f64> {
+    ctx.with_store(|tide: &mut HarborTide| tide.subscribe())
+        .expect("the tide instruments belong to a harbor")
+}
+
+impl TideBoat {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        self.level.replace_with(harbor_level(ctx));
+    }
+}
+
+impl TideClock {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        self.level.replace_with(harbor_level(ctx));
+    }
+}
+
+#[pax]
+#[has_helpers]
+#[file("feature_gallery/paper_theater.pax")]
+pub struct PaperTheater {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[helpers]
+impl PaperTheater {
+    // Project only this stage's paper flats, not the site's root camera.
+    pub fn offset(travel: f64, depth: f64) -> f64 {
+        (0.5 - travel) * 56.0 * 80.0 / (80.0 + depth)
+    }
+}
+
+#[pax]
+#[file("feature_gallery/pivot_dials.pax")]
+pub struct PivotDials {
+    pub travel: Property<f64>,
+    pub light_mode: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/film_mounts.pax")]
+pub struct FilmMounts {
+    pub travel: Property<f64>,
+    pub light_mode: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/type_keys.pax")]
+pub struct TypeKeys {
+    pub playhead: Property<f64>,
+    pub light_mode: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/type_key.pax")]
+pub struct TypeKey {
+    pub letter: Property<String>,
+}
+
+#[cfg(test)]
+mod harbor_and_theater_tests {
+    use super::*;
+
+    #[test]
+    fn tide_reaches_both_instruments_without_leaking_between_harbors() {
+        let graph = pax_kit::api::properties::PropertyGraph::new(|| {});
+        let _owner = graph.enter();
+        let harbor = TideHarbor::default();
+        let tide = HarborTide(harbor.level.local());
+        let boat = TideBoat::default();
+        let clock = TideClock::default();
+        boat.level.replace_with(tide.subscribe());
+        clock.level.replace_with(tide.subscribe());
+        let other = TideHarbor::default();
+        for level in [0.1, 0.9, 0.4] {
+            harbor.level.set(level);
+            graph.import();
+            assert_eq!((boat.level.local().get(), clock.level.local().get()), (level, level));
+            assert_eq!(other.level.get(), 0.0);
+        }
+    }
+
+    #[test]
+    fn nearby_flats_cross_more_of_the_stage_than_distant_ones() {
+        let travel = |depth| PaperTheater::offset(0.0, depth) - PaperTheater::offset(1.0, depth);
+        assert!(travel(5.0) > travel(95.0) && travel(95.0) > travel(480.0));
+        assert_eq!(PaperTheater::offset(0.5, 95.0), 0.0);
+    }
+}
+
+#[pax]
+#[file("feature_gallery/dollhouse.pax")]
+pub struct Dollhouse {
+    pub light_mode: Property<bool>,
+    pub room: Property<usize>,
+}
+
+#[pax]
+#[has_helpers]
+#[file("feature_gallery/letterpress.pax")]
+pub struct Letterpress {
+    pub light_mode: Property<bool>,
+    pub mono: Property<bool>,
+    pub mono_tray: Property<bool>,
+    pub pressure: Property<f64>,
+    pub tray_offset: Property<f64>,
+}
+
+#[helpers]
+impl Letterpress {
+    pub fn face(mono: bool) -> Font {
+        let (family, url) = if mono {
+            ("IBM Plex Mono", "assets/fonts/IBMPlexMono-Medium.ttf")
+        } else {
+            ("Manrope", "assets/fonts/Manrope.ttf")
+        };
+        Font::Web(family.into(), url.into(), FontStyle::Normal, FontWeight::Medium)
+    }
+}
+
+#[pax]
+#[file("feature_gallery/coat_ticket.pax")]
+pub struct CoatTicket {
+    pub number: Property<usize>,
+    pub punched: Property<bool>,
+}
+
+impl CoatTicket {
+    pub fn mount(&mut self, _: &NodeContext) {
+        // Stamp it once. The ticket's key, not its new position, preserves the punch.
+        self.punched.set(self.number.get() == 2);
+    }
+}
+
+#[pax]
+#[file("feature_gallery/slide_projector.pax")]
+pub struct SlideProjector {
+    pub light_mode: Property<bool>,
+    pub selected: Property<usize>,
+}
+
+#[pax]
+#[file("feature_gallery/gate_board.pax")]
+pub struct GateBoard {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    pub departing: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/gate_face.pax")]
+pub struct GateFace {
+    pub departing: Property<bool>,
+}
 
 #[pax]
 #[file("feature_gallery/mesh_postcard.pax")]
 pub struct MeshPostcard {
-    pub sun_x: Property<f64>,
-    pub sun_y: Property<f64>,
-    #[pax(rust)]
-    pub dragging: Option<i64>,
-}
-
-impl MeshPostcard {
-    pub fn mount(&mut self, _: &NodeContext) {
-        self.sun_x.set(0.44);
-        self.sun_y.set(0.48);
-    }
-
-    fn local(ctx: &NodeContext, x: f64, y: f64) -> (f64, f64) {
-        let p = ctx.local_point(pax_kit::math::Point2::new(x, y));
-        (p.x, p.y)
-    }
-
-    fn grab(&mut self, id: i64, point: (f64, f64)) -> bool {
-        // Only the sun claims a drag. A swipe elsewhere belongs to the native rail.
-        if self.dragging.is_none()
-            && ((point.0 - self.sun_x.get()) * 258.).hypot((point.1 - self.sun_y.get()) * 96.) < 19.
-        {
-            self.dragging = Some(id);
-            return true;
-        }
-        false
-    }
-
-    fn drag(&self, id: i64, point: (f64, f64)) -> bool {
-        if self.dragging != Some(id) {
-            return false;
-        }
-        self.sun_x.set_if_neq(point.0.clamp(0.14, 0.86));
-        self.sun_y.set_if_neq(point.1.clamp(0.18, 0.72));
-        true
-    }
-
-    pub fn down(&mut self, ctx: &NodeContext, e: Event<MouseDown>) {
-        if e.mouse.button == MouseButton::Left
-            && self.grab(-1, Self::local(ctx, e.mouse.x, e.mouse.y))
-        {
-            e.prevent_default();
-        }
-    }
-    pub fn moved(&mut self, ctx: &NodeContext, e: Event<MouseMove>) {
-        if self.drag(-1, Self::local(ctx, e.mouse.x, e.mouse.y)) {
-            e.prevent_default();
-        }
-    }
-    pub fn up(&mut self, _: &NodeContext, _: Event<MouseUp>) {
-        self.dragging = None;
-    }
-    pub fn cancel_mouse(&mut self, _: &NodeContext, _: Event<MouseCancel>) {
-        self.dragging = None;
-    }
-    pub fn touch(&mut self, ctx: &NodeContext, e: Event<TouchStart>) {
-        if let Some(t) = e.touches.first() {
-            if self.grab(t.identifier, Self::local(ctx, t.x, t.y)) {
-                e.prevent_default();
-            }
-        }
-    }
-    pub fn touch_move(&mut self, ctx: &NodeContext, e: Event<TouchMove>) {
-        for t in &e.touches {
-            if self.drag(t.identifier, Self::local(ctx, t.x, t.y)) {
-                e.prevent_default();
-            }
-        }
-    }
-    pub fn end_touch(&mut self, _: &NodeContext, e: Event<TouchEnd>) {
-        if e.touches
-            .iter()
-            .any(|t| Some(t.identifier) == self.dragging)
-        {
-            self.dragging = None;
-        }
-    }
-    pub fn cancel_touch(&mut self, _: &NodeContext, _: Event<TouchCancel>) {
-        self.dragging = None;
-    }
-    pub fn shift(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        let left = self.sun_x.get() >= 0.5;
-        self.sun_x.set(if left { 0.23 } else { 0.77 });
-        self.sun_y.set(if left { 0.40 } else { 0.61 });
-    }
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
 }
 
 #[pax]
 #[file("feature_gallery/field_tag.pax")]
 pub struct FieldTag {
-    pub angle: Property<f64>,
-    pub name: Property<String>,
-}
-impl FieldTag {
-    pub fn mount(&mut self, _: &NodeContext) {
-        self.angle.set(-24.);
-    }
-    pub fn tilt(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.angle.set(match self.angle.get() {
-            x if x < 0. => 32.,
-            x if x > 0. => 0.,
-            _ => -24.,
-        });
-    }
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    /// Editable name, kept independent of the animation so it survives each swing.
+    pub passenger: Property<String>,
 }
 
 #[pax]
 #[file("feature_gallery/watch_cradle.pax")]
-pub struct WatchCradle {}
+pub struct WatchCradle {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    pub phase: Property<f64>,
+}
 
 #[pax]
 #[file("feature_gallery/pocket_watch.pax")]
 pub struct PocketWatch {
-    pub running: Property<bool>,
-    pub floating: Property<bool>,
-    pub visible: Property<bool>,
-    pub readout: Property<String>,
-    #[pax(rust)]
-    pub accumulated_ms: u64,
-    #[pax(rust)]
-    pub started_ms: u64,
-    #[pax(rust)]
-    pub last_tenth: u64,
-}
-
-fn timecode(tenths: u64) -> String {
-    format!(
-        "{:02}:{:02}.{}",
-        tenths / 600,
-        tenths / 10 % 60,
-        tenths % 10
-    )
-}
-
-impl PocketWatch {
-    pub fn mount(&mut self, _: &NodeContext) {
-        self.readout.set(timecode(0));
-    }
-    fn elapsed(&self, now: u64) -> u64 {
-        self.accumulated_ms
-            + if self.running.get() {
-                now.saturating_sub(self.started_ms)
-            } else {
-                0
-            }
-    }
-    pub fn run(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        let now = ctx.elapsed_time_millis() as u64;
-        if self.running.get() {
-            self.accumulated_ms = self.elapsed(now);
-        } else {
-            self.started_ms = now;
-        }
-        self.running.set(!self.running.get());
-        self.sample(ctx);
-    }
-    pub fn visibility(&mut self, _: &NodeContext, e: Event<ViewportProximityChange>) {
-        self.visible.set_if_neq(e.current.is_in_viewport());
-    }
-    pub fn sample(&mut self, ctx: &NodeContext) {
-        let tenth = self.elapsed(ctx.elapsed_time_millis() as u64) / 100;
-        if self.last_tenth != tenth {
-            self.last_tenth = tenth;
-            self.readout.set(timecode(tenth));
-        }
-    }
-    pub fn transfer(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        let move_watch = || -> Result<(), NodeError> {
-            let root = ctx.app_root()?;
-            let watch = root.query("#gallery_watch").one()?;
-            if self.floating.get() {
-                watch.move_to_home()?;
-            } else {
-                watch.move_to_append_child(&root.query("#gallery_watch_berth").one()?)?;
-            }
-            Ok(())
-        };
-        if move_watch().is_ok() {
-            self.floating.set(!self.floating.get());
-        }
-    }
+    pub phase: Property<f64>,
 }
 
 #[pax]
 #[file("feature_gallery/departure_board.pax")]
 pub struct DepartureBoard {
-    pub status: Property<String>,
+    pub light_mode: Property<bool>,
+    pub phase: Property<f64>,
 }
-struct BoardRequests {
-    owner: AsyncScope,
-    previous: Option<AsyncScope>,
-}
-impl Store for BoardRequests {}
-impl DepartureBoard {
-    pub fn mount(&mut self, ctx: &NodeContext) {
-        if let Ok(owner) = ctx.async_scope() {
-            let _ = ctx.provide_store(BoardRequests {
-                owner,
-                previous: None,
-            });
-        }
-        self.status.set("Choose a service".into());
-    }
-    fn request(&mut self, ctx: &NodeContext, express: bool) {
-        let (service, result, delay) = if express {
-            ("Express", "Express  •  Track 2", 240)
-        } else {
-            ("Local", "Local  •  Track 7", 1600)
-        };
-        let Ok(Ok(publisher)) = ctx.with_store::<BoardRequests, _>(|requests| {
-            requests
-                .owner
-                .replace(
-                    &mut requests.previous,
-                    &self.status,
-                    format!("Calling {service}…"),
-                )?
-                .publisher(&self.status)
-        }) else {
-            return;
-        };
-        // A simulated timetable still completes out of order. Only the current
-        // request has authority to publish, including after the card unmounts.
-        let finish = move || {
-            let _ = publisher.set(result.to_owned());
-        };
-        #[cfg(target_arch = "wasm32")]
-        {
-            use wasm_bindgen::{closure::Closure, JsCast};
-            if let Some(window) = web_sys::window() {
-                let callback = Closure::once_into_js(finish);
-                let _ = window.set_timeout_with_callback_and_timeout_and_arguments_0(
-                    callback.unchecked_ref(),
-                    delay,
-                );
-            }
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(delay as u64));
-            finish();
-        });
-    }
-    pub fn local(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.request(ctx, false);
-    }
-    pub fn express(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.request(ctx, true);
-    }
-    pub fn cancel(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        if let Ok(Some(scope)) =
-            ctx.with_store::<BoardRequests, _>(|requests| requests.previous.take())
-        {
-            scope.cancel();
-            self.status.set("Cancelled".into());
-        }
-    }
+
+#[pax]
+#[file("feature_gallery/reader_study.pax")]
+pub struct ReaderStudy {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
 }
 
 #[pax]
 #[file("feature_gallery/feature_poster.pax")]
-pub struct FeaturePoster {}
-
-#[pax]
-#[file("feature_gallery/poster_reader.pax")]
-pub struct PosterReader {
-    pub reading: Property<bool>,
-    pub markup: Property<String>,
-}
-const ARTICLE_UNAVAILABLE: &str = "Could not load the article. Switch back, then try again.";
-impl PosterReader {
-    pub fn flip(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.reading.set(!self.reading.get());
-        let cached = self.markup.get();
-        if !self.reading.get() || (!cached.is_empty() && cached != ARTICLE_UNAVAILABLE) {
-            return;
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let Ok(result) = ctx.async_scope().and_then(|s| s.publisher(&self.markup)) else {
-                return;
-            };
-            self.markup.set("Reading the build output…".into());
-            wasm_bindgen_futures::spawn_local(async move {
-                let text = extracted_poster()
-                    .await
-                    .unwrap_or_else(|| ARTICLE_UNAVAILABLE.into());
-                let _ = result.set(text);
-            });
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = ctx;
-            self.markup
-                .set("The web build contains the extracted HTML.".into());
-        }
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-async fn extracted_poster() -> Option<String> {
-    use wasm_bindgen::{JsCast, JsValue};
-    use wasm_bindgen_futures::JsFuture;
-    let response: web_sys::Response =
-        JsFuture::from(web_sys::window()?.fetch_with_str("/route-metadata.json"))
-            .await
-            .ok()?
-            .dyn_into()
-            .ok()?;
-    if !response.ok() {
-        return None;
-    }
-    let manifest = JsFuture::from(response.json().ok()?).await.ok()?;
-    let documents = js_sys::Reflect::get(&manifest, &JsValue::from_str("documents")).ok()?;
-    js_sys::Reflect::get(&documents, &JsValue::from_str("/print-room"))
-        .ok()?
-        .as_string()
-        .filter(|s| !s.is_empty())
+pub struct FeaturePoster {
+    pub sleeve_only: Property<bool>,
 }
 
 #[pax]
-#[file("feature_gallery/pear.pax")]
-pub struct PearStillLife {}
+#[file("feature_gallery/pinball.pax")]
+pub struct Pinball {
+    pub score: Property<usize>,
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
 
 #[pax]
-#[file("feature_gallery/painter_study.pax")]
-pub struct PainterStudy {
-    pub artist: Property<usize>,
-    pub compact: Property<bool>,
-    pub live: Property<bool>,
-    pub visible: Property<bool>,
+#[file("feature_gallery/coin_tray.pax")]
+pub struct CoinTray {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/cuckoo_clock.pax")]
+pub struct CuckooClock {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    pub door: Property<f64>,
+    pub bird: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/bookshelf.pax")]
+pub struct Bookshelf {
+    pub light_mode: Property<bool>,
+    pub items: Property<Vec<usize>>,
+}
+
+#[pax]
+#[file("feature_gallery/race_plate.pax")]
+pub struct RacePlate {
+    pub light_mode: Property<bool>,
+    pub leg: Property<usize>,
+}
+
+#[pax]
+#[file("feature_gallery/deli_slip.pax")]
+pub struct DeliSlip {
+    pub light_mode: Property<bool>,
+    pub full: Property<bool>,
+}
+
+#[pax]
+#[file("feature_gallery/jewel_trays.pax")]
+pub struct JewelTrays {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/portrait_locket.pax")]
+pub struct PortraitLocket {
+    pub has_portrait: Property<bool>,
+    pub light_mode: Property<bool>,
     pub phase: Property<f64>,
-    #[pax(rust)]
-    pub last_ms: u64,
-}
-impl PainterStudy {
-    pub fn gauguin(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.artist.set(0);
-    }
-    pub fn seurat(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.artist.set(1);
-    }
-    pub fn van_gogh(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.artist.set(2);
-    }
-    pub fn switch_live(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.last_ms = ctx.elapsed_time_millis() as u64;
-        self.live.set(!self.live.get());
-    }
-    pub fn advance(&mut self, ctx: &NodeContext) {
-        let now = ctx.elapsed_time_millis() as u64;
-        let dt = now.saturating_sub(self.last_ms);
-        if dt >= 100 {
-            // Brush drift needs only ten updates a second; scrolling keeps its own cadence.
-            self.phase
-                .set(self.phase.get() + dt.min(150) as f64 / 1000.);
-            self.last_ms = now;
-        }
-    }
-    pub fn visibility(&mut self, _: &NodeContext, e: Event<ViewportProximityChange>) {
-        self.visible.set_if_neq(e.current.is_in_viewport());
-        if !self.visible.get() {
-            self.live.set_if_neq(false);
-            self.phase.set_if_neq(0.);
-        }
-    }
+    pub closed: Property<f64>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn stopwatch_minutes_dont_wrap_and_digits_dont_jump() {
-        assert_eq!(timecode(599), "00:59.9");
-        assert_eq!(timecode(600), "01:00.0");
-    }
-    #[test]
-    fn only_a_grabbed_sun_reshapes_the_mesh() {
-        let mut mesh = MeshPostcard::default();
-        mesh.sun_x.set(0.5);
-        mesh.sun_y.set(0.5);
-        assert!(!mesh.grab(1, (0.85, 0.5)));
-        assert!(mesh.grab(1, (0.5, 0.5)));
-        assert!(!mesh.drag(2, (0.75, 0.4)));
-        assert!(mesh.drag(1, (-2., 4.)));
-        assert_eq!((mesh.sun_x.get(), mesh.sun_y.get()), (0.14, 0.72));
-    }
+#[pax]
+#[file("feature_gallery/source_windmill.pax")]
+pub struct SourceWindmill {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+    pub turn: Property<f64>,
 }
+
+#[pax]
+#[file("feature_gallery/mixing_desk.pax")]
+pub struct MixingDesk {
+    pub light_mode: Property<bool>,
+    pub crossing: Property<f64>,
+    pub finger_y: Property<f64>,
+    pub fader: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/map_desk.pax")]
+pub struct MapDesk {
+    pub light_mode: Property<bool>,
+    pub travel: Property<f64>,
+}
+
+#[pax]
+#[file("feature_gallery/cat_portrait.pax")]
+pub struct CatPortrait {}

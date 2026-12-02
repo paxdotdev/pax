@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::{FrameworkSection, GetStarted, SiteTheme};
+use crate::{FrameworkSection, GetStarted, SiteTheme, WaveAction};
 use pax_kit::*;
 
 const COMPACT_BREAKPOINT_PX: f64 = 1000.0;

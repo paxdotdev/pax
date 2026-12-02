@@ -1,0 +1,20 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Rectangle class="graphite" x=38px y=109px width=212px height=7px corner_radius=3/>
+    <TypeKey id=linear_key x=45px width=54px height=63px letter="P"/>
+    <TypeKey id=soft_key x=117px width=54px height=63px letter="A"/>
+    <TypeKey id=spring_key x=189px width=54px height=63px letter="X"/>
+    for key in 0..3 {
+        <Rectangle class="graphite" x={(66 + key * 72)px} y=48px width=12px height=62px corner_radius=5/>
+        <Rectangle class="silver" x={(63 + key * 72)px} y=44px width=18px height=69px corner_radius=8/>
+    }
+    <Rectangle class="stock" x=30px y=10px width=228px height=114px corner_radius=14/>
+    <Rectangle class="graphite" x=27px y=8px width=234px height=119px corner_radius=16/>
+</Group>
+
+@timeline strike {
+    duration: 3200, playhead: {self.playhead},
+    #linear_key { y: {0%: 18px, 12%: 18px, InQuad, 24%: 53px, 30%: 53px, Linear, 84%: 18px, 100%: 18px,} }
+    #soft_key { y: {0%: 18px, 12%: 18px, InQuad, 24%: 53px, 30%: 53px, OutQuad, 84%: 18px, 100%: 18px,} }
+    #spring_key { y: {0%: 18px, 12%: 18px, InQuad, 24%: 53px, 30%: 53px, OutBack, 84%: 18px, 100%: 18px,} }
+}

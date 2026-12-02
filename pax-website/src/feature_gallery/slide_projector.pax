@@ -1,0 +1,26 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    // The screen owns the aperture, not the artwork.
+    <Frame x=145px y=20px width=99px height=64px>
+        slot(self.selected)
+        <Rectangle class="stock" width=100% height=100%/>
+    </Frame>
+    <Rectangle class="graphite" x=140px y=15px width=109px height=74px corner_radius=3/>
+    <Path class="diagram_line" width=100% height=100% elements=[PathElement::Point(195px,89px), PathElement::Line,
+        PathElement::Point(195px,99px), PathElement::Line, PathElement::Point(176px,108px), PathElement::Empty,
+        PathElement::Point(195px,99px), PathElement::Line, PathElement::Point(214px,108px)]/>
+    <Group x=27px y=40px width=66px height=51px>
+        <Text class="imprint" x=7px y=3px width=53px height=15px>LUX / 8</Text>
+        for i in 0..6 {
+            <Rectangle class="graphite" x={(8 + 4 * i)px} y=27px width=2px height=13px/>
+        }
+        <Ellipse class="ink" x=45px y=27px width=12px height=12px/>
+        <Rectangle class="stock" width=100% height=100% corner_radius=5/>
+        <Rectangle class="silver" x=62px y=11px width=19px height=23px corner_radius=2/>
+        <Rectangle class="graphite" x=6px y=45px width=8px height=12px/>
+        <Rectangle class="graphite" x=52px y=45px width=8px height=12px/>
+    </Group>
+    <Path class="silver" opacity=0.36 width=100% height=100% elements=[PathElement::Point(103px,54px), PathElement::Line,
+        PathElement::Point(143px,20px), PathElement::Line, PathElement::Point(143px,84px), PathElement::Line,
+        PathElement::Point(103px,69px), PathElement::Close]/>
+</Group>

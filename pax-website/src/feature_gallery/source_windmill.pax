@@ -1,0 +1,30 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Frame x=21px y=9px width=246px height=97px corner_radius=5>
+        <Group x={(224 - 121 * self.travel)px} width=143px height=97px>
+            <Text class="imprint" x=9px y=8px width=129px height=15px>VIEW SOURCE</Text>
+            <Text class="imprint" x=9px y=33px width=129px height=15px>{"<Group"}</Text>
+            <Text class="imprint" x=9px y=50px width=130px height=15px style={font: "monospace" font_size: 9px}>{"rotate={(self.turn)deg}"}</Text>
+            <Text class="imprint" x=9px y=67px width=121px height=15px>{"> … </Group>"}</Text>
+            <Rectangle class="silver" y=27px width=100% height=1px/>
+            <Rectangle class="stock" width=100% height=100%/>
+            <Rectangle class="graphite" x=-2px width=2px height=100%/>
+        </Group>
+        <Group x=52px y=45px anchor=50% width=74px height=74px rotate={(self.turn)deg}>
+            <Ellipse class="silver" x=50% y=50% width=9px height=9px/>
+            for i in 0..4 {
+                <Group x=50% y=50% width=34px height=11px anchor_x=0% anchor_y=50% rotate={(90 * i)deg}>
+                    for rib in 0..3 {
+                        <Rectangle class="silver" x={(15 + 6 * rib)px} y=0px width=1px height=8px/>
+                    }
+                    <Path class="ink" width=100% height=100% elements=[PathElement::Point(8px,5px), PathElement::Line, PathElement::Point(11px,0px), PathElement::Line, PathElement::Point(34px,-2px), PathElement::Line, PathElement::Point(34px,8px), PathElement::Close]/>
+                    <Rectangle class="ink" y=4px width=16px height=2px/>
+                </Group>
+            }
+        </Group>
+        <Rectangle class="ink" x=48px y=73px width=9px height=12px corner_radius=2/>
+        <Path class="stock" width=100% height=100% elements=[PathElement::Point(34px,85px), PathElement::Line, PathElement::Point(43px,44px), PathElement::Line, PathElement::Point(61px,44px), PathElement::Line, PathElement::Point(72px,85px), PathElement::Close]/>
+        <Path class="graphite" width=100% height=100% elements=[PathElement::Point(0px,78px), PathElement::Cubic(34px,87px,65px,77px), PathElement::Point(93px,78px), PathElement::Cubic(138px,64px,205px,83px), PathElement::Point(246px,66px), PathElement::Line, PathElement::Point(246px,97px), PathElement::Line, PathElement::Point(0px,97px), PathElement::Close]/>
+        <Rectangle class="silver" width=100% height=100%/>
+    </Frame>
+</Group>

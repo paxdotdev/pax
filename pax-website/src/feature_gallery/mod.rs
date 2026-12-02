@@ -9,9 +9,6 @@ use crate::feature_gallery::paint_demo::FeaturePaintDemo;
 pub mod studies;
 use crate::feature_gallery::studies::FeatureStudy;
 pub mod instruments;
-use crate::feature_gallery::instruments::{
-    DepartureBoard, FieldTag, MeshPostcard, PainterStudy, PosterReader, WatchCradle,
-};
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
 const DESKTOP_CARD_WIDTH_PX: f64 = 350.0;
@@ -23,6 +20,19 @@ const SCROLLER_CHROME_PX: f64 = 12.0;
 const TOUCH_MOMENTUM_SETTLE_MILLIS: f64 = 600.0;
 const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
 
+// Nearby artboards receive geometry samples as the rail moves. Only crossing
+// the visibility boundary starts a fresh clock interval.
+fn sync_clock_visibility(
+    visible: &Property<bool>,
+    last_ms: &Property<f64>,
+    in_view: bool,
+    now: impl FnOnce() -> f64,
+) {
+    if visible.set_if_neq(in_view) {
+        last_ms.set(now());
+    }
+}
+
 /// A single gallery card. Its media area is projected content so a card
 /// can contain Pax-native artwork today and richer image/video/example content
 /// later without changing a content schema.
@@ -30,12 +40,13 @@ const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
 #[file("feature_gallery/card.pax")]
 pub struct FeatureCard {
     pub light_mode: Property<bool>,
-    pub interactive: Property<bool>,
+    pub editable_art: Property<bool>,
+    /// Hit plane above a passive spatial illustration; flat cards use the default zero.
+    pub art_hit_z: Property<f64>,
     pub art_scale: Property<f64>,
     pub category: Property<String>,
     pub title: Property<String>,
     pub summary: Property<String>,
-    pub proof: Property<String>,
     pub docs_label: Property<String>,
     pub docs_url: Property<String>,
     pub marquee_hovered: Property<bool>,
@@ -460,14 +471,12 @@ impl Default for FeatureGallery {
 }
 
 impl FeatureGallery {
-    pub fn toggle_march(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.held.set(!self.held.get());
-    }
-    pub fn hold_for_control(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.held.set_if_neq(true);
-    }
     pub fn hold_for_edit(&mut self, _: &NodeContext, _: Event<TextboxInput>) {
         self.held.set_if_neq(true);
+    }
+
+    pub fn toggle_march(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.held.set(!self.held.get());
     }
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
@@ -503,6 +512,21 @@ mod tests {
     use std::collections::HashSet;
 
     const PERIOD: f64 = 14_924.0;
+
+    #[test]
+    fn moving_the_visible_artboard_does_not_restart_its_clock() {
+        let visible = Property::new(false);
+        let last_ms = Property::new(0.0);
+        sync_clock_visibility(&visible, &last_ms, true, || 100.0);
+        for _ in 0..6 {
+            sync_clock_visibility(&visible, &last_ms, true, || panic!("still in view"));
+        }
+        assert_eq!(last_ms.get(), 100.0);
+        sync_clock_visibility(&visible, &last_ms, false, || 200.0);
+        sync_clock_visibility(&visible, &last_ms, false, || panic!("still parked"));
+        sync_clock_visibility(&visible, &last_ms, true, || 1200.0);
+        assert_eq!(last_ms.get(), 1200.0);
+    }
 
     #[test]
     fn outer_scroll_pauses_until_position_has_settled_in_either_direction() {

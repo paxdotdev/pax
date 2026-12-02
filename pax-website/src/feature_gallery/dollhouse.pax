@@ -1,0 +1,37 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=48px y=2px width=192px height=132px>
+        <Text class="imprint" x=9px y=108px width=174px height=18px
+            style={font: "monospace" font_size: 12px fill: rgb(37,37,37) align_horizontal: TextAlignHorizontal::Center}
+            text={self.room == 0 ? "/house/2/study" : (self.room == 1 ? "/house/2/music" : "/house/1/kitchen")}/>
+        <Rectangle class="stock" y=107px width=100% height=20px corner_radius=3/>
+        // A single stair marker follows the floor, not the room within it.
+        <Path class="stock" x=-11px y={self.room == 2 ? 83px : 48px} width=9px height=11px
+            elements=[PathElement::Point(0%,0%),PathElement::Line,PathElement::Point(100%,50%),PathElement::Line,PathElement::Point(0%,100%),PathElement::Close]/>
+        <Group x=7px y=38px width=87px height=30px>
+            <Rectangle class="ink" x=14px y=19px width=57px height=3px/>
+            for i in 0..2 { <Rectangle class="ink" x={(18+i*46)px} y=22px width=3px height=8px/> }
+            for i in 0..4 { <Rectangle class="ink" x={(17+i*5)px} y={(7+i)px} width=4px height={(12-i)px}/> }
+            <Path class="ink" x=52px y=4px width=16px height=15px elements=[PathElement::Point(26%,0%),PathElement::Line,PathElement::Point(73%,0%),PathElement::Line,PathElement::Point(100%,55%),PathElement::Line,PathElement::Point(55%,55%),PathElement::Line,PathElement::Point(55%,94%),PathElement::Line,PathElement::Point(75%,100%),PathElement::Line,PathElement::Point(25%,100%),PathElement::Line,PathElement::Point(45%,94%),PathElement::Line,PathElement::Point(45%,55%),PathElement::Line,PathElement::Point(0%,55%),PathElement::Close]/>
+            <Rectangle width=100% height=100% fill={self.room == 0 ? rgb(245,245,245) : rgb(132,132,132)}/>
+        </Group>
+        <Group x=98px y=38px width=87px height=30px>
+            for i in 0..2 { <Rectangle class="ink" x={(22+i*40)px} y=22px width=3px height=8px/> }
+            for i in 0..7 { <Rectangle class="silver" x={(25+i*6)px} y=16px width=1px height=3px/> }
+            <Rectangle class="stock" x=22px y=16px width=43px height=4px/>
+            <Rectangle class="ink" x=20px y=5px width=47px height=18px corner_radius=2/>
+            <Rectangle width=100% height=100% fill={self.room == 1 ? rgb(245,245,245) : rgb(132,132,132)}/>
+        </Group>
+        <Group x=7px y=72px width=178px height=28px>
+            <Rectangle class="ink" x=35px y=16px width=108px height=3px/>
+            <Rectangle class="graphite" x=37px y=19px width=103px height=9px/>
+            <Rectangle class="ink" x=53px y=10px width=15px height=6px corner_radius=2/>
+            <Rectangle class="ink" x=66px y=11px width=9px height=2px/>
+            <Path class="pencil" x=112px y=6px width=9px height=10px elements=[PathElement::Point(0%,100%),PathElement::Line,PathElement::Point(0%,20%),PathElement::Line,PathElement::Point(90%,20%),PathElement::Line,PathElement::Point(90%,55%)]/>
+            <Rectangle width=100% height=100% fill={self.room == 2 ? rgb(245,245,245) : rgb(132,132,132)}/>
+        </Group>
+        <Rectangle class="graphite" x=2px y=32px width=188px height=72px/>
+        <Path class="ink" y=2px width=100% height=34px elements=[PathElement::Point(0%,100%),PathElement::Line,PathElement::Point(50%,0%),PathElement::Line,PathElement::Point(100%,100%),PathElement::Close]/>
+        <Rectangle class="silver" x=140px y=6px width=12px height=23px/>
+    </Group>
+</Group>

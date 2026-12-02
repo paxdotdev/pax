@@ -42,14 +42,11 @@
                 </Link>
             </Stacker>
         }
-        <Link x={100% - 6px} anchor_x=100% y=50% width={self.compact ? 94px : 112px} height=44px
-            url="https://docs.pax.dev/getting-started/" target=Target::New>
+        <WaveAction x={100% - 6px} anchor_x=100% y=50% width={self.compact ? 94px : 112px} height=44px
+            url="https://docs.pax.dev/getting-started/" dark_face={self.light_mode} face_inset={self.compact ? 8 : 4}>
             <Text class="nav_cta_label" width=100% height=100% selectable=false>Get Started</Text>
-            <ButtonRim y=50% width=100% height={100% - (self.compact ? 8 : 4)px} enabled=true surface_only=true
-                pool_density={SiteTheme::action_density(self.light_mode)} pool_amplitude={SiteTheme::action_amplitude(self.light_mode)}>
-                <Rectangle width=100% height=100% fill={SiteTheme::cta_fill(SiteTheme::action_surface(self.light_mode, @gpu))} corner_radius=24/>
-            </ButtonRim>
-        </Link>
+            <Rectangle width=100% height=100% fill={SiteTheme::cta_fill(SiteTheme::action_surface(self.light_mode, @gpu))} corner_radius=24/>
+        </WaveAction>
     }
     <Rectangle x=50% y=50% width={100% - 1px} height={100% - 1px} corner_radius=26
         fill={paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}

@@ -81,8 +81,9 @@ impl SiteTheme {
         Some(if dark_face { 0.95 } else { 1.5 })
     }
 
-    pub fn action_amplitude(dark_face: bool) -> Option<f64> {
-        Some(if dark_face { 0.18 } else { 1.0 })
+    pub fn action_amplitude(dark_face: bool, strength: f64) -> Option<f64> {
+        let (idle, active) = if dark_face { (0.18, 0.8) } else { (1.0, 2.2) };
+        Some(idle + (active - idle) * strength.clamp(0.0, 1.0))
     }
 
     pub fn action_surface(dark_face: bool, gpu: bool) -> Fill {
@@ -99,7 +100,7 @@ impl SiteTheme {
 
     pub fn cta_fill(surface: Fill) -> Fill {
         Fill {
-            opacity: Property::new(0.80.into()),
+            opacity: Property::new(1.0.into()),
             ..surface
         }
     }
@@ -230,7 +231,7 @@ mod tests {
                 let source = SiteTheme::action_surface(dark_face, gpu);
                 let original = source.opacity.get();
                 let cta = SiteTheme::cta_fill(source.clone());
-                assert!((cta.opacity.get().to_float_0_1() - 0.8).abs() < 1e-6);
+                assert!((cta.opacity.get().to_float_0_1() - 1.0).abs() < 1e-6);
                 assert_eq!(source.opacity.get(), original);
             }
         }

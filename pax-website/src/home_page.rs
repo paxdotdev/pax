@@ -146,6 +146,7 @@ impl HomePage {
             "src/glass_action.rs",
             include_str!("glass_action.rs"),
         ));
+        hero_sources.extend(wave_action_sources());
         hero_sources.push(ExampleSource {
             label: "src/site_theme.rs".into(),
             language: "rust".into(),
@@ -309,6 +310,7 @@ impl HomePage {
             include_str!("resource_section.rs"),
         );
         resource_sources.extend(get_started_sources());
+        resource_sources.extend(wave_action_sources());
         resource_sources.extend(section_sources(
             "framework_section.pax",
             include_str!("framework_section.pax"),
@@ -520,15 +522,38 @@ impl HomePage {
         }
         self.feature_gallery_sources.set(vec![
             gallery_source!("gallery.pax"),
+            gallery_source!("tide_harbor.pax"),
+            gallery_source!("tide_boat.pax"),
+            gallery_source!("tide_clock.pax"),
+            gallery_source!("paper_theater.pax"),
+            gallery_source!("pivot_dials.pax"),
+            gallery_source!("film_mounts.pax"),
+            gallery_source!("type_keys.pax"),
+            gallery_source!("type_key.pax"),
+            gallery_source!("coat_ticket.pax"),
+            gallery_source!("slide_projector.pax"),
+            gallery_source!("gate_board.pax"),
+            gallery_source!("gate_face.pax"),
             gallery_source!("mesh_postcard.pax"),
             gallery_source!("field_tag.pax"),
-            gallery_source!("painter_study.pax"),
-            gallery_source!("pear.pax"),
             gallery_source!("watch_cradle.pax"),
             gallery_source!("pocket_watch.pax"),
             gallery_source!("departure_board.pax"),
-            gallery_source!("poster_reader.pax"),
-            gallery_source!("feature_poster.pax"),
+            gallery_source!("reader_study.pax"),
+            gallery_source!("pinball.pax"),
+            gallery_source!("coin_tray.pax"),
+            gallery_source!("cuckoo_clock.pax"),
+            gallery_source!("bookshelf.pax"),
+            gallery_source!("race_plate.pax"),
+            gallery_source!("deli_slip.pax"),
+            gallery_source!("dollhouse.pax"),
+            gallery_source!("letterpress.pax"),
+            gallery_source!("jewel_trays.pax"),
+            gallery_source!("portrait_locket.pax"),
+            gallery_source!("source_windmill.pax"),
+            gallery_source!("mixing_desk.pax"),
+            gallery_source!("map_desk.pax"),
+            gallery_source!("cat_portrait.pax"),
             gallery_source!("instrument_ink.pax"),
             gallery_source!("instruments.rs"),
             gallery_source!("studies.pax"),
@@ -540,6 +565,15 @@ impl HomePage {
             gallery_source!("mod.rs"),
         ]);
     }
+}
+
+fn wave_action_sources() -> Vec<ExampleSource> {
+    section_sources(
+        "src/wave_action.pax",
+        include_str!("wave_action.pax"),
+        "src/wave_action.rs",
+        include_str!("wave_action.rs"),
+    )
 }
 
 fn get_started_sources() -> Vec<ExampleSource> {

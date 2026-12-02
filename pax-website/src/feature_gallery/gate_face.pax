@@ -1,0 +1,18 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Text class="imprint" x=49px y=4px width=125px height=14px style={font: "monospace" font_size: 9px fill: {self.departing ? rgb(203,203,203) : rgb(76,76,76)}}>TERMINAL  /  04</Text>
+    <Text class="imprint" x=49px y=21px width=132px height=27px style={font: "monospace" font_size: 17px fill: {self.departing ? rgb(247,247,247) : rgb(35,35,35)}}>{self.departing ? "Departures" : "Arrivals"}</Text>
+    // The ink spans 2–99% across and 12–65% down its path box.
+    // Pivot about the silhouette, at the center of the bay left of the rule.
+    <Path x=21.5px y=27.5px width=32px height=32px rotate={self.departing ? -28deg : 28deg} anchor_x=50% anchor_y=39% _raycastable=false
+        fill={paint: {self.departing ? rgb(231,231,231) : rgb(53,53,53)}, material: {Material::unlit()}}
+        elements=[PathElement::Point(2%,41%), PathElement::Line, PathElement::Point(18%,51%), PathElement::Line,
+        PathElement::Point(43%,49%), PathElement::Line, PathElement::Point(27%,12%), PathElement::Line,
+        PathElement::Point(40%,12%), PathElement::Line, PathElement::Point(70%,47%), PathElement::Line,
+        PathElement::Point(97%,47%), PathElement::Cubic(101%,50%,98%,58%), PathElement::Point(89%,60%),
+        PathElement::Line, PathElement::Point(16%,65%), PathElement::Line, PathElement::Point(2%,54%), PathElement::Close]/>
+    <Rectangle x=43px y=7px width=1px height=41px class="silver"/>
+    <Rectangle width=100% height=100% corner_radius=3 _raycastable=false
+        fill={paint: {self.departing ? rgb(58,58,58) : rgb(230,230,230)}, material: {Material::unlit()}}
+        stroke={paint: rgb(139,139,139), width: 1px, material: {Material::unlit()}}/>
+</Group>

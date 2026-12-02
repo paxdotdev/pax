@@ -1,0 +1,9 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Text class="imprint" x=50% y=2px width=48px height=43px
+        style={font: "serif" font_size: 24px fill: rgb(24,24,24) align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}>{self.letter}</Text>
+    <Ellipse class="stock" x=50% y=3px width=44px height=40px/>
+    <Ellipse class="silver" x=50% y=0px width=51px height=47px/>
+    <Ellipse class="ink" x=50% y=2px width=53px height=50px/>
+    <Rectangle class="ink" x=50% y=38px width=6px height=25px corner_radius=3/>
+</Group>

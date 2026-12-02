@@ -463,7 +463,9 @@ Depend on the fixture package with `default-features = false` and import
 ```
 
 `density` sets pattern scale, `amplitude` controls refraction and focusing, and
-`speed=0.0` holds the wave shapes. Zero amplitude shows the base paint. A scoped
+`speed=0.0` holds the wave shapes. Amplitude is clamped to 0–3: zero shows
+the base paint, and values above 1 exaggerate refraction without speeding up the
+water. For example, bind `amplitude={self.hovered ? 2.2 : 1.0}` for a button face. A scoped
 light adds surface reflections independently of the moving bands on the floor.
 Keep native foreground text and controls above the effect as siblings.
 CPU rendering shows `floor_color` without animation.

@@ -1,0 +1,28 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Frame x=28px y=9px width=232px height=117px corner_radius=9>
+        <TideClock x=158px y=8px width=59px height=59px/>
+        <TideBoat x=22px y=14px width=115px height=86px/>
+        // The tide staff stays bolted to the quay as the water climbs its marks.
+        <Group x=143px y=54px width=8px height=62px>
+            for i in 0..8 {
+                <Rectangle class="stock" y={(4 + i * 7)px} width={i %% 2 == 0 ? 6px : 3px} height=2px/>
+            }
+            <Rectangle class="graphite" width=8px height=100% corner_radius=2/>
+        </Group>
+        <Group x=0px y={(98 - self.level * 24)px} width=100% height=65px>
+            for i in 0..6 {
+                <Rectangle class="stock" x={(6 + i * 38)px} y={(7 + i %% 3 * 4)px} width=17px height=2px corner_radius=1/>
+            }
+            <Rectangle class="graphite" width=100% height=2px/>
+            <Rectangle class="silver" width=100% height=100%/>
+        </Group>
+        <Path class="silver" width=100% height=100% elements=[PathElement::Point(0%,78%), PathElement::Line,
+            PathElement::Point(39%,60%), PathElement::Line, PathElement::Point(57%,73%), PathElement::Line,
+            PathElement::Point(81%,57%), PathElement::Line, PathElement::Point(100%,68%), PathElement::Line,
+            PathElement::Point(100%,100%), PathElement::Line, PathElement::Point(0%,100%), PathElement::Close]/>
+        <Rectangle class="stock" width=100% height=100%/>
+    </Frame>
+    <Rectangle class="graphite" x=26px y=7px width=236px height=121px corner_radius=11/>
+</Group>
+@settings { @mount: mount }

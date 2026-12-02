@@ -1,0 +1,24 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=12px y=12px width=141px height=91px>
+        <Text class="imprint" x=8px y=5px width=120px height=14px>notes.pax</Text>
+        <Text class="source" x=8px y=23px width=126px height=14px>{"///@reader.h2"}</Text>
+        <Text class="source" x=8px y=37px width=132px height=14px>{"<Text>Field notes</Text>"}</Text>
+        <Text class="source" x=8px y=58px width=126px height=14px>{"///@reader.ignore"}</Text>
+        <Text class="source" x=8px y=72px width=126px height=14px>{"<Ellipse/>"}</Text>
+        <Rectangle class="silver" y={(24 + 35 * self.travel)px} width=3px height=13px/>
+        <Rectangle class="silver" width=100% y=20px height=1px/>
+        <Rectangle class="stock" width=100% height=100% corner_radius=3/>
+    </Group>
+    <Group x={(152 + 12 * self.travel)px} y={(24 - 9 * self.travel)px} width=110px height=78px rotate={(3 * self.travel)deg}>
+        <Text class="imprint" x=8px y=4px width=94px height=15px>reader.html</Text>
+        <Text class="source" x=9px y=25px width=90px height=13px>{"<h2>"}</Text>
+        <Text x=9px y=37px width=96px height=24px style={font: "Georgia" font_size: 18px fill: rgb(33,33,33)}>Field notes</Text>
+        <Text class="source" x=9px y=60px width=90px height=13px>{"</h2>"}</Text>
+        <Rectangle class="silver" width=100% y=20px height=1px/>
+        <Rectangle class="stock" width=100% height=100% corner_radius=2 stroke={paint: rgb(116,116,116), width: 1px, material: {Material::unlit()}}/>
+    </Group>
+</Group>
+@settings {
+    .source { style: {font: "monospace" font_size: 9px fill: rgb(40,40,40) align_vertical: TextAlignVertical::Center} }
+}

@@ -1,0 +1,23 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=65px y=11px width=158px autosize=true>
+        <Stacker x=10px y=3px width=138px autosize=true gutter=2px>
+            <Text class="imprint" width=100% height=15px>DELI  /  ORDER Nº 04</Text>
+            <Rectangle class="graphite" width=100% height=1px/>
+            <Text class="imprint" width=100% height=15px>01   One espresso</Text>
+            if self.full {
+                <Text class="imprint" width=100% height=15px>02   Toast</Text>
+                <Text class="imprint" width=122px>Butter on the side, please.</Text>
+            }
+            <Rectangle width=1px height=5px fill=[]/>
+        </Stacker>
+        <Group width=100% height=100% layout_role=LayoutRole::Breakout>
+            for i in 0..16 {
+                <Path class="stock" x={(i * 9.875)px} y=100% anchor_y=0% width=10px height=5px elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,0%), PathElement::Line, PathElement::Point(50%,100%), PathElement::Close]/>
+            }
+            <Rectangle class="stock" width=100% height=100%/>
+        </Group>
+    </Group>
+    <Rectangle class="silver" x=53px y=6px width=182px height=7px corner_radius=3/>
+    <Rectangle class="ink" x=50px y=3px width=188px height=13px corner_radius=5/>
+</Group>

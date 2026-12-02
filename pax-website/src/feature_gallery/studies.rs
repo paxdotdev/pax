@@ -1,3 +1,9 @@
+use super::instruments::{
+    Bookshelf, CoatTicket, CoinTray, CuckooClock, DeliSlip, DepartureBoard, Dollhouse, FieldTag, GateBoard, Letterpress,
+    JewelTrays, MapDesk, MeshPostcard, MixingDesk, Pinball, PortraitLocket, RacePlate, ReaderStudy,
+    FilmMounts, PaperTheater, PivotDials, SlideProjector, SourceWindmill, TideHarbor, TypeKeys, WatchCradle,
+};
+use crate::site_theme::ReducedMotion;
 use pax_kit::*;
 
 /// Bounded, grayscale demonstrations for the feature rail. Each instance mounts
@@ -11,15 +17,27 @@ pub struct FeatureStudy {
     pub alternate: Property<bool>,
     pub present: Property<bool>,
     pub phase: Property<f64>,
+    pub slide: Property<usize>,
+    pub crossing: Property<f64>,
+    pub finger_y: Property<f64>,
+    pub fader: Property<f64>,
+    pub score: Property<usize>,
+    pub has_portrait: Property<bool>,
     pub items: Property<Vec<usize>>,
     pub quantity: Property<usize>,
     pub total: Property<usize>,
     pub _visible: Property<bool>,
     pub _last_ms: Property<f64>,
+    pub reduced_motion: Property<bool>,
 }
 
 impl FeatureStudy {
     pub fn mount(&mut self, ctx: &NodeContext) {
+        if let Ok(reduced) = ctx.with_store(|motion: &mut ReducedMotion| motion.0.clone()) {
+            let deps = [reduced.untyped()];
+            self.reduced_motion
+                .replace_with(LocalProperty::computed(move || reduced.get(), &deps));
+        }
         if self.kind.get() == "computed" {
             let quantity = self.quantity.local();
             let dependencies = [quantity.untyped()];
@@ -28,18 +46,34 @@ impl FeatureStudy {
                 &dependencies,
             ));
         }
+        if self.kind.get() == "keys" {
+            let slide = self.slide.local();
+            let deps = [slide.untyped()];
+            self.items.replace_with(LocalProperty::computed(
+                move || {
+                    let mut keys = vec![1, 2, 3];
+                    keys.rotate_right(slide.get() % 3);
+                    keys
+                },
+                &deps,
+            ));
+        }
         self._last_ms.set(ctx.elapsed_time_millis() as f64);
+        if self.kind.get() == "hot" {
+            self.score.set(7);
+        }
         self.phase.set(1.5);
         self.update_picture();
     }
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        self._visible.set_if_neq(event.current.is_in_viewport());
-        self._last_ms.set(ctx.elapsed_time_millis() as f64);
+        super::sync_clock_visibility(&self._visible, &self._last_ms, event.current.is_in_viewport(), || {
+            ctx.elapsed_time_millis() as f64
+        });
     }
 
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {
-        if !self._visible.get() || matches!(self.kind.get().as_str(), "caps" | "materials") {
+        if !self._visible.get() || self.reduced_motion.get() {
             return;
         }
         let now = ctx.elapsed_time_millis() as f64;
@@ -52,6 +86,62 @@ impl FeatureStudy {
 
     fn update_picture(&mut self) {
         let phase = self.phase.get();
+        if matches!(self.kind.get().as_str(), "keys" | "slots" | "route") {
+            self.slide.set_if_neq((phase / 1.8) as usize % 3);
+            return;
+        }
+        match self.kind.get().as_str() {
+            "easing" => return, // The three authored keyframe tracks read phase directly.
+            "fonts" => {
+                // Swap trays between strokes; change the printed sheet only on contact.
+                let beat = phase.rem_euclid(3.2);
+                self.progress.set_if_neq(stroke(beat, 0.75, 1.2) - stroke(beat, 1.35, 1.9));
+                self.crossing.set_if_neq(1.0 - stroke(beat, 0.05, 0.65) + stroke(beat, 2.55, 3.15));
+                self.alternate.set_if_neq(phase < 3.2);
+                self.present.set_if_neq((1.2..4.4).contains(&phase));
+                return;
+            }
+            "hot" => {
+                let travel = study_progress(phase);
+                if (self.progress.get() < 0.5) != (travel < 0.5) {
+                    self.score.set((self.score.get() + 1) % 100);
+                }
+                self.progress.set_if_neq(travel);
+                return;
+            }
+            "classes" => {
+                self.slide
+                    .set_if_neq((phase / (study_period("classes") / 3.0)) as usize);
+                return;
+            }
+            "photo_picker" => {
+                if phase >= 1.6 {
+                    self.has_portrait.set_if_neq(true);
+                }
+                // Dismiss after choosing, reopen, then dismiss again without replacing the portrait.
+                self.progress.set_if_neq(
+                    stroke(phase, 1.6, 2.2) - stroke(phase, 4.2, 4.8) + stroke(phase, 5.25, 5.75)
+                        - stroke(phase, 5.95, 6.4),
+                );
+                return;
+            }
+            "touch_capture" => {
+                let (crossing, finger_y, fader) = mixer_pose(phase);
+                self.crossing.set_if_neq(crossing);
+                self.finger_y.set_if_neq(finger_y);
+                self.fader.set_if_neq(fader);
+                return;
+            }
+            "cursors" => {
+                // Three stops: the map margin, its name and its resize handle.
+                self.progress.set_if_neq(
+                    0.48 * stroke(phase, 0.5, 1.35) + 0.52 * stroke(phase, 2.35, 3.3)
+                        - stroke(phase, 4.9, 6.2),
+                );
+                return;
+            }
+            _ => {}
+        }
         self.progress.set_if_neq(study_progress(phase));
         let alternate = phase >= study_period(&self.kind.get()) / 2.0;
         self.alternate.set_if_neq(alternate);
@@ -64,17 +154,34 @@ impl FeatureStudy {
         } else {
             !alternate
         });
-        if self.kind.get() == "reflow" {
+        if self.kind.get() == "reflow"
+            && self.items.read(Vec::len) != (if alternate { 2 } else { 3 })
+        {
             self.items
                 .set_if_neq(if alternate { vec![0, 2] } else { vec![0, 1, 2] });
         }
     }
 }
 
+fn stroke(t: f64, start: f64, end: f64) -> f64 {
+    let u = ((t - start) / (end - start)).clamp(0.0, 1.0);
+    u * u * (3.0 - 2.0 * u)
+}
+
+fn mixer_pose(t: f64) -> (f64, f64, f64) {
+    let crossing = stroke(t, 1.1, 2.9) - stroke(t, 5.6, 6.35);
+    let fader = 0.8 - 0.74 * stroke(t, 0.8, 2.9) + 0.74 * stroke(t, 3.0, 4.6);
+    // After release, only the fingertip moves. The A fader stays parked.
+    let finger_y = 22.0 + 46.0 * fader - 24.0 * (stroke(t, 4.6, 5.4) - stroke(t, 5.8, 6.35));
+    (crossing, finger_y, fader)
+}
+
 // Halve idle holds, not the authored motion durations. Discrete illustrations
 // have no transition to preserve; enter/reflow keep their 1s/0.5s transitions.
 fn study_period(kind: &str) -> f64 {
     match kind {
+        "easing" => 3.2,
+        "keys" | "slots" | "route" => 5.4,
         "theme" | "classes" | "autosize" | "computed" => 4.0,
         "enter" => 5.0,
         "reflow" => 4.5,
@@ -104,18 +211,42 @@ mod tests {
         for template in [
             include_str!("studies.pax"),
             include_str!("gallery.pax"),
+            include_str!("tide_harbor.pax"),
+            include_str!("tide_boat.pax"),
+            include_str!("tide_clock.pax"),
+            include_str!("paper_theater.pax"),
+            include_str!("pivot_dials.pax"),
+            include_str!("film_mounts.pax"),
+            include_str!("type_keys.pax"),
+            include_str!("type_key.pax"),
             include_str!("card.pax"),
             include_str!("paint_demo.pax"),
             include_str!("marquee.pax"),
+            include_str!("coat_ticket.pax"),
+            include_str!("slide_projector.pax"),
+            include_str!("gate_board.pax"),
+            include_str!("gate_face.pax"),
             include_str!("mesh_postcard.pax"),
             include_str!("field_tag.pax"),
             include_str!("pocket_watch.pax"),
             include_str!("watch_cradle.pax"),
             include_str!("departure_board.pax"),
-            include_str!("poster_reader.pax"),
+            include_str!("reader_study.pax"),
+            include_str!("pinball.pax"),
+            include_str!("coin_tray.pax"),
+            include_str!("cuckoo_clock.pax"),
+            include_str!("bookshelf.pax"),
+            include_str!("race_plate.pax"),
+            include_str!("deli_slip.pax"),
+            include_str!("dollhouse.pax"),
+            include_str!("letterpress.pax"),
+            include_str!("jewel_trays.pax"),
+            include_str!("portrait_locket.pax"),
+            include_str!("source_windmill.pax"),
+            include_str!("mixing_desk.pax"),
+            include_str!("map_desk.pax"),
+            include_str!("cat_portrait.pax"),
             include_str!("feature_poster.pax"),
-            include_str!("painter_study.pax"),
-            include_str!("pear.pax"),
             include_str!("instrument_ink.pax"),
         ] {
             assert!(!template.contains("<LightSource"));
@@ -140,8 +271,8 @@ mod tests {
             );
             count += 1;
         }
-        assert_eq!(count, 26);
-        assert_eq!(gallery.matches("<FeatureCard ").count(), 47);
+        assert_eq!(count, 44);
+        assert_eq!(gallery.matches("<FeatureCard ").count(), 54);
         assert!(!gallery.contains("&amp;"));
         assert!(!gallery.contains("SiteTheme::cyan"));
     }
@@ -158,6 +289,102 @@ mod tests {
         assert_eq!(study_progress(6.0), 0.0);
         assert!((study_progress(1.6) - 0.5).abs() < 1e-9);
         assert!((study_progress(4.8) - 0.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_the_baggage_tag_contains_a_form_control() {
+        assert_eq!(
+            include_str!("field_tag.pax").matches("<Textbox ").count(),
+            1
+        );
+        assert!(include_str!("studies.pax").contains("passenger=\"Miso\""));
+        for drawing in [
+            include_str!("tide_harbor.pax"),
+            include_str!("tide_boat.pax"),
+            include_str!("tide_clock.pax"),
+            include_str!("paper_theater.pax"),
+            include_str!("pivot_dials.pax"),
+            include_str!("film_mounts.pax"),
+            include_str!("type_keys.pax"),
+            include_str!("type_key.pax"),
+            include_str!("coat_ticket.pax"),
+            include_str!("slide_projector.pax"),
+            include_str!("gate_board.pax"),
+            include_str!("gate_face.pax"),
+            include_str!("mesh_postcard.pax"),
+            include_str!("watch_cradle.pax"),
+            include_str!("pocket_watch.pax"),
+            include_str!("departure_board.pax"),
+            include_str!("reader_study.pax"),
+            include_str!("pinball.pax"),
+            include_str!("coin_tray.pax"),
+            include_str!("cuckoo_clock.pax"),
+            include_str!("bookshelf.pax"),
+            include_str!("race_plate.pax"),
+            include_str!("deli_slip.pax"),
+            include_str!("dollhouse.pax"),
+            include_str!("letterpress.pax"),
+            include_str!("jewel_trays.pax"),
+            include_str!("portrait_locket.pax"),
+            include_str!("source_windmill.pax"),
+            include_str!("mixing_desk.pax"),
+            include_str!("map_desk.pax"),
+            include_str!("cat_portrait.pax"),
+        ] {
+            for extra in [
+                "<Button",
+                "<Textbox",
+                "@click=",
+                "@tick=",
+                "<Overlay",
+                "<Impressionist",
+            ] {
+                assert!(
+                    !drawing.contains(extra),
+                    "unexpected {extra} in a passive illustration"
+                );
+            }
+        }
+        // The initial / reduced-motion pose is an active part of the demonstration.
+        assert!((0.35..0.55).contains(&study_progress(1.5)));
+    }
+
+    #[test]
+    fn pinball_score_survives_both_template_changes_and_the_loop() {
+        let mut study = FeatureStudy::default();
+        study.kind.set("hot".into());
+        study.score.set(7);
+        for (t, score) in [(1.5, 7), (2.0, 8), (3.2, 8), (5.0, 9), (0.0, 9)] {
+            study.phase.set(t);
+            study.update_picture();
+            assert_eq!(study.score.get(), score);
+        }
+    }
+
+    #[test]
+    fn leaving_the_fader_lane_does_not_end_the_drag_but_release_does() {
+        let (x, _, top) = mixer_pose(2.9);
+        let (still_x, _, bottom) = mixer_pose(4.6);
+        let (_, lifted, parked) = mixer_pose(5.4);
+        assert_eq!(x, 1.0);
+        assert_eq!(x, still_x);
+        assert!(bottom - top > 0.7);
+        assert_eq!(bottom, parked);
+        assert!(lifted < mixer_pose(4.6).1);
+        assert_eq!(mixer_pose(0.0), mixer_pose(6.4));
+    }
+
+    #[test]
+    fn stepped_studies_visit_each_slot_once_before_looping() {
+        for kind in ["keys", "slots"] {
+            let mut study = FeatureStudy::default();
+            study.kind.set(kind.into());
+            for (phase, expected) in [(0.8, 0), (2.7, 1), (4.5, 2), (5.8, 0)] {
+                study.phase.set(phase % study_period(kind));
+                study.update_picture();
+                assert_eq!(study.slide.get(), expected);
+            }
+        }
     }
 
     #[test]

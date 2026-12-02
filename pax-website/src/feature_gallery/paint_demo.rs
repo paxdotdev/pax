@@ -24,8 +24,9 @@ impl FeaturePaintDemo {
     }
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        self._visible.set_if_neq(event.current.is_in_viewport());
-        self._last_ms.set(ctx.elapsed_time_millis() as f64);
+        super::sync_clock_visibility(&self._visible, &self._last_ms, event.current.is_in_viewport(), || {
+            ctx.elapsed_time_millis() as f64
+        });
     }
 
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {

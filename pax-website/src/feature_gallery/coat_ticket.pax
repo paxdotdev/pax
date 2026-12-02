@@ -1,0 +1,24 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Text class="imprint" x=8px y=4px width=58px height=15px>COAT CK.</Text>
+    <Text x=7px y=24px width=58px height=36px selectable=false _raycastable=false
+        style={font: "Georgia" font_size: 30px fill: rgb(35,35,35)}>{"0" + self.number}</Text>
+    if self.punched {
+        <Ellipse class="ink" x=49px y=67px width=13px height=13px
+            stroke={paint: rgb(143,143,143), width: 1.5px, material: {Material::unlit()}}/>
+    }
+    for i in 0..7 {
+        <Rectangle class="graphite" x={(9 + i * 8)px} y=61px width=4px height=1px/>
+    }
+    for i in 0..8 {
+        <Rectangle class="ink" x={(9 + i * 4)px} y=70px width={(i %% 2 + 1)px} height=9px/>
+    }
+    <Path class="stock" width=100% height=100% stroke={paint: rgb(135,135,135), width: 1px, material: {Material::unlit()}}
+        elements=[PathElement::Point(1px,1px), PathElement::Line, PathElement::Point(69px,1px),
+            PathElement::Line, PathElement::Point(69px,56px), PathElement::Line, PathElement::Point(64px,61px),
+            PathElement::Line, PathElement::Point(69px,66px), PathElement::Line, PathElement::Point(69px,88px),
+            PathElement::Line, PathElement::Point(1px,88px), PathElement::Line, PathElement::Point(1px,66px),
+            PathElement::Line, PathElement::Point(6px,61px), PathElement::Line, PathElement::Point(1px,56px),
+            PathElement::Close]/>
+</Group>
+@settings { @mount: mount }

@@ -1,0 +1,14 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
+    <Group y={(25 - self.level * 24)px} width=115px height=62px>
+        <Path class="stock" elements=[PathElement::Point(14px,48px), PathElement::Line, PathElement::Point(96px,48px), PathElement::Line,
+            PathElement::Point(92px,51px), PathElement::Line, PathElement::Point(17px,51px), PathElement::Close]/>
+        <Path class="ink" elements=[PathElement::Point(6px,42px), PathElement::Line, PathElement::Point(105px,42px), PathElement::Line,
+            PathElement::Point(92px,57px), PathElement::Cubic(78px,62px,33px,62px), PathElement::Point(21px,57px), PathElement::Close]/>
+        <Rectangle class="ink" x=48px y=3px width=2px height=42px/>
+        <Path class="silver" elements=[PathElement::Point(54px,5px), PathElement::Line, PathElement::Point(87px,37px), PathElement::Line, PathElement::Point(54px,37px), PathElement::Close]/>
+        <Path class="graphite" elements=[PathElement::Point(44px,8px), PathElement::Line, PathElement::Point(44px,38px), PathElement::Line, PathElement::Point(13px,38px), PathElement::Close]/>
+        <Path class="ink" elements=[PathElement::Point(49px,2px), PathElement::Line, PathElement::Point(49px,0px), PathElement::Line, PathElement::Point(65px,3px), PathElement::Line, PathElement::Point(49px,7px), PathElement::Close]/>
+    </Group>
+</Group>
+@settings { @mount: mount }

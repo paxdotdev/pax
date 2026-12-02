@@ -1,0 +1,16 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    for slide in 0..2 {
+        <Group x={(9 + slide * 138)px} y=17px width=132px height=104px>
+            <Text class="imprint" x=10px y=78px width=90px height=18px>{slide == 0 ? "01 / FIT" : "02 / PAINT"}</Text>
+            <Rectangle class="graphite" x=105px y=86px width=15px height=2px/>
+            <Group x=50% y=11px width={(117 - self.travel * 56)px} height=62px anchor_x=50%>
+                <Image width=100% height=100% source="assets/gallery/dachshund.jpg"
+                    fit={slide == 0 ? ImageFit::Fit : ImageFit::Paint} _raycastable=false/>
+                <Rectangle class="ink" width=100% height=100%/>
+            </Group>
+            <Rectangle class="stock" x=50% y=50% width={100% - 3px} height={100% - 3px} corner_radius=5/>
+            <Rectangle class="graphite" width=100% height=100% corner_radius=6/>
+        </Group>
+    }
+</Group>

@@ -1,0 +1,28 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Stacker x=79px y=16px height=80px autosize=true direction=StackerDirection::Horizontal gutter=3px
+        exit_mode=ContainerExitMode::Ghost reflow_transition={kind: ContainerReflowTransitionKind::Ease frames: 30 curve: ContainerReflowCurve::OutQuad name: ""}>
+        for item in self.items key item {
+            <Group width={item == 1 ? 55px : 32px} height=78px
+                @in=@timeline {duration: 500ms, y: {0%: -24px, OutQuad, 100%: 0px,} opacity: {0%: 0, 100%: 1,}}
+                @out=@timeline {duration: 500ms, y: {0%: 0px, 100%: -27px,} opacity: {0%: 1, 100%: 0,}}>
+                <Group y=100% width=100% height={item == 0 ? 60px : (item == 1 ? 76px : 69px)}>
+                    <Text class="imprint" x=3px y=26px width={100% - 6px} height=16px style={font: "monospace" font_size: 9px fill: rgb(36,36,36) align_horizontal: TextAlignHorizontal::Center}>{item == 1 ? "ATLAS" : (item == 0 ? "I" : "III")}</Text>
+                    <Rectangle class="graphite" y=8px width=100% height=2px/>
+                    <Rectangle class="graphite" y={100% - 8px} width=100% height=2px/>
+                    if item == 1 {
+                        for i in 0..4 {
+                            <Rectangle class="silver" x={(7 + 11 * i)px} y=44px width=5px height=13px rotate=22deg/>
+                        }
+                    }
+                    <Rectangle class="stock" width=100% height=100% corner_radius=3/>
+                    <Rectangle class="graphite" x=2px width=100% height=100% corner_radius=3/>
+                </Group>
+            </Group>
+        }
+    </Stacker>
+    <Rectangle class="graphite" x=72px y=66px width=4px height=29px corner_radius=2/>
+    <Rectangle class="silver" x=30px y=95px width=228px height=5px corner_radius=2/>
+    <Rectangle class="graphite" x=39px y=99px width=8px height=8px/>
+    <Rectangle class="graphite" x=237px y=99px width=8px height=8px/>
+</Group>

@@ -35,7 +35,7 @@ Takes precedence over cloud glass. The shared surface phase controls wave time.
 ##### `pool_amplitude`
 Type: `Property`<`Option`<`f64`>>
 
-Pool wave strength, from 0 (base paint) to 1 (default). Does not attenuate the rim.
+Pool wave strength, clamped to 0–3. Zero shows base paint; 1 is the default. Does not attenuate the rim.
 
 ---
 

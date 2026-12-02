@@ -147,6 +147,19 @@
     .site_ink {
         fill: {paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}
     }
+    .backdrop_edge_fade {
+        x: 50% anchor: 50% width: 100% height: 100px
+        _raycastable: false
+        layout_role: LayoutRole::Breakout
+        fill: {
+            paint: @gradient {
+                linear: {start: [0%, 0%] end: [0%, 100%]}
+                0%: {self.light_mode ? SiteTheme::ink(true) : BLACK}
+                100%: {self.light_mode ? rgba(252, 249, 242, 0) : rgba(0, 0, 0, 0)}
+            }
+            material: {Material::unlit()}
+        }
+    }
     .site_paper {
         fill: {paint: {SiteTheme::paper(self.light_mode)}, material: {Material::unlit()}}
     }

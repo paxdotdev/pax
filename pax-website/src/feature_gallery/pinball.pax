@@ -1,0 +1,26 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=21px y=15px width=120px height=81px>
+        <Text class="imprint" x=10px y=5px width=103px height=15px>bumper.pax</Text>
+        <Text class="imprint" x=10px y=27px width=104px height=16px>{"<Rectangle"}</Text>
+        <Text class="imprint" x=12px y=44px width=106px height=15px>{self.travel > 0.48 ? "corner_radius=12" : "corner_radius=2"}</Text>
+        <Text class="imprint" x=10px y=60px width=80px height=14px>{"/>"}</Text>
+        <Rectangle class="silver" x=7px y=44px width=2px height=14px/>
+        <Rectangle class="silver" width=100% y=22px height=1px/>
+        <Rectangle class="stock" width=100% height=100% corner_radius=4/>
+    </Group>
+    <Group x=151px y=6px width=116px height=101px>
+        <Group x={(16 + self.travel * 82)px} y={(70 - 184 * self.travel * (1 - self.travel))px} width=11px height=11px anchor=50%>
+            <Ellipse class="stock" x=2px y=1px width=4px height=4px/>
+            <Ellipse class="silver" width=100% height=100%/>
+        </Group>
+        <Text class="imprint" x=44px y=2px width=40px height=14px style={font: "monospace" font_size: 11px fill: WHITE}>{(self.score < 10 ? "★ 0" : "★ ") + self.score}</Text>
+        <Rectangle class="stock" x=43px y=24px width=29px height=22px corner_radius={self.travel > 0.48 ? 12 : 2}/>
+        <Ellipse class="silver" x=18px y=46px width=10px height=10px/>
+        <Ellipse class="silver" x=89px y=46px width=10px height=10px/>
+        <Rectangle class="stock" x=17px y=73px width=33px height=7px rotate=18deg corner_radius=4/>
+        <Rectangle class="stock" x=70px y=83px width=32px height=7px rotate=-18deg corner_radius=4/>
+        <Rectangle class="ink" x=3px y=3px width=110px height=95px corner_radius=13/>
+        <Rectangle class="silver" width=100% height=100% corner_radius=15/>
+    </Group>
+</Group>

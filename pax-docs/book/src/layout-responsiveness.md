@@ -260,8 +260,12 @@ only on a child at `height=100%` creates a circular calculation. Use concrete
 child sizes or intrinsic measurements on the measured axis. Unresolved axes
 can fall back to top-down layout; empty measured content collapses to zero.
 
-Adding, removing, or resizing children updates the measurement. Text and native
-controls may report sizes after initial layout, so check the settled result
+Adding, removing, or resizing children updates the measurement. After an
+autosized Stacker has settled, it keeps its measured size and existing row or
+column positions while a new text row is waiting for its intrinsic size. New
+cells receive layout bounds for measurement and appear in the completed layout,
+without an intermediate equal-cell reflow. This does not turn parent-dependent
+percentages into intrinsic sizes. Text and native controls may report sizes after initial layout, so check the settled result
 with realistic text and fonts. Try the
 [`auto-sized-containers` example](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/auto-sized-containers).
 

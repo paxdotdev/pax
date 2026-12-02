@@ -1,0 +1,40 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    // Footlights and proscenium stay fixed while three paper flats pass the aperture.
+    for i in 0..7 {
+        <Ellipse class="stock" x={(80 + i * 20)px} y=116px width=5px height=4px/>
+    }
+    <Rectangle class="graphite" x=30px y=112px width=228px height=12px corner_radius=3/>
+    <Frame x=37px y=17px width=214px height=95px>
+        <Group x={(PaperTheater::offset(self.travel, 5.0))px} width=100% height=100%>
+            <Path class="ink" elements=[PathElement::Point(-32px,0px), PathElement::Line, PathElement::Point(46px,0px),
+                PathElement::Cubic(43px,24px,24px,45px), PathElement::Point(13px,51px), PathElement::Line,
+                PathElement::Point(26px,95px), PathElement::Line, PathElement::Point(-32px,95px), PathElement::Close]/>
+            <Path class="ink" elements=[PathElement::Point(170px,0px), PathElement::Line, PathElement::Point(247px,0px),
+                PathElement::Line, PathElement::Point(247px,95px), PathElement::Line, PathElement::Point(189px,95px),
+                PathElement::Line, PathElement::Point(201px,51px), PathElement::Cubic(183px,42px,174px,21px),
+                PathElement::Point(170px,0px), PathElement::Close]/>
+        </Group>
+        <Group x={(PaperTheater::offset(self.travel, 95.0))px} width=100% height=100%>
+            <Path class="graphite" elements=[PathElement::Point(-24px,89px), PathElement::Cubic(10px,54px,33px,64px),
+                PathElement::Point(72px,75px), PathElement::Cubic(110px,90px,143px,46px), PathElement::Point(171px,60px),
+                PathElement::Line, PathElement::Point(240px,79px), PathElement::Line, PathElement::Point(240px,96px),
+                PathElement::Line, PathElement::Point(-24px,96px), PathElement::Close]/>
+            <Rectangle class="stock" x=147px y=48px width=6px height=7px/>
+            <Path class="graphite" elements=[PathElement::Point(137px,45px), PathElement::Line, PathElement::Point(150px,33px),
+                PathElement::Line, PathElement::Point(163px,45px), PathElement::Line, PathElement::Point(160px,45px),
+                PathElement::Line, PathElement::Point(160px,71px), PathElement::Line, PathElement::Point(140px,71px),
+                PathElement::Line, PathElement::Point(140px,45px), PathElement::Close]/>
+        </Group>
+        <Group x={(PaperTheater::offset(self.travel, 480.0))px} width=100% height=100%>
+            <Ellipse class="silver" x=75px y=8px width=22px height=22px/>
+            <Ellipse class="stock" x=68px y=9px width=26px height=26px/>
+            for i in 0..5 {
+                <Ellipse class="stock" x={(32 + i * 32)px} y={(12 + i %% 3 * 9)px} width=3px height=3px/>
+            }
+        </Group>
+        <Rectangle class="silver" width=100% height=100%/>
+    </Frame>
+    <Rectangle class="ink" x=31px y=11px width=226px height=106px corner_radius=5/>
+    <Rectangle class="silver" x=28px y=8px width=232px height=118px corner_radius=7/>
+</Group>

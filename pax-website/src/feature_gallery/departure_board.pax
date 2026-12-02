@@ -1,12 +1,43 @@
 <Group width=100% height=100%>
-    <ImportSettings><InstrumentInk/></ImportSettings>
-    <Button class="study_key" x=12px y=99px width=82px @button_click=self.local>Local</Button>
-    <Button class="study_key" x=102px y=99px width=82px @button_click=self.express>Express</Button>
-    <Button class="study_key" x=192px y=99px width=82px @button_click=self.cancel>Cancel</Button>
-    <Text x=21px y=40px width=252px height=42px style={font: "monospace" font_size: 20px fill: rgb(250,198,100)
-        align_vertical: TextAlignVertical::Center}>{self.status}</Text>
-    <Text x=21px y=13px width=246px height=20px style={font: "monospace" font_size: 10px fill: rgb(216,218,191)}>DEPARTURES    /    NORTH STATION</Text>
-    <Rectangle x=13px y=37px width=262px height=1px fill={paint: rgb(95,102,90), material: {Material::unlit()}}/>
-    <Rectangle x=6px y=6px width=276px height=128px corner_radius=7 fill={paint: rgb(35,47,45), material: {Material::unlit()}}/>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Frame x=23px y=8px width=242px height=99px corner_radius=4>
+        <Text class="imprint" x=9px y=6px width=166px height=13px>Nº 02  /  NORTH STATION</Text>
+        <Group x=208px y=20px width=25px height=70px>
+            <Ellipse class="stock" x=6px y={(self.phase < 1.5 ? 5 : 20)px} width=11px height=11px/>
+            <Rectangle class="ink" width=23px height=38px corner_radius=10/>
+            <Rectangle class="graphite" x=10px y=34px width=4px height=35px/>
+        </Group>
+        for i in 0..2 {
+            <Group x=9px y={(25 + i * 35)px} width=194px height=32px>
+                <Group x={(i == 0 ? 75 * Math::min(1, self.phase / 2.7) : 142 * Math::max(0, Math::min(1, (self.phase - 1.5) / 2.1)))px}
+                    y=2px width=43px height=23px opacity={Math::min(1, (6.4 - self.phase) / 0.5) * (i == 0 && self.phase > 2.7 ? 0.42 : 1)}>
+                    if i == 0 {
+                        <Path class="pencil" width=100% height=100% elements=[PathElement::Point(11px,2px), PathElement::Line,
+                            PathElement::Point(20px,-4px), PathElement::Line, PathElement::Point(24px,1px), PathElement::Empty,
+                            PathElement::Point(14px,-4px), PathElement::Line, PathElement::Point(24px,-4px)]/>
+                    } else {
+                        <Rectangle class="silver" x=1px y=13px width=37px height=2px/>
+                        <Path class="ink" width=100% height=100% stroke=[] elements=[PathElement::Point(35px,7px),
+                            PathElement::Cubic(43px,13px,49px,12px), PathElement::Point(53px,17px),
+                            PathElement::Line, PathElement::Point(35px,18px), PathElement::Close]/>
+                    }
+                    <Rectangle class="stock" x=5px y=5px width=7px height=6px corner_radius=1/>
+                    <Rectangle class="stock" x=15px y=5px width=7px height=6px corner_radius=1/>
+                    <Path class="stock" width=100% height=100% stroke=[] elements=[PathElement::Point(26px,5px), PathElement::Line,
+                        PathElement::Point(32px,5px), PathElement::Line, PathElement::Point(37px,11px), PathElement::Line,
+                        PathElement::Point(26px,11px), PathElement::Close]/>
+                    <Path class="ink" width=100% height=100% stroke=[] elements=[PathElement::Point(0%,5%), PathElement::Line,
+                        PathElement::Point(70%,5%), PathElement::Cubic(80%,5%,95%,46%), PathElement::Point(99%,62%),
+                        PathElement::Line, PathElement::Point(99%,78%), PathElement::Line, PathElement::Point(0%,78%), PathElement::Close]/>
+                    <Ellipse class="graphite" x=7px y=14px width=9px height=9px/>
+                    <Ellipse class="graphite" x=29px y=14px width=9px height=9px/>
+                </Group>
+                <Rectangle class="graphite" y=26px width=100% height=1px/>
+                for j in 0..12 {
+                    <Rectangle class="silver" x={(4 + j * 16)px} y=27px width=2px height=3px/>
+                }
+            </Group>
+        }
+        <Rectangle class="stock" width=100% height=100%/>
+    </Frame>
 </Group>
-@settings { @mount: mount }

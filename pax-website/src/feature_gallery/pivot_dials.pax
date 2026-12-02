@@ -1,0 +1,23 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    for dial in 0..2 {
+        <Group x={(26 + dial * 123)px} y=13px width=110px height=110px>
+            <Ellipse class="stock" x=50% y=50% width=4px height=4px/>
+            <Ellipse class="graphite" x=50% y=50% width=10px height=10px/>
+            <Group x=50% y=50% width=12px height=43px anchor_x=50% anchor_y={dial == 0 ? 94% : 50%}
+                rotate={(-70 + self.travel * 180)deg}>
+                <Path class="ink" elements=[PathElement::Point(6px,0px), PathElement::Line, PathElement::Point(12px,32px),
+                    PathElement::Line, PathElement::Point(9px,43px), PathElement::Line, PathElement::Point(3px,43px),
+                    PathElement::Line, PathElement::Point(0px,32px), PathElement::Close]/>
+            </Group>
+            for notch in 0..12 {
+                <Group x=50% y=50% width=3px height=47px anchor_x=50% anchor_y=100% rotate={(notch * 30)deg}>
+                    <Rectangle class="graphite" width=100% height={notch %% 3 == 0 ? 8px : 4px}/>
+                </Group>
+            }
+            <Ellipse class="stock" x=50% y=50% width=100px height=100px/>
+            <Ellipse class="graphite" x=50% y=50% width=104px height=104px/>
+            <Ellipse class="silver" width=100% height=100%/>
+        </Group>
+    }
+</Group>

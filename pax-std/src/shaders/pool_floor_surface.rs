@@ -15,7 +15,7 @@ pub struct PoolFloorSurface {
     pub phase: Property<f64>,
     /// Spatial frequency, clamped to 0.25–3. Defaults to 1.
     pub density: Property<f64>,
-    /// Wave strength from 0 to 1. Defaults to 0.65.
+    /// Wave strength, clamped to 0–3. Zero shows the base paint; values above 1 exaggerate refraction. Defaults to 0.65.
     pub amplitude: Property<f64>,
     /// Render at full physical resolution instead of half on each axis.
     pub full_resolution: Property<bool>,
@@ -133,10 +133,30 @@ impl PoolFloorSurface {
             parameters: vec![vec![ShaderValue::Vec4([
                 self.phase.get() as f32,
                 density as f32,
-                self.amplitude.get().clamp(0., 1.) as f32,
+                self.amplitude.get().clamp(0., 3.) as f32,
                 program.passes[0].downsample as f32,
             ])]],
         }
     }
 }
 effect_instance!(PoolFloorSurfaceInstance, PoolFloorSurface);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strong_waves_reach_the_shader_without_changing_its_render_budget() {
+        let face = PoolFloorSurface::default();
+        for (requested, expected) in [(-1.0, 0.0), (1.0, 1.0), (2.2, 2.2), (4.0, 3.0)] {
+            face.amplitude.set(requested);
+            let effect = face.recipe();
+            let ShaderValue::Vec4(wave) = &effect.parameters[0][0] else {
+                panic!("wave uniform")
+            };
+            assert_eq!(wave[2], expected);
+            assert_eq!(effect.program.passes.len(), 1);
+            assert_eq!(effect.program.passes[0].downsample, 2);
+        }
+    }
+}

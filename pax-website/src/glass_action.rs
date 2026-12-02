@@ -1,4 +1,4 @@
-use crate::SiteTheme;
+use crate::{SiteTheme, WaveAction};
 use pax_kit::*;
 
 /// Action surface lit by the shell lights and any direct light in its section.

@@ -1,0 +1,31 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=82px y=3px width=120px height=106px>
+        <Group x=61px y=76px width=5px height=24px anchor_x=50% rotate={(9 - 18 * self.travel)deg}>
+            <Ellipse class="silver" x=-5px y=16px width=15px height=15px/>
+            <Rectangle class="graphite" x=1px width=3px height=22px/>
+        </Group>
+        <Ellipse class="ink" x=57px y=60px width=4px height=4px/>
+        <Path class="pencil" width=100% height=100% elements=[PathElement::Point(59px,52px), PathElement::Line, PathElement::Point(59px,62px), PathElement::Line, PathElement::Point(67px,58px)]/>
+        <Ellipse class="stock" x=45px y=48px width=29px height=29px/>
+        <Frame x=38px y=17px width=44px height=29px>
+            <Rectangle class="silver" x={(-22 * self.door)px} width=22px height=29px/>
+            <Rectangle class="silver" x={(22 + 22 * self.door)px} width=22px height=29px/>
+            if self.bird {
+                <Group x=5px y=4px width=34px height=25px
+                    @in=@timeline {duration: 450ms, y: {0%: 26px, OutQuad, 74%: 1px, 100%: 4px,}}
+                    @out=@timeline {duration: 430ms, rotate: {0%: 0deg, 35%: 13deg, 100%: 0deg,} y: {0%: 4px, 30%: 5px, InQuad, 100%: 26px,}}>
+                    <Ellipse class="ink" x=23px y=4px width=3px height=3px/>
+                    <Path class="silver" width=100% height=100% elements=[PathElement::Point(23px,4px), PathElement::Line, PathElement::Point(34px,8px), PathElement::Line, PathElement::Point(23px,10px), PathElement::Close]/>
+                    <Ellipse class="stock" x=16px width=12px height=13px/>
+                    <Ellipse class="stock" x=5px y=8px width=21px height=13px rotate=-12deg/>
+                    <Path class="silver" width=100% height=100% elements=[PathElement::Point(0px,5px), PathElement::Line, PathElement::Point(17px,13px), PathElement::Line, PathElement::Point(7px,17px), PathElement::Close]/>
+                </Group>
+            }
+            <Rectangle class="ink" width=100% height=100%/>
+        </Frame>
+        <Rectangle class="graphite" x=31px y=45px width=58px height=3px/>
+        <Path class="ink" width=100% height=100% elements=[PathElement::Point(7px,30px), PathElement::Line, PathElement::Point(59px,0px), PathElement::Line, PathElement::Point(112px,30px), PathElement::Line, PathElement::Point(106px,33px), PathElement::Line, PathElement::Point(59px,8px), PathElement::Line, PathElement::Point(11px,35px), PathElement::Close]/>
+        <Path class="silver" width=100% height=100% elements=[PathElement::Point(19px,30px), PathElement::Line, PathElement::Point(59px,7px), PathElement::Line, PathElement::Point(100px,30px), PathElement::Line, PathElement::Point(94px,77px), PathElement::Line, PathElement::Point(59px,87px), PathElement::Line, PathElement::Point(24px,77px), PathElement::Close]/>
+    </Group>
+</Group>

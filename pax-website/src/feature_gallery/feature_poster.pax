@@ -1,16 +1,25 @@
 <Group width=100% height=100%>
+    <ImportSettings><InstrumentInk/></ImportSettings>
     ///@reader.h1
-    <Text x=13px y=16px width=188px height=36px style={font: "Georgia" font_size: 29px fill: rgb(40,39,45)}>After Hours</Text>
-    <Text x=15px y=52px width=177px height=18px style={font: "monospace" font_size: 11px fill: rgb(53,45,44)}>15 Jan · 8 PM · Atlas Trio</Text>
-    <Link x=14px y=72px width=105px height=20px url="/gallery/ticket.txt" target=Target::New>
-        <Text width=100% height=100% style={font: "Arial" font_size: 12px fill: rgb(37,76,71) underline: true}>Sample ticket</Text>
-    </Link>
+    <Text x={self.sleeve_only ? 7px : 12px} y={self.sleeve_only ? 64px : 8px} width={self.sleeve_only ? 88px : 151px} height={self.sleeve_only ? 23px : 37px}
+        style={font: "Georgia" font_size: {self.sleeve_only ? 16px : 29px} fill: rgb(33,33,33)}>After Hours</Text>
+    if !self.sleeve_only {
+        <Text x=13px y=48px width=160px height=20px style={font: "monospace" font_size: 11px fill: rgb(55,55,55)}>15 Jan · 8 PM · Atlas Trio</Text>
+        <Link x=13px y=71px width=106px height=19px url="/gallery/ticket.txt" target=Target::New>
+            <Text width=100% height=100% style={font: "Arial" font_size: 12px fill: rgb(41,41,41) underline: true}>Sample ticket</Text>
+        </Link>
+    }
     ///@reader.ignore
     <Group width=100% height=100%>
-        <Ellipse x=200px y=17px width=44px height=44px fill={paint: rgb(232,131,72), material: {Material::unlit()}}/>
-        <Ellipse x=193px y=31px width=45px height=45px fill={paint: rgb(233,196,108), material: {Material::unlit()}}/>
-        <Ellipse x=182px y=35px width=50px height=50px fill={paint: rgb(34,112,112), material: {Material::unlit()}}/>
-        <Rectangle class="study_stock" width=100% height=100%/>
+        <Group x={self.sleeve_only ? 22px : 187px} y={self.sleeve_only ? 4px : 12px} width={self.sleeve_only ? 59px : 69px} height={self.sleeve_only ? 59px : 69px}>
+            <Ellipse class="ink" x=50% y=50% anchor=50% width=3px height=3px/>
+            <Ellipse class="stock" x=50% y=50% anchor=50% width=26% height=26%/>
+            for i in 0..3 {
+                <Ellipse class="pencil" x=50% y=50% width={(50 + i * 15)%} height={(50 + i * 15)%} anchor=50%/>
+            }
+            <Ellipse class="ink" width=100% height=100%/>
+        </Group>
+        <Rectangle class="silver" x=8px y={self.sleeve_only ? 10px : 7px} width=2px height={self.sleeve_only ? 42px : 0px}/>
+        <Rectangle class="stock" width=100% height=100%/>
     </Group>
-    <ImportSettings><InstrumentInk/></ImportSettings>
 </Group>

@@ -228,6 +228,7 @@ to both components. The curtain maps that position onto its own width and height
 while the logo uses it directly for its `Radiance` projection. The GPU cloth pass
 runs at half resolution and samples its declared solid color. Its clock pauses
 offscreen and resumes from the held pose. CPU rendering uses the plain cloth color.
+Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share a solid black background.
 Copy retains the page gutters. Desktop opens the cube's source drawer by default;
@@ -236,6 +237,8 @@ compact layouts stack the cube and inline source with an expand action.
 takes a grazing strip light scoped to the section and the route’s pointer light.
 In light mode the scales are pearly ivory with soft seams; dark mode keeps the
 polished near-black scales. The text and prompt card follow the site theme.
+The top and bottom 100px of the scales fade to black in dark mode and to the
+page ivory in light mode, using the same unlit gradient shape as the glass wall.
 Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
 color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
@@ -267,11 +270,12 @@ center tablet on desktop and linked screenshots on compact layouts. The
 calculator retains its single-phone layout at every width; only compact layouts
 use the screenshot link. The oscilloscope occupies its own centered study.
 
-White hero, footer and navigation buttons use the pool-floor shader over
-`#EEEEEE` paint, with wave density 1.50, amplitude 1.00 and speed 1.25.
-The hero swaps the light and dark faces in light mode. Hero, footer and nav
-CTA backgrounds are 80% opaque, without a refractive rim; labels and icons
-remain fully opaque. View Source tabs retain their lit CMY contour: 2 logical
+Hero, footer and navigation CTAs use opaque pool-floor faces without a refractive
+rim. Hovering or holding a touch raises wave amplitude on that button alone:
+from 1.0 to 2.2 over the white paint (`#EEEEEE`), or from 0.18 to 0.8 over
+the dark paint. Leaving or releasing restores the resting strength. Wave speed
+and density stay constant. The hero swaps the light and dark faces in light mode.
+View Source tabs retain their lit CMY contour: 2 logical
 pixels on white water faces (density 1.70), and 1 pixel on dark faces. The
 contour follows the tip as it folds into the close tab.
 
@@ -383,7 +387,7 @@ qualification is separate from this website's web smoke tests.
 
 The feature gallery uses its own native-scroller-backed marquee. Card geometry
 has a valid initial value and is published through the local property view before
-descendants mount. All 47 authored cards are projected at startup, with one keyed
+descendants mount. All 54 authored cards are projected at startup, with one keyed
 slot each, rather than mounting on first encounter during horizontal scrolling.
 The shared yielded-startup scheduler handles their initialization. Each card
 remains mounted until the gallery or that authored child is removed. Looping,
@@ -402,19 +406,41 @@ This preserves local demo state; the demo clocks pause while their artboards
 are offscreen. This is a bounded gallery policy, not a general-purpose
 virtualization or memory-eviction policy.
 
-The mesh postcard, tilted luggage tag, stopwatch, departures board, poster,
-and pear are interactive. Their artwork handles input; the separate footer
-link opens the relevant docs. The watch moves the same mounted instance into
-a fixed overlay. The timetable uses local delayed results and Pax request
-scopes, not an external transit service. The poster's HTML comes from the
-build's `/print-room` entry in `route-metadata.json`, not a second copy of the
-poster text. Rebuild the website to regenerate that article.
+The opening cards are monochrome, self-playing illustrations. A sailboat
+and a quay clock borrow one reactive tide level from a component store.
+A paper theater illustrates a camera truck with local perspective projection:
+the curtain moves farther than the hillside or moon without moving the site's
+root camera. Two clock hands sweep through the same angle around different
+anchors; paired film mounts show the same photograph with `ImageFit::Fit` and
+`ImageFit::Paint`; three typewriter keys share a playhead but return on Linear,
+OutQuad and OutBack curves. Moving a visible artboard doesn't restart its clock;
+returning from offscreen starts a fresh time interval. Three
+coat-check tickets reorder in a keyed loop; the punched ticket keeps its local
+state. A projector uses `slot(index)` to display three caller-supplied slides.
+A terminal sign illustrates 3D router transitions with two live cuboid faces
+(a flat slide on CPU). Its route label is local: the demo never navigates the site.
+The moon
+carries a mesh anchor across a postcard (a linear sky on CPU); a passenger
+tag swings an editable native name field through perspective (an in-plane tilt
+on CPU). Editing the name holds the carousel; its Resume button restarts it.
 
-The pear defaults to small, 2× prints of the actual Gauguin, Seurat, and Van Gogh
-treatments in `feature_gallery/pear.pax`. On a wide GPU preview, **Animate**
-mounts one card-sized Impressionist filter and advances its brush phase at
-most ten times per second. Leaving the viewport returns it to print. Compact
-layouts and CPU renderers always switch prints; they do not mount the shader.
+The stopwatch moves between two illustrated docks without losing a beat.
+Two trains diagram request replacement without starting timers or network
+requests. The reader card pairs an annotated Pax template with its HTML
+heading, leaving out a decorative shape. The drawings share the visible-only
+study clock and hold a still pose for reduced motion. Each card links to its
+documentation; on the luggage tag, only the area below the artwork is a link.
+
+Further along the rail, the cuckoo uses mount and exit timelines, three keyed
+books reflow on a shelf, the race plate switches ordered classes, and a deli
+receipt sizes its paper around its order. The pinball table illustrates a
+template edit without restarting the game. The coins and jeweler’s trays use
+unlit paint to illustrate material and light response without lighting the rail.
+The locket, windmill source drawer, mixing desk and map are illustrations:
+they neither open a picker nor take over the visitor’s pointer or touch.
+The routing dollhouse changes its illustrated address without navigating the
+site. The letterpress prints the same two text samples using the site's bundled
+Manrope and IBM Plex Mono fonts. Both use the visible study's existing clock.
 
 Card allocation waits for positive, finite card and viewport dimensions. The
 mounted set changes only when authored children change, not when scrolling.
@@ -427,8 +453,8 @@ offscreen drawing and surface preparation remain the renderer's responsibility.
 The gallery's automatic march pauses while the outer page's bound scroll
 position changes, including momentum, and resumes after 150 ms without a new
 position. Hover, touch, and manual-scroll pauses still apply independently.
-Pause/resume is available beside the introduction; using a demo control or
-editing a field holds the march while leaving manual scrolling available.
+Pause/resume is available beside the introduction and leaves manual
+scrolling available.
 Manual horizontal scrolling stays available while the page moves, and resuming
 the march does not catch up for time spent paused.
 

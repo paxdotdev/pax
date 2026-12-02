@@ -21,7 +21,7 @@ Spatial frequency, clamped to 0.25–3. Defaults to 1.
 ##### `amplitude`
 Type: `Property`<`f64`>
 
-Wave strength from 0 to 1. Defaults to 0.65.
+Wave strength, clamped to 0–3. Zero shows the base paint; values above 1 exaggerate refraction. Defaults to 0.65.
 
 ##### `full_resolution`
 Type: `Property`<`bool`>

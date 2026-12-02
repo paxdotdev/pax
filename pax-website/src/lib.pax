@@ -46,7 +46,7 @@
         description: "A concert poster and its compiler-extracted reader text."
         index: false
     }>
-        <FeaturePoster x=50% y=50% width=264px height=96px/>
+        <FeaturePoster x=50% y=50% width=264px height=96px sleeve_only=false/>
     </Route>
     <Route default=true metadata=RouteMetadata {
         title: "Page not found — Pax"

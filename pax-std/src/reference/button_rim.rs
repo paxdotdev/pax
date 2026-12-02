@@ -32,7 +32,7 @@ pub struct ButtonRim {
     /// Some(density) applies pool waves to the projected paint with a 2 px rim.
     /// Takes precedence over cloud glass. The shared surface phase controls wave time.
     pub pool_density: Property<Option<f64>>,
-    /// Pool wave strength, from 0 (base paint) to 1 (default). Does not attenuate the rim.
+    /// Pool wave strength, clamped to 0–3. Zero shows base paint; 1 is the default. Does not attenuate the rim.
     pub pool_amplitude: Property<Option<f64>>,
     pub _phase: Property<f64>,
 }

@@ -1,0 +1,23 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=124px y=3px width=40px height=26px>
+        <Rectangle class="graphite" x=18px width=4px height=10px/>
+        <Path class="graphite" width=100% height=100% elements=[PathElement::Point(13px,8px), PathElement::Line, PathElement::Point(27px,8px), PathElement::Line, PathElement::Point(37px,20px), PathElement::Line, PathElement::Point(3px,20px), PathElement::Close]/>
+        <Ellipse class="stock" x=12px y=16px width=16px height=8px/>
+    </Group>
+    for i in 0..2 {
+        <Group x={(30 + 116 * i)px} y=31px width=110px height=73px>
+            <Text class="imprint" x=9px y=50px width=92px height=16px style={font: "monospace" font_size: 9px fill: rgb(220,220,220) align_horizontal: TextAlignHorizontal::Center}>{i == 0 ? "TRAY  A" : "TRAY  B"}</Text>
+            <Group x=31px y=11px width=49px height=39px rotate=-14deg>
+                <Group x=29px y=1px width=20px height=20px opacity={i == 0 ? 1 - self.travel : self.travel}>
+                    <Path class="stock" width=100% height=100% elements=[PathElement::Point(10px,0px), PathElement::Line, PathElement::Point(12px,7px), PathElement::Line, PathElement::Point(19px,10px), PathElement::Line, PathElement::Point(12px,12px), PathElement::Line, PathElement::Point(10px,20px), PathElement::Line, PathElement::Point(8px,12px), PathElement::Line, PathElement::Point(1px,10px), PathElement::Line, PathElement::Point(8px,8px), PathElement::Close]/>
+                </Group>
+                <Ellipse class="ink" x=7px y=8px width=34px height=21px/>
+                <Ellipse class="stock" x=1px width=46px height=35px opacity={i == 0 ? 1 - self.travel : self.travel}/>
+                <Ellipse class="graphite" width=48px height=37px/>
+            </Group>
+            <Rectangle class="ink" x=3px y=3px width=104px height=67px corner_radius=7/>
+            <Rectangle class="silver" width=100% height=100% corner_radius=9/>
+        </Group>
+    }
+</Group>

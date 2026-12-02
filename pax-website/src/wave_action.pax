@@ -1,0 +1,10 @@
+<Link width=100% height=100% url={self.url} target=Target::New
+    @mouse_over=self.hover @mouse_out=self.leave
+    @touch_start=self.press @touch_end=self.release @touch_cancel=self.cancel>
+    slot(0)
+    <ButtonRim y=50% width=100% height={100% - (self.face_inset)px} enabled=true surface_only=true
+        pool_density={SiteTheme::action_density(self.dark_face)}
+        pool_amplitude={SiteTheme::action_amplitude(self.dark_face, self.strength)}>
+        slot(1)
+    </ButtonRim>
+</Link>

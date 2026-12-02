@@ -79,6 +79,8 @@ pub mod site_header;
 #[cfg(feature = "app")]
 pub mod site_shell;
 pub mod site_theme;
+pub mod wave_action;
+pub use wave_action::WaveAction;
 
 #[cfg(feature = "app")]
 pub use acrostic::{Acrostic, AcrosticGlyph, AcrosticRow, RowJourney};

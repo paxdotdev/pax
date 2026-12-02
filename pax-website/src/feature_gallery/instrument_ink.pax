@@ -1,17 +1,23 @@
 <Group/>
 @settings {
-    .study_key {
-        height: 31px
-        corner_radius: 5.0
-        color: rgb(244, 238, 221)
-        hover_color: rgb(255, 249, 230)
-        outline: {paint: rgb(97, 91, 73), width: 1px}
-        style: {font: "Arial" font_size: 12px fill: rgb(38, 39, 32)
-            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
+    // Decorative ink never claims a card click, even when projected in front of its link.
+    .stock { _raycastable: false fill: {paint: rgb(236,236,236), material: {Material::unlit()}} }
+    .ink { _raycastable: false fill: {paint: rgb(37,37,37), material: {Material::unlit()}} }
+    .graphite { _raycastable: false fill: {paint: rgb(99,99,99), material: {Material::unlit()}} }
+    .silver { _raycastable: false fill: {paint: rgb(172,172,172), material: {Material::unlit()}} }
+    .pencil {
+        _raycastable: false
+        fill: []
+        stroke: {paint: rgb(99,99,99), width: 1.4px, cap: StrokeCap::Round, material: {Material::unlit()}}
     }
-    .study_caption {
-        style: {font: "monospace" font_size: 10px fill: rgb(49, 51, 40)
-            align_vertical: TextAlignVertical::Center}
+    .diagram_line {
+        _raycastable: false
+        fill: []
+        stroke: {paint: {self.light_mode ? rgb(110,110,110) : rgb(159,159,159)}, width: 1px, material: {Material::unlit()}}
     }
-    .study_stock { fill: {paint: rgb(239, 230, 203), material: {Material::unlit()}} }
+    .imprint {
+        _raycastable: false
+        selectable: false
+        style: {font: "monospace" font_size: 10px fill: rgb(44,44,44) align_vertical: TextAlignVertical::Center}
+    }
 }

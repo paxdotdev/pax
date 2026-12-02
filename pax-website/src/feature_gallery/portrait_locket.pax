@@ -1,0 +1,31 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Frame x=143px y=13px width=122px height=94px>
+        <Group x=3px y={(4 + 92 * self.closed)px} width=115px height=82px>
+            <Text class="imprint" x=9px y=4px width=99px height=14px>CONTACT  /  03</Text>
+            <Group x=7px y=24px width=34px height=35px>
+                <CatPortrait x=4px y=6px width=26px height=24px/>
+                <Rectangle class="silver" width=100% height=100% corner_radius=2/>
+            </Group>
+            <Ellipse class="stock" x=54px y=28px width=9px height=9px/>
+            <Path class="ink" x=43px y=32px width=31px height=27px elements=[PathElement::Point(0%,100%), PathElement::Line, PathElement::Point(45%,25%), PathElement::Line, PathElement::Point(100%,100%), PathElement::Close]/>
+            <Rectangle class="graphite" x=42px y=24px width=31px height=35px corner_radius=2/>
+            <Ellipse class="silver" x=81px y=29px width=20px height=23px/>
+            <Rectangle class="ink" x=75px y=24px width=32px height=35px corner_radius=2/>
+            <Text class="imprint" x=8px y=63px width=98px height=16px>{self.phase >= 4.2 ? "×  Cancel" : (self.phase >= 1.2 ? "✓  Selected" : "Pick a photo")}</Text>
+            <Rectangle class="stock" width=100% height=100% corner_radius=5/>
+        </Group>
+    </Frame>
+    <Group x=41px y=6px width=95px height=99px>
+        <Ellipse class="pencil" x=41px y=8px width=14px height=16px/>
+        <Path class="diagram_line" width=100% height=100% elements=[PathElement::Point(18px,0px), PathElement::Line, PathElement::Point(47px,13px), PathElement::Line, PathElement::Point(74px,0px)]/>
+        if self.has_portrait {
+            <CatPortrait x=24px y=39px width=48px height=39px/>
+        } else {
+            <Text class="imprint" x=27px y=45px width=48px height=23px style={font: "Georgia" font_size: 15px fill: rgb(90,90,90)}>Nº 1</Text>
+        }
+        <Ellipse class="stock" x=15px y=23px width=65px height=67px/>
+        <Ellipse class="graphite" x=11px y=19px width=73px height=75px/>
+        <Ellipse class="silver" x=8px y=16px width=79px height=81px/>
+    </Group>
+</Group>

@@ -36,7 +36,7 @@ The lamp is optional. `PoolFloor` supplies the sunlit pattern on its own and con
 | Property | Default | Behavior |
 | --- | --- | --- |
 | `density` | 1 | 0.25–3× spatial frequency. At 1× the principal wavelength is about 108 logical pixels. |
-| `amplitude` | 0.65 | 0–1. Couples refraction, focusing and surface tilt. Zero bypasses the effect and holds the phase. |
+| `amplitude` | 0.65 | 0–3. Couples refraction, focusing and surface tilt. Zero bypasses the effect and holds the phase; above 1 exaggerates the waves. |
 | `speed` | 1 | 0–3× time. Zero freezes the current shapes. Changing speed preserves their phase. |
 | `floor_color` | `rgb(0,197,211)` | Sets the hue of the wave troughs. White paint gives gray troughs under neutral daylight. Also supplies the solid CPU fallback. |
 | `full_resolution` | `false` | Half physical resolution on each output axis by default. Full resolution gives fine ripples more detail. |

@@ -1,20 +1,33 @@
 <Group width=100% height=100%>
-    <ImportSettings><InstrumentInk/></ImportSettings>
-    if @gpu {
-        <Button class="study_key" x=98px y=108px width=92px @button_click=self.tilt>Tilt tag</Button>
-    } else {
-        <Text x=58px y=109px width=174px height=25px style={font: "monospace" font_size: 11px fill: rgb(128,128,121)
-            align_horizontal: TextAlignHorizontal::Center}>FLAT TAG  /  CPU</Text>
-    }
-    <Group x=50% y=52px anchor=50% width=232px height=80px rotate=-4deg
-        z={@gpu ? 78px : 0px} rotate_y={@gpu ? (self.angle)deg : 0deg} rotate_x={@gpu ? 12deg : 0deg}>
-        <Textbox x=46px y=32px width=166px height=32px text=bind:name placeholder="Your name"
-            style={font: "Arial" font_size: 17px fill: rgb(43, 48, 36)} background=rgb(255,245,209)
-            stroke={paint: rgb(129,109,66), width: 1px} corner_radius=2/>
-        <Text class="study_caption" x=46px y=10px width=170px height=18px>BAGGAGE   /   PASSENGER</Text>
-        <Ellipse x=12px y=32px width=14px height=14px fill={paint: rgb(51,63,58), material: {Material::unlit()}}
-            stroke={paint: rgb(169,127,61), material: {Material::unlit()}, width: 3px}/>
-        <Rectangle width=100% height=100% corner_radius=9 fill={paint: rgb(241,209,139), material: {Material::unlit()}}/>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    // At full tilt even the cord, 125px from the pivot, stays in front of the mat.
+    <Group x=50% y=70px anchor=50% width=198px height=72px rotate={(-9 + 17 * self.travel)deg}
+        rotate_y={@gpu ? (-27 + 54 * self.travel)deg : 0deg} rotate_x={@gpu ? 10deg : 0deg} z={@gpu ? 80px : 0px}>
+        <Path class="pencil" width=100% height=100% elements=[PathElement::Point(11px,35px),
+            PathElement::Cubic(-26px,32px,-18px,0px), PathElement::Point(-6px,11px),
+            PathElement::Cubic(3px,17px,-14px,23px), PathElement::Point(11px,35px)]/>
+        <Ellipse class="ink" x=7px y=31px width=9px height=9px/>
+        <Text class="imprint" x=78px y=8px width=105px height=13px>PASSENGER / 01</Text>
+        <Textbox x=77px y=24px width=104px height=28px text=bind:passenger placeholder="Passenger name"
+            style={font: "monospace" font_size: 17px fill: rgb(38,38,38)} background=rgb(236,236,236)
+            stroke={paint: rgb(99,99,99), width: 1px} corner_radius=3/>
+        for i in 0..14 {
+            <Rectangle class="ink" x={(79 + i * 6)px} y=58px width={(i %% 3 + 1)px} height=6px/>
+        }
+        // A little black cat in the passport photo.
+        <Group x=24px y=11px width=44px height=49px>
+            <Ellipse class="stock" x=12px y=26px width=5px height=5px/>
+            <Ellipse class="stock" x=27px y=26px width=5px height=5px/>
+            <Path class="ink" width=100% height=100% stroke=[] elements=[PathElement::Point(8%,17%),
+                PathElement::Line, PathElement::Point(33%,33%), PathElement::Line, PathElement::Point(64%,33%),
+                PathElement::Line, PathElement::Point(88%,13%), PathElement::Line, PathElement::Point(91%,59%),
+                PathElement::Cubic(94%,89%,65%,95%), PathElement::Point(50%,95%),
+                PathElement::Cubic(25%,95%,6%,83%), PathElement::Point(7%,64%), PathElement::Close]/>
+            <Rectangle class="silver" width=100% height=100% corner_radius=4/>
+        </Group>
+        <Path class="stock" width=100% height=100% stroke={paint: rgb(122,122,122), width: 1px, material: {Material::unlit()}}
+            elements=[PathElement::Point(0%,32%), PathElement::Line, PathElement::Point(9%,0%), PathElement::Line,
+                PathElement::Point(100%,0%), PathElement::Line, PathElement::Point(100%,100%), PathElement::Line,
+                PathElement::Point(9%,100%), PathElement::Line, PathElement::Point(0%,68%), PathElement::Close]/>
     </Group>
 </Group>
-@settings { @mount: mount }

@@ -1,0 +1,27 @@
+<Group width=100% height=100%>
+    <ImportSettings><InstrumentInk light_mode={self.light_mode}/></ImportSettings>
+    <Group x=26px y=10px width=235px height=95px>
+        <Group x={(12 + 196 * self.travel)px} y={(18 + 60 * self.travel)px} width=22px height=24px>
+            if self.travel < 0.32 {
+                <Path class="ink" width=100% height=100% stroke={paint: WHITE, width: 1px, material: {Material::unlit()}} elements=[PathElement::Point(1px,1px), PathElement::Line, PathElement::Point(2px,20px), PathElement::Line, PathElement::Point(7px,15px), PathElement::Line, PathElement::Point(12px,23px), PathElement::Line, PathElement::Point(15px,21px), PathElement::Line, PathElement::Point(10px,13px), PathElement::Line, PathElement::Point(17px,12px), PathElement::Close]/>
+            } else {
+                <Group rotate={self.travel < 0.77 ? 0deg : -43deg} x=9px y=9px anchor=50% width=13px height=21px>
+                    <Rectangle class="ink" x=5px width=3px height=21px/>
+                    if self.travel < 0.77 {
+                        <Rectangle class="ink" width=13px height=3px/>
+                        <Rectangle class="ink" y=18px width=13px height=3px/>
+                    } else {
+                        <Path class="ink" width=100% height=100% elements=[PathElement::Point(0px,7px), PathElement::Line, PathElement::Point(6px,0px), PathElement::Line, PathElement::Point(13px,7px), PathElement::Close, PathElement::Point(0px,14px), PathElement::Line, PathElement::Point(13px,14px), PathElement::Line, PathElement::Point(6px,21px), PathElement::Close]/>
+                    }
+                </Group>
+            }
+        </Group>
+        <Text class="imprint" x=64px y=40px width=113px height=18px style={font: "Georgia" font_size: 14px fill: rgb(48,48,48) align_horizontal: TextAlignHorizontal::Center}>Heron Bay</Text>
+        <Rectangle class="stock" x=64px y=38px width=113px height=22px corner_radius=2/>
+        <Path class="pencil" width=100% height=100% elements=[PathElement::Point(198px,83px), PathElement::Line, PathElement::Point(215px,66px), PathElement::Empty, PathElement::Point(206px,83px), PathElement::Line, PathElement::Point(215px,74px)]/>
+        <Text class="imprint" x=10px y=4px width=65px height=14px>PL.  07</Text>
+        <Path class="silver" width=100% height=100% elements=[PathElement::Point(28px,17px), PathElement::Line, PathElement::Point(187px,17px), PathElement::Cubic(154px,22px,148px,17px), PathElement::Point(128px,31px), PathElement::Cubic(103px,44px,75px,27px), PathElement::Point(65px,54px), PathElement::Cubic(53px,74px,42px,68px), PathElement::Point(28px,78px), PathElement::Close]/>
+        <Rectangle class="pencil" x=26px y=15px width=191px height=68px/>
+        <Rectangle class="stock" width=100% height=100% corner_radius=3/>
+    </Group>
+</Group>
