@@ -50,6 +50,8 @@ pub struct HomePage {
 
 impl HomePage {
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
+        ctx.declare_row_height("authoring_row", crate::authoring_section::HEIGHT_SOURCE)
+            .expect("authoring row measures its content stack");
         ctx.declare_projected_height("runtime_row", crate::runtime_section::HEIGHT_SOURCE)
             .expect("Paxflix row projects the runtime content stack");
         ctx.declare_projected_height("gallery_row", crate::feature_gallery::HEIGHT_SOURCE)

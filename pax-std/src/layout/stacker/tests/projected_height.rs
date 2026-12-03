@@ -55,7 +55,7 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
             })
             .last()
     }
-    let run = |staged| {
+    let run = |staged, slotted| {
         let w = px(100);
         let row_height = px(80);
         let mut text_args = sized(primitive_args(vec![]), w.clone(), LocalProperty::new(None));
@@ -100,30 +100,37 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
             vec![pax_runtime::Handler::new_component_handler(unmounted)],
         );
         provider_args.handler_registry = Some(Rc::new(RefCell::new(handlers)));
-        let provider = ComponentInstance::instantiate(provider_args);
         let selected = LocalProperty::new(Numeric::I64(0));
-        let selection = selected.clone();
-        let mut slot = primitive_args(vec![]);
-        slot.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, n| {
-            n.is_none().then(|| {
-                Rc::new(RefCell::new(
-                    Slot {
-                        index: selection.clone(),
-                        ..Default::default()
-                    }
-                    .to_pax_any(),
-                ))
-            })
-        }));
-        let mut host = named(
-            sized(
-                component_args(vec![SlotInstance::instantiate(slot)]),
-                w.clone(),
-                row_height.clone(),
-            ),
-            "row",
-        );
-        host.children = Some(RefCell::new(vec![provider.clone(), provider]));
+        let host = if slotted {
+            let provider = ComponentInstance::instantiate(provider_args);
+            let selection = selected.clone();
+            let mut slot = primitive_args(vec![]);
+            slot.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, n| {
+                n.is_none().then(|| {
+                    Rc::new(RefCell::new(
+                        Slot {
+                            index: selection.clone(),
+                            ..Default::default()
+                        }
+                        .to_pax_any(),
+                    ))
+                })
+            }));
+            // A private ID in the host must not shadow the projected source.
+            let private_copy = TestLeaf::instantiate(named(primitive_args(vec![]), "copy"));
+            let mut args = component_args(vec![SlotInstance::instantiate(slot), private_copy]);
+            args.children = Some(RefCell::new(vec![provider.clone(), provider]));
+            args
+        } else {
+            // This row declares no slot. A caller's unused child can still
+            // declare a private ID that coincides with the row's own source.
+            let unused = TestLeaf::instantiate(named(primitive_args(vec![]), "copy"));
+            provider_args.children = Some(RefCell::new(vec![
+                ComponentInstance::instantiate(component_args(vec![unused])),
+            ]));
+            provider_args
+        };
+        let host = named(sized(host, w.clone(), row_height.clone()), "row");
         let flow = StackerInstance::instantiate(sized(
             stacker_args_with(
                 vec![
@@ -157,7 +164,11 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
         let mut pending = generation(ctx.take_native_messages());
         let mut clock = 0.;
         if staged {
-            node_ctx.declare_projected_height("row", "copy").unwrap();
+            if slotted {
+                node_ctx.declare_projected_height("row", "copy").unwrap();
+            } else {
+                node_ctx.declare_row_height("row", "copy").unwrap();
+            }
             for _ in 0..1000 {
                 engine.service_startup(0., || 0.);
                 if engine.accept_startup_measurements() {
@@ -189,7 +200,12 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
         }
         let flow = root.children.get()[0].clone();
         let rows = flow.children.get();
-        let stack = rows[1].children.get()[0].children.get()[0].children.get()[0].clone();
+        let first = rows[1].children.get()[0].clone();
+        let stack = if slotted {
+            first.children.get()[0].children.get()[0].clone()
+        } else {
+            first
+        };
         let text = stack.children.get()[0].clone();
         let old = pending.expect("native host received first wrapping request");
         let measured = stack.measured_size.clone();
@@ -266,6 +282,13 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
         }
         let pos = |i: usize| rows[i].container_frame.get().unwrap().transform.m[5];
         let answer = (measured.get().unwrap().1, pos(2), pos(3));
+        if !slotted {
+            engine.unmount();
+            HOOKS.with_borrow(|log| {
+                assert_eq!(log.as_slice(), &[(rows[1].id.0, true), (rows[1].id.0, false)]);
+            });
+            return answer;
+        }
         // Switch slots with a font measurement in flight. Both projected
         // components share a template and own different native lifetimes.
         text_instance.handle_native_interrupt(
@@ -328,9 +351,11 @@ fn projected_height_waits_for_current_wrapping_feedback_and_places_both_follower
         });
         answer
     };
-    let reference = run(false);
-    assert_eq!(reference, (162., 362., 472.));
-    assert_eq!(run(true), reference);
+    for slotted in [true, false] {
+        let reference = run(false, slotted);
+        assert_eq!(reference, (162., 362., 472.));
+        assert_eq!(run(true, slotted), reference);
+    }
 }
 
 #[test]

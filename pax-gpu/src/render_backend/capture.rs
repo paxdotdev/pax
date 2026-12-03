@@ -428,12 +428,12 @@ impl RenderBackend<'_> {
                 });
                 let view = texture.create_view(&Default::default());
                 let multisampled_target = (self.sample_count > 1).then(|| {
-                    let (texture, view) = create_multisampled_framebuffer(
+                    create_multisampled_framebuffer(
                         &self.device,
-                        &self.surface_config,
+                        &texture,
                         self.sample_count,
-                    );
-                    Attachment::new(texture, view, &self.attachment_uses)
+                        &self.attachment_uses,
+                    )
                 });
                 CaptureTarget {
                     texture,

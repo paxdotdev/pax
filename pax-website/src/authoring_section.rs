@@ -3,6 +3,7 @@ use increment_cube::IncrementCube;
 use pax_kit::*;
 
 #[pax]
+#[has_helpers]
 #[file("authoring_section.pax")]
 pub struct AuthoringSection {
     pub light_mode: Property<bool>,
@@ -14,6 +15,32 @@ pub struct AuthoringSection {
     pub source_open: Property<bool>,
     pub demo_open: Property<bool>,
     pub cube_count: Property<u64>,
+}
+
+pub(crate) const HEIGHT_SOURCE: &str = "authoring_content";
+
+fn demo_heights(compact: bool) -> &'static [i64] {
+    if compact {
+        // The compact branch stacks the cube, source viewer, and expand button.
+        &[360, 330, 44]
+    } else {
+        &[520]
+    }
+}
+
+#[helpers]
+impl AuthoringSection {
+    pub fn content_sizes(compact: bool) -> Vec<Option<Size>> {
+        let demo_height: i64 = demo_heights(compact).iter().sum();
+        vec![None, Some(Size::Pixels(demo_height.into()))]
+    }
+
+    pub fn demo_sizes(compact: bool) -> Vec<Option<Size>> {
+        demo_heights(compact)
+            .iter()
+            .map(|&height| Some(Size::Pixels(height.into())))
+            .collect()
+    }
 }
 
 impl AuthoringSection {
@@ -32,7 +59,7 @@ impl AuthoringSection {
             self._height_bound
                 .set(crate::section_layout::bind_height_with_padding(
                     ctx,
-                    "authoring_content",
+                    HEIGHT_SOURCE,
                     &self.content_height,
                     &Property::new(0.0),
                 ));

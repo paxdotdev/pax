@@ -697,8 +697,27 @@ fn mount_lead_tracks_the_active_heading_and_keeps_the_tile_region() {
     );
     scene.direction = [0, 0];
     scene.hosts.get_mut(&1).unwrap().travel = [0., 0.];
+    assert_eq!(owner_band(&scene, -140., 0.), Tier::Remote);
     assert_eq!(
-        owner_band(&scene, -150., 0.),
-        owner_band(&scene, -150., MOUNT_LEAD_VIEWPORTS)
+        owner_band(&scene, -140., MOUNT_LEAD_VIEWPORTS),
+        Tier::OtherWarm
     );
+    assert_eq!(
+        owner_band(&scene, 240., MOUNT_LEAD_VIEWPORTS),
+        Tier::OtherWarm
+    );
+    assert_eq!(owner_band(&scene, 254., MOUNT_LEAD_VIEWPORTS), Tier::Remote);
+    // At the start, the entire extra viewport of mounting lead is available ahead.
+    scene.hosts.get_mut(&1).unwrap().offset[1] = 0.;
+    assert_eq!(owner_band(&scene, 350., 0.), Tier::Remote);
+    let mut r = Rig::new(scene);
+    r.entry(10, 1, 20., 350.);
+    r.entry(11, 1, 20., 402.);
+    // This item needs both an outer scroll and a horizontal scroll inside its shelf.
+    r.entry(12, 2, 120., 145.);
+    r.expect(10, Tier::OtherWarm);
+    r.delete(10);
+    r.expect(12, Tier::NestedWarm);
+    r.delete(12);
+    r.expect(11, Tier::Remote);
 }

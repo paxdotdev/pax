@@ -28,11 +28,16 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
             moves.push(RawMove { tier, vector });
         }
     };
+    let stationary_width = if active && heading == [0, 0] {
+        2. * scene.safety + MOUNT_LEAD_VIEWPORTS
+    } else {
+        2. * scene.safety
+    };
     for i in 0..2 {
-        // Position a two-radius interval inside the scrollable range.
+        // Position the whole stationary interval inside the scrollable range.
         let range = (h.content[i] - h.viewport[i]).max(0.);
         let position = (h.offset[i] - h.origin[i]).clamp(0., range);
-        let width = (2. * scene.safety * h.viewport[i]).min(range);
+        let width = (stationary_width * h.viewport[i]).min(range);
         let low = (position - width / 2.).clamp(0., range - width);
         for sign in [-1i8, 1] {
             let in_front = heading[i] == sign;

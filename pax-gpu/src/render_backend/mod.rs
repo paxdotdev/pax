@@ -93,7 +93,7 @@ mod effect_cells;
 mod effects;
 use anyhow::{anyhow, Context};
 use bytemuck::Pod;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 #[cfg(any(target_os = "ios", target_os = "macos"))]
 use std::ffi::c_void;
@@ -910,7 +910,7 @@ pub struct RenderBackend<'w> {
     #[cfg(test)]
     pub(crate) source_domain_entries: u64,
     pub(crate) alpha_masks: alpha_mask::AlphaMasks,
-    multisampled_target: Option<Attachment>,
+    multisampled_target: OnceCell<Attachment>,
     sample_count: u32,
     clear_color: wgpu::Color,
     active_frame: Option<ActiveFrame>,
@@ -1913,7 +1913,7 @@ impl<'w> RenderBackend<'w> {
             lighting_buffer,
             globals,
             index_count: 0,
-            multisampled_target: None,
+            multisampled_target: OnceCell::new(),
             sample_count,
             clear_color: surface_clear_color(alpha_mode),
             active_frame: None,
@@ -2056,8 +2056,7 @@ impl<'w> RenderBackend<'w> {
 
     /// Current stencil clip depth.
     pub fn get_clip_depth(&mut self) -> u32 {
-        let (_, depth) = self.stencil_renderer.get_stencil();
-        depth
+        self.stencil_renderer.clip_depth()
     }
 
     /// Resize both the physical surface and logical viewport.
@@ -2115,16 +2114,7 @@ impl<'w> RenderBackend<'w> {
         }
         self.stencil_renderer.resize(&self.device, width, height);
         self.target.configure(&self.device, &self.surface_config);
-        self.multisampled_target = if self.sample_count > 1 {
-            let (texture, view) = create_multisampled_framebuffer(
-                &self.device,
-                &self.surface_config,
-                self.sample_count,
-            );
-            Some(Attachment::new(texture, view, &self.attachment_uses))
-        } else {
-            None
-        };
+        self.multisampled_target.take();
     }
 
     /// Update logical viewport uniforms without reallocating the surface.
@@ -3494,7 +3484,7 @@ impl<'w> RenderBackend<'w> {
                 } else {
                     stencil::PreparedStencilSync::default()
                 };
-                let stencil_reference = self.stencil_renderer.get_stencil().1;
+                let stencil_reference = self.stencil_renderer.clip_depth();
                 let scissor = physical_scissor_rect(
                     segment.scissor,
                     self.globals.dpr,
@@ -3624,7 +3614,7 @@ impl<'w> RenderBackend<'w> {
                     self.stencil_renderer
                         .encode_stencil_pass(&mut encoder, &prepared);
                 }
-                let stencil_reference = self.stencil_renderer.get_stencil().1;
+                let stencil_reference = self.stencil_renderer.clip_depth();
                 let run_start = segment_index;
                 segment_index += 1;
                 while segment_index < batch.segments.len() {
@@ -3925,7 +3915,7 @@ impl<'w> RenderBackend<'w> {
         // Presentation and screenshot copies consume single-sample pixels. Keep
         // this after all color writes (including clear-only frames) and before
         // either consumer; finishing/yielding an encoder does not need a resolve.
-        let resolve_surface = self.multisampled_target.is_some()
+        let resolve_surface = self.multisampled_target.get().is_some()
             && self
                 .active_frame
                 .as_ref()
@@ -3941,7 +3931,7 @@ impl<'w> RenderBackend<'w> {
                 frame.color_resolve.encode(
                     &mut encoder,
                     &frame.view,
-                    self.multisampled_target.as_ref(),
+                    self.multisampled_target.get(),
                 );
             }
             if resolve_mirror {
@@ -3975,7 +3965,7 @@ impl<'w> RenderBackend<'w> {
         if let RenderTarget::Texture(Some(texture)) = &self.target {
             output.add(texture);
         }
-        if let Some(target) = &self.multisampled_target {
+        if let Some(target) = self.multisampled_target.get() {
             output.add(target.texture());
         }
         let buffers: u64 = [
@@ -4010,7 +4000,7 @@ impl<'w> RenderBackend<'w> {
     pub(crate) fn present_queued_frame(&mut self) {
         if let Some(screen_surface) = self.active_frame.take() {
             debug_assert!(
-                self.multisampled_target.is_none() || !screen_surface.color_resolve.needs_resolve(),
+                self.multisampled_target.get().is_none() || !screen_surface.color_resolve.needs_resolve(),
                 "presentation must follow the frame's color resolve"
             );
             if let Some(surface) = screen_surface.surface {
@@ -4076,8 +4066,16 @@ impl<'w> RenderBackend<'w> {
             .active_frame
             .as_ref()
             .expect("active frame should exist after acquisition");
-        frame.color_resolve
-            .write_view(&frame.view, self.multisampled_target.as_ref())
+        // A prepared tile can go its entire lifetime without a color pass.
+        // A nested capture may have changed the logical domain; match the actual output.
+        let multisampled = (self.sample_count > 1).then(|| {
+            self.multisampled_target.get_or_init(|| {
+                create_multisampled_framebuffer(
+                    &self.device, &frame.texture, self.sample_count, &self.attachment_uses,
+                )
+            })
+        });
+        frame.color_resolve.write_view(&frame.view, multisampled)
     }
 
     fn current_color_write_view(&self) -> TextureView {
@@ -4119,16 +4117,11 @@ impl<'w> RenderBackend<'w> {
             view_formats: &[self.surface_config.format],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let multisampled_target = if self.sample_count > 1 {
-            let (texture, view) = create_multisampled_framebuffer(
-                &self.device,
-                &self.surface_config,
-                self.sample_count,
-            );
-            Some(Attachment::new(texture, view, &self.attachment_uses))
-        } else {
-            None
-        };
+        let multisampled_target = (self.sample_count > 1).then(|| {
+            create_multisampled_framebuffer(
+                &self.device, &texture, self.sample_count, &self.attachment_uses,
+            )
+        });
         self.capture_target = Some(CaptureTarget {
             texture,
             view,

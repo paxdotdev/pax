@@ -72,7 +72,7 @@ Call after property effects have settled, as in the engine tick path.
 ##### `inspect_projected_heights`
 <pre><code class="api-signature language-rust ignore">pub fn inspect_projected_heights(&amp;self) -&gt; Vec&lt;HeightObservation&gt;</code></pre>
 
-Observe projected source measurements at a settled tick without mounting
+Observe registered row height sources at a settled tick without mounting
 nodes. A pending native generation leaves the last ordinary layout readable.
 
 ##### `register_startup_measurement`

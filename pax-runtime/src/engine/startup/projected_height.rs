@@ -1,6 +1,5 @@
-//! A flow row can get its height from a component projected through a slot.
-//! Its Rust feedback binding is opaque to the layout graph. Describe that edge
-//! once, then follow only live projection and ordinary intrinsic measurements.
+//! A flow row can take its height from intrinsic content through a Rust binding.
+//! Describe that edge once, then follow the live tree and ordinary measurements.
 use super::{MountKey, StartupAxes, StartupDemand};
 use crate::{api::NodeContext, ExpandedNode, InstanceNodePtr};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -60,6 +59,10 @@ struct Route {
     sources: HashSet<usize>,
     bridged: HashSet<usize>,
 }
+enum HeightSource {
+    Row,
+    Projected,
+}
 impl Route {
     fn add(&mut self, path: &[InstanceNodePtr]) {
         for n in path {
@@ -78,29 +81,51 @@ impl Route {
             }
         }
     }
-    fn prepare(scope: &InstanceNodePtr, row: &str, source: &str) -> Option<Self> {
+    fn prepare(
+        scope: &InstanceNodePtr,
+        row: &str,
+        source: &str,
+        owner: HeightSource,
+    ) -> Option<Self> {
         let mut route = Self::default();
         for row_path in paths(&scope.get_template()?.borrow(), &|n| named(n, row)) {
             let host = row_path.last().unwrap();
-            let projected = host.base().get_instance_children().borrow();
-            for payload in paths(&projected, &|n| {
+            let source_paths = |n: &InstanceNodePtr| {
                 n.get_template()
-                    .is_some_and(|t| !paths(&t.borrow(), &|c| named(c, source)).is_empty())
-            }) {
-                let provider = payload.last().unwrap();
-                for p in paths(&provider.get_template().unwrap().borrow(), &|c| {
-                    named(c, source)
-                }) {
-                    route.sources.insert(key(p.last().unwrap()));
-                    route.add(&p);
+                    .map(|t| paths(&t.borrow(), &|c| named(c, source)))
+                    .unwrap_or_default()
+            };
+            match owner {
+                HeightSource::Row => {
+                    let own = source_paths(host);
+                    if own.is_empty() {
+                        continue;
+                    }
+                    route.add_sources(own);
                 }
-                route.add(&payload);
-                route.bridge(host);
-                route.rows.insert(key(host));
-                route.add(&row_path);
+                HeightSource::Projected => {
+                    let projected = host.base().get_instance_children().borrow();
+                    let payloads = paths(&projected, &|n| !source_paths(n).is_empty());
+                    if payloads.is_empty() {
+                        continue;
+                    }
+                    for payload in payloads {
+                        route.add_sources(source_paths(payload.last().unwrap()));
+                        route.add(&payload);
+                    }
+                    route.bridge(host);
+                }
             }
+            route.rows.insert(key(host));
+            route.add(&row_path);
         }
         (!route.sources.is_empty()).then_some(route)
+    }
+    fn add_sources(&mut self, sources: Vec<Vec<InstanceNodePtr>>) {
+        for path in sources {
+            self.sources.insert(key(path.last().unwrap()));
+            self.add(&path);
+        }
     }
 }
 pub(super) struct Source {
@@ -116,6 +141,24 @@ impl NodeContext {
     /// Register in the declaring component's mount handler. Only selected slot
     /// content participates. The ordinary measurement binding still owns the value.
     pub fn declare_projected_height(&self, row: &str, source: &str) -> Result<(), &'static str> {
+        self.register_height_source(row, source, HeightSource::Projected)
+    }
+
+    /// Register intrinsic content in a vertical Stacker row's own template as
+    /// the source of its Rust-bound pixel height. Call in the parent component's
+    /// mount handler with the authored row ID and the ID of its content stack.
+    /// Later visible rows can then lend their mount priority to that measurement.
+    /// The ordinary binding publishes the measured height and any padding.
+    pub fn declare_row_height(&self, row: &str, source: &str) -> Result<(), &'static str> {
+        self.register_height_source(row, source, HeightSource::Row)
+    }
+
+    fn register_height_source(
+        &self,
+        row: &str,
+        source: &str,
+        owner: HeightSource,
+    ) -> Result<(), &'static str> {
         let Some(scope) = self.expanded_node.upgrade() else {
             return Ok(());
         };
@@ -123,9 +166,14 @@ impl NodeContext {
         if !startup.accepts_mount_input() {
             return Ok(());
         }
-        let route = Route::prepare(&scope.instance_node.borrow(), row, source).ok_or(
-            "projected height requires a named row and a source inside its projected component",
-        )?;
+        let error = match owner {
+            HeightSource::Row => "row height requires a named row and a source in its own template",
+            HeightSource::Projected => {
+                "projected height requires a named row and a source inside its projected component"
+            }
+        };
+        let route =
+            Route::prepare(&scope.instance_node.borrow(), row, source, owner).ok_or(error)?;
         startup
             .height_sources
             .retain(|_, s| s.scope.strong_count() > 0);
@@ -304,7 +352,7 @@ impl crate::RuntimeContext {
         }
         loans
     }
-    /// Observe projected source measurements at a settled tick without mounting
+    /// Observe registered row height sources at a settled tick without mounting
     /// nodes. A pending native generation leaves the last ordinary layout readable.
     pub fn inspect_projected_heights(&self) -> Vec<HeightObservation> {
         let _graph = self.property_graph.enter();

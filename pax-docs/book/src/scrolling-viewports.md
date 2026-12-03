@@ -604,7 +604,10 @@ refreshes those bounds for the next scheduling decision. Paging across the expos
 content the foreground mount allowance, up to 2 ms per grant.
 
 An exposed scroller prepares one local viewport on either side at rest. At
-a content edge the unused distance shifts to the other side. During a pause,
+a content edge the unused distance shifts to the other side. Mounting in the active
+scroller can look one more viewport ahead while moving. At rest it splits
+that extra viewport between the available directions. WebGPU allocates multisample
+color backing on the first color write and depth/stencil on the first pass that needs it. During a pause,
 nearby artwork can draw once admitted, including before the first scroll while
 the current viewport animates. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted

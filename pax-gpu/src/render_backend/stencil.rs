@@ -4,7 +4,7 @@ use super::transform_pages::{self, TransformPages, TRANSFORMS_PER_PAGE};
 use super::{physical_scissor_rect, ScissorRect};
 use bytemuck::{Pod, Zeroable};
 use lyon::tessellation::VertexBuffers;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wgpu::{BufferUsages, Device, Queue, RenderPipeline};
@@ -58,9 +58,8 @@ pub struct StencilRenderer {
     decrement_pipeline: Rc<RenderPipeline>,
     color_stencil_pipeline: Rc<RenderPipeline>,
     color_decrement_pipeline: Rc<RenderPipeline>,
-    stencil_texture: wgpu::Texture,
-    stencil_view: wgpu::TextureView,
-    attachment: Option<Attachment>,
+    device: Device,
+    attachment: OnceCell<StencilAttachment>,
     attachment_uses: Option<AttachmentUses>,
     stencil_layer: u32,
     stencil_geometry_stack: Vec<StencilStackEntry>,
@@ -70,6 +69,11 @@ pub struct StencilRenderer {
     sample_count: u32,
     stencil_bind_group: wgpu::BindGroup,
     transforms: Rc<RefCell<TransformPages>>,
+}
+
+enum StencilAttachment {
+    Batched(Attachment),
+    Standalone(wgpu::TextureView),
 }
 
 #[derive(Clone)]
@@ -90,7 +94,7 @@ pub struct Vertex {
 }
 
 impl StencilRenderer {
-    /// Create the stencil pipelines and backing texture.
+    /// Create the stencil pipelines. The backing texture is allocated on first use.
     #[allow(dead_code)]
     pub fn new(
         device: &Device,
@@ -182,20 +186,13 @@ impl StencilRenderer {
             }],
             label: Some("stencil_bind_group"),
         });
-        let (stencil_texture, stencil_view) =
-            Self::create_stencil_texture(device, width, height, sample_count);
-        let attachment = attachment_uses
-            .as_ref()
-            .map(|uses| Attachment::new(stencil_texture.clone(), stencil_view.clone(), uses));
-
         Self {
             stencil_pipeline: resources.stencil_pipeline,
             decrement_pipeline: resources.decrement_pipeline,
             color_stencil_pipeline: resources.color_stencil_pipeline,
             color_decrement_pipeline: resources.color_decrement_pipeline,
-            stencil_texture,
-            stencil_view,
-            attachment,
+            device: device.clone(),
+            attachment: OnceCell::new(),
             attachment_uses,
             width,
             height,
@@ -396,15 +393,8 @@ impl StencilRenderer {
             return;
         }
 
-        (self.stencil_texture, self.stencil_view) =
-            Self::create_stencil_texture(device, width, height, self.sample_count);
-        self.attachment = self.attachment_uses.as_ref().map(|uses| {
-            Attachment::new(
-                self.stencil_texture.clone(),
-                self.stencil_view.clone(),
-                uses,
-            )
-        });
+        self.attachment.take();
+        self.device = device.clone();
         self.width = width;
         self.height = height;
         // The replacement attachment has no increments to undo.
@@ -706,6 +696,15 @@ impl StencilRenderer {
         (self.attachment_view(), self.stencil_layer)
     }
 
+    pub(super) fn clip_depth(&self) -> u32 {
+        self.stencil_layer
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_attachment(&self) -> bool {
+        self.attachment.get().is_some()
+    }
+
     pub(crate) fn stencil_view_clone(&self) -> wgpu::TextureView {
         self.attachment_view().clone()
     }
@@ -713,9 +712,17 @@ impl StencilRenderer {
     fn attachment_view(&self) -> &wgpu::TextureView {
         // The backend supplies a batch lifetime. Standalone low-level users keep
         // wgpu's normal handle lifetime because they own their own submission API.
-        self.attachment
-            .as_ref()
-            .map_or(&self.stencil_view, Attachment::view)
+        match self.attachment.get_or_init(|| {
+            let (texture, view) =
+                Self::create_stencil_texture(&self.device, self.width, self.height, self.sample_count);
+            match &self.attachment_uses {
+                Some(uses) => StencilAttachment::Batched(Attachment::new(texture, view, uses)),
+                None => StencilAttachment::Standalone(view),
+            }
+        }) {
+            StencilAttachment::Batched(attachment) => attachment.view(),
+            StencilAttachment::Standalone(view) => view,
+        }
     }
 
     pub fn clear(&mut self, device: &Device, queue: &Queue) {

@@ -313,6 +313,15 @@ in this component. `source` is an ID inside the projected component.
 Register in the declaring component's mount handler. Only selected slot
 content participates. The ordinary measurement binding still owns the value.
 
+##### `declare_row_height`
+<pre><code class="api-signature language-rust ignore">pub fn declare_row_height(&amp;self, row: &amp;str, source: &amp;str) -&gt; Result&lt;(), &amp;&#39;static str&gt;</code></pre>
+
+Register intrinsic content in a vertical Stacker row's own template as
+the source of its Rust-bound pixel height. Call in the parent component's
+mount handler with the authored row ID and the ID of its content stack.
+Later visible rows can then lend their mount priority to that measurement.
+The ordinary binding publishes the measured height and any padding.
+
 ##### `route_presentation`
 <pre><code class="api-signature language-rust ignore">pub fn route_presentation(&amp;self) -&gt; Option&lt;RoutePresentation&gt;</code></pre>
 

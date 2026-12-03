@@ -225,6 +225,15 @@ them in per-frame handlers. Startup slices do not repeat `@mount`, `@tick`, or
 `NodeInterface::measured_size_property()` and wait for `Some(size)`, rather than
 treating provisional layout bounds as measured content.
 
+A vertical autosizing Stacker can use measured content to place later rows
+during first-viewport mounting. In the parent’s mount handler, use
+`ctx.declare_row_height("authoring_row", "authoring_content")` for a row
+and measuring stack in the same template, or
+`ctx.declare_projected_height("preview_row", "content_stack")` when the
+measuring stack belongs to a slotted component. Keep the ordinary height
+binding and padding. Known row sizes in `Stacker.sizes` let the scheduler
+leave their unrelated descendants queued while measuring earlier rows.
+
 On the WebGPU first-viewport path, newly added native text and canvas artwork
 can appear on different frames while a component is mounting. Once presented,
 placement and hit geometry follow the displayed scene. Wrap a card in one `Link`

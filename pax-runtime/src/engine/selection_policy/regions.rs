@@ -42,13 +42,20 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
             }),
         );
     }
+    // At rest, divide the mount lead between the two possible directions.
+    // stationary_reach transfers unused room to the other side at a scroll limit.
+    let radius = if active && !moving {
+        s.safety + lead_viewports / 2.
+    } else {
+        s.safety
+    };
     for i in 0..2 {
         let near = crate::engine::surface_preparation::stationary_reach(
             h.offset[i],
             h.origin[i],
             h.content[i],
             h.viewport[i],
-            s.safety * h.viewport[i],
+            radius * h.viewport[i],
         );
         for sign in [-1i8, 1] {
             let mut local = [0., 0.];

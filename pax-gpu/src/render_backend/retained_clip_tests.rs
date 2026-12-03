@@ -340,6 +340,83 @@ fn opaque_scope_batching_matches_split_pass_pixels() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn prepared_tile_allocates_attachments_on_first_partial_paint_after_resize() {
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let mut tile =
+        RenderBackend::to_texture(surface.shared_context(), TextureFormat::Rgba8Unorm, config())
+            .unwrap();
+    let device = tile.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    assert_eq!(tile.sample_count, 4);
+
+    let assert_prepared = |tile: &mut RenderBackend| {
+        assert_eq!(tile.get_clip_depth(), 0);
+        assert!(tile.multisampled_target.get().is_none());
+        assert!(!tile.stencil_renderer.has_attachment());
+    };
+    assert_prepared(&mut tile);
+    tile.resize(48, 40);
+    assert_prepared(&mut tile);
+    assert!(tile.take_pending_command_buffers().is_empty());
+
+    let partial = |tile: &mut RenderBackend, x: f32, rgba: [u8; 4]| {
+        let (texture, _) = tile.create_cached_texture("tile test", x as u64, &rgba, 1, 1);
+        let draw = tile.create_image_draw(
+            "tile test".into(),
+            Transform2D::identity(),
+            Box2D::new(point(x, 4.), point(x + 8., 12.)),
+            1.0,
+        );
+        tile.draw_retained_batch_runs(&[RetainedBatchRun {
+            alpha_mask: None,
+            stencil_index: 0,
+            scissor: None,
+            draws: vec![RetainedDraw::Image { texture: &texture, draw: &draw }],
+        }]);
+    };
+    let capture = |tile: &mut RenderBackend, id| {
+        tile.request_screenshot_capture(id);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        tile.take_screenshot_capture(id).unwrap()
+    };
+    partial(&mut tile, 4., [255, 0, 0, 255]);
+    assert!(tile.stencil_renderer.has_attachment());
+    let old = tile.multisampled_target.get().unwrap().texture().clone();
+    assert_eq!((old.width(), old.height(), old.sample_count()), (48, 40, 4));
+    let first = capture(&mut tile, 1);
+    assert_pixel(&first, 6, 6, [255, 0, 0, 255]);
+    assert_pixel(&first, 30, 20, [0; 4]);
+    partial(&mut tile, 16., [0, 0, 255, 255]);
+    let second = capture(&mut tile, 2);
+    assert_pixel(&second, 6, 6, [255, 0, 0, 255]);
+    assert_pixel(&second, 18, 6, [0, 0, 255, 255]);
+
+    // Both old attachments are still referenced by unsubmitted clear and resolve commands.
+    tile.clear();
+    tile.finish_frame();
+    let detached = tile.take_pending_command_buffers();
+    assert!(!detached.is_empty());
+    tile.resize(40, 32);
+    assert_prepared(&mut tile);
+    tile.submit_command_buffers(detached);
+    partial(&mut tile, 24., [0, 255, 0, 255]);
+    let new = tile.multisampled_target.get().unwrap().texture();
+    assert_ne!(&old, new);
+    assert_eq!((new.width(), new.height(), new.sample_count()), (40, 32, 4));
+    let resized = capture(&mut tile, 3);
+    assert_pixel(&resized, 6, 6, [0; 4]);
+    assert_pixel(&resized, 26, 6, [0, 255, 0, 255]);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn color_resolve_presentation_mirror_reuse_and_resize() {
     for mirror in [false, true] {
         let layer = MetalLayer::new();
@@ -361,6 +438,8 @@ fn color_resolve_presentation_mirror_reuse_and_resize() {
         backend.request_screenshot_capture(1);
         backend.finish_frame();
         backend.finish_frame();
+        assert!(backend.multisampled_target.get().is_some());
+        assert!(!backend.stencil_renderer.has_attachment());
         assert_eq!(
             backend
                 .active_frame
@@ -920,14 +999,7 @@ fn attachment_retirement_source_resize_capture_eviction_and_shutdown() {
     // stencil. Bounded capture attachments can retire before submission.
     for margin in [2., 12., 0., 8.] {
         assert!(backend.begin_source_domain(margin));
-        assert_eq!(
-            backend
-                .stencil_renderer
-                .stencil_view_clone()
-                .texture()
-                .width(),
-            32
-        );
+        assert!(!backend.stencil_renderer.has_attachment());
         backend.capture_is_cached(key, 0);
         let bounds = ScissorRect {
             min_x: 4.,
@@ -936,8 +1008,11 @@ fn attachment_retirement_source_resize_capture_eviction_and_shutdown() {
             max_y: 20.,
         };
         assert!(backend.begin_bounded_capture(bounds));
+        assert!(backend.stencil_renderer.has_attachment());
         backend.end_capture(key, 0, bounds);
         backend.end_source_domain();
+        assert!(!backend.stencil_renderer.has_attachment());
+        assert!(backend.multisampled_target.get().is_none());
     }
     backend.retain_captures(&HashSet::new());
     let batch = backend.take_pending_command_buffers();
@@ -4179,7 +4254,7 @@ fn shader_effect_pixels_clip_cache_and_tile_halo() {
         .unwrap();
         if !multisampling {
             assert_eq!(backend.sample_count, 1);
-            assert!(backend.multisampled_target.is_none());
+            assert!(backend.multisampled_target.get().is_none());
         }
         let device = backend.device.clone();
         let mut renderer = WgpuRenderer::new(backend);

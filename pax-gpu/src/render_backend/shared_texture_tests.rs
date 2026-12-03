@@ -236,19 +236,11 @@ fn shared_context_resources_survive_surface_resize_and_remain_device_local() {
         (32, 32),
         "logical sizing is not backing sizing"
     );
-    let attachment = a
-        .multisampled_target
-        .as_ref()
-        .map(|target| target.texture().clone());
+    assert!(a.multisampled_target.get().is_none());
     a.resize_surface(64, 48);
     assert_eq!(a.surface_size(), (64, 48));
     assert_eq!(b.surface_size(), (32, 32));
-    if let Some(attachment) = attachment {
-        assert_ne!(
-            &attachment,
-            a.multisampled_target.as_ref().unwrap().texture()
-        );
-    }
+    assert!(a.multisampled_target.get().is_none());
     assert_eq!(&neutral, a.alpha_masks.bind_group(None));
     assert!(Rc::ptr_eq(&empty, &a.empty_mesh_page));
     let mut renderer = WgpuRenderer::new(a);
