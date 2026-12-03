@@ -1517,6 +1517,11 @@ impl<'w> WgpuRenderer<'w> {
 
     fn flush_internal(&mut self, defer_submit: bool) {
         self.resource_churn_stats.flushes += 1;
+        #[cfg(feature = "shaders")]
+        for recording in &mut self.effect_recordings {
+            // An explicit flush inside a replay must paint the intermediate source.
+            self.scene_dirty |= std::mem::take(&mut recording.check_damage_after_replay);
+        }
         // A caller can explicitly draw while recording an effect. That draw
         // observes the current plane and becomes the baseline for its end.
         #[cfg(all(feature = "shaders", feature = "3d"))]

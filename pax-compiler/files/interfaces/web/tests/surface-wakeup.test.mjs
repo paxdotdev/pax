@@ -14,6 +14,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
     let pool, pending = false, settled = true, exhausted = false, warm = false, duringRender, time = 0, renderCost = 0;
     let browserScroll = 0, observedScroll = 0, publishedScroll = 0;
     class Pool {
+        textFeedbackRevision = 0;
         constructor() { pool = this; }
         attach() {}
         presentationCoverage() { return {signature: 'visible', required: new Set()}; }
@@ -33,6 +34,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
         recordSurfaceCompletionRequest() {}
         recordSurfacePresentation() {}
         finishTextFrame() {}
+        publishInitialText() {}
     }
     class Channel {
         port1 = {};

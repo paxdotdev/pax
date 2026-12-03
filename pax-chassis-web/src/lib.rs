@@ -308,6 +308,8 @@ impl std::ops::Drop for PaxChassisWeb {
 pub struct InterruptResult {
     pub prevent_default: bool,
     pub wheel_cancellable: bool,
+    #[wasm_bindgen(readonly, getter_with_clone)]
+    pub navigation: JsValue,
 }
 
 #[derive(pax_message::serde::Serialize)]
@@ -871,6 +873,7 @@ impl PaxChassisWeb {
         &mut self,
         native_interrupt: JsValue,
         additional_payload: &JsValue,
+        browser_activation: Option<bool>,
     ) -> InterruptResult {
         let x = native_interrupt_from_js(native_interrupt);
         let _scope = if !startup_feedback(&x) || matches!(x, NativeInterrupt::ScrollerPosition(_)) {
@@ -880,6 +883,7 @@ impl PaxChassisWeb {
                     return InterruptResult {
                         prevent_default: false,
                         wheel_cancellable: false,
+                        navigation: JsValue::UNDEFINED,
                     }
                 }
             }
@@ -913,10 +917,23 @@ impl PaxChassisWeb {
             return InterruptResult {
                 prevent_default: true,
                 wheel_cancellable: false,
+                navigation: JsValue::UNDEFINED,
             };
         }
         let settles_viewport = startup_layout_feedback(&x);
-        let result = self.dispatch_interrupt(x, additional_payload);
+        let result = if browser_activation == Some(true)
+            && matches!(x, NativeInterrupt::Tap(_) | NativeInterrupt::Click(_))
+        {
+            let context = Rc::clone(&self.engine.borrow().runtime_context);
+            let (mut result, navigation) = context
+                .capture_activation_navigation(|| self.dispatch_interrupt(x, additional_payload));
+            if !navigation.is_empty() {
+                result.navigation = js_value_serde::to_value(&navigation);
+            }
+            result
+        } else {
+            self.dispatch_interrupt(x, additional_payload)
+        };
         if settles_viewport {
             self.engine.borrow_mut().request_startup_settlement();
         }
@@ -1750,6 +1767,7 @@ impl PaxChassisWeb {
         InterruptResult {
             prevent_default,
             wheel_cancellable,
+            navigation: JsValue::UNDEFINED,
         }
     }
 
@@ -3096,6 +3114,8 @@ fn native_interrupt_from_js(value: JsValue) -> NativeInterrupt {
             scroll_y: js_f64(&payload, "scroll_y"),
             presentation_scroll_x: js_optional_f64(&payload, "presentation_scroll_x"),
             presentation_scroll_y: js_optional_f64(&payload, "presentation_scroll_y"),
+            scroll_revision_x: js_optional_u32(&payload, "scroll_revision_x"),
+            scroll_revision_y: js_optional_u32(&payload, "scroll_revision_y"),
         })
     } else if let Some(payload) = js_variant(&value, "BrowserConfig") {
         NativeInterrupt::BrowserConfig(BrowserConfigInterruptArgs {

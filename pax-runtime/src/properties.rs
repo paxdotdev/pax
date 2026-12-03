@@ -3358,6 +3358,24 @@ impl RuntimeContext {
         std::mem::take(&mut *messages)
     }
 
+    /// Return navigation requested during one synchronous browser activation.
+    /// Older requests and scene patches retain their normal delivery order.
+    pub fn capture_activation_navigation<T>(
+        &self,
+        dispatch: impl FnOnce() -> T,
+    ) -> (T, Vec<NativeMessage>) {
+        let start = borrow!(self.messages).len();
+        let result = dispatch();
+        let mut messages = borrow_mut!(self.messages);
+        let start = start.min(messages.len());
+        let navigation = messages
+            .extract_if(start.., |message| {
+                matches!(message, NativeMessage::Navigate(_))
+            })
+            .collect();
+        (result, navigation)
+    }
+
     pub fn globals(&self) -> Globals {
         (**borrow!(self.globals)).clone()
     }
@@ -3577,6 +3595,40 @@ fn clean_symbol(symbol: &str) -> std::borrow::Cow<'_, str> {
     } else {
         name.into()
     }
+}
+
+#[cfg(test)]
+#[test]
+fn activation_collects_only_its_navigation_in_handler_order() {
+    use pax_runtime_api::{Platform, OS};
+    let engine = crate::test_support::empty_engine(
+        (100.0, 100.0),
+        Platform::Web,
+        OS::Mac,
+        Box::new(|| 0),
+        Default::default(),
+    );
+    let context = &engine.runtime_context;
+    let navigate = |url: &str| {
+        NativeMessage::Navigate(pax_message::NavigationPatch {
+            url: url.into(),
+            target: "new".into(),
+        })
+    };
+    context.enqueue_native_message(navigate("/previous"));
+    let (_, immediate) = context.capture_activation_navigation(|| {
+        context.enqueue_native_message(NativeMessage::ButtonDelete(3));
+        context.enqueue_native_message(navigate("/first"));
+        context.enqueue_native_message(NativeMessage::ButtonDelete(4));
+        context.enqueue_native_message(navigate("/second"));
+    });
+    assert!(
+        matches!(immediate.as_slice(), [NativeMessage::Navigate(a), NativeMessage::Navigate(b)]
+        if a.url == "/first" && b.url == "/second")
+    );
+    assert!(matches!(context.take_native_messages().as_slice(),
+        [NativeMessage::Navigate(a), NativeMessage::ButtonDelete(3), NativeMessage::ButtonDelete(4)]
+        if a.url == "/previous"));
 }
 
 #[cfg(test)]

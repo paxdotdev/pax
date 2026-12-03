@@ -27,8 +27,8 @@ impl EffectCapture {
 pub(super) struct EffectRecording {
     clips: Vec<ClipReference>,
     saves: Vec<SceneStateSave>,
-    #[cfg(feature = "3d")]
     pub(super) owner: u32,
+    pub(super) check_damage_after_replay: bool,
     #[cfg(feature = "3d")]
     pub(super) previous_depth: Option<pax_runtime_api::DepthPlane>,
 }
@@ -142,6 +142,20 @@ impl WgpuRenderer<'_> {
             }
             _ => true,
         };
+        // A private, previously culled root can move together with its source.
+        // Decide damage after replay, when the new overflowing child bounds are known.
+        let check_damage_after_replay = !self.scene_dirty
+            && old.is_some_and(|old| {
+                old.projection != projection && old.children == children && !old.shared_sources
+            })
+            && matches!(self.scene.get(&id), Some(RetainedNode::Effect(node)) if !node.visible)
+            && self.effect_recordings.is_empty()
+            && !self.effect_nodes.contains_key(&id)
+            && !self.source_nodes.contains_key(&id)
+            && children.iter().all(|child| {
+                self.effect_nodes.get(child) == Some(&id)
+                    && !self.effect_captures.contains_key(child)
+            });
         let mut shared_sources = old.is_some_and(|capture| capture.shared_sources);
         self.effect_nodes.retain(|_, owner| *owner != id);
         for child in children {
@@ -187,13 +201,13 @@ impl WgpuRenderer<'_> {
                 }),
             );
             self.order_dirty = true;
-            self.scene_dirty = true;
+            self.scene_dirty |= !check_damage_after_replay;
         }
         self.effect_recordings.push(EffectRecording {
             clips,
             saves: std::mem::take(&mut self.saves),
-            #[cfg(feature = "3d")]
             owner: id,
+            check_damage_after_replay,
             #[cfg(feature = "3d")]
             previous_depth,
         });
@@ -211,8 +225,17 @@ impl WgpuRenderer<'_> {
             .effect_recordings
             .pop()
             .expect("balanced shader effect");
+        if saved.check_damage_after_replay && !self.scene_dirty {
+            let support = self.effect_support(saved.owner);
+            let bounds = self.effect_output_bounds(saved.owner, support);
+            let (viewport, _) = self.effect_sampling_domain(support + self.effect_guard());
+            self.scene_dirty = boxes_intersect(&bounds, &viewport);
+            if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&saved.owner) {
+                node.bounds = bounds;
+            }
+        }
         #[cfg(feature = "3d")]
-        {
+        if !saved.check_damage_after_replay {
             // The runtime can replace the inferred plane with the owner's explicit
             // presentation plane while recording. Only the final plane is drawn.
             self.scene_dirty |=
@@ -240,6 +263,11 @@ impl WgpuRenderer<'_> {
         };
         if node.visible {
             return false;
+        }
+        if self.effect_recordings.last().is_some_and(|recording| {
+            recording.owner == *owner && recording.check_damage_after_replay
+        }) {
+            return true;
         }
         let capture = &self.effect_captures[owner];
         if capture.shared_sources {
@@ -322,17 +350,51 @@ impl WgpuRenderer<'_> {
             margin(self, *id, &mut margins, &mut HashSet::new());
         }
         // One coarse texel of guard space, on the same physical grid on every tile.
-        let guard = 16.0
-            / self
-                .render_backend
-                .globals
-                .dpr
-                .into_iter()
-                .fold(f32::INFINITY, f32::min);
+        let guard = self.effect_guard();
         for value in margins.values_mut() {
             *value += guard;
         }
         margins
+    }
+
+    fn effect_guard(&self) -> f32 {
+        16.0 / self
+            .render_backend
+            .globals
+            .dpr
+            .into_iter()
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    fn effect_output_bounds(&self, id: u32, support: f32) -> Box2D {
+        let capture = &self.effect_captures[&id];
+        let mut bounds = capture
+            .sampled_children()
+            .iter()
+            .filter_map(|child| self.scene.get(child))
+            .fold(capture.layout, |bounds, node| bounds.union(&node.bounds()));
+        let padding = Vector2D::new(support, support);
+        bounds.min -= padding;
+        bounds.max += padding;
+        bounds
+    }
+
+    fn effect_sampling_domain(
+        &self,
+        margin: f32,
+    ) -> (Box2D, crate::render_backend::data::GpuGlobals) {
+        let (globals, _) = self
+            .render_backend
+            .source_domain_geometry(margin)
+            .expect("shader effect sampling support exceeds GPU texture limits");
+        let viewport = Box2D::new(
+            point(globals.origin[0], globals.origin[1]),
+            point(
+                globals.origin[0] + globals.resolution[0],
+                globals.origin[1] + globals.resolution[1],
+            ),
+        );
+        (viewport, globals)
     }
 
     pub(super) fn render_effects(&mut self) -> HashSet<CaptureKey> {
@@ -390,30 +452,13 @@ impl WgpuRenderer<'_> {
             .collect();
         nodes.sort_unstable();
         let nodes: Vec<_> = nodes.into_iter().map(|(_, id)| id).collect();
-        let dx = self.effect_support(id);
-        let dy = dx;
-        let mut bounds = nodes
-            .iter()
-            .map(|id| self.scene[id].bounds())
-            .fold(capture.layout, |a, b| a.union(&b));
-        bounds.min -= Vector2D::new(dx, dy);
-        bounds.max += Vector2D::new(dx, dy);
+        let bounds = self.effect_output_bounds(id, self.effect_support(id));
         if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&id) {
             node.bounds = bounds;
             node.visible = false;
         }
         let margin = margins[&id];
-        let (globals, _) = self
-            .render_backend
-            .source_domain_geometry(margin)
-            .expect("shader effect sampling support exceeds GPU texture limits");
-        let viewport = Box2D::new(
-            point(globals.origin[0], globals.origin[1]),
-            point(
-                globals.origin[0] + globals.resolution[0],
-                globals.origin[1] + globals.resolution[1],
-            ),
-        );
+        let (viewport, globals) = self.effect_sampling_domain(margin);
         if !boxes_intersect(&bounds, &viewport) {
             return;
         }

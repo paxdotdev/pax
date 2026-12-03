@@ -90,7 +90,7 @@ export class InitialTextPresentation {
 
     measuredThrough(revision: number): boolean {
         return this.hasMeasurement && this.firstMeasurementRevision !== undefined
-            && this.firstMeasurementRevision <= revision && !this.onPresent;
+            && this.firstMeasurementRevision <= revision;
     }
 
     get startupReady(): boolean {

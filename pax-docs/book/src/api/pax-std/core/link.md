@@ -4,7 +4,9 @@
 
 ## Structs
 ### `Link`
-Navigates to a URL when its slotted content is clicked or tapped.
+Navigates to a URL when a click or tap reaches this component through its
+authored parent chain. Content projected through another component's slot
+keeps its original event ancestry.
 
 `Link` remains router-agnostic: it writes a URL, while `Router` and `Route`
 declaratively read the current location. On web targets, same-origin

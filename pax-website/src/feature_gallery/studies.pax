@@ -31,8 +31,7 @@ if self.kind == "caps" {
         elements=[PathElement::Point(0%, 85%), PathElement::Line, PathElement::Point(50%, 10%), PathElement::Line,
             PathElement::Point(100%, 85%)]/>
     <Rectangle class="rule" x=22px y=105px width=244px height=1px/>
-}
-if self.kind == "metadata" {
+} else if self.kind == "metadata" {
     <Text class="code" x=20px y=49px width=148px height=20px>{"title = \"Orbit\""}</Text>
     <Text class="code" x=20px y=77px width=148px height=20px>{"icon = \"app.png\""}</Text>
     <Group x=180px y=36px width=86px height=84px>
@@ -41,23 +40,21 @@ if self.kind == "metadata" {
         <Ellipse class="paper" x=43px y=52px width=17px height=17px anchor=50%/>
         <Rectangle class="panel" width=100% height=100% corner_radius=7/>
     </Group>
-}
-if self.kind != "caps" && self.kind != "metadata" {
+} else {
     <Group width=100% height=100% @viewport_proximity_change=self.visibility>
         if self.kind == "harbor" { <TideHarbor width=100% height=100% light_mode={self.light_mode} level={self.progress}/> }
-        if self.kind == "theater" { <PaperTheater width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "pivots" { <PivotDials width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "film" { <FilmMounts width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "easing" { <TypeKeys width=100% height=100% light_mode={self.light_mode} playhead={self.phase * 1000}/> }
-        if self.kind == "keys" {
+        else if self.kind == "theater" { <PaperTheater width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "pivots" { <PivotDials width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "film" { <FilmMounts width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "easing" { <TypeKeys width=100% height=100% light_mode={self.light_mode} playhead={self.phase * 1000}/> }
+        else if self.kind == "keys" {
             <Stacker x=31px y=13px width=226px height=92px direction=StackerDirection::Horizontal gutter=8px
                 reflow_transition={kind: ContainerReflowTransitionKind::Ease frames: 28 curve: ContainerReflowCurve::OutQuad name: ""}>
                 for number in self.items key number {
                     <CoatTicket width=70px height=92px number={number}/>
                 }
             </Stacker>
-        }
-        if self.kind == "slots" {
+        } else if self.kind == "slots" {
             <SlideProjector width=100% height=100% selected={self.slide} light_mode={self.light_mode}>
                 <Group width=100% height=100%>
                     <Path class="slide_ink" width=100% height=100% elements=[PathElement::Point(0%,100%), PathElement::Line,
@@ -79,39 +76,32 @@ if self.kind != "caps" && self.kind != "metadata" {
                         PathElement::Point(46%,6%), PathElement::Line, PathElement::Point(59%,21%), PathElement::Close]/>
                 </Group>
             </SlideProjector>
-        }
-        if self.kind == "route_turn" { <GateBoard width=100% height=100% light_mode={self.light_mode} travel={self.progress} departing={self.phase >= 0.4 && self.phase < 3.6}/> }
-        if self.kind == "mesh" { <MeshPostcard width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "tag" { <FieldTag width=100% height=100% light_mode={self.light_mode} travel={self.progress} passenger="Miso"/> }
-        if self.kind == "watch" { <WatchCradle width=100% height=100% light_mode={self.light_mode} travel={self.progress} phase={self.phase}/> }
-        if self.kind == "departures" { <DepartureBoard width=100% height=100% light_mode={self.light_mode} phase={self.phase}/> }
-        if self.kind == "reader" { <ReaderStudy width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "hot" { <Pinball score={self.score} width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "svg" {
+        } else if self.kind == "route_turn" { <GateBoard width=100% height=100% light_mode={self.light_mode} travel={self.progress} departing={self.phase >= 0.4 && self.phase < 3.6}/> }
+        else if self.kind == "mesh" { <MeshPostcard width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "tag" { <FieldTag width=100% height=100% light_mode={self.light_mode} travel={self.progress} passenger="Miso"/> }
+        else if self.kind == "watch" { <WatchCradle width=100% height=100% light_mode={self.light_mode} travel={self.progress} phase={self.phase}/> }
+        else if self.kind == "departures" { <DepartureBoard width=100% height=100% light_mode={self.light_mode} phase={self.phase}/> }
+        else if self.kind == "reader" { <ReaderStudy width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "hot" { <Pinball score={self.score} width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "svg" {
             <PaperclipProof width=100% height=100% light_mode={self.light_mode}
                 registered={self.reduced_motion ? 1 : self.crossing} bend={self.reduced_motion ? 1 : self.progress}/>
-        }
-        if self.kind == "pond" {
+        } else if self.kind == "pond" {
             <DuckPond width=100% height=100% light_mode={self.light_mode}
                 travel={self.reduced_motion ? 1 : self.progress} depth={self.reduced_motion ? 2 : self.slide}/>
-        }
-        if self.kind == "moon" {
+        } else if self.kind == "moon" {
             <MoonFinder width=100% height=100% light_mode={self.light_mode}
                 plate={self.reduced_motion ? 1 : self.slide} turn={self.reduced_motion ? 1 : self.progress}/>
-        }
-        if self.kind == "tickets" {
+        } else if self.kind == "tickets" {
             <TicketPunch width=100% height=100% light_mode={self.light_mode} position={self.reduced_motion ? 1 : self.progress}
                 press={self.reduced_motion ? 0 : self.crossing} selected={self.reduced_motion ? 1 : self.slide}
                 count={self.reduced_motion ? 3 : self.quantity} branch={!self.reduced_motion && self.alternate}/>
-        }
-        if self.kind == "bell" {
+        } else if self.kind == "bell" {
             <ShopBell width=100% height=100% light_mode={self.light_mode} open={self.reduced_motion || self.present}
                 flip={self.reduced_motion ? 1 : self.progress} phase={self.reduced_motion ? -10 : self.phase}/>
-        }
-        if self.kind == "guidebook" {
+        } else if self.kind == "guidebook" {
             <PocketGuide width=100% height=100% light_mode={self.light_mode} spread={self.reduced_motion ? 1 : self.progress}/>
-        }
-        if self.kind == "path" {
+        } else if self.kind == "path" {
             <Group x=24px y=12px width=240px height=108px>
                 <Ellipse class="paper" x=8% y=76% width=7px height=7px anchor=50%/>
                 <Ellipse class="paper" x=92% y=24% width=7px height=7px anchor=50%/>
@@ -133,9 +123,8 @@ if self.kind != "caps" && self.kind != "metadata" {
                     <Rectangle class="grid" y={(i * 20)%} width=100% height=1px/>
                 }
             </Group>
-        }
-        if self.kind == "classes" { <RacePlate width=100% height=100% light_mode={self.light_mode} leg={self.reduced_motion ? 2 : self.slide}/> }
-        if self.kind == "theme" {
+        } else if self.kind == "classes" { <RacePlate width=100% height=100% light_mode={self.light_mode} leg={self.reduced_motion ? 2 : self.slide}/> }
+        else if self.kind == "theme" {
             <Group x=46px y=14px width=196px height=104px>
                 <Text x=15px y=10px width=110px height=42px style={
                     font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"}
@@ -151,8 +140,7 @@ if self.kind != "caps" && self.kind != "metadata" {
                     fill={paint: {self.light_mode ? rgb(83, 146, 153) : (self.alternate ? BLACK : WHITE)}, material: {Material::unlit()}}/>
                 <Rectangle class={self.alternate ? ["panel", "selected"] : "panel"} width=100% height=100%/>
             </Group>
-        }
-        if self.kind == "scroll" || self.kind == "snap" {
+        } else if self.kind == "scroll" || self.kind == "snap" {
             <Rectangle class="wire" x=31px y=12px width=226px height=94px corner_radius=9/>
             <Frame x=32px y=13px width=224px height=92px corner_radius=8>
                 <Group x={(10 - self.progress * (self.kind == "snap" ? 90 : 130))px} y=9px width=400px height=74px>
@@ -166,10 +154,9 @@ if self.kind != "caps" && self.kind != "metadata" {
                     }
                 </Group>
             </Frame>
-        }
-        if self.kind == "materials" { <CoinTray width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "enter" { <CuckooClock width=100% height=100% light_mode={self.light_mode} travel={self.progress} door={Math::max(0, Math::min(1, Math::min(self.phase / 0.36, (3.8 - self.phase) / 0.48)))} bird={self.phase >= 0.36 && self.phase < 2.88}/> }
-        if self.kind == "interrupt" {
+        } else if self.kind == "materials" { <CoinTray width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "enter" { <CuckooClock width=100% height=100% light_mode={self.light_mode} travel={self.progress} door={Math::max(0, Math::min(1, Math::min(self.phase / 0.36, (3.8 - self.phase) / 0.48)))} bird={self.phase >= 0.36 && self.phase < 2.88}/> }
+        else if self.kind == "interrupt" {
             if self.present {
                 <Group x=50% y=68px width=166px height=68px anchor=50% @in=@timeline {
                     duration: 1000ms,
@@ -200,9 +187,8 @@ if self.kind != "caps" && self.kind != "metadata" {
             }
             <Rectangle class="rule" x=22px y=68px width=244px height=1px/>
             <Ellipse class="wire" x=50% y=68px width=6px height=6px anchor=50%/>
-        }
-        if self.kind == "reflow" { <Bookshelf width=100% height=100% light_mode={self.light_mode} items={self.items}/> }
-        if self.kind == "capture" {
+        } else if self.kind == "reflow" { <Bookshelf width=100% height=100% light_mode={self.light_mode} items={self.items}/> }
+        else if self.kind == "capture" {
             for i in 0..3 {
                 <Group x={(21 + i * 86)px} y=22px width=74px height=98px>
                     <Text class="note" x=9px y=74px width=58px height=18px>{"00" + (i + 1)}</Text>
@@ -212,19 +198,16 @@ if self.kind != "caps" && self.kind != "metadata" {
                 </Group>
             }
             <Rectangle class="wire" x={(21 + self.progress * 172)px} y=17px width=74px height=108px/>
-        }
-        if self.kind == "units" {
+        } else if self.kind == "units" {
             <ComposingStick width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 0.7 : self.progress}/>
-        }
-        if self.kind == "breakout" {
+        } else if self.kind == "breakout" {
             <IndexDividers width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 1 : self.progress}/>
-        }
-        if self.kind == "autosize" { <DeliSlip width=100% height=100% light_mode={self.light_mode} full={self.present}/> }
-        if self.kind == "route" { <Dollhouse width=100% height=100% light_mode={self.light_mode} room={self.reduced_motion ? 1 : self.slide}/> }
-        if self.kind == "fonts" { <Letterpress width=100% height=100% light_mode={self.light_mode}
+        } else if self.kind == "autosize" { <DeliSlip width=100% height=100% light_mode={self.light_mode} full={self.present}/> }
+        else if self.kind == "route" { <Dollhouse width=100% height=100% light_mode={self.light_mode} room={self.reduced_motion ? 1 : self.slide}/> }
+        else if self.kind == "fonts" { <Letterpress width=100% height=100% light_mode={self.light_mode}
             mono={self.reduced_motion || self.present} mono_tray={self.reduced_motion || self.alternate}
             pressure={self.reduced_motion ? 0 : self.progress} tray_offset={self.reduced_motion ? 0 : self.crossing}/> }
-        if self.kind == "playheads" {
+        else if self.kind == "playheads" {
             <Ellipse class="paper" x={(36 + self.progress * 212)px} y=44px width=15px height=15px anchor=50%/>
             <Rectangle class="paper" x={(36 + self.progress * self.progress * 212)px} y=77px width=15px height=15px anchor=50%
                 rotate={(self.progress * 180)deg}/>
@@ -234,17 +217,15 @@ if self.kind != "caps" && self.kind != "metadata" {
                 <Rectangle class="rule" x=36px y={(44 + i * 33)px} width=212px height=1px/>
             }
             <Rectangle class="muted" x={(36 + self.progress * 212)px} y=32px width=1px height=92px opacity=0.3/>
-        }
-        if self.kind == "lighting" { <JewelTrays width=100% height=100% light_mode={self.light_mode} travel={self.progress >= 0.5 ? 1 : 0}/> }
-        if self.kind == "photo_picker" {
+        } else if self.kind == "lighting" { <JewelTrays width=100% height=100% light_mode={self.light_mode} travel={self.progress >= 0.5 ? 1 : 0}/> }
+        else if self.kind == "photo_picker" {
             <PortraitLocket width=100% height=100% light_mode={self.light_mode}
                 has_portrait={self.reduced_motion || self.has_portrait}
                 phase={self.reduced_motion ? 1.8 : self.phase} closed={self.reduced_motion ? 0 : self.progress}/>
-        }
-        if self.kind == "inspect_source" { <SourceWindmill width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 1 : self.progress} turn={360 * self.phase / 6.4}/> }
-        if self.kind == "touch_capture" { <MixingDesk width=100% height=100% light_mode={self.light_mode} crossing={self.crossing} finger_y={self.finger_y} fader={self.fader}/> }
-        if self.kind == "cursors" { <MapDesk width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
-        if self.kind == "smoothing" {
+        } else if self.kind == "inspect_source" { <SourceWindmill width=100% height=100% light_mode={self.light_mode} travel={self.reduced_motion ? 1 : self.progress} turn={360 * self.phase / 6.4}/> }
+        else if self.kind == "touch_capture" { <MixingDesk width=100% height=100% light_mode={self.light_mode} crossing={self.crossing} finger_y={self.finger_y} fader={self.fader}/> }
+        else if self.kind == "cursors" { <MapDesk width=100% height=100% light_mode={self.light_mode} travel={self.progress}/> }
+        else if self.kind == "smoothing" {
             <Group x=20px y=33px width=248px height=86px>
                 <Path class="trace" width=100% height=100% smoothing=PathSmoothing::Strong draw_end={self.progress} elements=[
                     PathElement::Point(4%, 75%),
@@ -285,8 +266,7 @@ if self.kind != "caps" && self.kind != "metadata" {
                     PathElement::Point(96%, 34%)
                 ]/>
             </Group>
-        }
-        if self.kind == "clip" {
+        } else if self.kind == "clip" {
             <Rectangle class="wire" x=88px y=14px width=112px height=112px corner_radius=56/>
             <Frame x=89px y=15px width=110px height=110px corner_radius=55>
                 <Group x={(-64 + self.progress * 72)px} y=-20px width=240px height=160px rotate=25deg>
@@ -304,16 +284,14 @@ if self.kind != "caps" && self.kind != "metadata" {
             </Frame>
             <Text class="note" x=16px y=59px width=60px height=20px>scene →</Text>
             <Text class="note" x=216px y=59px width=64px height=20px>→ clip</Text>
-        }
-        if self.kind == "format" {
+        } else if self.kind == "format" {
             <Text class="note" x=23px y=8px width=242px height=18px>$ pax fmt</Text>
             <Text class="code" x=27px y=34px width=240px height=18px>{"<Group>"}</Text>
             <Text class="code" x={(27 + self.progress * 20)px} y=59px width=225px height=18px>{"<Text text=\"Hello\"/>"}</Text>
             <Text class="code" x={(27 + self.progress * 20)px} y=84px width=225px height=18px>{"<Rectangle/>"}</Text>
             <Text class="code" x=27px y=109px width=240px height=18px>{"</Group>"}</Text>
             <Rectangle class="rule" x=33px y=56px width=1px height=48px opacity={self.progress}/>
-        }
-        if self.kind == "computed" {
+        } else if self.kind == "computed" {
             <Text class="note" x=22px y=8px width=260px height=18px>price × quantity → total</Text>
             <Text class="code" x=26px y=40px width=60px height=24px>$12</Text>
             <Text class="code" x=26px y=91px width=60px height=24px>{self.quantity}</Text>
@@ -330,8 +308,7 @@ if self.kind != "caps" && self.kind != "metadata" {
             <Rectangle class="panel" x=16px y=32px width=66px height=37px corner_radius=5/>
             <Rectangle class="panel" x=16px y=83px width=66px height=37px corner_radius=5/>
             <Rectangle class="panel" x=158px y=45px width=114px height=58px corner_radius=7/>
-        }
-        if self.kind == "gyro" {
+        } else if self.kind == "gyro" {
             <Group x=144px y=65px width=64px height=100px anchor=50% rotate={(-16 + self.progress * 32)deg}>
                 <Rectangle class="paper" x=22px y=6px width=20px height=3px corner_radius=2/>
                 <Ellipse class="paper" x={(18 + self.progress * 28)px} y=51px width=13px height=13px anchor=50%/>
@@ -340,8 +317,7 @@ if self.kind != "caps" && self.kind != "metadata" {
             </Group>
             <Rectangle class="rule" x=37px y=65px width=214px height=1px/>
             <Ellipse class="wire" x=144px y=65px width=116px height=116px anchor=50%/>
-        }
-        if self.kind == "responsive" {
+        } else if self.kind == "responsive" {
             <Group x=144px y=62px width={(104 + self.progress * 148)px} height=98px anchor=50%>
                 <Rectangle class="muted" x=10px y=10px width={100% - 20px} height=8px/>
                 <Group x=10px y=28px width={100% - 20px} height=56px>
@@ -353,8 +329,7 @@ if self.kind != "caps" && self.kind != "metadata" {
                 </Group>
                 <Rectangle class="panel" width=100% height=100% corner_radius=6/>
             </Group>
-        }
-        if self.kind == "coordinates" {
+        } else if self.kind == "coordinates" {
             <Group x=144px y=66px width=166px height=82px anchor=50% rotate={(-14 + self.progress * 28)deg}>
                 <Text class="note" x=84px y=31px width=68px height=20px>(u, v)</Text>
                 <Ellipse class="paper" x=74px y=44px width=7px height=7px anchor=50%/>

@@ -1263,6 +1263,14 @@ Type: `Option`<`f64`>
 ##### `presentation_scroll_y`
 Type: `Option`<`f64`>
 
+##### `scroll_revision_x`
+Type: `Option`<`u32`>
+
+Native input consumed when the engine produced this axis's offset.
+
+##### `scroll_revision_y`
+Type: `Option`<`u32`>
+
 ##### `scroll_enabled_x`
 Type: `Option`<`bool`>
 
@@ -1307,6 +1315,16 @@ Type: `Option`<`f64`>
 
 ##### `presentation_scroll_y`
 Type: `Option`<`f64`>
+
+##### `scroll_revision_x`
+Type: `Option`<`u32`>
+
+A stamped axis updates its bound property. Unstamped axes in the same
+observation describe the physical pose only. Hosts without revision
+support send both fields absent and report both axes.
+
+##### `scroll_revision_y`
+Type: `Option`<`u32`>
 
 ---
 

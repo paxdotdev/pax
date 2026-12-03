@@ -49,7 +49,8 @@ test('delegated root scroll survives Safari toolbar changes but not a resized or
 });
 
 test('releasing page scroll clears delegated engine geometry even at a nonzero offset', () => {
-    const window = {scrollTo() {}};
+    const reset = [];
+    const window = {scrollTo(x, y) {reset.push([x, y]);}};
     const {NativeElementPool} = load('../src/classes/native-element-pool.ts', undefined, {window});
     const pool = Object.create(NativeElementPool.prototype);
     const interrupts = [], leaf = {}, state = {delegatesToPageScroll:true};
@@ -61,7 +62,7 @@ test('releasing page scroll clears delegated engine geometry even at a nonzero o
     pool.setPageScrollDelegation(1, leaf, state, false, 400, 800, 2000, 0, 900);
     assert.deepEqual(interrupts, ['VisualViewportDetached']);
     assert.equal(pool.publishedPageViewport, undefined);
-    assert.equal(leaf.scrollTop, 900);
+    assert.deepEqual(reset, [[0, 0]]);
     assert.equal(state.delegatesToPageScroll, false);
 });
 

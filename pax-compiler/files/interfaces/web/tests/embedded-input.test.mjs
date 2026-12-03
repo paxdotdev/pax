@@ -252,3 +252,27 @@ test('a native control tap delivers one pointer activation and retains its brows
     assert.deepEqual(h.interrupts.map(m => Object.keys(m)[0]), ['TouchStart', 'TouchEnd', 'Tap']);
     h.dispose();
 });
+
+test('a mouse-labelled compatibility click after a Safari tap activates the link only once', () => {
+    const navigations = [];
+    const h = harness(undefined, () => true, {navigate: messages => navigations.push(...messages)});
+    h.response.navigation = [{Navigate: {url: '/gallery', target: 'new'}}];
+    const touch = {identifier: 4, clientX: 120, clientY: 80};
+    const event = {...h.event(h.mount), isTrusted: true, changedTouches: [touch]};
+    const tap = () => {
+        h.mount.send('pointerdown', {...event, pointerType: 'touch'});
+        h.mount.send('touchstart', {...event, touches: [touch]});
+        h.mount.send('touchend', {...event, touches: []});
+    };
+    tap();
+    assert.equal(navigations.length, 1, 'navigation is delivered in the touchend handler');
+    const mouse = {...event, detail: 1, pointerType: 'mouse'};
+    h.mount.send('click', mouse);
+    assert.equal(h.interrupts.filter(m => m.Click).length, 0);
+    tap();
+    h.mount.send('pointerdown', mouse);
+    h.mount.send('click', mouse);
+    assert.equal(h.interrupts.filter(m => m.Click).length, 1, 'a real mouse press at the same pixel still works');
+    assert.equal(navigations.length, 3);
+    h.dispose();
+});

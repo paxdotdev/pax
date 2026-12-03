@@ -230,6 +230,12 @@ capture projection. Physical tile offsets are applied later by the renderer.
 A collapsed surface owner has no drawable area; its descendants receive a
 collapsed transform until the owner becomes invertible again.
 
+##### `capture_activation_navigation`
+<pre><code class="api-signature language-rust ignore">pub fn capture_activation_navigation&lt;T&gt;(&amp;self, dispatch: impl FnOnce() -&gt; T) -&gt; (T, Vec&lt;<a href="../../../api/internal/pax-message/index.md#nativemessage">NativeMessage</a>&gt;)</code></pre>
+
+Return navigation requested during one synchronous browser activation.
+Older requests and scene patches retain their normal delivery order.
+
 ##### `capture_startup_input`
 <pre><code class="api-signature language-rust ignore">pub fn capture_startup_input(&amp;self, ray: Option&lt;Point2&lt;<a href="../../../api/pax-runtime-api/platform.md#window">Window</a>&gt;&gt;) -&gt; <a href="../../../api/internal/pax-runtime/engine/startup.md#startupinput">StartupInput</a></code></pre>
 

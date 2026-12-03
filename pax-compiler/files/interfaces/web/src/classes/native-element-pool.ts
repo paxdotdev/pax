@@ -76,6 +76,10 @@ const SCROLLER_CHROME_STYLE_ATTRIBUTE = 'data-pax-scroller-chrome-style';
 const SCREENSHOT_OVERLAY_BLACK = '#000000';
 const SCREENSHOT_OVERLAY_WHITE = '#ffffff';
 
+function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
+    return node.style.width.endsWith('px') && node.style.height.endsWith('px')
+        && 'paxRenderedContentSignature' in (node.firstChild as HTMLElement).dataset;
+}
 
 export class NativeElementPool {
     private canvases: Map<string, HTMLCanvasElement>;
@@ -95,7 +99,7 @@ export class NativeElementPool {
     private presentationRecords = new Map<number, PresentationRecord>();
     private pendingScrollerUpdates = new Map<number, PendingScrollerUpdate>();
     private batchingScrollCommands = false;
-    private batchScrollCommands = new Map<number, {x?: number; y?: number}>();
+    private batchScrollCommands = new Map<number, {x?: number; y?: number; beforeLayout?: ScrollerMeasurement}>();
     private surfaceHostObservation?: {
         candidates: Map<number, ScrollerWarmCandidate>;
         observations: any[];
@@ -121,7 +125,7 @@ export class NativeElementPool {
     private pageSnapHost?: HTMLDivElement;
     private pageSnapOwnerScrollerId?: number;
     private pageScrollActivityListenersInstalled = false;
-    private readonly pageScrollActivityListener: () => void;
+    private readonly pageScrollActivityListener: (event: Event) => void;
     private postAsyncInterruptFlush?: () => void;
     private surfaceWorkWake?: () => void;
     private objectManager: ObjectManager;
@@ -139,11 +143,12 @@ export class NativeElementPool {
         this.canvases = new Map();
         this.layers = objectManager.getFromPool(RENDER_LAYER_MANAGER, objectManager);
         this.registeredFontFaces = new Set<string>();
-        this.pageScrollActivityListener = () => {
+        this.pageScrollActivityListener = event => {
             if (this.activePageScrollScrollerId == null) {
                 return;
             }
             this.activateScrollerMeasurement(this.activePageScrollScrollerId);
+            if (event.type === "scroll") this.observeHostScroll(this.activePageScrollScrollerId);
         };
         this.resizeObserver = new ResizeObserver(entries => {
             if (!this.chassis) return;
@@ -388,6 +393,7 @@ export class NativeElementPool {
             }
 
             let measurement = this.measureScrollerPosition(leaf, state);
+            this.recordNativeScroll(state, measurement);
             if (measurement.scrollX !== state.lastMeasuredScrollX
                 || measurement.scrollY !== state.lastMeasuredScrollY
                 || measurement.presentationScrollX !== state.lastMeasuredPresentationScrollX
@@ -1395,14 +1401,19 @@ export class NativeElementPool {
         return true;
     }
 
-    publishMeasuredText(revision: number | undefined) {
+    publishInitialText(revision: number | undefined) {
         if (revision === undefined || !this.pendingTextPresentation.size) return;
         const allCurrent = revision === this.textFeedbackRevision && this.startupTextReady();
         for (const [id, state] of this.pendingTextPresentation) {
-            if (!state.measuredThrough(revision)) continue;
             const node = this.nodesLookup.get(id)!;
-            if (node.hasAttribute('data-pax-group-parked')
-                || (node.style.width !== 'auto' && node.style.height !== 'auto')) continue;
+            if (state.onPresent || node.hasAttribute('data-pax-group-parked')) continue;
+            if (node.style.width === 'auto' || node.style.height === 'auto') {
+                if (!state.measuredThrough(revision)) continue;
+            } else if (!allCurrent || !node.style.transform || !hasFixedTextBoxAndContent(node)) {
+                // A fixed box can still follow an intrinsic row. Leave it on the
+                // ordinary path until a published pose consumes current feedback.
+                continue;
+            }
             if (state.afterFrame(allCurrent)) {
                 node.style.visibility = "";
                 this.pendingTextPresentation.delete(id);
@@ -1427,9 +1438,7 @@ export class NativeElementPool {
                 && (node.style.width === 'auto' || node.style.height === 'auto')) continue;
             // Both dimensions came from Pax. This parked leaf has no browser
             // measurement to feed back through its parent before group admission.
-            const fixedParked = phase === 'parked' && state.startupReady
-                && node.style.width?.endsWith('px') && node.style.height?.endsWith('px')
-                && 'paxRenderedContentSignature' in (node.firstChild as HTMLElement).dataset;
+            const fixedParked = phase === 'parked' && state.startupReady && hasFixedTextBoxAndContent(node);
             if (state.afterFrame(phase === 'startup-settled' || fixedParked)) {
                 node.style.visibility = "";
                 // Focus needs visibility; run it after restoring the leaf's paint.
@@ -2437,11 +2446,13 @@ export class NativeElementPool {
         window.scrollTo(targetX, targetY);
     }
 
-    private pageScrollActivationPosition(approvedScrollX: number, approvedScrollY: number) {
+    private pageScrollActivationPosition(approvedScrollX: number, approvedScrollY: number, state: ScrollerMeasurementState) {
         let current = this.readPageScrollPosition();
+        // An initial zero allows history restoration. Once an axis has moved,
+        // a native return to zero is a position that must survive the handoff.
         return {
-            scrollX: Math.abs(approvedScrollX) > 0.5 ? approvedScrollX : current.scrollX,
-            scrollY: Math.abs(approvedScrollY) > 0.5 ? approvedScrollY : current.scrollY,
+            scrollX: state.scrollRevisionX != null || Math.abs(approvedScrollX) > 0.5 ? approvedScrollX : current.scrollX,
+            scrollY: state.scrollRevisionY != null || Math.abs(approvedScrollY) > 0.5 ? approvedScrollY : current.scrollY,
         };
     }
 
@@ -2533,9 +2544,6 @@ export class NativeElementPool {
         }
 
         if (!active && this.activePageScrollScrollerId === scrollerId) {
-            let current = this.readPageScrollPosition();
-            leaf.scrollLeft = current.scrollX;
-            leaf.scrollTop = current.scrollY;
             window.scrollTo(0, 0);
         }
 
@@ -2548,7 +2556,7 @@ export class NativeElementPool {
                     this.setLeafPageScrollMode(previousLeaf, false);
                 }
             }
-            let activationScroll = this.pageScrollActivationPosition(approvedScrollX, approvedScrollY);
+            let activationScroll = this.pageScrollActivationPosition(approvedScrollX, approvedScrollY, state);
             this.publishedPageViewport = undefined;
             this.presentedPageScrollY = undefined;
             this.activePageScrollScrollerId = scrollerId;
@@ -2722,7 +2730,7 @@ export class NativeElementPool {
         if (!state.isRootScroller) {
             return false;
         }
-        if (state.contentLayerId == null) {
+        if ((patch.contentLayerId ?? state.contentLayerId) == null) {
             return false;
         }
         let shouldClip = patch.clipContent ?? state.clipContent;
@@ -2775,21 +2783,21 @@ export class NativeElementPool {
     ) {
         // Page-scroll delegation can also emit synchronously during configuration.
         if (state?.awaitingInitialConfiguration) return;
-        if (
-            state != null
-            && !state.scrollAcknowledgementPending
+        const unchangedX = state != null && !state.acknowledgeScrollX
             && Math.abs(state.lastSentScrollX - measurement.scrollX) <= 0.1
+            && Math.abs(state.lastSentPresentationScrollX - measurement.presentationScrollX) <= 0.1;
+        const unchangedY = state != null && !state.acknowledgeScrollY
             && Math.abs(state.lastSentScrollY - measurement.scrollY) <= 0.1
-            && Math.abs(state.lastSentPresentationScrollX - measurement.presentationScrollX) <= 0.1
-            && Math.abs(state.lastSentPresentationScrollY - measurement.presentationScrollY) <= 0.1
-        ) {
-            return;
-        }
-        if (state != null) {
-            state.scrollAcknowledgementPending = false;
+            && Math.abs(state.lastSentPresentationScrollY - measurement.presentationScrollY) <= 0.1;
+        if (unchangedX && unchangedY) return;
+        if (state && !unchangedX) {
+            state.acknowledgeScrollX = false;
             state.lastSentScrollX = measurement.scrollX;
-            state.lastSentScrollY = measurement.scrollY;
             state.lastSentPresentationScrollX = measurement.presentationScrollX;
+        }
+        if (state && !unchangedY) {
+            state.acknowledgeScrollY = false;
+            state.lastSentScrollY = measurement.scrollY;
             state.lastSentPresentationScrollY = measurement.presentationScrollY;
         }
         let message = {
@@ -2799,6 +2807,10 @@ export class NativeElementPool {
                 "scroll_y": measurement.scrollY,
                 "presentation_scroll_x": measurement.presentationScrollX,
                 "presentation_scroll_y": measurement.presentationScrollY,
+                // The coordinates describe the displayed position. Only a
+                // stamped axis may update an application binding before its tick.
+                "scroll_revision_x": unchangedX ? undefined : (state?.scrollRevisionX ?? 0),
+                "scroll_revision_y": unchangedY ? undefined : (state?.scrollRevisionY ?? 0),
             }
         };
         this.chassis!.interrupt(message, undefined);
@@ -2811,6 +2823,34 @@ export class NativeElementPool {
         }
         state.active = true;
         state.stableFrames = 0;
+    }
+
+    private observeHostScroll(id: number) {
+        const state = this.scrollerMeasurementStates.get(id);
+        const leaf = this.nodesLookup.get(id);
+        if (state && leaf && !state.awaitingInitialConfiguration)
+            this.recordNativeScroll(state, this.measureScrollerPosition(leaf, state));
+    }
+
+    private recordNativeScroll(state: ScrollerMeasurementState, position: ScrollerMeasurement) {
+        const movedX = position.scrollX !== (state.nativeScrollX ?? state.lastMeasuredScrollX);
+        const movedY = position.scrollY !== (state.nativeScrollY ?? state.lastMeasuredScrollY);
+        if (movedX) {
+            state.scrollRevisionX = ((state.scrollRevisionX ?? 0) + 1) >>> 0;
+            state.acknowledgeScrollX = true;
+        }
+        if (movedY) {
+            state.scrollRevisionY = ((state.scrollRevisionY ?? 0) + 1) >>> 0;
+            state.acknowledgeScrollY = true;
+        }
+        state.nativeScrollX = position.scrollX;
+        state.nativeScrollY = position.scrollY;
+        if (movedX || movedY) {
+            // A reversal can return to the last sent coordinate before the next
+            // foreground sample. Rust still needs its new basis for future commands.
+            state.active = true;
+            state.stableFrames = 0;
+        }
     }
 
     private queueScrollerUpdate(patch: ScrollerUpdate) {
@@ -2864,6 +2904,8 @@ export class NativeElementPool {
         if (patch.presentationScrollY != null) {
             queued.presentationScrollY = patch.presentationScrollY;
         }
+        if (patch.scrollX != null || patch.presentationScrollX != null) queued.scrollRevisionX = patch.scrollRevisionX;
+        if (patch.scrollY != null || patch.presentationScrollY != null) queued.scrollRevisionY = patch.scrollRevisionY;
         if (patch.contentLayerId != null) {
             queued.contentLayerId = patch.contentLayerId;
         }
@@ -2982,7 +3024,10 @@ export class NativeElementPool {
         // islands. Individual layer canvases/native elements can still order locally within those
         // hosts, but the hosts themselves should never invert.
         contentHost.style.zIndex = "1";
-        let scheduleMeasurement = () => this.activateScrollerMeasurement(scrollerId);
+        let scheduleMeasurement = (event: Event) => {
+            this.activateScrollerMeasurement(scrollerId);
+            if (event.type === "scroll") this.observeHostScroll(scrollerId);
+        };
         scrollerDiv.addEventListener("scroll", scheduleMeasurement, { passive: true });
         scrollerDiv.addEventListener("wheel", scheduleMeasurement, { passive: true });
         scrollerDiv.addEventListener("touchmove", scheduleMeasurement, { passive: true });
@@ -3039,7 +3084,8 @@ export class NativeElementPool {
                 lastSentScrollY: Number.NaN,
                 lastSentPresentationScrollX: Number.NaN,
                 lastSentPresentationScrollY: Number.NaN,
-                scrollAcknowledgementPending: false,
+                acknowledgeScrollX: false,
+                acknowledgeScrollY: false,
                 snapPointsX: undefined,
                 snapPointsY: undefined,
             });
@@ -3066,6 +3112,43 @@ export class NativeElementPool {
                 || initial.sizeInnerPaneX == null || initial.sizeInnerPaneY == null
                 || initial.scrollX == null || initial.scrollY == null) return;
             patch = initial;
+        }
+        const delegateToPageScroll = state != null && this.shouldDelegateToPageScroll(leaf, patch, state);
+        const switchingScrollOwner = state && !state.awaitingInitialConfiguration
+            && !!state.delegatesToPageScroll !== delegateToPageScroll;
+        const tagged = patch.scrollRevisionX != null || patch.scrollRevisionY != null;
+        const changesRange = patch.sizeX != null || patch.sizeY != null || patch.sizeInnerPaneX != null
+            || patch.sizeInnerPaneY != null || patch.snapPointsX != null || patch.snapPointsY != null
+            || patch.clipContent != null || patch.contentLayerId != null;
+        let pending = this.batchingScrollCommands ? this.batchScrollCommands.get(patch.id!) : undefined;
+        let transferPosition: ScrollerMeasurement | undefined;
+        if (state && (tagged || switchingScrollOwner || (this.batchingScrollCommands && changesRange))) {
+            // Async scrolling may have advanced even before the next DOM scroll
+            // event. Compare against input before this batch changes the pane;
+            // a temporary range clamp during settlement is not another gesture.
+            const position = pending?.beforeLayout ?? this.measureScrollerPosition(leaf, state);
+            if (switchingScrollOwner) transferPosition = position;
+            if (!pending?.beforeLayout) {
+                if (!state.awaitingInitialConfiguration) this.recordNativeScroll(state, position);
+                if (this.batchingScrollCommands) {
+                    pending ??= {};
+                    pending.beforeLayout = position;
+                    this.batchScrollCommands.set(patch.id!, pending);
+                }
+            }
+            const staleX = !state.awaitingInitialConfiguration && patch.scrollRevisionX != null && patch.scrollRevisionX !== (state.scrollRevisionX ?? 0);
+            const staleY = !state.awaitingInitialConfiguration && patch.scrollRevisionY != null && patch.scrollRevisionY !== (state.scrollRevisionY ?? 0);
+            if (staleX || staleY) {
+                patch = {...patch};
+                if (staleX) {
+                    patch.scrollX = rebaseNativeScroll(pending?.x ?? position.scrollX, patch.scrollX, state.contentOriginX, patch.contentOriginX);
+                    patch.presentationScrollX = undefined;
+                }
+                if (staleY) {
+                    patch.scrollY = rebaseNativeScroll(pending?.y ?? position.scrollY, patch.scrollY, state.contentOriginY, patch.contentOriginY);
+                    patch.presentationScrollY = undefined;
+                }
+            }
         }
         let scrollerInner = this.getScrollerInnerPane(leaf);
         let snapHost = this.getScrollerSnapHost(leaf);
@@ -3174,12 +3257,19 @@ export class NativeElementPool {
                 this.surfacePlanPending = true;
             }
         }
-        let delegateToPageScroll = state != null && this.shouldDelegateToPageScroll(leaf, patch, state);
+        // A live leaf gives its position to the document before changes to its
+        // overflow can clamp it. An authored command in this batch takes precedence.
+        const commandX = patch.scrollX ?? pending?.x;
+        const commandY = patch.scrollY ?? pending?.y;
         let approvedScrollX = patch.presentationScrollX
-            ?? (patch.scrollX != null ? patch.scrollX + (state?.contentOriginX ?? 0) : undefined)
+            ?? (commandX != null ? commandX + (state?.contentOriginX ?? 0) : undefined)
+            ?? transferPosition?.presentationScrollX
+            ?? (state?.delegatesToPageScroll ? state.nativeScrollX : undefined)
             ?? (state?.lastMeasuredPresentationScrollX ?? leaf.scrollLeft);
         let approvedScrollY = patch.presentationScrollY
-            ?? (patch.scrollY != null ? patch.scrollY + (state?.contentOriginY ?? 0) : undefined)
+            ?? (commandY != null ? commandY + (state?.contentOriginY ?? 0) : undefined)
+            ?? transferPosition?.presentationScrollY
+            ?? (state?.delegatesToPageScroll ? state.nativeScrollY : undefined)
             ?? (state?.lastMeasuredPresentationScrollY ?? leaf.scrollTop);
         if (state != null) {
             this.setPageScrollDelegation(
@@ -3213,22 +3303,28 @@ export class NativeElementPool {
         // the engine requests another position. The already-scheduled measurement
         // must acknowledge that request once, including when no scroll event fires.
         // Matching native echoes and presentation-only patches remain deduplicated.
-        if (state != null && (
-            (patch.scrollX != null && Math.abs(patch.scrollX - state.lastSentScrollX) > 0.1)
-            || (patch.scrollY != null && Math.abs(patch.scrollY - state.lastSentScrollY) > 0.1)
-        )) {
-            state.scrollAcknowledgementPending = true;
-        }
+        if (state && patch.scrollX != null && Math.abs(patch.scrollX - state.lastSentScrollX) > 0.1)
+            state.acknowledgeScrollX = true;
+        if (state && patch.scrollY != null && Math.abs(patch.scrollY - state.lastSentScrollY) > 0.1)
+            state.acknowledgeScrollY = true;
 
-        if (patch.scrollX != null || patch.scrollY != null) {
+        // A delegated leaf has overflow:visible. Its scroll box can accept
+        // the document's last displayed position only after restoring overflow
+        // and the batch's final dimensions. A pending authored offset wins.
+        const releasedPage = !delegateToPageScroll ? transferPosition : undefined;
+        if (patch.scrollX != null || patch.scrollY != null || releasedPage) {
+            const x = patch.scrollX ?? pending?.x
+                ?? (releasedPage && releasedPage.presentationScrollX - (state?.contentOriginX ?? 0));
+            const y = patch.scrollY ?? pending?.y
+                ?? (releasedPage && releasedPage.presentationScrollY - (state?.contentOriginY ?? 0));
             if (this.batchingScrollCommands) {
                 // Patches are pooled and axis deltas can arrive independently.
                 const axes = this.batchScrollCommands.get(patch.id!) ?? {};
-                if (patch.scrollX != null) axes.x = patch.scrollX;
-                if (patch.scrollY != null) axes.y = patch.scrollY;
+                if (x != null) axes.x = x;
+                if (y != null) axes.y = y;
                 this.batchScrollCommands.set(patch.id!, axes);
             } else {
-                this.writeScrollCommand(patch.id!, patch.scrollX, patch.scrollY);
+                this.writeScrollCommand(patch.id!, x, y);
             }
         }
         if (patch.scrollX != null) {
@@ -3291,8 +3387,9 @@ export class NativeElementPool {
         this.batchingScrollCommands = true;
         try {
             apply();
-            for (const [id, {x, y}] of this.batchScrollCommands)
-                this.writeScrollCommand(id, x, y);
+            for (const [id, {x, y}] of this.batchScrollCommands) {
+                if (x != null || y != null) this.writeScrollCommand(id, x, y);
+            }
         } finally {
             this.batchScrollCommands.clear();
             this.batchingScrollCommands = false;
@@ -3316,6 +3413,13 @@ export class NativeElementPool {
         else {
             if (dx != null) leaf.scrollLeft = dx;
             if (dy != null) leaf.scrollTop = dy;
+        }
+        // Record the browser-resolved result of our own command (including snap
+        // or clamp) so it does not invalidate another command on the same basis.
+        if (state) {
+            const actualPage = delegated ? this.readPageScrollPosition() : undefined;
+            if (dx != null) state.nativeScrollX = actualPage?.scrollX ?? leaf.scrollLeft;
+            if (dy != null) state.nativeScrollY = actualPage?.scrollY ?? leaf.scrollTop;
         }
     }
 
@@ -4940,19 +5044,32 @@ type ScrollerMeasurementState = {
     presentationProjection?: number[];
     lastMeasuredScrollX: number;
     lastMeasuredScrollY: number;
+    nativeScrollX?: number;
+    nativeScrollY?: number;
+    scrollRevisionX?: number;
+    scrollRevisionY?: number;
     lastMeasuredPresentationScrollX: number;
     lastMeasuredPresentationScrollY: number;
     lastSentScrollX: number;
     lastSentScrollY: number;
     lastSentPresentationScrollX: number;
     lastSentPresentationScrollY: number;
-    scrollAcknowledgementPending: boolean;
+    acknowledgeScrollX: boolean;
+    acknowledgeScrollY: boolean;
     snapPointsX?: number[];
     snapPointsY?: number[];
 };
 
 type ScrollerUpdate = Omit<ScrollerUpdatePatch, 'fromPatch' | 'cleanUp'>;
 type PendingScrollerUpdate = ScrollerUpdate & {id: number};
+
+// A looping pane can change its coordinate origin in the same patch as its
+// scroll command. Preserve the visitor's content-space position across that
+// change: old native offset + old origin = new native offset + new origin.
+function rebaseNativeScroll(native: number, command?: number, previousOrigin = 0, nextOrigin?: number) {
+    if (command != null && nextOrigin != null && previousOrigin !== nextOrigin)
+        return native + previousOrigin - nextOrigin;
+}
 
 type ScrollerDomHosts = {
     id: number;

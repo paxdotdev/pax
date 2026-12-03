@@ -18,6 +18,8 @@ export class ScrollerUpdatePatch {
     public contentOriginY?: number;
     public presentationScrollX?: number;
     public presentationScrollY?: number;
+    public scrollRevisionX?: number;
+    public scrollRevisionY?: number;
     public contentLayerId? : number;
     public presentationProjection?: number[];
     public presentedBounds? : number[];
@@ -43,6 +45,8 @@ export class ScrollerUpdatePatch {
         this.contentOriginY = jsonMessage["content_origin_y"];
         this.presentationScrollX = jsonMessage["presentation_scroll_x"];
         this.presentationScrollY = jsonMessage["presentation_scroll_y"];
+        this.scrollRevisionX = jsonMessage["scroll_revision_x"];
+        this.scrollRevisionY = jsonMessage["scroll_revision_y"];
         this.contentLayerId = jsonMessage["content_layer_id"];
         this.presentationProjection = jsonMessage["presentation_projection"];
         this.presentedBounds = jsonMessage["presented_bounds"];
@@ -69,6 +73,8 @@ export class ScrollerUpdatePatch {
         this.contentOriginY = undefined;
         this.presentationScrollX = 0;
         this.presentationScrollY = 0;
+        this.scrollRevisionX = undefined;
+        this.scrollRevisionY = undefined;
         this.contentLayerId = undefined;
         this.presentationProjection = undefined;
         this.presentedBounds = undefined;

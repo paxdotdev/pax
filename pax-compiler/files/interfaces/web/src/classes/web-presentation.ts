@@ -40,7 +40,7 @@ function flushObservations(batch: Revision) {
 // commands and structural patches must retain their order, including a move
 // to the root (an explicitly null parent_frame).
 const observationFields = new Set(['id', 'subtree_depth', 'presentation_scroll_x', 'presentation_scroll_y',
-    'presentation_projection', 'presented_bounds', 'presented_clip_bounds']);
+    'scroll_revision_x', 'scroll_revision_y', 'presentation_projection', 'presented_bounds', 'presented_clip_bounds']);
 function scrollObservationKey(patch: any): string | undefined {
     if (!patch || patch.id == null || 'parent_frame' in patch || patch.subtree_depth !== 0) return;
     if (Object.keys(patch).some(k => patch[k] != null && !observationFields.has(k))) return;
@@ -176,7 +176,7 @@ export class WebPresentation {
     constructor(private root: Element, private chassis: PaxChassisWeb,
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
-        private text?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishMeasuredText' | 'coherentInitialText'>) {
+        private text?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'>) {
         root.setAttribute('data-pax-private-tiles', '');
         root.addEventListener('pax-tile-submission', this.submitted);
         chassis.set_displayed_scroll_reader(readScroll);
@@ -259,8 +259,14 @@ export class WebPresentation {
             }
             const previous = observations.get(key)?.ScrollerUpdate;
             if (previous) {
-                if (previous.presentation_scroll_x != null) message.ScrollerUpdate.presentation_scroll_x ??= previous.presentation_scroll_x;
-                if (previous.presentation_scroll_y != null) message.ScrollerUpdate.presentation_scroll_y ??= previous.presentation_scroll_y;
+                if (previous.presentation_scroll_x != null && message.ScrollerUpdate.presentation_scroll_x == null) {
+                    message.ScrollerUpdate.presentation_scroll_x = previous.presentation_scroll_x;
+                    if (previous.scroll_revision_x != null) message.ScrollerUpdate.scroll_revision_x = previous.scroll_revision_x;
+                }
+                if (previous.presentation_scroll_y != null && message.ScrollerUpdate.presentation_scroll_y == null) {
+                    message.ScrollerUpdate.presentation_scroll_y = previous.presentation_scroll_y;
+                    if (previous.scroll_revision_y != null) message.ScrollerUpdate.scroll_revision_y = previous.scroll_revision_y;
+                }
                 observations.delete(key);
             }
             observations.set(key, message);
@@ -428,7 +434,7 @@ export class WebPresentation {
         // Matching native measurements, geometry and pixels now belong to this
         // displayed pose. Font changes, new size requests or retired leaves are
         // checked again after applying the ordered native patches above.
-        this.text?.publishMeasuredText(sealed.textFeedbackRevision);
+        this.text?.publishInitialText(sealed.textFeedbackRevision);
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
         this.publishedInTurn = true;

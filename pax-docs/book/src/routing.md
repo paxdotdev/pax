@@ -141,9 +141,21 @@ external web destination should open in a new browsing context:
 </Link>
 ```
 
-Children receive hits in their authored order and clicks bubble to the enclosing
-`Link`. Empty space within its bounds also activates the link. On the web,
-a native scroll gesture can start on the linked text.
+Children authored inside a `Link` receive hits in their authored order and
+clicks bubble to the link. Empty space within its bounds also activates the
+link. When a component places its caller's `slot()` inside an internal
+`Link`, events from the projected content follow their authored parent chain.
+Wrap the projected artwork in a `Link` at its authoring site if it should
+activate that destination. For a purely decorative slot, a transparent
+Rectangle authored in front of the artwork inside the link can give the
+whole illustration the same destination. On the web, a native scroll
+gesture can start on linked text.
+
+On the web, when Pax dispatches a click or tap to a displayed `Link` during
+the browser event, it requests navigation before that event returns. This
+lets the browser open a new tab under its user-activation policy. Input
+replayed after startup, timers, and asynchronous tasks can request navigation
+later, when the browser's popup restrictions apply.
 
 Give the wrapper and its content a useful interaction area. Link participates
 in Pax's event system; see [Accessibility](accessibility.md)

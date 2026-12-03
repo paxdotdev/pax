@@ -1328,56 +1328,29 @@ fn compute_stacker_layout(
 
     let mut main_sizes = Vec::with_capacity(slot_children_count);
     let mut cross_sizes = Vec::with_capacity(slot_children_count);
+    let mut missing_extent = None;
 
-    for index in 0..slot_children_count {
-        let explicit_main = sizes
-            .get(index)
-            .copied()
-            .flatten()
-            .map(|size| {
-                if autosize_main_axis && size_depends_on_parent(size) {
-                    None
-                } else {
-                    Some(size.get_pixels(main_bound))
-                }
-            })
-            .flatten();
-
-        let main_size = if let Some(explicit_main) = explicit_main {
-            explicit_main
-        } else if autosize_main_axis {
-            let Some(measured_main) = child_measurements
-                .get(index)
-                .and_then(|measurement| measurement.axis(main_axis))
-            else {
-                return StackerLayoutResult {
-                    cell_specs: standard_cell_specs,
-                    measured_size: None,
-                    missing_extent: Some((index, main_axis)),
-                };
-            };
-            measured_main
-        } else {
-            match direction {
-                StackerDirection::Horizontal => standard_cell_specs[index].width_px,
-                StackerDirection::Vertical => standard_cell_specs[index].height_px,
-            }
+    for (index, cell) in standard_cell_specs.iter().enumerate() {
+        let fallback_main = match direction {
+            StackerDirection::Horizontal => cell.width_px,
+            StackerDirection::Vertical => cell.height_px,
         };
-
-        let cross_size = if autosize_cross_axis {
-            let Some(measured_cross) = child_measurements
+        let measurement = child_measurements.get(index);
+        let main = if autosize_main_axis {
+            sizes
                 .get(index)
-                .and_then(|measurement| measurement.axis(cross_axis))
-            else {
-                return StackerLayoutResult {
-                    cell_specs: standard_cell_specs,
-                    measured_size: None,
-                    missing_extent: Some((index, cross_axis)),
-                };
-            };
-            measured_cross
+                .copied()
+                .flatten()
+                .filter(|size| !size_depends_on_parent(*size))
+                .map(|size| size.get_pixels(main_bound))
+                .or_else(|| measurement.and_then(|m| m.axis(main_axis)))
         } else {
-            cross_bound
+            Some(fallback_main)
+        };
+        let cross = if autosize_cross_axis {
+            measurement.and_then(|m| m.axis(cross_axis))
+        } else {
+            Some(cross_bound)
         };
 
         if !autosize_cross_axis && !cross_bound.is_finite() {
@@ -1388,8 +1361,17 @@ fn compute_stacker_layout(
             };
         }
 
-        main_sizes.push(main_size);
-        cross_sizes.push(cross_size);
+        // Missing intrinsic feedback makes the total provisional. Earlier measured
+        // cells still determine the origin of the next cell on the stacking axis.
+        if missing_extent.is_none() {
+            if main.is_none() {
+                missing_extent = Some((index, main_axis));
+            } else if cross.is_none() {
+                missing_extent = Some((index, cross_axis));
+            }
+        }
+        main_sizes.push(main.unwrap_or(fallback_main));
+        cross_sizes.push(cross.unwrap_or(cross_bound));
     }
 
     let content_main = if slot_children_count == 0 {
@@ -1423,7 +1405,7 @@ fn compute_stacker_layout(
         })
         .collect();
 
-    let measured_size = if autosize_main_axis || autosize_cross_axis {
+    let measured_size = if missing_extent.is_none() && (autosize_main_axis || autosize_cross_axis) {
         Some(match &direction {
             StackerDirection::Horizontal => (
                 if autosize_main_axis {
@@ -1457,7 +1439,7 @@ fn compute_stacker_layout(
     StackerLayoutResult {
         cell_specs,
         measured_size,
-        missing_extent: None,
+        missing_extent,
     }
 }
 
@@ -1613,6 +1595,74 @@ mod tests {
     }
 
     #[test]
+    fn pending_measurement_preserves_known_cell_dimensions() {
+        for direction in [StackerDirection::Vertical, StackerDirection::Horizontal] {
+            let vertical = matches!(direction, StackerDirection::Vertical);
+            let measurements = [
+                ChildMeasurement {
+                    width: Some(65.),
+                    height: Some(65.),
+                },
+                ChildMeasurement {
+                    width: None,
+                    height: None,
+                },
+                ChildMeasurement {
+                    width: Some(20.),
+                    height: Some(20.),
+                },
+            ];
+            let layout = compute_stacker_layout(
+                direction,
+                (208., 208.),
+                Size::Pixels(18.into()),
+                vec![],
+                true,
+                Some(true),
+                Some(true),
+                &measurements,
+                3,
+                false,
+                false,
+            );
+            assert_eq!(layout.measured_size, None);
+            assert_cell(&layout.cell_specs[0], 0., 0., 65., 65.);
+            let second = &layout.cell_specs[1];
+            assert_eq!(if vertical { second.y_px } else { second.x_px }, 83.);
+            assert_eq!(layout.cell_specs[2].width_px, 20.);
+            assert_eq!(layout.cell_specs[2].height_px, 20.);
+        }
+    }
+
+    #[test]
+    fn pending_cross_axis_keeps_all_main_axis_positions() {
+        let layout = compute_stacker_layout(
+            StackerDirection::Vertical,
+            (120., 200.),
+            Size::Pixels(8.into()),
+            vec![],
+            true,
+            Some(true),
+            None,
+            &[
+                ChildMeasurement {
+                    width: None,
+                    height: Some(24.),
+                },
+                ChildMeasurement {
+                    width: Some(60.),
+                    height: Some(40.),
+                },
+            ],
+            2,
+            false,
+            false,
+        );
+        assert_eq!(layout.measured_size, None);
+        assert_cell(&layout.cell_specs[1], 0., 32., 60., 40.);
+    }
+
+    #[test]
     fn autosize_vertical_uses_child_measurements() {
         let layout = compute_stacker_layout(
             StackerDirection::Vertical,
@@ -1723,7 +1773,7 @@ mod tests {
     }
 
     #[test]
-    fn autosize_falls_back_when_main_axis_cannot_be_measured() {
+    fn autosize_uses_provisional_height_only_for_the_unmeasured_cell() {
         let layout = compute_stacker_layout(
             StackerDirection::Vertical,
             (120.0, 200.0),
@@ -1750,7 +1800,7 @@ mod tests {
         assert_eq!(layout.measured_size, None);
         assert_eq!(layout.cell_specs.len(), 2);
         assert_cell(&layout.cell_specs[0], 0.0, 0.0, 120.0, 96.0);
-        assert_cell(&layout.cell_specs[1], 0.0, 104.0, 120.0, 96.0);
+        assert_cell(&layout.cell_specs[1], 0.0, 104.0, 120.0, 40.0);
     }
 
     #[test]

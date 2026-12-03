@@ -324,6 +324,11 @@ pub struct ScrollerPositionInterruptArgs {
     pub scroll_y: f64,
     pub presentation_scroll_x: Option<f64>,
     pub presentation_scroll_y: Option<f64>,
+    /// A stamped axis updates its bound property. Unstamped axes in the same
+    /// observation describe the physical pose only. Hosts without revision
+    /// support send both fields absent and report both axes.
+    pub scroll_revision_x: Option<u32>,
+    pub scroll_revision_y: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -1146,6 +1151,11 @@ pub struct ScrollerPatch {
     pub presentation_scroll_x: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation_scroll_y: Option<f64>,
+    /// Native input consumed when the engine produced this axis's offset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_revision_x: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scroll_revision_y: Option<u32>,
     pub scroll_enabled_x: Option<bool>,
     pub scroll_enabled_y: Option<bool>,
     pub content_layer_id: Option<u32>,

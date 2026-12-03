@@ -151,6 +151,16 @@ fn programmatic_scroll_preserves_host_presentation_delta() {
 }
 
 fn observe(context: &RuntimeContext, root: &ExpandedNode, x: f64, y: f64) {
+    observe_with_revisions(context, root, x, y, [None; 2]);
+}
+
+fn observe_with_revisions(
+    context: &RuntimeContext,
+    root: &ExpandedNode,
+    x: f64,
+    y: f64,
+    revisions: [Option<u32>; 2],
+) {
     let node = root.children.get()[0].clone();
     context.update_scroller_surface_scroll(node.id.to_u32(), x, y, x, y);
     node.instance_node.borrow().handle_native_interrupt(
@@ -161,6 +171,8 @@ fn observe(context: &RuntimeContext, root: &ExpandedNode, x: f64, y: f64) {
             scroll_y: y,
             presentation_scroll_x: Some(x),
             presentation_scroll_y: Some(y),
+            scroll_revision_x: revisions[0],
+            scroll_revision_y: revisions[1],
         }),
     );
 }
@@ -258,6 +270,62 @@ fn native_observations_update_presentation_without_emitting_scroll_commands() {
             .all(|p| p.scroll_x.is_none() && p.scroll_y.is_none()));
         assert!(patches.iter().any(|p| p.presentation_scroll_y == Some(y)));
     }
+}
+
+#[test]
+fn scroll_commands_remember_input_at_production_across_a_reversal() {
+    let (context, root, props) = mount();
+    updates(&context);
+    observe_with_revisions(&context, &root, 480.0, 0.0, [Some(1), Some(0)]);
+    props.scroll_pos_x.set(481.5);
+    context.drain_node_effects();
+    let sealed = updates(&context);
+    observe_with_revisions(&context, &root, 0.0, 80.0, [Some(2), Some(1)]);
+    observe_with_revisions(&context, &root, 480.0, 80.0, [Some(3), Some(1)]);
+    props.scroll_pos_x.set(240.0);
+    context.drain_node_effects();
+    let next = updates(&context);
+    assert!(sealed
+        .iter()
+        .any(|p| p.scroll_x == Some(481.5) && p.scroll_revision_x == Some(1)));
+    assert!(next
+        .iter()
+        .any(|p| p.scroll_x == Some(240.0) && p.scroll_revision_x == Some(3)));
+    assert!(next.iter().any(|p| p.presentation_scroll_y == Some(80.0)
+        && p.scroll_revision_y == Some(1)
+        && p.scroll_y.is_none()));
+}
+
+#[test]
+fn stamped_scroll_feedback_preserves_an_unreported_axis_before_settlement() {
+    let (context, root, props) = mount();
+    observe_with_revisions(&context, &root, 0.0, 125.0, [Some(0), Some(3)]);
+    context.drain_node_effects();
+    updates(&context);
+
+    // A native X reversal returns to zero before the pending Y command settles.
+    props.scroll_pos_y.set(240.0);
+    observe_with_revisions(&context, &root, 0.0, 125.0, [Some(2), None]);
+    assert_eq!(props.scroll_pos_y.get(), 240.0);
+    context.drain_node_effects();
+    let patches = updates(&context);
+    assert!(patches
+        .iter()
+        .any(|patch| patch.scroll_y == Some(240.0) && patch.scroll_revision_y == Some(3)));
+    assert!(patches.iter().all(|patch| patch.scroll_x.is_none()));
+
+    // The host snapped the published Y command back to its previous coordinate.
+    // This Y acknowledgement owns that value even though its revision is unchanged.
+    props.scroll_pos_x.set(48.0);
+    observe_with_revisions(&context, &root, 0.0, 125.0, [None, Some(3)]);
+    assert_eq!(props.scroll_pos_y.get(), 125.0);
+    assert_eq!(props.scroll_pos_x.get(), 48.0);
+    context.drain_node_effects();
+    let patches = updates(&context);
+    assert!(patches
+        .iter()
+        .any(|patch| patch.scroll_x == Some(48.0) && patch.scroll_revision_x == Some(2)));
+    assert!(patches.iter().all(|patch| patch.scroll_y.is_none()));
 }
 
 #[test]

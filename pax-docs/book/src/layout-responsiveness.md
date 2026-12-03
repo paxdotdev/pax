@@ -256,6 +256,10 @@ children, including any that changed while measurement was off. For example,
 a Link with an explicit width, an omitted height, and `autosize_y=false`
 follows its container's available height as the container resizes.
 
+An autosizing Stacker uses known cell sizes to position subsequent cells while
+measurements are pending. Its intrinsic size becomes available when the
+required dimensions are known.
+
 With `autosize=false`, changes to intrinsic child size leave Stacker cells in
 place. Adding a child or changing its breakout role redistributes the cells.
 Enabling autosize picks up the current child sizes.

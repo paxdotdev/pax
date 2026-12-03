@@ -318,6 +318,13 @@ resize the viewport. Bound offsets report the actual native position, which
 can differ from a requested offset after snapping or range clamping.
 Test momentum and settling on the platforms you support.
 
+On web, a wheel, touch, or scrollbar movement can reach the viewport while a
+frame containing an earlier programmatic scroll is still waiting to display.
+When applying the delayed frame, Pax preserves the newer browser-reported
+offset on that axis. Once the binding receives the new offset, application
+code can move that axis again. A simultaneous command on the other axis
+still takes effect.
+
 ### Carousel pages
 
 `Carousel` packages page layout, content extents, and snapping. Each supplied
@@ -568,6 +575,11 @@ changing the root Scroller's layout height. During pinch zoom, WebGPU tile
 preparation follows the exposed area. Moving between displays updates surface
 density independently of layout. Native vector masks retain at least one raster
 pixel per CSS pixel when browser zoom takes the device-pixel ratio below one.
+
+A wheel, touch, or scrollbar movement takes precedence over an older
+programmatic offset waiting to display on the same axis. The other axis can
+still accept its command. On mobile Safari, moving scroll ownership between
+the root Scroller and the document preserves the current position within the new range.
 
 For a toolbar that stays in place, keep it outside the Scroller as a sibling,
 usually reserving space for it in the surrounding layout. A child at `y=0px`

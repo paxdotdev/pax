@@ -4,19 +4,19 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from 'esbuild';
 
-function load(path, require = () => ({})) {
+function load(path, require = () => ({}), browser = {}) {
     const module = {exports: {}};
     vm.runInNewContext(transformSync(readFileSync(new URL(path, import.meta.url), 'utf8'),
-        {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, require});
+        {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, require, ...browser});
     return module.exports;
 }
 const helpers = load('../src/utils/helpers.ts');
 
 // Only browser layout/snap resolution is simulated. Updates, snap configuration,
 // active-frame sampling, deduplication, and interrupt emission use production code.
-function harness({ios = false, delegated = false, x = 0, y = 125, max = 500} = {}) {
+function harness({ios = false, delegated = false, x = 0, y = 125, max = 500, browser} = {}) {
     const {NativeElementPool} = load('../src/classes/native-element-pool.ts', path =>
-        path === '../utils/helpers' ? helpers : {isIOSWebKitBrowser: () => ios});
+        path === '../utils/helpers' ? helpers : {isIOSWebKitBrowser: () => ios}, browser);
     const element = () => ({style: {}, dataset: {}});
     const leaf = element(), pane = element(), snap = element(), canvas = element(), content = element();
     const native = {x, y}, reads = {x: 0, y: 0}, writes = [];
@@ -37,7 +37,11 @@ function harness({ios = false, delegated = false, x = 0, y = 125, max = 500} = {
     for (const [property, axis, points] of [['scrollLeft', 'x', 'snapPointsX'], ['scrollTop', 'y', 'snapPointsY']]) {
         Object.defineProperty(leaf, property, {
             get() { reads[axis]++; return native[axis]; },
-            set(value) { writes.push([axis, value]); native[axis] = resolve(value, state[points]); },
+            set(value) {
+                writes.push([axis, value]);
+                if (leaf.style[axis === 'x' ? 'overflowX' : 'overflowY'] !== 'visible')
+                    native[axis] = resolve(value, state[points]);
+            },
         });
     }
     leaf.getAttribute = () => '1';
@@ -73,6 +77,102 @@ function harness({ios = false, delegated = false, x = 0, y = 125, max = 500} = {
     };
     return {pool, leaf, native, reads, writes, messages, state, update, sample, settle, userMove};
 }
+
+test('a late pair of origin rebases preserves the most recent content-space position', () => {
+    const h = harness({x: 120, y: 0});
+    h.pool.batchScrollCommands = new Map();
+    h.userMove(200, 0);
+    h.pool.withScrollCommandBatch(() => {
+        h.update({contentOriginX: 60, scrollX: 60, presentationScrollX: 120, scrollRevisionX: 0});
+        h.update({contentOriginX: 90, scrollX: 30, presentationScrollX: 120, scrollRevisionX: 0});
+    });
+    h.sample();
+    assert.deepEqual(h.writes, [['x', 110]]);
+    assert.equal(h.messages.at(-1).scroll_x, 110);
+    assert.equal(h.messages.at(-1).presentation_scroll_x, 200);
+    assert.equal(h.messages.at(-1).scroll_revision_x, 1);
+});
+
+test('a transient layout clamp inside one batch does not supersede its authored position', () => {
+    const h = harness({x: 400});
+    h.pool.batchScrollCommands = new Map();
+    h.pool.withScrollCommandBatch(() => {
+        h.update({sizeInnerPaneX: 100});
+        h.native.x = 0; // the browser resolves the temporarily smaller range
+        h.update({sizeInnerPaneX: 1000, scrollX: 420, scrollRevisionX: 0});
+    });
+    h.sample();
+    assert.deepEqual(h.writes, [['x', 420]]);
+    assert.equal(h.messages.at(-1).scroll_revision_x, 0);
+});
+
+test('acquiring document scrolling preserves the source of each position', () => {
+    const cases = [
+        {lastY: 120, liveY: 200, stale: true, expectedY: 200, revision: 1},
+        {lastY: 120, liveY: 0, stale: true, expectedY: 0, revision: 1},
+        {lastY: 120, liveY: 200, stale: false, expectedY: 200, revision: 1},
+        {lastY: 0, liveY: 0, stale: false, expectedY: 72, revision: 0},
+    ];
+    for (const {lastY, liveY, stale, expectedY, revision} of cases) {
+        const browser = {window: {innerWidth: 360, innerHeight: 240}, document: {documentElement: {}}};
+        const h = harness({ios: true, y: lastY, browser});
+        const page = {scrollX: 0, scrollY: 72};
+        Object.assign(h.state, {isRootScroller: true, clipContent: true, contentLayerId: 1,
+            viewportWidth: 360, viewportHeight: 240, contentWidth: 700, contentHeight: 1000,
+            transform: [1, 0, 0, 1, 0, 0]});
+        h.leaf.style.setProperty = () => {};
+        Object.assign(h.pool, {
+            allowPageScroll: true, readPageScrollPosition: () => page,
+            setPageScrollPosition(x, y) { if (x != null) page.scrollX = x; if (y != null) page.scrollY = y; },
+            installPageScrollActivityListeners() {}, setDocumentPageScrollMode() {},
+            setLeafPageScrollMode() {}, syncScrollerSnap() {},
+        });
+        delete h.pool.shouldDelegateToPageScroll;
+        delete h.pool.setPageScrollDelegation;
+        h.userMove(0, liveY);
+        h.update(stale
+            ? {sizeInnerPaneX: 360, scrollY: 160, presentationScrollY: 160, scrollRevisionY: 0}
+            : {sizeInnerPaneX: 360});
+        assert.equal(h.state.delegatesToPageScroll, true);
+        assert.equal(page.scrollY, expectedY);
+        assert.equal(h.messages.at(-1).scroll_y, expectedY);
+        assert.equal(h.messages.at(-1).scroll_revision_y, revision);
+    }
+});
+
+test('releasing document scroll transfers its live pose to the final leaf scroll box', () => {
+    for (const [pageY, commandY, expectedY] of [[315, undefined, 315], [0, undefined, 0],
+        [600, undefined, 500], [315, 240, 240]]) {
+        for (const batched of [false, true]) {
+            const page = {scrollX: 0, scrollY: pageY};
+            const browser = {window: {innerWidth: 360, innerHeight: 240,
+                scrollTo(x, y) {page.scrollX = x; page.scrollY = y;}}, document: {documentElement: {}}};
+            const h = harness({ios: true, delegated: true, y: 200, browser});
+            Object.assign(h.state, {isRootScroller: true, clipContent: true, contentLayerId: 1,
+                viewportWidth: 360, viewportHeight: 240, contentWidth: 360, contentHeight: 1000,
+                transform: [1, 0, 0, 1, 0, 0]});
+            Object.assign(h.leaf.style, {width: '360px', height: '240px', overflowY: 'visible', setProperty() {}});
+            Object.assign(h.pool.getScrollerInnerPane(h.leaf).style, {width: '360px', height: '1000px'});
+            Object.assign(h.pool, {allowPageScroll: true, activePageScrollScrollerId: 1,
+                batchScrollCommands: new Map(), readPageScrollPosition: () => ({...page}),
+                uninstallPageScrollActivityListeners() {}, setDocumentPageScrollMode() {},
+                setLeafPageScrollMode() {}, syncScrollerSnap() {}, chassis: {interrupt() {}}});
+            delete h.pool.setPageScrollDelegation;
+            delete h.pool.shouldDelegateToPageScroll;
+            if (batched) {
+                h.pool.withScrollCommandBatch(() => {
+                    if (commandY != null) h.update({scrollY: commandY});
+                    h.update({sizeInnerPaneX: 700});
+                });
+            } else {
+                h.update({sizeInnerPaneX: 700, scrollY: commandY});
+            }
+            assert.equal(h.state.delegatesToPageScroll, false);
+            assert.equal(page.scrollY, 0);
+            assert.equal(h.native.y, expectedY);
+        }
+    }
+});
 
 test('repeated off-anchor requests acknowledge actual position even without native motion', () => {
     const h = harness();
@@ -129,8 +229,26 @@ test('one pending acknowledgement uses one native snapshot and retires before in
     h.sample();
     assert.equal(h.messages.length, 1);
     assert.deepEqual(h.messages[0], {id: 1, scroll_x: 500, scroll_y: 500,
-        presentation_scroll_x: 500, presentation_scroll_y: 500});
+        presentation_scroll_x: 500, presentation_scroll_y: 500, scroll_revision_x: 0, scroll_revision_y: 0});
     assert.deepEqual(h.reads, {x: 2, y: 2}, 'one read per axis in each of the two samples');
+});
+
+test('a reversal acknowledges only its axis, and a clamped command still acknowledges its own axis', () => {
+    const h = harness({x: 0, y: 125});
+    h.userMove(480, 125);
+    h.pool.observeHostScroll(1);
+    h.userMove(0, 125);
+    h.pool.observeHostScroll(1);
+    h.sample();
+    assert.equal(h.messages.length, 1);
+    assert.equal(h.messages[0].scroll_revision_x, 2);
+    assert.equal(h.messages[0].scroll_revision_y, undefined);
+    h.update({snapPointsY: [0, 125, 250], scrollY: 155, scrollRevisionY: 0});
+    h.sample();
+    assert.equal(h.messages.length, 2);
+    assert.equal(h.messages[1].scroll_y, 125);
+    assert.equal(h.messages[1].scroll_revision_y, 0);
+    assert.equal(h.messages[1].scroll_revision_x, undefined);
 });
 
 test('active iOS and delegated scrolling apply authored commands and preserve observation-only momentum', () => {
@@ -178,4 +296,30 @@ test('a logical request on either axis coalesces into one acknowledgement withou
     assert.equal(h.messages.length, 1);
     assert.equal(h.messages[0].id, 1);
     assert.equal(otherState.active, false);
+});
+
+test('new native movement supersedes only commands produced from older input on that axis', () => {
+    for (const options of [{}, {delegated: true}, {ios: true}]) {
+        const h = harness(options);
+        h.userMove(480, 125);
+        // The sealed update publishes before the browser delivers its scroll event.
+        h.update({scrollX: 1.5, presentationScrollX: 1.5, scrollRevisionX: 0,
+            scrollY: 80, presentationScrollY: 80, scrollRevisionY: 0});
+        assert.deepEqual(h.writes, [['y', 80]]);
+        h.sample();
+        assert.deepEqual([h.messages.at(-1).scroll_revision_x, h.messages.at(-1).scroll_revision_y], [1, 0]);
+        h.update({scrollX: 240, scrollRevisionX: 1});
+        h.update({scrollX: 242, scrollRevisionX: 1});
+        assert.equal(h.native.x, 242);
+        h.userMove(0, 80);
+        h.pool.observeHostScroll(1);
+        h.userMove(242, 80);
+        h.pool.observeHostScroll(1);
+        h.update({scrollX: 243, scrollRevisionX: 1});
+        assert.equal(h.native.x, 242);
+        h.sample();
+        assert.equal(h.messages.at(-1).scroll_revision_x, 3);
+        h.update({scrollX: 245, scrollRevisionX: 3});
+        assert.equal(h.native.x, 245);
+    }
 });

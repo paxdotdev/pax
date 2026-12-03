@@ -344,6 +344,8 @@ impl Fixture {
                     scroll_y: logical.1,
                     presentation_scroll_x: presentation.map(|point| point.0),
                     presentation_scroll_y: presentation.map(|point| point.1),
+                    scroll_revision_x: None,
+                    scroll_revision_y: None,
                 }
             )),
             Some(false)
@@ -687,6 +689,8 @@ fn dispatcher_sessions_do_not_share_scroll_history() {
                 scroll_y: 7.0,
                 presentation_scroll_x: None,
                 presentation_scroll_y: None,
+                scroll_revision_x: None,
+                scroll_revision_y: None,
             })
         ),
         Some(false)

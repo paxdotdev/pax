@@ -80,6 +80,10 @@ On WebGPU, a late canvas submission can hold a measured Text’s first paint
 until the corresponding scene is displayed. A subsequent measurement from an
 earlier row can still move the text.
 
+A label with two resolved pixel dimensions can appear when its font and
+placement are ready in the publication that applies its content and transform.
+Fixed-size text can appear progressively while measurement feedback is pending.
+
 Measurements can change when the string, width, style, or loaded font changes.
 Allow the layout to settle before relying on a measured size. A following
 element at a fixed `y` will not move just because the paragraph grew. Use an

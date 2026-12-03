@@ -4871,13 +4871,17 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
     for origin in [0., 32.] {
         let (_layer, mut renderer, device) = retained_update_renderer(false);
         renderer.set_surface_transform(Transform2D::translation(-origin, 0.));
-        for (frame, (child_x, blue, adjoining_draw)) in [
-            (1., false, true),  // Both fresh targets need their initial contents.
-            (1., true, false),  // A real paint edit wholly inside the left tile.
-            (2., false, false), // A real placement edit inside the same source.
-            (30., true, true),  // Two pixels of the source cross the seam.
-            (2., true, true),   // The previously painted neighbor must clear.
-            (1., false, false), // After that clear the neighbor is quiet again.
+        for (frame, (effect_x, child_x, blue, adjoining_draw)) in [
+            (0., 1., false, true),  // Both fresh targets need their initial contents.
+            (0., 1., true, false),  // A real paint edit wholly inside the left tile.
+            (0., 2., false, false), // A real placement edit inside the same source.
+            (0., 30., true, true),  // An overflowing source crosses the seam.
+            (0., 2., true, true),   // The previously painted neighbor must clear.
+            (0., 1., false, false),
+            (2., 3., true, false),  // The effect and its source move together.
+            (3., 30., false, true), // Only the replayed source reaches the neighbor.
+            (1., 2., true, true),
+            (0., 1., false, false),
         ]
         .into_iter()
         .enumerate()
@@ -4886,7 +4890,7 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
                 1,
                 0,
                 &effect,
-                Transform2D::identity(),
+                Transform2D::translation(effect_x, 0.),
                 (8., 8.),
                 &[],
                 &[2],
@@ -4932,6 +4936,90 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
                 assert_pixel(&pixels, x, 3, expected);
             }
         }
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn moving_culled_effect_preserves_outset_and_independent_damage() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static SHADOW: ShaderProgram = ShaderProgram {
+        label: "offset shadow",
+        passes: &[ShaderPass {
+            label: "shift source right",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p - vec2<f32>(8.0, 0.0)); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    let effect = ShaderEffect {
+        program: &SHADOW,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 8.,
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    for (frame, (x, expect_submit)) in [
+        (-128., true),
+        (-126., false),
+        (-124., true), // An unrelated writer changes the destination during replay.
+        (-6., true),   // Only the shadow reaches the tile.
+        (-128., true), // Its old pixels need to clear on reversal.
+        (-126., false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        renderer.begin_shader_effect(
+            1,
+            0,
+            &effect,
+            Transform2D::translation(x, 0.),
+            (4., 8.),
+            &[],
+            &[2],
+        );
+        renderer.begin_node(2, 1, 0);
+        renderer.fill_path(
+            rect(x, 0., 4., 8.),
+            Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+        );
+        renderer.end_node(2);
+        if frame == 2 {
+            renderer.begin_node(3, 2, 0);
+            renderer.fill_path(
+                rect(10., 10., 5., 5.),
+                Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+            );
+            renderer.end_node(3);
+        }
+        renderer.end_shader_effect();
+        renderer.flush_deferred();
+        let buffers = renderer.take_pending_command_buffers();
+        assert_eq!(!buffers.is_empty(), expect_submit, "frame {frame}");
+        if expect_submit {
+            renderer.submit_command_buffers(buffers);
+            renderer.complete_submitted_work();
+            renderer.present_deferred_frame();
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(
+            &pixels,
+            3,
+            3,
+            if frame == 3 { [255, 0, 0, 255] } else { [0; 4] },
+        );
+        assert_pixel(
+            &pixels,
+            12,
+            12,
+            if frame >= 2 { [0, 255, 0, 255] } else { [0; 4] },
+        );
     }
 }
 

@@ -13,8 +13,13 @@ export type WheelInputSample = {
     deltaY: number;
 };
 
-type InputOptions = {passive?: boolean; record?: (sample: WheelInputSample) => void; pageScrollDelegated?: () => boolean;
-    nativeScrollIntent?: (target: EventTarget | null, x: boolean, y: boolean) => void};
+type InputOptions = {
+    passive?: boolean;
+    record?: (sample: WheelInputSample) => void;
+    pageScrollDelegated?: () => boolean;
+    nativeScrollIntent?: (target: EventTarget | null, x: boolean, y: boolean) => void;
+    navigate?: (messages: {Navigate: {url: string, target: string}}[]) => void;
+};
 
 // The mount's passive capture listener dispatches into Pax exactly once. A
 // descendant's non-passive listener only applies that dispatch's decision.
@@ -134,7 +139,8 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
 
     function isTouchGeneratedMouseEvent(evt: MouseEvent) {
         const pointerType = (evt as PointerEvent).pointerType;
-        if (pointerType) return pointerType === 'touch';
+        if (pointerType === 'touch') return true;
+        if (pointerType === 'pen') return false;
         const capabilities = (evt as MouseEvent & {sourceCapabilities?: {firesTouchEvents: boolean}}).sourceCapabilities;
         if (capabilities) return capabilities.firesTouchEvents;
         if (lastTouchTap == undefined) {
@@ -144,6 +150,18 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         let distanceX = Math.abs(evt.clientX - lastTouchTap.x);
         let distanceY = Math.abs(evt.clientY - lastTouchTap.y);
         return elapsed < 750 && distanceX < 25 && distanceY < 25;
+    }
+
+    // Safari can label the compatibility click "mouse" after a touch pointerup.
+    // A genuine new mouse/pen press has its own pointerdown, even at the same pixel.
+    addWindowListener('pointerdown', (event: PointerEvent) => {
+        if (event.pointerType === 'mouse' || event.pointerType === 'pen') lastTouchTap = undefined;
+    }, true);
+
+    function activate(event: Event, message: object) {
+        const result = chassis.interrupt(message, [], event.isTrusted && !!options.navigate);
+        if (result.navigation) options.navigate?.(result.navigation);
+        return result.prevent_default;
     }
 
     addWindowListener('click', (evt) => {
@@ -167,8 +185,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
                 "modifiers": convertModifiers(evt)
             }
         };
-        let res = chassis.interrupt(clickEvent, []);
-        if (res.prevent_default) {
+        if (activate(evt, clickEvent)) {
             evt.preventDefault();
         }
     }, true);
@@ -440,7 +457,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
                         ...scenePoint(touch.clientX, touch.clientY),
                     }
                 };
-                tapPreventDefault = chassis.interrupt(tapEvent, []).prevent_default || tapPreventDefault;
+                tapPreventDefault = activate(evt, tapEvent) || tapPreventDefault;
             }
         }
         activeTapTouchIdentifier = undefined;

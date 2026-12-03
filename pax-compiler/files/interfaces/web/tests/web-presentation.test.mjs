@@ -388,6 +388,19 @@ test('native scroll intent supersedes only older moves for that scroller and axi
     ]);
 });
 
+test('coalesced observations retain each offset and its own native revision', () => {
+    const {owner, state, applied} = harness();
+    const update = fields => ({ScrollerUpdate: {id: 4, subtree_depth: 0, ...fields}});
+    owner.receive([update({presentation_scroll_x: 10, scroll_revision_x: 1}),
+        update({presentation_scroll_y: 21, scroll_revision_y: 7}),
+        update({presentation_scroll_x: 12, scroll_revision_x: 2})]);
+    owner.settled();
+    state.complete = 1n;
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(applied, [update({presentation_scroll_x: 12, scroll_revision_x: 2,
+        presentation_scroll_y: 21, scroll_revision_y: 7})]);
+});
+
 test('a late fence holds its native prefix, image and input and preserves later messages', () => {
     const {canvas, owner, state, log} = harness();
     canvas.submit('old');
@@ -722,7 +735,7 @@ test('post-settlement admission queues its repair before sealing native visibili
 
 test('only delivered geometry can release measured text, after a late real tile and before its displayed hit view', async () => {
     let tape;
-    const text = {textFeedbackRevision: 10, publishMeasuredText: value => {
+    const text = {textFeedbackRevision: 10, publishInitialText: value => {
         if (value === text.textFeedbackRevision) tape.push('measured text');
     }};
     const {canvas, owner, state, log} = harness(() => {}, undefined, true, text);
@@ -749,7 +762,7 @@ test('only delivered geometry can release measured text, after a late real tile 
 test('an active quiet page publishes native feedback with its existing fence and no new drawing', () => {
     let tape;
     const text = {textFeedbackRevision: 7, coherentInitialText: false,
-        publishMeasuredText: value => { if (value === text.textFeedbackRevision) tape.push('visible'); }};
+        publishInitialText: value => { if (value === text.textFeedbackRevision) tape.push('visible'); }};
     const {owner, state, log} = harness(() => {}, undefined, true, text);
     tape = log;
     assert.equal(text.coherentInitialText, true);
@@ -765,7 +778,7 @@ test('an active quiet page publishes native feedback with its existing fence and
 
 test('applying a later-generation update at publication cannot count new feedback in the old scene', () => {
     let tape;
-    const text = {textFeedbackRevision: 5, publishMeasuredText: value => {
+    const text = {textFeedbackRevision: 5, publishInitialText: value => {
         if (value === text.textFeedbackRevision) tape.push('visible');
     }};
     const {owner, state, log} = harness(() => ++text.textFeedbackRevision, undefined, true, text);

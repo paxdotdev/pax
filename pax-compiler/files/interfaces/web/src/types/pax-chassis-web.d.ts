@@ -85,7 +85,7 @@ export class PaxChassisWeb {
 * @returns {InterruptResult}
 */
   native_pointer_hit_test(id: number, x: number, y: number): boolean;
-  interrupt(native_interrupt: any, additional_payload: any): InterruptResult;
+  interrupt(native_interrupt: any, additional_payload: any, browser_activation?: boolean): InterruptResult;
 /**
 */
   update_userland_component(): void;
@@ -218,6 +218,7 @@ export class PaxChassisWeb {
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InterruptResult {
+  readonly navigation?: {Navigate: {url: string, target: string}}[];
   readonly prevent_default: boolean;  
   readonly wheel_cancellable: boolean;
 }

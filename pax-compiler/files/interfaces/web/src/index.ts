@@ -783,6 +783,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     // not bootstrap against a transient 0x0 viewport.
     resizeHandler();
     teardownEventListeners = setupEventListeners(chassis, mount as HTMLElement, {
+        navigate: messages => processMessages(messages, chassis, objectManager),
         passive: liveSession?.options.wheelEvents !== 'cancellable',
         nativeScrollIntent: (target, x, y) => {
             if (!presentation?.hasQueuedScrollCommands) return;

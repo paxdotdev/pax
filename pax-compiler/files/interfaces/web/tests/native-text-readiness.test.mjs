@@ -17,7 +17,7 @@ function harness() {
     let callback;
     const observed = new Set(), messages = [], leaves = [], focused = [];
     let flushes = 0;
-    const makeDiv = () => ({style: {setProperty(k,v) {this[k]=v;}}, dataset: {}, attrs: {}, isConnected: true,
+    const makeDiv = () => ({style: {width: '', height: '', transform: '', setProperty(k,v) {this[k]=v;}}, dataset: {}, attrs: {}, isConnected: true,
         setAttribute(k,v) {this.attrs[k]=v;}, getAttribute(k) {return this.attrs[k];}, hasAttribute(k) {return k in this.attrs;},
         addEventListener() {}, appendChild(n) {this.firstChild=n;}, focus() {focused.push(this);},
         textContent: "Example", set innerText(value) { this.textContent = value; },
@@ -295,6 +295,71 @@ test('content changes load the new unicode subset and ignore stale readiness', a
     assert.deepEqual(requests, ['Latin', 'Ж'], 'unchanged content/style does not reset readiness');
 });
 
+test('fixed text can first paint in the publication that applies its placement and current font', async () => {
+    const h = harness();
+    const revision = h.pool.textFeedbackRevision;
+    let resolveFont;
+    h.pool.textUpdate({id: 1, content: 'Title', size_x: 310, size_y: 58,
+        style: {font: font(new Promise(resolve => { resolveFont = resolve; }))}});
+    h.pool.publishInitialText(revision);
+    assert.equal(h.leaf.style.visibility, 'hidden');
+    h.pool.textUpdate({id: 1, transform_scroller: 42, transform: [1, 0, 0, 1, 123, 45]});
+    h.pool.publishInitialText(revision);
+    assert.equal(h.leaf.style.visibility, 'hidden', 'placement alone cannot release a pending font');
+    resolveFont();
+    await drain();
+    assert.equal(h.leaf.style.visibility, 'hidden');
+    h.pool.publishInitialText(revision);
+    assert.equal(h.leaf.style.visibility, '');
+    assert.equal(h.leaf.dataset.textTransformScroller, '42');
+});
+
+test('accelerated fixed text requires a complete box, content and a published transform', () => {
+    const h = harness(), publish = () => h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    h.pool.textUpdate({id: 1, size_x: 120, content: 'Title'});
+    publish();
+    h.pool.textUpdate({id: 1, transform: [1, 0, 0, 1, 10, 20]});
+    publish();
+    assert.equal(h.leaf.style.visibility, 'hidden', 'the second dimension is still pending');
+    h.pool.textUpdate({id: 1, size_y: 42});
+    h.leaf.setAttribute('data-pax-group-parked', '');
+    publish();
+    assert.equal(h.leaf.style.visibility, 'hidden', 'a parked group owns its first appearance');
+    delete h.leaf.attrs['data-pax-group-parked'];
+    publish();
+    assert.equal(h.leaf.style.visibility, '');
+});
+
+test('a preceding intrinsic measurement must be consumed by the scene for accelerated fixed text', () => {
+    const h = harness();
+    h.pool.textUpdate({id: 1, content: 'Introduction', size_x: 100, size_y: -1, measure_generation: 20});
+    h.pool.textCreate({id: 2, renderLayerId: 0});
+    h.pool.textUpdate({id: 2, content: 'Title', size_x: 310, size_y: 58, transform: [1, 0, 0, 1, 0, 0]});
+    const before = h.pool.textFeedbackRevision;
+    h.pool.publishInitialText(before);
+    assert.equal(h.leaves[1].style.visibility, 'hidden');
+    h.measureLeaf(0, 100, 50);
+    h.pool.publishInitialText(before);
+    assert.equal(h.leaves[1].style.visibility, 'hidden', 'the old scene predates the measurement');
+    h.pool.textUpdate({id: 2, transform: [1, 0, 0, 1, 0, 50]});
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    assert.equal(h.leaves[1].style.visibility, '');
+});
+
+test('a fixed box can receive placement before its content, and deferred focus keeps its ordinary turn', () => {
+    const h = harness(), publish = () => h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    h.pool.textUpdate({id: 1, size_x: 120, size_y: 42, transform: [1, 0, 0, 1, 10, 20]});
+    publish();
+    assert.equal(h.leaf.style.visibility, 'hidden');
+    h.pool.textUpdate({id: 1, content: 'Edit', editable: true});
+    publish();
+    assert.equal(h.leaf.style.visibility, 'hidden');
+    assert.equal(h.focused.length, 0);
+    h.pool.finishTextFrame();
+    h.pool.finishTextFrame();
+    assert.deepEqual(h.focused, [h.leaf.firstChild]);
+});
+
 test('a drawn scene cannot reveal wrapping text while its measured pose is waiting to publish', () => {
     const h = harness();
     h.pool.coherentInitialText = true;
@@ -304,14 +369,14 @@ test('a drawn scene cannot reveal wrapping text while its measured pose is waiti
     h.pool.textUpdate({id: 2, content: 'Next', size_x: 100, size_y: -1, measure_generation: 21});
     h.measureLeaf(1, 100, 38);
     const second = h.pool.textFeedbackRevision;
-    h.pool.publishMeasuredText(before);
+    h.pool.publishInitialText(before);
     h.pool.finishTextFrame('remaining'); h.pool.finishTextFrame('all');
-    h.pool.publishMeasuredText(second);
+    h.pool.publishInitialText(second);
     assert.deepEqual(h.leaves.map(n => n.style.visibility), ['hidden', 'hidden']);
     h.measureLeaf(0, 100, 40);
     h.pool.finishTextFrame(); h.pool.finishTextFrame('remaining');
     assert.deepEqual(h.leaves.map(n => n.style.visibility), ['hidden', 'hidden']);
-    h.pool.publishMeasuredText(h.pool.textFeedbackRevision);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
     assert.deepEqual(h.leaves.map(n => n.style.visibility), ['', '']);
 });
 
@@ -323,11 +388,11 @@ test('an unrelated changing measurement does not prevent a measured leaf from ev
     h.pool.textUpdate({id: 2, content: 'Elsewhere', size_x: 70, size_y: -1, measure_generation: 16});
     h.measureLeaf(0, 100, 24);
     const measured = h.pool.textFeedbackRevision;
-    h.pool.publishMeasuredText(measured);
+    h.pool.publishInitialText(measured);
     assert.equal(h.leaf.style.visibility, 'hidden');
     h.pool.textUpdate({id: 2, size_x: 40, measure_generation: 17});
     h.measureLeaf(1, 40, 100);
-    h.pool.publishMeasuredText(measured);
+    h.pool.publishInitialText(measured);
     assert.deepEqual(h.leaves.map(n => n.style.visibility), ['', 'hidden']);
 });
 
@@ -338,10 +403,10 @@ test('continuous wrap generations can present their first measured pose', () => 
     h.measureLeaf(0, 100, 32);
     const first = h.pool.textFeedbackRevision;
     h.pool.textUpdate({id: 1, size_x: 96, measure_generation: 11});
-    h.pool.publishMeasuredText(first);
+    h.pool.publishInitialText(first);
     h.measureLeaf(0, 96, 38);
     h.pool.textUpdate({id: 1, size_x: 88, measure_generation: 12});
-    h.pool.publishMeasuredText(h.pool.textFeedbackRevision);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
     assert.equal(h.leaf.style.visibility, '');
 });
 test('font replacement, parked and editable leaves preserve their existing release paths', async () => {
@@ -350,18 +415,18 @@ test('font replacement, parked and editable leaves preserve their existing relea
     h.measure();
     const previous = h.pool.textFeedbackRevision;
     h.pool.textUpdate({id: 1, style: {font: font(new Promise(resolve => complete = resolve))}});
-    h.pool.publishMeasuredText(previous);
+    h.pool.publishInitialText(previous);
     assert.equal(h.leaf.style.visibility, 'hidden');
     complete(); await drain();
-    h.pool.publishMeasuredText(previous);
+    h.pool.publishInitialText(previous);
     assert.equal(h.leaf.style.visibility, 'hidden', 'resolved replacement still needs fresh metrics');
     h.measure(100, 46);
     h.leaf.setAttribute('data-pax-group-parked', '');
-    h.pool.publishMeasuredText(h.pool.textFeedbackRevision);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
     assert.equal(h.leaf.style.visibility, 'hidden');
     delete h.leaf.attrs['data-pax-group-parked'];
     h.pool.textUpdate({id: 1, editable: true});
-    h.pool.publishMeasuredText(h.pool.textFeedbackRevision);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
     assert.equal(h.leaf.style.visibility, 'hidden');
     assert.equal(h.focused.length, 0);
     h.pool.finishTextFrame(); h.pool.finishTextFrame();
@@ -380,13 +445,13 @@ test('a late font, observer or published receipt cannot expose a replacement tha
     h.pool.textUpdate({id: 1, content: 'Fresh', size_x: 65, size_y: -1, measure_generation: 38});
     oldFont(); await drain();
     h.measureLeaf(0, 100, 25);
-    h.pool.publishMeasuredText(old);
+    h.pool.publishInitialText(old);
     assert.deepEqual(h.messages.filter(m => m.TextMeasurementResponse)
         .map(m => m.TextMeasurementResponse.generation), [19]);
     assert.equal(h.leaves[1].style.visibility, 'hidden');
     h.measureLeaf(1, 65, 50);
-    h.pool.publishMeasuredText(old);
+    h.pool.publishInitialText(old);
     assert.equal(h.leaves[1].style.visibility, 'hidden');
-    h.pool.publishMeasuredText(h.pool.textFeedbackRevision);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
     assert.equal(h.leaves[1].style.visibility, '');
 });

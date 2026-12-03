@@ -161,7 +161,13 @@ pub struct ScrollerHostInstance {
     base: BaseInstance,
     // Instance templates can expand more than once. Track observation revisions
     // per mounted host, never as shared state between those expansions.
-    native_observations: Rc<RefCell<std::collections::HashMap<u32, [Option<u64>; 2]>>>,
+    native_observations: Rc<RefCell<std::collections::HashMap<u32, NativeScrollObservation>>>,
+}
+
+#[derive(Default)]
+struct NativeScrollObservation {
+    property_revisions: [Option<u64>; 2],
+    input_revisions: [Option<u32>; 2],
 }
 
 fn mark_canvas_descendants_dirty(expanded_node: &ExpandedNode, context: &Rc<RuntimeContext>) {
@@ -417,7 +423,13 @@ impl InstanceNode for ScrollerHostInstance {
         }));
         let last_presentation_scroll = Rc::new(RefCell::new((0.0, 0.0)));
         let native_observations = self.native_observations.clone();
-        native_observations.borrow_mut().insert(id, [None, None]);
+        native_observations.borrow_mut().insert(
+            id,
+            NativeScrollObservation {
+                property_revisions: [None; 2],
+                input_revisions: [context.globals().platform.is_web().then_some(0); 2],
+            },
+        );
 
         let deps: Vec<_> = borrow!(expanded_node.properties_scope)
             .values()
@@ -649,15 +661,23 @@ impl InstanceNode for ScrollerHostInstance {
                         // Compare revisions, not values or "currently scrolling": an
                         // application write after the observation must still reach the host.
                         if let Some(observed) = native_observations.borrow().get(&id) {
-                            if observed[0].is_some()
-                                && observed[0] == properties.scroll_pos_x.observed_revision()
+                            if observed.property_revisions[0].is_some()
+                                && observed.property_revisions[0]
+                                    == properties.scroll_pos_x.observed_revision()
                             {
                                 patch.scroll_x = None;
                             }
-                            if observed[1].is_some()
-                                && observed[1] == properties.scroll_pos_y.observed_revision()
+                            if observed.property_revisions[1].is_some()
+                                && observed.property_revisions[1]
+                                    == properties.scroll_pos_y.observed_revision()
                             {
                                 patch.scroll_y = None;
+                            }
+                            if patch.scroll_x.is_some() || patch.presentation_scroll_x.is_some() {
+                                patch.scroll_revision_x = observed.input_revisions[0];
+                            }
+                            if patch.scroll_y.is_some() || patch.presentation_scroll_y.is_some() {
+                                patch.scroll_revision_y = observed.input_revisions[1];
                             }
                         }
                         let retained_pose =
@@ -742,19 +762,28 @@ impl InstanceNode for ScrollerHostInstance {
     ) {
         if let NativeInterrupt::ScrollerPosition(args) = interrupt {
             expanded_node.with_properties_unwrapped(|props: &mut ScrollerHost| {
-                if (props.scroll_pos_x.local().get() - args.scroll_x).abs() > 1e-4 {
+                // Legacy hosts report both axes. A stamped host may acknowledge a
+                // single axis while an authored change on the other still awaits its tick.
+                let unstamped =
+                    args.scroll_revision_x.is_none() && args.scroll_revision_y.is_none();
+                let observe_x = unstamped || args.scroll_revision_x.is_some();
+                let observe_y = unstamped || args.scroll_revision_y.is_some();
+                if observe_x && (props.scroll_pos_x.local().get() - args.scroll_x).abs() > 1e-4 {
                     props.scroll_pos_x.set(args.scroll_x);
                 }
-                if (props.scroll_pos_y.local().get() - args.scroll_y).abs() > 1e-4 {
+                if observe_y && (props.scroll_pos_y.local().get() - args.scroll_y).abs() > 1e-4 {
                     props.scroll_pos_y.set(args.scroll_y);
                 }
-                self.native_observations.borrow_mut().insert(
-                    expanded_node.id.to_u32(),
-                    [
-                        Some(props.scroll_pos_x.revision()),
-                        Some(props.scroll_pos_y.revision()),
-                    ],
-                );
+                let mut observations = self.native_observations.borrow_mut();
+                let observation = observations.entry(expanded_node.id.to_u32()).or_default();
+                if observe_x {
+                    observation.property_revisions[0] = Some(props.scroll_pos_x.revision());
+                    observation.input_revisions[0] = args.scroll_revision_x;
+                }
+                if observe_y {
+                    observation.property_revisions[1] = Some(props.scroll_pos_y.revision());
+                    observation.input_revisions[1] = args.scroll_revision_y;
+                }
             });
         }
     }
