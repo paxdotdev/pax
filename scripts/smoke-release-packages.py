@@ -85,7 +85,7 @@ def main():
         raise RuntimeError('Generated web bindings import the unresolved env module')
     log_path = root / 'run.log'
     with log_path.open('w') as log:
-        process = subprocess.Popen([str(cli), 'run', '--target=web', '--hot-reload=off'],
+        process = subprocess.Popen([str(cli), 'run', '--fg', '--target=web', '--hot-reload=off'],
                                    cwd=project, env=env, stdout=log, stderr=subprocess.STDOUT,
                                    start_new_session=True)
         try:

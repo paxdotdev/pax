@@ -37,15 +37,18 @@ pax-cli run --target web
 
 The CLI scaffolds the project, builds the selected target, and serves the web
 app with template hot reload. Open the printed URL. Pax macros compile the UI
-without an application `build.rs`. On Mac, the packaged CLI uses Pax Portal Agent.
+without an application `build.rs`. On macOS, Linux and Windows, the CLI includes Pax Process Host for managed development runs.
 Use `pax-cli run --bg` to leave a preview running or `pax-cli run --fg` to run it
-directly. Windows and Linux run in the foreground. [Run modes](pax-docs/book/src/getting-started.md#run-it-on-the-web).
+directly. [Run modes](pax-docs/book/src/getting-started.md#run-it-on-the-web).
 
 ```sh
 pax-cli run --target web --port 8080
 pax-cli run --target macos  # macOS and full Xcode
 pax-cli run --target ios    # macOS, Xcode and an iOS simulator
 ```
+
+With Pax Portal installed on macOS, `pax-cli portal` opens the current project
+in a desktop tab. [Open a project in Pax Portal](pax-docs/book/src/getting-started.md#open-the-project-in-pax-portal).
 
 On macOS, `cargo run` runs the native app directly without a development server.
 `cargo build` compiles without launching. Use `pax-cli build --release --target web`

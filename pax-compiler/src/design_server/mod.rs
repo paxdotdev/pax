@@ -42,6 +42,7 @@ mod build_cache;
 mod defaults;
 #[allow(unused)]
 mod llm;
+mod authoring;
 mod project;
 mod revision;
 pub use project::serve_project;
@@ -52,7 +53,7 @@ pub use revision::{ActivationChannel, DebugRestartSnapshot};
 use revision::{ActivationOutcome, DebugRevisionCoordinator};
 
 pub(crate) const DEFAULT_BIND_HOST: &str = "0.0.0.0";
-const LOOPBACK_DISPLAY_HOST: &str = "127.0.0.1";
+const LOOPBACK_HOST: &str = "127.0.0.1";
 
 pub(crate) fn app_ready_marker_path(server_ready_file: &Path) -> PathBuf {
     server_ready_file.with_extension("app-ready")
@@ -74,7 +75,7 @@ pub(crate) fn prepare_app_ready_marker(server_ready_file: &Path) -> Option<PathB
 }
 
 pub(crate) fn display_address_links(port: u16) -> String {
-    format!("http://{LOOPBACK_DISPLAY_HOST}:{port}")
+    format!("http://{LOOPBACK_HOST}:{port}")
         .blue()
         .to_string()
 }
@@ -219,6 +220,7 @@ struct WatcherState {
 
 pub struct AppState {
     default_authoring: Mutex<defaults::Authoring>,
+    authoring: Mutex<authoring::Authoring>,
     managed: Option<project::Managed>,
     serve_dir: Mutex<PathBuf>,
     userland_project_root: Mutex<PathBuf>,
@@ -244,6 +246,7 @@ impl AppState {
     pub fn new_empty() -> Self {
         Self {
             default_authoring: Mutex::default(),
+            authoring: Mutex::default(),
             managed: None,
             serve_dir: Mutex::new(PathBuf::new()),
             userland_project_root: Mutex::new(PathBuf::new()),
@@ -301,6 +304,7 @@ impl AppState {
             restored_snapshot && hot_reload.reloads_logic() && logic_reload.is_some();
         let state = AppState {
             default_authoring: Mutex::default(),
+            authoring: Mutex::default(),
             managed: None,
             serve_dir: Mutex::new(serve_dir),
             userland_project_root: Mutex::new(project_root),
@@ -461,7 +465,7 @@ impl AppState {
             .lock()
             .unwrap()
             .get(&connection_id)
-            .is_some_and(|p| p.target == "web")
+            .is_some_and(|p| matches!(p.target.as_str(), "web" | "linux" | "windows"))
         {
             return true;
         }
@@ -784,13 +788,23 @@ impl AppState {
         source_mutation: Option<(&str, u64)>,
         update: UpdateTemplateRequest,
     ) -> Result<UpdateTemplateRequest, String> {
+        self.commit_template_transaction(|revisions| {
+            revisions.commit_template_update(expected_revision, source_mutation, update)
+        })
+    }
+
+    // Source writers can persist an already-validated edit under the same revision lock.
+    // Installing the new revision and broadcasting it then have a single ordering for every client.
+    fn commit_template_transaction(
+        &self,
+        prepare: impl FnOnce(&mut DebugRevisionCoordinator) -> Result<UpdateTemplateRequest, String>,
+    ) -> Result<UpdateTemplateRequest, String> {
         if !self.pax_hot_reload_enabled() {
             return Err("Pax hot reload is disabled for this session".to_string());
         }
         let mut revisions = self.revisions.lock().unwrap();
         let mut next_revisions = revisions.clone();
-        let committed =
-            next_revisions.commit_template_update(expected_revision, source_mutation, update)?;
+        let committed = prepare(&mut next_revisions)?;
         let persistence =
             self.persist_active_restart_snapshot_locked(&next_revisions, "Pax template update");
         *revisions = next_revisions;
@@ -1371,11 +1385,16 @@ pub async fn web_socket(
     let mut socket = PrivilegedAgentWebSocket::new(state.clone());
     let params = web::Query::<HashMap<String, String>>::from_query(req.query_string())
         .unwrap_or_else(|_| web::Query(HashMap::new()));
-    let managed_remote = state.managed.is_some()
-        && !req.peer_addr().is_some_and(|addr| addr.ip().is_loopback());
-    let mobile = params.get("target").map(String::as_str)
+    let local = req.peer_addr().is_some_and(|addr| addr.ip().is_loopback());
+    let managed_remote = state.managed.is_some() && !local;
+    let target = params.get("target").map(String::as_str);
+    let mobile = target
         .filter(|target| matches!(*target, "ios" | "ipados"));
+    let desktop = target.filter(|target| matches!(*target, "linux" | "windows"));
     let instance = params.get("instance").filter(|id| {
+        if desktop.is_some() {
+            return id.len() == 32 && id.bytes().all(|c| c.is_ascii_hexdigit());
+        }
         !id.is_empty() && id.len() <= 100
             && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
     });
@@ -1386,14 +1405,21 @@ pub async fn web_socket(
             return Ok(HttpResponse::Forbidden().finish());
         }
     }
+    if desktop.is_some() && (!local || instance.is_none() || !params.contains_key("preview")) {
+        return Ok(HttpResponse::Forbidden().finish());
+    }
     if let Some(id) = params.get("preview") {
         let current = state.dev_session.lock().unwrap();
         if !current.as_ref().is_some_and(|session| &session.session_id == id) {
             return Ok(HttpResponse::Conflict().body("The requested project server has ended"));
         }
-        socket.subscribe_only();
+        // Local desktop chassis handle inspection and capture on this same
+        // socket. Other native previews use a separate mailbox or only subscribe.
+        if desktop.is_none() {
+            socket.subscribe_only();
+        }
         socket.native_session = instance.cloned();
-        socket.mobile_target = mobile.map(str::to_owned);
+        socket.preview_target = mobile.or(desktop).map(str::to_owned);
     }
     ws::WsResponseBuilder::new(socket, &req, stream)
         .frame_size(2_000_000)
@@ -1517,19 +1543,29 @@ fn serve(
     // Create a Runtime
     let mut ready_callback = ready_callback;
     let runtime = actix_web::rt::System::new().block_on(async {
-        let listener = TcpListener::bind((DEFAULT_BIND_HOST, requested_port.unwrap_or(0)))?;
+        // Only a workstation that launches physical devices needs its managed
+        // project server on the LAN. Direct foreground servers keep their
+        // existing bind policy.
+        let mobile_previews =
+            state.managed.is_some() && crate::RunTarget::iOS.supports_managed_preview();
+        let bind_host = if state.managed.is_some() && !mobile_previews {
+            LOOPBACK_HOST
+        } else {
+            DEFAULT_BIND_HOST
+        };
+        let listener = TcpListener::bind((bind_host, requested_port.unwrap_or(0)))?;
         let port = listener.local_addr()?.port();
         let _authoring_grant = dev_session::global_dev_dir()
             .map_err(std::io::Error::other)
-            .and_then(|registry| state.default_authoring.lock().unwrap().publish(
+            .and_then(|registry| state.authoring.lock().unwrap().publish(
                 &registry, &state.userland_project_root.lock().unwrap(), port,
             ))
-            .inspect_err(|err| log::warn!("component default editing unavailable: {err}"))
+            .inspect_err(|err| log::warn!("property editing unavailable: {err}"))
             .ok();
         let mut project_registration = None;
         if let Some(session) = state.dev_session.lock().unwrap().as_mut() {
-            session.design_server_addr = Some(format!("ws://{LOOPBACK_DISPLAY_HOST}:{port}"));
-            session.location = Some(format!("http://{LOOPBACK_DISPLAY_HOST}:{port}"));
+            session.design_server_addr = Some(format!("ws://{LOOPBACK_HOST}:{port}"));
+            session.location = Some(format!("http://{LOOPBACK_HOST}:{port}"));
             session.last_seen_ms = dev_session::now_ms();
             if let (Some(root), Some(manifest)) = (
                 &session.project_root,
@@ -1543,7 +1579,7 @@ fn serve(
                         .map_err(std::io::Error::other)?,
                     template_reload: hot_reload.reloads_pax(),
                     provides_instances: true,
-                    mobile_previews: state.managed.is_some(),
+                    mobile_previews,
                     builds: state
                         .managed
                         .as_ref()
@@ -1577,7 +1613,7 @@ fn serve(
             if let Some(parent) = ready_file.parent() {
                 fs::create_dir_all(parent)?;
             }
-            fs::write(&ready_file, format!("ws://{LOOPBACK_DISPLAY_HOST}:{port}"))?;
+            fs::write(&ready_file, format!("ws://{LOOPBACK_HOST}:{port}"))?;
         }
 
         let server = HttpServer::new(move || {
@@ -1604,6 +1640,7 @@ fn serve(
                     pax_message::default_authoring::ENDPOINT,
                     web::post().to(defaults::handle),
                 )
+                .route(pax_message::authoring::ENDPOINT, web::post().to(authoring::handle))
                 .service(project_instances)
                 .service(project_server_id)
                 .service(web_socket)
@@ -1858,7 +1895,235 @@ mod tests {
     use std::time::Duration;
     use tempfile::tempdir;
 
-    fn watcher_manifest() -> PaxManifest {
+    #[actix_web::test]
+    async fn local_desktop_previews_publish_revision_and_route_inspection_by_receipt() {
+        use crate::dev_session::{
+            DevInspectTreeRequest, DevInspectTreeResponse, DevLookRequest, DevLookResponse,
+            DevSession,
+        };
+        use awc::ws::{Frame, Message};
+        use futures_util::{SinkExt, StreamExt};
+        use pax_designtime::messages::{
+            AgentMessage, DevClientInspectTreeResponse, DevClientRequest, DevClientResponse,
+            LoadManifestRequest,
+        };
+
+        async fn response<T: serde::de::DeserializeOwned>(path: PathBuf) -> T {
+            actix_web::rt::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if let Ok(bytes) = fs::read(&path) {
+                        break serde_json::from_slice(&bytes).unwrap();
+                    }
+                    actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap()
+        }
+
+        let project = tempdir().unwrap();
+        let session = crate::building::web::prepare_web_dev_session(
+            project.path(),
+            &project.path().join(".pax"),
+        )
+        .unwrap();
+        let id = session.session_id.clone();
+        let manifest = watcher_manifest();
+        let abi = crate::dev_session::cartridge_abi(&manifest).unwrap();
+        let state = Data::new(
+            AppState::new(
+                project.path().to_owned(),
+                project.path().to_owned(),
+                manifest,
+                Some(session),
+                None,
+                HotReloadMode::Pax,
+                None,
+                None,
+            )
+            .unwrap(),
+        );
+        let mut server = ::actix_test::start(move || {
+            App::new()
+                .app_data(state.clone())
+                .service(super::web_socket)
+                .service(super::project_instances)
+        });
+        for target in ["linux", "windows"] {
+            let instance = format!("{:032x}", rand::random::<u128>());
+            let mut socket = server
+                .ws_at(&format!(
+                    "/ws?preview={id}&instance={instance}&target={target}"
+                ))
+                .await
+                .unwrap();
+            for message in [
+                AgentMessage::RuntimeHello {
+                    runtime: "a".repeat(32),
+                    cartridge_abi: abi.clone(),
+                    capabilities: vec![
+                        "inspect".into(),
+                        // Pre-port native runtimes advertised unimplemented screenshot support.
+                        "capture".into(),
+                        "template_reload".into(),
+                    ],
+                },
+                AgentMessage::LoadManifestRequest(LoadManifestRequest {
+                    active_revision: None,
+                }),
+            ] {
+                socket
+                    .send(Message::Binary(rmp_serde::to_vec(&message).unwrap().into()))
+                    .await
+                    .unwrap();
+            }
+            let frame = actix_web::rt::time::timeout(Duration::from_secs(3), socket.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Frame::Binary(bytes) = frame else {
+                panic!("expected revision snapshot")
+            };
+            let AgentMessage::LoadManifestResponse(snapshot) =
+                rmp_serde::from_slice(&bytes).unwrap()
+            else {
+                panic!("expected revision snapshot")
+            };
+            let applied = AgentMessage::TemplateResult {
+                revision: snapshot.revision.clone(),
+                error: None,
+            };
+            socket
+                .send(Message::Binary(rmp_serde::to_vec(&applied).unwrap().into()))
+                .await
+                .unwrap();
+            actix_web::rt::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    let peers: Vec<crate::dev_session::RuntimeInstance> = server
+                        .get("/_pax/instances")
+                        .send()
+                        .await
+                        .unwrap()
+                        .json()
+                        .await
+                        .unwrap();
+                    if let Some(peer) = peers
+                        .iter()
+                        .find(|peer| peer.id == instance && peer.applied.is_some())
+                    {
+                        assert_eq!(peer.target, target);
+                        assert_eq!(peer.applied.as_ref(), Some(&snapshot.revision));
+                        assert_eq!(peer.capabilities, ["inspect", "template_reload"]);
+                        break;
+                    }
+                    actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let registry = crate::dev_session::global_session_registry_file(&instance).unwrap();
+            let mounted: DevSession =
+                serde_json::from_slice(&fs::read(&registry).unwrap()).unwrap();
+            assert_eq!(mounted.platform, target);
+            assert_eq!(mounted.session_id, instance);
+            let mailbox = mounted.session_dir.unwrap();
+            let request = DevInspectTreeRequest {
+                request_id: "inspect".into(),
+                kind: "inspect-tree".into(),
+                max_depth: Some(2),
+            };
+            fs::write(
+                mailbox.join("requests/inspect.json"),
+                serde_json::to_vec(&request).unwrap(),
+            )
+            .unwrap();
+            let frame = actix_web::rt::time::timeout(Duration::from_secs(3), socket.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let Frame::Binary(bytes) = frame else {
+                panic!("expected inspect request")
+            };
+            let AgentMessage::DevClientRequest(DevClientRequest::InspectTree(request)) =
+                rmp_serde::from_slice(&bytes).unwrap()
+            else {
+                panic!("expected inspect request")
+            };
+            assert_eq!(request.max_depth, Some(2));
+            let reply = AgentMessage::DevClientResponse(DevClientResponse::InspectTree(
+                DevClientInspectTreeResponse {
+                    request_id: request.request_id,
+                    status: "ok".into(),
+                    node_count: Some(1),
+                    tree_json: Some(target.into()),
+                    error: None,
+                },
+            ));
+            socket
+                .send(Message::Binary(
+                    rmp_serde::to_vec(&reply).unwrap().into(),
+                ))
+                .await
+                .unwrap();
+            let delivered: DevInspectTreeResponse =
+                response(mailbox.join("responses/inspect.json")).await;
+            assert_eq!(delivered.tree_json.as_deref(), Some(target));
+            for (kind, feature) in [
+                ("look", "screenshot capture"),
+                ("thumbnail", "project thumbnails"),
+            ] {
+                let request = DevLookRequest {
+                    request_id: kind.into(),
+                    kind: kind.into(),
+                    output_dir: mailbox.join("captures"),
+                    scale: 1.0,
+                    period_ms: 0,
+                    duration_ms: 0,
+                    format: "png".into(),
+                    quality: None,
+                    thumbnail_expires_at_ms: None,
+                };
+                fs::write(
+                    mailbox.join(format!("requests/{kind}.json")),
+                    serde_json::to_vec(&request).unwrap(),
+                )
+                .unwrap();
+                let rejected: DevLookResponse =
+                    response(mailbox.join(format!("responses/{kind}.json"))).await;
+                assert_eq!(rejected.status, "error");
+                assert_eq!(
+                    rejected.error.unwrap(),
+                    format!("The {target} preview does not support {feature}.")
+                );
+                assert!(rejected.captures.is_empty());
+            }
+            socket.send(Message::Close(None)).await.unwrap();
+            actix_web::rt::time::timeout(Duration::from_secs(3), async {
+                while registry.exists() {
+                    actix_web::rt::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        for query in [
+            "target=linux",
+            "target=windows&instance=invalid",
+            "target=ios&instance=unpaired",
+        ] {
+            let response = server
+                .get(format!("/ws?preview={id}&{query}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        server.stop().await;
+    }
+
+    pub(super) fn watcher_manifest() -> PaxManifest {
         let example_type_id = TypeId::build_singleton("crate::Example", Some("Example"));
         let group_type_id = TypeId::build_singleton("Group", Some("Group"));
         let mut components = BTreeMap::new();

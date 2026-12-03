@@ -39,6 +39,7 @@ members = [
     "pax-macro",
     "pax-manifest",
     "pax-message",
+    "pax-process-host",
     "pax-runtime",
     "pax-runtime-api",
     "pax-tokio",

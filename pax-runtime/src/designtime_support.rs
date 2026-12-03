@@ -1,4 +1,7 @@
 #[cfg(feature = "designtime")]
+pub mod scene;
+
+#[cfg(feature = "designtime")]
 use std::cell::RefCell;
 #[cfg(feature = "designtime")]
 use std::rc::Rc;

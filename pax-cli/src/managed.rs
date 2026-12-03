@@ -7,64 +7,15 @@ use std::{
     process::{Command, Stdio},
 };
 
-#[cfg(bundled_portal_agent)]
-fn bundled_agent(home: &Path) -> Result<PathBuf> {
-    use std::{
-        fs,
-        io::Write,
-        os::unix::fs::{DirBuilderExt, PermissionsExt},
-    };
-    let dir = home
-        .join("Library/Caches/dev.pax.portal/agents")
-        .join(env!("PAX_BUNDLED_AGENT_DIGEST"));
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&dir)?;
-    let path = dir.join("pax-portal-agent");
-    if !path.is_file() {
-        let mut staged = tempfile::NamedTempFile::new_in(dir)?;
-        staged.write_all(include_bytes!(env!("PAX_BUNDLED_AGENT_PATH")))?;
-        staged
-            .as_file()
-            .set_permissions(fs::Permissions::from_mode(0o700))?;
-        staged.persist(&path)?;
-    }
-    Ok(path)
-}
-
-fn agent(cli: &Path) -> Result<PathBuf> {
-    let home =
-        PathBuf::from(env::var_os("HOME").ok_or_else(|| eyre!("Missing user home directory"))?);
-    if let Some(path) = env::var_os("PAX_PORTAL_AGENT") {
-        return PathBuf::from(path)
-            .canonicalize()
-            .wrap_err("Locate PAX_PORTAL_AGENT");
-    }
-    if let Some(sibling) = cli
-        .parent()
-        .map(|p| p.join("pax-portal-agent"))
-        .filter(|p| p.is_file())
-    {
-        return Ok(sibling);
-    }
-    #[cfg(bundled_portal_agent)]
-    {
-        bundled_agent(&home)
-    }
-    #[cfg(not(bundled_portal_agent))]
-    {
-        let installed=home.join("Library/Application Support/dev.pax.portal/Pax Portal Agent.app/Contents/MacOS/Pax Portal Agent");
-        if installed.is_file()
-            && Command::new(&installed)
-                .arg("--pax-cli-protocol")
-                .output()
-                .is_ok_and(|r| r.status.success() && r.stdout == b"1\n")
-        {
-            return Ok(installed);
+fn host_program(cli: &Path) -> Result<PathBuf> {
+    for name in ["PAX_PROCESS_HOST", "PAX_PORTAL_AGENT"] {
+        if let Some(path) = env::var_os(name) {
+            return PathBuf::from(path)
+                .canonicalize()
+                .wrap_err_with(|| format!("Locate {name}"));
         }
-        Err(eyre!("This source-built CLI needs the matching Mac CLI bundle or PAX_PORTAL_AGENT pointing to its headless companion. Use pax-cli run --fg for a direct run."))
     }
+    Ok(cli.to_owned())
 }
 
 /// The private stdin pipe follows the public process through Ctrl-C, SIGKILL and terminal exits.
@@ -78,6 +29,8 @@ pub(super) fn run(ctx: &RunContext, background: bool, libdev: Option<bool>) -> R
     let (target, device) = match ctx.target {
         RunTarget::Web => ("web".to_owned(), None),
         RunTarget::macOS => ("macos".to_owned(), None),
+        RunTarget::Linux => ("linux".to_owned(), None),
+        RunTarget::Windows => ("windows".to_owned(), None),
         RunTarget::iOS | RunTarget::iPadOS => {
             let (variant, id) = pax_compiler::managed_mobile_selection(ctx)?;
             (variant, Some(id))
@@ -86,7 +39,7 @@ pub(super) fn run(ctx: &RunContext, background: bool, libdev: Option<bool>) -> R
     };
     let opts = serde_json::json!({"cli":cli,"root":root,"target":target,"device":device,"port":ctx.port,
         "background":background,"libdev":libdev,"reload":if mode.reloads_pax() {"pax"}else{"off"},"verbose":ctx.verbose,"team":ctx.ios_development_team});
-    let helper = agent(&cli)?;
+    let helper = host_program(&cli)?;
     let mut child = Command::new(&helper)
         .arg("--pax-cli-run-v1")
         .arg(serde_json::to_string(&opts)?)
@@ -96,7 +49,7 @@ pub(super) fn run(ctx: &RunContext, background: bool, libdev: Option<bool>) -> R
         .spawn()
         .wrap_err_with(|| {
             format!(
-                "Start Pax Portal Agent at {}. Use --fg to run directly.",
+                "Start Pax Process Host at {}. Use --fg to run directly.",
                 helper.display()
             )
         })?;
@@ -113,13 +66,13 @@ pub(super) fn run(ctx: &RunContext, background: bool, libdev: Option<bool>) -> R
     drop(lifetime);
     let status = child.wait()?;
     if !status.success() {
-        return Err(eyre!("Pax Portal Agent exited with {status}. See the diagnostic above. The direct runner is available with --fg."));
+        return Err(eyre!("Pax Process Host exited with {status}. See the diagnostic above. The direct runner is available with --fg."));
     }
     Ok(())
 }
 
 pub(super) fn stop(root: &Path) -> Result<()> {
-    let helper = agent(&env::current_exe()?)?;
+    let helper = host_program(&env::current_exe()?)?;
     let result = Command::new(helper)
         .arg("--pax-cli-stop-v1")
         .arg(root.canonicalize()?)

@@ -21,8 +21,8 @@ pax-cli run --target web
 
 Open the local URL printed by the last command. You should see an animated Pax
 logo with a slider and replay controls. The CLI builds and serves the application,
-then reloads `.pax` edits as you save them. On a Mac, Pax Portal Agent rebuilds
-active managed previews after Rust edits. For a direct run, rebuild and restart
+then reloads `.pax` edits as you save them. The managed project server rebuilds
+active previews after Rust edits. For a direct run, rebuild and restart
 the app, then refresh the browser.
 
 Installing the CLI and building your first project can take a while because
@@ -224,16 +224,16 @@ ready, the terminal prints a local URL beginning with `http://127.0.0.1:`. Open
 that URL in your browser. Use the address from your current run, since the port
 can change between sessions.
 
-On macOS, the packaged CLI starts **Pax Portal Agent** on demand for Web and Apple development. A plain run stays attached and streams compiler output. Two terminals in the same project share one server. Closing the last attached terminal stops the project, including a build still in progress. Separate worktrees have separate servers. The desktop app is optional.
+On macOS, Linux and Windows, the CLI starts **Pax Process Host** for your user account on the first managed development run. Each project directory gets one server, so separate worktrees can run side by side. Web and native previews of the same project share a server.
 
 | Command | What happens |
 | --- | --- |
-| `pax-cli run` | On Mac, attach to the managed preview. On Windows and Linux, serve directly in the terminal. |
-| `pax-cli run --bg` | On Mac, keep the run alive and print its URL or native runtime ID when ready. Running it in a second terminal promotes the existing run. |
-| `pax-cli run --fg` | Serve directly in the terminal on any workstation. Ctrl-C ends the run. |
-| `pax-cli stop` | On Mac, stop the managed project in the current directory for all clients. Use `--path` to select another directory. |
+| `pax-cli run` | Attach to the managed Web preview and stream build output. Closing the last attached terminal stops the project, even during a build. |
+| `pax-cli run --bg` | Keep the project running and print the preview URL or native runtime ID when ready. Running this in a second terminal promotes an existing attached run. |
+| `pax-cli run --fg` | Run directly in this terminal. Ctrl-C ends the run. |
+| `pax-cli stop` | Stop the managed project in the current directory for all clients. Use `--path` to select another project. |
 
-The long flag names are `--background` and `--foreground`. Windows and Linux reject an explicit background request before building. On Mac, Portal’s **Sessions → Keep running** also preserves the current run. Source-built Mac CLIs can use an installed matching Agent, or run directly with `--fg`. [Managed previews and target selection](developer-workflow.md#optimized-development-previews).
+The long flag names are `--background` and `--foreground`. Managed native targets are `linux` on Linux, `windows` on Windows and `macos`, `ios` and `ipados` on macOS. Pax Portal is an optional macOS desktop app for browsing or editing these projects. [Workstation services and managed previews](developer-workflow.md#optimized-development-previews).
 
 Use a browser with WebAssembly SIMD support, such as Safari 16.4 or newer.
 See [web build profiles](developer-workflow.md#web-build-profiles) for the
@@ -258,6 +258,25 @@ separate packaging step, even when Cargo builds optimized artifacts.
 
 Use `--target=ios` or `--target=ipados` for a simulator session; see
 [mobile development](targets-build-deploy.md#ios-and-ipados-development).
+
+### Open the project in Pax Portal
+
+With the Pax Portal desktop app installed on macOS, you can open a native
+preview directly from the directory containing your project's `Cargo.toml`.
+
+```sh
+pax-cli portal
+```
+
+The path defaults to `.`. To open a project elsewhere, pass its directory,
+for example `pax-cli portal "../My Project"`. Portal launches if needed and
+opens the native preview in a project tab. Opening the same directory again
+brings its tab forward. Separate worktrees get separate tabs.
+
+The command prints the runtime session ID when the preview is ready. You can
+close the terminal or use that ID with `pax-cli dev inspect tree --session <ID>`.
+To select a specific local build of the desktop app, set `PAX_PORTAL_APP` to
+the path of its `.app` bundle.
 
 ## Project anatomy
 
@@ -355,8 +374,9 @@ file selection, inline templates, and CI usage.
 
 ### Hot reloading
 
-Debug `pax-cli run` sessions reload `.pax` templates by default. Bare Cargo runs
-require rebuilding and restarting after source edits. Managed Mac runs rebuild active targets after Rust changes. For a direct run, stop and rerun the app and refresh the browser. See
+Development `pax-cli run` sessions reload compatible `.pax` template edits by
+default. Pax Process Host rebuilds active targets after Rust changes. For
+a direct run, restart the app and refresh a Web preview after rebuilding. See
 [Hot reloading](developer-workflow.md#hot-reloading) for the mode matrix,
 target boundaries, and project configuration.
 

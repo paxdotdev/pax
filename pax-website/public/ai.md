@@ -74,6 +74,15 @@ before editing:
 
 Local project instructions take precedence over this general primer.
 
+On supported workstations, check `pax-cli run --help` for background support on your OS. Use
+`pax-cli run --bg --target web` to keep a project's Web preview running after
+the terminal exits. The CLI supplies Pax Process Host for this workflow.
+
+On macOS, if Pax Portal is installed and `pax-cli --help` lists `portal`,
+run `pax-cli portal .` to open or focus the current project's native preview
+tab. The path defaults to the current directory. From the project's parent
+directory, use `pax-cli portal ./my-app`.
+
 If no project exists, create one with the released CLI:
 
 ```sh
@@ -146,10 +155,12 @@ Important Pax-specific rules include:
 
 ## Use the Live, Inspectable Loop
 
-Keep `pax-cli run` active in a dedicated terminal while iterating. The debug
-default is `--hot-reload=pax`: `.pax` edits update the mounted application,
-while Rust edits require rebuilding and restarting. Reload the browser after
-rebuilding a web app. Inline templates in `.rs` files also need a rebuild.
+Use `pax-cli run` in a dedicated terminal, or `pax-cli run --bg` for a
+preview that stays available after the terminal exits. The development default
+is `--hot-reload=pax`. Compatible `.pax` edits update the mounted application.
+Pax Process Host rebuilds active targets after Rust edits, including changes to
+inline templates. For a direct `--fg` run, restart the app after rebuilding and
+refresh any Web preview.
 
 ```sh
 pax-cli run --target web --hot-reload=pax

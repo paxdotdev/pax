@@ -1,0 +1,40 @@
+name: Pax Process Host
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/process-host.yml"
+      - "Cargo.toml"
+      - "pax-process-host/**"
+      - "pax-cli/Cargo.toml"
+      - "pax-cli/src/**"
+      - "pax-cli/tests/process_host.rs"
+      - "pax-designtime/src/lib.rs"
+      - "pax-compiler/Cargo.toml"
+      - "pax-compiler/src/dev_session.rs"
+      - "pax-compiler/src/design_server/**"
+      - "pax-compiler/src/building/desktop*.rs"
+      - "pax-compiler/src/building/web.rs"
+      - "pax-compiler/src/lib.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  workstation:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test -p pax-process-host --lib
+      - run: cargo test -p pax-cli --test process_host
+      - name: Test desktop packages, runtime inspection and Web entry points
+        run: >-
+          cargo test -p pax-compiler --lib --
+          building::desktop
+          local_desktop_previews_publish_revision_and_route_inspection_by_receipt
+          refuses_web_bindings_from_another_worktree_before_publishing_an_alias

@@ -410,14 +410,17 @@ public func dispatchTap(x: Double, y: Double) {
 
 /// Forwards mouse input, requesting canvas focus on press unless a native control owns focus.
 public func dispatchPointerMouseInterrupt(type: String, x: Double, y: Double, button: String = "Left",
-                                          focusCanvas: Bool = true, dispatcher: NativeInterruptDispatcher = .shared) {
+                                          modifiers: [String] = [], focusCanvas: Bool = true,
+                                          dispatcher: NativeInterruptDispatcher = .shared) {
     if type == "MouseDown" && focusCanvas { dispatcher.requestKeyboardFocus?() }
     dispatchNativeInterrupt(dispatcher) { builder in
         builder.addMapWithStringKey(type) { messageBuilder in
             messageBuilder.addWithStringKey("x", x)
             messageBuilder.addWithStringKey("y", y)
             messageBuilder.addStringWithStringKey("button", button)
-            messageBuilder.addVectorWithStringKey("modifiers") { _ in }
+            messageBuilder.addVectorWithStringKey("modifiers") { values in
+                for modifier in modifiers { values.addString(modifier) }
+            }
         }
     }
 }
@@ -2004,8 +2007,10 @@ public class PaxFont {
 
 
 
-public class FrameElement: ResolvedPlacementTarget {
+public class FrameElement: ResolvedPlacementTarget, NativeMaskableElement {
+    public var nativeMaskPatch: NativeMaskPatch?
     public var inlineSession = ""
+    public var inputPassthrough = false
     public var id: PaxNodeId
     public var parentFrame: PaxNodeId?
     public var clipContent: Bool
@@ -2037,6 +2042,7 @@ public class FrameElement: ResolvedPlacementTarget {
     
     public func applyPatch(patch: FrameUpdatePatch) {
         if let session = patch.inlineSession { inlineSession = session }
+        if let passthrough = patch.inputPassthrough { inputPassthrough = passthrough }
         //no-op to ID, as it is primary key
         if patch.transformScrollerUpdated {
             self.transformScroller = patch.transformScroller
@@ -2207,6 +2213,7 @@ public class ScrollerElement: NativePositionElement {
 
 /// A patch containing optional fields, representing an update action for the NativeElement of the given id_chain
 public class FrameUpdatePatch: ResolvedPlacementPatch {
+    public var inputPassthrough: Bool?
     public let inlineSession: String?
     public var id: PaxNodeId
     public var id_chain: [UInt64]
@@ -2226,6 +2233,7 @@ public class FrameUpdatePatch: ResolvedPlacementPatch {
     
     public init(fb: FlxbReference) {
         inlineSession = fb["inline_session"]?.asString
+        inputPassthrough = fb["input_passthrough"]?.asBool
         self.id = readNodeId(fb["id"]) ?? decodeId(fb) ?? 0
         self.id_chain = decodeIdChain(fb)
         self.parentFrameUpdated = fieldExists(fb, "parent_frame")

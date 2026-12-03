@@ -14,7 +14,7 @@ fn run_create(cli: &Path, destination: &Path, extra: &[&str]) -> std::process::O
 fn run_web_until_serving(cli: &Path, project: &Path) {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
     let mut child = Command::new(cli)
-        .args(["run", "--target=web", "--hot-reload=off"])
+        .args(["run", "--fg", "--target=web", "--hot-reload=off"])
         .env("CARGO_NET_OFFLINE", "true")
         .env("CARGO_TARGET_DIR", workspace.join("target/pax-create-e2e"))
         .current_dir(project)

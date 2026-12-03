@@ -30,7 +30,7 @@ def main():
     checks = []
     app_pid = None
     log = (output / "cli.log").open("w")
-    cli = subprocess.Popen([str(args.cli.resolve()), "run", "--path", str(project),
+    cli = subprocess.Popen([str(args.cli.resolve()), "run", "--fg", "--path", str(project),
                             "--target", "linux", "--hot-reload=pax"],
                            env=environment, stdout=log, stderr=log, start_new_session=True)
 

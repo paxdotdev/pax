@@ -2,13 +2,13 @@ import Foundation
 import SwiftUI
 import Rendering
 import Messages
+import PaxCartridge
 #if os(macOS)
 import AppKit
 typealias PaxPlatformView = NSView
 typealias PaxPlatformController = NSHostingController<PaxViewMacos>
 #else
 import UIKit
-import PaxCartridge
 typealias PaxPlatformView = UIView
 typealias PaxPlatformController = UIHostingController<PaxViewIos>
 #endif
@@ -166,6 +166,9 @@ final class PaxHostSession {
 
     private var onClosed: (() -> Void)?
     private var mountedGuests: [ObjectIdentifier: PaxHostSession] = [:]
+    // A runtime registration identifies one occurrence across tabs and windows.
+    // The mounting frame retains the guest. Inspection never extends its lifetime.
+    fileprivate static let inspectableGuests = NSMapTable<NSString, PaxHostSession>.strongToWeakObjects()
 
     func registerGuest(name: String, bundleURL: URL) -> Int32 {
         guard status == 0, !name.isEmpty, guests[name] == nil else {
@@ -224,6 +227,10 @@ final class PaxHostSession {
         }
         let id = ObjectIdentifier(guest)
         mountedGuests[id] = guest
+        if let file = configuration.devRegistryFile {
+            let key = URL(fileURLWithPath: file).deletingPathExtension().lastPathComponent as NSString
+            Self.inspectableGuests.setObject(guest, forKey: key)
+        }
         return { [weak self] in self?.mountedGuests.removeValue(forKey: id)?.close() }
     }
 
@@ -511,6 +518,24 @@ private func session(_ pointer: UnsafeMutableRawPointer) -> PaxHostSession {
 }
 
 #if os(macOS)
+@_cdecl("pax_host_inspect_mounted_scene") public func paxHostInspectMountedScene(
+    _ name: UnsafePointer<UInt8>?, _ nameLength: Int, _ data: UnsafePointer<UInt8>?, _ count: Int,
+    _ context: UnsafeMutableRawPointer?, _ reply: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<UInt8>?, Int) -> Void
+) -> Int32 {
+    guard Thread.isMainThread, (1...1024).contains(nameLength), (1...65536).contains(count), let name, let data,
+          let id = String(bytes: UnsafeBufferPointer(start: name, count: nameLength), encoding: .utf8),
+          let guest = PaxHostSession.inspectableGuests.object(forKey: id as NSString), guest.status < 3, let engine = guest.engine
+    else { return PaxHostSession.fail("This project runtime is no longer mounted.") }
+    var input = InterruptBuffer(data_ptr: UnsafeRawPointer(data), length: UInt64(count))
+    guard let result = guest.runtime.inspectScene(engine, &input) else {
+        return PaxHostSession.fail("Rebuild this project with a Pax development toolchain that supports scene inspection.")
+    }
+    defer { guest.runtime.deallocMessageQueue(result) }
+    let buffer = result.pointee
+    reply(context, buffer.data_ptr, Int(buffer.length))
+    return 0
+}
+
 @_cdecl("pax_host_allow_inline_session_directory") public func paxHostAllowInlineSessionDirectory(
     _ pointer: UnsafeMutableRawPointer, _ path: UnsafePointer<UInt8>?, _ length: Int
 ) -> Int32 {

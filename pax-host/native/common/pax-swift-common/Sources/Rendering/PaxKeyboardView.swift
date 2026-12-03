@@ -117,12 +117,16 @@ open class PaxKeyboardView: NSView {
 
     open override var acceptsFirstResponder: Bool { keyboardEnabled }
 
+    /// Let a canvas discard any captured pointer sequence when its input focus ends.
+    open func cancelPointerInput() {}
+
     public func focusForKeyboardInput() {
         guard keyboardEnabled, window != nil, !isHiddenOrHasHiddenAncestor else { return }
         window?.makeFirstResponder(self)
     }
 
     open override func viewDidMoveToWindow() {
+        cancelPointerInput()
         keyboard.releaseAll()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers.removeAll()
@@ -132,13 +136,16 @@ open class PaxKeyboardView: NSView {
         for (name, object) in [(NSWindow.didResignKeyNotification, window as AnyObject),
                                (NSApplication.didResignActiveNotification, NSApplication.shared as AnyObject)] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) {
-                [weak self] _ in self?.keyboard.releaseAll()
+                [weak self] _ in
+                self?.cancelPointerInput()
+                self?.keyboard.releaseAll()
             })
         }
     }
 
     open override func resignFirstResponder() -> Bool {
         guard super.resignFirstResponder() else { return false }
+        cancelPointerInput()
         keyboard.releaseAll()
         return true
     }
@@ -150,7 +157,7 @@ open class PaxKeyboardView: NSView {
         keyboardInterrupt = nil
     }
 
-    private func modifiers(_ flags: NSEvent.ModifierFlags) -> [String] {
+    public func modifiers(_ flags: NSEvent.ModifierFlags) -> [String] {
         [(.shift, "Shift"), (.control, "Control"), (.option, "Alt"), (.command, "Command")]
             .compactMap { (flag: NSEvent.ModifierFlags, name: String) in flags.contains(flag) ? name : nil }
     }

@@ -37,3 +37,9 @@ int32_t pax_host_register_inline_app(void *session, const uint8_t *name, size_t 
 
 // macOS only. Authorize this trusted directory of CLI guest descriptors before mounting.
 int32_t pax_host_allow_inline_session_directory(void *session, const uint8_t *path, size_t len);
+
+// macOS UI thread. Inspect one registered development guest. The callback
+// borrows the JSON reply until it returns, synchronously within this call.
+int32_t pax_host_inspect_mounted_scene(const uint8_t *name, size_t name_len,
+    const uint8_t *query, size_t len, void *context,
+    void (*reply)(void *, const uint8_t *, size_t));

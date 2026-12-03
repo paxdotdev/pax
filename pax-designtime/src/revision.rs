@@ -49,7 +49,6 @@ pub(crate) struct RevisionGate {
 }
 
 impl RevisionGate {
-    #[cfg(test)]
     pub(crate) fn active_stamp(&self) -> Option<&RevisionStamp> {
         self.active.as_ref()
     }

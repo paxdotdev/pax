@@ -215,6 +215,57 @@ server. A local tool for trusted projects can disable its App Sandbox:
 "com.apple.security.app-sandbox" = false
 ```
 
+A host can bind `input_passthrough` to place its own input surface over the
+running guest. Use this when the same button should activate in a preview
+and become selectable in an inspector. The guest keeps its application state
+when the binding changes.
+
+```pax
+<InlineFrame session="project" input_passthrough={self.inspecting} width=100% height=100%/>
+```
+
+In a macOS host, call `pax_kit::host::inspect_mounted_scene` on the UI thread
+with the guest's registered runtime ID and a `scene::SceneQuery`. A point
+is in logical pixels relative to the guest viewport. The reply identifies the
+live occurrence, its owning template, its visible outline, and, when requested,
+its property values and authored settings. A nested scope can be inspected in
+place or presented on its own. Pass a wheel delta with the point to scroll the
+guest under a design overlay while the host handles selection. This API requires a designtime guest with scene
+inspection support. Ordinary playback also works with older guests.
+
+A local editor can use the guest's selection to change a setting on a specific
+instance in its containing `.pax` template. For example, a numeric control can
+preview a literal on the live occurrence while dragging. On release, the
+editor sends one edit to the project design server. Entering `=outer_amp` in
+an inspector formula cell authors `amplitude={outer_amp}` on that instance.
+The server checks the revision and source fingerprint, writes the edit, and
+delivers the resulting template to compatible connected runtimes. Undo uses
+the same checks so concurrent source edits remain recoverable. This workflow
+requires template reload and a source file in the open project.
+
+Authors can describe optional inspector controls in their project’s `Cargo.toml`.
+The component and property names match the names used in the template.
+
+```toml
+[package.metadata.pax.inspector.PoolFloor]
+effect = true
+applies_to = ["Rectangle", "Ellipse"]
+
+[package.metadata.pax.inspector.PoolFloor.properties]
+density = { label = "Wave density", min = 0.25, max = 3.0, step = 0.05, unit = "×" }
+view = { label = "View", choices = ["PoolView::Water", "PoolView::Original"] }
+```
+
+Declare an effect for a compiled component that renders `slot()` through its
+effect. Use `applies_to` to list the element types it supports. Omit this list
+for a wrapper that can accept any element, such as a group applying opacity.
+GPU subtree shaders require GPU-drawn descendants. A native button can use
+the opacity wrapper and handles clicks in Play mode.
+Adding a supported effect in the inspector wraps the selected element and preserves
+the element’s content, bindings, and handlers. These hints describe the editor
+controls. The [component defaults editor](developer-workflow.md#editing-a-component-definition)
+authors values in the declaring component.
+
 For a host that opens guests after startup, call
 `host.allow_inline_session_directory(&directory)?` with a private directory
 writable only by the current user. Launch each guest with a unique descriptor
@@ -640,10 +691,12 @@ pax-cli run --target windows
 pax-cli build --target windows --release
 ```
 
-On Linux, use `--target linux`. Debug runs provide template reload; Rust changes
-require a rebuild and restart. Keep the complete packaged directory at
-`.pax/build/<debug-or-release>/<windows-or-linux>/` together. It contains the
-launcher, cartridge, host SDK, assets, and `pax-app.json`. Installers, signing,
+On Linux, use `--target linux`. A managed development run reloads compatible
+template edits in the open window and rebuilds and relaunches the preview after
+a Rust edit. Use `--bg` for a durable preview or `--fg` for a direct run.
+Keep the complete packaged directory at `.pax/build/<profile>/<target>/` together.
+For example, a managed Linux preview uses `.pax/build/optimized-dev/linux/`.
+The directory contains the launcher, cartridge, host SDK, assets, and `pax-app.json`. Installers, signing,
 Windows App Runtime, and Linux system libraries are separate.
 
 Windows release packages omit SDK debug symbols and linker intermediates.

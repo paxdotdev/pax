@@ -144,3 +144,12 @@ work; staged work becomes eligible when the host is ready.
 
 Prepare a cartridge with explicit encoded inputs. No Rust allocation or
 object identity is shared with the cartridge. See [`init`] for lifecycle.
+
+---
+
+### `inspect_mounted_scene`
+<pre><code class="api-signature language-rust ignore">pub fn inspect_mounted_scene(session: &amp;str, query: &amp;<a href="../../api/internal/pax-message/scene.md#scenequery">SceneQuery</a>) -&gt; Result&lt;SceneSnapshot, <a href="../../api/pax-host/index.md#error">Error</a>&gt;</code></pre>
+
+Inspect the named mounted development runtime from the macOS UI thread.
+A session ID is the one published by the guest's development registration.
+Older or release guests can still play when they do not advertise inspection.

@@ -22,7 +22,21 @@ struct Builds {
     targets: Mutex<BTreeMap<String, TargetBuild>>,
     // Keep the current and previous artifacts through a handover. Web requests
     // also hold their own artifact lease until the response has been opened.
-    artifacts: Mutex<BTreeMap<String, Vec<Arc<tempfile::TempDir>>>>,
+    artifacts: Mutex<BTreeMap<String, Vec<Arc<Generation>>>>,
+}
+
+enum Generation {
+    Session(tempfile::TempDir),
+    Desktop(crate::building::desktop::PreviewGeneration),
+}
+
+impl Generation {
+    fn path(&self) -> &std::path::Path {
+        match self {
+            Self::Session(directory) => directory.path(),
+            Self::Desktop(directory) => directory.path(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -31,7 +45,7 @@ pub(super) struct Managed(Arc<Builds>);
 struct Product {
     manifest: PaxManifest,
     artifact: PathBuf,
-    staging: Arc<tempfile::TempDir>,
+    staging: Arc<Generation>,
 }
 
 impl Managed {
@@ -50,7 +64,7 @@ impl Managed {
     }
 
     pub(super) fn accepts_mobile_key(&self, key: Option<&String>) -> bool {
-        key.is_some_and(|k| k == &self.0.preview_key)
+        RunTarget::iOS.supports_managed_preview() && key.is_some_and(|k| k == &self.0.preview_key)
     }
 
     fn requested(&self) -> Result<Vec<String>> {
@@ -58,15 +72,7 @@ impl Managed {
         if let Some(path) = &self.0.targets_file {
             let more: Vec<String> = serde_json::from_slice(&fs::read(path)?)?;
             for name in more {
-                if !matches!(
-                    name.as_str(),
-                    "web"
-                        | "macos"
-                        | "ios-simulator"
-                        | "ipados-simulator"
-                        | "ios-device"
-                        | "ipados-device"
-                ) {
+                if !supported_variant(&name) {
                     return Err(eyre!("Unsupported project target {name}"));
                 }
                 if !targets.contains(&name) {
@@ -85,6 +91,13 @@ impl Managed {
         ctx.target = RunTarget::parse(platform).map_err(|e| eyre!(e))?;
         ctx.ios_device = sdk.map(str::to_owned);
         ctx.should_also_run = false;
+        if matches!(ctx.target, RunTarget::Linux | RunTarget::Windows) {
+            // Cargo and the desktop SDK own the native dependency graph. Always
+            // recheck them; an artifact receipt does not fingerprint SDK overrides.
+            let (manifest, package) = perform_build(&ctx)?;
+            let package = package.ok_or_else(|| eyre!("Missing {name} package"))?;
+            return self.stage(name, generation, &package, manifest);
+        }
         // Provisioning profiles and device registrations are checked by Xcode
         // on each new server. Active servers still share a signed build.
         let cacheable = !name.ends_with("-device");
@@ -186,19 +199,34 @@ impl Managed {
         source: &std::path::Path,
         manifest: PaxManifest,
     ) -> Result<Product> {
-        let staging = tempfile::Builder::new()
-            .prefix(&format!("{name}-{generation}-"))
-            .tempdir_in(self.0.directory.path())?;
-        let dest = staging.path().join(if name == "web" {
-            std::ffi::OsStr::new("web")
+        let desktop = matches!(name, "linux" | "windows");
+        let staging = if desktop {
+            Generation::Desktop(crate::building::desktop::PreviewGeneration::create(
+                &self.0.context.project_path,
+                name,
+                generation,
+            )?)
         } else {
-            source
-                .file_name()
-                .ok_or_else(|| eyre!("Invalid Apple bundle"))?
-        });
-        if name == "web" {
+            Generation::Session(
+                tempfile::Builder::new()
+                    .prefix(&format!("{name}-{generation}-"))
+                    .tempdir_in(self.0.directory.path())?,
+            )
+        };
+        let dest = if name == "web" || desktop {
+            staging.path().join(name)
+        } else {
+            staging.path().join(
+                source
+                    .file_name()
+                    .ok_or_else(|| eyre!("Invalid Apple bundle"))?,
+            )
+        };
+        if name == "web" || desktop {
             crate::copy_dir_recursively(source, &dest, &[]).map_err(|e| eyre!("{e}"))?;
-            if !dest.join("index.html").is_file() {
+            if desktop {
+                crate::building::desktop::package_launcher(&dest)?;
+            } else if !dest.join("index.html").is_file() {
                 return Err(eyre!("Missing Web entry point"));
             }
         } else {
@@ -209,6 +237,8 @@ impl Managed {
             if !result.success() {
                 return Err(eyre!("Could not stage the Apple bundle ({result})"));
             }
+        }
+        if name != "web" {
             fs::write(
                 staging.path().join("manifest.json"),
                 serde_json::to_vec(&manifest)?,
@@ -407,14 +437,25 @@ impl Managed {
     }
 }
 
-/// Serve one project's active Web and Apple builds. The optional local JSON file
+fn supported_variant(name: &str) -> bool {
+    match name {
+        "web" => true,
+        "linux" => cfg!(target_os = "linux"),
+        "windows" => cfg!(windows),
+        "macos" | "ios-simulator" | "ipados-simulator" | "ios-device" | "ipados-device" => {
+            cfg!(target_os = "macos")
+        }
+        _ => false,
+    }
+}
+
+/// Serve one project's active Web and supported native builds. The optional local JSON file
 /// selects additional targets. A source rebuild only publishes complete products.
 pub fn serve_project(mut ctx: RunContext, targets_file: Option<PathBuf>) -> Result<()> {
-    if !matches!(
-        ctx.target,
-        RunTarget::Web | RunTarget::macOS | RunTarget::iOS | RunTarget::iPadOS
-    ) {
-        return Err(eyre!("Project servers support Web and Apple previews"));
+    if !ctx.target.supports_managed_preview() {
+        return Err(eyre!(
+            "This workstation cannot build the requested project preview"
+        ));
     }
     ctx.project_path = ctx.project_path.canonicalize()?;
     ctx.optimized_dev = true;

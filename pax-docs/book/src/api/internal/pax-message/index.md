@@ -5,6 +5,8 @@
 ## Submodules
 - [default_authoring](default_authoring.md)
 - [http_api](http_api.md)
+- [scene](scene.md)
+- [authoring](authoring.md)
 
 ## Structs
 ### `AccelInterruptArgs`
@@ -467,6 +469,9 @@ Type: `u32`
 Type: `Option`<`String`>
 
 Host-registered guest session for an InlineFrame. An empty name detaches it.
+
+##### `input_passthrough`
+Type: `Option`<`bool`>
 
 ##### `parent_frame`
 Type: `Option`<`Option`<`u32`>>

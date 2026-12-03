@@ -10,9 +10,11 @@ extern crate pax_language_server;
 
 mod dev;
 mod docs;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod managed;
 mod network;
+#[cfg(target_os = "macos")]
+mod portal;
 mod svg_import;
 mod telemetry;
 
@@ -23,6 +25,12 @@ use ctrlc;
 
 /// `pax-cli` entrypoint
 fn main() -> Result<(), Report> {
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    if pax_process_host::dispatch(&std::env::args_os().skip(1).collect::<Vec<_>>())
+        .map_err(|e| eyre!("{e:#}"))?
+    {
+        return Ok(());
+    }
     network::initialize();
     // The private worker must not initialize command hooks, print a notice, or
     // recursively start update checks/telemetry.
@@ -42,7 +50,7 @@ fn main() -> Result<(), Report> {
     if let ("telemetry", Some(args)) = matches.subcommand() {
         return telemetry::handle(args);
     }
-    // launchd workers serve an already-counted user invocation.
+    // Managed workers serve an already-counted user invocation.
     let public_command = if std::env::var_os("PAX_PORTAL_WORKER").is_some() {
         None
     } else {
@@ -122,7 +130,7 @@ fn cli() -> App<'static, 'static> {
 
     let optimized_dev = Arg::with_name("optimized-dev").long("optimized-dev")
         .conflicts_with("release")
-        .help("Optimize Web and Apple runtime code while retaining development checks and template reload.");
+        .help("Optimize a managed target’s runtime code while retaining development checks and template reload.");
     #[allow(non_snake_case)]
     let ARG_PROFILING = Arg::with_name("profiling")
         .long("profiling")
@@ -172,18 +180,27 @@ fn cli() -> App<'static, 'static> {
         .setting(AppSettings::SubcommandRequiredElseHelp)
         .author("Zack Brown <zack@pax.dev>")
         .subcommand(
+            App::new("portal")
+                .about("Open a project in the Pax Portal desktop app on macOS")
+                .arg(Arg::with_name("project")
+                    .value_name("PATH")
+                    .index(1)
+                    .default_value(".")
+                    .help("Pax project directory containing Cargo.toml")),
+        )
+        .subcommand(
             App::new("run")
                 .about("Build and run the Pax application for the selected platform")
                 .arg(Arg::with_name("foreground").long("foreground").visible_alias("fg").conflicts_with("background")
-                    .help("Run directly in this terminal. This is the default on Windows and Linux."))
+                    .help("Build and run directly in this terminal, bypassing Pax Process Host."))
                 .arg(Arg::with_name("background").long("background").visible_alias("bg")
                     .conflicts_with_all(&["project-server", "host-app", "host-session", "release"])
-                    .help("macOS: keep the Agent-owned project running after exit and print the ready preview URL or runtime ID. Plain Web and Apple development runs stay attached."))
+                    .help("Keep the development project running with Pax Process Host and exit after printing its preview URL or runtime ID. By default the terminal stays attached."))
                 .arg(Arg::with_name("project-server").long("project-server")
                     .conflicts_with_all(&["release","host-session","host-app"])
-                    .help("Serve managed Web, Mac and Apple mobile development previews, rebuilding active targets after Rust edits."))
+                    .help("Serve managed Web and local desktop previews, plus Apple mobile previews on macOS. Rebuild active targets after Rust edits."))
                 .arg(Arg::with_name("targets-file").long("targets-file").takes_value(true).requires("project-server")
-                    .help("Local JSON array of build variants: web, macos, ios-simulator, ipados-simulator, ios-device, ipados-device."))
+                    .help("Local JSON array of build variants: web, linux, windows, macos, ios-simulator, ipados-simulator, ios-device, ipados-device."))
                 .arg(Arg::with_name("host-session").long("host-session").takes_value(true).conflicts_with("host-app")
                     .help("Prepare a macOS guest for a running host, publish its descriptor at this new path, and retain it until stdin closes"))
                 .arg(Arg::with_name("host-app").long("host-app").takes_value(true)
@@ -202,7 +219,7 @@ fn cli() -> App<'static, 'static> {
                 .arg( ARG_RELEASE.clone().help("Run an optimized local iOS/iPadOS, Windows, Linux, or Android build. Disables designtime and hot reload; does not publish the app.") )
         )
         .subcommand(App::new("stop")
-            .about("Stop the Agent-owned run for this project on macOS")
+            .about("Stop the run managed by Pax Process Host for this project")
             .arg(ARG_PATH.clone()))
         .subcommand(
             App::new("build")
@@ -421,10 +438,21 @@ fn perform_nominal_action(
             Path::new(args.value_of("path").unwrap()),
             args.is_present("refresh"),
         ),
-        ("run", Some(args)) => {
+        ("portal", Some(args)) => {
+            #[cfg(target_os = "macos")]
+            {
+                portal::open(Path::new(args.value_of_os("project").unwrap()))
+            }
             #[cfg(not(target_os = "macos"))]
+            {
+                let _ = args;
+                Err(eyre!("The Pax Portal desktop app requires macOS. Use pax-cli run to preview this project on this workstation."))
+            }
+        }
+        ("run", Some(args)) => {
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             if args.is_present("background") {
-                return Err(eyre!("--background/--bg requires macOS. Use pax-cli run or pax-cli run --fg on this workstation."));
+                return Err(eyre!("Pax Process Host is unavailable on this workstation. Use --fg for a direct run."));
             }
             let mut context = run_context(args, process_child_ids)?;
             context.lifecycle_observer = lifecycle_observer;
@@ -434,15 +462,11 @@ fn perform_nominal_action(
                     args.value_of("targets-file").map(PathBuf::from),
                 );
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             {
-                let supported = !context.is_release
-                    && matches!(
-                        context.target,
-                        RunTarget::Web | RunTarget::macOS | RunTarget::iOS | RunTarget::iPadOS
-                    );
+                let supported = !context.is_release && context.target.supports_managed_preview();
                 if args.is_present("background") && !supported {
-                    return Err(eyre!("This target requires pax-cli run --fg. Background development supports Web, Mac, iPhone, and iPad on macOS."));
+                    return Err(eyre!("Background development supports Web, the local desktop target, and Apple mobile targets on macOS. Use --fg for a direct run of another supported target."));
                 }
                 if supported
                     && !args.is_present("foreground")
@@ -463,11 +487,11 @@ fn perform_nominal_action(
             Ok(())
         }
         ("stop", Some(args)) => {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux", windows))]
             {
                 managed::stop(Path::new(args.value_of("path").unwrap()))
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
             {
                 let _ = args;
                 Err(eyre!(
@@ -959,7 +983,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn foreground_and_background_aliases_are_mutually_exclusive() {
         for (flag, name) in [
@@ -980,6 +1003,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn cleanup_limits_signals_to_the_owned_group() {
         use std::os::unix::process::{CommandExt, ExitStatusExt};

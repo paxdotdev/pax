@@ -1,6 +1,8 @@
 pub mod default_authoring;
 pub mod http_api;
 pub mod reflection;
+pub mod scene;
+pub mod authoring;
 
 //FUTURE: feature-flag, only for Web builds
 #[allow(unused_imports)]
@@ -653,6 +655,8 @@ pub struct FramePatch {
     /// Host-registered guest session for an InlineFrame. An empty name detaches it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub inline_session: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_passthrough: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_frame: Option<Option<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]

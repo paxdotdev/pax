@@ -12,8 +12,10 @@ use pax_manifest::{
     },
     ComponentDefinition, PaxManifest,
 };
+#[cfg(test)]
+use pax_message::default_authoring as protocol;
 use pax_message::default_authoring::{
-    self as protocol, Activation, Change, Field, Origin, Reply, Request, SourceStamp,
+    Activation, Change, Field, Origin, Reply, Request, SourceStamp,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -23,7 +25,7 @@ use std::{
     ops::Range,
     path::{Path, PathBuf},
 };
-use tempfile::{NamedTempFile, TempPath};
+use tempfile::NamedTempFile;
 
 fn fingerprint(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -31,7 +33,6 @@ fn fingerprint(bytes: &[u8]) -> String {
 
 #[derive(Default)]
 pub(super) struct Authoring {
-    secret: String,
     history: VecDeque<Record>,
 }
 
@@ -45,42 +46,6 @@ struct Record {
 struct Edit {
     range: Range<usize>,
     text: String,
-}
-
-impl Authoring {
-    pub fn publish(
-        &mut self,
-        registry: &Path,
-        project: &Path,
-        port: u16,
-    ) -> std::io::Result<TempPath> {
-        self.secret.clear();
-        let path = protocol::credential_file(registry, port);
-        let dir = path.parent().unwrap();
-        let mut builder = fs::DirBuilder::new();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::DirBuilderExt;
-            builder.mode(0o700);
-        }
-        builder.recursive(true).create(dir)?;
-        let secret = format!(
-            "{:032x}{:032x}",
-            rand::random::<u128>(),
-            rand::random::<u128>()
-        );
-        let file = NamedTempFile::new_in(dir)?;
-        serde_json::to_writer(
-            &file,
-            &protocol::LocalGrant {
-                project: project.canonicalize()?,
-                secret: secret.clone(),
-            },
-        )?;
-        file.persist(&path)?;
-        self.secret = secret;
-        Ok(TempPath::try_from_path(path)?)
-    }
 }
 
 fn declaration_removal_range(text: &str, tokens: Range<usize>) -> Range<usize> {
@@ -100,16 +65,7 @@ pub(super) async fn handle(
     state: web::Data<AppState>,
     request: web::Json<Request>,
 ) -> HttpResponse {
-    let local = req.peer_addr().is_some_and(|p| p.ip().is_loopback());
-    let token = req
-        .headers()
-        .get("authorization")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "));
-    if !local
-        || !token
-            .is_some_and(|t| !t.is_empty() && t == state.default_authoring.lock().unwrap().secret)
-    {
+    if !super::authoring::authorized(&req, &state) {
         return HttpResponse::Forbidden().finish();
     }
     match web::block(move || transact(&state, request.into_inner())).await {
@@ -249,6 +205,18 @@ impl<'a> Document<'a> {
                         .conditional_declaration
                         .then(|| "Edit the conditional Rust attribute in its source".into()),
                     origin,
+                    rgba: if field.type_id.get_pascal_identifier().as_deref() == Some("Color") {
+                        rhs.and_then(|raw| {
+                            match pax_manifest::utils::parse_value(raw).ok().flatten()? {
+                                pax_manifest::ValueDefinition::LiteralValue(
+                                    pax_manifest::pax_runtime_api::PaxValue::Color(c),
+                                ) => Some(c.to_rgba_0_1().map(|n| (n * 255.).round() as u8)),
+                                _ => None,
+                            }
+                        })
+                    } else {
+                        None
+                    },
                     rhs: rhs.map(str::to_owned),
                     value_range: span.map(|s| s.value.clone()),
                     declaration_range: span.map(|s| s.entry.clone()),
@@ -268,11 +236,33 @@ impl<'a> Document<'a> {
             source_version: self.version.clone(),
             read_only_reason: (!self.path.starts_with(project))
                 .then(|| "Open the declaring project to edit this dependency".into()),
+            hints: self.hints(project)?,
             properties,
         })
     }
 
-    fn edit(&self, name: &str, change: &Change, manifest: &PaxManifest) -> Result<Edit, String> {
+    fn hints(
+        &self,
+        project: &Path,
+    ) -> Result<BTreeMap<String, pax_message::authoring::PropertyHint>, String> {
+        let kind = self
+            .component
+            .type_id
+            .get_pascal_identifier()
+            .unwrap_or_default();
+        Ok(super::authoring::hints(project)?
+            .remove(&kind)
+            .unwrap_or_default()
+            .properties)
+    }
+
+    fn edit(
+        &self,
+        name: &str,
+        change: &Change,
+        manifest: &PaxManifest,
+        project: &Path,
+    ) -> Result<Edit, String> {
         let field = self
             .source
             .fields
@@ -282,8 +272,29 @@ impl<'a> Document<'a> {
             return Err("Edit the conditional Rust attribute in its source".into());
         }
         let span = self.ranges.get(name);
+        let normalized;
         let rhs = match change {
             Change::Set(rhs) => rhs.trim(),
+            Change::Entry(raw) => {
+                let fields = self
+                    .component
+                    .get_property_definitions(&manifest.type_table);
+                let ty = fields
+                    .iter()
+                    .find(|f| f.name == name)
+                    .ok_or("Unknown property")?;
+                let label = ty
+                    .type_id
+                    .get_pascal_identifier()
+                    .unwrap_or_else(|| ty.type_id.to_string());
+                let hints = self.hints(project)?;
+                let hint = hints.get(name);
+                if hint.is_some_and(|h| h.hidden) {
+                    return Err("This property is hidden in the inspector.".into());
+                }
+                normalized = super::authoring::entry(raw, &label, hint)?;
+                normalized.as_str()
+            }
             Change::Remove => {
                 return Ok(Edit {
                     range: span
@@ -406,7 +417,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
             if &doc.version != source_version {
                 return Err("source changed; describe the definition again".into());
             }
-            let edit = doc.edit(property, change, &manifest)?;
+            let edit = doc.edit(property, change, &manifest, &project)?;
             if let DefaultOwner::Inline { body, .. } = &doc.source.owner {
                 let mut next = doc.text[body.clone()].to_owned();
                 if !(edit.text.is_empty() && edit.range.is_empty()) {

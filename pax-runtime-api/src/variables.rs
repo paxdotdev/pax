@@ -150,20 +150,23 @@ impl Variable {
         &self,
         name: &str,
     ) -> Option<LocalProperty<T>> {
-        if self.rust_type != std::any::TypeId::of::<T>()
-            || !self.untyped_property.has_value_type::<T>()
-            || !pax_value::is_typed_binding_safe::<T>()
-        {
+        if !pax_value::is_typed_binding_safe::<T>() {
             return None;
         }
         // Both adapter and storage types were checked. Replacement preserves T
         // and the generational property handle; no borrowed value escapes.
-        let source = LocalProperty::<T>::new_from_untyped(self.untyped_property.clone());
+        let source = self.typed_property::<T>()?;
         Some(LocalProperty::computed_with_name(
             move || source.get(),
             &[self.untyped_property.clone()],
             name,
         ))
+    }
+
+    /// Access the original graph-local property when its adapter and storage have the requested type.
+    pub fn typed_property<T: PropertyValue>(&self) -> Option<LocalProperty<T>> {
+        (self.rust_type == std::any::TypeId::of::<T>() && self.untyped_property.has_value_type::<T>())
+            .then(|| LocalProperty::<T>::new_from_untyped(self.untyped_property.clone()))
     }
 
     // Returns the underlying untyped property for dependency graph wiring.

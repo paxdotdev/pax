@@ -12,6 +12,7 @@ use std::{
 
 #[path = "desktop_artifacts.rs"]
 mod artifacts;
+pub(crate) use artifacts::PreviewGeneration;
 
 pub(crate) fn validate_host_target(target: &RunTarget) -> Result<()> {
     if matches!(target, RunTarget::Windows) && !cfg!(target_os = "windows") {
@@ -70,7 +71,13 @@ fn sdk_directory(ctx: &RunContext, pax_dir: &Path) -> Result<PathBuf> {
         } else {
             "linux"
         })
-        .join(if ctx.is_release { "release" } else { "debug" }))
+        .join(if ctx.is_release {
+            "release"
+        } else if ctx.optimized_dev {
+            "optimized-dev"
+        } else {
+            "debug"
+        }))
 }
 
 fn validate_package_destination(sdk: &Path, destination: &Path) -> Result<()> {
@@ -138,7 +145,7 @@ fn copy_sdk_runtime(source: &Path, destination: &Path, windows_release: bool) ->
     Ok(())
 }
 
-pub(super) fn checked(command: &mut Command, ctx: &RunContext) -> Result<()> {
+fn spawn(command: &mut Command) -> Result<std::process::Child> {
     command
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());
@@ -147,11 +154,98 @@ pub(super) fn checked(command: &mut Command, ctx: &RunContext) -> Result<()> {
         use std::os::unix::process::CommandExt;
         command.pre_exec(crate::pre_exec_hook);
     }
-    let output = helpers::wait_with_output(&ctx.process_child_ids, command.spawn()?);
+    Ok(command.spawn()?)
+}
+
+fn wait(child: std::process::Child, ctx: &RunContext) -> Result<()> {
+    let output = helpers::wait_with_output(&ctx.process_child_ids, child);
     if !output.status.success() {
         return Err(eyre!("Native desktop command failed: {}", output.status));
     }
     Ok(())
+}
+
+pub(super) fn checked(command: &mut Command, ctx: &RunContext) -> Result<()> {
+    wait(spawn(command)?, ctx)
+}
+
+pub(crate) fn package_launcher(package: &Path) -> Result<PathBuf> {
+    #[derive(serde::Deserialize)]
+    struct Descriptor {
+        launcher: PathBuf,
+    }
+    let descriptor: Descriptor = serde_json::from_slice(&fs::read(package.join("pax-app.json"))?)?;
+    let mut parts = descriptor.launcher.components();
+    let Some(std::path::Component::Normal(name)) = parts.next() else {
+        return Err(eyre!("Invalid native package launcher"));
+    };
+    if parts.next().is_some() {
+        return Err(eyre!("Native package launcher must be a filename"));
+    }
+    let root = package.canonicalize()?;
+    let executable = root.join(name).canonicalize()?;
+    if executable.parent() != Some(&root) || !executable.is_file() {
+        return Err(eyre!(
+            "Missing launcher in native package {}",
+            package.display()
+        ));
+    }
+    Ok(executable)
+}
+
+pub(crate) fn run_project_preview(
+    ctx: &RunContext,
+    receipt: &Path,
+) -> Result<(PaxManifest, Option<PathBuf>)> {
+    let target: &str = (&ctx.target).into();
+    let target = target.to_lowercase();
+    let server = crate::dev_session::live_project_server(&ctx.project_path)?.ok_or_else(|| {
+        eyre!("The project server stopped before the {target} preview could connect")
+    })?;
+    let package = server
+        .builds
+        .get(&target)
+        .and_then(|b| b.artifact.as_ref())
+        .ok_or_else(|| eyre!("Request a {target} build from the project server first"))?;
+    let generation = PreviewGeneration::open(&ctx.project_path, package, &target)?;
+    let manifest = serde_json::from_slice(&fs::read(generation.path().join("manifest.json"))?)?;
+    if crate::dev_session::cartridge_abi(&manifest)? != server.cartridge_abi {
+        return Err(eyre!(
+            "The {target} build and project server have different compiled components or handlers"
+        ));
+    }
+    if crate::development_reload_mode(ctx)?.reloads_pax() != server.template_reload {
+        return Err(eyre!(
+            "The {target} preview and project server request different template reload modes"
+        ));
+    }
+    let instance = format!("{:032x}", rand::random::<u128>());
+    let address = reqwest::Url::parse_with_params(
+        &format!("ws://127.0.0.1:{}", server.port),
+        [
+            ("preview", server.id.as_str()),
+            ("instance", &instance),
+            ("target", &target),
+        ],
+    )?;
+    let mut pending = tempfile::NamedTempFile::new_in(receipt.parent().unwrap_or(Path::new(".")))?;
+    serde_json::to_writer(pending.as_file_mut(), &instance)?;
+    let mut child = spawn(
+        Command::new(package_launcher(package)?)
+            .current_dir(package)
+            .env("PAX_DESIGN_SERVER_ADDR", address.as_str()),
+    )?;
+    if let Err(error) = pending.persist(receipt) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error.into());
+    }
+    println!(
+        "Attaching {target} preview {instance} to project server {}",
+        server.id
+    );
+    wait(child, ctx)?;
+    Ok((manifest, Some(package.clone())))
 }
 
 pub(crate) fn build_sdk(
@@ -162,7 +256,13 @@ pub(crate) fn build_sdk(
     validate_host_target(&ctx.target)?;
     let windows = ctx.target == RunTarget::Windows;
     let platform = if windows { "windows" } else { "linux" };
-    let configuration = if ctx.is_release { "Release" } else { "Debug" };
+    // The host SDK contains the native window and compositor. The Rust cartridge
+    // and launcher keep their dev feature graph (including the design server).
+    let configuration = if ctx.is_release || ctx.optimized_dev {
+        "Release"
+    } else {
+        "Debug"
+    };
     let sdk = sdk_directory(ctx, pax_dir)?;
     if std::env::var_os("PAX_HOST_SDK_DIR").is_some() {
         // An explicit SDK override is already built. Use that same directory
@@ -261,7 +361,11 @@ pub(crate) fn build(
     crate::validate_release_cargo_features(ctx, &ctx.project_path, &features, &[triple])?;
     let destination = pax_dir
         .join(helpers::BUILD_DIR_NAME)
-        .join(mode)
+        .join(if ctx.optimized_dev {
+            "optimized-dev"
+        } else {
+            mode
+        })
         .join(platform);
     let symbols_destination = destination.with_file_name("windows-symbols");
     let cartridge = cartridge_name(&layout.library_name, windows);
@@ -295,6 +399,7 @@ pub(crate) fn build(
             .env("PAX_HOST_SDK_DIR", &sdk)
             .env("PAX_CARTRIDGE_MANIFEST_DIR", &layout.cartridge_dir);
         helpers::configure_pax_build_env(&mut command, platform, ctx.should_run_designtime);
+        crate::configure_dev_optimization(&mut command, ctx.optimized_dev);
         if ctx.is_release {
             command.arg("--release");
         }
@@ -318,7 +423,11 @@ pub(crate) fn build(
         fs::remove_dir_all(&destination)?;
     }
     fs::create_dir_all(&destination)?;
-    copy_sdk_runtime(&sdk, &destination, windows && ctx.is_release)?;
+    copy_sdk_runtime(
+        &sdk,
+        &destination,
+        windows && (ctx.is_release || ctx.optimized_dev),
+    )?;
     let executable_name = format!("{}{}", selected.name, if windows { ".exe" } else { "" });
     let executable = destination.join(&executable_name);
     fs::copy(
@@ -359,7 +468,7 @@ pub(crate) fn build(
     fs::write(
         destination.join("pax-app.json"),
         serde_json::to_vec_pretty(
-            &serde_json::json!({"cartridge":cartridge,"assets":roots,"nativeExports":layout.native_exports}),
+            &serde_json::json!({"launcher":executable_name,"cartridge":cartridge,"assets":roots,"nativeExports":layout.native_exports}),
         )?,
     )?;
     if let Some((temporary, _)) = &frozen {
@@ -414,6 +523,35 @@ fn run(ctx: &RunContext, pax_dir: &Path, executable: &Path, manifest: &PaxManife
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn resolves_only_a_launcher_inside_the_published_package() -> Result<()> {
+        let project = tempfile::tempdir()?;
+        let package = project.path().join("windows");
+        fs::create_dir(&package)?;
+        fs::write(package.join("app.exe"), b"launcher")?;
+        fs::write(project.path().join("outside.exe"), b"outside")?;
+        let descriptor = package.join("pax-app.json");
+        fs::write(&descriptor, br#"{"launcher":"app.exe"}"#)?;
+        assert_eq!(
+            package_launcher(&package)?,
+            package.join("app.exe").canonicalize()?
+        );
+        for invalid in ["../outside.exe", "absent.exe", ".", ""] {
+            fs::write(
+                &descriptor,
+                serde_json::to_vec(&serde_json::json!({"launcher": invalid}))?,
+            )?;
+            assert!(package_launcher(&package).is_err());
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(project.path().join("outside.exe"), package.join("link"))?;
+            fs::write(&descriptor, br#"{"launcher":"link"}"#)?;
+            assert!(package_launcher(&package).is_err());
+        }
+        Ok(())
+    }
+
     #[test]
     fn cartridges_use_platform_names_without_changing_library_identity() {
         assert_eq!(cartridge_name("my-ui", true), "my_ui.dll");

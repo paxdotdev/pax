@@ -1,7 +1,7 @@
 // Source-only CLI acceptance test. Compile with the guest's rustc.
 use std::{
     env, fs,
-    io::{BufRead, BufReader, Read, Write},
+    io::{BufRead, BufReader, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -83,12 +83,12 @@ fn serving(port: u16) -> bool {
         && status.split_whitespace().nth(1) == Some("200")
 }
 
-fn direct(project: &Path, temp: &Path, cli: &Path, port: u16, flags: &[&str]) {
+fn direct(project: &Path, temp: &Path, cli: &Path, port: u16, flag: &str) {
     let log = temp.join("direct.log");
     let file = fs::File::create(&log).unwrap();
     let mut cmd = Command::new(cli);
-    cmd.args(["run", "--target", "web", "--port", &port.to_string()])
-        .args(flags)
+    cmd.args(["run", flag, "--target", "web", "--port", &port.to_string()])
+        .env("PAX_PROCESS_HOST", temp.join("missing-process-host"))
         .current_dir(project)
         .stdout(file.try_clone().unwrap())
         .stderr(file)
@@ -136,37 +136,9 @@ fn main() {
         .local_addr()
         .unwrap()
         .port();
-    if !cfg!(target_os = "macos") {
-        let mut bg = Process(
-            Command::new(&cli)
-                .args(["run", "--bg"])
-                .current_dir(&temp)
-                .stdout(Stdio::null())
-                .stderr(Stdio::piped())
-                .spawn()
-                .unwrap(),
-        );
-        let deadline = Instant::now() + Duration::from_secs(8);
-        let status = loop {
-            if let Some(status) = bg.0.try_wait().unwrap() {
-                break status;
-            }
-            assert!(Instant::now() < deadline, "--bg did not reject promptly");
-            thread::sleep(Duration::from_millis(40));
-        };
-        let mut diagnostic = String::new();
-        bg.0.stderr
-            .take()
-            .unwrap()
-            .read_to_string(&mut diagnostic)
-            .unwrap();
-        assert!(
-            !status.success() && diagnostic.contains("--fg") && !temp.join(".pax").exists(),
-            "{diagnostic}"
-        );
-        direct(&project, &temp, &cli, port, &[]);
+    for flag in ["--fg", "--foreground"] {
+        direct(&project, &temp, &cli, port, flag);
     }
-    direct(&project, &temp, &cli, port, &["--fg"]);
     fs::remove_dir_all(temp).unwrap();
     println!("Foreground Web run, Ctrl-C and port release passed.");
 }

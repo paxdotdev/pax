@@ -68,6 +68,7 @@ similar = "2.2.1"
 tempfile = "3.9.0"
 tokio = { version = "1", features = ["full"] }
 toml_edit = "0.14.4"
+toml = "0.7"
 walkdir = "2.3.2"
 wasm-bindgen = { version = "0.2.92", features=["serde-serialize"] }
 

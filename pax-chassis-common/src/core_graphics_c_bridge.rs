@@ -1103,6 +1103,40 @@ pub extern "C" fn pax_designtime_selector_query(
     bytes_to_native_message_queue(payload_bytes)
 }
 
+/// Read a mounted guest on its owner thread. The query and reply use logical
+/// guest coordinates and the portable scene records in `pax_message::scene`.
+#[cfg(feature = "designtime")]
+#[no_mangle]
+pub extern "C" fn pax_designtime_scene(
+    container: *mut PaxEngineContainer,
+    request: *const InterruptBuffer,
+) -> *mut NativeMessageQueue {
+    if container.is_null() || request.is_null() {
+        return std::ptr::null_mut();
+    }
+    let container = unsafe { &*container };
+    let engine = unsafe { &*container._engine };
+    let _graph = engine.runtime_context.property_graph.enter();
+    let response = serde_json::from_slice(request_slice(request))
+        .map_err(|e| e.to_string())
+        .and_then(|query| {
+            let revision = container
+                .designtime_manager
+                .borrow()
+                .get_last_rendered_manifest_version()
+                .get();
+            let manifest = container
+                .userland_definition_to_instance_traverser
+                .get_manifest();
+            let mut snapshot = pax_runtime::designtime_support::scene::inspect_scene(
+                engine, &manifest, revision, &query,
+            )?;
+            snapshot.source_stamp = container.designtime_manager.borrow().authoring_stamp();
+            Ok(snapshot)
+        });
+    bytes_to_native_message_queue(serde_json::to_vec(&response).expect("scene reply serializes"))
+}
+
 fn bytes_to_native_message_queue(data_buffer: Vec<u8>) -> *mut NativeMessageQueue {
     let length = data_buffer.len();
     let leaked_data: ManuallyDrop<Box<[u8]>> = ManuallyDrop::new(data_buffer.into_boxed_slice());

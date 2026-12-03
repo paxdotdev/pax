@@ -275,7 +275,7 @@ if grep -RIn "occlusionLayer\\|occlusion_layer" .pax/interface/web .pax/build/de
 fi
 
 RUN_LOG="$VALIDATION_DIR/run.log"
-pax-cli run --target web >"$RUN_LOG" 2>&1 &
+pax-cli run --fg --target web >"$RUN_LOG" 2>&1 &
 RUN_PID=$!
 for _ in {1..120}; do
   RUN_URL="$(grep -Eo 'http://127\.0\.0\.1:[0-9]+' "$RUN_LOG" 2>/dev/null | head -n 1 || true)"

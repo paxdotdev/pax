@@ -20,6 +20,8 @@ use pax_runtime::api::Layer;
 pub struct InlineFrame {
     /// Name registered by the launcher or published in its trusted CLI descriptor directory.
     pub session: Property<String>,
+    /// Let the surrounding macOS app receive stage input while the guest keeps rendering.
+    pub input_passthrough: Property<bool>,
 }
 
 // Runtime instance backing `<InlineFrame>`.
@@ -28,6 +30,11 @@ pub struct InlineFrameInstance {
 }
 
 impl InstanceNode for InlineFrameInstance {
+    #[cfg(target_os = "macos")]
+    fn materializes_native_surface(&self, node: &ExpandedNode) -> bool {
+        node.with_properties_unwrapped(|frame: &mut InlineFrame| !frame.session.get().is_empty())
+    }
+
     fn property_requires_input_recompute(&self, _property_name: &str) -> bool {
         false
     }
@@ -70,8 +77,10 @@ impl InstanceNode for InlineFrameInstance {
     }
 
     fn handle_mount(self: Rc<Self>, expanded_node: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) {
-        let session = expanded_node
-            .with_properties_unwrapped(|frame: &mut InlineFrame| frame.session.local());
+        let (session, passthrough) =
+            expanded_node.with_properties_unwrapped(|frame: &mut InlineFrame| {
+                (frame.session.local(), frame.input_passthrough.local())
+            });
         #[cfg(feature = "designtime")]
         if let Some(instance_node) = ctx
             .get_userland_root_instance_node()
@@ -99,6 +108,7 @@ impl InstanceNode for InlineFrameInstance {
         let deps = [
             placement.untyped(),
             session.untyped(),
+            passthrough.untyped(),
             expanded_node.presentation_transform_and_bounds.untyped(),
             expanded_node.parent_frame.untyped(),
             expanded_node.occlusion.untyped(),
@@ -116,6 +126,7 @@ impl InstanceNode for InlineFrameInstance {
                     ctx.enqueue_native_message(NativeMessage::FrameUpdate(FramePatch {
                         id,
                         inline_session: Some(session.get()),
+                        input_passthrough: Some(passthrough.get()),
                         size_x: Some(width),
                         size_y: Some(height),
                         transform: Some(transform),

@@ -141,6 +141,8 @@ pub struct RuntimeContext {
     pub userland_frame_instance_node: RefCell<Option<Rc<dyn InstanceNode>>>,
     #[cfg(feature = "designtime")]
     pub userland_root_expanded_node: RefCell<Option<Rc<ExpandedNode>>>,
+    #[cfg(feature = "designtime")]
+    pub(crate) design_scope_path: RefCell<Vec<u32>>,
     node_cache: RefCell<NodeCache>,
     last_topmost_element: RefCell<Weak<ExpandedNode>>,
     active_touch_targets: RefCell<HashMap<i64, ExpandedNodeIdentifier>>,
@@ -411,6 +413,8 @@ impl RuntimeContext {
             root_expanded_node: RefCell::new(Weak::new()),
             userland_frame_instance_node: RefCell::new(Some(userland)),
             userland_root_expanded_node: Default::default(),
+            #[cfg(feature = "designtime")]
+            design_scope_path: Default::default(),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
             mouse_input: Default::default(),
@@ -494,6 +498,8 @@ impl RuntimeContext {
             root_expanded_node: RefCell::new(Weak::new()),
             userland_frame_instance_node: RefCell::new(None),
             userland_root_expanded_node: Default::default(),
+            #[cfg(feature = "designtime")]
+            design_scope_path: Default::default(),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
             mouse_input: Default::default(),

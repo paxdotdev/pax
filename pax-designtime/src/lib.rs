@@ -84,6 +84,13 @@ fn get_server_base_url() -> String {
 }
 
 impl DesigntimeManager {
+    /// Project revision actually admitted by this runtime for source authoring.
+    pub fn authoring_stamp(&self) -> Option<pax_message::authoring::SourceStamp> {
+        self.revision_gate.active_stamp().map(|stamp| pax_message::authoring::SourceStamp {
+            logic: stamp.logic_revision_id.clone(),
+            version: stamp.template_version,
+        })
+    }
     pub fn get_last_rendered_manifest_version(&self) -> Property<usize> {
         self.last_rendered_manifest_version.clone()
     }
@@ -405,7 +412,10 @@ impl DesigntimeManager {
                         cartridge_abi: self.cartridge_abi.clone(),
                         capabilities: vec![
                             "inspect".into(),
+                            #[cfg(not(any(target_os = "linux", target_os = "windows")))]
                             "capture".into(),
+                            #[cfg(target_arch = "wasm32")]
+                            "project_thumbnail".into(),
                             "template_reload".into(),
                         ],
                     });

@@ -51,3 +51,8 @@ Reads the current `PaxValue` by reference.
 Creates an independent one-way binding when exact typed forwarding is
 safe. Unlike a double binding, writes/easing on the result never mutate
 the source. Mismatched types and custom conversions return `None`.
+
+##### `typed_property`
+<pre><code class="api-signature language-rust ignore">pub fn typed_property&lt;T: <a href="../../api/pax-runtime-api/properties.md#propertyvalue">PropertyValue</a>&gt;(&amp;self) -&gt; Option&lt;LocalProperty&lt;T&gt;&gt;</code></pre>
+
+Access the original graph-local property when its adapter and storage have the requested type.

@@ -125,6 +125,8 @@ pub struct DevClientLookRequest {
     pub scale: f64,
     pub period_ms: u64,
     pub duration_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_expires_at_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -395,4 +397,22 @@ pub struct UpdateTemplateRequest {
     pub camera: Option<pax_manifest::LiteralBlockDefinition>,
     #[serde(default)]
     pub defaults: Vec<pax_manifest::defaults::PropertyDefault>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normal_look_retains_the_legacy_messagepack_shape() {
+        let legacy = ("look-1", 0.5_f64, 0_u64, 0_u64);
+        let bytes = rmp_serde::to_vec(&legacy).unwrap();
+        let mut request: DevClientLookRequest = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(request.thumbnail_expires_at_ms, None);
+        assert_eq!(rmp_serde::to_vec(&request).unwrap(), bytes);
+        request.thumbnail_expires_at_ms = Some(42);
+        let roundtrip: DevClientLookRequest =
+            rmp_serde::from_slice(&rmp_serde::to_vec(&request).unwrap()).unwrap();
+        assert_eq!(roundtrip.thumbnail_expires_at_ms, Some(42));
+    }
 }

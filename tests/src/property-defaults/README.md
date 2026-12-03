@@ -6,6 +6,19 @@ From the repository root, run the Web fixture.
 pax-cli run --target web --path tests/src/property-defaults
 ```
 
+On macOS, `pax-cli portal tests/src/property-defaults` opens the same project
+in a native Portal tab. Choose **Design**. With the stage selection empty,
+change **density** from `2` to `4`. Portal writes the root default in
+`src/samples.pax`. The two inherited readings become `2.00` and `2.60`.
+The two overrides stay at `9.00`. **Undo** restores the original values.
+
+Select **Overridden** on the stage and enter `=self.density * 4` for its
+**amplitude**. At the original density, only that reading becomes `8.00`.
+**Reset** removes the tag's override and the reading falls to `1.00`.
+To edit the shared component definition, double-click **Inherited** and
+change its **amplitude** under **Component defaults**. That edit goes to
+`src/wave.pax`. Keep the Web preview open to see the same saved edits.
+
 The two `WaveSample` instances use the template in `src/wave.pax`. The two
 `WaveReading` instances use public field annotations in `src/primitive.rs`.
 Both pairs share the root's density through a two-way binding. Each second

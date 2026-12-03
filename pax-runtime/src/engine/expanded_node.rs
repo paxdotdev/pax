@@ -3082,7 +3082,10 @@ impl ExpandedNode {
         self.bind_canvas_placement(ctx);
         self.bind_native_placement();
         self.bind_presentation_inputs(ctx);
+        self.bind_presentation_opacity(ctx);
+    }
 
+    pub(crate) fn bind_presentation_opacity(&self, _ctx: &RuntimeContext) {
         let presentation_parent = self.presentation_parent_node();
         let parent_opacity = presentation_parent
             .as_ref()
@@ -3090,6 +3093,18 @@ impl ExpandedNode {
             .unwrap_or_else(|| LocalProperty::new(1.0));
         let common_props = self.get_common_properties();
         let self_opacity = borrow!(common_props).opacity.clone();
+        #[cfg(feature = "designtime")]
+        let self_opacity = if presentation_parent.as_ref().is_some_and(|p| {
+            crate::designtime_support::scene::hidden_branch(
+                &_ctx.design_scope_path.borrow(),
+                p.id.to_u32(),
+                self.id.to_u32(),
+            )
+        }) {
+            LocalProperty::new(Some(0.0.into()))
+        } else {
+            self_opacity
+        };
         let parent_scopes = presentation_parent
             .as_ref()
             .map(|n| n.computed_opacity_scopes.clone())

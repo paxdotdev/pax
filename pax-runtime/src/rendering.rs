@@ -828,6 +828,17 @@ pub trait InstanceNode {
         None
     }
 
+    /// Move a designtime viewport by a wheel delta. Return the remainder for ancestor scrollers.
+    #[cfg(feature = "designtime")]
+    fn scroll_design_viewport(
+        &self,
+        _node: &ExpandedNode,
+        _ctx: &RuntimeContext,
+        delta: [f64; 2],
+    ) -> [f64; 2] {
+        delta
+    }
+
     /// Whether ancestor layout measurement stops at this node's own bounds.
     ///
     /// Scroll viewports contain independently measured content: their descendants

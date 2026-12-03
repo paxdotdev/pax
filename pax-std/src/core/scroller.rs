@@ -319,6 +319,43 @@ fn effective_presentation_scroll(
 }
 
 impl InstanceNode for ScrollerHostInstance {
+    #[cfg(feature = "designtime")]
+    fn scroll_design_viewport(
+        &self,
+        node: &ExpandedNode,
+        ctx: &RuntimeContext,
+        mut delta: [f64; 2],
+    ) -> [f64; 2] {
+        let Some(surface) = ctx.get_scroller_surface_state(node.id.to_u32()) else {
+            return delta;
+        };
+        node.with_properties_unwrapped(|scroller: &mut ScrollerHost| {
+            let axes = [
+                (
+                    &scroller.scroll_pos_x,
+                    surface.content_width,
+                    surface.viewport_width,
+                ),
+                (
+                    &scroller.scroll_pos_y,
+                    surface.content_height,
+                    surface.viewport_height,
+                ),
+            ];
+            for (i, (position, content, viewport)) in axes.into_iter().enumerate() {
+                if delta[i] == 0.0 || content <= viewport {
+                    continue;
+                }
+                let current = position.local().get();
+                let origin = surface.content_origin[i];
+                let next = clamp_offset(current + origin + delta[i], content, viewport) - origin;
+                position.set_if_neq(next);
+                delta[i] -= next - current;
+            }
+        });
+        delta
+    }
+
     fn geometry_is_scroller_local(&self) -> bool {
         true
     }

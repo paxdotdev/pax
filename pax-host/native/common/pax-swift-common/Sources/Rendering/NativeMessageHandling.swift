@@ -209,6 +209,10 @@ public extension NativeMessageHandling {
     }
 
     private func recomputeResolvedMaskIfPresent(id: PaxNodeId) {
+        if let frame = frameElements.elements[id] {
+            recomputeResolvedMask(for: frame)
+            return
+        }
         if let textElement = textElements.elements[id] {
             recomputeResolvedMask(for: textElement)
             return
@@ -295,6 +299,14 @@ public extension NativeMessageHandling {
         setResolvedNativeMask(id: element.id, mask: mask, state: nativeState)
     }
 
+    func recomputeResolvedMask(for frame: FrameElement) {
+        let mask = resolveNativeMask(
+            patch: frame.nativeMaskPatch,
+            fallbackSize: CGSize(width: CGFloat(frame.size_x), height: CGFloat(frame.size_y))
+        )
+        setResolvedNativeMask(id: frame.id, mask: mask, state: nativeState)
+    }
+
     func recomputeResolvedMask(for scrollerElement: ScrollerElement) {
         let mask = resolveNativeMask(
             patch: scrollerElement.nativeMaskPatch,
@@ -314,6 +326,9 @@ public extension NativeMessageHandling {
     }
 
     func recomputeAllResolvedMasks() {
+        for frame in frameElements.elements.values where frame.nativeMaskPatch != nil {
+            recomputeResolvedMask(for: frame)
+        }
         for textElement in textElements.elements.values {
             recomputeResolvedMask(for: textElement)
         }
@@ -385,11 +400,14 @@ public extension NativeMessageHandling {
         dirty.frame = true
     }
 
-    func handleFrameUpdate(patch: FrameUpdatePatch, dirty: inout DirtyCollections, masks _: inout DirtyResolvedMasks) {
+    func handleFrameUpdate(patch: FrameUpdatePatch, dirty: inout DirtyCollections, masks: inout DirtyResolvedMasks) {
         dirty.elementIds.insert(patch.id)
         if let frame = frameElements.elements[patch.id] {
             frame.applyPatch(patch: patch)
             frame.applyResolvedPlacement(patch)
+            if frame.nativeMaskPatch != nil, patch.size_x != nil || patch.size_y != nil {
+                masks.mark(frame.id)
+            }
         }
         dirty.frame = true
     }
@@ -485,6 +503,7 @@ public extension NativeMessageHandling {
         dirty.elementIds.insert(patch.id)
         dirty.requiresRebuild = true
         frameElements.remove(id: patch.id)
+        removeResolvedNativeMask(id: patch.id, state: nativeState)
         dirty.frame = true
     }
 
@@ -890,6 +909,12 @@ public extension NativeMessageHandling {
 
     func handleNativeMaskUpdate(patch: NativeMaskPatch, dirty: inout DirtyCollections, masks: inout DirtyResolvedMasks) {
         dirty.elementIds.insert(patch.id)
+        if let frame = frameElements.elements[patch.id] {
+            frame.applyNativeMaskPatch(patch)
+            masks.mark(frame.id)
+            dirty.frame = true
+            return
+        }
         if let textElement = textElements.elements[patch.id] {
             textElement.applyNativeMaskPatch(patch)
             masks.mark(patch.id)

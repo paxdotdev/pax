@@ -284,6 +284,7 @@ impl PaxChassisWeb {
     pub(super) fn schedule_due_dev_look_captures(&mut self) {
         let now_ms = web_dev_now_ms();
         let mut capture_requests = vec![];
+        let mut skipped = Vec::new();
         for pending_request in self.pending_dev_look_requests.values_mut() {
             if pending_request.capture_in_flight.is_some()
                 || pending_request.next_capture_at_ms > now_ms
@@ -291,9 +292,46 @@ impl PaxChassisWeb {
                 continue;
             }
 
+            let scale = if let Some(deadline) = pending_request.request.thumbnail_expires_at_ms {
+                let viewport = self
+                    .engine
+                    .borrow()
+                    .runtime_context
+                    .globals()
+                    .viewport
+                    .get()
+                    .bounds;
+                let visible = web_sys::window()
+                    .and_then(|w| w.document())
+                    .is_some_and(|d| !d.hidden());
+                if now_ms >= u128::from(deadline)
+                    || !visible
+                    || viewport.0 < 1.0
+                    || viewport.1 < 1.0
+                {
+                    skipped.push(pending_request.request.request_id.clone());
+                    continue;
+                }
+                (320.0 / viewport.0.max(viewport.1)).min(1.0)
+            } else {
+                pending_request.request.scale
+            };
             let capture_id = next_web_dev_capture_id(&mut self.next_dev_capture_id);
             pending_request.capture_in_flight = Some(capture_id);
-            capture_requests.push((capture_id, pending_request.request.scale));
+            capture_requests.push((capture_id, scale));
+        }
+
+        for request_id in skipped {
+            self.pending_dev_look_requests.remove(&request_id);
+            let _ = self
+                .designtime_manager
+                .borrow_mut()
+                .send_dev_client_response(DevClientResponse::Look(DevClientLookResponse {
+                    request_id,
+                    status: "error".into(),
+                    captures: vec![],
+                    error: Some("Project viewport is not visible".into()),
+                }));
         }
 
         if capture_requests.is_empty() {

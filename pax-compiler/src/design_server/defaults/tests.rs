@@ -36,7 +36,7 @@ fn open(dir: &Path) -> web::Data<AppState> {
         None,
     )
     .unwrap();
-    state.default_authoring.lock().unwrap().secret = "test-token".into();
+    state.authoring.lock().unwrap().key = "test-token".into();
     web::Data::new(state)
 }
 
@@ -499,4 +499,129 @@ pub struct Mark {
             .as_deref(),
         Some("0.25")
     );
+}
+
+#[actix_web::test]
+async fn the_panel_can_edit_a_definition_and_an_aliased_instance_then_reset_and_undo_both() {
+    use crate::design_server::authoring;
+    use pax_message::authoring as instance;
+
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname='pool-test'\nversion='0.1.0'\nedition='2021'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(dir.path().join("src/lib.rs"), RUST).unwrap();
+    let path = dir.path().join("src/pool.pax");
+    fs::write(&path, PAX).unwrap();
+    let state = open(dir.path());
+    let owner = "crate::PoolFloor";
+    let (stamp, source_version, initial) = inspect(&state, owner).await;
+    assert_eq!(initial["density"].rhs.as_deref(), Some("1.0"));
+    let default = Request::Commit {
+        id: "definition".into(),
+        owner: owner.into(),
+        property: "amplitude".into(),
+        stamp,
+        source_version,
+        change: Change::Entry("=self.density * 0.40".into()),
+    };
+    assert!(matches!(
+        call(&state, &default).await,
+        (
+            200,
+            Reply::Saved {
+                activation: Activation::TemplateReload,
+                ..
+            }
+        )
+    ));
+    let (stamp, _, fields) = inspect(&state, owner).await;
+    assert_eq!(
+        fields["amplitude"].rhs.as_deref(),
+        Some("{self.density * 0.40}")
+    );
+    let (_, manifest) = state
+        .revisions
+        .lock()
+        .unwrap()
+        .active_manifest_snapshot()
+        .unwrap();
+    let template = manifest.components[&manifest.main_component_type_id]
+        .template
+        .as_ref()
+        .unwrap();
+    let target = instance::Target {
+        owner: owner.into(),
+        kind: "PoolFloorSurface".into(),
+        node: template.get_root()[0].as_usize(),
+        stamp,
+    };
+    let app = test::init_service(
+        App::new()
+            .app_data(state.clone())
+            .route(instance::ENDPOINT, web::post().to(authoring::handle)),
+    )
+    .await;
+    let instance_call = |op: instance::Request| {
+        let request = test::TestRequest::post()
+            .uri(instance::ENDPOINT)
+            .peer_addr("127.0.0.1:3080".parse().unwrap())
+            .insert_header(("authorization", "Bearer test-token"))
+            .set_json(op)
+            .to_request();
+        test::call_and_read_body_json::<_, _, instance::Reply>(&app, request)
+    };
+    let instance::Reply::Described {
+        source_version,
+        inline_settings,
+        ..
+    } = instance_call(instance::Request::Describe {
+        target: target.clone(),
+    })
+    .await
+    else {
+        panic!("missing instance description")
+    };
+    assert_eq!(inline_settings["density"], "{density}");
+    assert!(matches!(
+        instance_call(instance::Request::Commit {
+            id: "reset".into(),
+            target,
+            source_version,
+            change: instance::Change::Remove {
+                property: "density".into()
+            }
+        })
+        .await,
+        instance::Reply::Saved { .. }
+    ));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        PAX.replace("0.65", "{self.density * 0.40}")
+            .replace(" density={density}", "")
+    );
+    assert!(matches!(
+        instance_call(instance::Request::Undo {
+            id: "undo-reset".into(),
+            edit: "reset".into()
+        })
+        .await,
+        instance::Reply::Saved { .. }
+    ));
+    assert_eq!(
+        call(
+            &state,
+            &Request::Undo {
+                id: "undo-definition".into(),
+                edit: "definition".into()
+            }
+        )
+        .await
+        .0,
+        200
+    );
+    assert_eq!(fs::read_to_string(&path).unwrap(), PAX);
 }

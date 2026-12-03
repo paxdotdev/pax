@@ -4167,18 +4167,21 @@ async function captureTransparentNativeOverlay(
     mount: HTMLElement,
     scale: number,
 ) {
-    const black = await captureNativeOverlayAgainstBackground(
-        target,
-        mount,
-        scale,
-        SCREENSHOT_OVERLAY_BLACK,
-    );
-    const white = await captureNativeOverlayAgainstBackground(
-        target,
-        mount,
-        scale,
-        SCREENSHOT_OVERLAY_WHITE,
-    );
+    const capture = async (background: string) => {
+        // html2canvas's foreignObject renderer scales both its SVG viewport and
+        // its context. Below 1x it clips the clone and both background plates.
+        const plate = await captureNativeOverlayAgainstBackground(target, mount, Math.max(scale, 1), background);
+        if (scale >= 1) return plate;
+        const small = document.createElement('canvas');
+        small.width = Math.max(1, Math.round(plate.width * scale));
+        small.height = Math.max(1, Math.round(plate.height * scale));
+        const context = small.getContext('2d');
+        if (!context) throw new Error('Could not resize the native overlay');
+        context.drawImage(plate, 0, 0, small.width, small.height);
+        return small;
+    };
+    const black = await capture(SCREENSHOT_OVERLAY_BLACK);
+    const white = await capture(SCREENSHOT_OVERLAY_WHITE);
     return reconstructTransparentOverlay(black, white);
 }
 

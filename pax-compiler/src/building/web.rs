@@ -372,13 +372,31 @@ fn expose_selected_web_entrypoint(interface_path: &Path, entrypoint: &str) -> ey
     // wasm-bindgen retains exports from runnable dependencies too. Select by
     // Cargo package/target identity, never by export order or unified features.
     let alias = format!("\nexport {{ {entrypoint} as init_web }};\n");
+    let declaration = format!("function {entrypoint}(");
+    let mut updates = Vec::new();
     for extension in ["js", "d.ts"] {
         let path = interface_path.join(format!("pax-cartridge.{extension}"));
         let mut contents = fs::read_to_string(&path)?;
+        let declared = contents.lines().any(|line| {
+            let line = line.trim_start();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            line.strip_prefix("async ")
+                .unwrap_or(line)
+                .starts_with(&declaration)
+        });
+        if !declared {
+            return Err(eyre!(
+                "{} is missing the selected Pax application entry point {entrypoint}. Check that this workspace has its own Cargo target and build directories.",
+                path.display()
+            ));
+        }
         if !contents.ends_with(&alias) {
             contents.push_str(&alias);
-            fs::write(path, contents)?;
+            updates.push((path, contents));
         }
+    }
+    for (path, contents) in updates {
+        fs::write(path, contents)?;
     }
     Ok(())
 }
@@ -920,6 +938,22 @@ mod tests {
             assert!(contents.contains("export function dependency()"));
             assert_eq!(contents.matches("as init_web").count(), 1);
             assert!(contents.ends_with("export { selected as init_web };\n"));
+        }
+    }
+
+    #[test]
+    fn refuses_web_bindings_from_another_worktree_before_publishing_an_alias() {
+        let interface = tempfile::tempdir().unwrap();
+        let script = interface.path().join("pax-cartridge.js");
+        let declarations = interface.path().join("pax-cartridge.d.ts");
+        let correct = "export function selected() {}\n";
+        let other = "export function selected_other() {}\n";
+        for (js, types) in [(other, correct), (correct, other)] {
+            fs::write(&script, js).unwrap();
+            fs::write(&declarations, types).unwrap();
+            assert!(super::expose_selected_web_entrypoint(interface.path(), "selected").is_err());
+            assert_eq!(fs::read_to_string(&script).unwrap(), js);
+            assert_eq!(fs::read_to_string(&declarations).unwrap(), types);
         }
     }
     use tempfile::tempdir;

@@ -206,10 +206,15 @@ current chat and flag that filing is pending; do not create a local fallback.
 
 ## Hot reloading
 
-On macOS, a development `pax-cli run` for Web or an Apple target attaches to Pax
-Portal Agent. Use `pax-cli run --bg` to leave a worktree preview running for
-review, and `pax-cli stop` from that worktree to stop it. Windows, Linux and
-explicit `--fg` runs use the direct foreground runner.
+On macOS, Linux and Windows, a development `pax-cli run` for Web or the local
+desktop target attaches to Pax Process Host. macOS also manages Apple mobile
+previews. Use `pax-cli run --bg` to leave a worktree preview running for review
+and `pax-cli stop` from that worktree to stop it. Use `--fg` for a direct
+foreground run, including on Linux machines without a systemd user manager.
+
+With Pax Portal installed on macOS, run `pax-cli portal .` in the project
+directory to open or focus its native preview tab. To use a worktree build
+from the monorepo root, run `target/debug/pax-cli portal examples/fixtures/increment`.
 
 Development sessions reload `.pax` edits by default (`--hot-reload=pax`) on
 every supported target. Keep the worktree's CLI preview mounted across edits

@@ -12,6 +12,64 @@ use std::{
 
 use crate::library::{open, symbol};
 
+#[cfg(target_os = "macos")]
+pub use pax_message::scene;
+
+/// Inspect the named mounted development runtime from the macOS UI thread.
+/// A session ID is the one published by the guest's development registration.
+/// Older or release guests can still play when they do not advertise inspection.
+#[cfg(target_os = "macos")]
+pub fn inspect_mounted_scene(
+    session: &str,
+    query: &scene::SceneQuery,
+) -> Result<scene::SceneSnapshot, Error> {
+    type Inspect = unsafe extern "C" fn(
+        *const u8,
+        usize,
+        *const u8,
+        usize,
+        *mut c_void,
+        extern "C" fn(*mut c_void, *const u8, usize),
+    ) -> i32;
+    extern "C" fn copy(ctx: *mut c_void, data: *const u8, len: usize) {
+        if !data.is_null() {
+            unsafe {
+                (&mut *ctx.cast::<Vec<u8>>())
+                    .extend_from_slice(std::slice::from_raw_parts(data, len));
+            }
+        }
+    }
+    static INSPECT: std::sync::OnceLock<Result<Inspect, String>> = std::sync::OnceLock::new();
+    let api = native_api()?;
+    let inspect = INSPECT
+        .get_or_init(|| unsafe {
+            symbol(
+                api._handle as *mut c_void,
+                b"pax_host_inspect_mounted_scene\0",
+            )
+        })
+        .as_ref()
+        .map_err(|e| Error(e.clone()))?;
+    let bytes = serde_json::to_vec(query).map_err(|e| Error(e.to_string()))?;
+    let mut reply = Vec::<u8>::new();
+    let result = unsafe {
+        inspect(
+            session.as_ptr(),
+            session.len(),
+            bytes.as_ptr(),
+            bytes.len(),
+            (&mut reply as *mut Vec<u8>).cast(),
+            copy,
+        )
+    };
+    if result != 0 {
+        return Err(last_error());
+    }
+    serde_json::from_slice::<Result<scene::SceneSnapshot, String>>(&reply)
+        .map_err(|e| Error(e.to_string()))?
+        .map_err(Error)
+}
+
 struct NativeApi {
     _handle: usize,
     configure: unsafe extern "C" fn(*const u8, usize) -> i32,

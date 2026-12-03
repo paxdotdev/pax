@@ -910,6 +910,19 @@ public protocol PaxNativeInputOwner: AnyObject {
 }
 
 extension NSView {
+    // A pass-through InlineFrame can have host-owned design handles above its guest.
+    public var paxAllowsProjectThumbnail: Bool {
+        var ancestor: NSView? = self
+        while let view = ancestor {
+            if view.isHidden || view.alphaValue <= 0 ||
+                (view as? NativeRenderingLayer.PlatformContainerView)?.inputPassthrough == true {
+                return false
+            }
+            ancestor = view.superview
+        }
+        return true
+    }
+
     var paxDispatcher: NativeInterruptDispatcher {
         var ancestor: NSView? = self
         while let view = ancestor {
@@ -1167,6 +1180,7 @@ public struct NativeRenderingLayer: View {
 
     private struct FrameRenderNode: Identifiable {
         let inlineSession: String
+        let inputPassthrough: Bool
         let id: PaxNodeId
         let zIndex: Int
         let parentFrame: PaxNodeId?
@@ -1329,6 +1343,8 @@ public struct NativeRenderingLayer: View {
             }
         }
 
+        var inputPassthrough = false
+
         override var visibleRect: NSRect {
             guard let projection = nativeProjection, let parent = superview else { return super.visibleRect }
             let viewport = parent.visibleRect
@@ -1356,6 +1372,7 @@ public struct NativeRenderingLayer: View {
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
+            if inputPassthrough { return nil }
             let hitView: NSView?
             if let projection = nativeProjection {
                 guard let local = projection.inverse()?.project(point) else { return nil }
@@ -3338,14 +3355,59 @@ public struct NativeRenderingLayer: View {
 
     private final class NativeSceneHostView: PlatformContainerView {
 #if os(macOS)
-        private var inlineSessions: [PaxNodeId: (name: String, close: () -> Void)] = [:]
+        private final class InlineGuestView: NSView {
+            private var maskSignature: UInt64?
+            private var maskScale: CGFloat = 0
+            private var maskSize = CGSize.zero
+            private var pointerMask: ResolvedNativeMask?
+            override var isFlipped: Bool { true }
+
+            func updateMask(_ mask: ResolvedNativeMask?) {
+                let scale = window?.backingScaleFactor ?? 1
+                guard maskSignature != mask?.signature || maskSize != bounds.size || maskScale != scale else { return }
+                pointerMask = mask
+                maskSignature = mask?.signature
+                maskSize = bounds.size
+                maskScale = scale
+                guard let mask, let image = cachedRasterizedMaskImage(payload: rasterPayload(from: mask), scale: scale) else {
+                    layer?.mask = nil
+                    return
+                }
+                let applied = CALayer()
+                applied.frame = CGRect(origin: .zero, size: mask.size)
+                applied.contents = image
+                applied.contentsScale = scale
+                applied.contentsGravity = .resize
+                layer?.mask = applied
+            }
+
+            override func hitTest(_ point: NSPoint) -> NSView? {
+                if nativeMaskOccludesPoint(pointerMask, point: convert(point, from: superview)) { return nil }
+                return super.hitTest(point)
+            }
+        }
+
+        private var inlineSessions: [PaxNodeId: (name: String, view: InlineGuestView, close: () -> Void)] = [:]
 
         private func updateInlineSession(_ name: String, id: PaxNodeId, view: NSView) {
-            guard inlineSessions[id]?.name != name else { return }
-            inlineSessions.removeValue(forKey: id)?.close()
-            guard !name.isEmpty,
-                  let close = nativeState.mountInlineSession?(name, view) else { return }
-            inlineSessions[id] = (name, close)
+            if inlineSessions[id]?.name != name {
+                inlineSessions.removeValue(forKey: id)?.close()
+                guard !name.isEmpty else { return }
+                let guest = InlineGuestView(frame: view.bounds)
+                guest.autoresizingMask = [.width, .height]
+                guest.wantsLayer = true
+                view.addSubview(guest)
+                guard let close = nativeState.mountInlineSession?(name, guest) else {
+                    guest.removeFromSuperview()
+                    return
+                }
+                inlineSessions[id] = (name, guest, { close(); guest.removeFromSuperview() })
+            }
+            if let guest = inlineSessions[id]?.view {
+                // Pax containers position their children explicitly and disable AppKit autoresizing.
+                if guest.frame != view.bounds { guest.frame = view.bounds }
+                guest.updateMask(nativeState.masks[id])
+            }
         }
 #endif
         private var frameViews: [PaxNodeId: PlatformContainerView] = [:]
@@ -3594,11 +3656,13 @@ public struct NativeRenderingLayer: View {
 #if os(macOS)
                     if !frame.inlineSession.isEmpty {
                         let hidden = frame.opacity <= 0
-                        if hidden, !frameView.isHidden, let responder = frameView.window?.firstResponder as? NSView,
+                        if (hidden && !frameView.isHidden) || (frame.inputPassthrough && !frameView.inputPassthrough),
+                           let responder = frameView.window?.firstResponder as? NSView,
                            responder.isDescendant(of: frameView) {
                             frameView.window?.makeFirstResponder(nil)
                         }
                         frameView.isHidden = hidden
+                        frameView.inputPassthrough = frame.inputPassthrough
                     }
                     updateInlineSession(frame.inlineSession, id: frame.id, view: frameView)
 #endif
@@ -4002,6 +4066,7 @@ public struct NativeRenderingLayer: View {
             let children = buildChildren(parent: frame.id)
             return FrameRenderNode(
                 inlineSession: frame.inlineSession,
+                inputPassthrough: frame.inputPassthrough,
                 id: frame.id,
                 zIndex: frame.zIndex,
                 parentFrame: frame.parentFrame,

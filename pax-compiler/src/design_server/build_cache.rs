@@ -217,7 +217,10 @@ pub(super) fn inputs(ctx: &RunContext, variant: &str) -> Result<String> {
     }
     let cargo_home = std::env::var_os("CARGO_HOME")
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|v| PathBuf::from(v).join(".cargo")));
+        .or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            std::env::var_os(home).map(|v| PathBuf::from(v).join(".cargo"))
+        });
     if let Some(ch) = cargo_home {
         configs.insert(ch.join("config.toml"));
         configs.insert(ch.join("config"));

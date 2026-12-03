@@ -116,6 +116,7 @@ fileprivate struct LoadedPaxCartridgeAPI {
     let paxRender: PaxRender
     let paxDesigntimeInspectTree: PaxDesigntimeInspectTree
     let paxDesigntimeRayCast: PaxDesigntimeInterrupt
+    let paxDesigntimeScene: PaxDesigntimeInterrupt?
     let paxDesigntimeSelectorQuery: PaxDesigntimeInterrupt
     let paxDesigntimeReplaceNode: PaxDesigntimeInterrupt
     let paxDesigntimePrimeAppRevision: PaxDesigntimeActivateAppRevision?
@@ -197,7 +198,6 @@ final class PaxCartridgeRuntime {
         return unsafeBitCast(symbol, to: T.self)
     }
 
-    #if DEBUG
     private func resolveOptionalSymbol<T>(
         handle: UnsafeMutableRawPointer,
         name: String,
@@ -210,7 +210,6 @@ final class PaxCartridgeRuntime {
         }
         return unsafeBitCast(symbol, to: T.self)
     }
-    #endif
 
     private func openAPI(at path: String) throws -> LoadedPaxCartridgeAPI {
         // Cargo copies the selected library's names into the launch recipe.
@@ -308,6 +307,7 @@ final class PaxCartridgeRuntime {
                 paxRender: try resolveSymbol(handle: handle, name: "pax_render", as: LoadedPaxCartridgeAPI.PaxRender.self),
                 paxDesigntimeInspectTree: try resolveSymbol(handle: handle, name: "pax_designtime_inspect_tree", as: LoadedPaxCartridgeAPI.PaxDesigntimeInspectTree.self),
                 paxDesigntimeRayCast: try resolveSymbol(handle: handle, name: "pax_designtime_ray_cast", as: LoadedPaxCartridgeAPI.PaxDesigntimeInterrupt.self),
+                paxDesigntimeScene: resolveOptionalSymbol(handle: handle, name: "pax_designtime_scene", as: LoadedPaxCartridgeAPI.PaxDesigntimeInterrupt.self),
                 paxDesigntimeSelectorQuery: try resolveSymbol(handle: handle, name: "pax_designtime_selector_query", as: LoadedPaxCartridgeAPI.PaxDesigntimeInterrupt.self),
                 paxDesigntimeReplaceNode: try resolveSymbol(handle: handle, name: "pax_designtime_replace_node", as: LoadedPaxCartridgeAPI.PaxDesigntimeInterrupt.self),
                 paxDesigntimePrimeAppRevision: primeAppRevision,
@@ -629,6 +629,11 @@ final class PaxCartridgeRuntime {
         api.paxRender(engineContainer)
     }
 
+    func inspectScene(_ engine: OpaquePointer, _ request: inout InterruptBuffer) -> UnsafeMutablePointer<NativeMessageQueue>? {
+        guard let inspect = try? currentAPI().paxDesigntimeScene else { return nil }
+        return inspect(engine, &request)
+    }
+
     func designtimeInspectTree(
         _ engineContainer: OpaquePointer?,
         maxDepth: Int64
@@ -694,6 +699,7 @@ private struct PaxDevLookRequest: Codable {
     let duration_ms: UInt64
     let format: String
     let quality: Double?
+    let thumbnail_expires_at_ms: UInt64?
 }
 
 private struct PaxDevRequestEnvelope: Codable {
@@ -971,6 +977,7 @@ struct PaxViewMacos: View {
         private var displayLink: CVDisplayLink?
         private var displayObservers: [(NotificationCenter, NSObjectProtocol)] = []
         private var windowCloseObserver: NSObjectProtocol?
+        private var pressedPoint: NSPoint?
         private var lastLayoutSize: CGSize = .zero
         private var isShuttingDown = false
         private static var nextPropertyWakeToken: UInt64 = 1
@@ -1545,7 +1552,7 @@ struct PaxViewMacos: View {
                         let envelope = try JSONDecoder().decode(PaxDevRequestEnvelope.self, from: requestData)
                         try? FileManager.default.removeItem(at: requestFile)
                         switch envelope.kind {
-                        case "look":
+                        case "look", "thumbnail":
                             let request = try JSONDecoder().decode(PaxDevLookRequest.self, from: requestData)
                             let duration = TimeInterval(request.duration_ms) / 1000.0
                             pendingLookRequests[request.request_id] = PendingPaxDevLookRequest(
@@ -1658,13 +1665,16 @@ struct PaxViewMacos: View {
         }
 
         private func capturePaxDevLookFrame(for request: PaxDevLookRequest, captureIndex: Int) throws -> PaxDevCapture {
-            let bitmap = try captureWindowBitmap(scale: CGFloat(request.scale))
+            if let deadline = request.thumbnail_expires_at_ms, nowMs() >= deadline {
+                throw NSError(domain: "Pax", code: 222, userInfo: [NSLocalizedDescriptionKey: "Thumbnail request expired"])
+            }
+            let bitmap = request.kind == "thumbnail"
+                ? try captureProjectThumbnail()
+                : try captureWindowBitmap(scale: CGFloat(request.scale))
             let outputDir = URL(fileURLWithPath: request.output_dir, isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: outputDir,
-                withIntermediateDirectories: true,
-                attributes: nil
-            )
+            if request.kind != "thumbnail" {
+                try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
+            }
             let fileExtension = request.format.lowercased() == "jpeg" ? "jpg" : "png"
             let filename = String(format: "%04d", captureIndex) + "." + fileExtension
             let fileURL = outputDir.appendingPathComponent(filename)
@@ -2126,6 +2136,28 @@ struct PaxViewMacos: View {
             return try captureViewCachedBitmap(scale: scale)
         }
 
+        private func captureProjectThumbnail() throws -> NSBitmapImageRep {
+            let unavailable = NSError(domain: "Pax", code: 221, userInfo: [
+                NSLocalizedDescriptionKey: "The project viewport is not visible for capture."
+            ])
+            guard let window, window.occlusionState.contains(.visible), paxAllowsProjectThumbnail,
+                  let content = window.contentView, let contentLayer = content.layer, let layer,
+                  let desktopTop = NSScreen.screens.first?.frame.maxY,
+                  !visibleRect.isEmpty else { throw unavailable }
+            // InlineFrame placement uses layer transforms. Map the guest into window
+            // coordinates through that same layer tree before asking the compositor.
+            let inContent = layer.convert(visibleRect.intersection(bounds), to: contentLayer)
+                .intersection(content.bounds)
+            guard inContent.width >= 1, inContent.height >= 1 else { throw unavailable }
+            let onScreen = window.convertToScreen(content.convert(inContent, to: nil))
+            let captureRect = CGRect(x: onScreen.minX, y: desktopTop - onScreen.maxY,
+                                     width: onScreen.width, height: onScreen.height)
+            guard let image = CGWindowListCreateImage(captureRect, .optionIncludingWindow,
+                CGWindowID(window.windowNumber), [.boundsIgnoreFraming, .nominalResolution]) else { throw unavailable }
+            let scale = min(1, 320.0 / CGFloat(max(image.width, image.height)))
+            return try bitmapImageRep(from: image, scale: scale)
+        }
+
         private func captureCompositedWindowBitmap(scale: CGFloat) throws -> NSBitmapImageRep? {
             guard let window else {
                 return nil
@@ -2335,18 +2367,18 @@ struct PaxViewMacos: View {
 
         private func dispatchPointerInterrupt(_ type: String, event: NSEvent) {
             let point = convert(event.locationInWindow, from: nil)
-            let json = String(format: "{\"%@\": {\"x\": %f, \"y\": %f, \"button\": \"Left\", \"modifiers\":[] } }", type, point.x, point.y)
-            let buffer = try! FlexBufferBuilder.fromJSON(json)
+            if type == "MouseDown" { pressedPoint = point }
+            if type == "MouseUp" { pressedPoint = nil }
+            dispatchPointerMouseInterrupt(type: type, x: point.x, y: point.y,
+                                          modifiers: modifiers(event.modifierFlags),
+                                          focusCanvas: false, dispatcher: nativeState.dispatcher)
+        }
 
-            buffer.data.withUnsafeBytes { ptr in
-                var ffi_container = InterruptBuffer(data_ptr: ptr.baseAddress!, length: UInt64(ptr.count))
-                guard let engineContainer = self.hostSession?.engine else {
-                    return
-                }
-                withUnsafePointer(to: &ffi_container) { ffi_container_ptr in
-                    self.runtime.interrupt(engineContainer, ffi_container_ptr)
-                }
-            }
+        override func cancelPointerInput() {
+            guard let point = pressedPoint else { return }
+            pressedPoint = nil
+            dispatchPointerMouseInterrupt(type: "MouseCancel", x: point.x, y: point.y,
+                                          focusCanvas: false, dispatcher: nativeState.dispatcher)
         }
 
         override func mouseDown(with event: NSEvent) {

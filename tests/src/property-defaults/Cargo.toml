@@ -3,6 +3,7 @@ name = "property-defaults"
 version = "0.39.2"
 edition = "2021"
 publish = false
+default-run = "property-defaults"
 
 [package.metadata.pax]
 title = "Wave samples"
@@ -14,4 +15,11 @@ pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = ["standalone", "designtime"]
+standalone = ["pax-kit/host"]
 designtime = ["pax-kit/designtime"]
+
+[[bin]]
+name = "property-defaults"
+path = "src/main.rs"
+required-features = ["standalone"]

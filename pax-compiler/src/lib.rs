@@ -236,16 +236,16 @@ pub(crate) struct PreparedCartridgeSources {
 /// then run it with a patched build of the `chassis` appropriate for the specified platform
 /// See: pax-compiler-sequence-diagram.png
 pub fn perform_build(ctx: &RunContext) -> eyre::Result<(PaxManifest, Option<PathBuf>), Report> {
+    if ctx.optimized_dev && (ctx.is_release || !ctx.target.supports_managed_preview()) {
+        return Err(eyre!("Optimized development requires a supported development target for this workstation"));
+    }
     if ctx.optimized_dev
-        && (ctx.is_release
-            || !matches!(
-                ctx.target,
-                RunTarget::Web | RunTarget::macOS | RunTarget::iOS | RunTarget::iPadOS
-            ))
+        && ctx.should_also_run
+        && matches!(ctx.target, RunTarget::Linux | RunTarget::Windows)
     {
-        return Err(eyre!(
-            "Optimized development requires a Web or Apple development build"
-        ));
+        if let Some(receipt) = std::env::var_os("PAX_DEV_INSTANCE_FILE") {
+            return building::desktop::run_project_preview(ctx, Path::new(&receipt));
+        }
     }
     if ctx.optimized_dev
         && ctx.should_also_run
@@ -2519,6 +2519,17 @@ fn ensure_claude_md_link(project_root: &Path) -> Result<(), String> {
 }
 
 impl RunTarget {
+    /// Whether this workstation can build this target through a managed project server.
+    pub fn supports_managed_preview(&self) -> bool {
+        match self {
+            Self::Web => cfg!(any(target_os = "macos", target_os = "linux", windows)),
+            Self::Linux => cfg!(target_os = "linux"),
+            Self::Windows => cfg!(windows),
+            Self::macOS | Self::iOS | Self::iPadOS => cfg!(target_os = "macos"),
+            Self::Android => false,
+        }
+    }
+
     pub fn parse(input: &str) -> Result<Self, String> {
         match input.to_lowercase().as_str() {
             "windows" => Ok(RunTarget::Windows),

@@ -56,7 +56,7 @@ pub struct PrivilegedAgentWebSocket {
     last_heartbeat: Instant,
     superseded: bool,
     preview_only: bool,
-    pub(super) mobile_target: Option<String>,
+    pub(super) preview_target: Option<String>,
     /// Reservation established by this standby socket's successful preflight.
     /// If the socket disappears before final commit, release it so a failed
     /// Cancel frame cannot strand every newer build behind the reservation.
@@ -98,13 +98,33 @@ impl PrivilegedAgentWebSocket {
             last_heartbeat: Instant::now(),
             superseded: false,
             preview_only: false,
-            mobile_target: None,
+            preview_target: None,
             reserved_activation: None,
         }
     }
 
     pub(super) fn subscribe_only(&mut self) {
         self.preview_only = true;
+    }
+
+    fn supported_capabilities(&self) -> impl Iterator<Item = &str> {
+        self.capabilities
+            .iter()
+            .map(String::as_str)
+            .filter(move |&capability| {
+                if capability == "template_reload" {
+                    return self.state.pax_hot_reload_enabled();
+                }
+                if self.preview_only && self.preview_target.is_some() {
+                    return false;
+                }
+                // Older desktop cartridges advertised capture even though their native
+                // hosts do not implement the composed-window screenshot callback.
+                !matches!(
+                    (self.preview_target.as_deref(), capability),
+                    (Some("linux" | "windows"), "capture" | "project_thumbnail")
+                )
+            })
     }
 
     fn is_active_client(&self) -> bool {
@@ -147,26 +167,29 @@ impl PrivilegedAgentWebSocket {
                 .native_session
                 .clone()
                 .unwrap_or_else(|| format!("{}-{runtime}", server.session_id)),
-            target: self.mobile_target.clone().unwrap_or_else(|| if self.preview_only { "macos" } else { "web" }.into()),
+            target: self.preview_target.clone().unwrap_or_else(|| {
+                if self.preview_only { "macos" } else { "web" }.into()
+            }),
             cartridge_abi: abi,
-            capabilities: self
-                .capabilities
-                .iter()
-                .filter(|c| self.mobile_target.is_none() || c.as_str()=="template_reload")
-                .filter(|c| c.as_str() != "template_reload" || self.state.pax_hot_reload_enabled())
-                .cloned()
-                .collect(),
+            capabilities: self.supported_capabilities().map(str::to_owned).collect(),
             applied: None,
             rejection: None,
         };
         if !self.preview_only && self.session.is_none() {
             let mut session = server;
             session.session_id = instance.id.clone();
+            let mailbox = if self.native_session.is_some() {
+                session.platform = instance.target.clone();
+                session.location = None;
+                &instance.id
+            } else {
+                &runtime
+            };
             let dir = session
                 .session_dir
                 .as_ref()
                 .ok_or("missing server session directory")?
-                .join(&runtime);
+                .join(mailbox);
             for child in ["requests", "responses", "captures"] {
                 fs::create_dir_all(dir.join(child)).map_err(|e| e.to_string())?;
             }
@@ -286,7 +309,30 @@ impl PrivilegedAgentWebSocket {
             };
 
             let forwarded_message = match request_envelope.kind.as_str() {
-                "look" => {
+                "look" | "thumbnail" => {
+                    let thumbnail = request_envelope.kind == "thumbnail";
+                    let (required, feature) = if thumbnail {
+                        ("project_thumbnail", "project thumbnails")
+                    } else {
+                        ("capture", "screenshot capture")
+                    };
+                    if !self.supported_capabilities().any(|c| c == required) {
+                        let _ = write_dev_json_response(
+                            &dev_session,
+                            &request_id,
+                            &DevLookResponse {
+                                request_id: request_id.clone(),
+                                status: "error".into(),
+                                captures: Vec::new(),
+                                error: Some(format!(
+                                    "The {} preview does not support {feature}.",
+                                    dev_session.platform
+                                )),
+                            },
+                        );
+                        let _ = fs::remove_file(&path);
+                        continue;
+                    }
                     let look_request: DevLookRequest = match serde_json::from_slice(&request_bytes)
                     {
                         Ok(look_request) => look_request,
@@ -311,6 +357,8 @@ impl PrivilegedAgentWebSocket {
                             scale: look_request.scale,
                             period_ms: look_request.period_ms,
                             duration_ms: look_request.duration_ms,
+                            thumbnail_expires_at_ms: thumbnail.then(|| look_request.thumbnail_expires_at_ms
+                                .unwrap_or_else(|| dev_session::now_ms() as u64 + 5_000)),
                         }),
                     )
                 }
@@ -674,7 +722,10 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for PrivilegedAgentWe
                 Ok(AgentMessage::LoadManifestRequest(request))
                     if !self.state.hot_reload.reloads_logic() =>
                 {
-                    if !self.preview_only && self.state.managed.is_some() {
+                    if !self.preview_only
+                        && self.native_session.is_none()
+                        && self.state.managed.is_some()
+                    {
                         let current = self.state.revisions.lock().unwrap().active_stamp();
                         if request
                             .active_revision
@@ -2811,6 +2862,11 @@ fn handle_dev_client_response(
                     format!("no pending web look request exists for {}", request_id),
                 )
             })?;
+            if pending_request.thumbnail_expires_at_ms
+                .is_some_and(|deadline| dev_session::now_ms() > u128::from(deadline))
+            {
+                return finalize_in_flight_dev_request(state, &dev_session, &request_id);
+            }
 
             let captures = write_dev_look_capture_files(&pending_request, &response.captures)?;
             write_and_finalize_dev_response(
@@ -2960,7 +3016,10 @@ fn write_dev_look_capture_files(
     request: &DevLookRequest,
     raw_captures: &[pax_designtime::messages::DevClientRawCapture],
 ) -> std::io::Result<Vec<DevCapture>> {
-    fs::create_dir_all(&request.output_dir)?;
+    // The thumbnail caller owns a temporary directory for the lifetime of its request.
+    if request.kind != "thumbnail" {
+        fs::create_dir_all(&request.output_dir)?;
+    }
     let extension = if request.format.eq_ignore_ascii_case("jpeg") {
         "jpg"
     } else {

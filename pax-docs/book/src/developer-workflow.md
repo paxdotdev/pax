@@ -20,6 +20,34 @@ to that child's node in the containing template. For example, changing a
 `<WaveSample amplitude=9/>` affects that use. See
 [default precedence](state-properties.md#precedence-and-reset).
 
+On macOS, drag **Pax Portal** from its disk image into **Applications**. Open
+it from Spotlight and choose a project from **Projects**, or use **Open
+Project…** to pick a folder containing `Cargo.toml`. From a terminal,
+`pax-cli portal .` opens the current project in the same app.
+
+Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
+can take a small frame from a visible Mac preview in **Play**, or from a visible
+Web preview built with thumbnail support. It refreshes after edits, at most
+once every three minutes per project. The image stays on the project row
+after you stop the server or reopen Portal. A project with no capture shows
+its initial. Browsing these images reads the local cache.
+
+Choose **Design** in the project tab. Source editing uses the project's
+designtime build and design server. When opening an older framework worktree,
+update its Pax dependencies and CLI to a revision that supports `@defaults`.
+The breadcrumb shows the active component. With nothing selected, **Component
+defaults** edits that component’s top-level `@defaults`. Double-click a component
+to enter its definition. In a property cell, enter a literal such as `0.40` or
+a formula such as `=self.density * 0.5`. **Reset** removes the declaration and
+reveals the Rust default. A caller that sets its own amplitude keeps that value.
+
+Select an element to edit the assignment in the containing template. Entering
+`=outer_amp` on a selected instance writes `amplitude={outer_amp}` on that
+tag. **Reset** removes the assignment so the instance inherits its value again.
+Both editors support **Undo**. A saved file-backed Pax template reloads in
+connected development previews. Changes to an inline template or a primitive’s
+Rust property declaration take effect after a rebuild.
+
 The local design server accepts JSON `POST` requests at
 `/_pax/authoring/defaults`. A local client reads the server's grant from
 `authoring/server-<port>.json` in the Pax development registry, checks the
@@ -48,10 +76,9 @@ definitions after rebuilding.
 Development `pax-cli run` sessions reload `.pax` templates by default. Rust
 changes, including inline templates in `.rs` files, require a rebuild.
 
-On macOS, Web and Apple development runs normally use Pax Portal Agent. Its
-managed server watches Rust saves and rebuilds active previews. Direct runs,
-including Windows, Linux, and explicit `--fg` runs, require a manual rebuild
-and restart; refresh the browser after rebuilding a direct web run.
+Pax Process Host watches Rust saves and rebuilds active Web and native
+previews on supported workstations. With `--fg`, rebuild and restart the
+native app yourself, or refresh the browser after rebuilding a Web app.
 Direct native `cargo run` does not start the template-reload server.
 
 | Mode | Saved `.pax` changes |
@@ -213,26 +240,41 @@ runtime produces an error.
 
 ### Optimized development previews
 
-On macOS, ordinary Web and Apple development runs use one managed server per
-project directory. For example, leave Web serving in the background and attach
-a native Mac preview from another terminal:
+The CLI installs Pax Process Host on the first managed run. It owns a server for each project directory and lets several clients attach. For example, on Linux you can keep a Web preview running while you try the native app in another terminal.
 
 ```sh
 pax-cli run --bg --target web
-pax-cli run --target macos
+pax-cli run --target linux
 ```
 
-The commands print the Web URL or native runtime ID. An attached terminal owns
-its preview; closing it closes the preview when no other caller owns it.
-The background Web run stays available. Run `pax-cli stop` in the project
-directory, or choose **Stop** in Portal, to stop the managed project.
-Use `--fg` for a direct run. Windows and Linux always use the direct runner.
+Use `--target windows` on Windows or `--target macos` on Mac. The commands print the Web URL or the connected native runtime ID. Closing the native terminal closes its preview when its last owner disconnects. The background Web preview stays available at the same URL. Run `pax-cli stop` in the project directory to stop both.
+
+Projects in the same Cargo workspace share build outputs. If you put Cargo's
+target or intermediate build directory outside the workspace, managed runs
+use a `pax-workspaces/<id>/` subdirectory there for
+each workspace. This keeps two worktrees with the same application name from
+launching each other’s code. The first build in each directory can be cold.
+The build log shows the exact cache path. After stopping the workspace’s
+managed runs, you can remove its cache subdirectory to reclaim the space.
+[Cargo build directories](https://doc.rust-lang.org/cargo/reference/build-cache.html).
+
+| Workstation | Where the host runs |
+| --- | --- |
+| macOS | A per-user launch agent. Find **Pax Process Host** in **System Settings → General → Login Items & Extensions**. |
+| Linux | The `pax-process-host.service` systemd user unit owns the host. Each worker runs in its own user unit. Inspect the host with `systemctl --user status pax-process-host.service`. |
+| Windows | The host runs under your signed-in account. Look for **Pax Process Host** in Task Scheduler. Each worker and its descendants belong to a Windows Job Object. |
+
+A background run survives closing the terminal. Native windows need a graphical desktop session. On Linux, managed runs require a running systemd user manager. On Windows they require a signed-in user and Task Scheduler. Use `--fg` for direct runs in environments without these services. The CLI installs the host without administrator privileges.
+
+On Windows, if the host itself exits, Windows closes its worker processes.
+If you force-quit the host, the next managed `pax-cli run` or the next sign-in
+starts the host. It relaunches background projects on their saved ports.
+A relaunched native preview starts with fresh application state.
 
 Managed previews use the optimized development profile. You can also select
-`--optimized-dev` on Web and Apple builds or direct runs. It optimizes runtime
-code while retaining development checks, template reload, and inspection.
-Output goes under `.pax/build/optimized-dev/`; shipping builds still use
-`--release` and their baked program.
+`--optimized-dev` on equivalent builds or direct runs. It optimizes runtime
+code while retaining development checks, template reload and inspection.
+Output goes under `.pax/build/optimized-dev/`. Use `--release` for a shipping build with a baked program.
 
 The managed server rebuilds after Rust saves. Failed builds leave the last
 good preview available. Compatible template saves reach connected runtimes
@@ -250,9 +292,12 @@ For custom preview supervisors, `pax-cli run --help` describes the
 
 ### Which targets expose the tools?
 
-The session-backed inspection, selector, ray-cast, and screenshot workflows
-below are implemented for web, macOS, and alpha Android debug apps. The `dev logs` command
-currently supports web sessions only.
+Use `dev inspect tree`, `dev selector`, and `dev ray-cast` with Web, macOS,
+alpha Android, and managed native Windows and Linux previews. To inspect a
+specific Windows or Linux window, pass the runtime ID printed by
+`pax-cli run` with `--session <ID>`. Use your workstation's screen capture
+tool for images of those windows. `dev look` captures Web, macOS, and alpha
+Android debug apps. `dev logs` reads Web sessions.
 
 iOS and iPadOS template hot reload is a separate capability; it does not imply
 that these local CLI session tools are available on a simulator or device.
@@ -352,6 +397,11 @@ it is not a video recording or a frame-rate measurement.
 `--scale 0.5` requests smaller images. PNG is the default; `--format jpeg`
 selects JPEG and accepts an optional `--quality` value from `0.0` to `1.0`.
 Scaling the capture does not resize the application's viewport.
+
+Use `pax-cli dev look --thumbnail --format jpeg` to capture a visible Web or
+macOS project at up to 320 pixels on its longest edge. When a Mac guest is
+embedded in Portal, switch to **Play** to capture the guest viewport. Use
+`--path` and `--session` to select a particular connected preview.
 
 Web capture combines rendered layers and native content inside the Pax mount.
 An unpainted background can remain transparent. Background tabs use fallback
@@ -572,9 +622,10 @@ cargo run -p pax-cli -- build --libdev --path examples/fixtures/native-desktop-s
 ```
 
 On Linux, substitute `--target linux` and set `GSK_RENDERER=ngl` as described in
-the prerequisites. A Debug CLI session reloads `.pax` edits. For Rust changes,
-stop the session, rebuild, and restart. Test Release separately: it uses the
-baked program and disables template reload. Direct Cargo execution does not
+the prerequisites. A managed run reloads template edits in the open window.
+After a Rust change it builds a new package and reopens the native preview.
+A direct `--fg` run requires a manual restart. Test Release separately to exercise
+the baked program with template reload disabled. Direct Cargo execution does not
 start the reload server; see the [desktop packaging instructions](targets-build-deploy.md#build-and-run-a-desktop-package).
 
 Rebuild the local CLI before validating native host changes so its packaged

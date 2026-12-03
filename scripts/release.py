@@ -32,7 +32,14 @@ sys.dont_write_bytecode = True
 ROOT = Path(__file__).resolve().parents[1]
 DEPENDENCIES = ("dependencies", "build-dependencies", "dev-dependencies")
 REQUIRED_FILES = {
-    "pax-cli": {f"agent/{arch}-apple-darwin/pax-portal-agent" for arch in ("aarch64", "x86_64")},
+    "pax-process-host": {
+        "Info.plist",
+        "src/platform/linux.rs",
+        "src/platform/windows.rs",
+        "src/platform/windows/security.rs",
+        "src/transport/windows.rs",
+        "src/workstation/cargo_outputs.rs",
+    },
     "pax-codegen": {
         "templates/cartridge_generation/cartridge.tera",
         "templates/cartridge_generation/macros.tera",

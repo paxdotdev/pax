@@ -25,6 +25,8 @@ pub struct DevLookRequest {
     pub duration_ms: u64,
     pub format: String,
     pub quality: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumbnail_expires_at_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -194,8 +196,8 @@ pub struct TargetBuild {
     pub error: Option<String>,
 }
 
-/// A web development server that can host additional native preview clients.
-/// Its registration lives independently of the browser's inspection session.
+/// A project development server shared by its Web and native previews.
+/// Its registration stays active as individual runtime clients connect and disconnect.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ProjectServer {
     pub id: String,

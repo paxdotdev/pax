@@ -133,6 +133,9 @@ fn look_command() -> App<'static, 'static> {
         .about("Observe a running app by capturing screenshots over time")
         .arg(arg_path())
         .arg(arg_session())
+        .arg(Arg::with_name("thumbnail").long("thumbnail").help(
+            "Capture one visible project viewport, up to 320 pixels on its longest edge (Web or macOS)",
+        ).conflicts_with_all(&["scale", "period-ms", "duration-ms"]))
         .arg(
             Arg::with_name("scale")
                 .long("scale")
@@ -354,7 +357,12 @@ fn handle_status(args: &ArgMatches<'_>) -> Result<(), Report> {
 
 fn handle_look(args: &ArgMatches<'_>) -> Result<(), Report> {
     let session = resolve_session(args)?;
-    let request_id = format!("look-{}", dev_session::now_ms());
+    let thumbnail = args.is_present("thumbnail");
+    if thumbnail && !matches!(session.platform.as_str(), "web" | "macos") {
+        return Err(eyre!("Project thumbnails require a Web or macOS preview"));
+    }
+    let kind = if thumbnail { "thumbnail" } else { "look" };
+    let request_id = format!("{kind}-{}-{}", dev_session::now_ms(), std::process::id());
 
     let scale = parse_f64(args, "scale")?;
     if scale <= 0.0 {
@@ -401,25 +409,36 @@ fn handle_look(args: &ArgMatches<'_>) -> Result<(), Report> {
         .unwrap_or_else(|| session_dir.join("captures").join(&request_id));
     fs::create_dir_all(&output_dir)?;
 
+    let timeout_ms = args
+        .value_of("timeout-ms")
+        .map(|_| parse_u64(args, "timeout-ms"))
+        .transpose()?
+        .unwrap_or_else(|| duration_ms.saturating_add(period_ms).saturating_add(5_000));
     let request = DevLookRequest {
         request_id: request_id.clone(),
-        kind: "look".to_string(),
+        kind: kind.into(),
         output_dir,
         scale,
         period_ms,
         duration_ms,
         format,
         quality,
+        thumbnail_expires_at_ms: thumbnail
+            .then(|| (dev_session::now_ms() as u64).saturating_add(timeout_ms)),
     };
 
     write_request(&session, &request_id, &request)?;
-    let timeout_ms = args
-        .value_of("timeout-ms")
-        .map(|_| parse_u64(args, "timeout-ms"))
-        .transpose()?
-        .unwrap_or_else(|| duration_ms.saturating_add(period_ms).saturating_add(5_000));
-    let response: DevLookResponse =
-        wait_for_response(&session, &request_id, Duration::from_millis(timeout_ms))?;
+    let timeout = Duration::from_millis(timeout_ms);
+    let response: DevLookResponse = if thumbnail {
+        let response = wait_for_response_and_cleanup(&session, &request_id, timeout);
+        if response.is_err() {
+            let _ =
+                fs::remove_file(session_request_dir(&session)?.join(format!("{request_id}.json")));
+        }
+        response?
+    } else {
+        wait_for_response(&session, &request_id, timeout)?
+    };
     if response.status != "ok" {
         return Err(eyre!(
             "{}",
