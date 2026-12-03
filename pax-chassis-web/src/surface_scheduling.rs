@@ -411,6 +411,7 @@ pub(crate) struct Candidate {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct Decision {
     admitted: Vec<usize>,
+    borrowed: Vec<usize>,
     incoming_first_draw: Option<usize>,
     denied: Vec<(usize, &'static str)>,
     ranks: Vec<Rank>,
@@ -577,6 +578,7 @@ pub(crate) fn schedule(
     Ok(Decision {
         incoming_first_draw,
         admitted: result.admitted,
+        borrowed: result.borrowed,
         denied: result
             .denied
             .into_iter()

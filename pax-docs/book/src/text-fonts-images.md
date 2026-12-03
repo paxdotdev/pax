@@ -76,6 +76,10 @@ spaces and newlines even when wrapping is enabled, including intentional
 indentation in a raw string or extra indentation in a framed body. Markdown
 retains the target renderer's own whitespace rules.
 
+On WebGPU, a late canvas submission can hold a measured Text’s first paint
+until the corresponding scene is displayed. A subsequent measurement from an
+earlier row can still move the text.
+
 Measurements can change when the string, width, style, or loaded font changes.
 Allow the layout to settle before relying on a measured size. A following
 element at a fixed `y` will not move just because the paragraph grew. Use an

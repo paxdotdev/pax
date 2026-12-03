@@ -126,3 +126,27 @@ test('a changing lease cannot hide another tile that still owes its revision', t
     assert.equal(warning.mock.callCount(), 1);
     assert.equal(warning.mock.calls[0].arguments[1].id, 'stalled');
 });
+
+test('a change in optional scratch credit refreshes the same lease without resetting its submission', () => {
+    const tile = {width: 10, height: 10, parentElement: {dataset: {}}, dataset: {
+        layerId: '2', hostSignature: 'scroller:1', tileKey:'0:0', logicalWidth: '10', logicalHeight: '10',
+        expectedBackingWidth: '10', expectedBackingHeight: '10', replayPriority: '5',
+        surfaceGeneration: '2', surfaceContentRevision: '3', surfaceSubmittedRevision: '3',
+    }};
+    const layers = {syncLayerCanvasLayouts(provider) {provider(2);}};
+    const refreshed = [];
+    let snapshot;
+    const owner = new SurfaceCoordinator(new Map([['cell', tile]]), layers, ids => refreshed.push([...ids]), p => snapshot=p);
+    const sync = loan => owner.sync(() => loan === undefined ? undefined : {
+        layerId:2, active:true, surfaces:[{id:'cell', replayPriority:5, borrowedScratch:loan}],
+    });
+    sync(false);
+    refreshed.length=0;
+    for (const loan of [true,true,undefined,true,false]) {
+        sync(loan);
+        assert.equal(snapshot.surfaces[0].borrowedScratch,loan);
+        assert.equal(snapshot.surfaces[0].generation,'2');
+        assert.equal(tile.dataset.surfaceSubmittedRevision,'3');
+    }
+    assert.deepEqual(refreshed, [[2],[2],[2],[2]]);
+});

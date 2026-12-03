@@ -348,6 +348,16 @@ test('nested ready reverse surfaces borrow beyond the optional allowance before 
     assert.equal(room.ranks[1].coverage,2, 'reverse exposure inherits the parent axis');
     assert.equal(room.ranks[3].coverage,7, 'no added horizontal child warmth');
     assert.deepEqual(room.admitted,[0,1,2]);
+    assert.deepEqual([...room.borrowed].sort(), [1, 2]);
+    const plan = materializeSurfaceSchedule(
+        candidates.map(c => candidate(c.id, 1, 0)), room,
+    ).plans.get(1);
+    assert.deepEqual(Array.from(plan.surfaces, s => [s.id, s.borrowedScratch]), [
+        ['visible', false], ['reverse-shelf', true], ['far-forward', true],
+    ]);
+    const {canvasPlanSignature} = surfaceRequire('./surface-host-policy');
+    const funded = {...plan, surfaces: plan.surfaces.map(s => ({...s, borrowedScratch: false}))};
+    assert.equal(canvasPlanSignature(plan), canvasPlanSignature(funded));
     assert.equal(room.optionalLimit,20000);
     assert.equal(room.borrowedReversePixels,30000);
     assert.equal(room.borrowedForwardPixels,30000);

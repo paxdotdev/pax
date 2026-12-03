@@ -612,6 +612,8 @@ nearby artwork can draw once admitted, including before the first scroll while
 the current viewport animates. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
+A tile can release multisample and stencil working storage while retaining its
+current displayed texture. Later drawing recreates the working storage.
 
 For a large data set, consider application-level paging or loading bounded
 batches. Generated content needs its own preparation region: a plot that

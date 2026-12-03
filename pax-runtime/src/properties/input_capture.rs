@@ -1301,7 +1301,9 @@ impl RuntimeContext {
         if let Some(reason) = self.settled_surface_blocker() {
             return Err(InputCaptureError::Unsettled(reason));
         }
-        if reuse.is_some() {
+        // Every visited node has a slot and a watch, including route-only ancestors.
+        // The slots still include the old view. Matching counts certify that nothing retired.
+        if reuse.is_some() && (nodes.len() != seen.len() || producer.watches.len() != nodes.len()) {
             producer.watches.retain(|&id, _| {
                 let key = id as usize;
                 if nodes

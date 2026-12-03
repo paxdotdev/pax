@@ -165,3 +165,17 @@ Pax needs that for transparent browser-owned scroller islands.
 
 Allow multisampled color and stencil attachments (the default). Disable
 on memory-constrained hosts to use one sample per pixel, including captures.
+
+## Enums
+### `SurfaceScratchRelease`
+Outcome of releasing a retained tile's private rendering attachments.
+
+#### Variants
+##### `Released`
+Dropped the tile's ownership of its color or depth/stencil scratch.
+
+##### `AlreadyReleased`
+The tile had no allocated surface scratch.
+
+##### `Busy`
+Finish the current draw and presentation before retrying.

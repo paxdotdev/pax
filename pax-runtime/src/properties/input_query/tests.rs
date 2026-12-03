@@ -1392,3 +1392,67 @@ fn displayed_branch_replacement_shares_unrelated_shapes_and_keeps_the_old_hit_or
     publisher.capture(&ctx).unwrap();
     assert_eq!(other_calls.get(), 1);
 }
+
+#[test]
+fn displayed_membership_tracks_additions_and_equal_count_replacements() {
+    use crate::properties::input_capture::InputPublisher;
+    let (mut engine, root) = fixture(vec![HitNode::new(
+        vec![],
+        true,
+        false,
+        None,
+        Default::default(),
+    )]);
+    let parent = root.children.get()[0].clone();
+    place(&parent, 20., 20., 120., 120.);
+    engine.tick();
+    let ctx = engine.runtime_context.clone();
+    let mut publisher = InputPublisher::default();
+    let original = publisher.capture(&ctx).unwrap();
+    let add = || {
+        let leaf: Rc<dyn InstanceNode> =
+            HitNode::new(vec![], true, false, None, Default::default());
+        parent.create_children_detached(
+            vec![(leaf, parent.stack.clone())],
+            &ctx,
+            &Rc::downgrade(&parent),
+        )
+    };
+    let attach = |nodes| {
+        let attached = parent.attach_children(nodes, &ctx, &parent.parent_frame);
+        parent.children.set(attached);
+    };
+    let first = add();
+    place(&first[0], 0., 0., 40., 40.);
+    attach(first.clone());
+    engine.tick();
+    let early = publisher.capture(&ctx).unwrap();
+    assert_eq!(early.node_count(), original.node_count() + 1);
+    let at = |view: &crate::properties::input_capture::CapturedInputView| {
+        view.hit_targets((28., 28.).into(), &HashMap::new(), false)
+            .unwrap()
+    };
+    let old_target = at(&early)
+        .into_iter()
+        .find(|t| t.identity.id == first[0].id.to_u32())
+        .unwrap();
+    let later = add();
+    place(&later[0], 0., 0., 40., 40.);
+    attach(later.clone());
+    engine.tick();
+    let next = publisher.capture(&ctx).unwrap();
+    let reference = InputPublisher::default().capture(&ctx).unwrap();
+    assert_eq!(next.node_count(), early.node_count());
+    assert_eq!(next.node_count(), reference.node_count());
+    let ids = |view: &crate::properties::input_capture::CapturedInputView| {
+        at(view)
+            .into_iter()
+            .map(|t| t.identity.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&next), ids(&reference));
+    assert!(ids(&next).contains(&later[0].id.to_u32()));
+    assert!(!ids(&next).contains(&first[0].id.to_u32()));
+    assert!(at(&early).contains(&old_target));
+    assert!(early.resolve_target(&ctx, old_target).is_none());
+}

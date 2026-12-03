@@ -10,7 +10,7 @@ export type InstalledSurfacePlan = {
     surfaces: {id: string; layerId: number; generation: string; key: string; hostSignature: string;
         left: number; top: number; width: number; height: number;
         backingWidth: number; backingHeight: number; densityClamped: boolean;
-        replayPriority: number; active: boolean}[];
+        replayPriority: number; borrowedScratch?: boolean; active: boolean}[];
 };
 
 export type PresentationCoverage = {
@@ -24,6 +24,7 @@ export class SurfaceCoordinator {
     private lastCanvasSurfaceSignatures = new Map<string, string>();
     private lastCanvasTransformSignatures = new Map<string, string>();
     private lastCanvasPriorities = new Map<string, number>();
+    private lastBorrowedScratch = new Map<string, boolean>();
     private lastCanvasActiveStates = new Map<string, boolean>();
     private lastCanvasLayerCounts = new Map<number, number>();
     private revision = 0;
@@ -89,6 +90,7 @@ export class SurfaceCoordinator {
         this.begin();
         const desired: string[] = [];
         const required = new Set<string>();
+        const borrowed = new Map<string, boolean>();
         const layersWithoutVisibleTiles: number[] = [];
         let incoming: string | undefined;
         this.layers.syncLayerCanvasLayouts(layer => {
@@ -97,6 +99,7 @@ export class SurfaceCoordinator {
                 desired.push(...plan.surfaces.map(s => s.id));
                 let visible = false;
                 if (plan.active) for (const surface of plan.surfaces) {
+                    borrowed.set(surface.id, surface.borrowedScratch === true);
                     if (surface.replayPriority <= 0) {
                         required.add(surface.id);
                         visible = true;
@@ -144,7 +147,7 @@ export class SurfaceCoordinator {
                 key: d.tileKey ?? id, hostSignature: d.hostSignature ?? '',
                 left: Number(d.tileOriginX ?? 0), top: Number(d.tileOriginY ?? 0), width, height,
                 backingWidth, backingHeight, densityClamped: d.densityClamped === 'true',
-                replayPriority: priority,
+                replayPriority: priority, borrowedScratch: borrowed.get(id),
                 active: canvas.parentElement.dataset.renderState !== 'parked'});
         });
         this.publish(installed);
@@ -204,7 +207,8 @@ export class SurfaceCoordinator {
                 }
             }
             if (Number.isFinite(layerId)) {
-                if (this.lastCanvasPriorities.get(id) !== priority) priorityChangedLayers.add(layerId);
+                if (this.lastCanvasPriorities.get(id) !== priority
+                    || this.lastBorrowedScratch.get(id) !== borrowed.get(id)) priorityChangedLayers.add(layerId);
                 if (this.lastCanvasActiveStates.get(id) !== active) activeChangedLayers.add(layerId);
             }
         });
@@ -221,6 +225,7 @@ export class SurfaceCoordinator {
         this.lastCanvasSurfaceSignatures = nextSurfaceSignatures;
         this.lastCanvasTransformSignatures = nextTransformSignatures;
         this.lastCanvasPriorities = nextPriorities;
+        this.lastBorrowedScratch = borrowed;
         this.lastCanvasActiveStates = nextActiveStates;
         this.lastCanvasLayerCounts = nextLayerCounts;
         // Recomputing admission does not invalidate every installed surface.

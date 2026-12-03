@@ -1,5 +1,9 @@
 use pax_message::serde::Deserialize;
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 pub(crate) type InstalledSurfaces = Rc<RefCell<InstalledSurfacePlan>>;
 
@@ -12,6 +16,10 @@ pub(crate) struct InstalledSurfacePlan {
     pub updating: bool,
     #[serde(skip)]
     pub has_incoming_first_draw: bool,
+    #[serde(skip)]
+    borrowed_scratch: HashMap<usize, HashSet<String>>,
+    #[serde(skip)]
+    unknown_scratch_layers: HashSet<usize>,
     pub version: u32,
     pub revision: u32,
     pub surfaces: Vec<InstalledSurface>,
@@ -38,10 +46,38 @@ pub(crate) struct InstalledSurface {
     pub backing_height: u32,
     pub density_clamped: bool,
     pub replay_priority: i32,
+    #[serde(default)]
+    pub borrowed_scratch: Option<bool>,
     pub active: bool,
 }
 
 impl InstalledSurfacePlan {
+    pub fn prepare_residency(&mut self) {
+        self.has_incoming_first_draw = false;
+        self.borrowed_scratch.clear();
+        self.unknown_scratch_layers.clear();
+        for surface in self.surfaces.iter().filter(|s| s.active) {
+            self.has_incoming_first_draw |= surface.replay_priority
+                == pax_runtime::engine::surface_work::INCOMING_FIRST_DRAW_RANK;
+            if surface.borrowed_scratch.is_none() {
+                self.unknown_scratch_layers.insert(surface.layer_id);
+            } else if surface.borrowed_scratch == Some(true) && surface.replay_priority > 0 {
+                self.borrowed_scratch
+                    .entry(surface.layer_id)
+                    .or_default()
+                    .insert(surface.key.clone());
+            }
+        }
+    }
+
+    pub fn surface_borrows_scratch(&self, layer: usize, key: &str) -> Option<bool> {
+        (!self.updating && !self.unknown_scratch_layers.contains(&layer)).then(|| {
+            self.borrowed_scratch
+                .get(&layer)
+                .is_some_and(|keys| keys.contains(key))
+        })
+    }
+
     pub fn layer_outside_viewport(&self, layer: usize) -> bool {
         !self.updating && self.layers_without_visible_tiles.contains(&layer)
     }
@@ -115,10 +151,32 @@ mod tests {
                 backing_height: 200,
                 density_clamped: false,
                 replay_priority: -1,
+                borrowed_scratch: Some(false),
                 active: true,
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_committed_optional_borrower_can_release_scratch() {
+        let mut p = plan(1);
+        p.surfaces[0].borrowed_scratch = Some(true);
+        p.prepare_residency();
+        assert_eq!(p.surface_borrows_scratch(1, "tile-0"), Some(false));
+        p.surfaces[0].replay_priority = 12;
+        p.prepare_residency();
+        assert_eq!(p.surface_borrows_scratch(1, "tile-0"), Some(true));
+        assert_eq!(p.surface_borrows_scratch(0, "tile-0"), Some(false));
+        p.surfaces[0].borrowed_scratch = None;
+        p.prepare_residency();
+        assert_eq!(p.surface_borrows_scratch(1, "tile-0"), None);
+        p.updating = true;
+        assert_eq!(p.surface_borrows_scratch(1, "tile-0"), None);
+        p.updating = false;
+        p.surfaces[0].borrowed_scratch = Some(false);
+        p.prepare_residency();
+        assert_eq!(p.surface_borrows_scratch(1, "tile-0"), Some(false));
     }
 
     #[test]

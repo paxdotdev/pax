@@ -404,7 +404,8 @@ pub struct WgpuRenderer<'w> {
     #[cfg(feature = "3d")]
     capture_scenes:
         HashMap<crate::render_backend::capture::CaptureKey, capture_scene::SpatialComposition>,
-    source_nodes: HashMap<u32, u32>,
+    // Each open recording and installed capture retains one reference per distinct ID.
+    source_nodes: HashMap<u32, usize>,
     source_captures: HashMap<u32, SourceCapture>,
     source_recordings: Vec<SourceRecording>,
     #[cfg(feature = "shaders")]
@@ -1003,6 +1004,26 @@ impl<'w> WgpuRenderer<'w> {
     /// The returned handle keeps the device and pipelines alive, not this tile's surface or scene.
     pub fn shared_gpu_context(&self) -> crate::render_backend::SharedGpuContext {
         self.render_backend.shared_context()
+    }
+
+    /// Release a quiescent tile's primary color samples and depth/stencil storage.
+    ///
+    /// Its resolved output, retained drawings and shared resources remain available.
+    /// A clean flush keeps the previous front. A changed scene, screenshot or resize
+    /// replays the tile from a clear before publishing fresh pixels.
+    pub fn try_release_surface_scratch(&mut self) -> crate::render_backend::SurfaceScratchRelease {
+        use crate::render_backend::SurfaceScratchRelease;
+
+        // Completed retained edits replay the whole surface on the next flush.
+        // Their dirty bit must survive the release along with their recordings.
+        if self.current_node.is_some() || !self.source_recordings.is_empty() {
+            return SurfaceScratchRelease::Busy;
+        }
+        #[cfg(feature = "shaders")]
+        if !self.effect_recordings.is_empty() {
+            return SurfaceScratchRelease::Busy;
+        }
+        self.render_backend.try_release_surface_scratch()
     }
 
     /// Return and reset accumulated resource churn counters.
@@ -2072,11 +2093,14 @@ impl<'w> WgpuRenderer<'w> {
         }
     }
 
+    /// Begins recording a retained drawing. Editing a detached drawing outside its
+    /// capture updates it in place. Remove the ID before reusing it for ordinary paint.
     pub fn begin_node(&mut self, node_id: u32, mut z_index: i32, light_mask: u32) -> bool {
         if let Some(recording) = self.source_recordings.last_mut() {
             z_index = recording.nodes.len() as i32;
-            recording.nodes.insert(node_id);
-            self.source_nodes.insert(node_id, recording.owner);
+            if recording.nodes.insert(node_id) {
+                *self.source_nodes.entry(node_id).or_default() += 1;
+            }
         }
         self.current_node = Some(PendingNode {
             id: node_id,
@@ -2110,6 +2134,11 @@ impl<'w> WgpuRenderer<'w> {
         let previous = self.scene.remove(&node_id);
         self.lighting_dependencies = None;
         let prev_z = previous.as_ref().map(|node| node.z_index());
+        #[cfg(feature = "shaders")]
+        let previous_source_bounds = previous.as_ref().and_then(|node| match node {
+            RetainedNode::Vector(_) | RetainedNode::Image(_) => Some(node.bounds()),
+            _ => None,
+        });
 
         let updated = match pending_node.kind {
             #[cfg(feature = "3d")]
@@ -2397,11 +2426,21 @@ impl<'w> WgpuRenderer<'w> {
 
         match updated {
             Some(node) => {
+                #[cfg(feature = "shaders")]
+                let needs_redraw = self.scene_dirty
+                    || !previous_owned_clip_keys.is_empty()
+                    || pending_clip_count != 0
+                    || !matches!(node, RetainedNode::Vector(_) | RetainedNode::Image(_))
+                    || !previous_source_bounds.is_some_and(|previous| {
+                        self.culled_effect_contains_source(node_id, previous, node.bounds())
+                    });
+                #[cfg(not(feature = "shaders"))]
+                let needs_redraw = true;
                 self.scene.insert(node_id, node);
                 if prev_z != Some(pending_z_index) {
                     self.order_dirty = true;
                 }
-                self.scene_dirty = true;
+                self.scene_dirty |= needs_redraw;
             }
             None => {
                 if prev_z.is_some() {
@@ -2455,6 +2494,7 @@ impl<'w> WgpuRenderer<'w> {
         reordered
     }
 
+    /// Removes the drawing and every detached capture's reference to this ID.
     pub fn remove_node(&mut self, node_id: u32) -> bool {
         #[cfg(feature = "shaders")]
         {
@@ -2462,7 +2502,7 @@ impl<'w> WgpuRenderer<'w> {
             self.effect_nodes
                 .retain(|child, owner| *child != node_id && *owner != node_id);
         }
-        self.source_nodes.remove(&node_id);
+        self.forget_source_memberships(node_id);
         self.opacity_scopes.remove(&node_id);
         #[cfg(feature = "3d")]
         {
@@ -2836,6 +2876,12 @@ impl<'w> WgpuRenderer<'w> {
 
     pub fn has_pending_submission_cleanup(&self) -> bool {
         self.render_backend.has_pending_submission_cleanup()
+    }
+
+    /// Revision of the last submitted root output, including an offscreen texture.
+    /// A flush that reuses the retained output preserves its revision.
+    pub fn output_revision(&self) -> u64 {
+        self.render_backend.output_revision
     }
 
     pub fn present_deferred_frame(&mut self) {

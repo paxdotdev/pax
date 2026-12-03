@@ -48,6 +48,191 @@ fn with_target<T>(renderer: &mut PaxGpuRenderer, f: impl FnOnce(&mut LayerTarget
     f(target)
 }
 
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn borrowed_scratch_preserves_a_submitted_tile_and_its_deferred_edit() {
+    use pax_gpu::render_backend::SurfaceScratchRelease::{AlreadyReleased, Released};
+    let native = MetalLayer::new();
+    let backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            native.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+        )
+    })
+    .expect("Metal backend");
+    let tile = LayerRenderer::new(
+        "a".into(),
+        "lease1".into(),
+        WgpuRenderer::new(backend),
+        0.,
+        0.,
+        32.,
+        32.,
+        32,
+        32,
+        [1., 1.],
+    );
+    let layout = Rc::new(RefCell::new(LayerSurfaceLayout {
+        surfaces: vec![entry("a", "lease1", 0.)],
+        active: true,
+    }));
+    layout.borrow_mut().surfaces[0].replay_priority = 5;
+    let borrowed = Rc::new(Cell::new(Some(true)));
+    let policy = Rc::clone(&borrowed);
+    let mut renderer = PaxGpuRenderer::new(|_, _| unreachable!("prebuilt target"))
+        .with_borrowed_surface_scratch_policy(move |_, _| policy.get());
+    let provider = Rc::clone(&layout);
+    renderer
+        .backends
+        .borrow_mut()
+        .push(RenderLayerState::Ready((
+            LayerTarget::new(vec![tile], true),
+            Box::pin(move || provider.borrow().clone()),
+        )));
+    renderer.refresh_layers(&[0]);
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    let record = |r: &mut PaxGpuRenderer, color| {
+        if r.replay_region_bounds(0).is_some() {
+            r.prepare_canvas_replay(0, &[1]);
+        }
+        let bounds = Rect::new(1., 1., 31., 31.);
+        assert!(r.begin_node_with_bounds(0, 1, 0, bounds, 0));
+        r.fill(
+            0,
+            bounds.to_path(0.1),
+            &pax_runtime_api::Paint::Solid(color),
+        );
+        r.end_node(0, 1);
+    };
+    // A tile born in borrowed coverage must first submit its complete image.
+    // Finding no attachments before then cannot consume its one release.
+    with_target(&mut renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(!tile.presentation_ready);
+        assert!(tile.scratch_residency == ScratchResidency::PendingRelease);
+        assert_eq!(tile.renderer.try_release_surface_scratch(), AlreadyReleased);
+    });
+    renderer.clear(0);
+    if renderer.replay_region_bounds(0).is_some() {
+        renderer.prepare_canvas_replay(0, &[]);
+    }
+    renderer.flush(0, Rc::clone(&dirty));
+    assert!(renderer.begin_render_turn(1, 0));
+    renderer.end_render_turn();
+    with_target(&mut renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(tile.presentation_ready && tile.publication_ready);
+        assert!(
+            tile.scratch_residency == ScratchResidency::PendingRelease,
+            "a transparent first result owning no scratch must retain its relief opportunity"
+        );
+        assert_eq!(tile.renderer.try_release_surface_scratch(), AlreadyReleased);
+    });
+    assert!(renderer.pending_scratch_layers.borrow().is_empty());
+    renderer.clear(0);
+    record(&mut renderer, pax_runtime_api::Color::WHITE);
+    renderer.flush(0, Rc::clone(&dirty));
+    assert!(renderer.begin_render_turn(1, 0));
+    renderer.end_render_turn();
+    let first = with_target(&mut renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(tile.scratch_residency == ScratchResidency::Released);
+        assert_eq!(tile.renderer.try_release_surface_scratch(), AlreadyReleased);
+        tile.publication_revision()
+    });
+    borrowed.set(Some(false));
+    layout.borrow_mut().surfaces[0].replay_priority = 0;
+    renderer.refresh_layers(&[0]);
+    with_target(&mut renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert_eq!(tile.publication_revision(), first);
+        assert_eq!(tile.renderer.try_release_surface_scratch(), AlreadyReleased);
+    });
+    record(&mut renderer, pax_runtime_api::Color::RED);
+    renderer.flush(0, Rc::clone(&dirty));
+    let before = with_target(&mut renderer, |t| t.renderers[0].publication_revision());
+    assert!(before > first);
+    // A genuinely active recording makes release busy. Promoting it before
+    // the boundary cancels the request without changing its published pose.
+    with_target(&mut renderer, |t| {
+        t.renderers[0].renderer.begin_node(99, 0, 0);
+    });
+    layout.borrow_mut().surfaces[0].replay_priority = 5;
+    borrowed.set(Some(true));
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.pending_scratch_layers.borrow().contains(&0));
+    borrowed.set(Some(false));
+    layout.borrow_mut().surfaces[0].replay_priority = 0;
+    renderer.refresh_layers(&[0]);
+    with_target(&mut renderer, |t| {
+        let s = &mut t.renderers[0];
+        assert!(s.scratch_residency == ScratchResidency::Funded);
+        assert_eq!(s.publication_revision(), before);
+        s.renderer.end_node(99);
+    });
+    // Record a changed color without submitting it. A second genuine
+    // recording temporarily blocks trim, then the next completed turn retries.
+    record(&mut renderer, pax_runtime_api::Color::BLACK);
+    renderer.retain_layer_submission(0, Rc::clone(&dirty));
+    with_target(&mut renderer, |t| {
+        assert!(t.renderers[0].deferred_submission);
+        t.renderers[0].renderer.begin_node(99, 0, 0);
+    });
+    borrowed.set(Some(true));
+    layout.borrow_mut().surfaces[0].replay_priority = 5;
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.pending_scratch_layers.borrow().contains(&0));
+    with_target(&mut renderer, |t| {
+        t.renderers[0].renderer.end_node(99);
+    });
+    assert!(renderer.begin_render_turn(1, 2));
+    renderer.end_render_turn();
+    with_target(&mut renderer, |t| {
+        let s = &mut t.renderers[0];
+        assert!(s.scratch_residency == ScratchResidency::Released);
+        assert!(s.deferred_submission && s.presentation_ready);
+        assert_eq!(s.publication_revision(), before);
+        assert_eq!(s.renderer.try_release_surface_scratch(), AlreadyReleased);
+        s.renderer.request_screenshot_capture(7);
+    });
+    assert!(renderer.submit_deferred_surface(false));
+    with_target(&mut renderer, |t| {
+        let s = &mut t.renderers[0];
+        let mut pixels = s.renderer.take_screenshot_capture(7);
+        for _ in 0..100 {
+            if pixels.is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            s.renderer.clear();
+            s.renderer.flush();
+            pixels = s.renderer.take_screenshot_capture(7);
+        }
+        let pixels = pixels.expect("deferred edit readback");
+        let center = (16 * 32 + 16) * 4;
+        assert_eq!(&pixels.rgba[center..center + 4], &[0, 0, 0, 255]);
+        assert!(!s.deferred_submission && s.publication_revision() > before);
+    });
+    // The real optional redraw reacquired scratch. Repeated plan notices
+    // during the same borrowing spell must keep it warm.
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 3));
+    renderer.end_render_turn();
+    let after = with_target(&mut renderer, |t| {
+        let s = &mut t.renderers[0];
+        assert!(s.scratch_residency == ScratchResidency::Released);
+        assert_eq!(s.renderer.try_release_surface_scratch(), Released);
+        s.publication_revision()
+    });
+    borrowed.set(Some(false));
+    renderer.refresh_layers(&[0]);
+    with_target(&mut renderer, |t| {
+        let s = &mut t.renderers[0];
+        assert_eq!(s.publication_revision(), after);
+        assert_eq!(s.renderer.try_release_surface_scratch(), AlreadyReleased);
+    });
+}
+
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
@@ -752,6 +937,33 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
     };
     let before = publications(&renderer);
     assert!(before["a"] > 0 && before["b"] > 0);
+
+    let repaint_image = |renderer: &mut PaxGpuRenderer, x| {
+        let bounds = Rect::new(x + 1.0, 1.0, x + 31.0, 31.0);
+        assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
+        renderer.draw_image(0, "red", bounds);
+        renderer.end_node(0, 1);
+        renderer.flush(0, Rc::clone(&dirty));
+    };
+    // Visiting an empty node selects this tile but leaves its retained scene clean.
+    assert!(renderer.begin_node_with_bounds(0, 100, 0, Rect::new(1.0, 1.0, 31.0, 31.0), 0));
+    renderer.end_node(0, 100);
+    renderer.flush(0, Rc::clone(&dirty));
+    assert_eq!(
+        publications(&renderer),
+        before,
+        "clean flush published an output"
+    );
+    repaint_image(&mut renderer, 32.0);
+    let moved = publications(&renderer);
+    assert!(moved["a"] > before["a"] && moved["b"] > before["b"]);
+    repaint_image(&mut renderer, 0.0);
+    let returned = publications(&renderer);
+    assert!(returned["a"] > moved["a"] && returned["b"] > moved["b"]);
+    renderer.clear(0);
+    renderer.flush(0, Rc::clone(&dirty));
+    let before = publications(&renderer);
+    assert!(before["a"] > returned["a"] && before["b"] > returned["b"]);
 
     // A fast scroll can retarget both the visible tile and a warm neighbor.
     // The latter's previous output must not authorize a host geometry commit

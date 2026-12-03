@@ -6,7 +6,7 @@ import {transformSync} from 'esbuild';
 
 const source = readFileSync(new URL('../src/classes/web-presentation.ts', import.meta.url), 'utf8');
 
-function harness(onApply = () => {}, groups, arm = true) {
+function harness(onApply = () => {}, groups, arm = true, text) {
     const log = [];
     const warnings = [];
     const listeners = new Map();
@@ -58,7 +58,7 @@ function harness(onApply = () => {}, groups, arm = true) {
     const applied = [];
     const owner = new module.exports.WebPresentation(root, chassis,
         messages => messages.forEach(msg => { applied.push(msg); log.push(Object.keys(msg)[0]); onApply(msg); }),
-        () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups);
+        () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups, text);
     if (arm) owner.settled();
     log.length = 0;
     return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
@@ -718,4 +718,66 @@ test('post-settlement admission queues its repair before sealing native visibili
     assert.deepEqual(log, ['FrameUpdate', 'visible', 'draw card', 'input']);
     owner.receiveSettled([]);
     assert.equal(repairs, 1);
+});
+
+test('only delivered geometry can release measured text, after a late real tile and before its displayed hit view', async () => {
+    let tape;
+    const text = {textFeedbackRevision: 10, publishMeasuredText: value => {
+        if (value === text.textFeedbackRevision) tape.push('measured text');
+    }};
+    const {canvas, owner, state, log} = harness(() => {}, undefined, true, text);
+    tape = log;
+    let deliver;
+    canvas.submit('held', new Promise(resolve => deliver = resolve));
+    owner.receiveSettled([{TextUpdate: {id: 7, transform: [1, 0, 0, 1, 0, 55]}}]);
+    owner.settled();
+    state.complete = state.fence;
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    // This later native size was not in the sealed pose.
+    ++text.textFeedbackRevision;
+    deliver(); await new Promise(resolve => setImmediate(resolve));
+    assert.equal(owner.publish(), true);
+    assert.deepEqual(log, ['TextUpdate', 'draw held', 'input']);
+    owner.receiveSettled([{TextUpdate: {id: 7, transform: [1, 0, 0, 1, 0, 87]}}]);
+    owner.finishTurn();
+    canvas.submit('settled');
+    owner.settled();
+    assert.deepEqual(log.slice(-4), ['TextUpdate', 'draw settled', 'measured text', 'input']);
+});
+
+test('an active quiet page publishes native feedback with its existing fence and no new drawing', () => {
+    let tape;
+    const text = {textFeedbackRevision: 7, coherentInitialText: false,
+        publishMeasuredText: value => { if (value === text.textFeedbackRevision) tape.push('visible'); }};
+    const {owner, state, log} = harness(() => {}, undefined, true, text);
+    tape = log;
+    assert.equal(text.coherentInitialText, true);
+    state.required.clear();
+    state.fence = state.complete = 0n;
+    owner.receiveSettled([]);
+    assert.equal(owner.settled(), true);
+    assert.deepEqual(log, ['visible', 'input']);
+    owner.dispose();
+    assert.equal(text.coherentInitialText, false);
+    assert.equal(owner.settled(), false);
+});
+
+test('applying a later-generation update at publication cannot count new feedback in the old scene', () => {
+    let tape;
+    const text = {textFeedbackRevision: 5, publishMeasuredText: value => {
+        if (value === text.textFeedbackRevision) tape.push('visible');
+    }};
+    const {owner, state, log} = harness(() => ++text.textFeedbackRevision, undefined, true, text);
+    tape = log;
+    state.required.clear();
+    state.complete = state.fence;
+    owner.receiveSettled([{TextUpdate: {id: 4, size_y: -1, measure_generation: 71}}]);
+    assert.equal(owner.settled(), true);
+    assert.deepEqual(log, ['TextUpdate', 'input']);
+    assert.equal(owner.publish(), true);
+    owner.finishTurn();
+    owner.receiveSettled([]);
+    assert.equal(owner.settled(), true);
+    assert.deepEqual(log, ['TextUpdate', 'input', 'visible', 'input']);
 });

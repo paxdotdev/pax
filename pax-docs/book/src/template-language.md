@@ -339,7 +339,8 @@ List providers in the order you want them applied.
 A provider can have reactive properties. Expressions in its settings use its
 own `self`, so changing the provider's state updates the shared palette.
 A slot can supply imports from its caller, while a nested component owns its
-internal imports. Changing an `if` or `for` updates the active providers in order.
+internal imports. Changing an `if` or `for` updates the active providers in order. A
+theme control can switch palettes while other components are still mounting.
 Unchanged settings retain their bindings; removed settings fall back to the
 remaining layers or the property's default. Import changes do not rerun mount
 handlers, in either debug or release builds.

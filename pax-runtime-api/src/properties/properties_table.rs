@@ -517,13 +517,22 @@ impl PropertyTable {
         id: PropertyId,
         f: impl FnOnce(&mut PropertyData) -> V,
     ) -> V {
-        // take the value out of the table
-        let mut property_data = self.with_entry_mut(id, |entry| {
-            entry
-                .data
-                .take()
-                .expect("property data should not have already been taken")
-        });
+        self.try_with_property_data_mut(id, f)
+            .expect("property should exist while it is in use")
+    }
+
+    fn try_with_property_data_mut<V>(
+        &self,
+        id: PropertyId,
+        f: impl FnOnce(&mut PropertyData) -> V,
+    ) -> Option<V> {
+        let mut property_data = self
+            .property_map
+            .borrow_mut()
+            .get_mut(id)?
+            .data
+            .take()
+            .expect("property data should not have already been taken");
 
         // run f, without table being borrowed
         // NOTE: need to make sure with_property_data_mut is not run recursively
@@ -535,7 +544,7 @@ impl PropertyTable {
             entry.data = Some(property_data);
         });
 
-        res
+        Some(res)
     }
 
     // Allows access to the data associated with a property id.
@@ -831,7 +840,7 @@ impl PropertyTable {
                 }
                 Some(_) => CutoffEvaluation::Propagated,
             };
-            self.with_property_data_mut(id, |property_data| {
+            let committed = self.try_with_property_data_mut(id, |property_data| {
                 let typed_data = property_data.typed_data();
                 if let PropertyType::Computed {
                     cutoff: Some(cutoff),
@@ -846,6 +855,15 @@ impl PropertyTable {
                 }
             });
 
+            // Queued work holds an ID. Its evaluator or cutoff predicate can drop
+            // the last owner and reuse the slot before returning.
+            if committed.is_none() {
+                return if cutoff.is_some() {
+                    CutoffEvaluation::Suppressed
+                } else {
+                    CutoffEvaluation::NotCutoff
+                };
+            }
             if cutoff_evaluation == CutoffEvaluation::Propagated {
                 self.dirtify_outbound(id);
             }

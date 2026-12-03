@@ -485,6 +485,8 @@ Connects retained GPU paint to the same bounded coverage owner as native masks.
 
 Records a detached source in the current mask owner's surface coordinates. Source clips and
 opacity are independent of the consuming content; its enclosing mask is applied afterward.
+Detached alpha captures that reference the same retained drawing ID share
+its current geometry and paint. Use distinct IDs for independent drawings.
 
 ##### `end_alpha_source`
 <pre><code class="api-signature language-rust ignore">pub fn end_alpha_source(&amp;mut self)</code></pre>
@@ -495,6 +497,12 @@ Restores the consumer and installs a reference to the source's retained alpha te
 <pre><code class="api-signature language-rust ignore">pub fn set_node_depth_plane(&amp;mut self, node_id: u32, plane: Option&lt;<a href="../../../api/pax-runtime-api/rendering.md#depthplane">DepthPlane</a>&gt;)</code></pre>
 
 Updates an orthographic plane independently of retained paint resources.
+
+##### `begin_node`
+<pre><code class="api-signature language-rust ignore">pub fn begin_node(&amp;mut self, node_id: u32, z_index: i32, light_mask: u32) -&gt; bool</code></pre>
+
+Begins recording a retained drawing. Editing a detached drawing outside its
+capture updates it in place. Remove the ID before reusing it for ordinary paint.
 
 ##### `clip_alpha`
 <pre><code class="api-signature language-rust ignore">pub fn clip_alpha(&amp;mut self, paints: Vec&lt;<a href="../../../api/pax-runtime-api/rendering.md#alphamaskpaint">AlphaMaskPaint</a>&gt;, feather: f32)</code></pre>
@@ -557,6 +565,12 @@ Queue a filled vector path with an extra opacity multiplier.
 
 Create a retained renderer around a low-level `RenderBackend`.
 
+##### `output_revision`
+<pre><code class="api-signature language-rust ignore">pub fn output_revision(&amp;self) -&gt; u64</code></pre>
+
+Revision of the last submitted root output, including an offscreen texture.
+A flush that reuses the retained output preserves its revision.
+
 ##### `output_texture`
 <pre><code class="api-signature language-rust ignore">pub fn output_texture(&amp;self) -&gt; Option&lt;Texture&gt;</code></pre>
 
@@ -577,6 +591,11 @@ them with the same homogeneous w as the surface.
 <pre><code class="api-signature language-rust ignore">pub fn project(&amp;mut self, plane: <a href="../../../api/pax-runtime-api/math/projection.md#projectedplane">ProjectedPlane</a>)</code></pre>
 
 Applies homogeneous geometry after the current affine tile/capture mapping.
+
+##### `remove_node`
+<pre><code class="api-signature language-rust ignore">pub fn remove_node(&amp;mut self, node_id: u32) -&gt; bool</code></pre>
+
+Removes the drawing and every detached capture's reference to this ID.
 
 ##### `reset_drawing_state`
 <pre><code class="api-signature language-rust ignore">pub fn reset_drawing_state(&amp;mut self)</code></pre>
@@ -684,6 +703,15 @@ Return and reset accumulated resource churn counters.
 <pre><code class="api-signature language-rust ignore">pub fn trace_image_pending(&amp;mut self, node: u32, path: &amp;str)</code></pre>
 
 Report a missing CPU image dependency to opt-in backend diagnostics.
+
+##### `try_release_surface_scratch`
+<pre><code class="api-signature language-rust ignore">pub fn try_release_surface_scratch(&amp;mut self) -&gt; <a href="../../../api/internal/pax-gpu/render_backend.md#surfacescratchrelease">SurfaceScratchRelease</a></code></pre>
+
+Release a quiescent tile's primary color samples and depth/stencil storage.
+
+Its resolved output, retained drawings and shared resources remain available.
+A clean flush keeps the previous front. A changed scene, screenshot or resize
+replays the tile from a clear before publishing fresh pixels.
 
 ##### `update_node_orders`
 <pre><code class="api-signature language-rust ignore">pub fn update_node_orders(&amp;mut self, orders: &amp;[(u32, i32)]) -&gt; bool</code></pre>

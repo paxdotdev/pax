@@ -699,9 +699,9 @@ keep it stable during parameter animation. Too small a value clips output or
 creates tile seams; too large a value increases memory and work. Output textures
 are limited to 256 MiB per physical tile.
 
-Parameter-only changes can reuse source pixels. A change outside a tile’s effect
-domain takes effect on its next draw if the effect or an overflowing child
-enters that tile. Changes to descendants,
+Parameter-only changes can reuse source pixels. Changes to parameters or source paint outside a tile’s effect domain
+are retained. A source crossing a tile edge or a glow reaching its neighbor
+redraws the affected tiles with their current paint. Changes to descendants,
 clips, lighting, or nested effects may require new captures. Tiles with matching output format and cell evaluation mode can share compiled
 passes on the same GPU device. Each tile retains its own parameters and textures.
 Programs live in

@@ -13,6 +13,7 @@ export class InitialTextPresentation {
     linkFont?: TextFontLoader;
     private measured = true;
     private hasMeasurement = false;
+    private firstMeasurementRevision?: number;
     private frames = 0;
     private fontRevision = 0;
     private fonts: Promise<void>[] = [];
@@ -70,7 +71,7 @@ export class InitialTextPresentation {
         this.frames = 0;
     }
 
-    measuredSize(): number | undefined {
+    measuredSize(revision?: number): number | undefined {
         // Fallback metrics may size the provisional layout. The observer runs
         // again after the current fonts settle, even for equal pixel dimensions.
         if (!this.fontsReady) return undefined;
@@ -79,9 +80,17 @@ export class InitialTextPresentation {
         this.measured = true;
         // An animated size/style can produce a new generation every frame.
         // Once initial metrics exist, later requests must not starve first paint.
-        if (!this.hasMeasurement) this.frames = 0;
+        if (!this.hasMeasurement) {
+            this.frames = 0;
+            this.firstMeasurementRevision = revision;
+        }
         this.hasMeasurement = true;
         return generation;
+    }
+
+    measuredThrough(revision: number): boolean {
+        return this.hasMeasurement && this.firstMeasurementRevision !== undefined
+            && this.firstMeasurementRevision <= revision && !this.onPresent;
     }
 
     get startupReady(): boolean {

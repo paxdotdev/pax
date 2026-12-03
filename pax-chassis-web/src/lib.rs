@@ -2147,11 +2147,7 @@ impl PaxChassisWeb {
         if !installed.accepts(&next) {
             return Err(JsValue::from_str("invalid or stale installed surface plan"));
         }
-        next.has_incoming_first_draw = next.surfaces.iter().any(|surface| {
-            surface.active
-                && surface.replay_priority
-                    == pax_runtime::engine::surface_work::INCOMING_FIRST_DRAW_RANK
-        });
+        next.prepare_residency();
         *installed = next;
         Ok(())
     }

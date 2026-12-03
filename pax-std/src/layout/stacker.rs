@@ -1506,33 +1506,26 @@ fn compute_standard_cell_specs(
     let gutter_px = gutter.get_pixels(active_bound);
     let usable_interior_space =
         active_bound - gutter_px * (slot_children_count.saturating_sub(1) as f64);
-    let mut cell_space =
-        vec![usable_interior_space / slot_children_count as f64; slot_children_count];
-
-    let mut used_space = 0.0;
-    let mut remaining_indices = Vec::new();
-    for (index, size) in sizes.iter().take(slot_children_count).enumerate() {
-        if let Some(size) = size {
-            let space = size.get_pixels(active_bound);
-            used_space += space;
-            cell_space[index] = space;
-        } else {
-            remaining_indices.push(index);
-        }
+    let mut flexible_cells = slot_children_count;
+    let mut fixed_space = 0.0;
+    for size in sizes.iter().take(slot_children_count).flatten() {
+        flexible_cells -= 1;
+        fixed_space += size.get_pixels(active_bound);
     }
-
-    if !remaining_indices.is_empty() {
-        let remaining_per_cell_space =
-            ((usable_interior_space - used_space) / remaining_indices.len() as f64).max(5.0);
-        for index in remaining_indices {
-            cell_space[index] = remaining_per_cell_space;
-        }
-    }
+    let flexible_space = if flexible_cells > 0 {
+        ((usable_interior_space - fixed_space) / flexible_cells as f64).max(5.0)
+    } else {
+        0.0
+    };
 
     let mut cursor = 0.0;
     (0..slot_children_count)
         .map(|index| {
-            let space = cell_space[index];
+            let space = sizes
+                .get(index)
+                .copied()
+                .flatten()
+                .map_or(flexible_space, |size| size.get_pixels(active_bound));
             let cell = match direction {
                 StackerDirection::Horizontal => StackerCell {
                     width_px: space,
@@ -1648,6 +1641,85 @@ mod tests {
         assert_eq!(layout.cell_specs.len(), 2);
         assert_cell(&layout.cell_specs[0], 0.0, 0.0, 60.0, 24.0);
         assert_cell(&layout.cell_specs[1], 0.0, 32.0, 90.0, 40.0);
+    }
+
+    #[test]
+    fn omitted_stacker_sizes_share_remaining_fixed_and_percentage_allocations() {
+        let px = |value: i32| Some(Size::Pixels(value.into()));
+        let percent = |value: i32| Some(Size::Percent(value.into()));
+        for (sizes, expected) in [
+            (vec![px(80), percent(25)], [80., 100., 95., 95.]),
+            (vec![px(80), percent(25), None], [80., 100., 95., 95.]),
+            (vec![None, percent(25)], [90., 100., 90., 90.]),
+            (vec![], [92.5; 4]),
+        ] {
+            let mut specified = sizes.clone();
+            specified.resize(4, None);
+            for sizes in [sizes, specified] {
+                let cells = compute_standard_cell_specs(
+                    &StackerDirection::Horizontal,
+                    (400., 80.),
+                    Size::Pixels(10.into()),
+                    &sizes,
+                    4,
+                );
+                let mut x = 0.;
+                for (cell, width) in cells.iter().zip(expected) {
+                    assert_cell(cell, x, 0., width, 80.);
+                    x += width + 10.;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn omitted_stacker_sizes_obey_the_flexible_minimum_when_space_runs_out() {
+        for height in [0., 24.48, 48.] {
+            for sizes in [vec![], vec![None], vec![None; 3]] {
+                let cells = compute_standard_cell_specs(
+                    &StackerDirection::Vertical,
+                    (160., height),
+                    Size::Pixels(24.into()),
+                    &sizes,
+                    3,
+                );
+                for (cell, y) in cells.iter().zip([0., 29., 58.]) {
+                    assert_cell(cell, 0., y, 160., 5.);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn omitted_stacker_sizes_keep_fully_measured_intrinsic_cells() {
+        let measured = [65., 64., 0.].map(|height| ChildMeasurement {
+            width: Some(160.),
+            height: Some(height),
+        });
+        for sizes in [vec![], vec![None], vec![None; 3]] {
+            let layout = compute_stacker_layout(
+                StackerDirection::Vertical,
+                (160., 0.),
+                Size::Pixels(24.into()),
+                sizes,
+                true,
+                None,
+                None,
+                &measured,
+                measured.len(),
+                true,
+                false,
+            );
+            assert_eq!(layout.measured_size, Some((160., 177.)));
+            for (cell, (y, height)) in
+                layout
+                    .cell_specs
+                    .iter()
+                    .zip([(0., 65.), (89., 64.), (177., 0.)])
+            {
+                assert_cell(cell, 0., y, 160., height);
+            }
+        }
     }
 
     #[test]

@@ -159,6 +159,12 @@ Type: `Vec`<`usize`>
 
 Indices into the immutable input snapshot, in preparation order.
 
+##### `borrowed`
+Type: `Vec`<`usize`>
+
+Admitted indices which exceeded the ordinary optional pixel allowance.
+Their retained output may borrow residency without reserving GPU scratch.
+
 ##### `borrowed_reverse_pixels`
 Type: `u64`
 

@@ -225,6 +225,10 @@ alpha sources use the retained renderer and preserve those vector clips.
 
 ### Painted alpha masks
 
+When using `WgpuRenderer` directly, mask captures can share a retained drawing
+ID. Edits update both masks. Removing one capture leaves the other intact.
+Call `remove_node` before reusing a detached drawing’s ID for ordinary paint.
+
 Set `alpha=true` to reveal content according to the source's painted alpha.
 Opaque paint reveals fully, transparent paint hides, and partial alpha gives
 partial visibility. The source's RGB color is irrelevant: opaque black and
@@ -258,6 +262,11 @@ A source combines its fill and stroke layers before applying its opacity.
 Group opacity applies after its children compose: overlapping opaque shapes
 inside `Group opacity=50%` produce 50% coverage throughout. Setting each shape
 to 50% instead produces 75% coverage in their overlap.
+
+When using `WgpuRenderer` directly, two mask captures can share a retained
+drawing ID. Editing that drawing updates both masks. Removing one capture
+leaves the other intact. Give an independent shader input its own drawing ID.
+Call `remove_node` before reusing a detached drawing's ID for ordinary paint.
 
 Source-side Frames and nested Masks apply their vector clips. For example:
 

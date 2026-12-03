@@ -914,6 +914,7 @@ pub struct RenderBackend<'w> {
     sample_count: u32,
     clear_color: wgpu::Color,
     active_frame: Option<ActiveFrame>,
+    pub(crate) output_revision: u64,
     capture_target: Option<CaptureTarget>,
     #[cfg(feature = "shaders")]
     effects: Option<effects::Effects>,
@@ -970,6 +971,18 @@ struct ActiveFrame {
     texture: Texture,
     surface: Option<SurfaceTexture>,
     color_resolve: ColorResolve,
+}
+
+/// Outcome of releasing a retained tile's private rendering attachments.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[must_use]
+pub enum SurfaceScratchRelease {
+    /// Dropped the tile's ownership of its color or depth/stencil scratch.
+    Released,
+    /// The tile had no allocated surface scratch.
+    AlreadyReleased,
+    /// Finish the current draw and presentation before retrying.
+    Busy,
 }
 
 struct CaptureTarget {
@@ -1917,6 +1930,7 @@ impl<'w> RenderBackend<'w> {
             sample_count,
             clear_color: surface_clear_color(alpha_mode),
             active_frame: None,
+            output_revision: 0,
             capture_target: None,
             #[cfg(feature = "shaders")]
             effects: None,
@@ -2067,6 +2081,32 @@ impl<'w> RenderBackend<'w> {
 
     pub(crate) fn surface_size(&self) -> (u32, u32) {
         (self.surface_config.width, self.surface_config.height)
+    }
+
+    pub(crate) fn try_release_surface_scratch(&mut self) -> SurfaceScratchRelease {
+        if self.active_frame.is_some()
+            || self.retained_encoder.is_some()
+            || !self.pending_command_buffers.is_empty()
+            || self.has_pending_submission_cleanup()
+            || !self.pending_capture_ids.is_empty()
+            || self.source_domain.is_some()
+            || self
+                .retained_surfaces
+                .as_ref()
+                .is_some_and(|s| !s.stack.is_empty())
+        {
+            return SurfaceScratchRelease::Busy;
+        }
+        // Only the retained renderer may drop the samples between frames. Its next
+        // dirty flush replays all retained nodes from a clear. Low-level partial
+        // draws can load previous samples and must keep their attachments.
+        let color = self.multisampled_target.take().is_some();
+        let stencil = self.stencil_renderer.release_attachment();
+        if color || stencil {
+            SurfaceScratchRelease::Released
+        } else {
+            SurfaceScratchRelease::AlreadyReleased
+        }
     }
 
     /// Resize the backing surface, clamping to device limits.
@@ -2222,7 +2262,7 @@ impl<'w> RenderBackend<'w> {
     pub(crate) fn request_screenshot_capture(&mut self, request_id: u32) {
         self.pending_capture_ids.push(request_id);
         if !self.surface_supports_copy_src() {
-            self.ensure_capture_target();
+            self.ensure_capture_output();
         }
     }
 
@@ -3837,13 +3877,9 @@ impl<'w> RenderBackend<'w> {
     }
 
     pub(crate) fn clear(&mut self) {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("Stencil Clear Encoder"),
-            });
-        self.stencil_renderer.encode_clear(&mut encoder);
-        self.enqueue_command_buffer(encoder.finish());
+        if let Some(commands) = self.stencil_renderer.clear_commands(&self.device) {
+            self.enqueue_command_buffer(commands);
+        }
         self.pending_clear = true;
     }
 
@@ -3862,7 +3898,15 @@ impl<'w> RenderBackend<'w> {
         if self.pending_clear {
             let load_op = self.take_color_load_op();
             self.ensure_active_frame();
-            let screen_texture = self.surface_color_write_view();
+            let transparent = load_op == wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
+            // A fresh multisampled attachment loads as transparent zero. Clearing the
+            // resolved destination directly preserves that agreement for the first
+            // real draw, including another draw before this frame is presented.
+            let screen_texture = if transparent && self.multisampled_target.get().is_none() {
+                &self.active_frame.as_ref().unwrap().view
+            } else {
+                self.surface_color_write_view()
+            };
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -3888,7 +3932,11 @@ impl<'w> RenderBackend<'w> {
                 });
             }
             if self.should_render_capture_target() {
-                self.ensure_capture_target();
+                if transparent {
+                    self.ensure_capture_output();
+                } else {
+                    self.ensure_capture_target();
+                }
                 let capture_load_op = self.take_capture_color_load_op(load_op);
                 let capture_target = self.capture_target.as_ref().unwrap();
                 let capture_texture = capture_target.color_write_view();
@@ -3999,6 +4047,10 @@ impl<'w> RenderBackend<'w> {
 
     pub(crate) fn present_queued_frame(&mut self) {
         if let Some(screen_surface) = self.active_frame.take() {
+            self.output_revision = self
+                .output_revision
+                .checked_add(1)
+                .expect("surface publication revision exhausted");
             debug_assert!(
                 self.multisampled_target.get().is_none() || !screen_surface.color_resolve.needs_resolve(),
                 "presentation must follow the frame's color resolve"
@@ -4098,6 +4150,22 @@ impl<'w> RenderBackend<'w> {
     }
 
     fn ensure_capture_target(&mut self) {
+        self.ensure_capture_output();
+        if self.sample_count > 1 {
+            if let Some(target) = self.capture_target.as_mut() {
+                target.multisampled_target.get_or_insert_with(|| {
+                    create_multisampled_framebuffer(
+                        &self.device,
+                        &target.texture,
+                        self.sample_count,
+                        &self.attachment_uses,
+                    )
+                });
+            }
+        }
+    }
+
+    fn ensure_capture_output(&mut self) {
         if self.surface_supports_copy_src() || self.capture_target.is_some() {
             return;
         }
@@ -4117,16 +4185,11 @@ impl<'w> RenderBackend<'w> {
             view_formats: &[self.surface_config.format],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        let multisampled_target = (self.sample_count > 1).then(|| {
-            create_multisampled_framebuffer(
-                &self.device, &texture, self.sample_count, &self.attachment_uses,
-            )
-        });
         self.capture_target = Some(CaptureTarget {
             texture,
             view,
             parent_domain: None,
-            multisampled_target,
+            multisampled_target: None,
             initialized: false,
             color_resolve: ColorResolve::default(),
         });

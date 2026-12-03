@@ -40,7 +40,7 @@ fn make_target(device: &Device, uses: &AttachmentUses, samples: u32) -> CaptureT
     }
 }
 
-fn readback(
+pub(super) fn readback(
     device: &Device,
     encoder: &mut wgpu::CommandEncoder,
     texture: &Texture,
@@ -66,7 +66,7 @@ fn readback(
     buffer
 }
 
-fn pixels(device: &Device, buffer: wgpu::Buffer) -> Vec<u8> {
+pub(super) fn pixels(device: &Device, buffer: wgpu::Buffer) -> Vec<u8> {
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, |result| result.unwrap());

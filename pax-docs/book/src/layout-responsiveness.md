@@ -171,7 +171,8 @@ To assign different cell sizes, supply `sizes` along the extending axis:
 ```
 
 The first cell is 120 pixels wide; the second receives the remaining 264.
-`None` and omitted entries share the remaining space. Keep sizes and gutters
+`None` and omitted entries share the remaining space. Flexible cells in top-down
+layout each get at least 5 pixels and can extend past the Stacker’s bounds. Keep sizes and gutters
 within the available space. A child's own dimensions size its content within
 the cell; `sizes` controls the allocation.
 

@@ -6,6 +6,7 @@ type SurfaceCanvasDescriptor = {
     width: number;
     height: number;
     replayPriority: number;
+    borrowedScratch?: boolean;
     surfaceSignature: string;
     transformSignature: string;
     hostSignature?: string;

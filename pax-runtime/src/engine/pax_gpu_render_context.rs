@@ -46,11 +46,20 @@ pub struct LayerRenderer {
     needs_initial_replay: bool,
     presentation_ready: bool,
     deferred_submission: bool,
+    scratch_residency: ScratchResidency,
     // Resizing a browser backing clears its pixels. Wait for an admitted,
     // atomic replay/submission rather than clearing during layout planning.
     pending_backing_resize: bool,
-    publication_revision: u64,
     publication_ready: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ScratchResidency {
+    Funded,
+    PendingRelease,
+    // A real optional redraw may allocate again. Keep it until the next
+    // demotion rather than allocating and dropping every animation frame.
+    Released,
 }
 
 enum SurfaceFlush {
@@ -314,8 +323,8 @@ impl LayerRenderer {
             needs_initial_replay: true,
             presentation_ready: false,
             deferred_submission: false,
+            scratch_residency: ScratchResidency::Funded,
             pending_backing_resize: false,
-            publication_revision: 0,
             publication_ready: false,
         }
     }
@@ -330,7 +339,7 @@ impl LayerRenderer {
     /// Nonzero revisions increase across retargets; they are never reused.
     pub fn publication_revision(&self) -> u64 {
         if self.publication_ready {
-            self.publication_revision
+            self.renderer.output_revision()
         } else {
             0
         }
@@ -796,6 +805,8 @@ pub struct PaxGpuRenderer {
     layer_factory: Rc<LayerFactory>,
     layer_initialization_priority: Rc<dyn Fn(usize) -> i32>,
     layer_outside_viewport: Box<dyn Fn(usize) -> bool>,
+    borrowed_surface_scratch: Option<Box<dyn Fn(usize, &str) -> Option<bool>>>,
+    pending_scratch_layers: RefCell<HashSet<usize>>,
     surface_ready_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     changed_layers: Rc<RefCell<Vec<usize>>>,
     image_map: HashMap<String, Image>,
@@ -919,6 +930,8 @@ impl PaxGpuRenderer {
             layer_factory: Rc::new(layer_factory),
             layer_initialization_priority: Rc::new(|_| 0),
             layer_outside_viewport: Box::new(|_| false),
+            borrowed_surface_scratch: None,
+            pending_scratch_layers: Default::default(),
             surface_ready_callback: Default::default(),
             changed_layers: Default::default(),
             image_map: Default::default(),
@@ -959,6 +972,88 @@ impl PaxGpuRenderer {
     pub fn with_surface_content_preparation(mut self) -> Self {
         self.prepare_surface_content = true;
         self
+    }
+
+    /// Supplies the current optional-residency decision for a physical tile's layer and cell.
+    /// Return `Some(true)` when the backing borrows beyond its ordinary allowance.
+    /// A pending host observation returns `None` and preserves the previous decision.
+    pub fn with_borrowed_surface_scratch_policy(
+        mut self,
+        policy: impl Fn(usize, &str) -> Option<bool> + 'static,
+    ) -> Self {
+        self.borrowed_surface_scratch = Some(Box::new(policy));
+        self
+    }
+
+    fn note_pending_scratch(&self, layer: usize, tile: &LayerRenderer) {
+        if tile.scratch_residency == ScratchResidency::PendingRelease && tile.publication_ready {
+            self.pending_scratch_layers.borrow_mut().insert(layer);
+        }
+    }
+
+    fn release_borrowed_scratch(&mut self, retry_at_turn_end: bool) {
+        use pax_gpu::render_backend::SurfaceScratchRelease;
+        if self.render_turn_depth != 0 || self.pending_scratch_layers.get_mut().is_empty() {
+            return;
+        }
+        let Some(policy) = &self.borrowed_surface_scratch else {
+            return;
+        };
+        let mut backends = self.backends.borrow_mut();
+        let replay = self.surface_replay.borrow();
+        let dirty = self.dirty_render_surfaces.borrow();
+        self.pending_scratch_layers.get_mut().retain(|&layer| {
+            let Some(RenderLayerState::Ready((target, _))) = backends.get_mut(layer) else {
+                return false;
+            };
+            let mut retry = false;
+            for (index, tile) in target.renderers.iter_mut().enumerate() {
+                if tile.scratch_residency != ScratchResidency::PendingRelease {
+                    continue;
+                }
+                match policy(layer, &tile.key) {
+                    None => {
+                        retry |= retry_at_turn_end;
+                        continue;
+                    }
+                    Some(false) => {
+                        tile.scratch_residency = ScratchResidency::Funded;
+                        continue;
+                    }
+                    Some(true) => {}
+                }
+                // A cold or partially replayed tile will be reconsidered when it
+                // finishes recording or presents. A completed CPU-side edit and
+                // its deferred submission survive dropping GPU scratch.
+                if !target.active
+                    || target.needs_replay
+                    || tile.needs_initial_replay
+                    || !tile.presentation_ready
+                    || !tile.publication_ready
+                    || tile.pending_backing_resize
+                    || dirty
+                        .get(layer)
+                        .is_some_and(|indices| indices.contains(&index))
+                    || replay
+                        .pending_replay_indices(layer)
+                        .is_some_and(|mut ids| ids.any(|id| id == index))
+                {
+                    continue;
+                }
+                match tile.renderer.try_release_surface_scratch() {
+                    // Do not poll an idle, busy tile on every unrelated frame.
+                    // Recording, presentation or a new plan wakes it again.
+                    SurfaceScratchRelease::Busy => retry |= retry_at_turn_end,
+                    SurfaceScratchRelease::Released => {
+                        tile.scratch_residency = ScratchResidency::Released;
+                    }
+                    // A transparent first submission can own no GPU scratch.
+                    // Park until this tile actually draws or changes residency.
+                    SurfaceScratchRelease::AlreadyReleased => {}
+                }
+            }
+            retry
+        });
     }
 
     fn apply_drawing_command(&mut self, layer: usize, command: DrawingCommand) {
@@ -1396,6 +1491,7 @@ impl PaxGpuRenderer {
                 // Only this lease's retained renderer is read during submission.
                 for &index in &indices {
                     target.renderers[index].deferred_submission = true;
+                    self.note_pending_scratch(layer, &target.renderers[index]);
                 }
                 self.clear_dirty_render_surfaces(layer, &indices);
                 return false;
@@ -1417,6 +1513,7 @@ impl PaxGpuRenderer {
                         // The retained drawing is complete. Keep this obligation on the
                         // physical lease, so reordering and retirement cannot transfer it.
                         renderer.deferred_submission = true;
+                        self.note_pending_scratch(layer, renderer);
                         self.clear_dirty_render_surfaces(layer, &[index]);
                         false
                     } else {
@@ -1461,12 +1558,6 @@ impl PaxGpuRenderer {
                     renderer.renderer.flush_deferred();
                     renderer.deferred_submission = false;
                     drop(preparation_timing);
-                    // The chassis can suppress copies of unchanged retained
-                    // outputs without inspecting or downloading their pixels.
-                    renderer.publication_revision = renderer
-                        .publication_revision
-                        .checked_add(1)
-                        .expect("surface publication revision exhausted");
                     // Dirty content can flush a warm tile before its queued
                     // geometry replay. That partial scene is not publishable.
                     if targeted_indices
@@ -1626,6 +1717,7 @@ impl PaxGpuRenderer {
                     renderer.renderer.present_deferred_frame();
                     drop(preparation_timing);
                     renderer.presentation_ready = true;
+                    self.note_pending_scratch(layer, renderer);
                     drop(present_timing);
                     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
                     {
@@ -2005,6 +2097,18 @@ impl PaxGpuRenderer {
                         }) else {
                             continue;
                         };
+                        if let Some(borrowed) = self
+                            .borrowed_surface_scratch
+                            .as_ref()
+                            .and_then(|policy| policy(layer_index, &renderer.key))
+                        {
+                            if !borrowed || surface.replay_priority <= 0 {
+                                renderer.scratch_residency = ScratchResidency::Funded;
+                            } else if renderer.scratch_residency == ScratchResidency::Funded {
+                                renderer.scratch_residency = ScratchResidency::PendingRelease;
+                            }
+                            self.note_pending_scratch(layer_index, renderer);
+                        }
                         if std::mem::take(&mut renderer.needs_initial_replay) {
                             let bounds = Rect::new(
                                 surface.origin_x as f64,
@@ -2216,6 +2320,7 @@ impl RenderContext for PaxGpuRenderer {
             for ctx in std::mem::take(&mut self.render_turn_contexts) {
                 ctx.finish_render_turn(self.render_frame);
             }
+            self.release_borrowed_scratch(false);
         }
     }
     fn is_gpu(&self) -> bool {
@@ -2897,11 +3002,13 @@ impl RenderContext for PaxGpuRenderer {
     fn resize(&mut self, _width: usize, _height: usize) {
         let layer_count = self.backends.borrow().len();
         self.refresh_layer_layouts(0..layer_count);
+        self.release_borrowed_scratch(true);
         self.schedule_layer_initialization();
     }
 
     fn refresh_layers(&mut self, layers: &[usize]) {
         self.refresh_layer_layouts(layers.iter().copied());
+        self.release_borrowed_scratch(true);
         self.schedule_layer_initialization();
     }
 

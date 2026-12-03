@@ -103,6 +103,13 @@ same device queue before the next render; a handle is not a snapshot.
 A zero revision means replay for the current tile geometry is pending;
 the host must not commit that geometry using the previous output.
 
+##### `with_borrowed_surface_scratch_policy`
+<pre><code class="api-signature language-rust ignore">pub fn with_borrowed_surface_scratch_policy(self, policy: impl Fn(usize, &amp;str) -&gt; Option&lt;bool&gt; + &#39;static) -&gt; Self</code></pre>
+
+Supplies the current optional-residency decision for a physical tile's layer and cell.
+Return `Some(true)` when the backing borrows beyond its ordinary allowance.
+A pending host observation returns `None` and preserves the previous decision.
+
 ##### `with_layer_initialization_priority`
 <pre><code class="api-signature language-rust ignore">pub fn with_layer_initialization_priority(self, priority: impl Fn(usize) -&gt; i32 + &#39;static) -&gt; Self</code></pre>
 

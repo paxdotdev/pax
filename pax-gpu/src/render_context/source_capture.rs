@@ -23,6 +23,8 @@ pub(super) struct SourceRecording {
 impl WgpuRenderer<'_> {
     /// Records a detached source in the current mask owner's surface coordinates. Source clips and
     /// opacity are independent of the consuming content; its enclosing mask is applied afterward.
+    /// Detached alpha captures that reference the same retained drawing ID share
+    /// its current geometry and paint. Use distinct IDs for independent drawings.
     pub fn begin_alpha_source(&mut self, mapping: Transform2D, feather: f32) {
         let consumer = self
             .current_node
@@ -56,8 +58,8 @@ impl WgpuRenderer<'_> {
             "source leaf must finish recording"
         );
         if let Some(previous) = self.source_captures.remove(&recording.owner) {
-            for id in previous.nodes.difference(&recording.nodes) {
-                self.remove_node(*id);
+            for id in previous.nodes {
+                self.release_source_occurrence(id);
             }
         }
         self.transform_stack = recording.transforms;
@@ -77,6 +79,29 @@ impl WgpuRenderer<'_> {
             owner: recording.owner,
         });
         self.scene_dirty = true;
+    }
+
+    fn release_source_occurrence(&mut self, id: u32) {
+        let references = self
+            .source_nodes
+            .get_mut(&id)
+            .expect("recorded source occurrence has an owner");
+        *references -= 1;
+        if *references == 0 {
+            self.source_nodes.remove(&id);
+            self.remove_node(id);
+        }
+    }
+
+    pub(super) fn forget_source_memberships(&mut self, id: u32) {
+        if self.source_nodes.remove(&id).is_some() {
+            for source in self.source_captures.values_mut() {
+                source.nodes.remove(&id);
+            }
+            for recording in &mut self.source_recordings {
+                recording.nodes.remove(&id);
+            }
+        }
     }
 
     fn source_dependencies(&self, owner: u32) -> Vec<u32> {
@@ -126,7 +151,7 @@ impl WgpuRenderer<'_> {
         for owner in removed {
             if let Some(source) = self.source_captures.remove(&owner) {
                 for id in source.nodes {
-                    self.remove_node(id);
+                    self.release_source_occurrence(id);
                 }
             }
         }

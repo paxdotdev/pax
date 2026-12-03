@@ -11,6 +11,7 @@ pub(super) struct EffectCapture {
     layout: Box2D,
     local_bounds: kurbo::Rect,
     children: Vec<u32>,
+    shared_sources: bool,
     pub(super) signature: u64,
 }
 impl EffectCapture {
@@ -128,7 +129,7 @@ impl WgpuRenderer<'_> {
         let clips = std::mem::take(&mut self.clip_stack);
         // The last flush tested the full sampling domain, including overflowing
         // descendants and ancestor filter halos. Parameter edits alone cannot
-        // bring a culled output onto the tile. Descendant edits still dirty it.
+        // bring a culled output onto the tile. A source expanding its extent can.
         let redraw = match (self.scene.get(&id), old) {
             (Some(RetainedNode::Effect(node)), Some(old)) => {
                 replay
@@ -141,9 +142,22 @@ impl WgpuRenderer<'_> {
             }
             _ => true,
         };
+        let mut shared_sources = old.is_some_and(|capture| capture.shared_sources);
         self.effect_nodes.retain(|_, owner| *owner != id);
-        self.effect_nodes
-            .extend(children.iter().map(|child| (*child, id)));
+        for child in children {
+            if let Some(other) = self
+                .effect_nodes
+                .insert(*child, id)
+                .filter(|other| *other != id)
+            {
+                // Both filters can sample this retained occurrence. Neither may
+                // use its own culling result to suppress updates to the other.
+                shared_sources = true;
+                if let Some(capture) = self.effect_captures.get_mut(&other) {
+                    capture.shared_sources = true;
+                }
+            }
+        }
         self.lighting_dependencies = None;
         self.effect_captures.insert(
             id,
@@ -155,6 +169,7 @@ impl WgpuRenderer<'_> {
                 layout,
                 local_bounds: local,
                 children: children.to_vec(),
+                shared_sources,
                 signature,
             },
         );
@@ -205,6 +220,40 @@ impl WgpuRenderer<'_> {
         }
         self.clip_stack = saved.clips;
         self.saves = saved.saves;
+    }
+
+    pub(super) fn culled_effect_contains_source(
+        &self,
+        id: u32,
+        previous: Box2D,
+        updated: Box2D,
+    ) -> bool {
+        let Some(owner) = self.effect_nodes.get(&id) else {
+            return false;
+        };
+        // A detached mask can feed several independent visible consumers.
+        if self.source_nodes.contains_key(&id) {
+            return false;
+        }
+        let Some(RetainedNode::Effect(node)) = self.scene.get(owner) else {
+            return false;
+        };
+        if node.visible {
+            return false;
+        }
+        let capture = &self.effect_captures[owner];
+        if capture.shared_sources {
+            return false;
+        }
+        // The last flush tested the layout, overflowing sources and all ancestor
+        // filter halos. An unchanged extent cannot increase that sampling domain.
+        // An unprojected affine filter also has constant support everywhere, so
+        // its source can move freely inside the layout already included in it.
+        previous == updated
+            || (capture.layout.contains_box(&updated)
+                && (capture.effect.outset == 0.
+                    || (!capture.projection.clips_depth()
+                        && capture.projection.mapping().as_affine().is_some())))
     }
 
     fn effect_support(&self, id: u32) -> f32 {

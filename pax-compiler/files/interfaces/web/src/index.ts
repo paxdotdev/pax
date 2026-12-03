@@ -542,7 +542,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             };
         }
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
-            () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups);
+            () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups, nativePool);
     }
     nativeMessageOwners.set(chassis, (messages, manager) => {
         if (presentation) presentation.receive(messages);

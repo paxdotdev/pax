@@ -128,6 +128,8 @@ export class NativeElementPool {
     private resizeObserver: ResizeObserver;
     private textFlushQueued = false;
     private textStates = new Map<number, InitialTextPresentation>();
+    textFeedbackRevision = 0;
+    coherentInitialText = false;
     private pendingTextPresentation = new Map<number, InitialTextPresentation>();
     registeredFontFaces: Set<string>;
     private canvasPool?: CanvasPool;
@@ -146,6 +148,8 @@ export class NativeElementPool {
         this.resizeObserver = new ResizeObserver(entries => {
             if (!this.chassis) return;
             const resizeRequests = [];
+            // A measurement received behind a GPU fence belongs to a later scene.
+            const feedbackRevision = ++this.textFeedbackRevision;
             this.invalidateSurfaceHostObservation();
             for (const entry of entries) {
                 const node = entry.target as HTMLElement;
@@ -154,7 +158,7 @@ export class NativeElementPool {
                 // Fallback metrics still settle hidden layout while fonts load.
                 if (!state || this.nodesLookup.get(id) !== node) continue;
                 const {width, height} = entry.contentRect;
-                const generation = state.measuredSize();
+                const generation = state.measuredSize(feedbackRevision);
                 if (generation != null) {
                     this.chassis.interrupt({TextMeasurementResponse: {id, generation, width, height}}, undefined);
                 } else {
@@ -1391,6 +1395,21 @@ export class NativeElementPool {
         return true;
     }
 
+    publishMeasuredText(revision: number | undefined) {
+        if (revision === undefined || !this.pendingTextPresentation.size) return;
+        const allCurrent = revision === this.textFeedbackRevision && this.startupTextReady();
+        for (const [id, state] of this.pendingTextPresentation) {
+            if (!state.measuredThrough(revision)) continue;
+            const node = this.nodesLookup.get(id)!;
+            if (node.hasAttribute('data-pax-group-parked')
+                || (node.style.width !== 'auto' && node.style.height !== 'auto')) continue;
+            if (state.afterFrame(allCurrent)) {
+                node.style.visibility = "";
+                this.pendingTextPresentation.delete(id);
+            }
+        }
+    }
+
     finishTextFrame(phase: 'all' | 'parked' | 'remaining' | 'startup-settled' = 'all'): Set<number> | undefined {
         let released: Set<number> | undefined;
         for (const [id, state] of this.pendingTextPresentation) {
@@ -1401,6 +1420,11 @@ export class NativeElementPool {
                 const canAdvanceEarly = !state.onPresent && node.hasAttribute('data-pax-group-parked');
                 if (canAdvanceEarly !== (phase === 'parked')) continue;
             }
+            // The shared renderer owns visible measured text until its geometry
+            // reaches a displayed scene. Drawing can finish while that pose is held.
+            if (this.coherentInitialText && phase !== 'startup-settled' && !state.onPresent
+                && !node.hasAttribute('data-pax-group-parked')
+                && (node.style.width === 'auto' || node.style.height === 'auto')) continue;
             // Both dimensions came from Pax. This parked leaf has no browser
             // measurement to feed back through its parent before group admission.
             const fixedParked = phase === 'parked' && state.startupReady
@@ -2142,7 +2166,11 @@ export class NativeElementPool {
         }
         // Timed density settlement can change geometry without a new plan
         // generation or admission rank. Compare the actual installation contract.
-        const signature = [...decision.plans.values()].map(canvasPlanSignature).join("|");
+        // Funding has to reach the renderer, but changing it alone does not
+        // change a canvas's DOM configuration or physical assignment.
+        const borrowers = (shared.borrowed ?? []).map((i: number) => candidates[i].surface.id).sort();
+        const signature = [...decision.plans.values()].map(canvasPlanSignature).join("|")
+            + "#borrowed=" + borrowers.join(",");
         if (signature !== this.lastAdmissionSignature) {
             this.lastAdmissionSignature = signature;
             this.surfacePlanPending = true;

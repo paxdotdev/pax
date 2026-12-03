@@ -20,6 +20,7 @@ export type SurfaceCandidate = {
 export type SurfaceDenial = {id: string; reason: string};
 export type SharedSurfaceDecision = {
     admitted: number[];
+    borrowed?: number[];
     incomingFirstDraw?: number | null;
     denied: [number, string][];
     ranks: SurfaceRank[];
@@ -34,12 +35,14 @@ export function materializeSurfaceSchedule(candidates: SurfaceCandidate[], decis
     const admitted = decision.admitted.map(i => candidates[i]);
     const denied: SurfaceDenial[] = decision.denied.map(([i, reason]) => ({id: candidates[i].surface.id, reason}));
     const plans = new Map<number, LayerCanvasPlan>();
+    const borrowed = new Set(decision.borrowed);
     const incoming = decision.incomingFirstDraw == null ? undefined : candidates[decision.incomingFirstDraw];
     admitted.forEach((candidate, priority) => {
         const plan = plans.get(candidate.layerId) ?? {layerId: candidate.layerId, active: true, surfaces: []};
         // An ordinal encodes the single global rank for existing renderer APIs.
         // It is preparation order, never draw/z order or surface identity.
         plan.surfaces.push({...candidate.surface,
+            borrowedScratch: borrowed.has(decision.admitted[priority]),
             // Existing replay batching uses <= 0 for visible coverage.
             replayPriority: candidate.rank.coverage === 0 ? priority - admitted.length
                 : candidate === incoming ? incomingFirstDrawRank : priority + incomingFirstDrawRank + 1});

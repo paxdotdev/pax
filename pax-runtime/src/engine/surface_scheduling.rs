@@ -420,6 +420,9 @@ pub enum DenialReason {
 pub struct SurfaceSchedule {
     /// Indices into the immutable input snapshot, in preparation order.
     pub admitted: Vec<usize>,
+    /// Admitted indices which exceeded the ordinary optional pixel allowance.
+    /// Their retained output may borrow residency without reserving GPU scratch.
+    pub borrowed: Vec<usize>,
     pub denied: Vec<(usize, DenialReason)>,
     pub overloaded: bool,
     pub backing_pixels: u64,
@@ -585,6 +588,7 @@ pub fn schedule_surfaces_with_demand(
                 return true;
             }
             out.admitted.push(index);
+            out.borrowed.push(index);
             out.backing_pixels += c.backing_pixels;
             out.optional_pixels += c.backing_pixels;
             if reverse {
@@ -632,6 +636,7 @@ pub fn schedule_surfaces_with_demand(
         } else {
             let available = budget.optional_pixels.saturating_sub(out.optional_pixels);
             if cost > available {
+                out.borrowed.push(index);
                 out.borrowed_other_pixels += cost;
             }
             out.admitted.push(index);
@@ -1061,6 +1066,38 @@ mod tests {
         assert_eq!(resumed.speed, tracker.get(2, 5176.0).speed);
         assert_eq!(resumed.speed, tracker.get(3, 5176.0).speed);
         assert!(resumed.speed[0] > 1.0);
+    }
+
+    #[test]
+    fn borrowed_receipts_follow_residency_credit_not_execution_rank() {
+        let surface = |id, coverage, cost| {
+            let mut s = candidate(id, 1, coverage);
+            s.backing_pixels = cost;
+            s.retained = true;
+            s.ready = true;
+            s
+        };
+        let candidates = [
+            surface("visible", Coverage::Visible, 8),
+            surface("leading", Coverage::MovingAhead, 11),
+            surface("return", Coverage::ReadyReturn, 3),
+            surface("reverse", Coverage::ReversalNear, 9),
+        ];
+        let result = schedule_surfaces(
+            &candidates,
+            SurfaceBudget {
+                surfaces: 7,
+                backing_pixels: 100,
+                optional_pixels: 10,
+                borrowing_limit: Some((7, 90)),
+            },
+        );
+        // The leading tile executes first, but the reverse tile gets the
+        // ordinary optional credit. The retained return also borrows.
+        assert_eq!(result.admitted, [0, 1, 3, 2]);
+        assert_eq!(result.borrowed, [1, 2]);
+        assert_eq!(result.borrowed_forward_pixels, 11);
+        assert_eq!(result.borrowed_other_pixels, 3);
     }
 
     #[test]

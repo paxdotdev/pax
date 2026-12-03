@@ -320,6 +320,7 @@ fn get_gpu_render_context(
     let priority_document = window.document().unwrap();
     let priority_installed = installed.clone();
     let viewport_plan = installed.clone();
+    let scratch_plan = installed.clone();
     PaxGpuRenderer::new(move |layer, request| {
         let window = window.clone();
         let surface_policy = surface_policy;
@@ -491,6 +492,9 @@ fn get_gpu_render_context(
         })
     })
     .with_surface_content_preparation()
+    .with_borrowed_surface_scratch_policy(move |layer, key| {
+        scratch_plan.borrow().surface_borrows_scratch(layer, key)
+    })
     .with_layer_viewport_exclusion(move |layer| viewport_plan.borrow().layer_outside_viewport(layer))
     .with_layer_initialization_priority(move |layer| {
         priority_installed

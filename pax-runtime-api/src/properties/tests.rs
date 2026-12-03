@@ -1127,3 +1127,102 @@ fn applications_ease_against_their_own_clock() {
     loader_clock.set(80);
     assert_eq!(loader_value.get(), 8.0);
 }
+
+#[test]
+fn retired_cutoff_results_do_not_overwrite_reused_slots() {
+    use slotmap::Key;
+
+    for retire_in_predicate in [false, true] {
+        for direct_read in [false, true] {
+            let input = LocalProperty::new(false);
+            let owner = Rc::new(RefCell::new(None::<LocalProperty<u32>>));
+            let replacement = Rc::new(RefCell::new(None::<LocalProperty<u32>>));
+            let retire = {
+                let owner = Rc::downgrade(&owner);
+                let replacement = replacement.clone();
+                move || {
+                    owner.upgrade().unwrap().borrow_mut().take();
+                    *replacement.borrow_mut() = Some(LocalProperty::new(91));
+                }
+            };
+            let cutoff = LocalProperty::computed_with_cutoff(
+                {
+                    let input = input.clone();
+                    let retire = retire.clone();
+                    move || {
+                        if input.get() {
+                            if !retire_in_predicate {
+                                retire();
+                            }
+                            42
+                        } else {
+                            1
+                        }
+                    }
+                },
+                &[input.untyped()],
+                move |old, new| {
+                    if retire_in_predicate && old != new {
+                        retire();
+                    }
+                    old == new
+                },
+            );
+            assert_eq!(cutoff.get(), 1);
+            let live_reader = direct_read.then(|| cutoff.clone());
+            let original_id = cutoff.untyped.get_id();
+            *owner.borrow_mut() = Some(cutoff);
+
+            input.set(true);
+            if let Some(reader) = live_reader {
+                assert_eq!(reader.get(), 42);
+            }
+            drain_effects(8);
+            assert!(owner.borrow().is_none());
+
+            let replacement = replacement.borrow();
+            let replacement = replacement.as_ref().unwrap();
+            let replacement_id = replacement.untyped.get_id();
+            assert_ne!(replacement_id, original_id);
+            // The synchronous reader keeps the old slot alive through its read.
+            // Queued evaluation lets the replacement reuse its storage immediately.
+            assert_eq!(
+                original_id.data().as_ffi() as u32 == replacement_id.data().as_ffi() as u32,
+                !direct_read
+            );
+            assert_eq!(replacement.get(), 91);
+            input.set(false);
+            assert_eq!(drain_effects(8), 0);
+        }
+    }
+}
+
+#[test]
+fn a_drained_effect_can_retire_its_last_owner_during_its_callback() {
+    let source = LocalProperty::new(false);
+    let owner = Rc::new(RefCell::new(None::<LocalProperty<()>>));
+    let runs = Rc::new(Cell::new(0));
+    let effect = LocalProperty::computed(
+        {
+            let source = source.clone();
+            let owner = Rc::downgrade(&owner);
+            let runs = runs.clone();
+            move || {
+                runs.set(runs.get() + 1);
+                if source.get() {
+                    owner.upgrade().unwrap().borrow_mut().take();
+                }
+            }
+        },
+        &[source.untyped()],
+    );
+    register_effect_property_with_name(&effect, "self-retiring test effect");
+    *owner.borrow_mut() = Some(effect);
+    assert_eq!(drain_effects(8), 1);
+    source.set(true);
+    assert_eq!(drain_effects(8), 1);
+    assert!(owner.borrow().is_none());
+    assert_eq!(runs.get(), 2);
+    source.set(false);
+    assert_eq!(drain_effects(8), 0);
+}

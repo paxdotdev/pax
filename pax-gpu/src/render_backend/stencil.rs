@@ -393,13 +393,17 @@ impl StencilRenderer {
             return;
         }
 
-        self.attachment.take();
+        self.release_attachment();
         self.device = device.clone();
         self.width = width;
         self.height = height;
+    }
+
+    pub(super) fn release_attachment(&mut self) -> bool {
         // The replacement attachment has no increments to undo.
         self.stencil_geometry_stack.clear();
         self.stencil_layer = 0;
+        self.attachment.take().is_some()
     }
 
     fn create_cached_geometry<I: Pod + Into<u32>>(
@@ -726,36 +730,54 @@ impl StencilRenderer {
     }
 
     pub fn clear(&mut self, device: &Device, queue: &Queue) {
+        if let Some(commands) = self.clear_commands(device) {
+            queue.submit([commands]);
+        }
+    }
+
+    pub(super) fn clear_commands(&mut self, device: &Device) -> Option<wgpu::CommandBuffer> {
+        if !self.reset_for_clear() {
+            return None;
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("Stencil Clear Encoder"),
         });
-        self.encode_clear(&mut encoder);
-        queue.submit(std::iter::once(encoder.finish()));
+        self.encode_allocated_clear(&mut encoder);
+        Some(encoder.finish())
     }
 
     pub fn encode_clear(&mut self, encoder: &mut wgpu::CommandEncoder) {
-        {
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Stencil Clear Pass"),
-                color_attachments: &[None],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: self.attachment_view(),
-                    depth_ops: None,
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-
-            render_pass.set_pipeline(self.stencil_pipeline.as_ref());
+        if self.reset_for_clear() {
+            self.encode_allocated_clear(encoder);
         }
+    }
 
+    fn reset_for_clear(&mut self) -> bool {
         self.stencil_layer = 0;
         self.stencil_geometry_stack.clear();
+        // New wgpu stencil textures load as zero. Only existing stencil values
+        // need an encoded clear before their next clip or depth pass.
+        self.attachment.get().is_some()
+    }
+
+    fn encode_allocated_clear(&self, encoder: &mut wgpu::CommandEncoder) {
+        let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("Stencil Clear Pass"),
+            color_attachments: &[None],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: self.attachment_view(),
+                depth_ops: None,
+                stencil_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(0),
+                    store: wgpu::StoreOp::Store,
+                }),
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+
+        render_pass.set_pipeline(self.stencil_pipeline.as_ref());
     }
 }
 
