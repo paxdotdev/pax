@@ -50,6 +50,7 @@ export class PaxChassisWeb {
   publish_application(): void;
   begin_presentation_exit(): void;
   presentation_exit_complete(): boolean;
+  retire_loader_render_layers(): void;
   loading_update(phase: string, received: number, total: number | undefined, error: string | undefined, retry: boolean, cancel: boolean): void;
   take_loading_request(): string | undefined;
 
@@ -101,21 +102,17 @@ export class PaxChassisWeb {
   startup_input_pending(): boolean;
   replay_startup_input(): void;
   startup_pending(): boolean;
+  prepare_background_mounting(at: number): void;
   begin_background_mounting(): boolean;
   service_background_mounts(budget_ms: number): boolean;
   admission_can_continue(): boolean;
   background_counts(): number[];
-  prioritize_background_owners(): void;
-  configure_admission_resumption(mode: number, measure: boolean): void;
-  configure_visible_groups(park: boolean): void;
   ready_visible_groups(): [number, number, number[]][];
   open_visible_group(id: number, epoch: number): boolean;
   hidden_native_group_members(ids: Uint32Array): Uint32Array;
   visible_group_progress(): Uint32Array;
   configure_projected_heights(enabled: boolean): void;
   inspect_projected_heights(): unknown;
-  enable_indexed_mounts(at: number): void;
-  share_viewport_demand(): void;
   mount_scroll_intent(host: number | undefined, dx: number, dy: number): void;
   prepare_startup_presentation(): boolean;
   finish_startup_presentation(): void;

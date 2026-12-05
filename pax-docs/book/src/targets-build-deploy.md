@@ -166,6 +166,10 @@ A browser host loads the matching generated interface bundle:
 </script>
 ```
 
+The generated standalone Web page closes the loader and application when
+navigation discards the document, including during startup. The browser’s
+back/forward cache keeps the mount for restoration.
+
 The container needs usable dimensions and must belong to the current document.
 Pax follows its bounds and clips inside it; CSS transforms on the container or
 its ancestors are unsupported. Separate calls create independent regions.

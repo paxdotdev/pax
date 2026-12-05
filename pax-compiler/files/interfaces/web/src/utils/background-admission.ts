@@ -27,39 +27,36 @@ export class BackgroundAdmission {
     private epoch = 0;
     private interrupt = 0;
     private readonly listeners = new AbortController();
-    private gestureHost?: number;
+    private readonly gestureHosts = new Set<number>();
     private gestureAt = -Infinity;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
         private runContinuation: (job: () => void) => void) {
-        chassis.configure_admission_resumption(1, false);
-        // Group nearby mounts for scheduling while allowing each output to appear when ready.
-        chassis.configure_visible_groups(false);
-        chassis.enable_indexed_mounts(performance.now());
-        chassis.share_viewport_demand();
+        chassis.prepare_background_mounting(performance.now());
         const options = {capture: true, passive: true, signal: this.listeners.signal};
         const intent = (event: Event, x: number, y: number) => {
-            const horizontal = Math.abs(x) > Math.abs(y);
-            const step = horizontal ? x : y;
-            if (!step) return;
-            this.gestureHost = undefined;
+            if (!x && !y) return;
+            this.gestureHosts.clear();
+            let target: number | undefined;
             for (const el of event.composedPath()) {
                 if (!(el instanceof HTMLElement) || !el.classList.contains('scroller-container')) continue;
-                // A delegated scroller keeps its Pax identity while the document owns its offsets.
-                const scroller = el.dataset.pageScrollDelegated === 'true'
-                    ? el.ownerDocument.scrollingElement ?? el.ownerDocument.documentElement
-                    : el;
-                const at = horizontal ? scroller.scrollLeft : scroller.scrollTop;
-                const end = horizontal
-                    ? scroller.scrollWidth - scroller.clientWidth
-                    : scroller.scrollHeight - scroller.clientHeight;
-                if (step < 0 ? at <= 0.5 : at >= end - 0.5) continue;
                 const id = el.closest('[pax_id]')?.getAttribute('pax_id');
-                if (id != null) this.gestureHost = Number(id);
-                break;
+                if (id == null) continue;
+                const host = Number(id);
+                target ??= host;
+                if (this.hasScrollInput) break;
+                // Only a scroller on the gesture axis can wake interactive
+                // grants. An orthogonally autoplaying shelf can share this path.
+                const scroller = el.dataset.pageScrollDelegated === 'true'
+                    ? el.ownerDocument.scrollingElement ?? el.ownerDocument.documentElement : el;
+                const scrollable = Math.abs(x) > Math.abs(y)
+                    ? scroller.scrollWidth > scroller.clientWidth : scroller.scrollHeight > scroller.clientHeight;
+                if (scrollable) this.gestureHosts.add(host);
             }
+            // Native offsets can arrive after this event. The engine resolves
+            // consumption along the target's ancestry from those samples.
             this.gestureAt = performance.now();
-            chassis.mount_scroll_intent(this.gestureHost, x, y);
+            chassis.mount_scroll_intent(target, x, y);
         };
         root.addEventListener('wheel', e => {const w = e as WheelEvent; intent(e, w.deltaX, w.deltaY);}, options);
         let touch: [number, number] | undefined;
@@ -78,7 +75,6 @@ export class BackgroundAdmission {
 
     begin(): boolean {
         if (!this.chassis.begin_background_mounting()) return false;
-        this.chassis.prioritize_background_owners();
         this.phase = 'draining';
         return true;
     }
@@ -87,7 +83,7 @@ export class BackgroundAdmission {
     observedScroll(id: number, foreground: boolean): boolean {
         if (!this.input || this.phase !== 'draining') return false;
         if (this.hasScrollInput) return true;
-        if (foreground || (id === this.gestureHost && performance.now() - this.gestureAt <= 500)) {
+        if (foreground || (this.gestureHosts.has(id) && performance.now() - this.gestureAt <= 500)) {
             this.hasScrollInput = true;
         }
         return this.hasScrollInput;

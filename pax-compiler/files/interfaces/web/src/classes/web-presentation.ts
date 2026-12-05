@@ -5,7 +5,8 @@ import type {PresentationCoverage} from './surface-coordinator';
 
 type Tile = {
     canvas: HTMLCanvasElement;
-    image?: ImageBitmap;
+    // undefined awaits capture. null acknowledges a submitted transparent clear.
+    image?: ImageBitmap | null;
     error?: Error;
     discarded?: boolean;
     id: string;
@@ -105,9 +106,17 @@ export class WebPresentation {
     // The GPU renders offscreen. Keep the displayed bitmap independent from
     // its recyclable submission endpoint so a layer can change owners while
     // the browser is still showing the previous scene.
-    private display(tile: Tile, image: ImageBitmap) {
+    private display(tile: Tile, image: ImageBitmap | null) {
         const source = tile.canvas;
         let front = this.fronts.get(source);
+        if (image === null) {
+            if (front) {
+                source.removeEventListener('pax-tile-retirement', this.retire);
+                front.element.remove();
+                this.fronts.delete(source);
+            }
+            return;
+        }
         if (!front) {
             const element = source.ownerDocument.createElement('canvas');
             const output = element.getContext('bitmaprenderer');
@@ -205,12 +214,15 @@ export class WebPresentation {
             if (current(tile)) console.warn(tile.error);
         };
         try {
-            createImageBitmap((event as CustomEvent<OffscreenCanvas>).detail).then(image => {
-                if (tile.discarded) { image.close(); return; }
+            const submission = event as CustomEvent<OffscreenCanvas> & {paxTransparentClear?: boolean};
+            const snapshot = submission.paxTransparentClear === true
+                ? Promise.resolve(null) : createImageBitmap(submission.detail);
+            snapshot.then(image => {
+                if (tile.discarded) { image?.close(); return; }
                 tile.image = image;
                 if (!this.armed) {
                     if (current(tile)) this.display(tile, image);
-                    else image.close();
+                    else image?.close();
                     batch.tiles.delete(canvas);
                 }
             }).catch(fail);
@@ -421,7 +433,7 @@ export class WebPresentation {
         for (const tile of sealed.batch.tiles.values()) {
             if (!current(tile)) {
                 discard(tile);
-            } else if (tile.image) {
+            } else if (tile.image !== undefined) {
                 this.display(tile, tile.image);
             } else if (this.working.tiles.has(tile.canvas)) {
                 discard(tile);

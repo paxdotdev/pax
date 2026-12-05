@@ -231,6 +231,32 @@ fn borrowed_scratch_preserves_a_submitted_tile_and_its_deferred_edit() {
         assert_eq!(s.publication_revision(), after);
         assert_eq!(s.renderer.try_release_surface_scratch(), AlreadyReleased);
     });
+
+    // Pressure can reclaim a funded tile only after its last presentation.
+    // An unsubmitted edit also protects the tile even after its idle interval.
+    renderer = renderer.with_idle_surface_scratch_budget(Some(0));
+    record(&mut renderer, pax_runtime_api::Color::BLUE);
+    renderer.flush(0, Rc::clone(&dirty));
+    let (last, revision) = with_target(&mut renderer, |t| {
+        let tile = &t.renderers[0];
+        assert!(tile.renderer.surface_scratch_bytes() > 0);
+        (tile.last_scratch_use.unwrap(), tile.publication_revision())
+    });
+    renderer.trim_idle_surface_scratch(0, last + std::time::Duration::from_secs(1));
+    with_target(&mut renderer, |t| {
+        assert!(t.renderers[0].renderer.surface_scratch_bytes() > 0);
+        t.renderers[0].deferred_submission = true;
+    });
+    renderer.trim_idle_surface_scratch(0, last + std::time::Duration::from_secs(3));
+    with_target(&mut renderer, |t| {
+        assert!(t.renderers[0].renderer.surface_scratch_bytes() > 0);
+        t.renderers[0].deferred_submission = false;
+    });
+    renderer.trim_idle_surface_scratch(0, last + std::time::Duration::from_secs(4));
+    with_target(&mut renderer, |t| {
+        assert_eq!(t.renderers[0].renderer.surface_scratch_bytes(), 0);
+        assert_eq!(t.renderers[0].publication_revision(), revision);
+    });
 }
 
 #[cfg(feature = "shaders")]
@@ -807,6 +833,75 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
             .all(|r| r.presentation_ready)));
         assert_eq!(renderer.flushed_surfaces.borrow().len(), 1);
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
+
+        // A wheel reversal can retire the only incoming lease after a layer
+        // was returned by selection but before its next grant.
+        assert!(renderer.take_settled_surface_replays().is_empty());
+        layout.borrow_mut().surfaces.push(c.clone());
+        renderer.refresh_layers(&[0]);
+        assert!(renderer.start_surface_initialization(i32::MAX));
+        assert_eq!(renderer.take_settled_surface_replays().len(), 1);
+        assert_eq!(renderer.targeted_replay_scope(0), Some(vec![2]));
+        renderer.defer_surface_replay(0);
+        layout.borrow_mut().surfaces.pop();
+        renderer.refresh_layers(&[0]);
+        assert!(renderer.targeted_replay_scope(0).is_none());
+        assert!(renderer.ordinary_surface_work_drained());
+        assert!(
+            renderer.take_settled_surface_replays().is_empty(),
+            "retiring the last incoming tile must not replay all survivors"
+        );
+        layout.borrow_mut().surfaces.push(c.clone());
+        renderer.refresh_layers(&[0]);
+        assert!(renderer.start_surface_initialization(i32::MAX));
+        assert_eq!(renderer.take_settled_surface_replays().len(), 1);
+        renderer.defer_surface_replay(0);
+        renderer.request_layer_screenshot(0, 202);
+        layout.borrow_mut().surfaces.pop();
+        renderer.refresh_layers(&[0]);
+        assert!(renderer.targeted_replay_scope(0).is_none());
+        assert!(!renderer.ordinary_surface_work_drained());
+        let capture = renderer.take_settled_surface_replays();
+        assert_eq!(
+            capture.len(),
+            1,
+            "an explicit layer capture still requires submission"
+        );
+        assert_eq!(capture[0].regions.as_ref().unwrap().len(), 2);
+        assert!(renderer.begin_surface_fallback(0));
+        for (id, rect, image) in [(1, bounds, "red"), (2, second, "red")] {
+            assert!(renderer.begin_node_with_bounds(0, id, 0, rect, 0));
+            renderer.draw_image(0, image, rect);
+            renderer.end_node(0, id);
+        }
+        renderer.flush(0, Rc::clone(&dirty));
+
+        let mut captured = Vec::new();
+        for _ in 0..100 {
+            captured.extend(renderer.take_layer_surface_screenshots(0, 202));
+            if captured.len() == 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            with_target(&mut renderer, |target| {
+                for tile in &mut target.renderers {
+                    tile.renderer.clear();
+                    tile.renderer.flush();
+                }
+            });
+        }
+        captured.sort_by(|a, b| a.key.cmp(&b.key));
+        let pixels: Vec<_> = captured
+            .iter()
+            .map(|tile| {
+                let center = 4 * (16 * tile.width + 16);
+                (tile.key.as_str(), &tile.data[center..center + 4])
+            })
+            .collect();
+        assert_eq!(
+            pixels,
+            [("a", &[255, 0, 0, 255][..]), ("b", &[255, 0, 0, 255][..])]
+        );
 
         // Both tiles have current drawings. Queued work on b may cross the
         // ordinary draw deadline. A later batch on visible a still matters.

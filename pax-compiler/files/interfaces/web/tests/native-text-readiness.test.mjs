@@ -396,6 +396,81 @@ test('an unrelated changing measurement does not prevent a measured leaf from ev
     assert.deepEqual(h.leaves.map(n => n.style.visibility), ['', 'hidden']);
 });
 
+test('new text arriving with a publication cannot hold an already measured title', () => {
+    const h = harness();
+    h.pool.coherentInitialText = true;
+    h.pool.textUpdate({id: 1, content: 'Title', size_x: 100, size_y: -1, measure_generation: 20});
+    h.measureLeaf(0, 100, 25);
+    const settled = h.pool.textFeedbackRevision;
+    h.pool.textCreate({id: 2, renderLayerId: 0});
+    h.pool.textUpdate({id: 2, content: 'Next section', size_x: 90, size_y: -1, measure_generation: 21});
+    h.pool.publishInitialText(settled);
+    assert.deepEqual(h.leaves.map(n => n.style.visibility), ['', 'hidden']);
+});
+
+test('a late font in a fixed-size box contributes no intrinsic measurement to title placement', () => {
+    const h = harness();
+    h.pool.coherentInitialText = true;
+    h.pool.textCreate({id: 2, renderLayerId: 0});
+    h.pool.textUpdate({id: 2, content: 'Elsewhere', size_x: 100, size_y: 35,
+        style: {font: font(new Promise(() => {}))}});
+    h.pool.textUpdate({id: 1, content: 'Title', size_x: 100, size_y: -1, measure_generation: 8});
+    h.measureLeaf(0, 100, 25);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    assert.deepEqual(h.leaves.map(n => n.style.visibility), ['', 'hidden']);
+});
+
+test('an intrinsic title remeasured while its scene is held waits for a new pose', () => {
+    const h = harness();
+    h.pool.coherentInitialText = true;
+    h.pool.textUpdate({id: 1, content: 'Title', size_x: 100, size_y: -1, measure_generation: 8});
+    h.measureLeaf(0, 100, 25);
+    const old = h.pool.textFeedbackRevision;
+    h.measureLeaf(0, 100, 50);
+    h.pool.publishInitialText(old);
+    assert.equal(h.leaf.style.visibility, 'hidden');
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    assert.equal(h.leaf.style.visibility, '');
+});
+
+test('a revised preceding row cannot accelerate the title into a superseded Stacker pose', () => {
+    const h = harness();
+    h.pool.coherentInitialText = true;
+    h.pool.textCreate({id: 2, renderLayerId: 0});
+    h.pool.textUpdate({id: 1, content: 'Row', size_x: 100, size_y: -1, measure_generation: 20});
+    h.pool.textUpdate({id: 2, content: 'Title', size_x: 100, size_y: -1, measure_generation: 21,
+        transform: [1, 0, 0, 1, 0, 40]});
+    h.measureLeaf(0, 100, 40);
+    h.measureLeaf(1, 100, 24);
+    const sealed = h.pool.textFeedbackRevision;
+    h.pool.textUpdate({id: 1, size_x: 70, measure_generation: 22});
+    h.measureLeaf(0, 70, 80);
+    h.pool.publishInitialText(sealed);
+    assert.equal(h.leaves[1].style.visibility, 'hidden');
+    const moved = [1, 0, 0, 1, 0, 80];
+    h.pool.textUpdate({id: 2, transform: moved});
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    assert.equal(h.leaves[1].style.transform, placement.nativeWorldTransform(moved));
+    assert.equal(h.leaves[1].style.visibility, '');
+});
+
+test('a renewed intrinsic request invalidates earlier first-paint evidence before the observer runs', () => {
+    const h = harness();
+    h.pool.coherentInitialText = true;
+    h.pool.textCreate({id: 2, renderLayerId: 0});
+    h.pool.textUpdate({id: 1, content: 'Row', size_x: 100, size_y: -1, measure_generation: 5});
+    h.pool.textUpdate({id: 2, content: 'Title', size_x: 100, size_y: -1, measure_generation: 6});
+    h.measureLeaf(0, 100, 20);
+    h.measureLeaf(1, 100, 24);
+    const sealed = h.pool.textFeedbackRevision;
+    h.pool.textUpdate({id: 1, size_x: 42, measure_generation: 7});
+    h.pool.publishInitialText(sealed);
+    assert.equal(h.leaves[1].style.visibility, 'hidden');
+    h.measureLeaf(0, 42, 60);
+    h.pool.publishInitialText(h.pool.textFeedbackRevision);
+    assert.equal(h.leaves[1].style.visibility, '');
+});
+
 test('continuous wrap generations can present their first measured pose', () => {
     const h = harness();
     h.pool.coherentInitialText = true;

@@ -429,6 +429,7 @@ fn cold_transparent_clear_preserves_output_and_first_clipped_draws_without_scrat
             assert!(tile.take_pending_command_buffers().is_empty());
             tile.finish_frame();
             tile.finish_frame();
+            assert!(tile.active_frame.as_ref().unwrap().transparent_clear.get());
             assert!(tile.multisampled_target.get().is_none());
             assert!(!tile.stencil_renderer.has_attachment());
             assert!(tile
@@ -453,6 +454,7 @@ fn cold_transparent_clear_preserves_output_and_first_clipped_draws_without_scrat
             tile.request_screenshot_capture(2);
             push_test_clip(&mut tile, 7., 27.);
             draw_test_patch(&mut tile, 4., [255, 0, 0, 255]);
+            assert!(!tile.active_frame.as_ref().unwrap().transparent_clear.get());
             assert_eq!(tile.multisampled_target.get().is_some(), multisampling);
             assert!(tile.stencil_renderer.has_attachment());
             draw_test_patch(&mut tile, 16., [0, 0, 255, 255]);
@@ -11349,6 +11351,13 @@ fn retiring_a_mask_keeps_shared_and_reused_drawing_ids() {
         }
     };
     paint(&mut renderer, 1, 0., 32., Color::rgba(0., 0., 1., 1.));
+    submit_changed_scene(&mut renderer);
+    // This tile receives the mask recording during a layer traversal, but
+    // none of its retained draws samples it. Its displayed blue remains valid.
+    mask(&mut renderer, A, true, false);
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+    assert_eq!(renderer.alpha_source_resource_counts(), (0, 0, 0));
     mask(&mut renderer, A, true, true);
     mask(&mut renderer, B, true, true);
     check(&mut renderer, RED, GREEN);
@@ -11386,4 +11395,35 @@ fn retiring_a_mask_keeps_shared_and_reused_drawing_ids() {
     assert_eq!(renderer.alpha_source_resource_counts(), (0, 0, 0));
     right(&mut renderer);
     check(&mut renderer, BLUE, GREEN);
+    // Taking an existing ordinary drawing into an unused source must erase
+    // the pixels it had already contributed to the tile.
+    mask(&mut renderer, A, true, false);
+    check(&mut renderer, BLUE, BLUE);
+
+    // Both draws reference the tile's binding for this image. A new image
+    // version recorded inside an unused source can change the ordinary draw.
+    let image = |renderer: &mut WgpuRenderer, id, revision, rgba: [u8; 4]| {
+        renderer.begin_node(id, 500, 0);
+        renderer.draw_image(
+            "shared-mask-image",
+            revision,
+            &Image {
+                rgba: rgba.to_vec(),
+                pixel_width: 1,
+                pixel_height: 1,
+            },
+            Box2D::new(point(0., 0.), point(32., 32.)),
+        );
+        renderer.end_node(id);
+    };
+    image(&mut renderer, 60, 1, RED);
+    check(&mut renderer, RED, RED);
+    renderer.begin_node(A, 5, 0);
+    renderer.save();
+    renderer.begin_alpha_source(Transform2D::identity(), 0.);
+    image(&mut renderer, LEAF, 2, GREEN);
+    renderer.end_alpha_source();
+    renderer.restore();
+    renderer.end_node(A);
+    check(&mut renderer, GREEN, GREEN);
 }

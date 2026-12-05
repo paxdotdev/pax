@@ -216,6 +216,7 @@ impl Mounts {
         self.counts.grant_count += 1;
         // Time alone can expire momentum between two identical host observations.
         if self.new_scene
+            || self.index.scene.active != self.activity.active_at(self.now())
             || self.index.scene.direction != [0, 0]
             || self
                 .index

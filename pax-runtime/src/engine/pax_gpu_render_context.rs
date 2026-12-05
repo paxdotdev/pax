@@ -47,6 +47,7 @@ pub struct LayerRenderer {
     presentation_ready: bool,
     deferred_submission: bool,
     scratch_residency: ScratchResidency,
+    last_scratch_use: Option<web_time::Instant>,
     // Resizing a browser backing clears its pixels. Wait for an admitted,
     // atomic replay/submission rather than clearing during layout planning.
     pending_backing_resize: bool,
@@ -295,6 +296,25 @@ impl LayerCreationRequest {
 }
 
 impl LayerRenderer {
+    fn scratch_is_settled(
+        &self,
+        layer: usize,
+        index: usize,
+        dirty: &[HashSet<usize>],
+        replay: &SurfaceReplayCoordinator,
+    ) -> bool {
+        self.presentation_ready
+            && self.publication_ready
+            && !self.needs_initial_replay
+            && !self.pending_backing_resize
+            && !dirty
+                .get(layer)
+                .is_some_and(|indices| indices.contains(&index))
+            && !replay
+                .pending_replay_indices(layer)
+                .is_some_and(|mut ids| ids.any(|id| id == index))
+    }
+
     /// Create a renderer wrapper with its current tile geometry.
     pub fn new(
         key: String,
@@ -324,6 +344,7 @@ impl LayerRenderer {
             presentation_ready: false,
             deferred_submission: false,
             scratch_residency: ScratchResidency::Funded,
+            last_scratch_use: None,
             pending_backing_resize: false,
             publication_ready: false,
         }
@@ -416,6 +437,16 @@ impl LayerRenderer {
 }
 
 impl LayerTarget {
+    // Cold or resized leases need real first paint. Screenshots of already
+    // displayed content also require an explicit GPU submission.
+    fn needs_unscoped_replay(&self) -> bool {
+        self.renderers.iter().any(|tile| {
+            !tile.presentation_ready
+                || tile.pending_backing_resize
+                || tile.renderer.needs_screenshot_submission()
+        })
+    }
+
     /// Create a layer target from physical surface renderers.
     pub fn new(mut renderers: Vec<LayerRenderer>, active: bool) -> Self {
         // Draw bindings remain surface-local. Share CPU geometry/resource caches as well as the
@@ -806,6 +837,8 @@ pub struct PaxGpuRenderer {
     layer_initialization_priority: Rc<dyn Fn(usize) -> i32>,
     layer_outside_viewport: Box<dyn Fn(usize) -> bool>,
     borrowed_surface_scratch: Option<Box<dyn Fn(usize, &str) -> Option<bool>>>,
+    idle_scratch_budget: Option<u64>,
+    last_scratch_sweep: Option<web_time::Instant>,
     pending_scratch_layers: RefCell<HashSet<usize>>,
     surface_ready_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
     changed_layers: Rc<RefCell<Vec<usize>>>,
@@ -931,6 +964,8 @@ impl PaxGpuRenderer {
             layer_initialization_priority: Rc::new(|_| 0),
             layer_outside_viewport: Box::new(|_| false),
             borrowed_surface_scratch: None,
+            idle_scratch_budget: None,
+            last_scratch_sweep: None,
             pending_scratch_layers: Default::default(),
             surface_ready_callback: Default::default(),
             changed_layers: Default::default(),
@@ -985,6 +1020,71 @@ impl PaxGpuRenderer {
         self
     }
 
+    /// Set a soft byte budget for primary tile attachments. Recently presented
+    /// tiles can exceed it. Quiescent tiles keep their displayed pixels and
+    /// retained drawings when the renderer releases their private attachments.
+    pub fn with_idle_surface_scratch_budget(mut self, bytes: Option<u64>) -> Self {
+        self.idle_scratch_budget = bytes;
+        self
+    }
+
+    fn trim_idle_surface_scratch(&mut self, budget: u64, now: web_time::Instant) {
+        use pax_gpu::render_backend::SurfaceScratchRelease;
+        use std::time::Duration;
+        if self
+            .last_scratch_sweep
+            .is_some_and(|last| now - last < Duration::from_millis(500))
+        {
+            return;
+        }
+        self.last_scratch_sweep = Some(now);
+        let mut states = self.backends.borrow_mut();
+        let dirty = self.dirty_render_surfaces.borrow();
+        let replay = self.surface_replay.borrow();
+        let mut resident = 0;
+        let mut cold = Vec::new();
+        for (layer, state) in states.iter().enumerate() {
+            let RenderLayerState::Ready((target, _)) = state else {
+                continue;
+            };
+            for (index, tile) in target.renderers.iter().enumerate() {
+                let bytes = tile.renderer.surface_scratch_bytes();
+                resident += bytes;
+                let Some(last) = tile.last_scratch_use else {
+                    continue;
+                };
+                if bytes != 0
+                    && now - last >= Duration::from_secs(2)
+                    && target.active
+                    && !target.needs_replay
+                    && !tile.deferred_submission
+                    && tile.scratch_is_settled(layer, index, &dirty, &replay)
+                {
+                    cold.push((last, layer, index, bytes));
+                }
+            }
+        }
+        if resident <= budget {
+            return;
+        }
+        cold.sort_unstable();
+        for (_, layer, index, bytes) in cold {
+            let RenderLayerState::Ready((target, _)) = &mut states[layer] else {
+                unreachable!()
+            };
+            if target.renderers[index]
+                .renderer
+                .try_release_surface_scratch()
+                == SurfaceScratchRelease::Released
+            {
+                resident -= bytes;
+                if resident <= budget {
+                    break;
+                }
+            }
+        }
+    }
+
     fn note_pending_scratch(&self, layer: usize, tile: &LayerRenderer) {
         if tile.scratch_residency == ScratchResidency::PendingRelease && tile.publication_ready {
             self.pending_scratch_layers.borrow_mut().insert(layer);
@@ -1027,16 +1127,7 @@ impl PaxGpuRenderer {
                 // its deferred submission survive dropping GPU scratch.
                 if !target.active
                     || target.needs_replay
-                    || tile.needs_initial_replay
-                    || !tile.presentation_ready
-                    || !tile.publication_ready
-                    || tile.pending_backing_resize
-                    || dirty
-                        .get(layer)
-                        .is_some_and(|indices| indices.contains(&index))
-                    || replay
-                        .pending_replay_indices(layer)
-                        .is_some_and(|mut ids| ids.any(|id| id == index))
+                    || !tile.scratch_is_settled(layer, index, &dirty, &replay)
                 {
                     continue;
                 }
@@ -1706,6 +1797,7 @@ impl PaxGpuRenderer {
                     }
                 }
             }
+            let presented_at = self.idle_scratch_budget.map(|_| web_time::Instant::now());
             for index in &present_indices {
                 if let Some(renderer) = target.renderers.get_mut(*index) {
                     #[cfg(all(debug_assertions, not(target_arch = "wasm32")))]
@@ -1715,6 +1807,7 @@ impl PaxGpuRenderer {
                         super::preparation_diagnostics::Stage::Present,
                     );
                     renderer.renderer.present_deferred_frame();
+                    renderer.last_scratch_use = presented_at;
                     drop(preparation_timing);
                     renderer.presentation_ready = true;
                     self.note_pending_scratch(layer, renderer);
@@ -1874,6 +1967,14 @@ impl PaxGpuRenderer {
         let mut replay = std::mem::take(&mut *replay_layers);
         replay.sort_unstable();
         replay.dedup();
+        if include_lower_priorities && self.prepare_surface_content {
+            // A confirmed park disables preparation. Reactivation explicitly
+            // queues the current leases, including any newly installed ones.
+            let states = self.backends.borrow();
+            replay.retain(|&layer| {
+                !matches!(states.get(layer), Some(RenderLayerState::Ready((target, _))) if !target.active)
+            });
+        }
         let global = include_lower_priorities || {
             let states = self.backends.borrow();
             replay.iter().any(|&layer| {
@@ -2022,9 +2123,13 @@ impl PaxGpuRenderer {
                                     })
                                     .count(),
                             );
-                            self.surface_replay
-                                .borrow_mut()
-                                .remap_surfaces(layer_index, &order);
+                            let retired_last_replay = {
+                                let mut replay = self.surface_replay.borrow_mut();
+                                let had_replay =
+                                    replay.pending_replay_indices(layer_index).is_some();
+                                replay.remap_surfaces(layer_index, &order);
+                                had_replay && replay.pending_replay_indices(layer_index).is_none()
+                            };
                             if let Some(dirty) =
                                 self.dirty_render_surfaces.borrow_mut().get_mut(layer_index)
                             {
@@ -2035,6 +2140,16 @@ impl PaxGpuRenderer {
                                     .collect();
                             }
                             retain_surfaces(&mut target.renderers, order);
+                            // Deferral leaves a layer notification behind. Once the last
+                            // incoming lease is gone it must not replay all survivors.
+                            if self.prepare_surface_content
+                                && retired_last_replay
+                                && !target.needs_unscoped_replay()
+                            {
+                                self.replay_layers
+                                    .borrow_mut()
+                                    .retain(|&id| id != layer_index);
+                            }
                         }
                         if target.renderers.len() < layout.surfaces.len()
                             && target.failed_layout.as_ref() != Some(&layout)
@@ -2321,6 +2436,9 @@ impl RenderContext for PaxGpuRenderer {
                 ctx.finish_render_turn(self.render_frame);
             }
             self.release_borrowed_scratch(false);
+            if let Some(budget) = self.idle_scratch_budget {
+                self.trim_idle_surface_scratch(budget, web_time::Instant::now());
+            }
         }
     }
     fn is_gpu(&self) -> bool {
@@ -2362,6 +2480,11 @@ impl RenderContext for PaxGpuRenderer {
             return i32::MAX;
         };
         let layout = provider();
+        if self.prepare_surface_content && (!target.active || !layout.active) {
+            // Keep a live selection shelved when the host moved before refresh.
+            // A fast reversal can restore its rank on the same physical target.
+            return i32::MAX;
+        }
         if let Some(indices) = self.targeted_replay_scope(layer) {
             replay_identity_priority(
                 &layout,

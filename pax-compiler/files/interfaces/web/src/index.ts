@@ -99,6 +99,7 @@ export interface ApplicationSurface extends MountedApp {
     readonly chassis: PaxChassisWeb | null;
     reveal(): boolean;
     enableInput(): boolean;
+    finishLoaderExit(): void;
     publish(): boolean;
     presentationReady(): boolean;
 }
@@ -225,6 +226,7 @@ const frameScheduler = new FrameScheduler(globallySuspended);
  * elapsed-time-based animations can advance to the current time on resume.
  */
 function setSuspended(suspended: boolean) {
+    suspended ||= liveSession?.loaderExited === true;
     if (suspended) cooperativeRender?.invalidate();
     frameScheduler.setSuspended(suspended);
     if (!suspended) startupScheduler?.request();
@@ -256,6 +258,7 @@ class MountSession implements MountedApp {
     private closing = false;
     private starting = true;
     private presentationStarted = false;
+    loaderExited = false;
     private startupFailure?: {reason: unknown};
     private abort = () => this.close();
     private pump: (() => number) | null = null;
@@ -268,6 +271,17 @@ class MountSession implements MountedApp {
         });
     }
     readonly region: HTMLDivElement;
+    finishLoaderExit() {
+        if (!this.options.loader || this.closing || this.loaderExited) return;
+        // The coordinator owns this instance through handoff. A global
+        // resume must only wake hosts that can still present a frame.
+        this.loaderExited = true;
+        setSuspended(true);
+        presentation?.dispose();
+        presentation = undefined;
+        currentChassis?.retire_loader_render_layers();
+        nativePool.layers.detachCanvases();
+    }
     constructor(readonly options: ApplicationOptions) {
         this.closed = new Promise(resolve => { this.acknowledge = resolve; });
         this.prepared = new Promise((resolve, reject) => {

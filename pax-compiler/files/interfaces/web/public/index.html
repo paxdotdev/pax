@@ -25,9 +25,17 @@
         <script>
             if (window.Pax && typeof window.Pax.init_web === 'function') {
                 const cartridgeUrl = new URL("pax-cartridge", document.baseURI);
-                window.Pax.init_web({ element: document.getElementById("mount"), cartridgeUrl: cartridgeUrl.href, pageScroll: true, documentRouting: true })
+                const lifetime = new AbortController();
+                addEventListener("pagehide", event => {
+                    if (!event.persisted) lifetime.abort();
+                });
+                window.Pax.init_web({ element: document.getElementById("mount"), cartridgeUrl: cartridgeUrl.href, pageScroll: true, documentRouting: true, signal: lifetime.signal })
                     .then(app => { window.paxApp = app; })
-                    .catch(error => console.error("Pax initialization failed", error));
+                    .catch(error => {
+                        if (!lifetime.signal.aborted || error !== lifetime.signal.reason) {
+                            console.error("Pax initialization failed", error);
+                        }
+                    });
             } else {
                 console.error("Pax cartridge failed to load or was malformed.");
             }

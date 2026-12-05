@@ -81,9 +81,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
     const draw = () => { calls.render++; time += renderCost; duringRender?.(); return {
         pending: exhausted || warm, visible_pending: exhausted, allowance_exhausted: exhausted}; };
     const chassis = {set_property_waker() {},
-        configure_admission_resumption() {}, configure_visible_groups() {},
-        enable_indexed_mounts() { admissionSetup.push('mounts'); },
-        share_viewport_demand() { admissionSetup.push('shared'); },
+        prepare_background_mounting() { admissionSetup.push('prepared'); },
         configure_projected_heights(enabled) { admissionSetup.push(['heights', enabled]); },
         web_submission_fence: () => webGpu ? 1n : undefined,
         web_submission_complete: () => gpuReady,
@@ -117,7 +115,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
 test('first-viewport WebGPU apps share demand on ordinary and legacy preview URLs', () => {
     const early = {holdPresentation: true, loaderExit: 'first_viewport'};
     for (const search of ['', '?pax_mount_policy=indexed', '?pax_mount_policy=shared-wait&pax_early_height=0']) {
-        assert.deepEqual(harness(search, true, early).admissionSetup, ['mounts', 'shared']);
+        assert.deepEqual(harness(search, true, early).admissionSetup, ['prepared']);
     }
     assert.deepEqual(harness('', false, early).admissionSetup, []);
     assert.deepEqual(harness('', true, {...early, loaderExit: 'full_mount'}).admissionSetup, []);

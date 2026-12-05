@@ -744,7 +744,7 @@ impl PaxEngine {
         state.measure_selection = measure;
         state.admission_view = None;
         state.rank_stats = Default::default();
-        self.runtime_context.admission_changes.borrow_mut().enabled = mode != 0;
+        self.runtime_context.admission_changes.borrow_mut().retained_ranks = mode != 0;
     }
 
     /// Snapshot cumulative selection work without disturbing queue order.
@@ -1539,6 +1539,98 @@ mod tests {
             }
         }
         panic!("startup did not reach a presentation checkpoint");
+    }
+
+    #[test]
+    fn parked_surface_releases_publication_and_the_next_mount_grant() {
+        use crate::engine::layer_surface::{
+            LayerSurfaceEntry, LayerSurfaceLayout, LayerSurfaceSize,
+        };
+        use crate::engine::pax_gpu_render_context::{LayerTarget, PaxGpuRenderer};
+        use crate::engine::surface_work::{RenderWorkState, SurfaceWorkBudget};
+        use pax_runtime_api::RenderContext;
+
+        let mut engine = new_engine();
+        let ctx = Rc::clone(&engine.runtime_context);
+        let _graph = ctx.property_graph.enter();
+        engine.hold_presentation();
+        engine.mount_root_component(component(vec![
+            box_at(0., vec![]),
+            box_at(
+                1000.,
+                (0..8)
+                    .map(|_| component(vec![]) as Rc<dyn InstanceNode>)
+                    .collect(),
+            ),
+        ]));
+        assert!(reach_checkpoint(&mut engine).pending);
+        assert!(engine.begin_background_mounting());
+        engine.publish_presentation();
+        engine.tick();
+        let mounts = || {
+            CALLS.with_borrow(|events| events.iter().filter(|(event, _)| *event == "mount").count())
+        };
+        let mounted = mounts();
+
+        let advertised = Rc::new(std::cell::Cell::new(false));
+        let installed = Rc::clone(&advertised);
+        let mut renderer = PaxGpuRenderer::new(move |_, _| {
+            let installed = Rc::clone(&installed);
+            Box::pin(async move {
+                let provider: std::pin::Pin<Box<dyn Fn() -> LayerSurfaceLayout>> =
+                    Box::pin(move || LayerSurfaceLayout {
+                        active: false,
+                        surfaces: installed
+                            .get()
+                            .then(|| LayerSurfaceEntry {
+                                key: "parked".into(),
+                                host_signature: "g1".into(),
+                                origin_x: 0.,
+                                origin_y: 0.,
+                                replay_priority: -20,
+                                surface: LayerSurfaceSize {
+                                    logical_width: 1.,
+                                    logical_height: 1.,
+                                    surface_width: 1,
+                                    surface_height: 1,
+                                    dpr: [1., 1.],
+                                },
+                            })
+                            .into_iter()
+                            .collect(),
+                    });
+                Some((LayerTarget::new(Vec::new(), false), provider))
+            })
+        })
+        .with_surface_content_preparation();
+        ctx.layer_count.set(1);
+        renderer.resize_layers_to(1, Default::default());
+        assert!(renderer.start_surface_initialization(i32::MAX));
+        assert_eq!(renderer.take_ready_canvas_layers(), vec![0]);
+        advertised.set(true);
+        renderer.defer_surface_replay(0);
+        let mut state = RenderWorkState::default();
+        state.begin(1);
+        let mut budget = SurfaceWorkBudget::new(2.);
+        for _ in 0..16 {
+            let report =
+                engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+            // The cooperative Web host offers a post-submission mount grant only
+            // after visible work is settled and can be sealed.
+            if !report.visible_pending && report.blocker.is_none() {
+                let mut clock = 0.;
+                engine.service_background_mounts(2., || {
+                    clock += 0.1;
+                    clock
+                });
+                engine.tick();
+            }
+        }
+        assert!(
+            mounts() > mounted,
+            "post-submission admission must mount deferred children"
+        );
+        assert!(renderer.take_settled_surface_replays().is_empty());
     }
 
     #[test]
@@ -2713,6 +2805,10 @@ mod tests {
         ctx.set_scroller_surface_state(1, original);
         assert!(ctx.admission_changes.borrow().scroller_lifetimes.is_none());
         engine.enable_indexed_mounts(0.);
+        let revision = ctx.admission_changes.borrow().revision;
+        ctx.admission_ancestry_changed();
+        assert_eq!(ctx.admission_changes.borrow().revision, revision + 1);
+        assert!(!ctx.admission_changes.borrow().retained_ranks);
         let changed = || {
             ctx.admission_changes
                 .borrow()
@@ -2763,7 +2859,6 @@ mod tests {
             ));
             assert!(reach_checkpoint(&mut engine).pending);
             assert!(engine.begin_background_mounting());
-            engine.configure_admission_resumption(1, false);
             if indexed {
                 engine.enable_indexed_mounts(0.);
                 engine.observe_mount_hosts(
@@ -2773,6 +2868,8 @@ mod tests {
                     &[],
                     250.,
                 );
+            } else {
+                engine.configure_admission_resumption(1, false);
             }
             engine.prioritize_background_owners();
             engine.publish_presentation();
@@ -2955,7 +3052,7 @@ mod tests {
                 assert_eq!(stats.choices, stats.checked_choices);
             }
             engine.unmount();
-            assert!(!engine.runtime_context.admission_changes.borrow().enabled);
+            assert!(!engine.runtime_context.admission_changes.borrow().retained_ranks);
             let mut calls = CALLS.with_borrow(|c| c.clone());
             for (_, id) in &mut calls {
                 *id -= root.id.to_u32();

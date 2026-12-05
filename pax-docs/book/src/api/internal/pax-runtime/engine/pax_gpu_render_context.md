@@ -110,6 +110,13 @@ Supplies the current optional-residency decision for a physical tile's layer and
 Return `Some(true)` when the backing borrows beyond its ordinary allowance.
 A pending host observation returns `None` and preserves the previous decision.
 
+##### `with_idle_surface_scratch_budget`
+<pre><code class="api-signature language-rust ignore">pub fn with_idle_surface_scratch_budget(self, bytes: Option&lt;u64&gt;) -&gt; Self</code></pre>
+
+Set a soft byte budget for primary tile attachments. Recently presented
+tiles can exceed it. Quiescent tiles keep their displayed pixels and
+retained drawings when the renderer releases their private attachments.
+
 ##### `with_layer_initialization_priority`
 <pre><code class="api-signature language-rust ignore">pub fn with_layer_initialization_priority(self, priority: impl Fn(usize) -&gt; i32 + &#39;static) -&gt; Self</code></pre>
 

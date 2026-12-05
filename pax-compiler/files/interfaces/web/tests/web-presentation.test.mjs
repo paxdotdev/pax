@@ -42,6 +42,10 @@ function harness(onApply = () => {}, groups, arm = true, text) {
             };
             listeners.get('pax-tile-submission')({target: this, detail: {snapshot}});
         }
+        submitClear() {
+            listeners.get('pax-tile-submission')({target: this, paxTransparentClear: true,
+                detail: {get snapshot() { throw new Error('transparent pixels were copied'); }}});
+        }
     }
     const module = {exports: {}};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code,
@@ -84,6 +88,36 @@ test('a ready ordinary frame publishes at seal and gives the foreground its fenc
     assert.deepEqual(log, ['TextUpdate', 'draw hero', 'input']);
     assert.ok(owner.settled());
     assert.deepEqual(log.slice(3), ['ButtonUpdate', 'input']);
+});
+
+test('a submitted clear retires previous ink with native and input publication', async () => {
+    const {canvas, owner, state, log} = harness();
+    canvas.submit('initial');
+    owner.settled();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    const previous = canvas.front;
+    owner.finishTurn();
+
+    state.fence++;
+    canvas.submitClear();
+    await Promise.resolve();
+    owner.receive([{TextUpdate: {id: 4}}]);
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    assert.equal(previous.isConnected, true);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(previous.isConnected, false);
+    assert.deepEqual(log.slice(-2), ['TextUpdate', 'input']);
+    owner.finishTurn();
+
+    canvas.submitClear();
+    canvas.submit('replacement');
+    await Promise.resolve();
+    owner.settled();
+    assert.deepEqual(log.slice(-2), ['draw replacement', 'input']);
+    assert.equal(canvas.front.isConnected, true);
 });
 
 test('a coverage change during input capture repairs the same native prefix before publishing', () => {

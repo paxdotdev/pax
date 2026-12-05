@@ -133,6 +133,7 @@ export class NativeElementPool {
     private textFlushQueued = false;
     private textStates = new Map<number, InitialTextPresentation>();
     textFeedbackRevision = 0;
+    private textLayoutValidFrom = 0;
     coherentInitialText = false;
     private pendingTextPresentation = new Map<number, InitialTextPresentation>();
     registeredFontFaces: Set<string>;
@@ -163,6 +164,9 @@ export class NativeElementPool {
                 // Fallback metrics still settle hidden layout while fonts load.
                 if (!state || this.nodesLookup.get(id) !== node) continue;
                 const {width, height} = entry.contentRect;
+                // A revised intrinsic row can move other leaves behind a held
+                // frame. Their earlier first-paint receipts then need a newer pose.
+                if (state.previouslyMeasured) this.textLayoutValidFrom = feedbackRevision;
                 const generation = state.measuredSize(feedbackRevision);
                 if (generation != null) {
                     this.chassis.interrupt({TextMeasurementResponse: {id, generation, width, height}}, undefined);
@@ -175,6 +179,7 @@ export class NativeElementPool {
             if (resizeRequests.length) {
                 this.chassis.interrupt({ChassisResizeRequestCollection: resizeRequests}, undefined);
             }
+            this.recordMeasuredTextLayout(feedbackRevision);
             this.requestTextFrame();
         });
     }
@@ -1401,20 +1406,38 @@ export class NativeElementPool {
         return true;
     }
 
+    private recordMeasuredTextLayout(revision: number) {
+        if (!this.coherentInitialText || !this.pendingTextPresentation.size) return;
+        // The entire observer delivery has reached the engine. A still-unmeasured
+        // intrinsic row can move its siblings, even when their own metrics exist.
+        for (const [id, state] of this.textStates) {
+            if (state.startupReady) continue;
+            const node = this.nodesLookup.get(id)!;
+            if (node.style.width === 'auto' || node.style.height === 'auto') return;
+        }
+        for (const state of this.pendingTextPresentation.values()) {
+            state.recordMeasuredLayout(revision, this.textLayoutValidFrom);
+        }
+    }
+
     publishInitialText(revision: number | undefined) {
         if (revision === undefined || !this.pendingTextPresentation.size) return;
         const allCurrent = revision === this.textFeedbackRevision && this.startupTextReady();
         for (const [id, state] of this.pendingTextPresentation) {
             const node = this.nodesLookup.get(id)!;
             if (state.onPresent || node.hasAttribute('data-pax-group-parked')) continue;
+            let settled = allCurrent;
             if (node.style.width === 'auto' || node.style.height === 'auto') {
                 if (!state.measuredThrough(revision)) continue;
+                // New text created by this publication cannot retroactively
+                // invalidate a measured pose. Later feedback owns a later scene.
+                settled ||= state.measuredLayoutIn(this.textLayoutValidFrom, revision);
             } else if (!allCurrent || !node.style.transform || !hasFixedTextBoxAndContent(node)) {
                 // A fixed box can still follow an intrinsic row. Leave it on the
                 // ordinary path until a published pose consumes current feedback.
                 continue;
             }
-            if (state.afterFrame(allCurrent)) {
+            if (state.afterFrame(settled)) {
                 node.style.visibility = "";
                 this.pendingTextPresentation.delete(id);
             }
@@ -1502,7 +1525,10 @@ export class NativeElementPool {
         const id = patch.id!;
         const state = this.textStates.get(id)!;
         state.updated = true;
-        if (patch.measure_generation != null) state.requestMeasurement(patch.measure_generation);
+        if (patch.measure_generation != null) {
+            if (state.previouslyMeasured) this.textLayoutValidFrom = this.textFeedbackRevision + 1;
+            state.requestMeasurement(patch.measure_generation);
+        }
         if (patch.style?.font) state.font = patch.style.font.getTextLoader();
         if (patch.style_link?.font) state.linkFont = patch.style_link.font.getTextLoader();
         this.applyLeafPlacement(leaf, patch);
@@ -1643,6 +1669,10 @@ export class NativeElementPool {
             }
             this.requestTextFrame();
         });
+        if (!state.fontsReady && state.previouslyMeasured &&
+            (leaf.style.width === 'auto' || leaf.style.height === 'auto')) {
+            this.textLayoutValidFrom = this.textFeedbackRevision + 1;
+        }
     }
 
     textDelete(id: number) {

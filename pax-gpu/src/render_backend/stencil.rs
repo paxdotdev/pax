@@ -704,6 +704,20 @@ impl StencilRenderer {
         self.stencil_layer
     }
 
+    pub(super) fn attachment_bytes(&self) -> u64 {
+        if self.attachment.get().is_none() {
+            return 0;
+        }
+        // Depth24PlusStencil8 has no single copyable aspect. Budget its nominal
+        // packed storage; the driver's actual allocation can be larger.
+        let bytes = match super::STENCIL_FORMAT {
+            wgpu::TextureFormat::Stencil8 => 1,
+            wgpu::TextureFormat::Depth24PlusStencil8 => 4,
+            _ => unreachable!("unsupported Pax stencil format"),
+        };
+        u64::from(self.width) * u64::from(self.height) * u64::from(self.sample_count) * bytes
+    }
+
     #[cfg(test)]
     pub(super) fn has_attachment(&self) -> bool {
         self.attachment.get().is_some()

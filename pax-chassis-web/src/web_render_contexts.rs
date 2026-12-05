@@ -492,6 +492,7 @@ fn get_gpu_render_context(
         })
     })
     .with_surface_content_preparation()
+    .with_idle_surface_scratch_budget(surface_policy.idle_surface_scratch_budget())
     .with_borrowed_surface_scratch_policy(move |layer, key| {
         scratch_plan.borrow().surface_borrows_scratch(layer, key)
     })
@@ -563,7 +564,13 @@ fn query_layer_canvas_targets(
             report_density_fallback(&canvas, &surface, max_surface_dimension);
             Some(LayerCanvasTarget {
                 key: s.key.clone(),
-                host_signature: canvas_host_signature(&canvas),
+                // installed_canvas validated both fields against the physical
+                // lease in this same synchronous selection.
+                host_signature: canvas_assignment_signature(
+                    &canvas,
+                    &s.host_signature,
+                    &s.generation,
+                ),
                 canvas,
                 origin_x: s.left as f32,
                 origin_y: s.top as f32,
@@ -640,6 +647,16 @@ thread_local! {
 }
 
 fn canvas_host_signature(canvas: &HtmlCanvasElement) -> String {
+    canvas_assignment_signature(
+        canvas,
+        &canvas_host_owner_signature(canvas),
+        &canvas
+            .get_attribute("data-surface-generation")
+            .unwrap_or_default(),
+    )
+}
+
+fn canvas_assignment_signature(canvas: &HtmlCanvasElement, owner: &str, lease: &str) -> String {
     let generation = CANVAS_GENERATIONS.with(|(generations, next)| {
         let object: &js_sys::Object = canvas.unchecked_ref();
         if let Some(generation) = generations.get(object).as_f64() {
@@ -653,14 +670,7 @@ fn canvas_host_signature(canvas: &HtmlCanvasElement) -> String {
         generations.set(object, &JsValue::from_f64(generation as f64));
         generation as f64
     });
-    format!(
-        "{}|surface:{}|lease:{}",
-        canvas_host_owner_signature(canvas),
-        generation,
-        canvas
-            .get_attribute("data-surface-generation")
-            .unwrap_or_default(),
-    )
+    format!("{owner}|surface:{generation}|lease:{lease}")
 }
 
 fn canvas_host_owner_signature(canvas: &HtmlCanvasElement) -> String {

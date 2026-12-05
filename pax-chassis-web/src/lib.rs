@@ -2031,8 +2031,21 @@ impl PaxChassisWeb {
             .collect();
         js_value_serde::to_value(&ids)
     }
+    pub fn prepare_background_mounting(&self, at: f64) {
+        let engine = self.engine.borrow();
+        // Groups share spatial priority while each output can appear as soon as it is ready.
+        engine.runtime_context.configure_visible_groups(false);
+        engine.enable_indexed_mounts(at);
+        engine.share_viewport_demand();
+    }
+
     pub fn begin_background_mounting(&mut self) -> bool {
-        self.engine.borrow_mut().begin_background_mounting()
+        let mut engine = self.engine.borrow_mut();
+        if !engine.begin_background_mounting() {
+            return false;
+        }
+        engine.prioritize_background_owners();
+        true
     }
 
     pub fn service_background_mounts(&mut self, budget_ms: f64) -> bool {
@@ -2209,23 +2222,8 @@ impl PaxChassisWeb {
         Ok(js_value_serde::to_value(&decision))
     }
 
-    pub fn prioritize_background_owners(&self) {
-        self.engine.borrow().prioritize_background_owners();
-    }
-
-    pub fn configure_admission_resumption(&self, mode: u8, measure: bool) {
-        self.engine
-            .borrow()
-            .configure_admission_resumption(mode, measure);
-    }
     pub fn admission_rank_stats(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().admission_rank_stats())
-    }
-    pub fn configure_visible_groups(&self, park: bool) {
-        self.engine
-            .borrow()
-            .runtime_context
-            .configure_visible_groups(park);
     }
     pub fn ready_visible_groups(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().ordered_visible_groups())
@@ -2266,12 +2264,6 @@ impl PaxChassisWeb {
     }
     pub fn inspect_projected_heights(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().runtime_context.inspect_projected_heights())
-    }
-    pub fn enable_indexed_mounts(&self, at: f64) {
-        self.engine.borrow().enable_indexed_mounts(at);
-    }
-    pub fn share_viewport_demand(&self) {
-        self.engine.borrow().share_viewport_demand();
     }
     pub fn check_mount_selection(&self, limit: u32, stride: u32) {
         self.engine.borrow().check_mount_selection(limit, stride);

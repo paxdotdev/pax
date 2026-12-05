@@ -56,7 +56,11 @@ fn scroller(
 ) -> Rc<ComponentInstance> {
     let mut slot = args(Group::default(), CommonProperties::default(), vec![]);
     slot.prototypical_properties = PropertiesInit::Factory(Box::new(|_, _| {
-        Some(Rc::new(RefCell::new(Slot::default().to_pax_any())))
+        let slot = Slot {
+            is_remainder: LocalProperty::new(true),
+            ..Default::default()
+        };
+        Some(Rc::new(RefCell::new(slot.to_pax_any())))
     }));
     let host = ScrollerHostInstance::instantiate(args(
         ScrollerHost {

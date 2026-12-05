@@ -129,3 +129,25 @@ test('legacy mount retains standalone defaults while init_web keeps embedding de
     const embedded = await h.api.init_web({element: h.element, cartridgeUrl: '/app'});
     assert.equal(embedded.pageScroll, undefined); assert.equal(embedded.documentRouting, undefined);
 });
+
+test('the generated page keeps cached history alive and aborts a discarded document during startup', async () => {
+    const html = readFileSync(new URL('../public/index.html', import.meta.url), 'utf8');
+    const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+        .map(match => match[1]).find(script => script.includes('window.Pax.init_web'));
+    const listeners = new EventTarget(), errors = [], pending = deferred();
+    let signal;
+    vm.runInNewContext(script, {
+        window: {Pax: {init_web: options => { signal = options.signal; return pending.promise; }}},
+        document: {baseURI: 'https://example.test/', getElementById: () => ({})},
+        addEventListener: listeners.addEventListener.bind(listeners), URL, AbortController,
+        console: {error: (...args) => errors.push(args)},
+    });
+    const hide = persisted => listeners.dispatchEvent(Object.assign(new Event('pagehide'), {persisted}));
+    hide(true);
+    assert.equal(signal.aborted, false);
+    hide(false);
+    assert.equal(signal.aborted, true);
+    pending.reject(signal.reason);
+    await flush();
+    assert.deepEqual(errors, []);
+});

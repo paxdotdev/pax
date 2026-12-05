@@ -15,7 +15,13 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
     const controller = new AbortController();
-    const makeLoader = () => ({closed: Promise.resolve(), publish: () => true, close() { loaderClosed = true; }, chassis: {
+    const exitedLoaders = new Set();
+    const makeLoader = () => ({id: loaders, closed: Promise.resolve(), publish() { return !exitedLoaders.has(this.id); },
+        finishLoaderExit() {
+            assert.equal(elements[2].hidden, true);
+            assert.equal(exitedLoaders.has(this.id), false);
+            exitedLoaders.add(this.id);
+        }, close() { loaderClosed = true; }, chassis: {
         loading_update(phase) { phases.push(phase); },
         take_loading_request() { const request = action; action = undefined; return request; },
         begin_presentation_exit() { exits++; }, presentation_exit_complete: () => exitComplete,
@@ -58,7 +64,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         if (cancelOnFirstMount && applications.length === 1) action = 'cancel';
         return app;
     }}));
-    return {pending, controller, phases, applications, request(value) { action = value; },
+    return {pending, controller, phases, applications, exitedLoaders, request(value) { action = value; },
         loaderHidden: () => elements[2].hidden,
         setReady(value) { ready = value; }, setExitComplete(value) { exitComplete = value; },
         exits: () => exits, retired: () => retired, loaders: () => loaders, loaderClosed: () => loaderClosed,
@@ -120,10 +126,13 @@ test('first-viewport exit releases input while animation publication and init st
     assert.equal(h.exits(), 1);
     assert.equal(h.phases.at(-1), 'revealing');
     assert.equal(h.loaderHidden(), false, 'authored exit must finish before hiding the loader slot');
+    assert.equal(h.exitedLoaders.size, 0);
     assert.equal(h.applications[0].inputEnabled, false);
     let finished = false; h.pending.then(() => { finished = true; });
     h.setExitComplete(true); await h.frame();
     assert.equal(h.loaderHidden(), true, 'even a loader without a fade ends before the full mount');
+    assert.deepEqual([...h.exitedLoaders], [1]);
+    assert.equal(h.loaderClosed(), false);
     assert.equal(h.applications[0].inputEnabled, true);
     assert.equal(finished, false);
     assert.equal(h.applications[0].publishes, 0);

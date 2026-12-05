@@ -7,10 +7,10 @@
         <Text class="muted" id=card_subtitle anchor=0% y={100% - 24px} width={100% - 32px} height=18px>{movie.year + "   ·   " + movie.runtime + "   ·   " + movie.rating}</Text>
         if hover {
             <Group anchor=0% x={100% - 40px} y=10px width=30px height=30px>
-                <Text class="button_text" anchor=0% width=100% height=100%>+</Text>
-                <Ellipse class="image_control_surface" anchor=0% width=100% height=100%/>
+                <Text class="button_text" _raycastable=false anchor=0% width=100% height=100%>+</Text>
+                <Ellipse class="image_control_surface" _raycastable=false anchor=0% width=100% height=100%/>
             </Group>
-            <Rectangle class="card_hover" anchor=0% width=100% height=100% corner_radius=6/>
+            <Rectangle class="card_hover" _raycastable=false anchor=0% width=100% height=100% corner_radius=6/>
         }
         <Rectangle class="card_scrim" anchor=0% y={100% - 106px} width=100% height=108px/>
         if @gpu {

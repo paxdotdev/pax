@@ -229,6 +229,9 @@ When using `WgpuRenderer` directly, mask captures can share a retained drawing
 ID. Edits update both masks. Removing one capture leaves the other intact.
 Call `remove_node` before reusing a detached drawing’s ID for ordinary paint.
 
+WGPU can retain a tile’s displayed pixels when only the mask’s private drawing
+changes and the tile has no drawing that samples an alpha mask.
+
 Set `alpha=true` to reveal content according to the source's painted alpha.
 Opaque paint reveals fully, transparent paint hides, and partial alpha gives
 partial visibility. The source's RGB color is irrelevant: opaque black and

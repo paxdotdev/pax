@@ -137,6 +137,24 @@ function harness(capacity) {
     return {map, free, leased, layers, manager, misses: () => misses};
 }
 
+test('a hidden loader releases both displayed and prepared tile backings', () => {
+    const displayed = harness(1);
+    const prepared = harness(1);
+    displayed.manager.preparationLayers = prepared.layers;
+    for (const [view, name] of [[displayed, 'displayed'], [prepared, 'prepared']]) {
+        view.layers[1].setCanvasPlan(plan(surface(name)));
+        view.layers[1].syncCanvasLayout();
+        assert.ok(view.map.has(name));
+    }
+    displayed.manager.detachCanvases();
+    displayed.manager.detachCanvases();
+    for (const view of [displayed, prepared]) {
+        assert.equal(view.map.size, 0);
+        assert.equal(view.free.length, 1);
+        assert.ok(view.layers[1].native.parentElement);
+    }
+});
+
 test('retire across all layers and release GPU ownership before any replacement checkout', () => {
     const h = harness(2);
     h.layers[2].setCanvasPlan(plan(surface('survivor'), surface('old')));

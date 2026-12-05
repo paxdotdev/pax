@@ -285,6 +285,7 @@ impl InstanceNode for ImageInstance {
             .changed_listener
             .replace_with(LocalProperty::default());
         borrow_mut!(self.needs_to_load_data).remove(&id);
+        self.initial_load.borrow_mut().remove(&id);
     }
 
     fn resolve_local_coverage_path(&self, expanded_node: &ExpandedNode) -> Option<kurbo::BezPath> {
@@ -389,14 +390,11 @@ impl InstanceNode for ImageInstance {
             );
             rc.restore(scope.layer_id);
             did_draw = true;
-            self.initial_load
-                .borrow_mut()
-                .insert(expanded_node.id.clone());
         });
-        if did_draw && rc.end_node(scope.layer_id, scope.node_id) {
+        let recorded = rc.end_node(scope.layer_id, scope.node_id);
+        if recorded && did_draw {
+            self.initial_load.borrow_mut().insert(expanded_node.id);
             rtc.clear_canvas_node_dirty(&expanded_node.id);
-        } else {
-            let _ = rc.end_node(scope.layer_id, scope.node_id);
         }
     }
 

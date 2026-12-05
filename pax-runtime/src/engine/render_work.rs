@@ -396,11 +396,15 @@ impl PaxEngine {
                     .chain(state.pending_lighting_flushes.iter().copied())
                     .filter(|l| !state.attempted_layers.contains(l))
                     .collect();
-                layers.sort_by_key(|l| (rcs.ordinary_layer_priority(*l).unwrap_or(i32::MAX), *l));
+                layers.sort_unstable();
                 layers.dedup();
-                let visible = layers
-                    .first()
-                    .is_some_and(|l| rcs.ordinary_layer_priority(*l).is_some_and(|r| r <= 0));
+                // A priority read can inspect every installed DOM canvas on the
+                // layer. Sample once per candidate for this selection only.
+                let selected = layers
+                    .into_iter()
+                    .map(|layer| (layer, rcs.ordinary_layer_priority(layer)))
+                    .min_by_key(|(layer, rank)| (rank.unwrap_or(i32::MAX), *layer));
+                let visible = selected.is_some_and(|(_, rank)| rank.is_some_and(|r| r <= 0));
                 if !visible && rcs.submit_deferred_surface(true) {
                     // A scroll can expose a tile between service calls without
                     // dirtying any node in its logical layer.
@@ -429,7 +433,7 @@ impl PaxEngine {
                         break;
                     }
                 }
-                if let Some(&layer) = layers.first() {
+                if let Some((layer, rank)) = selected {
                     let ordinary_start = now_ms();
                     if visible {
                         state.urgent_complete = false;
@@ -441,9 +445,7 @@ impl PaxEngine {
                     // current paths are checked when they are actually selected.
                     let plan = if lighting_only {
                         Ok(None)
-                    } else if rcs.retains_canvas_nodes()
-                        && rcs.ordinary_layer_priority(layer).is_some()
-                    {
+                    } else if rcs.retains_canvas_nodes() && rank.is_some() {
                         self.build_layer_render_plan(layer)
                     } else {
                         Err("inseparable_layer")
@@ -462,7 +464,7 @@ impl PaxEngine {
                             if report.layer_draws.len() < 32 {
                                 report.layer_draws.push((
                                     layer,
-                                    rcs.ordinary_layer_priority(layer),
+                                    rank,
                                     nodes.len(),
                                     nodes
                                         .iter()

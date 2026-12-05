@@ -31,6 +31,7 @@ struct RecordingRenderer {
     in_flight: Vec<usize>,
     events: Vec<(&'static str, usize)>,
     ordinary_priorities: HashMap<usize, i32>,
+    ordinary_rank_reads: RefCell<Vec<usize>>,
     clip_depths: HashMap<usize, usize>,
     failed_flushes: HashSet<usize>,
     accepts_order_updates: bool,
@@ -142,6 +143,7 @@ impl RenderContext for RecordingRenderer {
         self.priorities.get(&layer).copied().unwrap_or(0)
     }
     fn ordinary_layer_priority(&self, layer: usize) -> Option<i32> {
+        self.ordinary_rank_reads.borrow_mut().push(layer);
         self.ordinary_priorities.get(&layer).copied()
     }
     fn can_retain_visible_frame(&self) -> bool {
@@ -841,6 +843,10 @@ fn cooperative_layers_yield_without_lifecycle_or_stale_selection() {
     assert_eq!(first.ordinary_drawn_layers, 1);
     assert_eq!(first.ordinary_flush_only_layers, 0);
     assert_eq!(renderer.events, [("draw", 1), ("submit", 1)]);
+    // The chosen layer's rank already describes the physical lease for this selection.
+    let queries = renderer.ordinary_rank_reads.borrow();
+    assert_eq!(queries.iter().filter(|&&layer| layer == 1).count(), 1);
+    drop(queries);
     assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[1].id));
     assert!(engine.runtime_context.is_canvas_dirty(&0));
     // A reversal changes the next selection, not a copied queue from first call.

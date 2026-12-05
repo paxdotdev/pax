@@ -560,6 +560,11 @@ Queue a filled vector path with material response, opacity, and optional smoothi
 
 Queue a filled vector path with an extra opacity multiplier.
 
+##### `needs_screenshot_submission`
+<pre><code class="api-signature language-rust ignore">pub fn needs_screenshot_submission(&amp;self) -&gt; bool</code></pre>
+
+True until the next GPU submission records a requested screenshot.
+
 ##### `new`
 <pre><code class="api-signature language-rust ignore">pub fn new(render_backend: <a href="../../../api/internal/pax-gpu/render_backend.md#renderbackend">RenderBackend</a>&lt;&#39;w&gt;) -&gt; Self</code></pre>
 
@@ -682,6 +687,12 @@ Queue a stroked vector path with an extra opacity multiplier.
 <pre><code class="api-signature language-rust ignore">pub fn submit_command_buffers(&amp;self, command_buffers: CommandBatch)</code></pre>
 
 Submit a batch from this GPU context, then release its retired attachments.
+
+##### `surface_scratch_bytes`
+<pre><code class="api-signature language-rust ignore">pub fn surface_scratch_bytes(&amp;self) -&gt; u64</code></pre>
+
+Nominal bytes in this tile's primary color samples and depth/stencil attachment.
+A displayed image and retained scene can survive release of these attachments.
 
 ##### `surface_size`
 <pre><code class="api-signature language-rust ignore">pub fn surface_size(&amp;self) -&gt; (u32, u32)</code></pre>

@@ -259,7 +259,7 @@ impl RetainedRanks {
 
 #[derive(Default)]
 pub(crate) struct AdmissionChanges {
-    pub(crate) enabled: bool,
+    pub(crate) retained_ranks: bool,
     pub(crate) revision: u64,
     forget: Vec<u32>,
     // Exists only while the indexed startup selector can use an unpublished host.
@@ -268,13 +268,14 @@ pub(crate) struct AdmissionChanges {
 impl RuntimeContext {
     pub(crate) fn admission_ancestry_changed(&self) {
         let mut c = self.admission_changes.borrow_mut();
-        if c.enabled {
+        // The index also caches ancestry, even when the legacy rank cache is absent.
+        if c.retained_ranks || c.scroller_lifetimes.is_some() {
             c.revision += 1;
         }
     }
     pub(crate) fn forget_admission_owner(&self, id: u32) {
         let mut c = self.admission_changes.borrow_mut();
-        if c.enabled {
+        if c.retained_ranks {
             c.forget.push(id);
         }
     }

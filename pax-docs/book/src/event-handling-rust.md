@@ -707,6 +707,12 @@ for projected [3D surfaces](2d-and-3d.md#rotating-flat-surfaces-in-3d).
 A transform or camera change does not itself generate a pointer move or change
 an existing capture target.
 
+A decorative hover highlight can set `_raycastable=false` so it does not
+intercept the release of a pointer pressed on the content beneath it. A UI
+handler that writes with `self.size.local().set(width)` can synchronously read
+the resulting layout bounds. A shared `self.size.set(width)` reaches layout
+when the UI graph imports the write.
+
 `ctx.raycast(point, false)` returns hits at a window-space point, front to back,
 without dispatching events or acquiring capture. Zero opacity alone does not
 disable input; use `_raycastable=false`. Raycasts respect clipping and
@@ -741,6 +747,11 @@ end a drag on `@mouse_out`.
 Release or cancellation ends capture. Unmounting the target discards the
 remaining sequence. A click requires a matching press and release over the
 same node; releasing over another control does not activate it.
+
+When a clickable card adds a highlight on hover, mark the decorative shape
+`_raycastable=false`. A highlight can appear between mouse-down and mouse-up
+even while the pointer stays still. Keeping it out of hit testing lets both
+events reach the same artwork or title underneath.
 
 On web, a press on painted content covering a native control belongs to the
 painted content for the whole gesture, even if that content closes before release.

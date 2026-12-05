@@ -129,6 +129,11 @@ impl BrowserSurfacePolicy {
         !self.phone_webkit
     }
 
+    pub(crate) fn idle_surface_scratch_budget(self) -> Option<u64> {
+        (self.ios_webkit && !self.phone_webkit && !self.use_cpu_fallback)
+            .then_some(512 * 1024 * 1024)
+    }
+
     pub(crate) fn limit_speculation(self) -> bool {
         self.phone_webkit && !self.use_cpu_fallback
     }
@@ -295,6 +300,7 @@ mod tests {
         assert!(!policy.use_cpu_fallback());
         assert!(!policy.defer_transient_root_host_surfaces(1));
         assert!(!policy.allow_multisampling());
+        assert_eq!(policy.idle_surface_scratch_budget(), None);
         assert!(policy.limit_speculation());
         assert_eq!(
             policy.effective_max_surface_dimension(1, u32::MAX),
@@ -344,6 +350,7 @@ mod tests {
             assert!(!gpu.use_cpu_fallback());
             assert!(!gpu.limit_speculation());
             assert!(gpu.allow_multisampling());
+            assert_eq!(gpu.idle_surface_scratch_budget(), Some(512 * 1024 * 1024));
             assert_eq!(gpu.effective_max_surface_dimension(1, 8192), 2048);
             assert!(BrowserSurfacePolicy::for_navigator(ua, 5, false).use_cpu_fallback());
         }

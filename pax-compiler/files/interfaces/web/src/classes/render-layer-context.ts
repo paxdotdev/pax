@@ -466,6 +466,11 @@ export class RenderLayerManager {
         })
     }
 
+    detachCanvases() {
+        for (const layer of this.layers ?? []) layer.detachCanvases();
+        for (const layer of this.preparationLayers) layer.detachCanvases();
+    }
+
     cleanUp(){
         for (const layer of this.preparationLayers ?? []) layer.detachCanvases();
         this.preparationLayers = [];

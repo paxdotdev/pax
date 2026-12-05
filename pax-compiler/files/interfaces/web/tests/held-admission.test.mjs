@@ -8,8 +8,7 @@ const source = readFileSync(new URL('../src/utils/background-admission.ts', impo
 
 test('a held submission lends bounded time across refreshes and settlement repays the debt', () => {
     const grants = [], module = {exports: {}};
-    let now = 0, pendingInput = false, legal = true, extra = 0, viewportRequests = 0;
-    let parkVisibleGroups;
+    let now = 0, pendingInput = false, legal = true, extra = 0, begins = 0;
     const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, require: () => ({sharedWorkBudget}),
@@ -17,26 +16,24 @@ test('a held submission lends bounded time across refreshes and settlement repay
         navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {},
-        configure_visible_groups(park) { parkVisibleGroups = park; },
-        prioritize_background_owners() { viewportRequests++; },
-        enable_indexed_mounts() {}, share_viewport_demand() {},
-        begin_background_mounting: () => true, admission_can_continue: () => legal,
+        prepare_background_mounting(at) { assert.equal(at, now); },
+        begin_background_mounting() { begins++; return true; },
+        admission_can_continue: () => legal,
         service_background_mounts(n) { grants.push(n); now += n + extra; return true; },
     };
     const admission = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {});
-    assert.equal(parkVisibleGroups, false, 'keep groups for scheduling and present ready output');
+    assert.equal(begins, 0);
     admission.begin();
     assert.equal(admission.observedScroll(17, false), false);
-    assert.equal(viewportRequests, 1, 'parked work uses the revealed viewport before any scroll');
+    assert.equal(begins, 1, 'background mounting begins at reveal, before any scroll');
     admission.enableInput(); admission.frame(1, now);
     admission.observedScroll(17, false); admission.observedScroll(18, false);
-    assert.equal(viewportRequests, 1, 'nested offsets use the existing spatial order');
+    assert.equal(begins, 1, 'nested offsets do not restart background mounting');
     admission.waitingForSubmission();
     assert.deepEqual(grants, [], 'programmatic movement keeps the foreground animation allowance');
     assert.equal(admission.observedScroll(4, true), true, 'the host can stop tracking first exposure');
     assert.equal(admission.observedScroll(17, false), true);
-    assert.equal(viewportRequests, 1);
+    assert.equal(begins, 1);
     const wait = epoch => {admission.frame(epoch, now); admission.waitingForSubmission();};
     sharedWorkBudget.remaining = 0.75; wait(1);
     sharedWorkBudget.remaining = 4; wait(1); wait(2); wait(3);
@@ -70,8 +67,7 @@ test('a repeated completed submission lends idle time once without needing a scr
         navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {}, prioritize_background_owners() {},
-        enable_indexed_mounts() {}, share_viewport_demand() {},
+        prepare_background_mounting() {},
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         web_submission_complete: () => true,
         service_background_mounts(budget) { grants.push(budget); return true; },
@@ -106,8 +102,7 @@ test('a resting viewport prepares once per published refresh within its remainin
         navigator: {scheduling: {isInputPending: () => pending}}, AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {},
-        enable_indexed_mounts() {}, share_viewport_demand() {}, prioritize_background_owners() {},
+        prepare_background_mounting() {},
         begin_background_mounting: () => true, admission_can_continue: () => legal,
         web_submission_complete: () => complete,
         has_pending_properties: () => !legal,
@@ -142,7 +137,7 @@ test('a resting viewport prepares once per published refresh within its remainin
     assert.deepEqual(grants, [1, 0.6, 2, 2], 'scroll retains the full interactive allowance');
 });
 
-test('a reversal consumes the nested scroller or the delegated document at its live offset', () => {
+test('a nested gesture preserves its target and can wake a consuming ancestor', () => {
     const module = {exports: {}}, root = new EventTarget(), intents = [];
     const document = {scrollingElement: {scrollTop: 900, scrollHeight: 3000, clientHeight: 600}};
     class Scroller {
@@ -163,8 +158,9 @@ test('a reversal consumes the nested scroller or the delegated document at its l
         performance, document, window: new EventTarget(), AbortController,
     });
     const chassis = {
-        configure_admission_resumption() {}, configure_visible_groups() {}, enable_indexed_mounts() {}, share_viewport_demand() {},
+        prepare_background_mounting() {},
         mount_scroll_intent(id) { intents.push(id); },
+        begin_background_mounting: () => true,
     };
     const admission = new module.exports.BackgroundAdmission(chassis, root, () => {});
     const page = new Scroller(12, 0, 200), child = new Scroller(17, 75, 800);
@@ -173,7 +169,15 @@ test('a reversal consumes the nested scroller or the delegated document at its l
         const event = Object.assign(new Event('wheel'), {deltaX: 0, deltaY, composedPath: () => [child, page]});
         root.dispatchEvent(event);
     };
+    admission.begin();
+    admission.enableInput();
     wheel(-80);
+    child.scrollHeight = child.clientHeight;
+    wheel(-80);
+    assert.equal(admission.observedScroll(17, false), false, 'a horizontally autoplaying shelf cannot claim vertical input');
+    child.scrollHeight = 800;
+    assert.equal(admission.observedScroll(88, false), false, 'unrelated movement cannot claim the grant');
+    assert.equal(admission.observedScroll(12, false), true, 'the browser can latch the outer host while the child has room');
     child.scrollTop = 0;
     wheel(-80);
     document.scrollingElement.scrollTop = 0;
@@ -182,8 +186,8 @@ test('a reversal consumes the nested scroller or the delegated document at its l
     wheel(80);
     document.scrollingElement.scrollTop = 2400;
     wheel(80);
-    assert.deepEqual(intents, [17, 12, undefined, 12, undefined]);
+    assert.deepEqual(intents, [17, 17, 17, 17, 17, 17]);
     admission.dispose();
     wheel(-80);
-    assert.equal(intents.length, 5, 'a disposed host releases the gesture listener');
+    assert.equal(intents.length, 6, 'a disposed host releases the gesture listener');
 });

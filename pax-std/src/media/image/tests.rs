@@ -35,11 +35,18 @@ struct RecordingRenderer {
     opacities: Vec<f64>,
     destinations: Vec<Rect>,
     loads: usize,
+    ended: usize,
+    decline_recording: bool,
     subtree_opacity: bool,
     scopes: Vec<pax_runtime::api::OpacityScope>,
 }
 
 impl RenderContext for RecordingRenderer {
+    fn end_node(&mut self, _: usize, _: u32) -> bool {
+        self.ended += 1;
+        !self.decline_recording
+    }
+
     fn supports_subtree_opacity(&self) -> bool {
         self.subtree_opacity
     }
@@ -129,6 +136,26 @@ fn mounted_image() -> (pax_runtime::PaxEngine, Rc<ImageInstance>, Rc<ExpandedNod
     });
     engine.tick();
     (engine, image, node)
+}
+
+#[test]
+fn first_image_retries_when_the_renderer_declines_its_recording() {
+    let (engine, image, node) = mounted_image();
+    let ctx = &engine.runtime_context;
+    let mut renderer = RecordingRenderer {
+        decline_recording: true,
+        ..Default::default()
+    };
+    image.render(&node, ctx, &mut renderer);
+    assert_eq!(renderer.ended, 1);
+    assert!(!image.initial_load.borrow().contains(&node.id));
+
+    renderer.decline_recording = false;
+    image.render(&node, ctx, &mut renderer);
+    assert_eq!(renderer.ended, 2);
+    assert_eq!(renderer.destinations.len(), 2);
+    assert!(image.initial_load.borrow().contains(&node.id));
+    assert!(!ctx.is_canvas_node_dirty(&node.id));
 }
 
 #[test]

@@ -313,6 +313,74 @@ fn physical_ownership_momentum_autoplay_recenter_and_expiry() {
     assert_eq!(next.direction, [0, 0]);
 }
 #[test]
+fn nested_gesture_tracks_the_host_that_moved() {
+    // Both hosts have room in the gesture direction.
+    for delayed in [false, true] {
+        let mut scene = base();
+        scene.hosts.get_mut(&2).unwrap().content[1] = 1000.;
+        let mut activity = Activity::with_tail(100.);
+        let mut offsets: BTreeMap<_, _> =
+            scene.hosts.iter().map(|(&id, h)| (id, h.offset)).collect();
+        activity.update(&scene, &offsets, &[], 0.);
+        let gesture = [Gesture {
+            host: Some(2),
+            delta: [0., 40.],
+        }];
+        if delayed {
+            activity.update(&scene, &offsets, &gesture, 10.);
+            assert_eq!(activity.active_at(10.), Some(2));
+            assert_eq!(activity.active_at(111.), Some(1));
+        }
+        let mut observe = |s: &Scene, p: &BTreeMap<_, _>, g: &[Gesture], t| {
+            activity.update(s, p, g, t);
+            activity.project(s.clone(), t, 200.)
+        };
+        let shift = |s: &mut Scene, p: &mut BTreeMap<_, _>, id, y: f64| {
+            let h = s.hosts.get_mut(&id).unwrap();
+            h.offset[1] += y;
+            p.insert(id, h.offset);
+        };
+        shift(&mut scene, &mut offsets, 1, 40.);
+        let next = observe(&scene, &offsets, if delayed { &[] } else { &gesture }, 20.);
+        assert_eq!(next.active, Some(1));
+        assert_eq!(next.direction, [0, 1]);
+        assert_eq!(next.hosts[&2].travel, [0., 0.]);
+        shift(&mut scene, &mut offsets, 1, 7.);
+        assert!(observe(&scene, &offsets, &[], 30.).hosts[&1].travel[1] > 0.);
+
+        // A reversal supersedes an unconfirmed wheel even if a late positive
+        // parent offset arrives at the same time as the new negative input.
+        observe(&scene, &offsets, &gesture, 40.);
+        shift(&mut scene, &mut offsets, 1, 2.);
+        let reverse = [Gesture {
+            host: Some(2),
+            delta: [0., -10.],
+        }];
+        scene.hosts.get_mut(&2).unwrap().origin[1] = -20.;
+        observe(&scene, &offsets, &reverse, 45.);
+        shift(&mut scene, &mut offsets, 2, -10.);
+        let next = observe(&scene, &offsets, &[], 50.);
+        assert_eq!((next.active, next.direction), (Some(2), [0, -1]));
+
+        // The child consumes the start of the wheel and hits its limit;
+        // the parent takes the rest in the same or following offset sample.
+        shift(&mut scene, &mut offsets, 2, -10.);
+        if !delayed {
+            shift(&mut scene, &mut offsets, 1, -8.);
+        }
+        let mut next = observe(&scene, &offsets, &[], 60.);
+        if delayed {
+            assert_eq!(next.active, Some(2));
+            shift(&mut scene, &mut offsets, 1, -8.);
+            next = observe(&scene, &offsets, &[], 65.);
+        }
+        assert_eq!((next.active, next.direction), (Some(1), [0, -1]));
+        assert!(next.hosts[&2].travel[1] < 0.);
+        assert_eq!(observe(&scene, &offsets, &[], 190.).direction, [0, 0]);
+    }
+}
+
+#[test]
 fn blocked_work_gpu_revisions_and_runtime_branch_replacement() {
     let mut r = Rig::new(base());
     r.owner(1, Some(3), Some(box_at(17., 26.)));

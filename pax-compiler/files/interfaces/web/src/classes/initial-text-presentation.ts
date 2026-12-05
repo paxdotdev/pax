@@ -14,6 +14,7 @@ export class InitialTextPresentation {
     private measured = true;
     private hasMeasurement = false;
     private firstMeasurementRevision?: number;
+    private measuredLayoutRevision?: number;
     private frames = 0;
     private fontRevision = 0;
     private fonts: Promise<void>[] = [];
@@ -68,6 +69,7 @@ export class InitialTextPresentation {
         if (this.presented) return;
         this.measured = false;
         this.hasMeasurement = false;
+        this.measuredLayoutRevision = undefined;
         this.frames = 0;
     }
 
@@ -91,6 +93,22 @@ export class InitialTextPresentation {
     measuredThrough(revision: number): boolean {
         return this.hasMeasurement && this.firstMeasurementRevision !== undefined
             && this.firstMeasurementRevision <= revision;
+    }
+
+    get previouslyMeasured(): boolean {
+        return this.firstMeasurementRevision !== undefined;
+    }
+
+    recordMeasuredLayout(revision: number, validFrom: number) {
+        if (this.hasMeasurement && this.startupReady &&
+            (this.measuredLayoutRevision === undefined || this.measuredLayoutRevision < validFrom)) {
+            this.measuredLayoutRevision = revision;
+        }
+    }
+
+    measuredLayoutIn(validFrom: number, published: number): boolean {
+        return this.startupReady && this.measuredLayoutRevision !== undefined
+            && validFrom <= this.measuredLayoutRevision && this.measuredLayoutRevision <= published;
     }
 
     get startupReady(): boolean {

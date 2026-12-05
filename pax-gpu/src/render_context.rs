@@ -420,6 +420,7 @@ pub struct WgpuRenderer<'w> {
     sorted_nodes: Vec<(i32, u32)>,
     order_dirty: bool,
     scene_dirty: bool,
+    alpha_sources_dirty: bool,
     scene_lighting: GpuSceneLighting,
     lighting_dependencies: Option<LightingDependencies>,
     last_scene_lighting: Option<SceneLighting>,
@@ -941,6 +942,7 @@ impl<'w> WgpuRenderer<'w> {
             sorted_nodes: Vec::new(),
             order_dirty: false,
             scene_dirty: false,
+            alpha_sources_dirty: false,
             scene_lighting: GpuSceneLighting::default(),
             lighting_dependencies: None,
             last_scene_lighting: None,
@@ -1004,6 +1006,12 @@ impl<'w> WgpuRenderer<'w> {
     /// The returned handle keeps the device and pipelines alive, not this tile's surface or scene.
     pub fn shared_gpu_context(&self) -> crate::render_backend::SharedGpuContext {
         self.render_backend.shared_context()
+    }
+
+    /// Nominal bytes in this tile's primary color samples and depth/stencil attachment.
+    /// A displayed image and retained scene can survive release of these attachments.
+    pub fn surface_scratch_bytes(&self) -> u64 {
+        self.render_backend.surface_scratch_bytes()
     }
 
     /// Release a quiescent tile's primary color samples and depth/stencil storage.
@@ -1082,6 +1090,7 @@ impl<'w> WgpuRenderer<'w> {
         self.source_nodes.clear();
         self.source_captures.clear();
         self.source_recordings.clear();
+        self.alpha_sources_dirty = false;
         #[cfg(feature = "shaders")]
         {
             self.effect_captures.clear();
@@ -1530,6 +1539,10 @@ impl<'w> WgpuRenderer<'w> {
             self.scene_dirty |= std::mem::replace(&mut recording.previous_depth, plane) != plane;
         }
         let active_alpha_masks = self.retain_reachable_sources();
+        // Detached draws can only affect this output through a surviving
+        // receiver. An explicit flush inside an open source can see partial work.
+        self.scene_dirty |= std::mem::take(&mut self.alpha_sources_dirty)
+            && (!active_alpha_masks.is_empty() || !self.source_recordings.is_empty());
         self.render_backend.alpha_masks.retain(&active_alpha_masks);
         self.render_backend
             .alpha_mesh_pages
@@ -1741,10 +1754,15 @@ impl<'w> WgpuRenderer<'w> {
 
     /// Updates group presentation without changing a node's paint or image resources.
     pub fn set_node_opacity_scopes(&mut self, node_id: u32, scopes: &[OpacityScope]) {
-        if self.opacity_scopes.get(&node_id).map(Vec::as_slice) != Some(scopes) {
-            self.opacity_scopes.insert(node_id, scopes.to_vec());
-            self.scene_dirty = true;
+        if self.opacity_scopes.get(&node_id).map_or(&[][..], Vec::as_slice) == scopes {
+            return;
         }
+        if scopes.is_empty() {
+            self.opacity_scopes.remove(&node_id);
+        } else {
+            self.opacity_scopes.insert(node_id, scopes.to_vec());
+        }
+        self.note_node_paint_damage(node_id);
     }
 
     pub fn save(&mut self) {
@@ -2075,6 +2093,11 @@ impl<'w> WgpuRenderer<'w> {
         (res[0], res[1])
     }
 
+    /// True until the next GPU submission records a requested screenshot.
+    pub fn needs_screenshot_submission(&self) -> bool {
+        self.render_backend.needs_screenshot_submission()
+    }
+
     pub fn request_screenshot_capture(&mut self, request_id: u32) {
         self.scene_dirty = true;
         self.render_backend.request_screenshot_capture(request_id);
@@ -2102,6 +2125,10 @@ impl<'w> WgpuRenderer<'w> {
     /// capture updates it in place. Remove the ID before reusing it for ordinary paint.
     pub fn begin_node(&mut self, node_id: u32, mut z_index: i32, light_mask: u32) -> bool {
         if let Some(recording) = self.source_recordings.last_mut() {
+            // Moving an ordinary retained draw into a source removes its former ink.
+            if self.scene.contains_key(&node_id) && !self.source_nodes.contains_key(&node_id) {
+                self.scene_dirty = true;
+            }
             z_index = recording.nodes.len() as i32;
             if recording.nodes.insert(node_id) {
                 *self.source_nodes.entry(node_id).or_default() += 1;
@@ -2445,7 +2472,13 @@ impl<'w> WgpuRenderer<'w> {
                 if prev_z != Some(pending_z_index) {
                     self.order_dirty = true;
                 }
-                self.scene_dirty |= needs_redraw;
+                if needs_redraw {
+                    if previous_owned_clip_keys.is_empty() && pending_clip_count == 0 {
+                        self.note_node_paint_damage(node_id);
+                    } else {
+                        self.scene_dirty = true;
+                    }
+                }
             }
             None => {
                 if prev_z.is_some() {
@@ -2501,6 +2534,10 @@ impl<'w> WgpuRenderer<'w> {
 
     /// Removes the drawing and every detached capture's reference to this ID.
     pub fn remove_node(&mut self, node_id: u32) -> bool {
+        self.remove_retained_node(node_id, true)
+    }
+
+    fn remove_retained_node(&mut self, node_id: u32, dirty_output: bool) -> bool {
         #[cfg(feature = "shaders")]
         {
             self.effect_captures.remove(&node_id);
@@ -2535,7 +2572,7 @@ impl<'w> WgpuRenderer<'w> {
         }
         if removed {
             self.order_dirty = true;
-            self.scene_dirty = true;
+            self.scene_dirty |= dirty_output;
         }
         removed
     }
@@ -2617,7 +2654,7 @@ impl<'w> WgpuRenderer<'w> {
         }
         self.source_captures.is_empty()
             && self.scene.values().all(|node| !matches!(node, RetainedNode::Vector(node) if !node.buffers.mesh_paints.is_empty()))
-            && self.opacity_scopes.values().all(Vec::is_empty)
+            && self.opacity_scopes.is_empty()
             && self.scene.len() >= 64
             && self
                 .scene

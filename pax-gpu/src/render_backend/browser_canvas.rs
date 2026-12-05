@@ -76,7 +76,7 @@ impl BrowserCanvasLease {
         }
     }
 
-    pub fn present(&mut self) {
+    pub fn present(&mut self, transparent_clear: bool) {
         if let Some(private) = &self.private {
             if self.canvas.id() != self.presentation.id
                 || self.canvas.get_attribute("data-surface-generation")
@@ -92,6 +92,10 @@ impl BrowserCanvasLease {
             let event =
                 web_sys::CustomEvent::new_with_event_init_dict("pax-tile-submission", &options)
                     .expect("create tile submission");
+            if transparent_clear {
+                // Older hosts can still snapshot the real drawing buffer in detail.
+                let _ = js_sys::Reflect::set(&event, &"paxTransparentClear".into(), &true.into());
+            }
             self.canvas
                 .dispatch_event(&event)
                 .expect("announce submitted tile");

@@ -617,7 +617,8 @@ content the foreground mount allowance, up to 2 ms per grant.
 
 An exposed scroller prepares one local viewport on either side at rest. At
 a content edge the unused distance shifts to the other side. Mounting in the active
-scroller can look one more viewport ahead while moving. At rest it splits
+scroller can look one more viewport ahead while moving. In a nested gesture,
+the measured movement determines which scroller gets that lead. At rest it splits
 that extra viewport between the available directions. WebGPU allocates multisample
 color backing on the first color write and depth/stencil on the first pass that needs it. During a pause,
 nearby artwork can draw once admitted, including before the first scroll while
@@ -626,6 +627,11 @@ service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 A tile can release multisample and stencil working storage while retaining its
 current displayed texture. Later drawing recreates the working storage.
+
+When a tile or a parked scroller leaves the plan, its pending first-paint
+notification retires so other visible scrollers can publish. A transparent
+clear retires the displayed bitmap with the corresponding native and input
+updates.
 
 For a large data set, consider application-level paging or loading bounded
 batches. Generated content needs its own preparation region: a plot that

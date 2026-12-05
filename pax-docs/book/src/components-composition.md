@@ -529,8 +529,10 @@ though the frame supplies their layout containers.
 
 A component can forward its slots through another component. For example,
 placing `slot(0)` inside a `Scroller` keeps that slot associated with the
-component that authored it. The Scroller's own slots handle its received
-content separately; they do not consume the outer component's children.
+component that authored it. The Scroller forwards its received children in
+order through one `slot()` inside its scrolling host. Inserting or removing an
+earlier sibling keeps a surviving child mounted as long as it retains its
+identity. Each component resolves its own slot indices.
 
 Slots project the existing child content. They do not make a new independent
 copy at each insertion site. An explicit index that is out of range or already
@@ -849,6 +851,9 @@ boundary has been reached and the loader can begin its exit. With
 the exit and any remaining wait for full mounting, including time after the
 loader disappears and input is enabled. `active` means full mounting has
 finished. On the WebGPU first-viewport path the main clock is already running.
+Once its exit animation finishes and the host hides it, the Web loader stops
+receiving frame ticks and releases its render targets. Its loading context
+remains alive through the handoff.
 
 Download completion does not mean the application is ready. There is no
 measured overall percentage for compilation, mounting, and rendering. The

@@ -21,6 +21,33 @@ pub(super) struct SourceRecording {
 }
 
 impl WgpuRenderer<'_> {
+    fn has_independent_consumers(&self, id: u32) -> bool {
+        #[cfg(feature = "shaders")]
+        if self.effect_nodes.contains_key(&id) || self.effect_captures.contains_key(&id) {
+            return true;
+        }
+        // Images bind textures by key across the tile. Changing their pixels
+        // or releasing the last binding can affect an ordinary draw too.
+        self.scene
+            .get(&id)
+            .is_some_and(|node| !matches!(node, RetainedNode::Vector(_)))
+            || self.clip_owner_keys.contains_key(&id)
+            || self.source_captures.contains_key(&id)
+    }
+
+    pub(super) fn note_node_paint_damage(&mut self, id: u32) {
+        if self
+            .source_recordings
+            .last()
+            .is_some_and(|s| s.nodes.contains(&id))
+            && !self.has_independent_consumers(id)
+        {
+            self.alpha_sources_dirty = true;
+        } else {
+            self.scene_dirty = true;
+        }
+    }
+
     /// Records a detached source in the current mask owner's surface coordinates. Source clips and
     /// opacity are independent of the consuming content; its enclosing mask is applied afterward.
     /// Detached alpha captures that reference the same retained drawing ID share
@@ -78,7 +105,7 @@ impl WgpuRenderer<'_> {
         self.clip_stack.push(ClipReference::Alpha {
             owner: recording.owner,
         });
-        self.scene_dirty = true;
+        self.alpha_sources_dirty = true;
     }
 
     fn release_source_occurrence(&mut self, id: u32) {
@@ -89,7 +116,8 @@ impl WgpuRenderer<'_> {
         *references -= 1;
         if *references == 0 {
             self.source_nodes.remove(&id);
-            self.remove_node(id);
+            let dirty_output = self.has_independent_consumers(id);
+            self.remove_retained_node(id, dirty_output);
         }
     }
 

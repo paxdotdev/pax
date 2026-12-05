@@ -971,6 +971,8 @@ struct ActiveFrame {
     texture: Texture,
     surface: Option<SurfaceTexture>,
     color_resolve: ColorResolve,
+    #[cfg(any(test, target_arch = "wasm32"))]
+    transparent_clear: Cell<bool>,
 }
 
 /// Outcome of releasing a retained tile's private rendering attachments.
@@ -2083,6 +2085,14 @@ impl<'w> RenderBackend<'w> {
         (self.surface_config.width, self.surface_config.height)
     }
 
+    pub(crate) fn surface_scratch_bytes(&self) -> u64 {
+        let color = self.multisampled_target.get().map_or(0, |view| {
+            let texture = view.texture();
+            texture_storage_bytes(texture.size(), texture.sample_count(), texture.format())
+        });
+        color + self.stencil_renderer.attachment_bytes()
+    }
+
     pub(crate) fn try_release_surface_scratch(&mut self) -> SurfaceScratchRelease {
         if self.active_frame.is_some()
             || self.retained_encoder.is_some()
@@ -2257,6 +2267,10 @@ impl<'w> RenderBackend<'w> {
 
     pub(crate) fn shared_context(&self) -> SharedGpuContext {
         Rc::clone(&self.context)
+    }
+
+    pub(crate) fn needs_screenshot_submission(&self) -> bool {
+        !self.pending_capture_ids.is_empty()
     }
 
     pub(crate) fn request_screenshot_capture(&mut self, request_id: u32) {
@@ -3812,6 +3826,8 @@ impl<'w> RenderBackend<'w> {
                 texture,
                 surface,
                 color_resolve: ColorResolve::default(),
+                #[cfg(any(test, target_arch = "wasm32"))]
+                transparent_clear: Cell::new(false),
             });
         }
     }
@@ -3903,7 +3919,10 @@ impl<'w> RenderBackend<'w> {
             // resolved destination directly preserves that agreement for the first
             // real draw, including another draw before this frame is presented.
             let screen_texture = if transparent && self.multisampled_target.get().is_none() {
-                &self.active_frame.as_ref().unwrap().view
+                let frame = self.active_frame.as_ref().unwrap();
+                #[cfg(any(test, target_arch = "wasm32"))]
+                frame.transparent_clear.set(true);
+                &frame.view
             } else {
                 self.surface_color_write_view()
             };
@@ -4059,7 +4078,7 @@ impl<'w> RenderBackend<'w> {
                 surface.present();
                 #[cfg(target_arch = "wasm32")]
                 if let Some(lease) = &mut self.browser_canvas {
-                    lease.present();
+                    lease.present(screen_surface.transparent_clear.get());
                     record_browser_surface_event(&lease.canvas, "first-submit");
                     if std::mem::take(&mut self.image_trace_pending) {
                         record_browser_surface_event(&lease.canvas, "image-content-submit");
@@ -4118,6 +4137,9 @@ impl<'w> RenderBackend<'w> {
             .active_frame
             .as_ref()
             .expect("active frame should exist after acquisition");
+        // A draw can follow finish_frame before this drawable is presented.
+        #[cfg(any(test, target_arch = "wasm32"))]
+        frame.transparent_clear.set(false);
         // A prepared tile can go its entire lifetime without a color pass.
         // A nested capture may have changed the logical domain; match the actual output.
         let multisampled = (self.sample_count > 1).then(|| {

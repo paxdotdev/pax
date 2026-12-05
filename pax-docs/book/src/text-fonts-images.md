@@ -80,6 +80,9 @@ On WebGPU, a late canvas submission can hold a measured Text’s first paint
 until the corresponding scene is displayed. A subsequent measurement from an
 earlier row can still move the text.
 
+Once the browser reports outstanding intrinsic text sizes, the first scene
+that uses them can show a measured title even if it creates text elsewhere.
+
 A label with two resolved pixel dimensions can appear when its font and
 placement are ready in the publication that applies its content and transform.
 Fixed-size text can appear progressively while measurement feedback is pending.

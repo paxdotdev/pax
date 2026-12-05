@@ -74,6 +74,15 @@ impl PaxChassisWeb {
         self.engine.borrow().presentation_exit_complete()
     }
 
+    /// Retire the hidden loader's render targets while its loading context
+    /// continues to receive handoff status. Other scenes own their own layers.
+    pub fn retire_loader_render_layers(&mut self) {
+        if self.loading.is_some() {
+            let dirty = self.engine.borrow().runtime_context.dirty_canvases.clone();
+            self.render_context.resize_layers_to(0, dirty);
+        }
+    }
+
     /// Update the read-only context of this loading application only.
     pub fn loading_update(
         &mut self,

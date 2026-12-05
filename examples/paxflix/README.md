@@ -305,6 +305,9 @@ API credentials or image-generation service is needed to run the finished app.
    diagonal trackpad gestures separately; sequential automation is not that test.
 5. Open several films after moving their row offscreen and back. Check identity,
    the larger still, Play/Download feedback, close button, Escape, and backdrop.
+   Press as the pointer enters a poster and hold until its hover highlight appears.
+   Release in place and verify that the film opens. Repeat at the position of the “+”.
+   Pressing one card and releasing over a neighbor should leave both closed.
    Try wheel input and Page Down while open; compare every scroll offset before
    opening and after closing. Only the intended shelf should move horizontally.
    Check that row arrows produce intermediate offsets in both directions, and
