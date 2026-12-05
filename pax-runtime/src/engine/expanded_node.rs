@@ -3385,7 +3385,18 @@ impl ExpandedNode {
                             .is_some_and(ChildStructure::has_children)
                     };
                     let had_children = has_children();
-                    if !node.child_structure_changed(&previous, &node.logical_children(&context)) {
+                    // A projected control has no render parent and never mounts.
+                    // Its authored children drive the receiver's slot even while
+                    // ordinary presentation walks can see only mounted children.
+                    let children = if node.attached.get() == 0
+                        && node.instance_node.borrow().base().flags().invisible_to_slot
+                        && node.render_parent_node().is_none()
+                    {
+                        node.children.get()
+                    } else {
+                        node.logical_children(&context)
+                    };
+                    if !node.child_structure_changed(&previous, &children) {
                         return;
                     }
                     #[cfg(test)]

@@ -1318,6 +1318,7 @@ impl RuntimeContext {
 #[cfg(test)]
 mod tests {
     mod first_expansion;
+    mod projected_repeat;
     use super::*;
     use crate::{ComponentInstance, Handler, HandlerRegistry, InstanceNode, InstantiationArgs};
     use pax_runtime_api::{

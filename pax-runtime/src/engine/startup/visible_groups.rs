@@ -199,6 +199,23 @@ impl VisibleGroups {
         });
     }
 
+    // Slot projection flattens control flow. Recover the repeated-item boundary
+    // only along that flattened path. A concrete wrapper owns its own subtree.
+    fn projected_repeat_item(child: &ExpandedNode) -> bool {
+        let mut ancestor = child.template_parent.upgrade();
+        while let Some(node) = ancestor {
+            let instance = node.instance_node.borrow();
+            if !instance.base().flags().invisible_to_slot {
+                break;
+            }
+            if instance.repeats_admission_items() {
+                return true;
+            }
+            ancestor = node.template_parent.upgrade();
+        }
+        false
+    }
+
     fn register(
         &mut self,
         parent: &Rc<ExpandedNode>,
@@ -221,9 +238,10 @@ impl VisibleGroups {
         // A repeated card or a wrapper discovering projected cards can publish
         // independently. A single-surface detail belongs to the enclosing item.
         let parent_instance = parent.instance_node.borrow();
-        let repeated_item = parent_instance.repeats_admission_items()
-            && !flags.is_slot
-            && (shape.discovery || projects);
+        let repeated_item = !flags.is_slot
+            && (shape.discovery || projects)
+            && (parent_instance.repeats_admission_items()
+                || (parent_instance.base().flags().is_slot && Self::projected_repeat_item(child)));
         // A cell can own both sides of its presentation. Caller-supplied
         // artwork or labels still belong to the enclosing component.
         let mixed_component = flags.is_component && shape.native && shape.canvas;

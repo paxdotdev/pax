@@ -636,6 +636,10 @@ notification retires so other visible scrollers can publish. A transparent
 clear retires the displayed bitmap with the corresponding native and input
 updates.
 
+Repeated cards get mounting priority from their own positions and clips. This
+also applies to a `for` passed directly through a component’s slot. If the
+repeat changes while cards are queued, selection follows the current items.
+
 For a large data set, consider application-level paging or loading bounded
 batches. Generated content needs its own preparation region: a plot that
 creates paths only for the current viewport has nothing to draw just beyond
