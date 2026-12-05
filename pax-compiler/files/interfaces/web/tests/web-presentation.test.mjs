@@ -643,9 +643,10 @@ function shelf(beforeRetire = () => {}) {
     const host = {isConnected: true, dataset: {role: 'scroller-canvas-host', scrollerId: '12'}, children: []};
     function install(source, layer) {
         source.id = 'layer-' + layer + '-cell-0-0';
+        source.style.zIndex = '0';
         Object.assign(source.dataset, {paxBitmapFront: '', layerId: String(layer), tileKey: '0:0',
             hostSignature: 'scroller:12', surfaceSignature: 'cell', transformSignature: '0,0',
-            tileOriginX: '0', tileOriginY: '0', logicalWidth: '40', logicalHeight: '20',
+            tileOriginX: '0', tileOriginY: '0', logicalWidth: '40', logicalHeight: '20', densityClamped: 'false',
             expectedBackingWidth: '80', expectedBackingHeight: '40', surfaceGeneration: String(layer)});
         source.parentElement = host;
         host.children.push(source);
@@ -662,6 +663,49 @@ function shelf(beforeRetire = () => {}) {
     const next = install(new canvas.constructor(), 3);
     return {owner, state, log, host, front, next, install};
 }
+
+test('a funded scroller cell survives offscreen without a lease until return, clear, or eviction', async () => {
+    for (const outcome of ['replace', 'clear', 'evict', 'recycle']) {
+        const {owner, state, host, front, next, install, log} = shelf();
+        const cell = {id: next.id, key: '0:0', hostSignature: 'scroller:12',
+            surfaceSignature: 'cell', transformSignature: '0,0', left: 0, top: 0, width: 40, height: 20,
+            backingWidth: 80, backingHeight: 40};
+        assert.equal(owner.displayedCell(host, cell, false), front);
+        assert.equal(owner.displayedCell(host, {...cell, left: 1}, false), undefined);
+        assert.equal(owner.displayedCell(host, {...cell, backingWidth: 81}, false), undefined);
+        next.remove();
+        owner.selectDisplayedCells(new Map([[front, cell.id]]));
+        owner.settled();
+        assert.ok(owner.publish());
+        assert.deepEqual(host.children, [front]);
+        if (outcome === 'evict' || outcome === 'recycle') {
+            if (outcome === 'evict') owner.selectDisplayedCells(new Map());
+            else host.dataset.scrollerId = '13';
+            owner.settled();
+            assert.ok(owner.publish());
+            assert.equal(front.isConnected, false);
+            assert.equal(owner.displayedCell(host, cell, false), undefined);
+        } else {
+            const back = install(new next.constructor(), 2);
+            owner.selectDisplayedCells(new Map([[front, back.id]]));
+            state.fence = 2n;
+            state.required = new Set([back.id]);
+            if (outcome === 'clear') back.submitClear();
+            else back.submit('changed while away');
+            owner.receive([{TextUpdate: {content: 'changed'}}]);
+            owner.settled();
+            assert.equal(owner.publish(), false);
+            assert.equal(front.isConnected, true);
+            assert.equal(log.includes('TextUpdate'), false);
+            state.complete = 2n;
+            await Promise.resolve();
+            assert.ok(owner.publish());
+            assert.equal(front.isConnected, outcome === 'replace');
+            if (outcome === 'replace') assert.deepEqual(log.slice(-3), ['TextUpdate', 'draw changed while away', 'input']);
+        }
+        owner.dispose();
+    }
+});
 
 test('a renumbered warm shelf keeps its displayed pixels and publishes an edited poster with the new fence', () => {
     const {owner, state, log, host, front, next, install} = shelf();

@@ -2,6 +2,7 @@ import type {PaxChassisWeb} from '../types/pax-chassis-web';
 import type {AdmissionGroups} from './admission-groups';
 import type {NativeElementPool} from './native-element-pool';
 import type {PresentationCoverage} from './surface-coordinator';
+import type {SurfaceCanvasDescriptor} from './surface-host-policy';
 
 type Tile = {
     canvas: HTMLCanvasElement;
@@ -74,6 +75,7 @@ type DisplayedTile = {
     output: ImageBitmapRenderingContext;
     content?: string;
     placement?: string;
+    cell?: string;
 };
 
 // Capture the placement of the bitmap that actually reached the display. The
@@ -102,6 +104,38 @@ export class WebPresentation {
     private disposed = false;
     private fronts = new Map<HTMLCanvasElement, DisplayedTile>();
     private retired = new Set<DisplayedTile>();
+    // The engine gives a scroller one content layer. Its slot in draw order
+    // can move while the scroller and cell stay mounted.
+    private cells = new Map<string, Set<DisplayedTile>>();
+    private selectedCells = new Map<HTMLCanvasElement, string>();
+
+    displayedCell(host: HTMLElement, surface: SurfaceCanvasDescriptor, submitted: boolean): HTMLCanvasElement | undefined {
+        if (submitted && !this.retired.size) return;
+        const cells = this.cells.get(surface.hostSignature + '/' + surface.key);
+        if (cells?.size !== 1) return;
+        const front = cells.values().next().value!;
+        if (front.element.parentElement !== host || !host.isConnected
+            || surface.hostSignature !== 'scroller:' + host.dataset.scrollerId
+            || front.element.width !== surface.backingWidth || front.element.height !== surface.backingHeight) return;
+        // A scroller’s private canvas occupies z-index 0 inside its own host.
+        const placement = JSON.stringify([surface.hostSignature, surface.key, surface.surfaceSignature, surface.transformSignature,
+            String(surface.left), String(surface.top), String(surface.width), String(surface.height),
+            String(!!surface.densityClamped), '0']);
+        if (front.placement === placement) return front.element;
+    }
+
+    selectDisplayedCells(cells: Map<HTMLCanvasElement, string>) {
+        this.selectedCells = cells;
+    }
+
+    private forgetCell(front: DisplayedTile) {
+        if (front.cell === undefined) return;
+        const bucket = this.cells.get(front.cell)!;
+        bucket.delete(front);
+        if (!bucket.size) this.cells.delete(front.cell);
+        front.cell = undefined;
+        this.selectedCells.delete(front.element);
+    }
 
     // The GPU renders offscreen. Keep the displayed bitmap independent from
     // its recyclable submission endpoint so a layer can change owners while
@@ -112,6 +146,7 @@ export class WebPresentation {
         if (image === null) {
             if (front) {
                 source.removeEventListener('pax-tile-retirement', this.retire);
+                this.forgetCell(front);
                 front.element.remove();
                 this.fronts.delete(source);
             }
@@ -138,6 +173,16 @@ export class WebPresentation {
             element.style.height = logicalHeight + 'px';
             front.content = tile.content;
             front.placement = scrollerTilePlacement(source);
+            const cell = front.placement ? source.dataset.hostSignature + '/' + source.dataset.tileKey : undefined;
+            if (cell !== front.cell) {
+                this.forgetCell(front);
+                if (cell !== undefined) {
+                    const bucket = this.cells.get(cell) ?? new Set<DisplayedTile>();
+                    bucket.add(front);
+                    this.cells.set(cell, bucket);
+                    front.cell = cell;
+                }
+            }
         }
         if (element.width !== image.width) element.width = image.width;
         if (element.height !== image.height) element.height = image.height;
@@ -154,7 +199,7 @@ export class WebPresentation {
         this.fronts.set(source, front);
     }
 
-    private renumberedSource(front: DisplayedTile): HTMLCanvasElement | undefined {
+    private retiredDestination(front: DisplayedTile): HTMLCanvasElement | 'bitmap-only' | undefined {
         const {element, placement} = front;
         const host = element.parentElement;
         if (!placement || !host?.isConnected || host.dataset.role !== 'scroller-canvas-host') return;
@@ -165,7 +210,11 @@ export class WebPresentation {
             if (source) return;
             source = child;
         }
-        if (source && source.dataset.layerId !== element.dataset.layerId && !this.fronts.has(source)
+        const selected = this.selectedCells.get(element);
+        if (!source && selected && element.closest('[data-pax-private-tiles]') === this.root
+            && front.cell === 'scroller:' + host.dataset.scrollerId + '/' + element.dataset.tileKey) return 'bitmap-only';
+        if (source && (source.dataset.layerId !== element.dataset.layerId || selected === source.id)
+            && !this.fronts.has(source)
             && source.closest('[data-pax-private-tiles]') === this.root
             && source.dataset.hostSignature === 'scroller:' + host.dataset.scrollerId
             && Number(source.dataset.expectedBackingWidth) === element.width
@@ -179,7 +228,10 @@ export class WebPresentation {
         if (!front) return;
         this.fronts.delete(source);
         if (this.armed) this.retired.add(front);
-        else front.element.remove();
+        else {
+            this.forgetCell(front);
+            front.element.remove();
+        }
     };
 
     constructor(private root: Element, private chassis: PaxChassisWeb,
@@ -420,15 +472,18 @@ export class WebPresentation {
         // because another scroller was inserted. Keep its displayed bitmap in
         // the same host. The incoming lease still owes its own GPU submission.
         for (const front of this.retired) {
-            const source = this.renumberedSource(front);
+            const source = this.retiredDestination(front);
+            // A funded return bitmap has no private target until drawing is due.
+            if (source === 'bitmap-only') continue;
             if (source) {
                 front.content = undefined;
                 this.bindFront(source, front);
             } else {
+                this.forgetCell(front);
                 front.element.remove();
             }
+            this.retired.delete(front);
         }
-        this.retired.clear();
         // Structural native work can retire an island and release its canvas.
         for (const tile of sealed.batch.tiles.values()) {
             if (!current(tile)) {
@@ -466,6 +521,8 @@ export class WebPresentation {
         for (const front of this.retired) front.element.remove();
         this.fronts.clear();
         this.retired.clear();
+        this.cells.clear();
+        this.selectedCells.clear();
         this.root.removeAttribute('data-pax-private-tiles');
         for (const batch of [this.working, this.sealed?.batch]) {
             if (batch) for (const tile of batch.tiles.values()) discard(tile);

@@ -16,10 +16,12 @@ export type SurfaceCandidate = {
     branch: number;
     surface: SurfaceCanvasDescriptor;
     rank: SurfaceRank;
+    displayedCell?: HTMLCanvasElement;
 };
 export type SurfaceDenial = {id: string; reason: string};
 export type SharedSurfaceDecision = {
     admitted: number[];
+    displayOnly?: number[];
     borrowed?: number[];
     incomingFirstDraw?: number | null;
     denied: [number, string][];
@@ -36,8 +38,11 @@ export function materializeSurfaceSchedule(candidates: SurfaceCandidate[], decis
     const denied: SurfaceDenial[] = decision.denied.map(([i, reason]) => ({id: candidates[i].surface.id, reason}));
     const plans = new Map<number, LayerCanvasPlan>();
     const borrowed = new Set(decision.borrowed);
+    const displayOnly = new Set(decision.displayOnly);
     const incoming = decision.incomingFirstDraw == null ? undefined : candidates[decision.incomingFirstDraw];
     admitted.forEach((candidate, priority) => {
+        // A return bitmap counts against admission even without a render target.
+        if (displayOnly.has(decision.admitted[priority])) return;
         const plan = plans.get(candidate.layerId) ?? {layerId: candidate.layerId, active: true, surfaces: []};
         // An ordinal encodes the single global rank for existing renderer APIs.
         // It is preparation order, never draw/z order or surface identity.

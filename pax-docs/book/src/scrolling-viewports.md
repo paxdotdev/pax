@@ -626,7 +626,10 @@ the current viewport animates. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 A tile can release multisample and stencil working storage while retaining its
-current displayed texture. Later drawing recreates the working storage.
+current displayed texture. A change to a shelf’s layer number can also reuse
+its scroller and tile cell’s bitmap if placement and raster size still match.
+Later drawing recreates the working storage and publishes with native placement
+and hit geometry.
 
 When a tile or a parked scroller leaves the plan, its pending first-paint
 notification retires so other visible scrollers can publish. A transparent

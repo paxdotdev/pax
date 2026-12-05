@@ -68,6 +68,7 @@ import { CanvasPool } from "./canvas-pool";
 import { SurfaceCoordinator } from "./surface-coordinator";
 import { SurfaceTrace } from "./surface-trace";
 import { materializeSurfaceSchedule } from "./surface-scheduler";
+import type {WebPresentation} from './web-presentation';
 import type { SurfaceCandidate } from "./surface-scheduler";
 import { serializeRouteLocation } from "../utils/route-location";
 
@@ -82,6 +83,7 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
 }
 
 export class NativeElementPool {
+    presentation?: Pick<WebPresentation, 'displayedCell' | 'selectDisplayedCells'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -305,6 +307,7 @@ export class NativeElementPool {
         }
 
         this.canvases.clear();
+        this.presentation = undefined;
         this.imageLoader?.dispose();
         this.imageLoader = undefined;
         this.surfaceCoordinator = undefined;
@@ -2087,11 +2090,17 @@ export class NativeElementPool {
         const admissionStart = this.surfaceTrace ? performance.now() : 0;
         const candidates: SurfaceCandidate[] = [];
         const owners = new Map<number, ScrollerWarmCandidate>();
+        const ownerIds = new Set<number>();
+        const ambiguousOwners = new Set<number>();
         const layerIds = this.canvasOwners ? Array.from(this.canvasOwners.keys()) : this.layers.layerIds();
         if (this.canvasOwners) {
             this.canvasOwners.forEach((id, layer) => {
                 const host = id == null ? undefined : hosts.get(id);
-                if (host) owners.set(layer, host);
+                if (host) {
+                    if (ownerIds.has(host.id)) ambiguousOwners.add(host.id);
+                    ownerIds.add(host.id);
+                    owners.set(layer, host);
+                }
             });
         } else {
             for (const host of hosts.values()) {
@@ -2124,7 +2133,9 @@ export class NativeElementPool {
                     && installed?.dataset.surfaceSignature === surface.surfaceSignature;
                 const ready = !!retained && !!installed?.dataset.surfaceContentRevision
                     && installed.dataset.surfaceSubmittedRevision === installed.dataset.surfaceContentRevision;
-                candidates.push({layerId, branch: host?.id ?? -1, surface, rank: {
+                const displayedCell = host && this.canvasOwners && !ambiguousOwners.has(host.id)
+                    ? this.presentation?.displayedCell(host.hosts.canvasHost, surface, ready) : undefined;
+                candidates.push({layerId, branch: host?.id ?? -1, surface, displayedCell, rank: {
                     coverage: 0, distance: 0, retained, ready,
                 }});
             }
@@ -2153,13 +2164,18 @@ export class NativeElementPool {
                 unavailableSurfaces: pendingCount + (resources?.retiring ?? 0)},
             candidates: candidates.map(c => ({id: c.surface.id, owner: c.branch < 0 ? null : c.branch,
                 rect: [c.surface.left, c.surface.top, c.surface.left + c.surface.width, c.surface.top + c.surface.height],
-                retained: !!c.rank.retained, ready: !!c.rank.ready,
+                retained: !!c.rank.retained, ready: !!c.rank.ready, displayed: !!c.displayedCell,
                 pixels: (c.surface.backingWidth ?? 0) * (c.surface.backingHeight ?? 0)}))});
         if (shared.densityReplan && !densityReplanned) {
             this.layerCanvasPlanCache.clear();
             return this.syncWarmScrollerHosts(continuation, true, now);
         }
         const decision = materializeSurfaceSchedule(candidates, shared);
+        if (this.presentation) {
+            const cells = new Map<HTMLCanvasElement, string>();
+            for (const c of decision.admitted) if (c.displayedCell) cells.set(c.displayedCell, c.surface.id);
+            this.presentation.selectDisplayedCells(cells);
+        }
         if (this.surfaceTrace) this.recordSurfaceFramePhase("surface.admission",
             performance.now() - admissionStart);
         this.canvasPool?.setBackingLimit(shared.backingLimit);

@@ -404,6 +404,8 @@ pub(crate) struct Candidate {
     rect: [f64; 4],
     retained: bool,
     ready: bool,
+    #[serde(default)]
+    displayed: bool,
     pixels: u64,
 }
 
@@ -411,6 +413,7 @@ pub(crate) struct Candidate {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct Decision {
     admitted: Vec<usize>,
+    display_only: Vec<usize>,
     borrowed: Vec<usize>,
     incoming_first_draw: Option<usize>,
     denied: Vec<(usize, &'static str)>,
@@ -472,6 +475,7 @@ pub(crate) fn schedule(
         activity.retain(&hosts.keys().copied().collect::<HashSet<_>>());
     }
     let mut candidates = Vec::new();
+    let mut display_only = Vec::new();
     let demand = prepared
         .and_then(|p| p.demand.as_deref())
         .filter(|_| snapshot.version == 2);
@@ -498,15 +502,28 @@ pub(crate) fn schedule(
                     candidate.coverage = Coverage::OutsidePreparation;
                 } else {
                     let tile = shared::project_surface(rect(c.rect), &host.geometry);
-                    (candidate.coverage, candidate.distance) =
-                        plan.rank(tile, c.retained && c.ready);
+                    let submitted = c.retained && c.ready;
+                    let has_pixels = submitted || c.displayed;
+                    (candidate.coverage, candidate.distance) = plan.rank(tile, has_pixels);
                     if candidate.coverage == Coverage::OutsidePreparation
-                        && c.retained
-                        && c.ready
+                        && has_pixels
                         && p.return_region(owner)
                             .is_some_and(|r| r.intersects(rect(c.rect)))
                     {
                         candidate.coverage = Coverage::ReadyReturn;
+                    }
+                    if c.displayed
+                        && !submitted
+                        && matches!(
+                            candidate.coverage,
+                            Coverage::FartherPreparation | Coverage::ReadyReturn
+                        )
+                    {
+                        // The funded resource is the previously published bitmap. No
+                        // private lease is ready or needed solely to keep it on return.
+                        candidate.retained = true;
+                        candidate.ready = true;
+                        display_only.push(candidates.len());
                     }
                 }
             }
@@ -560,6 +577,7 @@ pub(crate) fn schedule(
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
     let result = shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
+    display_only.retain(|i| result.admitted.contains(i));
     let mut unready = result
         .admitted
         .iter()
@@ -577,6 +595,7 @@ pub(crate) fn schedule(
         .or(nearby);
     Ok(Decision {
         incoming_first_draw,
+        display_only,
         admitted: result.admitted,
         borrowed: result.borrowed,
         denied: result

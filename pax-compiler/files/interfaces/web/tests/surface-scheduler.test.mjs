@@ -145,7 +145,7 @@ test('smoothly replacing a clipped viewport earns the same mount allowance as a 
     }
 });
 
-test('only current submitted tiles in the last disjoint viewport can survive a return', () => {
+test('a submitted tile or its compatible displayed bitmap can survive a disjoint return within budget', () => {
     const prepare = (now, y, width = 100) => ({version: 1, now, viewport: [0,0,width,100], hosts: [{
         id: 1, parent: null, bounds: [0,0,width,100], visible: [0,0,width,100],
         viewport: [width,100], content: [width,3000], offset: [0,y], observed: [0,y],
@@ -165,6 +165,19 @@ test('only current submitted tiles in the last disjoint viewport can survive a r
     assert.deepEqual(afterReading.admitted, [0,1]);
     const pressure = sharedSurfaceDecisions([...reading, {...schedule(60000), capacity: 1}]).at(-1);
     assert.deepEqual(pressure.admitted, [0], 'the current view owns the last slot');
+    const renumbered = {...candidates[1], id: 'moved', retained: false, ready: false, displayed: true};
+    const returning = {...schedule(16), candidates: [candidates[0], renumbered]};
+    const [,,funded, scarce, ,visible] = sharedSurfaceDecisions([...atLanding, returning,
+        {...returning, capacity: 1}, prepare(32,10), {...returning, now: 32}]);
+    assert.deepEqual(funded.displayOnly, [1]);
+    assert.equal(funded.backingPixels, 384);
+    const hostPlan = materializeSurfaceSchedule(returning.candidates.map(c => candidate(c.id, 1, 0)), funded);
+    assert.deepEqual(Array.from(hostPlan.plans.get(1).surfaces, s => s.id), ['0']);
+    assert.deepEqual(scarce.displayOnly, []);
+    assert.deepEqual(scarce.admitted, [0]);
+    assert.deepEqual(visible.displayOnly, []);
+    assert.equal(visible.ranks[1].coverage, 0);
+    assert.equal(visible.ranks[1].ready, false, 'the visible lease still owes a submission');
     for (const observation of [prepare(8,900), prepare(25,900,120), prepare(25,1800)]) {
         const results = sharedSurfaceDecisions([...atLanding, observation, schedule(observation.now)]);
         assert.equal(results.at(-1).ranks[1].coverage, 7);

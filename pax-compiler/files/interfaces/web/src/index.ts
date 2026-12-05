@@ -279,6 +279,7 @@ class MountSession implements MountedApp {
         setSuspended(true);
         presentation?.dispose();
         presentation = undefined;
+        nativePool.presentation = undefined;
         currentChassis?.retire_loader_render_layers();
         nativePool.layers.detachCanvases();
     }
@@ -557,6 +558,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
         }
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
             () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups, nativePool);
+        nativePool.presentation = presentation;
     }
     nativeMessageOwners.set(chassis, (messages, manager) => {
         if (presentation) presentation.receive(messages);

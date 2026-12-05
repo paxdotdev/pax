@@ -419,6 +419,30 @@ mod tests {
     }
 
     #[test]
+    fn installing_on_an_existing_receiver_animates_and_can_reverse_before_a_read() {
+        let millis = clock();
+        let output = LocalProperty::new(4.0);
+        let target = LocalProperty::new(24.0);
+        let _motion = SettingsMotion::new(
+            &output,
+            target.clone(),
+            owner(),
+            true,
+            Rc::new(f64::interpolate),
+        )
+        .unwrap();
+        assert_eq!(output.get(), 4.0);
+        millis.set(50);
+        target.set(4.0);
+        settle();
+        assert_eq!(output.get(), 14.0);
+        millis.set(100);
+        assert_eq!(output.get(), 9.0);
+        millis.set(150);
+        assert_eq!(output.get(), 4.0);
+    }
+
+    #[test]
     fn rebind_preserves_motion_and_instances_have_independent_clocks() {
         let millis = clock();
         let a = LocalProperty::new(0.0);
