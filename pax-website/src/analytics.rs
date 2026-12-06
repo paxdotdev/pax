@@ -1,4 +1,4 @@
-//! Website-only handoff. The HTML document owns consent and the Google tag.
+//! Website-only handoff. The HTML document owns the Google tag.
 use pax_kit::*;
 
 pub(crate) fn action(name: &str, placement: &str) {

@@ -43,15 +43,16 @@ a later sibling. Check source order before compensating with layout math.
 
 ## Run and Inspect the Application
 
-Run from the project root on macOS, Linux, or Windows:
+Start the preview once from the project root. Web is the default target:
 
 ```sh
-pax-cli run --target web
+pax-cli run --bg
 ```
 
-On macOS, Linux and Windows, Web and local desktop development runs attach to
-Pax Process Host. Use `pax-cli run --bg` to leave a preview running for review
-and `pax-cli stop` in that project to stop it. Use `--fg` for a direct run.
+Keep it running across edits and leave it available for review. Use
+`pax-cli stop` in the project when finished with the session. On macOS,
+Linux and Windows, Web and local desktop development runs use Pax Process
+Host. A flagless run keeps the terminal attached. Use `--fg` for a direct run.
 
 With Pax Portal installed on macOS, run `pax-cli portal .` in this project
 to open or focus its native preview tab. You can omit `.` or pass another
@@ -63,9 +64,9 @@ app directly without a development server. With Xcode, use the CLI for native
 development sessions:
 
 ```sh
-pax-cli run --target macos
-pax-cli run --target ios
-pax-cli run --target ipados
+pax-cli run --bg --target macos
+pax-cli run --bg --target ios
+pax-cli run --bg --target ipados
 ```
 
 Use `pax-cli run --help` for development options, including `--port` on web.
@@ -75,10 +76,18 @@ an already connected adb device. Debug defaults to template hot reload `pax`;
 keep the CLI running for its design server and `adb reverse` connection. Rust
 logic and bundled assets require a rebuild/relaunch. `pax-cli dev` supports tree,
 selector, ray-cast and window capture checks; use `adb logcat -s Pax` for logs.
-The development default is `--hot-reload=pax`. Compatible `.pax` edits update
-the mounted app. Pax Process Host rebuilds active targets after Rust saves.
-For direct runs, rebuild and restart the app and refresh any Web preview.
-`--hot-reload=all` maps to `pax` with a migration notice. The CLI rejects `--hot-reload=logic`.
+
+Development sessions default to `--hot-reload=pax`. Save text, layout, binding
+or style edits and check the mounted preview. Correct parse errors and save
+again in the same session.
+
+A `.pax` edit needs a build if it requires a component type or event handler
+missing from the compiled app, changes a template embedded by Rust with
+`include_str!` or `include_bytes!`, or changes the Web loader or a template
+it uses. Rust edits, including inline Pax templates, also need compilation.
+Watch the managed build log and verify the updated preview. For direct runs,
+rebuild and relaunch or refresh the browser. `--hot-reload=all` maps to
+`pax` with a migration notice. The CLI rejects `--hot-reload=logic`.
 
 The dev Cargo profile optimizes runtime dependencies at level 1 and keeps this
 application at level 0 for quick Rust rebuilds. Preserve the app-specific

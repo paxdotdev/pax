@@ -19,7 +19,6 @@ pub struct AuthoringSection {
 impl AuthoringSection {
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
-        self.demo_open.set(true);
         crate::analytics::watch_drawer(ctx, &self.demo_open, "cube");
         crate::section_layout::bind_compact(ctx, &self.compact, 900.0);
     }

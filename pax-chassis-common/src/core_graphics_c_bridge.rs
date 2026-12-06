@@ -440,6 +440,54 @@ pub extern "C" fn pax_dealloc_engine(container: *mut PaxEngineContainer) {
     }
 }
 
+/// Load the template snapshot supplied with a managed Mac development guest.
+#[cfg(all(target_os = "macos", feature = "designtime"))]
+pub fn preview_manifest(
+    initializer: *const std::ffi::c_void,
+    embedded: pax_manifest::PaxManifest,
+) -> Result<pax_manifest::PaxManifest, String> {
+    use std::{ffi::CStr, os::unix::ffi::OsStrExt, path::Path};
+    // A Portal process can mount several cartridges. Resolve this initializer's
+    // image, since the main application bundle belongs to Portal.
+    let mut info = std::mem::MaybeUninit::uninit();
+    let image = unsafe {
+        if libc::dladdr(initializer, info.as_mut_ptr()) == 0 {
+            return Err("Could not locate the native cartridge".into());
+        }
+        let info = info.assume_init();
+        CStr::from_ptr(info.dli_fname)
+    };
+    let path = Path::new(std::ffi::OsStr::from_bytes(image.to_bytes()));
+    let Some(bundle) = path
+        .ancestors()
+        .find(|p| p.extension().is_some_and(|ext| ext == "app"))
+    else {
+        return Ok(embedded);
+    };
+    if !bundle
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name.as_bytes().starts_with(b"pax-guest-"))
+    {
+        return Ok(embedded);
+    }
+    let bytes = match std::fs::read(bundle.with_extension("pax-preview.json")) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(embedded),
+        Err(e) => return Err(e.to_string()),
+    };
+    let manifest =
+        serde_json::from_slice::<pax_manifest::PaxManifest>(&bytes).map_err(|e| e.to_string())?;
+    let identity = pax_designtime::orm::runtime_abi_identity;
+    if embedded.main_component_type_id != manifest.main_component_type_id
+        || identity(&embedded).map_err(|e| e.to_string())?
+            != identity(&manifest).map_err(|e| e.to_string())?
+    {
+        return Err("Template snapshot needs a different cartridge".into());
+    }
+    Ok(manifest)
+}
+
 /// Connect one independently mounted designtime engine to its guest session.
 #[cfg(feature = "designtime")]
 #[no_mangle]

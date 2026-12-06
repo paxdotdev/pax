@@ -402,6 +402,7 @@ fn run_context(
         })
         .transpose()?;
     Ok(RunContext {
+        template_inputs: None,
         host_app,
         host_session,
         port,
@@ -516,6 +517,7 @@ fn perform_nominal_action(
             }
 
             let _ = pax_compiler::perform_build(&RunContext {
+                template_inputs: None,
                 host_app: None,
                 host_session: None,
                 port: None,
@@ -566,6 +568,7 @@ fn perform_nominal_action(
             let is_libdev_mode = resolve_libdev_mode(args, Path::new("."))?;
 
             let _ = pax_compiler::perform_eject(&RunContext {
+                template_inputs: None,
                 host_app: None,
                 host_session: None,
                 port: None,

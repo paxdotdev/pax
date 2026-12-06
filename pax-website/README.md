@@ -34,10 +34,11 @@ cargo run -p pax-cli -- run --path pax-website --target web --libdev
 
 Keep this debug session running for visual iteration: `.pax` edits hot-reload
 by default (`--hot-reload=pax`), including changes to existing layout and effect
-components. Rust logic or new component types require a rebuild and restart.
-Use release previews for performance checks, not routine template iteration:
-release builds disable hot reload. The extracted reader HTML is also a build-time
-snapshot; rebuild to refresh it after changing copy.
+components. On restart, managed previews can reuse both Wasm files after editing
+an application template such as `src/not_found_page.pax`. Editing the hero
+also changes the text embedded in its source viewer, so that edit rebuilds. Edits
+to `public/ai.md` refresh both versions of the guide. Shipping release builds
+disable hot reload.
 
 For an optimized web build without serving or publishing:
 
@@ -73,8 +74,6 @@ miss a stale stylesheet.
 
 ### Website and blog analytics
 
-Ordinary local previews never load Google Analytics. The preferences page works
-locally for review. Staging and production use the same opt-in flow and GA4 stream.
 To prepare production website files **without deploying**, build the release
 above and run the following with a new output directory:
 
@@ -83,25 +82,17 @@ python3 pax-website/tools/prepare_production.py /path/to/new-website-package
 ```
 
 This packages the same versioned runtime and standalone route documents as
-staging, with a nonvisual consent check on each HTML page (including
-the static AI guide). The blog is excluded; its production Zola template uses
-the same script from `pax-website-blog/static/site-analytics/`. Neither the loader,
-embedded examples, native apps, nor the blog's Pax header configure GA.
+staging. Both packagers include the shared GA4 tag in each top-level website
+document, including the static AI guide. The Zola blog includes it in its own
+published documents. Local previews and embedded frames do not initialize it.
 
-Only top-level documents on **https://www.pax.dev** and **https://staging.pax.dev** offer analytics. The
-visitor is never prompted. The **Analytics settings** footer link opens a
-standalone preferences page where visitors can opt in or turn analytics off.
-The settings page itself never loads Google Analytics.
-The choice is stored per origin: granting it on staging does not grant it
-on production. The website and blog on the same origin share it. Until granted,
-no Google tag is fetched and no actions are queued. With consent, stream
-`G-MG3GLRDHYR` receives its normal pageview for each document load; URL queries
-and fragments are omitted. Ads and Google Signals are disabled. Withdrawing
-disables the tag and removes this site's host-only GA cookies.
+Analytics starts on page load at **https://www.pax.dev** and
+**https://staging.pax.dev**. Stream `G-MG3GLRDHYR` receives one automatic
+pageview per document. The configuration strips queries and fragments and disables
+advertising and Google Signals.
 
-**To test a staging cut:** visit `/site-analytics/` on staging, choose **Allow
-analytics**, then return home and open **View Source** or copy the install command. In GA4 →
-Admin → Data display → [DebugView](https://support.google.com/analytics/answer/7201382),
+To test a staging cut, open **View Source** or copy the install command. In GA4
+[DebugView](https://support.google.com/analytics/answer/7201382),
 look for the staging `page_view` and `view_source` or `copy_install`. Staging
 sets `debug_mode: true` on the tag; production omits it. This flag alone does
 not exclude staging traffic from regular reports. To keep developer traffic
@@ -120,10 +111,7 @@ by the app. **Before the first analytics-enabled staging or production cut**, in
 turn off Enhanced Measurement (especially outbound clicks, form interactions,
 and history-based pageviews) so it does not add events or capture link URLs
 outside this list. Register `placement` as an event-scoped custom dimension if
-you want to break down reports by hero/footer/section. Verify a consenting
-homepage → demo → blog visit in DebugView; expect three pageviews. See
-[Google's pageview guide](https://developers.google.com/analytics/devguides/collection/ga4/views)
-and [basic consent mode](https://developers.google.com/tag-platform/security/concepts/consent-mode).
+you want to break down reports by hero/footer/section. Verify a homepage → demo → blog visit in DebugView and expect three pageviews.
 
 Offline acceptance: build the production blog (`python3 pax-website-blog/blog.py build`),
 then run `PAX_TEST_SITE=/path/to/new-website-package node --test pax-website/tests/analytics-smoke.cjs`
@@ -474,8 +462,10 @@ fallback; see the [blog workflow](../pax-website-blog/README.md#shared-pax-heade
 The website declares `/blog`, `/ai`, `/ai.md`, `/paxflix`, `/calculator`,
 and `/oscilloscope` as `server_owned_prefixes`.
 Navigating to these paths loads a server document instead of a Pax client route.
-The `/blog/*` Router placeholder must not be restored. `build.rs` generates
-`public/ai/index.html` from `public/ai.md` only when its contents change.
+The blog is published separately. The literal `/ai` route in `src/lib.pax`
+renders `public/ai.md` into the packaged `ai/index.html`. If an older checkout
+still has the generated `public/ai/index.html`, remove that generated copy
+before building.
 The Markdown is the canonical AI onboarding guide. Its HTML version uses
 semantic headings, links, lists, and code blocks, works without JavaScript,
 and links to the raw `/ai.md` source. Keep commands and target caveats aligned
@@ -817,8 +807,7 @@ checksum, weight, and shaping versions, shares 19 unique cluster outlines
 across the four phrases, and retains source ranges, glyph IDs, advances and
 baseline metrics. `--check` compares the entire generated source, including every
 coordinate and cluster placement, against fresh extraction. No manual curve
-fitting or raster tracing is involved. The existing `build.rs` still only
-generates the AI primer.
+fitting or raster tracing is involved.
 
 This is fixed, single-line Latin LTR copy, with no runtime wrapping, bidi layout,
 font fallback or arbitrary text API. `hero_outlines::hero_runs()` expands the

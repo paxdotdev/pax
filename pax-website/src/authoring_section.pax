@@ -31,6 +31,10 @@
         fill={paint: {self.light_mode ? SiteTheme::ink(true) : BLACK}, material: {Material::unlit()}}/>
 </LightFrame>
 
+@defaults {
+    demo_open: true
+}
+
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render

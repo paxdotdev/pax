@@ -21,7 +21,7 @@ RUNTIME = {
     "pax-interface-web.js", "pax-interface-web.css", "pax-cartridge.js", "pax-cartridge_bg.wasm",
     "__wasm_split.js", "pax-split-loader.js", "split_application.wasm", "pax-fonts.json", "pax-web-config.json",
 }
-RESERVED = {"www", "build", "288", "_pax", "site-analytics"}
+RESERVED = {"www", "build", "288", "_pax"}
 
 
 def rewrite_entry(html, prefix, key):
@@ -47,10 +47,12 @@ def prepare(web, work):
         raise ValueError(f"Incomplete website release at {web}: missing {', '.join(missing)}")
     catalog = json.loads((web / "route-metadata.json").read_text())
     routes = {"index.html"}
+    documents = set()
     for route in catalog["routes"]:
         path = route["concrete_path"]
         if path:
-            routes.add((Path(path.strip("/")) / "index.html").as_posix())
+            group = documents if (route.get("metadata") or {}).get("markdown") else routes
+            group.add((Path(path.strip("/")) / "index.html").as_posix())
 
     entries = []
     public = []
@@ -59,7 +61,7 @@ def prepare(web, work):
         key = source.relative_to(web)
         top = key.parts[0]
         if top in {"blog", "site-analytics"} or any(part.startswith(".") for part in key.parts):
-            continue  # Blog publishes separately; copy the shared preferences assets below.
+            continue  # Exclude separate blog and obsolete generated preferences from older checkouts.
         if source.is_symlink() or top in RESERVED or top == "__reloads__":
             raise ValueError(f"Unexpected path in website release: {key}")
         if not source.is_file() or source.name.endswith((".d.ts", ".map")) or source.name == "package.json":
@@ -81,6 +83,8 @@ def prepare(web, work):
         if group == "runtime":
             hashes.append((name, hashlib.sha256(dest.read_bytes()).hexdigest()))
 
+    if documents - set(public):
+        raise ValueError(f"Missing generated Markdown documents: {sorted(documents - set(public))}")
     if routes != set(entries):
         raise ValueError(f"Missing generated route entries: {sorted(routes - set(entries))}")
     # wasm-bindgen may add or rename snippets without changing their import style.
@@ -95,22 +99,16 @@ def prepare(web, work):
         entry = work / "entries" / key
         entry.write_text(rewrite_entry(entry.read_text(), prefix, key))
     # Both release packagers consume this snapshot. Local CLI output stays untagged.
-    head = (WEBSITE.parent / "scripts/ga-snippet.partial.html").read_text()
+    analytics = (WEBSITE.parent / "pax-website-blog/static/analytics.js").read_text()
+    head = f"<script>\n{analytics}</script>\n"
     for group, names in (("entries", entries), ("public", public)):
         for key in names:
             if key.endswith(".html"):
                 path = work / group / key
                 html = path.read_text()
-                if html.count("</head>") != 1 or "site-analytics/consent.js" in html:
+                if html.count("</head>") != 1 or "googletagmanager.com/gtag/js" in html or "site-analytics/consent.js" in html:
                     raise ValueError(f"Unexpected document head in {key}")
                 path.write_text(html.replace("</head>", head + "</head>"))
-    assets = WEBSITE.parent / "pax-website-blog/static/site-analytics"
-    for name in ("index.html", "consent.js", "consent.css"):
-        key = "site-analytics/" + name
-        target = work / "public" / key
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(assets / name, target)
-        public.append(key)  # Mutable URLs must also be revalidated by CloudFront.
     return prefix, entries, public
 
 

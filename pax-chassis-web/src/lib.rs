@@ -648,6 +648,35 @@ thread_local! {
     static SHUTDOWN_WAKE: std::cell::RefCell<Option<js_sys::Function>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Select the managed development snapshot before constructing the first component.
+#[doc(hidden)]
+#[cfg(feature = "designtime")]
+pub fn web_preview_manifest(
+    host: &JsValue,
+    embedded: pax_manifest::PaxManifest,
+) -> Result<pax_manifest::PaxManifest, JsValue> {
+    let value = Reflect::get(host, &JsValue::from_str("paxPreviewManifest"))?;
+    if value.is_undefined() {
+        return Ok(embedded);
+    }
+    let source = value
+        .as_string()
+        .ok_or_else(|| JsValue::from_str("Invalid development manifest"))?;
+    let snapshot: pax_manifest::PaxManifest =
+        serde_json::from_str(&source).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    let identity = |m| {
+        pax_designtime::orm::runtime_abi_identity(m).map_err(|e| JsValue::from_str(&e.to_string()))
+    };
+    if snapshot.main_component_type_id != embedded.main_component_type_id
+        || identity(&snapshot)? != identity(&embedded)?
+    {
+        return Err(JsValue::from_str(
+            "Development snapshot needs a different Web cartridge",
+        ));
+    }
+    Ok(snapshot)
+}
+
 /// Validate the host capability before invoking user initialization.
 #[doc(hidden)]
 pub fn web_mount_callback(host: &JsValue) -> Result<js_sys::Function, JsValue> {

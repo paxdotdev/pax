@@ -1,5 +1,6 @@
 #[path = "web_loading.rs"]
 mod loading;
+pub(crate) use loading::split_tool_paths;
 use crate::building::web_public::{
     existing_project_public_dir, materialize_public_dir, project_public_dir, validate_public_dir,
 };
@@ -368,10 +369,49 @@ pub struct WebLogicReloadBuild {
     pub extensionless_url: String,
 }
 
+/// Bind a reconciled snapshot to the selected entry in this private staged generation.
+pub(crate) fn stage_preview_manifest(
+    site: &Path,
+    project: &Path,
+    manifest: &PaxManifest,
+) -> eyre::Result<()> {
+    let entry = crate::project_layout::ProjectLayout::resolve(project)?.web_entrypoint;
+    let path = site.join("pax-cartridge.js");
+    let glue = fs::read_to_string(&path)?;
+    fs::write(
+        &path,
+        bind_preview_manifest(&glue, &entry, &serde_json::to_string(manifest)?)?,
+    )?;
+    Ok(())
+}
+
+fn bind_preview_manifest(glue: &str, entry: &str, manifest_json: &str) -> eyre::Result<String> {
+    let marker = format!("export function {entry}_preview_manifest_v1(");
+    if !glue.lines().any(|line| line.starts_with(&marker)) {
+        return Err(eyre!(
+            "Selected Web cartridge lacks development manifest startup support"
+        ));
+    }
+    let alias = web_entry_alias(entry);
+    let loader_alias = format!("\nexport {{ {entry}_loader as init_loading_screen }};\n");
+    let (main, tail) = glue
+        .strip_suffix(&loader_alias)
+        .map_or((glue, ""), |main| (main, loader_alias.as_str()));
+    let prefix = main
+        .strip_suffix(&alias)
+        .ok_or_else(|| eyre!("Unrecognized Web cartridge entry"))?;
+    let snapshot = serde_json::to_string(manifest_json)?;
+    Ok(format!("{prefix}\nexport function init_web(host) {{\n    const preview = Object.create(host, {{paxPreviewManifest: {{value: {snapshot}}}}});\n    return {entry}(preview);\n}}\n{tail}"))
+}
+
+fn web_entry_alias(entrypoint: &str) -> String {
+    format!("\nexport {{ {entrypoint} as init_web }};\n")
+}
+
 fn expose_selected_web_entrypoint(interface_path: &Path, entrypoint: &str) -> eyre::Result<()> {
     // wasm-bindgen retains exports from runnable dependencies too. Select by
     // Cargo package/target identity, never by export order or unified features.
-    let alias = format!("\nexport {{ {entrypoint} as init_web }};\n");
+    let alias = web_entry_alias(entrypoint);
     let declaration = format!("function {entrypoint}(");
     let mut updates = Vec::new();
     for extension in ["js", "d.ts"] {
@@ -469,7 +509,7 @@ pub(crate) fn compile_web_cartridge(
         )
         .stdout(std::process::Stdio::inherit())
         .stderr(std::process::Stdio::inherit());
-    crate::configure_dev_optimization(&mut cmd, ctx.optimized_dev);
+    crate::configure_dev_optimization(&mut cmd, ctx.optimized_dev, ctx.template_inputs.as_deref());
     layout.configure_cartridge(&mut cmd);
 
     if is_profiling {
@@ -651,6 +691,7 @@ pub fn rebuild_staged_web_cartridge(
 ) -> Result<WebLogicReloadBuild, eyre::Report> {
     let process_child_ids = Arc::new(Mutex::new(vec![]));
     let ctx = RunContext {
+        template_inputs: None,
         host_app: None,
         host_session: None,
         port: None,
@@ -825,6 +866,26 @@ fn cleanup_web_dev_session(
 mod tests {
     use super::copy_web_reload_artifacts;
     use std::fs;
+
+    #[test]
+    fn preview_snapshot_is_bound_only_to_its_selected_compatible_entry() {
+        let marker = "export function app_preview_manifest_v1() {}\n";
+        let glue = format!("{marker}{}", super::web_entry_alias("app"));
+        let snapshot = r#"{"text":"a\"b"}"#;
+        let bound = super::bind_preview_manifest(&glue, "app", snapshot).unwrap();
+        assert!(bound.contains(&serde_json::to_string(snapshot).unwrap()));
+        assert!(bound.contains("return app(preview)"));
+        let loader = "\nexport { app_loader as init_loading_screen };\n";
+        let split =
+            super::bind_preview_manifest(&format!("{glue}{loader}"), "app", snapshot).unwrap();
+        assert!(split.ends_with(loader));
+        assert!(split.contains("return app(preview)"));
+        assert!(super::bind_preview_manifest(&glue, "other", snapshot).is_err());
+        assert!(super::bind_preview_manifest(marker, "app", snapshot).is_err());
+        assert!(
+            super::bind_preview_manifest(&super::web_entry_alias("app"), "app", snapshot).is_err()
+        );
+    }
 
     #[test]
     fn web_bundle_stats_only_report_for_shipping_and_profiling() {

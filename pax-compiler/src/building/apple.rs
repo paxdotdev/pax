@@ -557,7 +557,11 @@ fn build_native_launcher(
             },
             ctx.should_run_designtime,
         );
-        crate::configure_dev_optimization(&mut cmd, ctx.optimized_dev);
+        crate::configure_dev_optimization(
+            &mut cmd,
+            ctx.optimized_dev,
+            ctx.template_inputs.as_deref(),
+        );
         if ctx.is_release {
             cmd.arg("--release");
         }
@@ -728,6 +732,7 @@ pub fn build_apple_project_with_cartridge(
         let layout = layout.clone();
         let pax_dir = pax_dir.clone();
         let dylib_file_name = dylib_file_name.clone();
+        let template_inputs = ctx.template_inputs.clone();
 
         let process_child_ids_threadsafe = process_child_ids.clone();
         let build_results_threadsafe = build_results.clone();
@@ -766,7 +771,7 @@ pub fn build_apple_project_with_cartridge(
                 )
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
-            crate::configure_dev_optimization(&mut cmd, optimized_dev);
+            crate::configure_dev_optimization(&mut cmd, optimized_dev, template_inputs.as_deref());
             layout.configure_cartridge(&mut cmd);
             configure_pax_build_env(&mut cmd, pax_build_target, should_run_designtime);
 
@@ -2654,6 +2659,7 @@ pub fn rebuild_staged_macos_logic_dylib(
 ) -> Result<MacosLogicReloadBuild, eyre::Report> {
     let process_child_ids = Arc::new(Mutex::new(vec![]));
     let ctx = RunContext {
+        template_inputs: None,
         host_app: None,
         host_session: None,
         port: None,
@@ -2949,6 +2955,10 @@ pub(crate) fn run_macos_preview(
             .status()?;
         if !status.success() {
             return Err(eyre!("Could not stage the hosted macOS guest ({status})"));
+        }
+        let sidecar = executable_dot_app_path.with_extension("pax-preview.json");
+        if sidecar.try_exists()? {
+            fs::copy(sidecar, bundle.with_extension("pax-preview.json"))?;
         }
         Some((directory, bundle))
     } else {

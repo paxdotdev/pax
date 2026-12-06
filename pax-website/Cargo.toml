@@ -15,7 +15,7 @@ title = "Pax — Build user interfaces"
 # The prepared hero starts its animation clock as the loader exits.
 loader_exit = "first_viewport"
 background_color = "#000000"
-server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/site-analytics", "/paxflix", "/calculator", "/oscilloscope"]
+server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/paxflix", "/calculator", "/oscilloscope"]
 title = "Pax — Build user interfaces"
 favicon = "assets/branding/pax-favicon.ico"
 site_name = "Pax"
@@ -41,12 +41,6 @@ led-oscilloscope = { version = "0.39.2", path = "../examples/led-oscilloscope", 
 pax-kit = { version = "0.39.2", path = "../pax-kit" }
 calculator = { version = "0.39.2", path = "../examples/calculator", default-features = false, optional = true }
 paxflix = { version = "0.39.2", path = "../examples/paxflix", default-features = false, optional = true }
-
-[build-dependencies]
-pulldown-cmark = "0.13"
-
-[dev-dependencies]
-pulldown-cmark = "0.13"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event"] }

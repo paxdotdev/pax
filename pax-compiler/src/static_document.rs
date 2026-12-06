@@ -722,7 +722,7 @@ fn safe_url(url: &str) -> bool {
                 .contains(':')
     }
 }
-fn markdown_html(text: &str, inline: bool) -> String {
+pub(crate) fn markdown_html(text: &str, inline: bool) -> String {
     use pulldown_cmark::{Event, Parser, Tag, TagEnd};
     let mut links = Vec::new();
     let events = Parser::new(text).filter_map(|event| match event {

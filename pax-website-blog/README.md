@@ -82,11 +82,7 @@ is rejected. Stage a release header for a clean integrated preview without that
 development connection.
 
 The blog's ordinary HTML remains readable and scrollable throughout startup.
-Blog documents built for the production or staging blog URL load the shared,
-opt-in [website analytics script](../pax-website/README.md#website-and-blog-analytics)
-directly from their own static assets. No popup is shown. The **Analytics settings**
-footer link opens a standalone page that shares the website’s preference on the same
-origin. The header runnable and local/draft previews do not load Google Analytics.
+Published top-level blog documents use the [website analytics tag](../pax-website/README.md#website-and-blog-analytics). Drafts, local previews, and the embedded header run without it.
 The website’s staging publisher leaves the `/blog/` prefix untouched and checks
 that its index, header script, and Wasm are still served after invalidation.
 The mount uses `init_web` without page-scroll/history ownership and handles
@@ -135,7 +131,7 @@ Edit `static/pax.css`, `templates/partials/nav.html`, or
 theme files. The header deliberately links to `/` on the current origin, allowing
 the same navigation in production and an integrated local preview. The standalone
 Zola server has no Pax homepage at `/`; use the integrated preview for that link.
-Search, analytics, theme-switching scripts, and comments are disabled. Article
+Theme-provided search, analytics, theme switching and comments are disabled. Article
 content is static HTML; the optional header enhancement loads a Pax bundle.
 The CSP allows same-origin scripts, Wasm compilation, and Pax's dynamic styles.
 Zola's development server additionally uses live reload.

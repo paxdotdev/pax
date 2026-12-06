@@ -832,6 +832,7 @@ fn parse_route_metadata_setting(value: &ValueDefinition) -> RouteMetadataDefinit
     let mut index = None;
     let mut social_image = None;
     let mut social_image_alt = None;
+    let mut markdown = None;
 
     for element in &block.elements {
         let SettingElement::Setting(token, value) = element else {
@@ -866,6 +867,11 @@ fn parse_route_metadata_setting(value: &ValueDefinition) -> RouteMetadataDefinit
                     "social_image",
                 );
             }
+            "markdown" => set_route_metadata_field(
+                &mut markdown,
+                parse_route_metadata_string(value, "markdown"),
+                "markdown",
+            ),
             "social_image_alt" => {
                 set_route_metadata_field(
                     &mut social_image_alt,
@@ -890,6 +896,7 @@ fn parse_route_metadata_setting(value: &ValueDefinition) -> RouteMetadataDefinit
         index: index.unwrap_or_else(|| panic!("RouteMetadata requires index")),
         social_image,
         social_image_alt,
+        markdown,
     }
 }
 

@@ -329,6 +329,18 @@ mod tests {
                     Self {{ main_component_type_id: self.main_component_type_id.clone() }}
                 }}
             }}
+            fn pax_init_entry() {{}}
+            mod pax_engine {{
+                pub mod pax_chassis_common {{
+                    pub mod core_graphics_c_bridge {{
+                        pub fn preview_manifest(address: *const std::ffi::c_void, manifest: crate::Manifest)
+                            -> Result<crate::Manifest, String> {{
+                            assert_eq!(address, crate::pax_init_entry as *const _);
+                            Ok(manifest)
+                        }}
+                    }}
+                }}
+            }}
             struct Traverser(Manifest);
             fn init_manifest() -> Manifest {{ init_manifest_for("default-main") }}
             fn init_manifest_for(entry: &str) -> Manifest {{ Manifest {{ main_component_type_id: entry.into() }} }}
@@ -339,7 +351,8 @@ mod tests {
                     (self.0.main_component_type_id.clone(), root, id.into())
                 }}
             }}
-            fn main() {{ {cases} }}
+            fn run() -> *mut u8 {{ {cases} std::ptr::NonNull::<u8>::dangling().as_ptr() }}
+            fn main() {{ assert!(!run().is_null()); }}
         "#
         );
         let temp = tempfile::tempdir().unwrap();

@@ -7,7 +7,7 @@ const fs = require('node:fs/promises');
 const { test } = require('node:test');
 const id = 'G-MG3GLRDHYR';
 
-test('consent, Pax actions and one pageview per host document', async () => {
+test('Default analytics, Pax actions and one pageview per host document', async () => {
     const site = path.resolve(process.env.PAX_TEST_SITE);
     const blog = path.resolve(__dirname, '../../pax-website-blog/public');
     const browser = await chromium.launch({channel: process.env.PAX_TEST_BROWSER || 'chrome'});
@@ -51,12 +51,6 @@ test('consent, Pax actions and one pageview per host document', async () => {
         const configs = () => page.evaluate(() => (window.dataLayer || []).filter(x => x[0] === 'config').length);
         await page.goto('https://localhost/ai/');
         assert.equal(await panel.count(), 0);
-        await page.goto('https://staging.pax.dev/ai/');
-        assert.equal(await panel.count(), 0);
-        assert.equal(tagLoads.length, 0);
-        assert.equal(await configs(), 0);
-        await page.goto('https://staging.pax.dev/site-analytics/');
-        await panel.getByText('Allow analytics', {exact:true}).click();
         assert.equal(tagLoads.length, 0);
         await page.goto('https://staging.pax.dev/ai/');
         await page.waitForFunction(() => !!window.paxSiteAction);
@@ -72,21 +66,6 @@ test('consent, Pax actions and one pageview per host document', async () => {
         const stagingLoads = tagLoads.length;
         await page.goto(origin + '/?prompt=do-not-collect#ignored');
         await active();
-        // Staging consent must never opt a visitor into production.
-        assert.equal(await panel.count(), 0);
-        assert.equal(tagLoads.length, stagingLoads);
-        assert.equal(await configs(), 0);
-        // A visitor may change their choice without closing an already-open page.
-        const preferences = await ctx.newPage();
-        await preferences.goto(origin + '/site-analytics/');
-        const choices = preferences.locator('#pax-analytics-settings');
-        await choices.getByText('Turn off analytics', {exact:true}).click();
-        await preferences.reload();
-        assert.equal(await choices.getByRole('status').textContent(), 'Your preference: off.');
-        assert.equal(tagLoads.length, stagingLoads);
-        await choices.getByText('Allow analytics', {exact:true}).click();
-        assert.equal(await preferences.evaluate(() => !!window.gtag), false);
-        await preferences.close();
         await page.waitForFunction(() => !!window.paxSiteAction);
         assert.equal(await configs(), 1);
         const config = await page.evaluate(() => window.dataLayer.find(x=>x[0]==='config')[2]);
@@ -121,14 +100,6 @@ test('consent, Pax actions and one pageview per host document', async () => {
             assert.equal(await panel.count(), 0);
             assert.equal(await configs(), 1);
         }
-        assert.equal(tagLoads.length - stagingLoads, 3);
-        await page.evaluate(() => { document.cookie = '_ga=example; Path=/; Secure'; });
-        await page.getByRole('link', {name:'Analytics settings', exact:true}).click();
-        assert.equal(await panel.getByRole('status').textContent(), 'Your preference: on.');
-        await panel.getByText('Turn off analytics', {exact:true}).click();
-        assert.ok(await page.evaluate(() => !window.paxSiteAction && !document.cookie.includes('_ga=')));
-        await page.goto(origin + '/ai/');
-        assert.equal(await configs(), 0);
         assert.equal(tagLoads.length - stagingLoads, 3);
     } finally { await browser.close(); }
 });

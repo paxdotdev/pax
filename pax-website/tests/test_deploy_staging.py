@@ -26,7 +26,8 @@ class StagingRelease(unittest.TestCase):
         self.write("pax-cartridge.js", "import {f} from './snippets/nested/init.js';")
         self.write("snippets/nested/init.js", "export const f = 1")
         self.write("route-metadata.json", json.dumps({"routes": [
-            {"concrete_path": path} for path in ("/", "/future/demo", None)]}))
+            {"concrete_path": "/"}, {"concrete_path": "/future/demo"}, {"concrete_path": None},
+            {"concrete_path": "/ai", "metadata": {"markdown": "ai.md"}}]}))
         self.write("index.html", self.html)
         self.write("future/demo/index.html", self.html)
         self.write("ai/index.html", "<html><head></head><body>Static AI guide</body></html>")
@@ -51,14 +52,12 @@ class StagingRelease(unittest.TestCase):
             self.assertEqual((self.web / name).read_text(), self.html)
         for key in ("entries/index.html", "entries/future/demo/index.html", "public/ai/index.html"):
             html = (work / key).read_text()
-            self.assertEqual(html.count('src="/site-analytics/consent.js"'), 1)
-            self.assertNotIn("googletagmanager.com", html)
-        for name in ("index.html", "consent.js", "consent.css"):
-            self.assertTrue((work / "public/site-analytics" / name).is_file())
+            self.assertEqual(html.count("googletagmanager.com/gtag/js"), 1)
+            self.assertNotIn("consent.js", html)
+        self.assertFalse((work / "public/site-analytics").exists())
         self.assertTrue((work / "runtime/snippets/nested/init.js").is_file())
         self.assertFalse((work / "public/pax-interface-web.css").exists())
-        self.assertEqual(set(public), {"ai/index.html", "route-metadata.json",
-                                       "site-analytics/index.html", "site-analytics/consent.js", "site-analytics/consent.css"})
+        self.assertEqual(set(public), {"ai/index.html", "route-metadata.json"})
         self.write("index.html", self.html + "<p>New copy</p>")
         self.assertEqual(prefix, self.prepare()[1])
         for key in ("pax-interface-web.css", "split_application.wasm", "snippets/nested/init.js"):
@@ -79,20 +78,16 @@ class StagingRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing runtime import"):
             self.prepare()
 
-    def test_production_adds_only_the_first_party_gate_once_per_document(self):
+    def test_production_adds_analytics_once_per_document(self):
         self.write("ai/index.html", "<html><head></head><body>AI guide</body></html>")
         output = self.base / "production"
         assemble(self.web, output)
         for name in ("index.html", "future/demo/index.html", "ai/index.html"):
             html = (output / name).read_text()
-            self.assertEqual(html.count('src="/site-analytics/consent.js"'), 1)
-            self.assertNotIn("googletagmanager.com", html)
+            self.assertEqual(html.count("googletagmanager.com/gtag/js"), 1)
+            self.assertNotIn("consent.js", html)
             self.assertNotIn("consent.js", (self.web / name).read_text())
-        self.assertTrue((output / "site-analytics/consent.js").is_file())
-        self.assertTrue((output / "site-analytics/consent.css").is_file())
-        settings = (output / "site-analytics/index.html").read_text()
-        self.assertEqual(settings.count("consent.js"), 1)
-        self.assertIn("Allow analytics", settings)
+        self.assertFalse((output / "site-analytics").exists())
         self.assertFalse((output / "blog").exists())
         with self.assertRaisesRegex(ValueError, "new output"):
             assemble(self.web, output)
@@ -125,9 +120,7 @@ class StagingRelease(unittest.TestCase):
         invalidation = next(args for args in calls if "create-invalidation" in args)
         self.assertEqual(set(invalidation[invalidation.index("--paths") + 1:invalidation.index("--query")]),
                          {"/", "/index.html", "/future/demo", "/future/demo/", "/future/demo/index.html",
-                          "/ai", "/ai/", "/ai/index.html", "/route-metadata.json",
-                          "/site-analytics", "/site-analytics/", "/site-analytics/index.html",
-                          "/site-analytics/consent.js", "/site-analytics/consent.css"})
+                          "/ai", "/ai/", "/ai/index.html", "/route-metadata.json"})
         self.assertIn("invalidation-completed", calls[-1])
 
     def test_no_promotion_after_origin_mismatch_or_upload_failure(self):

@@ -2171,6 +2171,9 @@ pub struct RouteMetadataDefinition {
     pub index: bool,
     pub social_image: Option<String>,
     pub social_image_alt: Option<String>,
+    /// A Markdown file relative to the project public directory for a standalone Web document.
+    #[serde(default)]
+    pub markdown: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]

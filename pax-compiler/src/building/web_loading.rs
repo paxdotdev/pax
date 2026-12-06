@@ -46,6 +46,13 @@ fn run(cmd: &mut Command, children: &Arc<Mutex<Vec<u64>>>) -> eyre::Result<()> {
     Ok(())
 }
 
+pub(crate) fn split_tool_paths() -> eyre::Result<[PathBuf; 2]> {
+    Ok([
+        tool("PAX_WASM_SPLIT", "wasm-split-cli")?,
+        tool("PAX_WASM_BINDGEN", "wasm-bindgen")?,
+    ])
+}
+
 pub(super) fn compile(
     ctx: &RunContext,
     pax_dir: &Path,
@@ -54,8 +61,7 @@ pub(super) fn compile(
     children: &Arc<Mutex<Vec<u64>>>,
     timings: &mut BuildTimings,
 ) -> eyre::Result<()> {
-    let splitter = tool("PAX_WASM_SPLIT", "wasm-split-cli")?;
-    let bindgen = tool("PAX_WASM_BINDGEN", "wasm-bindgen")?;
+    let [splitter, bindgen] = split_tool_paths()?;
     let version = Command::new(&bindgen)
         .arg("--version")
         .output()
@@ -81,7 +87,7 @@ pub(super) fn compile(
             "PAX_MANIFEST_OUTPUT",
             pax_dir.join("manifest-wasm32-unknown-unknown.json"),
         );
-    crate::configure_dev_optimization(&mut cmd, ctx.optimized_dev);
+    crate::configure_dev_optimization(&mut cmd, ctx.optimized_dev, ctx.template_inputs.as_deref());
     layout.configure_cartridge(&mut cmd);
     if ctx.is_release || ctx.profile_wasm_size {
         cmd.arg("--release");

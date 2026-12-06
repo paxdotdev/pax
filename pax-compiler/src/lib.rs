@@ -75,6 +75,8 @@ pub trait RunLifecycleObserver: Send + Sync {
 /// in hot-reload selection should leave [`RunContext::hot_reload`] as `None`.
 #[derive(Clone)]
 pub struct RunContext {
+    /// Per-target Cargo input stamps prepared by the managed development server.
+    pub template_inputs: Option<PathBuf>,
     /// Optional macOS host bundle for a local interactive guest session.
     pub host_app: Option<PathBuf>,
     /// New descriptor path for an existing macOS host. The caller leases the guest through stdin.
@@ -622,7 +624,11 @@ fn compile_selected_manifest(
         building::android::configure_cargo(&mut command)?;
         validate_release_cargo_features(ctx, &layout.cartridge_dir, &cargo_features, &[target])?;
     }
-    configure_dev_optimization(&mut command, ctx.optimized_dev);
+    configure_dev_optimization(
+        &mut command,
+        ctx.optimized_dev,
+        ctx.template_inputs.as_deref(),
+    );
     layout.configure_cartridge(&mut command);
     helpers::configure_pax_build_env(&mut command, platform, ctx.should_run_designtime);
     #[cfg(unix)]
@@ -644,7 +650,16 @@ fn compile_selected_manifest(
     })
 }
 
-fn configure_dev_optimization(command: &mut Command, enabled: bool) {
+fn configure_dev_optimization(
+    command: &mut Command,
+    enabled: bool,
+    template_inputs: Option<&Path>,
+) {
+    if let Some(dir) = template_inputs {
+        command.env(pax_codegen::TEMPLATE_INPUT_DIR, dir);
+    } else {
+        command.env_remove(pax_codegen::TEMPLATE_INPUT_DIR);
+    }
     if enabled {
         // Keep Cargo's dev feature graph, debug assertions and compiler sidecars.
         // Workspaces can still tune individual application crates for rebuild latency.
@@ -1941,6 +1956,7 @@ ui = { package = "pax-kit", version = "9.8.7", path = "../pax-kit", features = [
 
     fn release_context(should_run_designtime: bool) -> RunContext {
         RunContext {
+            template_inputs: None,
             host_app: None,
             host_session: None,
             port: None,

@@ -80,6 +80,52 @@ pub(crate) fn prepare_web_route_metadata(
         return Ok(());
     }
 
+    let catalog = build_web_route_catalog(
+        manifest,
+        project_metadata,
+        &crate::building::web_public::project_public_dir(project_metadata.manifest_dir()),
+        is_release,
+    )?;
+    write_web_route_catalog(&interface_path, &catalog)
+}
+
+pub(crate) fn refresh_preview_documents(
+    site: &Path,
+    manifest: &PaxManifest,
+    metadata: &PaxProjectMetadata,
+) -> Result<(), eyre::Report> {
+    let catalog = build_web_route_catalog(manifest, metadata, site, false)?;
+    let previous: WebRouteCatalog =
+        serde_json::from_slice(&fs::read(site.join(ROUTE_CATALOG_FILE))?)?;
+    if catalog == previous {
+        return Ok(());
+    }
+    // A changed route can add or remove a packaged entry point. Let the full
+    // packager reconcile those paths and check collisions with public files.
+    if catalog.version != previous.version
+        || catalog.site != previous.site
+        || catalog.routes != previous.routes
+        || catalog.documents.keys().ne(previous.documents.keys())
+    {
+        return Err(eyre!("Template edit changes generated Web routes"));
+    }
+    write_web_route_catalog(site, &catalog)
+}
+
+fn write_web_route_catalog(site: &Path, catalog: &WebRouteCatalog) -> Result<(), eyre::Report> {
+    fs::write(
+        site.join(ROUTE_CATALOG_FILE),
+        serde_json::to_string_pretty(catalog)?,
+    )?;
+    emit_route_entry_documents(site, catalog)
+}
+
+fn build_web_route_catalog(
+    manifest: &PaxManifest,
+    project_metadata: &PaxProjectMetadata,
+    public: &Path,
+    is_release: bool,
+) -> Result<WebRouteCatalog, eyre::Report> {
     let site = web_site_metadata(project_metadata)?;
     let mut catalog = collect_web_route_catalog(manifest, site)?;
     validate_release_metadata(&catalog, is_release)?;
@@ -91,8 +137,40 @@ pub(crate) fn prepare_web_route_metadata(
                 .map(|path| path.to_string()),
         )
         .collect();
+    let concrete = preferred_concrete_routes(&catalog.routes);
     for path in paths {
         if catalog.documents.contains_key(&path) {
+            continue;
+        }
+        if let Some(source) = concrete
+            .get(path.as_str())
+            .and_then(|route| route.metadata.markdown.as_ref())
+        {
+            let relative = Path::new(source);
+            if relative.extension().is_none_or(|ext| ext != "md")
+                || !crate::building::web_public::is_servable_public_path(public, relative)
+                || !public.join(relative).is_file()
+                || source.split('/').any(|part| {
+                    part.is_empty()
+                        || !part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                })
+            {
+                return Err(eyre!("Markdown source {source:?} must name a public .md file using URL-safe path segments"));
+            }
+            if !crate::project_metadata::is_server_owned_path(
+                &path,
+                project_metadata.web_server_owned_prefixes(),
+            ) {
+                return Err(eyre!(
+                    "Add {path:?} to server_owned_prefixes to serve its Markdown document"
+                ));
+            }
+            let content = fs::read_to_string(public.join(relative))?;
+            catalog
+                .documents
+                .insert(path, crate::static_document::markdown_html(&content, false));
             continue;
         }
         let document = crate::static_document::extract(manifest, &path)?;
@@ -101,12 +179,7 @@ pub(crate) fn prepare_web_route_metadata(
         }
         catalog.documents.insert(path, document.html);
     }
-    fs::write(
-        interface_path.join(ROUTE_CATALOG_FILE),
-        serde_json::to_string_pretty(&catalog)?,
-    )?;
-
-    emit_route_entry_documents(&interface_path, &catalog)
+    Ok(catalog)
 }
 
 fn web_site_metadata(
@@ -277,10 +350,15 @@ impl RouteCollector<'_> {
         })?;
 
         for branch in &settings.route_branches {
-            let effective_metadata = branch
+            let mut effective_metadata = branch
                 .metadata
                 .clone()
                 .or_else(|| context.inherited_metadata.clone());
+            if branch.metadata.is_none() {
+                if let Some(inherited) = &mut effective_metadata {
+                    inherited.markdown = None;
+                }
+            }
             let next_depth = context.route_depth + 1;
 
             let (pattern, concrete_path, next_prefix, next_scope_pattern, next_can_consume) =
@@ -337,6 +415,16 @@ impl RouteCollector<'_> {
                         "Indexable route `{}` is behind dynamic `if`, `repeat`, or slot topology and cannot produce deterministic web metadata",
                         display_route_pattern(&pattern)
                     ));
+                }
+                if metadata.markdown.is_some()
+                    && (branch.default
+                        || context.dynamic_topology
+                        || !pattern
+                            .iter()
+                            .all(|s| matches!(s, RouteSegment::Literal(_)))
+                        || concrete_path.as_deref() == Some("/"))
+                {
+                    return Err(eyre!("A Markdown document needs a concrete non-root route"));
                 }
                 self.routes.push(WebRouteCatalogEntry {
                     pattern: display_route_pattern(&pattern),
@@ -541,10 +629,19 @@ fn emit_route_entry_documents(
         if let Some(parent) = output_path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(
-            output_path,
-            decorate(render_route_document(&base_html, catalog, route)?, path),
-        )?;
+        let html = if let Some(source) = &route.metadata.markdown {
+            let raw = escape_html_attr(&format!("{}{source}", catalog.site.base_path));
+            let article = &catalog.documents[path];
+            let shell = format!(
+                r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title></title><link rel="alternate" type="text/markdown" href="{raw}"></head>
+<body><main><article>{article}</article><a href="{raw}">Raw Markdown</a></main></body></html>"#
+            );
+            render_route_document(&shell, catalog, route)?
+        } else {
+            decorate(render_route_document(&base_html, catalog, route)?, path)
+        };
+        fs::write(output_path, html)?;
     }
     Ok(())
 }
@@ -591,7 +688,14 @@ fn render_route_document(
     catalog: &WebRouteCatalog,
     route: &WebRouteCatalogEntry,
 ) -> Result<String, eyre::Report> {
-    let canonical_url = absolute_site_url(&catalog.site, route.concrete_path.as_deref());
+    let canonical_url =
+        absolute_site_url(&catalog.site, route.concrete_path.as_deref()).map(|url| {
+            if route.metadata.markdown.is_some() {
+                format!("{url}/")
+            } else {
+                url
+            }
+        });
     let social_image = route
         .metadata
         .social_image
@@ -800,6 +904,7 @@ mod tests {
             index,
             social_image: None,
             social_image_alt: None,
+            markdown: None,
         }
     }
 
@@ -875,6 +980,89 @@ mod tests {
             base_path: "/".to_string(),
             social_image: None,
             social_image_alt: None,
+        }
+    }
+
+    #[test]
+    fn refresh_removes_stale_static_html_and_falls_back_on_changed_routes() {
+        let temp = tempdir().unwrap();
+        let site = temp.path();
+        let manifest = manifest_with_routes(vec![]);
+        let metadata = PaxProjectMetadata::default();
+        let expected = build_web_route_catalog(&manifest, &metadata, site, false).unwrap();
+        let mut stale = expected.clone();
+        stale
+            .documents
+            .insert("/".into(), "<p>Stale text</p>".into());
+        let index = site.join("index.html");
+        fs::write(&index, "<html><head></head><body></body></html>").unwrap();
+        write_web_route_catalog(site, &stale).unwrap();
+        let html = || fs::read_to_string(&index).unwrap();
+        assert!(html().contains("Stale text"));
+        refresh_preview_documents(site, &manifest, &metadata).unwrap();
+        assert!(!html().contains("Stale text"));
+        let bytes = fs::read(site.join(ROUTE_CATALOG_FILE)).unwrap();
+        let refreshed: WebRouteCatalog = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(expected, refreshed);
+
+        stale
+            .documents
+            .insert("/old-route".to_owned(), String::new());
+        write_web_route_catalog(site, &stale).unwrap();
+        assert!(refresh_preview_documents(site, &manifest, &metadata).is_err());
+        assert!(html().contains("Stale text"));
+    }
+
+    #[test]
+    fn markdown_route_packages_standalone_html_and_refreshes_from_staged_bytes() {
+        let project = tempdir().unwrap();
+        let site = tempdir().unwrap();
+        fs::write(
+            project.path().join("Cargo.toml"),
+            r#"
+[package]
+name = "guide"
+version = "0.1.0"
+[package.metadata.pax.web]
+site_url = "https://example.com/book/"
+server_owned_prefixes = ["/guide"]
+"#,
+        )
+        .unwrap();
+        let metadata = crate::project_metadata::load_project_metadata(project.path()).unwrap();
+        let route = |source: &str| {
+            manifest_with_routes(vec![ControlFlowRouteBranchDefinition {
+                path: Some("/guide".into()),
+                default: false,
+                modal: false,
+                child_ids: vec![],
+                metadata: Some(RouteMetadataDefinition {
+                    markdown: Some(source.into()),
+                    ..self::metadata("Guide", true)
+                }),
+            }])
+        };
+        let public = project.path().join("public");
+        fs::create_dir(&public).unwrap();
+        fs::write(public.join("guide.md"), "# First edition").unwrap();
+        let manifest = route("guide.md");
+        let catalog = build_web_route_catalog(&manifest, &metadata, &public, true).unwrap();
+        fs::write(
+            site.path().join("index.html"),
+            "<html><head></head><body><script>Pax.init_web()</script></body></html>",
+        )
+        .unwrap();
+        write_web_route_catalog(site.path(), &catalog).unwrap();
+        let html = || fs::read_to_string(site.path().join("guide/index.html")).unwrap();
+        assert!(html().contains("<h1>First edition</h1>"));
+        assert!(html().contains(r#"href="/book/guide.md""#));
+        assert!(html().contains(r#"href="https://example.com/book/guide/""#));
+        assert!(!html().contains("Pax.init_web"));
+        fs::write(site.path().join("guide.md"), "# Second edition").unwrap();
+        refresh_preview_documents(site.path(), &manifest, &metadata).unwrap();
+        assert!(html().contains("<h1>Second edition</h1>"));
+        for invalid in ["../guide.md", "missing.md", "guide.html"] {
+            assert!(build_web_route_catalog(&route(invalid), &metadata, &public, false).is_err());
         }
     }
 

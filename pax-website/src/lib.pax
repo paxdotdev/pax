@@ -12,6 +12,12 @@
                 source_overlay_open=bind:self.source_overlay_open/>
         </SiteShell>
     </Route>
+    <Route path="/ai" metadata=RouteMetadata {
+        title: "Build with Pax — AI guide"
+        description: "Instructions for building Pax applications with an AI coding agent."
+        index: true
+        markdown: "ai.md"
+    }/>
     <Route path="/paxflix" metadata=RouteMetadata {
         title: "Paxflix — A live Pax example"
         description: "Explore Paxflix, an interactive cinema app built with Pax."

@@ -206,25 +206,39 @@ current chat and flag that filing is pending; do not create a local fallback.
 
 ## Hot reloading
 
-On macOS, Linux and Windows, a development `pax-cli run` for Web or the local
-desktop target attaches to Pax Process Host. macOS also manages Apple mobile
-previews. Use `pax-cli run --bg` to leave a worktree preview running for review
-and `pax-cli stop` from that worktree to stop it. Use `--fg` for a direct
-foreground run, including on Linux machines without a systemd user manager.
+Start each project's development preview with `pax-cli run --bg` from its
+directory (Web by default). For another managed target, add `--target`, for
+example `pax-cli run --bg --target macos`. When testing framework changes,
+use this checkout's CLI, e.g. `target/debug/pax-cli run --bg --path examples/fixtures/increment`
+from the monorepo root. Keep the same preview running across edits and leave
+it available for review. Use `pax-cli stop` from the project when finished
+with the session.
+
+Pax Process Host manages Web and local desktop previews on macOS, Linux and
+Windows, plus Apple mobile previews on macOS. A flagless run uses the same
+host and keeps the terminal attached. Use `--fg` for direct foreground runs,
+including on Linux machines without a systemd user manager.
 
 With Pax Portal installed on macOS, run `pax-cli portal .` in the project
 directory to open or focus its native preview tab. To use a worktree build
 from the monorepo root, run `target/debug/pax-cli portal examples/fixtures/increment`.
 
-Development sessions reload `.pax` edits by default (`--hot-reload=pax`) on
-every supported target. Keep the worktree's CLI preview mounted across edits
-and verify the changed text, layout, or interaction there after saving.
-If the watcher reports a parse error, correct the indicated location and save
-again in the same session.
-Rebuild if a new component type or event handler needs compiled metadata.
-Rust application-logic changes require a rebuild. The managed server rebuilds
-active previews automatically. For a direct run, restart the app or refresh the
-browser after rebuilding.
+Save compatible file-backed `.pax` edits (text, layout, bindings or styles)
+and verify the change in the mounted preview. If parsing fails, fix the
+reported location and save again in the same session.
+
+A template edit needs a build when it introduces a component type or event
+handler missing from the compiled app, changes a template Rust also embeds
+with `include_str!` or `include_bytes!`, or changes the Web loading screen or
+a template it uses. Editing Rust, including an inline Pax template, also
+requires compilation. For managed runs, watch the project log for the rebuild
+and verify the updated preview. Relaunch a native preview if it reports a new
+build. For a direct run, rebuild and relaunch or refresh the browser.
+
+On restart, managed Web and macOS previews can reuse a previous build after
+a compatible template edit. The project log reports reuse or the reason for
+rebuilding. See [Developer Workflow & Tools](pax-docs/book/src/developer-workflow.md#hot-reloading).
+
 Rust logic replacement is no longer a supported workflow. `--hot-reload=all`
 migrates to `pax` with a notice; `--hot-reload=logic` reports an error.
 

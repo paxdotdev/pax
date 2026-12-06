@@ -399,7 +399,11 @@ pub(crate) fn build(
             .env("PAX_HOST_SDK_DIR", &sdk)
             .env("PAX_CARTRIDGE_MANIFEST_DIR", &layout.cartridge_dir);
         helpers::configure_pax_build_env(&mut command, platform, ctx.should_run_designtime);
-        crate::configure_dev_optimization(&mut command, ctx.optimized_dev);
+        crate::configure_dev_optimization(
+            &mut command,
+            ctx.optimized_dev,
+            ctx.template_inputs.as_deref(),
+        );
         if ctx.is_release {
             command.arg("--release");
         }

@@ -1019,13 +1019,32 @@ pub fn __pax_expand(
     output.into()
 }
 
+// Keep Pax's template reads distinguishable from ordinary include_str!/include_bytes!
+// dependencies in Cargo's final dep-info. Direct builds still track the original.
+fn template_tracking_path(path: &std::path::Path) -> PathBuf {
+    if path.extension().is_some_and(|ext| ext == "pax") {
+        if let (Some(dir), Ok(source)) = (
+            std::env::var_os(pax_codegen::TEMPLATE_INPUT_DIR),
+            path.canonicalize(),
+        ) {
+            let stamp = pax_codegen::template_stamp(std::path::Path::new(&dir), &source);
+            if stamp.is_file() {
+                return stamp;
+            }
+        }
+    }
+    path.to_owned()
+}
+
 // Needed because Cargo wouldn't otherwise watch for changes in pax files.
 // By include_str!ing the file contents,
 // (Trick borrowed from Pest: github.com/pest-parser/pest)
 fn generate_include(name: &Ident, path: &PathBuf) -> TokenStream {
     let const_name = Ident::new(&format!("_PAX_FILE_{}", name), Span::call_site());
-    let path_str = path.to_str().expect("expected non-unicode path");
+    let tracking = template_tracking_path(path);
+    let path_str = tracking.to_str().expect("expected non-unicode path");
     quote! {
+        const _: Option<&str> = option_env!("PAX_MANAGED_TEMPLATE_INPUT_DIR");
         #[allow(non_upper_case_globals)]
         const #const_name: &'static str = include_str!(#path_str);
     }

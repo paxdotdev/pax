@@ -40,5 +40,8 @@ piet-coregraphics = "0.7.0"
 # Keep this aligned with piet-coregraphics.
 core-graphics = "0.24.0"
 
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+
 [features]
 designtime = ["dep:miniz_oxide", "dep:pax-designtime", "dep:pax-manifest", "pax-runtime/designtime"]

@@ -23,7 +23,9 @@ to that child's node in the containing template. For example, changing a
 On macOS, drag **Pax Portal** from its disk image into **Applications**. Open
 it from Spotlight and choose a project from **Projects**, or use **Open
 Project…** to pick a folder containing `Cargo.toml`. From a terminal,
-`pax-cli portal .` opens the current project in the same app.
+`pax-cli portal .` opens the current project in the same app. Portal shows
+the current step and elapsed time while it opens the native preview. Choose
+**Show build output** to follow a cold build or read a failed attempt.
 
 Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
 can take a small frame from a visible Mac preview in **Play**, or from a visible
@@ -249,6 +251,9 @@ pax-cli run --target linux
 
 Use `--target windows` on Windows or `--target macos` on Mac. The commands print the Web URL or the connected native runtime ID. Closing the native terminal closes its preview when its last owner disconnects. The background Web preview stays available at the same URL. Run `pax-cli stop` in the project directory to stop both.
 
+On macOS, a Process Host upgrade waits for launchd to release the old service
+before registering its replacement. Running project servers keep their URLs.
+
 Projects in the same Cargo workspace share build outputs. If you put Cargo's
 target or intermediate build directory outside the workspace, managed runs
 use a `pax-workspaces/<id>/` subdirectory there for
@@ -282,6 +287,30 @@ without a Rust rebuild and preserve each runtime's state within the
 [reload boundaries](#target-support-and-restart-boundaries).
 A native preview launched separately with `--fg` needs relaunching after a
 Rust rebuild.
+
+When you restart a managed Web or macOS preview after editing a template,
+Pax can reuse the previous Wasm or Mac bundle and mount the updated template
+on the first frame. For example, stop the `pool-floor` fixture, edit its
+density binding in `src/lib.pax`, and reopen it in Portal. The project log
+reports reuse or the reason for rebuilding. The first run with this capability
+builds each target and records its inputs.
+
+Pax discovers file-backed templates in the project and its local dependencies
+automatically. If Rust also embeds a template with `include_str!` or
+`include_bytes!`, changing it requires a build. Warm restarts also check files
+embedded from outside the project and its local dependencies. For example, if
+`src/lib.rs` uses `include_str!("../../shared/banner.txt")`, editing the banner
+while the server is stopped triggers a build on reopening the preview.
+
+Changes to Rust, packaged assets, compiled component or handler requirements, or Web routes
+take the build path. A text edit can refresh the static HTML for an existing
+route while reusing the Wasm. Projects with an unrecognized local build
+script or procedural macro use Cargo for validation. Web previews with a
+custom loading screen can reuse both Wasm files after an application template edit.
+Edits to the loader or a template shared with the loader require a build.
+Editing the source of a [Markdown route](routing.md#standalone-markdown-pages)
+refreshes its raw file and HTML with the existing Wasm, unless Rust also embeds the source. This optimization applies
+to managed development runs with template reload enabled.
 
 For iPhone or iPad, use `pax-cli dev targets` to list simulators and paired
 devices, then select one with `--target ios` or `--target ipados` and

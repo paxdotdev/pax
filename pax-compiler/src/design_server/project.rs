@@ -5,7 +5,7 @@ use actix_web::web::Data;
 use color_eyre::eyre::{eyre, Result};
 use pax_designtime::messages::AgentMessage;
 use pax_manifest::PaxManifest;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +20,7 @@ struct Builds {
     first: String,
     source_generation: AtomicU64,
     targets: Mutex<BTreeMap<String, TargetBuild>>,
+    compiled_templates: Mutex<BTreeMap<String, BTreeSet<PathBuf>>>,
     // Keep the current and previous artifacts through a handover. Web requests
     // also hold their own artifact lease until the response has been opened.
     artifacts: Mutex<BTreeMap<String, Vec<Arc<Generation>>>>,
@@ -46,6 +47,7 @@ struct Product {
     manifest: PaxManifest,
     artifact: PathBuf,
     staging: Arc<Generation>,
+    compiled_templates: BTreeSet<PathBuf>,
 }
 
 impl Managed {
@@ -55,6 +57,26 @@ impl Managed {
 
     pub fn invalidate(&self) {
         self.0.source_generation.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn watches_markdown(&self, path: &std::path::Path) -> bool {
+        path.extension().is_some_and(|ext| ext == "md")
+            && path.starts_with(
+                self.0
+                    .context
+                    .project_path
+                    .join(crate::helpers::PUBLIC_DIR_NAME),
+            )
+            && self.0.targets.lock().unwrap().contains_key("web")
+    }
+
+    pub fn template_requires_build(&self, path: &std::path::Path) -> bool {
+        self.0
+            .compiled_templates
+            .lock()
+            .unwrap()
+            .values()
+            .any(|paths| paths.contains(path))
     }
 
     pub fn reject_template(&self, state: &AppState, error: &str) {
@@ -103,7 +125,13 @@ impl Managed {
         let cacheable = !name.ends_with("-device");
         let key = cacheable
             .then(|| super::build_cache::inputs(&ctx, name))
-            .and_then(Result::ok);
+            .and_then(|result| match result {
+                Ok(inputs) => Some(inputs),
+                Err(err) => {
+                    println!("Building {name} with Cargo: {err:#}");
+                    None
+                }
+            });
         let cache = ctx.project_path.join(".pax/dev/build-cache").join(name);
         let source = if name == "web" {
             ctx.project_path.join(".pax/build/optimized-dev/web")
@@ -127,21 +155,62 @@ impl Managed {
             let cached = (|| -> Result<Product> {
                 let stamp: super::build_cache::Receipt =
                     serde_json::from_slice(&fs::read(cache.join("receipt.json"))?)?;
-                if stamp.inputs != *key {
-                    return Err(eyre!("Build inputs changed"));
-                }
+                stamp.validate_inputs(key)?;
                 let manifest = fs::read(cache.join("manifest.json"))?;
                 if stamp.manifest != super::build_cache::manifest_digest(&manifest) {
                     return Err(eyre!("Manifest changed"));
                 }
                 let manifest: PaxManifest = serde_json::from_slice(&manifest)?;
-                if stamp.resources != super::build_cache::resources(&ctx.project_path, &manifest)? {
+                if stamp.resources
+                    != super::build_cache::resources(&ctx.project_path, &manifest, &key.templates)?
+                {
                     return Err(eyre!("Template or asset inputs changed"));
                 }
-                let staged = self.stage(name, generation, &source, manifest)?;
+                let (manifest, reconciled) = stamp.reconcile(manifest, key, &ctx.project_path)?;
+                let mut staged = self.stage(name, generation, &source, manifest)?;
                 if stamp.artifact != super::build_cache::artifact(&staged.artifact)? {
                     return Err(eyre!("Build product changed"));
                 }
+                if name == "web" && stamp.templates != key.templates {
+                    let public = ctx.project_path.join(crate::helpers::PUBLIC_DIR_NAME);
+                    for (path, digest) in &key.templates {
+                        if path.extension().is_some_and(|ext| ext == "md")
+                            && stamp.templates.get(path) != Some(digest)
+                        {
+                            let bytes = fs::read(path)?;
+                            if super::build_cache::manifest_digest(&bytes) != *digest {
+                                return Err(eyre!("Markdown changed during startup"));
+                            }
+                            fs::write(staged.artifact.join(path.strip_prefix(&public)?), bytes)?;
+                        }
+                    }
+                    let metadata =
+                        crate::project_metadata::load_project_metadata(&ctx.project_path)?;
+                    crate::route_metadata::refresh_preview_documents(
+                        &staged.artifact,
+                        &staged.manifest,
+                        &metadata,
+                    )?;
+                }
+                if reconciled {
+                    if name == "web" {
+                        crate::building::web::stage_preview_manifest(
+                            &staged.artifact,
+                            &ctx.project_path,
+                            &staged.manifest,
+                        )?;
+                    } else {
+                        super::build_cache::check_preview_manifest_support(
+                            &staged.artifact,
+                            &ctx.project_path,
+                        )?;
+                        let sidecar = staged.artifact.with_extension("pax-preview.json");
+                        fs::copy(staged.staging.path().join("manifest.json"), sidecar)?;
+                    }
+                    println!("Reconciled cached {name} preview templates before mount");
+                }
+                staged.compiled_templates =
+                    super::build_cache::compiled_templates(&stamp.templates, &stamp.reloadable);
                 Ok(staged)
             })();
             match cached {
@@ -155,12 +224,19 @@ impl Managed {
                 Err(_) => {}
             }
         }
+        if let Some(inputs) = &key {
+            ctx.template_inputs = inputs.prepare_stamps(&cache).unwrap_or_else(|err| {
+                eprintln!("Using ordinary Cargo template tracking: {err:#}");
+                None
+            });
+        }
+        let build_started = std::time::SystemTime::now();
         let (manifest, web_dir) = perform_build(&ctx)?;
         let source = web_dir
             .as_deref()
             .filter(|_| name == "web")
             .unwrap_or(&source);
-        let product = self.stage(name, generation, source, manifest)?;
+        let mut product = self.stage(name, generation, source, manifest)?;
         if let Some(inputs) = key {
             let save = (|| -> Result<()> {
                 if super::build_cache::inputs(&ctx, name)? != inputs {
@@ -169,9 +245,36 @@ impl Managed {
                 }
                 fs::create_dir_all(&cache)?;
                 let manifest = serde_json::to_vec(&product.manifest)?;
+                let dependencies = super::build_cache::cargo_dependencies(&ctx);
+                let reloadable = match &dependencies {
+                    Ok(deps) => super::build_cache::reloadable_templates(
+                        &ctx,
+                        &product.manifest,
+                        &inputs,
+                        deps,
+                    )
+                    .unwrap_or_else(|err| {
+                        eprintln!("Using full builds for changed templates: {err:#}");
+                        Default::default()
+                    }),
+                    Err(_) => BTreeSet::new(),
+                };
+                product.compiled_templates =
+                    super::build_cache::compiled_templates(&inputs.templates, &reloadable);
                 let receipt = super::build_cache::Receipt {
-                    resources: super::build_cache::resources(&ctx.project_path, &product.manifest)?,
-                    inputs,
+                    external_inputs: super::build_cache::external_inputs(
+                        &dependencies?,
+                        &inputs.roots,
+                        build_started,
+                    )?,
+                    resources: super::build_cache::resources(
+                        &ctx.project_path,
+                        &product.manifest,
+                        &inputs.templates,
+                    )?,
+                    reloadable,
+                    inputs: inputs.compiled,
+                    templates: inputs.templates,
                     artifact: super::build_cache::artifact(&product.artifact)?,
                     manifest: super::build_cache::manifest_digest(&manifest),
                 };
@@ -248,10 +351,16 @@ impl Managed {
             manifest,
             artifact: dest,
             staging: Arc::new(staging),
+            compiled_templates: BTreeSet::new(),
         })
     }
 
     fn install(&self, target: String, product: Product, generation: u64) {
+        self.0
+            .compiled_templates
+            .lock()
+            .unwrap()
+            .insert(target.clone(), product.compiled_templates);
         let mut paths = self.0.artifacts.lock().unwrap();
         let versions = paths.entry(target.clone()).or_default();
         versions.push(product.staging);
@@ -496,6 +605,7 @@ pub fn serve_project(mut ctx: RunContext, targets_file: Option<PathBuf>) -> Resu
         directory: tempfile::tempdir_in(staged)?,
         source_generation: AtomicU64::new(1),
         targets: Mutex::new(BTreeMap::new()),
+        compiled_templates: Mutex::default(),
         artifacts: Mutex::new(BTreeMap::new()),
     }));
     let mut attempted = std::collections::BTreeSet::new();

@@ -512,7 +512,12 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
                 }}
             "#));
         }
+        output.push_str(&format!(
+            "const _: Option<&str> = option_env!({:?});",
+            pax_codegen::TEMPLATE_INPUT_DIR
+        ));
         for path in sources.keys() {
+            let path = crate::template_tracking_path(path);
             output.push_str(&format!("const _: &[u8] = include_bytes!({path:?});"));
         }
     }
@@ -671,6 +676,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         }
     }
     for name in [
+        pax_codegen::TEMPLATE_INPUT_DIR,
         "PAX_DIR",
         "PAX_MANIFEST_OUTPUT",
         "PAX_NATIVE_FONT_LOCK",
@@ -761,6 +767,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     ))?);
     for path in session.source_paths() {
         hasher.update(std::fs::read(&path)?);
+        let path = crate::template_tracking_path(&path);
         generated.push_str(&format!("const _: &[u8] = include_bytes!({path:?});"));
     }
     let id = format!("{:x}", hasher.finalize());

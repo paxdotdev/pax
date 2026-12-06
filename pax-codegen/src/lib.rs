@@ -19,6 +19,19 @@ use pax_manifest::{
     ComponentDefinition, ComponentTemplate, PaxManifest, TemplateNodeDefinition, TypeId,
 };
 
+#[doc(hidden)]
+pub const TEMPLATE_INPUT_DIR: &str = "PAX_MANAGED_TEMPLATE_INPUT_DIR";
+
+/// Key a managed template stamp by its canonical source location across local packages.
+#[doc(hidden)]
+pub fn template_stamp(directory: &std::path::Path, source: &std::path::Path) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    directory.join(format!(
+        "{:x}",
+        Sha256::digest(source.as_os_str().as_encoded_bytes())
+    ))
+}
+
 /// Generate a cartridge in memory, without creating a build directory.
 ///
 /// `baked` chooses the release program representation. `designtime` is only

@@ -608,6 +608,28 @@ The live screen renders when Pax starts. Unknown URLs initially receive the
 fallback document's metadata; the app then applies its default route metadata.
 The build does not generate a sitemap.
 
+### Standalone Markdown pages
+
+To publish a guide that works with JavaScript disabled, put the Markdown in
+`public/guide.md` and add a concrete route inside your Router:
+
+```pax
+<Route path="/guide" metadata=RouteMetadata {
+    title: "Field guide"
+    description: "How to use Field notes."
+    index: true
+    markdown: "guide.md"
+}/>
+```
+
+Add `"/guide"` to [`server_owned_prefixes`](#server-owned-web-paths) in
+`[package.metadata.pax.web]`. The Web build emits `guide/index.html`
+with the route metadata, headings, lists, links, and code. The page links to
+`/guide.md` and opens without loading the Pax app or its Wasm. Deploy both files.
+Use a literal non-root route and a path relative to `public/` with URL-safe
+letters, digits, dots, underscores or hyphens in each segment. The default HTML
+has no site theme. Raw HTML in Markdown is omitted.
+
 ### Extracted route text
 
 Generated entries include [static page text](accessibility.md#reading-static-web-content)

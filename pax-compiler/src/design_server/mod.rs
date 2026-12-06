@@ -399,6 +399,13 @@ impl AppState {
             .get(&path)
             .is_some_and(|expected| expected == contents)
         {
+            // The editor already broadcast this change. A compiled consumer
+            // (for example a source viewer) still needs a new artifact.
+            if let Some(managed) = &self.managed {
+                if managed.template_requires_build(&path) {
+                    managed.invalidate();
+                }
+            }
             watcher.expected_writes.remove(&path);
             watcher.observed_contents.insert(path, contents.to_string());
             return false;
@@ -1706,6 +1713,16 @@ pub fn setup_file_watcher(state: Data<AppState>, path: &str) -> Result<Recommend
     let mut watcher = RecommendedWatcher::new(
         move |res: Result<Event, Error>| match res {
             Ok(e) => {
+                if matches!(e.kind, EventKind::Remove(_)) {
+                    if let Some(managed) = &state.managed {
+                        if e.paths.iter().any(|path| {
+                            !should_ignore_watcher_path(path) && managed.watches_markdown(path)
+                        }) {
+                            managed.invalidate();
+                        }
+                    }
+                    return;
+                }
                 if !matches!(e.kind, EventKind::Modify(_) | EventKind::Create(_)) {
                     return;
                 }
@@ -1714,8 +1731,11 @@ pub fn setup_file_watcher(state: Data<AppState>, path: &str) -> Result<Recommend
                         continue;
                     }
                     let Some(is_pax) = watcher_source_kind(&path) else {
-                        // Non-source project files still invalidate dev-tool views,
-                        // but they never enter source parsing or reload scheduling.
+                        if let Some(managed) = &state.managed {
+                            if managed.watches_markdown(&path) {
+                                managed.invalidate();
+                            }
+                        }
                         send_project_file_changed_notification(&state);
                         continue;
                     };
@@ -1798,6 +1818,13 @@ fn handle_watcher_file_changed(state: Data<AppState>, change: WatcherFileChanged
                 state.note_pax_restart_required();
                 send_project_file_changed_notification(&state);
                 return;
+            }
+            if let Some(managed) = &state.managed {
+                if managed.template_requires_build(Path::new(&path)) {
+                    managed.invalidate();
+                    send_project_file_changed_notification(&state);
+                    return;
+                }
             }
             match websocket::apply_pax_source_update(&state, &path, &content) {
                 Ok(()) => {}

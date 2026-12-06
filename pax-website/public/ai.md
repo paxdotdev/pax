@@ -88,7 +88,7 @@ If no project exists, create one with the released CLI:
 ```sh
 pax-cli create my-app
 cd my-app
-pax-cli run --target web
+pax-cli run --bg
 ```
 
 Choose an appropriate project name from the user's request instead of using
@@ -155,16 +155,17 @@ Important Pax-specific rules include:
 
 ## Use the Live, Inspectable Loop
 
-Use `pax-cli run` in a dedicated terminal, or `pax-cli run --bg` for a
-preview that stays available after the terminal exits. The development default
-is `--hot-reload=pax`. Compatible `.pax` edits update the mounted application.
-Pax Process Host rebuilds active targets after Rust edits, including changes to
-inline templates. For a direct `--fg` run, restart the app after rebuilding and
-refresh any Web preview.
+Start with `pax-cli run --bg` and keep the preview mounted across edits.
+Save compatible file-backed `.pax` changes and verify them in that preview.
+If the installed CLI lacks background support, keep a flagless run attached
+in a dedicated terminal.
 
-```sh
-pax-cli run --target web --hot-reload=pax
-```
+A rebuild is needed for Rust changes (including inline Pax templates), for a
+component type or event handler missing from the compiled app, for a template
+Rust embeds with `include_str!` or `include_bytes!`, and for edits to a Web
+loading screen or its templates. Watch the managed build log, then verify the
+updated preview. For a direct `--fg` run, rebuild and relaunch the app or
+refresh the browser.
 
 The supported reload modes are `pax` and `off`. `all` is a legacy alias for
 `pax`; `logic` is retired. Release builds disable hot reload. See

@@ -75,7 +75,18 @@ pub(crate) fn kickstart(label: &str) -> Result<()> {
 }
 
 pub(crate) fn bootout(label: &str) -> Result<()> {
-    launchctl(&["bootout".as_ref(), format!("{}/{label}", domain()).as_ref()])
+    launchctl(&["bootout".as_ref(), format!("{}/{label}", domain()).as_ref()])?;
+    // launchd acknowledges bootout while the old process can still own the
+    // label. Registering its replacement during that interval fails.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while jobs()?.contains_key(label) {
+        ensure!(
+            Instant::now() < deadline,
+            "Timed out waiting for launchd to remove {label}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
 }
 
 pub(crate) fn jobs() -> Result<BTreeMap<String, Job>> {
@@ -190,6 +201,42 @@ pub(crate) fn stop_job(home: &Path, label: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires a logged-in macOS launchd domain"]
+    fn a_replacement_can_bootstrap_after_a_slow_shutdown() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = directory.path();
+        let label = format!("dev.pax.portal.web.test-{}", uuid::Uuid::new_v4());
+        let job = JobSpec {
+            label: label.clone(),
+            program_arguments: vec![
+                "/bin/sh".into(), "-c".into(),
+                r#"trap '/bin/sleep 0.6; exit 0' TERM; touch ready; while :; do /bin/sleep 0.05; done"#.into(),
+            ],
+            working_directory: root.into(),
+            environment_variables: BTreeMap::new(),
+            standard_out_path: root.join("output"),
+            standard_error_path: root.join("output"),
+        };
+        let path = root.join("service.plist");
+        write_agent(&path, &job, false)?;
+        bootstrap(&path)?;
+        let replace = || -> Result<()> {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !root.join("ready").exists() {
+                ensure!(Instant::now() < deadline, "Test agent did not start");
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            bootout(&label)?;
+            bootstrap(&path)
+        };
+        let result = replace();
+        if jobs()?.contains_key(&label) {
+            bootout(&label)?;
+        }
+        result
+    }
 
     #[test]
     fn launchd_reads_the_job_and_service_lifetime_from_the_same_dictionary() -> Result<()> {

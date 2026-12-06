@@ -76,7 +76,7 @@ test('hero replay preserves appearance; navigation, drawers and Paxflix share th
         await mode('light');
         await page.getByText('Light mode', {exact:true}).last().waitFor();
         await go('/ai/');
-        await mode('light');
+        await page.getByRole('link', {name: 'Raw Markdown'}).waitFor();
         await go('/paxflix/?pax_renderer=cpu');
         await mode('light');
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
