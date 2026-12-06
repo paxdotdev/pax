@@ -216,6 +216,7 @@ for (const [width, renderer, theme, motion] of [
         try {
             const context = await browser.newContext({viewport: {width, height: 840}, reducedMotion: motion});
             const page = await context.newPage();
+            if (theme === 'light') await page.addInitScript(() => localStorage.setItem('pax-site-theme', 'light'));
             const errors = [];
             page.on('pageerror', error => errors.push(error.message));
             await context.route('https://docs.pax.dev/**', route => route.fulfill({body: 'Documentation'}));
@@ -224,7 +225,6 @@ for (const [width, renderer, theme, motion] of [
             const rail = await enterGallery(page);
             await button(page, 'Pause carousel').click();
             if (theme === 'light') {
-                await button(page, 'Switch to light mode').click();
                 await page.waitForFunction(() => document.documentElement.dataset.paxTheme === 'light');
             }
             assert.equal(await text(page, /^Painterly rendering$/).count(), 0);

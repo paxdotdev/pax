@@ -13,6 +13,9 @@
             <Rectangle class="card_hover" anchor=0% width=100% height=100% corner_radius=6/>
         }
         <Rectangle class="card_scrim" anchor=0% y={100% - 106px} width=100% height=108px/>
+        if @gpu {
+            <Rectangle class="artwork_glaze" anchor=0% width=100% height={100% - 68px} _raycastable=false/>
+        }
         <Image anchor=0% y=0% width=100% height=100% source={ImageSource::Url(movie.thumbnail)} fit=ImageFit::Paint/>
         <Rectangle class="page_surface" anchor=0% width=100% height=100%/>
     </Frame>

@@ -18,7 +18,7 @@
                     <Button class="launch" x={100% - 26px} y={100% - 28px} anchor=100% width=128px height=40px
                         scale={(100 / (0.76 * self.stage_scale))%} corner_radius=6 @button_click=self.launch>Full Window ↗</Button>
                     <DeviceFrame light_mode={self.light_mode} width=100% height=100% kind="tablet">
-                        <Paxflix light_mode=bind:self.light_mode id=live_paxflix width=100% height=100% embedded=true disable_keyboard=true disable_card_entrances=true/>
+                        <Paxflix light_mode=bind:self.light_mode id=live_paxflix width=100% height=100% embedded=true disable_keyboard=true disable_card_entrances=true inherit_pointer_light=true/>
                     </DeviceFrame>
                 }
             </Group>

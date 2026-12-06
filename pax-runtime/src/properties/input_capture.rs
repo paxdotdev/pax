@@ -98,6 +98,24 @@ struct Node {
 }
 
 impl Node {
+    fn live_for_recapture(&self, ctx: &RuntimeContext) -> Option<Rc<ExpandedNode>> {
+        if let Some(node) = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(self.identity.id)) {
+            return Some(node);
+        }
+        // A projected if/for is kept alive by its slot owner, not the mounted
+        // node cache. It is still a lexical link in this unchanged topology.
+        // This lookup is for refreshing records, never for dispatching input.
+        if !self.flattened_slot_controller {
+            return None;
+        }
+        let node = self.mounted.upgrade()?;
+        (node.attached.get() == 0
+            && node.mount_epoch.get() == self.identity.mount_epoch
+            && node.instance_node.borrow().base().flags().invisible_to_slot
+            && !node.is_render_source())
+        .then_some(node)
+    }
+
     fn payload_bytes(&self) -> usize {
         std::mem::size_of::<Node>()
             + std::mem::size_of::<Rc<Node>>()
@@ -186,6 +204,12 @@ impl std::ops::Index<usize> for InputNodes {
 }
 
 impl CapturedInputView {
+    #[cfg(test)]
+    pub(crate) fn shares_record(&self, other: &Self, id: ExpandedNodeIdentifier) -> bool {
+        let index = id.to_u32() as usize;
+        Rc::ptr_eq(&self.nodes[index], &other.nodes[index])
+    }
+
     fn target_at(&self, index: usize) -> CapturedInputTarget {
         CapturedInputTarget {
             identity: self.nodes[index].identity.in_view(self.view),
@@ -1685,7 +1709,7 @@ impl InputPublisher {
                 let Some(old) = previous.nodes.get(id as usize) else {
                     continue;
                 };
-                let Some(node) = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) else {
+                let Some(node) = old.live_for_recapture(ctx) else {
                     return self.capture_topology(ctx, limits, None);
                 };
                 if old.mounted.ptr_eq(&Rc::downgrade(&node))
@@ -1716,12 +1740,13 @@ impl InputPublisher {
                 let Some(old) = previous.nodes.get(id as usize) else {
                     continue;
                 };
-                let Some(node) = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) else {
+                let Some(node) = old.live_for_recapture(ctx) else {
                     return self.capture_topology(ctx, limits, None);
                 };
                 let updated = self.record(ctx, &node)?;
                 let mut record = updated.node;
                 if record.identity != old.identity
+                    || record.flattened_slot_controller != old.flattened_slot_controller
                     || record.unclippable != old.unclippable
                     || record.scroll.is_some() != old.scroll.is_some()
                     || old.template_parent != updated.template_parent.map(|id| id.id as usize)

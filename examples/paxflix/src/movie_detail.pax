@@ -39,6 +39,23 @@
             <FilmArtwork anchor=0% width={(view_width > 650 && view_height < 620) ? 40% : 100%}
                 height={(view_width > 650 && view_height < 620) ? 100% : (100% - 316px)} still={movie.still} thumbnail={movie.thumbnail}
                 light_mode={light_mode} detail_fade=true fade_right={view_width > 650 && view_height < 620}/>
+            if @gpu {
+                // Shade only the exposed panel, never the film still or native labels.
+                <LightFrame x=100% y=100% anchor=100% _raycastable=false @viewport_proximity_change=self.cloth_visibility
+                    width={(view_width > 650 && view_height < 620) ? 60% : 100%}
+                    height={(view_width > 650 && view_height < 620) ? 100% : 316px}>
+                    if self.cloth_visible {
+                        <Group width=0px height=0px @mount=self.resume_cloth @tick=self.billow/>
+                    }
+                    <Rectangle class="cloth_join" anchor=0% _raycastable=false/>
+                    <Sateen width=100% height=100% phase={self.cloth_phase}
+                        body_color={light_mode ? rgb(247, 244, 237) : rgb(19, 17, 20)}>
+                        <Rectangle class="page_surface" width=100% height=100% _raycastable=false/>
+                    </Sateen>
+                    <StripLight x=67% y=40% anchor=50% width=900px height=1px rotate=-68deg
+                        z=340px radius=2300px intensity=1.7 color=rgb(244,239,235)/>
+                </LightFrame>
+            }
             <Rectangle class="page_surface" width=100% height=100%/>
         </Frame>
         <Rectangle class="detail_surface" width=100% height=100% corner_radius=12/>
@@ -46,8 +63,22 @@
 </Group>
 
 @settings {
+    @mount: mount
     @in: arrive
     @out: depart
+    // Continue the still's solid edge briefly before the folds appear.
+    .cloth_join {
+        width: {(view_width > 650 && view_height < 620) ? 32px : 100%}
+        height: {(view_width > 650 && view_height < 620) ? 100% : 32px}
+        fill: @gradient {
+            linear: {
+                start: [0%, 0%],
+                end: [{(view_width > 650 && view_height < 620) ? 100% : 0%}, {(view_width > 650 && view_height < 620) ? 0% : 100%}],
+            },
+            0%: {light_mode ? rgb(248,246,242) : BLACK},
+            100%: {light_mode ? rgba(248,246,242,0) : rgba(0,0,0,0)},
+        }
+    }
 }
 
 @timeline arrive {

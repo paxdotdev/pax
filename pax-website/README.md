@@ -242,7 +242,7 @@ page ivory in light mode, using the same unlit gradient shape as the glass wall.
 Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
 color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
-“Inspired by web technologies” and the Paxflix showcase share one full-width pressed-glass wall
+“Native to the metal” and the Paxflix showcase share one full-width pressed-glass wall
 in `RuntimeSection`. The text, live tablet, device links, and source drawer sit
 in front of the glass. The dark and light themes use the fixture's dark and
 white backing paints. The wall uses 175% brick size, 0.70 thickness, 0.31
@@ -306,10 +306,12 @@ nav boundary; returning requires 24px of clearance to avoid threshold jitter.
 If the compact home already overlaps the future nav, departure waits for 32px of
 scroll. Animated transforms leave the reserved home and section layout unchanged.
 
-The island measures 552 × 52px on desktop, 14px below the safe top. Below 760px
-it is at most 312 × 48px, with an 8px top gap and at least 10px on either side.
-Pages without
-a hero show the static `NavLogo`. On first reveal, the logo starts unfurling
+The centered island measures 542 × 52px on desktop, 14px below the safe top.
+The space between the logo and Blog matches the other link labels; Get Started
+stays inset 6px from the right edge. Below 760px, the island shows just the
+logo, Blog, and Get Started in at most 216 × 48px, with an 8px top gap and at
+least 10px on either side. Pages without a hero show the static `NavLogo`.
+On first reveal, the logo starts unfurling
 after its layout height has been stable for 100 ms, including on slower displays.
 If the layout keeps changing, the intro starts after five seconds.
 The hero logo replays on a scroll
@@ -320,7 +322,7 @@ intro; reversing an unfinished return cancels it. Clicking or tapping the hero l
 replays only the unfurl and light sweep. Switching appearance keeps the page in place
 and rewinds the hero logo. After 100 ms of stable frames
 (or 900 ms on a persistently slow device), the logo unfurls, the curtain light sweeps, and
-the headline writes “creative” again. A switch from the docked nav or embedded Paxflix
+the headline writes “creative” again. A switch from the footer or embedded Paxflix
 waits until the hero is back in view; repeated switches queue only one replay. The nav twin uses the completed logo and the
 same slow 12-second Radiance sweep as the hero, without replaying its intro.
 It samples the runtime clock independently of the offscreen hero's paused
@@ -579,7 +581,9 @@ on compact layouts. All three devices remain visible in either layout.
 The live tablet uses `embedded=true`, `disable_keyboard=true`, and
 `disable_card_entrances=true`: it omits standalone safe-area UI and global keyboard
 handling, and skips shelf-card entrance observers while retaining interaction and
-nested scrolling. Its viewport stays at 1024×768 logical pixels. Only the outer
+nested scrolling. Its scoped strip lights the caption tabs; `inherit_pointer_light=true`
+lets those tabs reflect the site's pointer light without mounting another one.
+Its viewport stays at 1024×768 logical pixels. Only the outer
 device stage scales to the available width, without a maximum-width cap; the
 scroll-sampled arrival, hold, and departure poses transform those frames without
 resizing the app. The center tablet stays upright throughout scrolling; only its
@@ -607,7 +611,7 @@ implemented in this version.
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
-and **Inspired by web technologies**, followed directly by its example, Paxflix.
+and **Native to the metal**, followed directly by its example, Paxflix.
 **Simple meets powerful** and the feature carousel precede **Delightfully steerable**, then the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet and guide actions, then the oscilloscope, then
 the footer links. The gap below the last line mirrors the gap above “Build” in
@@ -653,9 +657,9 @@ one output file. Keep these copies and their license aligned.
 
 ## Appearance
 
-The overlay nav has a keyboard-operable moon/sun switch just before Blog, on desktop
-and mobile. The hero logo replays its animation without changing appearance. Dark is
-the initial appearance. The standalone blog header retains its logo theme shortcut.
+The footer link row offers a keyboard-operable **Light mode** or **Dark mode**
+action, named for the appearance it switches to. The floating nav has no theme
+control, and the hero logo only replays its animation. Dark is the initial appearance.
 A root-owned Boolean drives the page’s `SiteTheme` settings imports, both hero
 materials, source drawers, and the live Paxflix profile switch (in either direction).
 On web, the same-origin preference is restored on reload and on the blog and demo routes.
@@ -665,7 +669,7 @@ Paxflix swaps its device captures and bezels without recoloring movie photograph
 
 With a local build running and Playwright available, run
 `PAX_SITE_URL=http://127.0.0.1:<port> node --test pax-website/tests/theme-smoke.cjs`
-from the repository root to exercise hero replay, the nav switch, the drawer, Paxflix, and preference persistence.
+from the repository root to exercise hero replay, the footer link, the drawer, Paxflix, and preference persistence.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
 way to check that the hero CTA has no chromatic rim and the View Source tab
 still responds to the pointer at both wide and narrow widths.
@@ -699,7 +703,7 @@ Content and visual design history are archived in
 ## Increment Cube and language section
 
 `AuthoringSection` is the mounted “A declarative language for interactive graphics”
-introduction and cube stage. “Inspired by web technologies” follows in `RuntimeSection`, with
+introduction and cube stage. “Native to the metal” follows in `RuntimeSection`, with
 one glass wall continuing behind Paxflix. The dedicated cube
 viewer contains only `increment.pax` and `lib.rs`, selected from the canonical
 example's source list. Compact inline and expanded presentations share the

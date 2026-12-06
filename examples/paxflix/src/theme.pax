@@ -216,19 +216,16 @@
     .modal_backdrop {
         background: {self.is_dark ? rgba(0, 0, 0, 190) : rgba(38, 30, 24, 115)}
     }
-    if self.is_dark {
-        .card_scrim {
-            fill: @gradient {
-                linear: {
-                    start: [0%, 0%],
-                    end: [0%, 100%],
-                },
-                0%: rgba(0, 0, 0, 0),
-                18%: rgba(0, 0, 0, 130),
-                36%: rgba(0, 0, 0, 255),
-                100%: rgba(0, 0, 0, 255),
-            }
+    .card_scrim {
+        fill: {CinemaTheme::caption_glass(self.is_dark, @gpu)}
+    }
+    .artwork_glaze {
+        fill: {
+            paint: rgba(232, 241, 252, 32)
+            material: {ambient: 0.0, diffuse: 0.4, specular: 0.18, roughness: 0.17}
         }
+    }
+    if self.is_dark {
         .detail_artwork_bottom {
             fill: @gradient {
                 linear: {
@@ -291,18 +288,6 @@
             }
         }
     } else {
-        .card_scrim {
-            fill: @gradient {
-                linear: {
-                    start: [0%, 0%],
-                    end: [0%, 100%],
-                },
-                0%: rgba(248, 246, 242, 0),
-                18%: rgba(248, 246, 242, 130),
-                36%: rgba(248, 246, 242, 255),
-                100%: rgba(248, 246, 242, 255),
-            }
-        }
         .detail_artwork_bottom {
             fill: @gradient {
                 linear: {

@@ -15,7 +15,7 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
             <Scroller id=site_nav x=50% y={(self.nav_reveal > 0 ? self.safe_top + self.island_gap : -self.island_height)px}
                 width={(self.island_width)px} height={(self.island_height)px} scroll_width=100% scroll_height=100%>
                 <Frame y={((self.nav_reveal - 1) * self.island_height)px} width=100% height=100% corner_radius=26>
-                    <SiteHeader light_mode=bind:self.light_mode width=100% height=100% show_logo={!self.has_hero} show_theme_toggle=true
+                    <SiteHeader light_mode={self.light_mode} width=100% height=100% show_logo={!self.has_hero}
                         controls_visible={!self.hide_nav && self.nav_reveal > 0.001} font_url="/assets/fonts/Manrope.ttf">
                         if self.has_hero {
                             <Group x={50% - ((1 - self.nav_logo_entry) * 110)px} y=50% anchor=50% width=100% height=100%

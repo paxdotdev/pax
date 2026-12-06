@@ -91,7 +91,7 @@
             <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.resource_height))px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <ResourceSection light_mode={self.light_mode} content_height=bind:self.resource_height bottom_gap={self.headline_cap_top}/>
+                <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height bottom_gap={self.headline_cap_top}/>
             </ExampleHost>
         </Stacker>
     </Scroller>

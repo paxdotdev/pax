@@ -19,6 +19,10 @@ pub struct ResourceSection {
 }
 
 impl ResourceSection {
+    pub fn toggle_appearance(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.light_mode.set(!self.light_mode.get());
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
         crate::section_layout::bind_compact(ctx, &self.compact, COMPACT_BREAKPOINT_PX);

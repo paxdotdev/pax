@@ -1,3 +1,4 @@
+use pax_kit::math::Point2;
 use pax_kit::pax_engine::api::cursor::CursorStyle;
 use pax_kit::*;
 pub mod catalog;
@@ -25,6 +26,13 @@ pub struct Paxflix {
     /// Show card captions immediately without viewport observers or entrance scheduling.
     /// Defaults to false; hosts can disable decorative reveals independently of embedding.
     pub disable_card_entrances: Property<bool>,
+    /// Use the host's pointer light instead of creating one inside Paxflix.
+    pub inherit_pointer_light: Property<bool>,
+    pub lights_visible: Property<bool>,
+    pub sweep_phase: Property<f64>,
+    pub pointer_active: Property<bool>,
+    pub pointer_x: Property<f64>,
+    pub pointer_y: Property<f64>,
     pub view_width: Property<f64>,
     pub view_height: Property<f64>,
     // The default false value starts the app in dark mode.
@@ -48,6 +56,53 @@ pub struct Paxflix {
 }
 
 impl Paxflix {
+    pub fn light_visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
+        self.lights_visible
+            .set_if_neq(event.current.is_in_viewport());
+    }
+
+    pub fn sweep(&mut self, ctx: &NodeContext) {
+        const PERIOD_MS: u128 = 16_000;
+        let cycle = (ctx.elapsed_time_millis() % PERIOD_MS) as f64 / PERIOD_MS as f64;
+        self.sweep_phase
+            .set((1.0 - (std::f64::consts::TAU * cycle).cos()) * 0.5);
+    }
+
+    fn place_light(&self, ctx: &NodeContext, x: f64, y: f64) {
+        if self.inherit_pointer_light.get() || !self.lights_visible.get() {
+            return;
+        }
+        let p = ctx.local_point(Point2::new(x, y));
+        let (w, h) = ctx.bounds_self.get();
+        self.pointer_x.local().set_if_neq(p.x * w);
+        self.pointer_y.local().set_if_neq(p.y * h);
+        self.pointer_active.local().set_if_neq(true);
+    }
+
+    pub fn move_light(&mut self, ctx: &NodeContext, event: Event<MouseMove>) {
+        self.place_light(ctx, event.mouse.x, event.mouse.y);
+    }
+
+    pub fn touch_light(&mut self, ctx: &NodeContext, event: Event<TouchStart>) {
+        if let Some(touch) = event.touches.first() {
+            self.place_light(ctx, touch.x, touch.y);
+        }
+    }
+
+    pub fn drag_light(&mut self, ctx: &NodeContext, event: Event<TouchMove>) {
+        if let Some(touch) = event.touches.first() {
+            self.place_light(ctx, touch.x, touch.y);
+        }
+    }
+
+    pub fn release_light(&mut self, _: &NodeContext, _: Event<TouchEnd>) {
+        self.pointer_active.local().set_if_neq(false);
+    }
+
+    pub fn cancel_light(&mut self, _: &NodeContext, _: Event<TouchCancel>) {
+        self.pointer_active.local().set_if_neq(false);
+    }
+
     pub fn button_over(&mut self, ctx: &NodeContext, _event: Event<MouseOver>) {
         ctx.set_cursor(CursorStyle::Pointer);
     }
@@ -153,9 +208,56 @@ impl Paxflix {
 }
 
 #[pax]
+#[has_helpers]
 #[file("theme.pax")]
 pub struct CinemaTheme {
     pub is_dark: Property<bool>,
     pub compact: Property<bool>,
     pub short_landscape: Property<bool>,
+}
+
+#[helpers]
+impl CinemaTheme {
+    pub fn caption_glass(dark: bool, gpu: bool) -> Fill {
+        let (r, g, b) = match (dark, gpu) {
+            (true, true) => (76, 86, 100),
+            (true, false) => (0, 0, 0),
+            (false, _) => (248, 246, 242),
+        };
+        // Keep the artwork fade and the reflecting tab in one paint layer.
+        let paint = Paint::LinearGradient(LinearGradient {
+            start: (Size::Percent(0.into()), Size::Percent(0.into())),
+            end: (Size::Percent(0.into()), Size::Percent(100.into())),
+            stops: [(0, 0), (18, 130), (36, 255), (100, 255)]
+                .into_iter()
+                .map(|(position, alpha)| GradientStop {
+                    position: Size::Percent(position.into()),
+                    color: Color::rgba(r.into(), g.into(), b.into(), alpha.into()),
+                })
+                .collect(),
+        });
+        let material = if gpu {
+            Material::custom(MaterialParams {
+                ambient: Property::new(0.0),
+                diffuse: Property::new(if dark { 0.62 } else { 0.048 }),
+                specular: Property::new(if dark { 0.32 } else { 0.07 }),
+                roughness: Property::new(0.17),
+                // On ivory the unlit floor matches the page regardless of host ambient.
+                emissive: Property::new(if dark {
+                    Color::BLACK
+                } else {
+                    Color::rgb(r.into(), g.into(), b.into())
+                }),
+                emissive_intensity: Property::new(if dark { 0.0 } else { 1.0 }),
+                ..Default::default()
+            })
+        } else {
+            Material::unlit()
+        };
+        Fill {
+            paint: Property::new(paint),
+            material: Property::new(material),
+            ..Default::default()
+        }
+    }
 }

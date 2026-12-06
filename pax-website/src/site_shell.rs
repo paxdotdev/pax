@@ -111,7 +111,13 @@ impl SiteShell {
             let available = width - left.get() - right.get();
             let small = available < COMPACT_BREAKPOINT_PX;
             compact.set_if_neq(small);
-            island_width.set_if_neq(if small { (available - 20.0).clamp(0.0, 312.0) } else { 552.0 });
+            // Match the visible logo-to-Blog gap to the other links, including
+            // the space inside their centered click targets.
+            island_width.set_if_neq(if small {
+                (available - 20.0).clamp(0.0, 216.0)
+            } else {
+                542.0
+            });
             island_height.set_if_neq(if small { 48.0 } else { 52.0 });
             island_gap.set_if_neq(if small { 8.0 } else { 14.0 });
         };

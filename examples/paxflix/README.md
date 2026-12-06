@@ -79,7 +79,9 @@ scrolling. In animated mode, helper components own the mount subscriptions and
 proximity bindings for scheduled text entrances.
 
 The website mounts one live instance in a scaled tablet frame on desktop, with
-card entrances disabled. The wing devices and all compact-layout devices use
+card entrances disabled. It sets `inherit_pointer_light=true` to use the site's
+pointer light instead of adding a second one. The full-window route and standalone
+app keep their own pointer light. The wing devices and all compact-layout devices use
 linked screenshots. The live instance stays mounted as the page scrolls; it does
 not defer application lifecycle work until viewport approach. This adds startup
 work and is not a runtime lazy-init implementation. See the
@@ -96,6 +98,18 @@ warm ivory surfaces with dark text. All typography, metadata, gradients,
 controls and rounded clips are authored in Pax; none is baked into the stills.
 The navigation logo is a transparent PNG with the same peach lettering in both
 modes.
+
+On GPU, a strip tilted 30° clockwise from vertical spans the height of the
+catalog viewport. Its center swings from 24 px beyond the left edge to 24 px
+beyond the right in eight seconds and back in eight. At each turnaround the
+tilted tip still grazes the cards instead of disappearing for a beat. The shelves
+scroll underneath the light. The caption gradient catches a subdued
+diffuse wash and narrower highlight; a thin glaze over the artwork catches
+a fainter reflection from the same light. Away from the light the tabs match
+the black (or ivory) page. Moving the pointer or touching the catalog adds a
+local reflection without capturing the gesture. One `LightFrame` keeps the
+strip inside the instance; the sweep clock stops when the app is offscreen.
+CPU rendering keeps the original unlit fade.
 
 By default, movie cards use viewport proximity events to request a 480 ms entrance timeline
 at the first sampled positive viewport overlap, with no visible-area threshold.
@@ -183,7 +197,10 @@ the image edge and heading. Portrait copy and actions use the bottom 320px
 with 20px side insets. The surrounding surface continues the fade without a
 hard edge. Short landscape details give artwork 40% of the panel, fade at its
 right edge, and vertically center the copy/action block in the remaining space.
-The original film images retain their colors.
+The original film images retain their colors. On GPU, the exposed detail panel
+uses the website hero’s gently billowing sateen: black in dark mode, ivory in
+light mode. Its strip light stays local to the cloth, and the draft clock runs
+only while the cloth is visible. The CPU fallback keeps the flat theme surface.
 
 ```text
 Fixed masthead: Paxflix / profile mark

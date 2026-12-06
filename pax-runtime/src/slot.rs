@@ -751,7 +751,7 @@ mod tests {
         let face = slot.children.get()[0].clone();
         assert_eq!(face.render_parent_node().unwrap().id, slot.id);
         assert_eq!(face.template_parent.upgrade().unwrap().attached.get(), 0);
-        let press = || {
+        let press = |face: &Rc<ExpandedNode>| {
             face.dispatch_mouse_down(
                 Event::new(MouseDown {
                     mouse: MouseEventArgs {
@@ -765,22 +765,36 @@ mod tests {
                 &ctx,
             )
         };
-        assert!(press(), "live routing reaches the receiver");
-        let front = crate::properties::input_capture::InputPublisher::default()
-            .capture(&ctx)
-            .unwrap();
+        assert!(press(&face), "live routing reaches the receiver");
+        let mut publisher = crate::properties::input_capture::InputPublisher::default();
+        let initial = publisher.capture(&ctx).unwrap();
+        let controller = face.template_parent.upgrade().unwrap();
+        assert!(ctx.get_expanded_node_by_eid(controller.id).is_none());
+        ctx.mark_node_input_dirty(controller.id.to_u32());
+        let front = publisher.capture(&ctx).unwrap();
+        assert!(initial.shares_record(&front, root.id), "refreshing the lexical link must not rebuild unrelated records");
         {
             let _displayed = front.enter(&ctx, &Default::default()).unwrap();
-            assert!(press(), "displayed routing must reach the same receiver");
+            assert!(press(&face), "displayed routing must reach the same receiver");
         }
         visible.set(false);
         engine.tick();
         assert!(slot.children.get().is_empty());
-        let _displayed = front.enter(&ctx, &Default::default()).unwrap();
-        assert!(
-            !press(),
-            "the old displayed face can no longer activate its receiver"
-        );
+        {
+            let _displayed = front.enter(&ctx, &Default::default()).unwrap();
+            assert!(!press(&face), "the old displayed face can no longer activate its receiver");
+        }
+        publisher.capture(&ctx).unwrap();
+        visible.set(true);
+        engine.tick();
+        let new_face = slot.children.get()[0].clone();
+        let next = publisher.capture(&ctx).unwrap();
+        {
+            let _displayed = front.enter(&ctx, &Default::default()).unwrap();
+            assert!(!press(&new_face), "the old snapshot cannot dispatch to a new incarnation");
+        }
+        let _displayed = next.enter(&ctx, &Default::default()).unwrap();
+        assert!(press(&new_face), "the new face bubbles via its current lexical route");
     }
 
     #[test]

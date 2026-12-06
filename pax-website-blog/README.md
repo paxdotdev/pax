@@ -38,7 +38,7 @@ The navigation's single source is `pax-website/src/site_header.{rs,pax}`.
 The website's `SiteShell` composes it alongside the homepage logo-transfer
 destination. `pax-website-blog/header` is only a runnable host with a local Cargo path
 dependency on `pax-website`; it does not contain another header implementation.
-Changing the shared component requires rebuilding both applications. The logo switches light/dark appearance, including the static article. The blog restores the homepage’s same-origin `pax-site-theme` preference; its HTML fallback works even if the header bundle fails.
+Changing the shared component requires rebuilding both applications. The header and static article restore the same-origin `pax-site-theme` preference chosen in the homepage footer or Paxflix; the header itself has no appearance control. Its HTML fallback works even if the header bundle fails.
 The dependency disables the website's default `app` feature, omitting its
 application entry point, split-Wasm loader, non-header modules, four demo
 dependencies, and custom shader support. `SiteHeader`, `NavLogo`, and `SiteTheme`

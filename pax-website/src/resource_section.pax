@@ -32,10 +32,16 @@
         <FrameworkSection light_mode={self.light_mode} width=100% height={(self.oscilloscope_height)px}
             content_height=bind:self.oscilloscope_height/>
         <Rectangle class="site_rule" width=100% height=1px/>
-        <Text class="editorial_body" width=100% markdown=true
-            text={"[Docs](https://docs.pax.dev/) · [GitHub](https://github.com/paxdotdev/pax) · [Blog]("
-                + (@target.web ? "/blog/" : "https://pax.dev/blog/")
-                + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"}/>
+        <Stacker id=footer_links autosize=true autosize_y=true gutter={self.compact ? 4px : 6px}
+            direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}>
+            <Text id=footer_destinations class="editorial_body" markdown=true wrap={self.compact}
+                text={"[Docs](https://docs.pax.dev/) · [GitHub](https://github.com/paxdotdev/pax) · [Blog]("
+                    + (@target.web ? "/blog/" : "https://pax.dev/blog/")
+                    + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"
+                    + (self.compact ? "" : " ·")}/>
+            <Button class="appearance_link" width=100px height=26px label={self.light_mode ? "Dark mode" : "Light mode"}
+                color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} @button_click=self.toggle_appearance/>
+        </Stacker>
         <Text class="editorial_note" width={self.compact ? 100% : 74%}>Pax targets macOS, Windows (alpha), Linux (alpha), iOS, iPadOS, Android (alpha), and the web. Pax is in active development; APIs and capabilities continue to evolve.</Text>
     </Stacker>
     <Rectangle class="site_rule" x=50% y=0px width={self.compact ? (100% - 48px) : 88%} height=1px/>
@@ -45,4 +51,18 @@
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
+    if self.compact {
+        #footer_links { width: 100% }
+        #footer_destinations { width: 100% }
+    }
+    .appearance_link {
+        style: TextStyle {
+            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {@viewport.width < 760 ? 16px : 18px}
+            fill: {SiteTheme::paper(self.light_mode)}
+            underline: true
+            align_horizontal: TextAlignHorizontal::Left
+            align_vertical: TextAlignVertical::Top
+        }
+    }
 }

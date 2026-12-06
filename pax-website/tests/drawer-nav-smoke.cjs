@@ -26,12 +26,13 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
         await page.mouse.move(50, 750);
         await page.mouse.wheel(0, 950);
         await waitForNav(true);
-        const island = await page.getByRole('button', {name: 'Switch to light mode'}).evaluate(el => {
+        const island = await page.locator('.native-leaf').filter({hasText: /^Blog$/}).first().evaluate(el => {
             const surface = el.closest('.scroller-container');
             const {x, y, width, height} = surface.getBoundingClientRect();
-            return {x, y, width, height, coversGutter: surface.contains(document.elementFromPoint(8, 35))};
+            const blogLeft = el.getBoundingClientRect().left - x;
+            return {x, y, width, height, blogLeft, coversGutter: surface.contains(document.elementFromPoint(8, 35))};
         });
-        assert.deepEqual(island, {x: 364, y: 14, width: 552, height: 52, coversGutter: false});
+        assert.deepEqual(island, {x: 369, y: 14, width: 542, height: 52, blogLeft: 112, coversGutter: false});
 
         // The same open drawer becomes a viewport-sized sheet at compact widths.
         await page.setViewportSize({width: 390, height: 850});
