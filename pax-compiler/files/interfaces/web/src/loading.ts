@@ -47,11 +47,25 @@ export async function startLoadingApplication(options: WebInitOptions, glue: Glu
         poll = requestAnimationFrame(pump);
     };
     pump();
-    const waitFrame = async (signal = options.signal) => {
+    const waitFrame = async (signal = options.signal, deadline?: number) => {
         signal?.throwIfAborted();
-        const frame = new Promise<void>(resolve => requestPreparationFrame(resolve));
-        await abortable(mountFailure ? Promise.race([frame, mountFailure]) : frame, signal);
-        signal?.throwIfAborted();
+        let timer: number | undefined, raf: number | undefined;
+        const frame = new Promise<void>(resolve => {
+            if (deadline === undefined) {
+                requestPreparationFrame(resolve);
+            } else {
+                // A suspended refresh must not keep input behind the loader.
+                raf = requestAnimationFrame(() => resolve());
+                timer = window.setTimeout(resolve, Math.min(0x7fffffff, Math.ceil(deadline - performance.now())));
+            }
+        });
+        try {
+            await abortable(mountFailure ? Promise.race([frame, mountFailure]) : frame, signal);
+            signal?.throwIfAborted();
+        } finally {
+            if (timer !== undefined) window.clearTimeout(timer);
+            if (raf !== undefined) cancelAnimationFrame(raf);
+        }
     };
     try {
         while (!loader.publish()) { await waitFrame(); options.signal?.throwIfAborted(); }
@@ -100,6 +114,13 @@ export async function startLoadingApplication(options: WebInitOptions, glue: Glu
                 loader.chassis!.begin_presentation_exit();
                 do { await waitFrame(attempt.signal); }
                 while (!loader.chassis!.presentation_exit_complete());
+                const headroom = options.loaderPrepHeadroomMs ?? 0;
+                if (options.loaderExit === 'first_viewport' && headroom > 0) {
+                    const deadline = performance.now() + headroom;
+                    while (!document.hidden && performance.now() < deadline && main.prepareLoaderHandoff()) {
+                        await waitFrame(attempt.signal, deadline);
+                    }
+                }
                 // A custom loader need not fade every element in its @out.
                 // Retire its visible slot even if the remaining mounts are pending.
                 loaderSlot.hidden = true;

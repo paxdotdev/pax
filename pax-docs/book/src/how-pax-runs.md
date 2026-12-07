@@ -208,7 +208,8 @@ the loader and main application have separate clocks and reactive graphs.
 By default, the main clock stays paused until mounting completes.
 `loader_exit = "first_viewport"` starts the loader's exit once the initial
 viewport is ready. On WebGPU, the main application can then advance while
-remaining content mounts; input is released when the loader's exit finishes.
+remaining content mounts. Input is released after the exit and any optional
+nearby mount preparation, capped by `loader_prep_headroom_ms` (default 200 ms).
 The scheduler ranks nearby deferred work from the revealed viewport even
 before the first scroll. An on-time frame can lend spare time to mounting. A late refresh
 can use the remainder of its 8.33 ms interval. Pending input takes priority.

@@ -38,3 +38,13 @@ test('legacy preview URLs follow the same mount policy as ordinary links', () =>
     assert.equal(host({yield_mount: false}, '?pax_mount_yield=1').readStartupOptions().yieldMount, false);
     assert.equal(host({}, '?pax_mount_yield=1').readStartupOptions(false).yieldMount, false);
 });
+
+test('loader preparation defaults to 200 ms, honors zero, and validates host overrides', () => {
+    const options = host({loader_prep_headroom_ms: 35}).readLoaderOptions;
+    assert.equal(host().readLoaderOptions().loaderPrepHeadroomMs, 200);
+    assert.equal(options().loaderPrepHeadroomMs, 35);
+    assert.equal(options(undefined, 0).loaderPrepHeadroomMs, 0);
+    for (const invalid of [-1, 0.5, '100', NaN, 2 ** 32]) {
+        assert.throws(() => options(undefined, invalid), /loaderPrepHeadroomMs/);
+    }
+});

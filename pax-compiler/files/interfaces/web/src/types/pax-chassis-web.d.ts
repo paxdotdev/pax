@@ -105,6 +105,7 @@ export class PaxChassisWeb {
   prepare_background_mounting(at: number): void;
   begin_background_mounting(): boolean;
   service_background_mounts(budget_ms: number): boolean;
+  service_loader_mounts(budget_ms: number, nearby_only: boolean): boolean;
   admission_can_continue(): boolean;
   background_counts(): number[];
   ready_visible_groups(): [number, number, number[]][];

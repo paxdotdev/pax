@@ -46,6 +46,12 @@ struct Ticket {
     age: u32,
     borrowers: Vec<Id>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::engine) enum MountScope {
+    Viewport,
+    All,
+}
+
 pub(in crate::engine) enum Unit {
     Maintenance,
     Mount(PendingMount),
@@ -126,6 +132,22 @@ impl Mounts {
     }
     pub(in crate::engine) fn needs_first_observation(&self) -> bool {
         self.base.viewport == Rect::ZERO || !self.gestures.is_empty()
+    }
+    pub(in crate::engine) fn nearby_work_pending(
+        &self,
+        ctx: &RuntimeContext,
+        height_revision: u64,
+    ) -> bool {
+        !self.jobs.is_empty()
+            && (self.new_scene
+                || self.needs_first_observation()
+                || self.structure != ctx.admission_changes.borrow().revision
+                || !self.dirty.is_empty()
+                || !self.signals.is_empty()
+                || (self.heights_enabled
+                    && (self.height_revision != height_revision
+                        || !self.height_signals.is_empty()))
+                || self.index.nearby_work_pending(0))
     }
     pub(in crate::engine) fn any_legal(&self) -> bool {
         self.jobs.values().any(|t| t.work.legal_now())
@@ -464,6 +486,7 @@ impl Mounts {
         &mut self,
         ctx: &RuntimeContext,
         incoming: Option<PendingMount>,
+        scope: MountScope,
     ) -> Unit {
         if let Some(work) = incoming {
             return self.register(ctx, work);
@@ -481,7 +504,11 @@ impl Mounts {
                 return Unit::Maintenance;
             }
         }
-        match self.index.next(0, &self.meter) {
+        let next = match scope {
+            MountScope::Viewport => self.index.next_near(0, &self.meter),
+            MountScope::All => self.index.next(0, &self.meter),
+        };
+        match next {
             Next::Refresh => {
                 self.index.settle(1);
                 Unit::Maintenance
@@ -507,6 +534,7 @@ impl Mounts {
                 self.counts.selected += 1;
                 Unit::Mount(ticket.work)
             }
+            Next::Selected(None) if scope == MountScope::Viewport => Unit::Empty,
             Next::Selected(None) => {
                 panic!("live mount frontier has no reachable runnable ticket")
             }

@@ -194,3 +194,32 @@ test('a nested gesture preserves its target and can wake a consuming ancestor', 
     wheel(-80);
     assert.equal(intents.length, 6, 'a disposed host releases the gesture listener');
 });
+
+test('loader preparation shares the refresh allowance and ends at input handoff', () => {
+    const module = {exports: {}}, grants = [];
+    let pendingInput = false, nearby = true, legal = true;
+    const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+    const document = {hidden: false};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => 0}, document, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
+    });
+    const admission = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        admission_can_continue: () => legal,
+        service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
+    }, new EventTarget(), () => {});
+    const prepare = epoch => { admission.frame(epoch, 0); admission.prepareLoaderFrame(); };
+    prepare(0);
+    admission.begin(); prepare(1);
+    assert.equal(admission.prepareLoaderHandoff(), true);
+    document.hidden = true; prepare(2); document.hidden = false;
+    pendingInput = true; prepare(3); pendingInput = false;
+    legal = false; prepare(4); legal = true;
+    sharedWorkBudget.remaining = 0.1; prepare(5);
+    sharedWorkBudget.remaining = 0.8; nearby = false; prepare(6);
+    assert.equal(admission.prepareLoaderHandoff(), false);
+    admission.enableInput(); prepare(7);
+    assert.deepEqual(grants, [[2, false], [0.8, true]]);
+});

@@ -10,8 +10,18 @@ export function resolveLoaderExit(config: unknown, override?: LoaderExit): Loade
     return override ?? (configured ? 'first_viewport' : 'full_mount');
 }
 
-export function readLoaderExit(override?: LoaderExit): LoaderExit {
-    return resolveLoaderExit(readWebConfig(), override);
+export function readLoaderOptions(exit?: LoaderExit, headroom?: number) {
+    const config = readWebConfig() as {loader_prep_headroom_ms?: unknown} | null;
+    const validMs = (ms: unknown): ms is number => typeof ms === 'number'
+        && Number.isInteger(ms) && ms >= 0 && ms <= 0xffffffff;
+    if (headroom !== undefined && !validMs(headroom)) {
+        throw new Error('loaderPrepHeadroomMs must be a nonnegative 32-bit integer in milliseconds');
+    }
+    const configured = config?.loader_prep_headroom_ms;
+    return {
+        loaderExit: resolveLoaderExit(config, exit),
+        loaderPrepHeadroomMs: headroom ?? (validMs(configured) ? configured : 200),
+    };
 }
 
 /** Resolve once in the host and pass the same scheduling choice into Wasm. */

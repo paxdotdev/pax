@@ -15,6 +15,8 @@ function inputPending() {
 export class BackgroundAdmission {
     private phase: 'prepared' | 'draining' | 'settling' | 'finished' = 'prepared';
     private input = false;
+    private nearbyMountsPending = true;
+    private inLoaderHeadroom = false;
     private hasScrollInput = false;
     private previouslyServed = -1;
     private ticks = 0;
@@ -98,6 +100,20 @@ export class BackgroundAdmission {
         // the deadline at entry so work in this callback cannot renew it.
         const delay = this.hasScrollInput ? Math.max(0, performance.now() - timestamp) : 0;
         this.deadline = timestamp + (1 + Math.floor(delay / framePeriod)) * framePeriod;
+    }
+    // Once the authored exit ends, only nearby work can justify holding input.
+    prepareLoaderHandoff() {
+        this.inLoaderHeadroom = true;
+        return !this.input && this.phase === 'draining' && this.nearbyMountsPending;
+    }
+    prepareLoaderFrame() {
+        if (this.input || this.phase !== 'draining' || document.hidden || inputPending()) return;
+        const allowance = Math.min(mountAllowance, sharedWorkBudget.remaining);
+        if (allowance <= minimumSlack || !this.chassis.admission_can_continue()) return;
+        // The loader and main app share this refresh. Give the normal foreground
+        // tick the resulting attachments to settle before it publishes anything.
+        this.nearbyMountsPending = sharedWorkBudget.run(allowance, b => this.chassis.service_loader_mounts(b, this.inLoaderHeadroom));
+        this.previouslyServed = this.epoch;
     }
     private slack() { return Math.min(sharedWorkBudget.remaining, this.deadline - performance.now()); }
     private grant(cap: number) {

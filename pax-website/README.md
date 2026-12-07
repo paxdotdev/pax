@@ -357,7 +357,8 @@ sections mount between foreground frames. Ordinary URLs share scroll priority
 across mounts and optional tiles, including the measurements needed to place a
 visible section. Existing preview links can drop `pax_mount_policy` and
 `pax_early_height`. Other renderers hold the prepared
-hero pose until mounting completes. Input becomes available when the fade ends.
+hero pose until mounting completes. On WebGPU, nearby mounts can use up to 200 ms beyond the fade before input
+becomes available. The website inherits this default from the Web loader.
 See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
 
 Resize and native measurement feedback temporarily pause background mounting

@@ -203,6 +203,13 @@ The first acknowledgement must follow the host's font/measurement gate.
 Admit a batch before an ordinary tick. That tick settles its effects and
 runs lifecycle handlers on the mounted tree. Return whether more work exists.
 
+##### `service_loader_mounts`
+<pre><code class="api-signature language-rust ignore">pub fn service_loader_mounts(&amp;mut self, budget_ms: f64, nearby_only: bool, now_ms: impl FnMut() -&gt; f64) -&gt; bool</code></pre>
+
+During the authored loader exit, use ordinary priority so mounting a distant
+ancestor can discover nearby descendants. During extra headroom, service only
+nearby work. Returns whether nearby mounting or its classification is pending.
+
 ##### `service_startup`
 <pre><code class="api-signature language-rust ignore">pub fn service_startup(&amp;mut self, budget_ms: f64, now_ms: impl FnMut() -&gt; f64) -&gt; <a href="../../../api/internal/pax-runtime/engine/startup.md#startupreport">StartupReport</a></code></pre>
 

@@ -141,6 +141,22 @@ impl Rig {
     }
 }
 #[test]
+fn loader_grants_stop_at_the_nearby_frontier_without_retiring_distant_work() {
+    let mut r = Rig::new(base());
+    r.entry(20, 2, 20., 139.);
+    r.entry(24, 1, 30., 340.);
+    let nearest = r.check(0);
+    assert_eq!(nearest.unwrap().id, 20);
+    assert!(r.fast.nearby_work_pending(0));
+    assert_eq!(r.fast.next_near(0, &r.meter), Next::Selected(nearest));
+    r.delete(20);
+    r.fast.settle(usize::MAX);
+    assert!(!r.fast.nearby_work_pending(0));
+    assert_eq!(r.fast.next_near(0, &r.meter), Next::Selected(None));
+    r.expect(24, Tier::Forward);
+}
+
+#[test]
 fn clipped_nested_bands_donation_and_partial_discovery() {
     let mut r = Rig::new(base());
     r.entry(20, 2, 20., 139.); // current shelf column, reached by page scroll alone

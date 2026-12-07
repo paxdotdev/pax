@@ -2055,6 +2055,13 @@ impl PaxChassisWeb {
             .service_background_mounts(budget_ms, || start.elapsed().as_secs_f64() * 1000.0)
     }
 
+    pub fn service_loader_mounts(&mut self, budget_ms: f64, nearby_only: bool) -> bool {
+        let start = Instant::now();
+        self.engine
+            .borrow_mut()
+            .service_loader_mounts(budget_ms, nearby_only, || start.elapsed().as_secs_f64() * 1000.0)
+    }
+
     pub fn admission_can_continue(&self) -> bool {
         self.engine.borrow().admission_can_continue()
     }

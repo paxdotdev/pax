@@ -56,7 +56,7 @@ import { browserRouteLocation, replaceCurrentRouteHistoryState, serializeRouteLo
 import { updateDocumentRouteMetadata } from "./utils/route-metadata";
 
 import { StartupScheduler, StartupWork } from "./utils/startup-scheduler";
-import { readStartupOptions, readLoaderExit, type LoaderExit } from "./utils/startup-options";
+import { readStartupOptions, readLoaderOptions, type LoaderExit } from "./utils/startup-options";
 import { readWheelEvents, type WheelEvents } from "./utils/input-options";
 import { FrameScheduler } from "./utils/frame-scheduler";
 import { CooperativeRenderScheduler } from "./utils/cooperative-render";
@@ -80,6 +80,8 @@ export interface WebInitOptions {
     yieldMount?: boolean;
     /** When a configured loading screen begins its exit; defaults to web metadata, then full_mount. */
     loaderExit?: LoaderExit;
+    /** Maximum extra milliseconds for nearby WebGPU mounts after a first_viewport loader exit. Defaults to web metadata, then 200. */
+    loaderPrepHeadroomMs?: number;
     /** Wheel delivery defaults to passive. Cancellable delivery can delay native scrolling. */
     wheelEvents?: WheelEvents;
     /** Cancels startup or closes the mounted region; cleanup remains retained. */
@@ -98,6 +100,7 @@ export interface ApplicationSurface extends MountedApp {
     readonly region: HTMLDivElement;
     readonly chassis: PaxChassisWeb | null;
     reveal(): boolean;
+    prepareLoaderHandoff(): boolean;
     enableInput(): boolean;
     finishLoaderExit(): void;
     publish(): boolean;
@@ -175,7 +178,7 @@ export async function init_web(options: WebInitOptions): Promise<MountedApp> {
     }
     // Retain this snapshot through bootstrap, loader preparation and retries.
     options = {...options, startupData: options.startupData?.slice(),
-        loaderExit: readLoaderExit(options.loaderExit),
+        ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs),
         cartridgeUrl: new URL(options.cartridgeUrl, document.baseURI).href};
     const glue = await loadCartridge(options.cartridgeUrl, options.signal);
     options.signal?.throwIfAborted();
@@ -347,6 +350,9 @@ class MountSession implements MountedApp {
             startupScheduler?.dispose(); startupScheduler = undefined; startupWork = undefined;
         }
         return true;
+    }
+    prepareLoaderHandoff() {
+        return admission?.prepareLoaderHandoff() ?? false;
     }
     enableInput() {
         this.checkOpen();
@@ -988,7 +994,7 @@ function runStartupFrame(chassis: PaxChassisWeb, mount: Element) {
     }
 }
 
-function runFrame(chassis: PaxChassisWeb, mount: Element) {
+function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
     if (frameScheduler.suspended || frameInProgress || chassis !== currentChassis || mount !== currentMount) {
         return;
     }
@@ -1013,6 +1019,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element) {
     }
     frameInProgress = true;
     try {
+        if (refresh) admission?.prepareLoaderFrame();
         nativePool.beginTraceFrame(renderEpoch);
         initializeChassis(chassis, mount);
         const retainVisibleFrame = (frame: WebPresentation) => sharedWorkBudget.remaining > 0 &&
@@ -1153,7 +1160,7 @@ function renderLoop (chassis: PaxChassisWeb, mount: Element) {
     initializeChassis(chassis, mount);
     renderEpoch = (renderEpoch + 1) >>> 0;
     admission?.frame(renderEpoch, Number(document.timeline.currentTime ?? performance.now()));
-    runFrame(chassis, mount);
+    runFrame(chassis, mount, true);
 
     if (chassis !== currentChassis || mount !== currentMount) {
         return;

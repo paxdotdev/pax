@@ -10,10 +10,12 @@ const source = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8
     .replace("import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href)", 'getSplit()');
 const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit} = {}) {
+function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepHeadroomMs, nearby = false} = {}) {
     const jobs = new Map(), phases = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
+    let now = 0;
+    const timers = new Map();
     const controller = new AbortController();
     const exitedLoaders = new Set();
     const makeLoader = () => ({id: loaders, closed: Promise.resolve(), publish() { return !exitedLoaders.has(this.id); },
@@ -34,13 +36,18 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             const element = {style: {}, dataset: {}, hidden: false, appendChild() {}, remove() {}};
             elements.push(element); return element;
         }},
+        performance: {now: () => now},
+        window: {
+            setTimeout(fn, ms) { const id = ++nextJob; timers.set(id, {at: now + ms, fn}); return id; },
+            clearTimeout(id) { timers.delete(id); },
+        },
         requestAnimationFrame: frame, cancelAnimationFrame: id => jobs.delete(id), requestPreparationFrame: frame,
         getSplit: async () => ({loader: adapter, acquire: () => {
             let released = false; return () => { if (!released) { released = true; retired++; } };
         }}),
     });
     const pending = module.exports.startLoadingApplication({element: {appendChild() {}}, cartridgeUrl: '/app', signal: controller.signal,
-        startupData: new Uint8Array([7]), loaderExit}, {}, () => ({initApplication: async options => {
+        startupData: new Uint8Array([7]), loaderExit, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
         if (options.loader) {
             assert.equal(elements[2].hidden, false, 'loader preparation needs a slot that participates in layout');
             loaders++; return makeLoader();
@@ -52,6 +59,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             data: [...options.startupData],
             close() { this.isClosed = true; acknowledge(); },
             reveal() { this.reveals++; return ready && !this.isClosed; },
+            prepareLoaderHandoff: () => nearby,
             enableInput() {
                 assert.equal(elements[2].hidden, true, 'input waits for the loader to retire');
                 this.inputEnabled = true;
@@ -66,6 +74,12 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     }}));
     return {pending, controller, phases, applications, exitedLoaders, request(value) { action = value; },
         loaderHidden: () => elements[2].hidden,
+        setNearby(value) { nearby = value; },
+        async advance(ms) {
+            now += ms;
+            for (const [id, timer] of timers) if (timer.at <= now) { timers.delete(id); timer.fn(); }
+            await flush();
+        },
         setReady(value) { ready = value; }, setExitComplete(value) { exitComplete = value; },
         exits: () => exits, retired: () => retired, loaders: () => loaders, loaderClosed: () => loaderClosed,
         async frame() { const callbacks = [...jobs.values()]; jobs.clear(); for (const callback of callbacks) { callback(); await flush(); } },
@@ -265,4 +279,43 @@ test('closing a view during async installation never mounts it when the shared i
     assert.deepEqual(retired.phases, phasesAtClose);
     assert.equal(observers.size, 0);
     mounted.close(); await mounted.closed;
+});
+
+test('loader headroom starts at authored exit completion and expires without another refresh', async () => {
+    const h = harness({loaderExit: 'first_viewport', loaderPrepHeadroomMs: 200, nearby: true, exitComplete: false});
+    await flush(); await h.frame(); await h.frame();
+    await h.advance(500);
+    h.setExitComplete(true); await h.frame();
+    await h.advance(199); assert.equal(h.applications[0].inputEnabled, false);
+    await h.advance(1); await h.pending;
+    assert.equal(h.applications[0].inputEnabled, true);
+});
+
+test('finishing nearby mounts releases input early while distant mounts remain', async () => {
+    const h = harness({loaderExit: 'first_viewport', loaderPrepHeadroomMs: 200, nearby: true, mounting: true});
+    await flush(); await h.frame(); await h.frame(); await h.frame();
+    assert.equal(h.applications[0].inputEnabled, false);
+    h.setNearby(false); await h.frame();
+    assert.equal(h.applications[0].inputEnabled, true);
+    assert.equal(h.phases.at(-1), 'revealing');
+    h.applications[0].finish(); await h.pending;
+});
+
+test('no extra refresh is required with no nearby work, a zero cap, or full_mount', async () => {
+    for (const [loaderExit, loaderPrepHeadroomMs, nearby] of [
+        ['first_viewport', 200, false], ['first_viewport', 0, true], ['full_mount', 200, true],
+    ]) {
+        const h = harness({loaderExit, loaderPrepHeadroomMs, nearby});
+        await flush(); await h.frame(); await h.frame(); await h.frame();
+        assert.equal(h.applications[0].inputEnabled, true);
+        await h.pending;
+    }
+});
+
+test('aborting during headroom retires the held app without releasing input', async () => {
+    const h = harness({loaderExit: 'first_viewport', loaderPrepHeadroomMs: 200, nearby: true, mounting: true});
+    await flush(); await h.frame(); await h.frame(); await h.frame();
+    h.controller.abort(); await assert.rejects(h.pending, {name: 'AbortError'});
+    await h.advance(200); assert.equal(h.applications[0].inputEnabled, false);
+    assert.equal(h.applications[0].isClosed, true);
 });

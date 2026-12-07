@@ -790,17 +790,27 @@ By default, `loader_exit = "full_mount"` waits for mounting to finish, then
 runs the loader's `@out` while the application's `@in` starts underneath.
 The default loader fades out over 250 ms.
 
-To end the loading screen as soon as the first viewport is settled, configure:
+To start the loader’s exit when the first viewport is ready, set the exit policy in `Cargo.toml`.
 
 ```toml
 [package.metadata.pax.web]
 loader_exit = "first_viewport" # default: "full_mount"
+loader_prep_headroom_ms = 100 # example override, omit for 200 ms
 ```
 
-With `"first_viewport"`, the loader exits after the initial viewport has
-settled. On WebGPU, that viewport can animate during the exit. Input, scrolling,
-and accessibility become available after the exit while offscreen branches
-continue mounting, with newly visible content taking priority.
+On WebGPU, the first viewport can animate during the authored exit. The
+scheduler uses that time to mount content in and near the viewport. If nearby
+mounts still need work when the exit finishes, `loader_prep_headroom_ms`
+allows up to **200 additional milliseconds by default** before the host hides
+the loader and enables input, scrolling, and accessibility. The handoff happens
+as soon as the scheduler finishes that nearby work. Set the value to `0` to
+hand off at the end of the exit and keep the preparation done during it.
+
+Use a nonnegative whole number of milliseconds. The setting applies only to
+WebGPU with `"first_viewport"`. The scheduler can continue mounting
+distant content after handoff. Images can still be downloading or waiting for
+their first draw when scrolling begins. A synchronous callback already running
+when the deadline expires can also delay input handoff.
 
 A title, its artwork, and its interactive link can become ready separately.
 Pointer events follow the displayed geometry. Later text measurements can move
@@ -809,7 +819,8 @@ shifts. The fallback renderer waits for full mounting before starting the main
 animation clock.
 
 Rebuild after changing metadata. A custom JavaScript host can override it with
-`init_web({..., loaderExit: "first_viewport"})` or `"full_mount"`. The
+`loaderExit` and `loaderPrepHeadroomMs` when calling `init_web`, for example
+`init_web({ element, cartridgeUrl, loaderExit: "first_viewport", loaderPrepHeadroomMs: 100 })`. The
 `init_web` promise resolves after full mounting and input handoff under either
 policy; it does not wait for every offscreen asset or application async task.
 A failure during mounting closes the partial app and shows the loader's error

@@ -429,7 +429,15 @@ impl Indexed {
         }
         None
     }
-    pub fn next(&mut self, resource: Resource, s: &Service) -> Next {
+    pub fn nearby_work_pending(&self, resource: Resource) -> bool {
+        !self.dirty.is_empty()
+            || self
+                .queues
+                .range((resource, None)..=(resource, Some(Id::MAX)))
+                .next()
+                .is_some()
+    }
+    pub fn next_near(&mut self, resource: Resource, s: &Service) -> Next {
         let reserved = if s.serves_oldest_edge() {
             self.edge_jobs
                 .range((resource, Id::MIN)..=(resource, Id::MAX))
@@ -451,8 +459,12 @@ impl Indexed {
             }
         }
         self.stats.lookups += 1;
-        if let Some(c) = head {
-            return Next::Selected(Some(c));
+        Next::Selected(head)
+    }
+    pub fn next(&mut self, resource: Resource, s: &Service) -> Next {
+        match self.next_near(resource, s) {
+            Next::Selected(None) => {}
+            other => return other,
         }
         if let Some((prior, c)) = self.last.get(&resource) {
             if prior == s {

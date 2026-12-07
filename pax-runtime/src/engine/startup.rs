@@ -1,7 +1,7 @@
 //! Experimental, host-serviced initial mounting. A continuation owns identities
 //! and phase cursors only; no property evaluation or borrow crosses a host yield.
 use super::occlusion;
-use super::selection_policy::live::{Mounts, Unit as SelectionUnit};
+use super::selection_policy::live::{MountScope, Mounts, Unit as SelectionUnit};
 use crate::conditional::FirstExpansion;
 pub(crate) mod admission;
 pub mod plan;
@@ -829,7 +829,12 @@ impl PaxEngine {
                     .any(PendingMount::legal_now)
                 || s.live_mounts.as_ref().is_some_and(Mounts::any_legal))
     }
-    fn service_indexed_frontier(&self, deadline: f64, now: &mut impl FnMut() -> f64) -> bool {
+    fn service_indexed_frontier(
+        &self,
+        scope: MountScope,
+        deadline: f64,
+        now: &mut impl FnMut() -> f64,
+    ) -> bool {
         let ctx = &self.runtime_context;
         let mut live = ctx
             .startup
@@ -840,6 +845,7 @@ impl PaxEngine {
         live.begin_grant();
         let mounted = live.counts.mounted;
         let conditional_units = live.counts.conditional_units;
+        let mut pending = true;
         loop {
             #[cfg(feature = "profiling")]
             let start = ctx
@@ -876,12 +882,18 @@ impl PaxEngine {
                     .or_else(|| state.stack.pop_back())
                     .or_else(|| state.deferred.pop_front())
             };
-            let action = live.step(ctx, incoming);
+            let action = live.step(ctx, incoming, scope);
 
             #[cfg(feature = "profiling")]
             let maintenance = matches!(action, SelectionUnit::Maintenance);
             match action {
-                SelectionUnit::Empty => break,
+                SelectionUnit::Empty => {
+                    // A foreground tick may expose more children of the last attachment.
+                    pending = scope == MountScope::All
+                        || ctx.startup.borrow().awaiting_background_settlement
+                        || (live.len() > 0 && live.needs_first_observation());
+                    break;
+                }
                 SelectionUnit::Maintenance => live.counts.maintenance += 1,
                 SelectionUnit::Mount(work) => {
                     let key = work.key;
@@ -918,24 +930,65 @@ impl PaxEngine {
             live.counts.slices_all_maintenance += 1;
         }
         ctx.startup.borrow_mut().live_mounts = Some(live);
-        true
+        pending
     }
     /// Admit a batch before an ordinary tick. That tick settles its effects and
     /// runs lifecycle handlers on the mounted tree. Return whether more work exists.
     pub fn service_background_mounts(
         &mut self,
         budget_ms: f64,
+        now_ms: impl FnMut() -> f64,
+    ) -> bool {
+        self.service_mounts(MountScope::All, budget_ms, now_ms)
+    }
+
+    /// During the authored loader exit, use ordinary priority so mounting a distant
+    /// ancestor can discover nearby descendants. During extra headroom, service only
+    /// nearby work. Returns whether nearby mounting or its classification is pending.
+    pub fn service_loader_mounts(
+        &mut self,
+        budget_ms: f64,
+        nearby_only: bool,
+        now_ms: impl FnMut() -> f64,
+    ) -> bool {
+        if nearby_only {
+            return self.service_mounts(MountScope::Viewport, budget_ms, now_ms);
+        }
+        if !self.service_mounts(MountScope::All, budget_ms, now_ms) {
+            return false;
+        }
+        let ctx = &self.runtime_context;
+        let s = ctx.startup.borrow();
+        s.preparing().is_some()
+            || !s.incoming.is_empty()
+            || !s.deferred.is_empty()
+            || !s.stack.is_empty()
+            || s.awaiting_background_settlement
+            || s.live_mounts
+                .as_ref()
+                .is_some_and(|live| live.nearby_work_pending(ctx, s.height_revision))
+    }
+
+    fn service_mounts(
+        &mut self,
+        scope: MountScope,
+        budget_ms: f64,
         mut now_ms: impl FnMut() -> f64,
     ) -> bool {
         #[cfg(feature = "profiling")]
         selection_capture::begin_grant(&self.runtime_context, budget_ms);
-        let pending = self.service_mount_grant(budget_ms, &mut now_ms);
+        let pending = self.service_mount_grant(scope, budget_ms, &mut now_ms);
         #[cfg(feature = "profiling")]
         selection_capture::end_grant(&self.runtime_context);
         pending
     }
 
-    fn service_mount_grant(&mut self, budget_ms: f64, mut now_ms: impl FnMut() -> f64) -> bool {
+    fn service_mount_grant(
+        &mut self,
+        scope: MountScope,
+        budget_ms: f64,
+        mut now_ms: impl FnMut() -> f64,
+    ) -> bool {
         let ctx = &self.runtime_context;
         if !ctx.startup.borrow().background {
             return false;
@@ -979,7 +1032,10 @@ impl PaxEngine {
         let _graph = ctx.property_graph.enter();
 
         if ctx.startup.borrow().prioritize_owners && ctx.startup.borrow().live_mounts.is_some() {
-            return self.service_indexed_frontier(deadline, &mut now_ms);
+            return self.service_indexed_frontier(scope, deadline, &mut now_ms);
+        }
+        if scope == MountScope::Viewport {
+            return false;
         }
         let mut view = {
             let mut state = ctx.startup.borrow_mut();

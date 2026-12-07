@@ -52,6 +52,7 @@ struct CommonMetadata {
 struct WebMetadata {
     yield_mount: Option<bool>,
     loader_exit: Option<String>,
+    loader_prep_headroom_ms: Option<u32>,
     wheel_events: Option<String>,
     background_color: Option<String>,
     title: Option<String>,
@@ -452,6 +453,10 @@ fn parse_web_metadata(table: &Table, path: &str) -> Result<WebMetadata, eyre::Re
     let metadata = WebMetadata {
         wheel_events,
         loader_exit,
+        loader_prep_headroom_ms: table.get("loader_prep_headroom_ms").map(|value| {
+            value.as_integer().and_then(|ms| u32::try_from(ms).ok())
+                .ok_or_else(|| eyre!("`{path}.loader_prep_headroom_ms` must be a nonnegative 32-bit integer in milliseconds"))
+        }).transpose()?,
         yield_mount: table
             .get("yield_mount")
             .map(|value| {
@@ -657,21 +662,19 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
     let wheel_events = metadata.web.wheel_events.as_deref().unwrap_or("passive");
     let loader_exit = metadata.web.loader_exit.as_deref().unwrap_or("full_mount");
     let yield_mount = metadata.web.yield_mount.unwrap_or(true);
-    html = set_web_config(
-        &html,
-        metadata.web_server_owned_prefixes(),
-        yield_mount,
-        wheel_events,
-        loader_exit,
-    )?;
+    let mut config = json!({
+        "server_owned_prefixes": metadata.web_server_owned_prefixes(),
+        "yield_mount": yield_mount,
+        "loader_exit": loader_exit,
+        "wheel_events": wheel_events,
+    });
+    if let Some(ms) = metadata.web.loader_prep_headroom_ms {
+        config["loader_prep_headroom_ms"] = json!(ms);
+    }
+    html = set_web_config(&html, &config)?;
     fs::write(
         interface_path.join("pax-web-config.json"),
-        serde_json::to_vec(&json!({
-            "server_owned_prefixes": metadata.web_server_owned_prefixes(),
-            "yield_mount": yield_mount,
-            "loader_exit": loader_exit,
-            "wheel_events": wheel_events
-        }))?,
+        serde_json::to_vec(&config)?,
     )?;
     fs::write(index_path, html)?;
     Ok(())
@@ -719,24 +722,12 @@ fn set_web_background_color(html: &str, color: Option<&str>) -> Result<String, e
     Ok(html)
 }
 
-fn set_web_config(
-    html: &str,
-    prefixes: &[String],
-    yield_mount: bool,
-    wheel_events: &str,
-    loader_exit: &str,
-) -> Result<String, eyre::Report> {
+fn set_web_config(html: &str, config: &serde_json::Value) -> Result<String, eyre::Report> {
     const START: &str = "<!-- pax-web-config:start -->";
     const END: &str = "<!-- pax-web-config:end -->";
     // JSON is data, not executable bootstrap code. Escape '<' so a configured
     // path cannot terminate the script element, including in custom interfaces.
-    let json = serde_json::to_string(&json!({
-        "server_owned_prefixes": prefixes,
-        "yield_mount": yield_mount,
-        "loader_exit": loader_exit,
-        "wheel_events": wheel_events
-    }))?
-    .replace('<', "\\u003c");
+    let json = serde_json::to_string(config)?.replace('<', "\\u003c");
     let block = format!(
         "{START}\n<script type=\"application/json\" id=\"pax-web-config\">{json}</script>\n{END}\n"
     );
@@ -1119,25 +1110,19 @@ mod tests {
         let html = "<html><head></head><body>app</body></html>";
         let updated = set_web_config(
             html,
-            &["/</script><script>alert(1)</script>".into()],
-            false,
-            "passive",
-            "full_mount",
+            &json!({"server_owned_prefixes": ["/</script><script>alert(1)</script>"]}),
         )
         .unwrap();
+        let config = json!({"loader_exit":"full_mount","server_owned_prefixes":["/blog"],"wheel_events":"passive","yield_mount":false});
         assert_eq!(updated.matches("</script>").count(), 1);
         assert!(updated.contains("\\u003c/script>"));
-        let updated =
-            set_web_config(&updated, &["/blog".into()], false, "passive", "full_mount").unwrap();
+        let updated = set_web_config(&updated, &config).unwrap();
         assert_eq!(updated.matches("id=\"pax-web-config\"").count(), 1);
         assert!(updated.contains(
             r#"{"loader_exit":"full_mount","server_owned_prefixes":["/blog"],"wheel_events":"passive","yield_mount":false}"#
         ));
         assert!(!updated.contains("alert"));
-        assert_eq!(
-            updated,
-            set_web_config(&updated, &["/blog".into()], false, "passive", "full_mount").unwrap()
-        );
+        assert_eq!(updated, set_web_config(&updated, &config).unwrap());
     }
 
     #[test]
@@ -1200,6 +1185,34 @@ mod tests {
             .contains("\"loader_exit\":\"full_mount\""));
         for invalid in ["true", "1", "[]", "\"viewport\"", "\"\""] {
             let source = format!("[package.metadata.pax.web]\nloader_exit = {invalid}");
+            assert!(load_project_metadata_from_toml(dir.path(), &source).is_err());
+        }
+    }
+
+    #[test]
+    fn loader_headroom_accepts_whole_milliseconds_and_clears_an_old_override() {
+        let dir = tempfile::tempdir().unwrap();
+        let interface = dir.path().join(INTERFACE_DIR_NAME).join("web");
+        fs::create_dir_all(&interface).unwrap();
+        fs::write(interface.join("index.html"), "<html><head></head></html>").unwrap();
+        for ms in [Some(0_u32), Some(350), Some(u32::MAX), None] {
+            let field = ms.map_or(String::new(), |n| format!("loader_prep_headroom_ms = {n}"));
+            apply_web_metadata(
+                dir.path(),
+                &load(&format!("[package.metadata.pax.web]\n{field}")),
+            )
+            .unwrap();
+            let config = fs::read_to_string(interface.join("pax-web-config.json")).unwrap();
+            let html = fs::read_to_string(interface.join("index.html")).unwrap();
+            assert!(html.contains(&config));
+            let parsed: serde_json::Value = serde_json::from_str(&config).unwrap();
+            assert_eq!(
+                parsed.get("loader_prep_headroom_ms").cloned(),
+                ms.map(|n| json!(n))
+            );
+        }
+        for invalid in ["-1", "1.5", "4294967296", "\"200\"", "true"] {
+            let source = format!("[package.metadata.pax.web]\nloader_prep_headroom_ms = {invalid}");
             assert!(load_project_metadata_from_toml(dir.path(), &source).is_err());
         }
     }
