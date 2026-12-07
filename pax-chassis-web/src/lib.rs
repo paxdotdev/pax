@@ -2256,15 +2256,19 @@ impl PaxChassisWeb {
             .visible_group_progress()
             .to_vec()
     }
+    #[cfg(feature = "profiling")]
     pub fn has_runnable_background_mount(&self) -> bool {
         self.engine.borrow().has_runnable_background_mount()
     }
+    #[cfg(feature = "profiling")]
     pub fn configure_projected_heights(&self, enabled: bool) {
         self.engine.borrow().configure_projected_heights(enabled);
     }
+    #[cfg(feature = "profiling")]
     pub fn inspect_projected_heights(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().runtime_context.inspect_projected_heights())
     }
+    #[cfg(feature = "profiling")]
     pub fn check_mount_selection(&self, limit: u32, stride: u32) {
         self.engine.borrow().check_mount_selection(limit, stride);
     }
@@ -2274,14 +2278,24 @@ impl PaxChassisWeb {
     pub fn live_mount_counts(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().live_mount_counts())
     }
+    #[cfg(feature = "profiling")]
     pub fn start_selection_capture(&self, base: f64, maximum: usize) {
-        pax_runtime::engine::startup::selection_capture::start(base, maximum);
+        pax_runtime::engine::startup::selection_capture::start(
+            &self.engine.borrow().runtime_context,
+            base,
+            maximum,
+        );
     }
+    #[cfg(feature = "profiling")]
     pub fn selection_observation(&self, serial: u32) {
-        pax_runtime::engine::startup::selection_capture::observation(serial);
+        pax_runtime::engine::startup::selection_capture::observation(&self.engine.borrow().runtime_context, serial);
     }
+    #[cfg(feature = "profiling")]
     pub fn finish_selection_capture(&self) -> JsValue {
-        js_value_serde::to_value(&pax_runtime::engine::startup::selection_capture::finish())
+        let report = pax_runtime::engine::startup::selection_capture::finish(
+            &self.engine.borrow().runtime_context,
+        );
+        js_value_serde::to_value(&report)
     }
     pub fn background_counts(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().background_counts())

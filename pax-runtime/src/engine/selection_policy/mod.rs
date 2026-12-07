@@ -1,9 +1,11 @@
 //! Proposed scroll admission policy. Checked replay consumes immutable geometry
 //! and operation deltas. Execution and presentation remain with their owners.
 mod activity;
+pub(in crate::engine) mod geometry;
 mod indexed;
 pub(in crate::engine) mod live;
 mod pending_hosts;
+#[cfg(any(test, feature = "profiling", feature = "scroll-selection-shadow"))]
 mod reference;
 mod regions;
 #[cfg(any(test, feature = "scroll-selection-shadow"))]

@@ -314,6 +314,7 @@ test('profile aggregates survive ring overflow and have bounded residency', () =
 
 test('finite capture includes service gates and is stopped and detached on disposal', () => {
     const h = harness();
+    const controls = h.mount.paxCapture;
     const capture = new SurfaceCapture(performance.now(),{});
     h.trace.capture = capture;
     h.trace.recordRenderWork({pending:true, allowance_exhausted:true, blocker:'shared_frame_allowance'},0.5);
@@ -333,5 +334,8 @@ test('finite capture includes service gates and is stopped and detached on dispo
     h.trace.dispose();
     assert.equal(capture.active,false);
     assert.equal(h.mount.paxSurfaceCapture,undefined);
+    assert.equal(h.mount.paxCapture,undefined);
+    controls.start();
+    assert.equal(controls.stop(),undefined);
     assert.equal(h.trace.capturing,false);
 });

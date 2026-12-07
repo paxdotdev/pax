@@ -4,6 +4,7 @@ import type {WheelInputSample} from '../events/listeners';
 import {TraceRing} from './trace-ring';
 import {SurfaceCapture, observeSurfaceReadiness} from './surface-capture';
 import type {CaptureRect} from './surface-capture';
+import type {TileObserver} from './web-presentation';
 import {sharedWorkBudget} from '../utils/shared-work-budget';
 
 export type SurfaceTraceEvent = {at: number; event: string; id?: string; generation?: string;
@@ -42,6 +43,7 @@ export class SurfaceTrace {
     private pendingImages = new Map<string, {node: number; path: string; id: string}>();
     private recordedImages = new Map<string, Set<string>>();
     private capture?: SurfaceCapture;
+    private disposed = false;
     private captureFrame?: number;
     private captureTimer?: ReturnType<typeof setTimeout>;
     private stopBudgetObservation?: () => void;
@@ -98,7 +100,8 @@ export class SurfaceTrace {
     };
 
     constructor(private mount: HTMLElement, private capacity = 2048, inspectNode?: (id: number) => object | null | undefined,
-        workProfile?: {begin: () => boolean; take: () => object | null}) {
+        workProfile?: {begin: () => boolean; take: () => object | null},
+        private admissionProfile?: {start(at: number): void; frame(epoch: number): void; stop(): unknown}) {
         this.capacity = Math.max(1, Math.floor(capacity));
         this.events = new TraceRing(this.capacity);
         this.samples = new TraceRing(Math.min(this.capacity, 512));
@@ -106,6 +109,10 @@ export class SurfaceTrace {
         // Readable through developer tools without retaining DOM nodes in the log.
         Object.defineProperty(mount, 'paxSurfaceTrace', {configurable: true, get: () => this.snapshot()});
         Object.defineProperty(mount, 'paxSurfaceCapture', {configurable: true, get: () => this.capture?.snapshot()});
+        Object.defineProperty(mount, 'paxCapture', {configurable: true, value: {
+            start: () => this.startCapture(),
+            stop: () => {this.stopCapture(); return this.capture?.snapshot();},
+        }});
         // An explicit snapshot avoids per-frame DOM serialization while making
         // transient gaps inspectable after native scrolling has settled.
         if (mount.ownerDocument) {
@@ -238,14 +245,20 @@ export class SurfaceTrace {
         }
     }
 
-    private startCapture(onStop: () => void) {
+    observeTile: TileObserver = (event, tile) => this.capture?.tile(event, tile, this.frame);
+
+    private startCapture(onStop?: () => void) {
+        if (this.disposed) return;
         this.stopCapture();
         const win = this.mount.ownerDocument.defaultView!;
         const now = performance.now();
         this.capture = new SurfaceCapture(now, {timeOrigin:performance.timeOrigin,
             userAgent:win.navigator.userAgent, url:win.location.href,
             viewport:[win.innerWidth,win.innerHeight], dpr:win.devicePixelRatio,
-            hidden:this.mount.ownerDocument.hidden, focused:this.mount.ownerDocument.hasFocus()});
+            hidden:this.mount.ownerDocument.hidden, focused:this.mount.ownerDocument.hasFocus(),
+            admissionProfiling: !!this.admissionProfile, startFrame:this.frame});
+        this.admissionProfile?.start(now);
+        this.admissionProfile?.frame(this.frame ?? 0);
         this.stopBudgetObservation = sharedWorkBudget.observe(({at,event,...detail}) =>
             this.capture?.event(at,event,detail));
         const frame = () => {
@@ -253,7 +266,7 @@ export class SurfaceTrace {
             if (this.capture?.active) this.captureFrame = requestAnimationFrame(frame);
         };
         this.captureFrame = requestAnimationFrame(frame);
-        this.captureTimer = setTimeout(() => { this.stopCapture(); onStop(); }, 20000);
+        this.captureTimer = setTimeout(() => { this.stopCapture(); onStop?.(); }, 20000);
         this.record('capture-start');
     }
 
@@ -261,7 +274,7 @@ export class SurfaceTrace {
         this.stopBudgetObservation?.(); this.stopBudgetObservation = undefined;
         if (this.capture?.active) {
             this.flushFrame();
-            this.capture.stop(performance.now());
+            this.capture.stop(performance.now(), this.admissionProfile?.stop());
         }
         if (this.captureFrame != null) cancelAnimationFrame(this.captureFrame);
         if (this.captureTimer != null) clearTimeout(this.captureTimer);
@@ -374,6 +387,7 @@ export class SurfaceTrace {
         if (epoch === this.frame) return;
         this.flushFrame();
         this.frame = epoch;
+        if (this.capturing) this.admissionProfile?.frame(epoch);
     }
 
     private flushFrame() {
@@ -504,6 +518,7 @@ export class SurfaceTrace {
     firstVisibleAt(id: string) { return this.demand.get(id)?.firstVisibleAt; }
 
     dispose() {
+        this.disposed = true;
         if (this.workProfileTimer != null) clearTimeout(this.workProfileTimer);
         this.workProfileTimer = undefined;
         this.stopCapture(); this.capture = undefined;
@@ -515,6 +530,7 @@ export class SurfaceTrace {
         this.inspector?.remove();
         delete (this.mount as any).paxSurfaceTrace;
         delete (this.mount as any).paxSurfaceCapture;
+        delete (this.mount as any).paxCapture;
         this.events.clear(); this.samples.clear(); this.phases.clear();
         this.renderWork = {}; this.renderBlockers.clear(); this.admission = '';
         this.layerReconciliation = []; this.layerDraws = [];

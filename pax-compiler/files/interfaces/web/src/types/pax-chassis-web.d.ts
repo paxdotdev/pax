@@ -111,8 +111,11 @@ export class PaxChassisWeb {
   open_visible_group(id: number, epoch: number): boolean;
   hidden_native_group_members(ids: Uint32Array): Uint32Array;
   visible_group_progress(): Uint32Array;
-  configure_projected_heights(enabled: boolean): void;
-  inspect_projected_heights(): unknown;
+  start_selection_capture?(base: number, maximum: number): void;
+  selection_observation?(frame: number): void;
+  finish_selection_capture?(): unknown;
+  configure_projected_heights?(enabled: boolean): void;
+  inspect_projected_heights?(): unknown;
   mount_scroll_intent(host: number | undefined, dx: number, dy: number): void;
   prepare_startup_presentation(): boolean;
   finish_startup_presentation(): void;

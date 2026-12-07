@@ -150,6 +150,49 @@ does not change this or start a server.
 
 ## Profile a web scene
 
+To follow a blank region through mounting, drawing, and publication, enable the
+`profiling` Cargo feature on the application's existing `pax-kit` dependency.
+Keep its current version or path and add `"profiling"` to its features. Build
+with `pax-cli build --target web --release`, open the WebGPU page with
+`?pax_surface_trace=1`, and choose **Capture 20 seconds** in **Surface trace
+snapshot**. Reproduce the scroll and choose **Stop / save capture**. The
+ordinary release supports the surface inspector too. Its
+`metadata.admissionProfiling` field is false and it omits the Rust admission
+timeline. Tools that previously called the Web chassis selection replay or
+projected-height override directly also need the `profiling` build.
+
+For automated comparisons, use the same controls on the app's mount element.
+Choose the relevant mount if the page hosts multiple Pax applications.
+
+```js
+const mount = document.querySelector('[data-pax-private-tiles]');
+mount.paxCapture.start();
+// Perform the interaction, then run this in the same page.
+const capture = mount.paxCapture.stop();
+```
+
+In the saved report, `admission.events` records enqueue, selection, and
+completed attachment. A blocked job gets an `eligible` event when its parent
+installs a child list that makes it runnable. A job already queued when
+recording started has an `existing-ready` or `existing-blocked` observation.
+Its earlier history is unknown. Those initial observations carry frame zero;
+`metadata.startFrame` gives the host frame at capture start when available.
+Use `arrival` to follow the job, `grant` to find the turn and allowance
+in `admission.grants`, and `node` to look up
+the element in `admission.nodes`. Names are resolved when the capture stops,
+so retired elements can have only their IDs and lifetime epochs. Events and
+grants each hold up to 32,768 records. Check `admission.dropped` and the Web
+rings' `overwritten` counts before interpreting a gap.
+
+For an Image, follow its node and asset path to `image-draw-ready`, then its
+tile ID, generation, and content revision to `tile-submitted`. The
+capture-local `submission` number identifies the exact `tile-published` or
+`tile-cleared` receipt even if the tile was redrawn at the same revision.
+A tile submitted before capture can publish without a submission number.
+Publication records the update to the displayed canvas. Use a screen recording
+to measure the first frame in which the visitor actually sees the image, and
+repeat the interaction with capture off for frame timings.
+
 Open a GPU example with `?pax_scroll_perf&pax_surface_trace` and expand
 **Surface trace snapshot**. **Profile 2 seconds** observes the current workload
 without changing controls or scrolling. Compare the same scene, viewport,

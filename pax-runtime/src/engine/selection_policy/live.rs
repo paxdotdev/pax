@@ -2,14 +2,11 @@
 //! selector owns weak identities and observations, never a displayed scene.
 use super::{
     activity::{Activity, Gesture},
+    geometry::{footprint, indexed_bounds},
     indexed::{Indexed, Next},
     *,
 };
-use crate::engine::startup::{
-    projected_height::Loans,
-    selection_capture::{footprint, indexed_bounds},
-    MountKey, PendingMount,
-};
+use crate::engine::startup::{projected_height::Loans, MountKey, PendingMount};
 use crate::engine::surface_preparation::PreparationHost;
 use crate::viewport_proximity::{admission_cache::Watched, RankStats};
 use crate::{ExpandedNode, RuntimeContext};
@@ -24,7 +21,7 @@ pub(crate) struct Counts {
     selected: u32,
     discarded: u32,
     geometry_reads: u32,
-    maintenance: u32,
+    pub(in crate::engine) maintenance: u32,
     cycles: u32,
     pub grant_count: u32,
     pub grants_with_mount: u32,
@@ -81,7 +78,9 @@ pub(in crate::engine) struct Mounts {
     cycle: bool,
     watch_stats: RankStats,
     chosen: Option<Choice>,
+    #[cfg(any(test, feature = "profiling"))]
     check_limit: u32,
+    #[cfg(any(test, feature = "profiling"))]
     check_stride: u32,
     pub counts: Counts,
 }
@@ -112,7 +111,9 @@ impl Mounts {
             cycle: false,
             watch_stats: Default::default(),
             chosen: None,
+            #[cfg(any(test, feature = "profiling"))]
             check_limit: 0,
+            #[cfg(any(test, feature = "profiling"))]
             check_stride: 1,
             meter: Default::default(),
             pending_hosts: Default::default(),
@@ -414,6 +415,10 @@ impl Mounts {
         }
         ids
     }
+    #[cfg(feature = "profiling")]
+    pub(in crate::engine) fn pending_capture_jobs(&self) -> impl Iterator<Item = &PendingMount> {
+        self.jobs.values().map(|ticket| &ticket.work)
+    }
     fn register(&mut self, ctx: &RuntimeContext, work: PendingMount) -> Unit {
         let (Some(parent), Some(child)) = (work.parent.upgrade(), work.child.upgrade()) else {
             return Unit::Mount(work);
@@ -480,6 +485,7 @@ impl Mounts {
                 Unit::Maintenance
             }
             Next::Selected(Some(choice)) => {
+                #[cfg(any(test, feature = "profiling"))]
                 if self.counts.checked < self.check_limit
                     && self.counts.selected % self.check_stride == 0
                 {
@@ -507,6 +513,7 @@ impl Mounts {
     // Only a separately requested checked run reads the full live frontier.
     // Reconstruct owner, inherited age and footprint from source identities so
     // a ticket omitted or left stale by the spatial index is still a contender.
+    #[cfg(any(test, feature = "profiling"))]
     fn check_choice(&mut self, ctx: &RuntimeContext, actual: Choice) {
         if !self.jobs[&actual.id].work.legal_now() {
             return;
@@ -605,15 +612,16 @@ impl Mounts {
             self.mark(child);
         }
     }
+    #[cfg(feature = "profiling")]
     pub(in crate::engine) fn counted(&mut self, ms: f64, maintenance: bool) {
         self.counts.max_unit_ms = self.counts.max_unit_ms.max(ms);
         if maintenance {
-            self.counts.maintenance += 1;
             self.counts.max_selection_ms = self.counts.max_selection_ms.max(ms);
         }
     }
 }
 impl crate::PaxEngine {
+    #[cfg(any(test, feature = "profiling"))]
     pub fn check_mount_selection(&self, limit: u32, stride: u32) {
         if let Some(live) = self
             .runtime_context
@@ -626,6 +634,7 @@ impl crate::PaxEngine {
             live.check_stride = stride.max(1);
         }
     }
+    #[cfg(any(test, feature = "profiling"))]
     pub fn configure_projected_heights(&self, enabled: bool) {
         if let Some(live) = self
             .runtime_context

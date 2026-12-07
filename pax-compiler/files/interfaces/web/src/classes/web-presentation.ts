@@ -15,6 +15,9 @@ type Tile = {
     content: string;
 };
 
+export type TileObserver = (event: 'tile-submitted' | 'tile-published' | 'tile-cleared',
+    tile: Pick<Tile, 'id' | 'generation' | 'content'>) => void;
+
 type Revision = {
     tiles: Map<HTMLCanvasElement, Tile>;
     messages: any[];
@@ -92,6 +95,7 @@ function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
 // requested from its private drawing buffer at submission, before another turn
 // can overwrite it. Sealing detaches the ordered native prefix and input view.
 export class WebPresentation {
+    observeTile?: TileObserver;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
         hidden?: Uint32Array; textFeedbackRevision?: number};
@@ -150,6 +154,7 @@ export class WebPresentation {
                 front.element.remove();
                 this.fronts.delete(source);
             }
+            this.observeTile?.('tile-cleared', tile);
             return;
         }
         if (!front) {
@@ -187,6 +192,7 @@ export class WebPresentation {
         if (element.width !== image.width) element.width = image.width;
         if (element.height !== image.height) element.height = image.height;
         output.transferFromImageBitmap(image);
+        this.observeTile?.('tile-published', tile);
     }
 
     private bindFront(source: HTMLCanvasElement, front: DisplayedTile) {
@@ -253,6 +259,7 @@ export class WebPresentation {
         const previous = batch.tiles.get(canvas);
         if (previous) discard(previous);
         batch.tiles.set(canvas, tile);
+        this.observeTile?.('tile-submitted', tile);
         // Snapshot the submitted source now. Transferring the WebGPU swap chain
         // synchronously can return the preceding tile on WebKit, even when
         // display waits for the queue. A snapshot belongs to this submission

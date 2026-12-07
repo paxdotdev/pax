@@ -121,6 +121,8 @@ pub struct RuntimeContext {
     pub(crate) presentation_entry_prepared: Cell<bool>,
     pub(crate) presentation: RefCell<crate::presentation::PresentationState>,
     pub(crate) presentation_order_generation: LocalProperty<u64>,
+    #[cfg(feature = "profiling")]
+    pub(crate) mount_capture: RefCell<Option<crate::engine::startup::selection_capture::Capture>>,
     pub(crate) startup: RefCell<crate::engine::startup::Startup>,
     pub(crate) admission_changes:
         RefCell<crate::viewport_proximity::admission_cache::AdmissionChanges>,
@@ -320,6 +322,8 @@ impl RuntimeContext {
             presentation_entry_prepared: Cell::new(false),
             presentation: Default::default(),
             presentation_order_generation: LocalProperty::new(0),
+            #[cfg(feature = "profiling")]
+            mount_capture: Default::default(),
             startup: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),
@@ -401,6 +405,8 @@ impl RuntimeContext {
             presentation_entry_prepared: Cell::new(false),
             presentation: Default::default(),
             presentation_order_generation: LocalProperty::new(0),
+            #[cfg(feature = "profiling")]
+            mount_capture: Default::default(),
             startup: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),
@@ -486,6 +492,8 @@ impl RuntimeContext {
             presentation_entry_prepared: Cell::new(false),
             presentation: Default::default(),
             presentation_order_generation: LocalProperty::new(0),
+            #[cfg(feature = "profiling")]
+            mount_capture: Default::default(),
             startup: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),

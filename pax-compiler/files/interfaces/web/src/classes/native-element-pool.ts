@@ -220,6 +220,10 @@ export class NativeElementPool {
                 new URLSearchParams(window.location.search).get('pax_work_profile') === '1' ? {
                     begin: () => chassis.begin_work_profile?.() ?? false,
                     take: () => chassis.take_work_profile?.() ?? null,
+                } : undefined, chassis.start_selection_capture ? {
+                    start: at => chassis.start_selection_capture!(at, 0),
+                    frame: epoch => chassis.selection_observation!(epoch),
+                    stop: () => chassis.finish_selection_capture!(),
                 } : undefined);
         }
         this.meshLoader = new MeshLoader(cartridgeUrl, (request, bytes, error) => {
@@ -239,7 +243,7 @@ export class NativeElementPool {
                 this.postAsyncInterruptFlush?.();
             },
             ready: ids => { chassis.image_ready(new Uint32Array(ids)); },
-            trace: (event, details) => this.surfaceTrace?.record(event, details),
+            trace: this.surfaceTrace?.record.bind(this.surfaceTrace),
         });
         injectScrollerChromeCss(mount.ownerDocument ?? document);
         this.canvasPool = new CanvasPool(
@@ -2245,6 +2249,7 @@ export class NativeElementPool {
         return true;
     }
 
+    get tileObserver() { return this.surfaceTrace?.observeTile; }
     beginTraceFrame(epoch: number) { this.surfaceTrace?.beginFrame(epoch); }
 
     recordSurfaceFramePhase(phase: string, duration: number) {

@@ -2577,6 +2577,8 @@ impl ExpandedNode {
             }
         }
         *borrow_mut!(self.active_children) = new_children;
+        #[cfg(feature = "profiling")]
+        crate::engine::startup::selection_capture::installed(context, self.id.to_u32());
         let mounted = self.sync_mounted_children_from_active_and_exiting(context);
         for child in newly_mounted_children {
             child.trigger_bound_enter_transitions_for_mounted_sources_recursive(context);

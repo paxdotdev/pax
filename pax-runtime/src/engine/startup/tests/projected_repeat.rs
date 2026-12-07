@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::selection_policy::geometry::{footprint, indexed_bounds};
 use pax_runtime_api::pax_value::ToFromPaxAny;
 use pax_runtime_api::{LocalProperty, Size};
 
@@ -240,7 +241,7 @@ fn repeated_cards_through_slots_rank_by_their_placed_bounds() {
                     "{mode} card {i} inherited another item's bounds"
                 );
                 assert_eq!(group, Some(c.id.to_u32()), "{mode} card {i}");
-                let (host, bounds) = selection_capture::indexed_bounds(&ctx, &anchor);
+                let (host, bounds) = indexed_bounds(&ctx, &anchor);
                 assert_eq!(host, None);
                 let b = bounds.unwrap();
                 assert_eq!(b.x0, (80 * i) as f64, "{mode} card {i}");
@@ -290,12 +291,12 @@ fn keyed_items_reprojected_between_grants_use_the_current_slot_and_lifetime() {
     width.set(None);
     let parent = pending.presentation_parent_node().unwrap();
     assert_eq!(
-        selection_capture::footprint(&ctx, pending).bounds,
-        selection_capture::footprint(&ctx, &parent).bounds
+        footprint(&ctx, pending).bounds,
+        footprint(&ctx, &parent).bounds
     );
     width.set(size);
     assert_eq!(
-        selection_capture::indexed_bounds(&ctx, pending)
+        indexed_bounds(&ctx, pending)
             .1
             .unwrap()
             .width(),
@@ -326,7 +327,7 @@ fn keyed_items_reprojected_between_grants_use_the_current_slot_and_lifetime() {
     CALLS.with_borrow(|calls| assert!(!calls.contains(&("mount", dropped.id.to_u32()))));
     for c in now {
         assert_eq!(c.attached.get(), 1);
-        let x = selection_capture::indexed_bounds(&ctx, &c).1.unwrap().x0;
+        let x = indexed_bounds(&ctx, &c).1.unwrap().x0;
         let pos = (x / 80.) as usize;
         assert_eq!(x, (pos * 80) as f64);
         let site = c.render_parent_node().unwrap();

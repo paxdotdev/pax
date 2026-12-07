@@ -1,5 +1,5 @@
 use super::{area, rect, Host, Id, Scene};
-use crate::engine::startup::selection_capture::footprint;
+use crate::engine::selection_policy::geometry::footprint;
 use crate::{ExpandedNodeIdentifier, RuntimeContext};
 use kurbo::Vec2;
 use std::borrow::Cow;

@@ -77,3 +77,21 @@ test('finite capture retains independent bounded causal and observation rings wi
     assert.equal(report.summary.phases['continuation.host_wait'].totalMs,20);
     assert.match(report.semantics,/not GPU completion/);
 });
+
+test('tile publication joins the exact submission across reuse and capture windows', () => {
+    const capture = new SurfaceCapture(0, {});
+    const first = {id: 'canvas', generation: '7', content: '2'};
+    const next = {...first};
+    capture.tile('tile-submitted', first, 3);
+    capture.tile('tile-submitted', next, 4);
+    capture.tile('tile-published', first, 5);
+    capture.tile('tile-cleared', next, 6);
+    capture.stop(20, {dropped: 0});
+    capture.tile('tile-submitted', next, 7);
+    assert.deepEqual(Array.from(capture.snapshot().events, e => e.submission), [1, 2, 1, 2]);
+    assert.equal(capture.snapshot().admission.dropped, 0);
+
+    const later = new SurfaceCapture(21, {});
+    later.tile('tile-published', next, 8);
+    assert.equal(later.snapshot().events[0].submission, undefined);
+});

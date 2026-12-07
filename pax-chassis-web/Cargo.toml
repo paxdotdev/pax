@@ -15,6 +15,7 @@ include = ["/src", "/interface/public"]
 crate-type = ["rlib"]
 
 [features]
+profiling = ["pax-runtime/profiling"]
 default = ["console_error_panic_hook", "gpu"]
 designtime = ["dep:pax-designtime", "dep:serde_json", "pax-runtime/designtime"]
 gpu = []

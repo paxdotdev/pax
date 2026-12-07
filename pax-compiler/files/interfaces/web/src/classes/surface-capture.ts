@@ -67,6 +67,9 @@ export function observeSurfaceReadiness(candidates: SurfaceCandidate[], denied: 
 // A finite diagnostic recording, independent of the continuously rolling trace.
 // No DOM/GPU objects, screenshots or application content are retained here.
 export class SurfaceCapture {
+    private submissionIds = new WeakMap<object, number>();
+    private nextSubmission = 0;
+    private admission?: unknown;
     private events: TraceRing<Record<string, unknown>>;
     private observations: TraceRing<Record<string, unknown>>;
     private phases = new Map<string, {count:number; totalMs:number; maxMs:number}>();
@@ -116,9 +119,20 @@ export class SurfaceCapture {
         if (observation.layers.some(l => l.unsubmittedArea > 0)) this.unsubmittedObservations++;
         this.observations.push({at,event:'planned-coverage',...observation});
     }
-    stop(at: number) { this.endedAt ??= at; }
+    tile(event: string, tile: {id: string; generation: string; content: string}, frame?: number) {
+        if (!this.active) return;
+        if (event === 'tile-submitted') this.submissionIds.set(tile, ++this.nextSubmission);
+        // A submission made before recording can publish inside this window.
+        this.event(performance.now(), event, {id: tile.id, generation: tile.generation,
+            contentRevision: tile.content, submission: this.submissionIds.get(tile), frame});
+    }
+    stop(at: number, admission?: unknown) {
+        if (!this.active) return;
+        this.endedAt = at;
+        this.admission = admission;
+    }
     snapshot() {
-        return {version:1, startedAt:this.startedAt, endedAt:this.endedAt, capturedAt:performance.now(), metadata:this.metadata,
+        return {version:1, startedAt:this.startedAt, endedAt:this.endedAt, capturedAt:performance.now(), metadata:this.metadata, admission:this.admission,
             semantics:'Main-thread observations, not GPU completion or displayed pixels. Areas are owner-local per layer; do not sum across layers. Coverage uses the latest planner geometry, not a separate compositor observation.',
             summary:{observationCount:this.observationCount, unsubmittedObservations:this.unsubmittedObservations,
                 maxObservationGapMs:this.maxObservationGapMs, frameCount:this.frameCount,

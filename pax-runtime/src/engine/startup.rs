@@ -8,6 +8,7 @@ pub mod plan;
 pub(in crate::engine) mod projected_height;
 pub use projected_height::HeightObservation;
 mod profile;
+#[cfg(feature = "profiling")]
 pub mod selection_capture;
 pub(crate) mod visible_groups;
 use crate::{ExpandedNode, ExpandedNodeIdentifier, PaxEngine, RuntimeContext};
@@ -397,6 +398,8 @@ impl RuntimeContext {
             };
             self.visible_groups.borrow_mut().queue(parent, child, &work);
 
+            #[cfg(feature = "profiling")]
+            selection_capture::queued(self, &work);
             startup.incoming.push(work);
         }
         true
@@ -472,13 +475,15 @@ impl RuntimeContext {
                 queue.rerank(owner, self.admission_priority(&parent, view));
             }
         }
+        #[cfg(feature = "profiling")]
         selection_capture::before(self, &queue);
         let pending = self
             .visible_groups
             .borrow_mut()
             .next(self, view, &mut queue)
             .or_else(|| queue.pop());
-        selection_capture::after(pending.as_ref());
+        #[cfg(feature = "profiling")]
+        selection_capture::after(self, pending.as_ref());
         self.startup.borrow_mut().spatial = queue;
         if let Some(started) = started {
             let ms = started.elapsed().as_secs_f64() * 1000.;
@@ -534,12 +539,15 @@ impl RuntimeContext {
                 }
             }
 
+            #[cfg(feature = "profiling")]
+            selection_capture::selected(self, &pending);
             self.visible_groups
                 .borrow_mut()
                 .before_mount(&child, self.startup.borrow().background);
 
             child.recurse_mount(self);
             parent.finish_pending_child(&child, self);
+            #[cfg(feature = "profiling")]
             selection_capture::mounted(self, &pending, &child);
             return Some(MountOutcome::Mounted(child));
         } else {
@@ -833,7 +841,12 @@ impl PaxEngine {
         let mounted = live.counts.mounted;
         let conditional_units = live.counts.conditional_units;
         loop {
-            let start = web_time::Instant::now();
+            #[cfg(feature = "profiling")]
+            let start = ctx
+                .mount_capture
+                .borrow()
+                .is_some()
+                .then(web_time::Instant::now);
             let expansion = ctx.startup.borrow().first_expansion();
             if let Some(work) = expansion {
                 // Child attachment can perform a synchronous settings read.
@@ -846,7 +859,10 @@ impl PaxEngine {
                     .take()
                     .expect("active mount frontier");
                 live.counts.conditional_units += 1;
-                live.counted(start.elapsed().as_secs_f64() * 1000., false);
+                #[cfg(feature = "profiling")]
+                if let Some(t) = start {
+                    live.counted(t.elapsed().as_secs_f64() * 1000., false);
+                }
                 if now() >= deadline {
                     break;
                 }
@@ -861,10 +877,12 @@ impl PaxEngine {
                     .or_else(|| state.deferred.pop_front())
             };
             let action = live.step(ctx, incoming);
-            let mut maintenance = false;
+
+            #[cfg(feature = "profiling")]
+            let maintenance = matches!(action, SelectionUnit::Maintenance);
             match action {
                 SelectionUnit::Empty => break,
-                SelectionUnit::Maintenance => maintenance = true,
+                SelectionUnit::Maintenance => live.counts.maintenance += 1,
                 SelectionUnit::Mount(work) => {
                     let key = work.key;
                     // Release the scheduler's borrow before running user hooks
@@ -886,7 +904,10 @@ impl PaxEngine {
                     );
                 }
             }
-            live.counted(start.elapsed().as_secs_f64() * 1000., maintenance);
+            #[cfg(feature = "profiling")]
+            if let Some(t) = start {
+                live.counted(t.elapsed().as_secs_f64() * 1000., maintenance);
+            }
             if now() >= deadline {
                 break;
             }
@@ -906,6 +927,15 @@ impl PaxEngine {
         budget_ms: f64,
         mut now_ms: impl FnMut() -> f64,
     ) -> bool {
+        #[cfg(feature = "profiling")]
+        selection_capture::begin_grant(&self.runtime_context, budget_ms);
+        let pending = self.service_mount_grant(budget_ms, &mut now_ms);
+        #[cfg(feature = "profiling")]
+        selection_capture::end_grant(&self.runtime_context);
+        pending
+    }
+
+    fn service_mount_grant(&mut self, budget_ms: f64, mut now_ms: impl FnMut() -> f64) -> bool {
         let ctx = &self.runtime_context;
         if !ctx.startup.borrow().background {
             return false;
@@ -2577,7 +2607,11 @@ mod tests {
         assert_eq!(anchor.1.id, later.id);
         {
             let _graph = ctx.property_graph.enter();
-            let footprint = |node| selection_capture::footprint(&ctx, node).bounds.unwrap();
+            let footprint = |node| {
+                crate::engine::selection_policy::geometry::footprint(&ctx, node)
+                    .bounds
+                    .unwrap()
+            };
             assert_eq!(footprint(&anchor.1), [1200., 0., 1300., 100.]);
             let common = later.get_common_properties();
             let width = common.borrow().width.clone();
@@ -2844,7 +2878,7 @@ mod tests {
 
     #[test]
     fn indexed_mount_dispatch_preserves_hook_lifetimes_and_synchronous_bounds_across_yields() {
-        fn run(indexed: bool) -> (Vec<(u32, (f64, f64))>, Vec<u32>) {
+        fn run(indexed: bool, capture: bool) -> (Vec<(u32, (f64, f64))>, Vec<u32>, Vec<u32>) {
             let mut engine = new_engine();
             engine.hold_presentation();
             REPLAY_READS.with_borrow_mut(|r| *r = Some(Vec::new()));
@@ -2871,6 +2905,10 @@ mod tests {
                 );
             } else {
                 engine.configure_admission_resumption(1, false);
+            }
+            if capture {
+                #[cfg(feature = "profiling")]
+                selection_capture::start(&engine.runtime_context, 0., 0);
             }
             engine.prioritize_background_owners();
             engine.publish_presentation();
@@ -2912,7 +2950,8 @@ mod tests {
                     todo.push(n);
                 }
             }
-            let mut ids: Vec<_> = hooks.into_iter().map(|id| id - root.id.0).collect();
+            let order: Vec<_> = hooks.into_iter().map(|id| id - root.id.0).collect();
+            let mut ids = order.clone();
             ids.sort_unstable();
             assert!(ids.windows(2).all(|i| i[0] != i[1]));
             let mut reads = REPLAY_READS.with_borrow_mut(|r| r.take().unwrap());
@@ -2920,9 +2959,17 @@ mod tests {
                 r.0 -= root.id.0;
             }
             reads.sort_by_key(|r| r.0);
-            (reads, ids)
+            if capture {
+                #[cfg(feature = "profiling")]
+                assert!(selection_capture::finish(&engine.runtime_context).is_some());
+            }
+            (reads, ids, order)
         }
-        assert_eq!(run(false), run(true));
+        let ordinary = run(false, false);
+        let indexed = run(true, false);
+        assert_eq!((&ordinary.0, &ordinary.1), (&indexed.0, &indexed.1));
+        #[cfg(feature = "profiling")]
+        assert_eq!(indexed, run(true, true));
     }
 
     #[test]

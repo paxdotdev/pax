@@ -618,6 +618,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
         });
     });
     nativePool.attach(chassis, mount, liveSession?.options.pageScroll ?? false, liveSession?.options.cartridgeUrl);
+    if (presentation) presentation.observeTile = nativePool.tileObserver;
     {
         let preparedBehindEpoch = -1;
         const pump = new CooperativeRenderScheduler(fromFrame => {

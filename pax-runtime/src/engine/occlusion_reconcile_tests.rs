@@ -1313,7 +1313,7 @@ fn scroll_surface(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
 
 #[test]
 fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal() {
-    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
+    use crate::engine::selection_policy::geometry::{footprint, indexed_bounds};
     let (ctx, root) = mount(vec![probe(
         Kind::Scroller,
         vec![probe(
@@ -1365,7 +1365,7 @@ fn admission_footprint_stays_in_its_scroller_through_nested_scroll_and_reversal(
 
 #[test]
 fn admission_retains_affine_bounds_through_scroll_and_reads_layout_synchronously() {
-    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
+    use crate::engine::selection_policy::geometry::{footprint, indexed_bounds};
     use pax_runtime_api::properties::{DependencyEventQueue, PropertyReadScope};
     let (ctx, root) = mount(vec![retained_probe(
         Kind::Scroller,
@@ -1433,7 +1433,7 @@ fn admission_retains_affine_bounds_through_scroll_and_reads_layout_synchronously
 
 #[test]
 fn delegated_page_footprint_keeps_its_document_coordinates() {
-    use crate::engine::startup::selection_capture::footprint;
+    use crate::engine::selection_policy::geometry::footprint;
     let (ctx, root) = mount(vec![probe(
         Kind::Scroller,
         vec![probe(Kind::Canvas, vec![])],
@@ -2868,7 +2868,7 @@ fn perspective_camera() -> pax_manifest::LiteralBlockDefinition {
 #[cfg(feature = "3d")]
 #[test]
 fn admission_uses_logical_scroll_axes_for_camera_projected_hosts() {
-    use crate::engine::startup::selection_capture::{footprint, indexed_bounds};
+    use crate::engine::selection_policy::geometry::{footprint, indexed_bounds};
     let (mut engine, _, handle, _, _) =
         crate::node_query::tests::flight_fixture_with_content_and_camera(
             probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])]),

@@ -657,7 +657,8 @@ For browser diagnostics, add `?pax_surface_trace=1` to a debug or release URL.
 Open **Surface trace snapshot** to inspect surface preparation and submission.
 **Capture 20 seconds** records a bounded trace; **Stop / save capture** downloads
 local JSON. **Mark visible blank** adds an observation marker. Tracing is opt-in
-and sends no data to a server. Add `&pax_scroll_perf=1` for CPU phase timings.
+and sends no data to a server. To also record when mounts become eligible and
+which grants attach them, see [Profile a web scene](developer-workflow.md#profile-a-web-scene). Add `&pax_scroll_perf=1` for CPU phase timings.
 
 Surface submission is not proof that images have loaded or that the browser
 has displayed complete pixels. Pair traces with visual observation and a run
