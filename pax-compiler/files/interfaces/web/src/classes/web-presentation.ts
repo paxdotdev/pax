@@ -3,11 +3,14 @@ import type {AdmissionGroups} from './admission-groups';
 import type {NativeElementPool} from './native-element-pool';
 import type {PresentationCoverage} from './surface-coordinator';
 import type {SurfaceCanvasDescriptor} from './surface-host-policy';
+import {FirefoxTileCapture, type GpuTileImage} from './firefox-tile-capture';
+
+type TileImage = ImageBitmap | GpuTileImage;
 
 type Tile = {
     canvas: HTMLCanvasElement;
     // undefined awaits capture. null acknowledges a submitted transparent clear.
-    image?: ImageBitmap | null;
+    image?: TileImage | null;
     error?: Error;
     discarded?: boolean;
     id: string;
@@ -75,11 +78,17 @@ function captured(tile: Tile) {
 
 type DisplayedTile = {
     element: HTMLCanvasElement;
-    output: ImageBitmapRenderingContext;
+    bitmap?: ImageBitmapRenderingContext;
+    gpu?: GpuTileImage;
     content?: string;
     placement?: string;
     cell?: string;
 };
+
+function removeFront(front: DisplayedTile) {
+    front.element.remove();
+    front.gpu?.close();
+}
 
 // Capture the placement of the bitmap that actually reached the display. The
 // private source may already describe an unpublished resize when it retires.
@@ -96,6 +105,7 @@ function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
 // can overwrite it. Sealing detaches the ordered native prefix and input view.
 export class WebPresentation {
     observeTile?: TileObserver;
+    private readonly capture?: FirefoxTileCapture;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
         hidden?: Uint32Array; textFeedbackRevision?: number};
@@ -132,6 +142,15 @@ export class WebPresentation {
         this.selectedCells = cells;
     }
 
+    // Screenshot readback spans several frames. Keep the placement of the
+    // same logical tile even if publication replaces its canvas in that time.
+    displayedTileReferences(): ReadonlyMap<HTMLCanvasElement, Readonly<{element: HTMLCanvasElement}>> {
+        const tiles = new Map<HTMLCanvasElement, DisplayedTile>();
+        for (const front of this.fronts.values()) tiles.set(front.element, front);
+        for (const front of this.retired) tiles.set(front.element, front);
+        return tiles;
+    }
+
     private forgetCell(front: DisplayedTile) {
         if (front.cell === undefined) return;
         const bucket = this.cells.get(front.cell)!;
@@ -144,32 +163,48 @@ export class WebPresentation {
     // The GPU renders offscreen. Keep the displayed bitmap independent from
     // its recyclable submission endpoint so a layer can change owners while
     // the browser is still showing the previous scene.
-    private display(tile: Tile, image: ImageBitmap | null) {
+    private display(tile: Tile, image: TileImage | null) {
         const source = tile.canvas;
         let front = this.fronts.get(source);
         if (image === null) {
             if (front) {
                 source.removeEventListener('pax-tile-retirement', this.retire);
                 this.forgetCell(front);
-                front.element.remove();
+                removeFront(front);
                 this.fronts.delete(source);
             }
             this.observeTile?.('tile-cleared', tile);
             return;
         }
         if (!front) {
-            const element = source.ownerDocument.createElement('canvas');
-            const output = element.getContext('bitmaprenderer');
-            if (!output) throw new Error('Missing bitmap presentation context');
+            const element = 'element' in image ? image.element : source.ownerDocument.createElement('canvas');
             element.className = source.className;
             element.style.position = 'absolute';
             element.style.pointerEvents = 'none';
             element.style.zIndex = source.style.zIndex;
             source.after(element);
-            front = {element, output};
+            front = {element};
             this.bindFront(source, front);
         }
-        const {element, output} = front;
+        const gpu = 'element' in image ? image : undefined;
+        if ((gpu && front.element !== gpu.element) || (!gpu && front.gpu)) {
+            const previous = front.element;
+            const next = gpu?.element ?? source.ownerDocument.createElement('canvas');
+            next.className = previous.className;
+            next.style.cssText = previous.style.cssText;
+            Object.assign(next.dataset, previous.dataset);
+            const selection = this.selectedCells.get(previous);
+            if (selection !== undefined) {
+                this.selectedCells.delete(previous);
+                this.selectedCells.set(next, selection);
+            }
+            previous.replaceWith(next);
+            front.gpu?.close();
+            front.element = next;
+            front.bitmap = undefined;
+        }
+        front.gpu = gpu;
+        const {element} = front;
         if (front.content !== tile.content) {
             const {tileOriginX, tileOriginY, logicalWidth, logicalHeight} = source.dataset;
             element.style.left = tileOriginX + 'px';
@@ -189,9 +224,13 @@ export class WebPresentation {
                 }
             }
         }
-        if (element.width !== image.width) element.width = image.width;
-        if (element.height !== image.height) element.height = image.height;
-        output.transferFromImageBitmap(image);
+        if (!('element' in image)) {
+            front.bitmap ??= element.getContext('bitmaprenderer') ?? undefined;
+            if (!front.bitmap) throw new Error('Missing bitmap presentation context');
+            if (element.width !== image.width) element.width = image.width;
+            if (element.height !== image.height) element.height = image.height;
+            front.bitmap.transferFromImageBitmap(image);
+        }
         this.observeTile?.('tile-published', tile);
     }
 
@@ -236,7 +275,7 @@ export class WebPresentation {
         if (this.armed) this.retired.add(front);
         else {
             this.forgetCell(front);
-            front.element.remove();
+            removeFront(front);
         }
     };
 
@@ -244,7 +283,8 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private text?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'>) {
-        root.setAttribute('data-pax-private-tiles', '');
+        this.capture = FirefoxTileCapture.forDocument(root.ownerDocument);
+        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         chassis.set_displayed_scroll_reader(readScroll);
     }
@@ -275,7 +315,7 @@ export class WebPresentation {
         try {
             const submission = event as CustomEvent<OffscreenCanvas> & {paxTransparentClear?: boolean};
             const snapshot = submission.paxTransparentClear === true
-                ? Promise.resolve(null) : createImageBitmap(submission.detail);
+                ? Promise.resolve(null) : this.capture?.capture(submission.detail) ?? createImageBitmap(submission.detail);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
                 tile.image = image;
@@ -487,7 +527,7 @@ export class WebPresentation {
                 this.bindFront(source, front);
             } else {
                 this.forgetCell(front);
-                front.element.remove();
+                removeFront(front);
             }
             this.retired.delete(front);
         }
@@ -517,15 +557,16 @@ export class WebPresentation {
 
     dispose() {
         this.disposed = true;
+        this.capture?.dispose();
         if (this.text) this.text.coherentInitialText = false;
         this.publishedFence = undefined;
         this.groups?.publish([]);
         this.root.removeEventListener('pax-tile-submission', this.submitted);
         for (const [source, front] of this.fronts) {
             source.removeEventListener('pax-tile-retirement', this.retire);
-            front.element.remove();
+            removeFront(front);
         }
-        for (const front of this.retired) front.element.remove();
+        for (const front of this.retired) removeFront(front);
         this.fronts.clear();
         this.retired.clear();
         this.cells.clear();

@@ -195,7 +195,8 @@ export class Layer {
                     // A pooled element may return to the same logical tile after its
                     // backing store was cleared. DOM identity alone is not a lease.
                     canvas.dataset.surfaceGeneration = String(++nextSurfaceGeneration);
-                    if (visibleHost?.closest("[data-pax-private-tiles]")) canvas.dataset.paxBitmapFront = "";
+                    const presentation = visibleHost?.closest<HTMLElement>("[data-pax-private-tiles]")?.dataset.paxPrivateTiles;
+                    if (presentation != null) canvas.dataset.paxBitmapFront = presentation;
                     else delete canvas.dataset.paxBitmapFront;
                     canvas.style.display = canvas.dataset.paxBitmapFront === undefined ? "" : "none";
                     // Object-manager reuse can reset inline styles. Reassert the

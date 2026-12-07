@@ -1435,19 +1435,26 @@ impl<'w> RenderBackend<'w> {
             config.initial_height,
         )?;
         lease.resize(config.initial_width, config.initial_height);
-        if let Some(context) = shared_context {
-            let surface_target = lease.target();
-            let surface = context.instance.create_surface(surface_target)?;
-            let mut backend = Self::new_with_context(surface, Rc::clone(&context), config)?;
-            backend.browser_canvas = Some(lease);
-            return Ok((backend, context));
+        let (surface, context) = if let Some(context) = shared_context {
+            (context.instance.create_surface(lease.target())?, context)
+        } else {
+            let instance = Self::new_browser_instance(config.debug);
+            let surface = instance.create_surface(lease.target())?;
+            let context = GpuContext::new(instance, &surface, &config).await?;
+            (surface, context)
+        };
+        let mut capabilities = surface.get_capabilities(&context.adapter);
+        if lease.canvas.get_attribute("data-pax-bitmap-front").as_deref() == Some("gpu-copy") {
+            // wgpu's browser backend reports only RENDER_ATTACHMENT. WebGPU
+            // also permits COPY_SRC on the canvas formats it exposes here.
+            capabilities.usages |= TextureUsages::COPY_SRC;
         }
-
-        let instance = Self::new_browser_instance(config.debug);
-        let surface_target = lease.target();
-        let surface = instance.create_surface(surface_target)?;
-        let context = GpuContext::new(instance, &surface, &config).await?;
-        let mut backend = Self::new_with_context(surface, Rc::clone(&context), config)?;
+        let mut backend = Self::new_for_target(
+            RenderTarget::Surface(surface),
+            capabilities,
+            Rc::clone(&context),
+            config,
+        )?;
         backend.browser_canvas = Some(lease);
         Ok((backend, context))
     }

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
-import {transformSync} from 'esbuild';
+import {buildSync} from 'esbuild';
 
-const source = readFileSync(new URL('../src/classes/web-presentation.ts', import.meta.url), 'utf8');
+const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
+    bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
 function harness(onApply = () => {}, groups, arm = true, text) {
     const log = [];
@@ -25,6 +25,16 @@ function harness(onApply = () => {}, groups, arm = true, text) {
             this.front = front;
             front.parentElement = this.parentElement;
             this.parentElement?.children.push(front);
+        }
+        replaceWith(next) {
+            this.replacement = next;
+            next.parentElement = this.parentElement;
+            this.isConnected = false;
+        }
+        submitGpu(name) {
+            const image = {element: new Canvas(), close() { log.push('release ' + name); }};
+            listeners.get('pax-tile-submission')({target: this, detail: {snapshot: Promise.resolve(image)}});
+            return image.element;
         }
         remove() {
             this.isConnected = false;
@@ -48,7 +58,7 @@ function harness(onApply = () => {}, groups, arm = true, text) {
         }
     }
     const module = {exports: {}};
-    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code,
+    vm.runInNewContext(source,
         {module, exports: module.exports, HTMLCanvasElement: Canvas, createImageBitmap: source => source.snapshot,
             console: {warn: error => warnings.push(String(error))}});
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
@@ -90,8 +100,44 @@ test('a ready ordinary frame publishes at seal and gives the foreground its fenc
     assert.deepEqual(log.slice(3), ['ButtonUpdate', 'input']);
 });
 
+test('GPU copies replace the displayed canvas only with the matching native and hit revision', async () => {
+    const {canvas, owner, state, log} = harness();
+    const published = [];
+    owner.observeTile = event => {
+        if (event === 'tile-published') published.push([...owner.displayedTileReferences().keys()]);
+    };
+    const initial = canvas.submitGpu('first');
+    await Promise.resolve();
+    owner.settled();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(canvas.front, initial);
+    const screenshotTile = owner.displayedTileReferences().get(initial);
+    owner.finishTurn();
+
+    state.fence++;
+    const next = canvas.submitGpu('second');
+    await Promise.resolve();
+    owner.receive([{TextUpdate: {id: 5}}]);
+    owner.settled();
+    assert.equal(owner.publish(), false);
+    assert.equal(initial.replacement, undefined);
+    assert.equal(screenshotTile.element, initial);
+    assert.deepEqual(published, [[initial]]);
+    assert.deepEqual(log, ['input']);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(initial.replacement, next);
+    assert.equal(screenshotTile.element, next);
+    assert.deepEqual(published, [[initial], [next]]);
+    assert.deepEqual(log, ['input', 'TextUpdate', 'release first', 'input']);
+    owner.dispose();
+    assert.equal(log.at(-1), 'release second');
+});
+
 test('a submitted clear retires previous ink with native and input publication', async () => {
     const {canvas, owner, state, log} = harness();
+    owner.observeTile = event => log.push(event);
     canvas.submit('initial');
     owner.settled();
     state.complete = state.fence;
@@ -109,14 +155,15 @@ test('a submitted clear retires previous ink with native and input publication',
     state.complete = state.fence;
     assert.ok(owner.publish());
     assert.equal(previous.isConnected, false);
-    assert.deepEqual(log.slice(-2), ['TextUpdate', 'input']);
+    assert.deepEqual(log, ['tile-submitted', 'draw initial', 'tile-published', 'input',
+        'tile-submitted', 'TextUpdate', 'tile-cleared', 'input']);
     owner.finishTurn();
 
     canvas.submitClear();
     canvas.submit('replacement');
     await Promise.resolve();
     owner.settled();
-    assert.deepEqual(log.slice(-2), ['draw replacement', 'input']);
+    assert.deepEqual(log.slice(-5), ['tile-submitted', 'tile-submitted', 'draw replacement', 'tile-published', 'input']);
     assert.equal(canvas.front.isConnected, true);
 });
 

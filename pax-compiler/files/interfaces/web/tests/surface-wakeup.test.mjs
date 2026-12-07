@@ -60,6 +60,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
     }
     function dependency(name) {
         if (name === './classes/web-presentation') return load('classes/web-presentation');
+        if (name === './firefox-tile-capture') return load('classes/firefox-tile-capture');
         if (name === './classes/admission-groups') return load('classes/admission-groups');
         if (name === './classes/native-element-pool') return {NativeElementPool: Pool};
         if (name === './pools/object-manager') return {ObjectManager: class {}};

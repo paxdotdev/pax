@@ -83,7 +83,7 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
 }
 
 export class NativeElementPool {
-    presentation?: Pick<WebPresentation, 'displayedCell' | 'selectDisplayedCells'>;
+    presentation?: Pick<WebPresentation, 'displayedCell' | 'selectDisplayedCells' | 'displayedTileReferences'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -3616,6 +3616,7 @@ export class NativeElementPool {
                 return;
             }
 
+            const displayedTiles = this.presentation?.displayedTileReferences();
             const canvasLayers = Array
                 .from(mount.querySelectorAll(`canvas.${CANVAS_CLASS}`))
                 .reduce<ScreenshotCanvasLayer[]>((acc, element, index) => {
@@ -3626,8 +3627,9 @@ export class NativeElementPool {
                     if (layerId == null) {
                         return acc;
                     }
+                    const front = displayedTiles?.get(element);
                     acc.push({
-                        element,
+                        get element() { return front?.element ?? element; },
                         index,
                         key: screenshotCanvasTileKey(element),
                         layerId,

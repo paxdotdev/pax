@@ -631,6 +631,10 @@ its scroller and tile cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
 
+Desktop Firefox can copy a submitted WebGPU tile to a detached canvas on the
+GPU. The previous tile remains displayed until the new pixels, native placement,
+and hit geometry are ready to publish together.
+
 When a tile or a parked scroller leaves the plan, its pending first-paint
 notification retires so other visible scrollers can publish. A transparent
 clear retires the displayed bitmap with the corresponding native and input

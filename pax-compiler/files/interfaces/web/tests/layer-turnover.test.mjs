@@ -274,10 +274,11 @@ test('content-origin recenter preserves painted coverage without a new lease or 
 
 test('preparing a retained private tile preserves the displayed rectangle', () => {
     const h = harness(1), layer = h.layers[1];
-    layer.native.parentElement.dataset.paxPrivateTiles = '';
+    layer.native.parentElement.dataset.paxPrivateTiles = 'gpu-copy';
     layer.setCanvasPlan(plan(surface('tile')));
     layer.syncCanvasLayout();
     const canvas = h.map.get('tile');
+    assert.equal(canvas.dataset.paxBitmapFront, 'gpu-copy');
     Object.assign(canvas.style, {left:'0px', top:'0px', width:'100px', height:'100px'});
     layer.setCanvasPlan(plan({...surface('tile'), left:5, top:8, width:80, height:60,
         surfaceSignature:'80x60', transformSignature:'5,8'}));
