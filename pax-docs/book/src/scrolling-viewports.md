@@ -616,8 +616,9 @@ refreshes those bounds for the next scheduling decision. Paging across the expos
 content the foreground mount allowance, up to 2 ms per grant.
 
 An exposed scroller prepares one local viewport on either side at rest. At
-a content edge the unused distance shifts to the other side. Mounting in the active
-scroller can look one more viewport ahead while moving. In a nested gesture,
+a content edge the unused distance shifts to the other side. Mount and tile
+preparation use the same forward-distance calculation on each moving axis.
+Mounting in the active scroller then looks one extra viewport ahead. In a nested gesture,
 the measured movement determines which scroller gets that lead. At rest it splits
 that extra viewport between the available directions. WebGPU allocates multisample
 color backing on the first color write and depth/stencil on the first pass that needs it. During a pause,
@@ -626,7 +627,9 @@ the current viewport animates. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 A tile can release multisample and stencil working storage while retaining its
-current displayed texture. A change to a shelf’s layer number can also reuse
+current displayed texture. On iPad Safari, when those attachments total more
+than 512 MiB, tiles displayed in the last two seconds keep their attachments
+and idle tiles can release theirs. A change to a shelf’s layer number can also reuse
 its scroller and tile cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
@@ -695,8 +698,12 @@ panel keeps the shelves mounted, preserving their scroll positions. Previous
 and next buttons animate bound offsets; wheel or touch input cancels the
 animation so direct scrolling takes over.
 
-The cards use proximity events to reveal captions. They remain mounted
-throughout; entrance animation is separate from loading and component lifetime.
+On first entry, each card fades in its artwork, scrim and captions over
+320 ms. The captions also slide into place over 480 ms, with staggered starts
+up to 240 ms apart from the first. On return the artwork stays opaque. A full
+departure from proximity rearms the captions. Hosts can set
+`disable_card_entrances=true` to show the cards immediately at full opacity.
+Entrance animation leaves image loading and card lifetime independent.
 Run it with `pax-cli run --path examples/paxflix --target web`.
 
 ## Read more

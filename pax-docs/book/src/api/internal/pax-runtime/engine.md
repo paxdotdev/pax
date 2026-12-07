@@ -126,6 +126,11 @@ drain synchronously or resume in a later host task, but must call
 `RenderWorkState::begin` after each ordinary tick before resuming drawing.
 Unsupported/unclippable paths remain one explicit atomic fallback.
 
+##### `observe_mount_hosts_with_policy`
+<pre><code class="api-signature language-rust ignore">pub fn observe_mount_hosts_with_policy(&amp;self, now: f64, viewport: [f64; 4], hosts: &amp;BTreeMap&lt;u32, <a href="../../../api/internal/pax-runtime/engine/surface_preparation.md#preparationhost">PreparationHost</a>&gt;, observed: &amp;[(u32, [f64; 2])], policy: <a href="../../../api/internal/pax-runtime/engine/surface_preparation.md#preparationpolicy">PreparationPolicy</a>) -&gt; Option&lt;Rc&lt;ViewportDemand&gt;&gt;</code></pre>
+
+Rank pending mounts with the policy used to prepare surfaces for this observation.
+
 ##### `accept_startup_measurements`
 <pre><code class="api-signature language-rust ignore">pub fn accept_startup_measurements(&amp;mut self) -&gt; bool</code></pre>
 

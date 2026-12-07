@@ -116,6 +116,7 @@ impl ScrollView {
 }
 
 pub(crate) struct PreparedTransaction {
+    pub policy: surface_preparation::PreparationPolicy,
     pub demand: Option<std::rc::Rc<pax_runtime::engine::selection_policy::ViewportDemand>>,
     pub now: f64,
     pub hosts: BTreeMap<u32, PreparationHost>,
@@ -319,12 +320,13 @@ pub(crate) fn prepare(
     }
     activity.retain(&hosts.keys().copied().collect());
     latency.observe(&snapshot.readiness);
+    let policy = latency.policy();
     let plans = surface_preparation::prepare_hosts(
         &hosts,
         rect(snapshot.viewport),
         activity,
         snapshot.now,
-        latency.policy(),
+        policy,
     )?;
     activity.retain(
         &plans
@@ -333,6 +335,7 @@ pub(crate) fn prepare(
             .collect(),
     );
     let mut prepared = PreparedTransaction {
+        policy,
         demand: None,
         disjoint_scrolls: HashSet::new(),
         mount_origins: BTreeMap::new(),

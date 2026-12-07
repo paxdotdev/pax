@@ -2,7 +2,7 @@
     <CinemaTheme is_dark={!light_mode}/>
 </ImportSettings>
 <Group anchor=0% width=100% height=100% @click=self.open @mouse_over=self.over @mouse_out=self.out>
-    <Frame anchor=0% width=100% height=100% corner_radius=6>
+    <Frame anchor=0% width=100% height=100% corner_radius=6 opacity={self.disable_card_entrances ? 1 : self.card_opacity}>
         <Text class="card_title" id=card_title anchor=0% y={100% - 70px} width={100% - 32px} height=40px>{movie.title}</Text>
         <Text class="muted" id=card_subtitle anchor=0% y={100% - 24px} width={100% - 32px} height=18px>{movie.year + "   ·   " + movie.runtime + "   ·   " + movie.rating}</Text>
         if hover {
@@ -21,7 +21,7 @@
     </Frame>
     if !self.disable_card_entrances {
         <MovieCardEntrance anchor=0% width=100% height=100% index={self.index} entrances=bind:entrances reveal_progress=bind:reveal_progress
-            hover=bind:hover/>
+            card_opacity=bind:card_opacity hover=bind:hover/>
     }
 </Group>
 

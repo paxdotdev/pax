@@ -1,5 +1,5 @@
-//! Proposed scroll admission policy. Checked replay consumes immutable geometry
-//! and operation deltas. Execution and presentation remain with their owners.
+//! Spatial priorities for pending mounts and surface work across nested scroll hosts.
+//! Replay checks scheduling decisions against recorded geometry and operation deltas.
 mod activity;
 pub(in crate::engine) mod geometry;
 mod indexed;

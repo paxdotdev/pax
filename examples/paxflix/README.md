@@ -64,11 +64,11 @@ a page: Pax keyboard events are global, so this leaves Escape and other keys to
 the host; each instance's close and backdrop controls still work. Standalone
 defaults and native safe-area behavior are unchanged.
 
-`disable_card_entrances=true` shows titles and metadata immediately at their final
-position and opacity. The optional per-card proximity observers and per-shelf
+`disable_card_entrances=true` shows cards fully opaque, with titles
+and metadata in place. The optional per-card proximity observers and per-shelf
 entrance scheduling subscriptions are not mounted in this mode. It does not
 disable scrolling, hover, dialogs, or image preparation. The default is `false`,
-so the standalone example retains its staggered text entrances. Changing the
+so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
 Each instance mounts all 210 card trees with its shelves. Scroll preparation
@@ -111,14 +111,14 @@ local reflection without capturing the gesture. One `LightFrame` keeps the
 strip inside the instance; the sweep clock stops when the app is offscreen.
 CPU rendering keeps the original unlit fade.
 
-By default, movie cards use viewport proximity events to request a 480 ms entrance timeline
-at the first sampled positive viewport overlap, with no visible-area threshold.
-The thumbnail stays fully opaque in its resting position beneath the stationary
-bottom gradient. Only the text animates: the title starts 48 ms into the timeline
-and the metadata line starts at about 125 ms; each slides 32px from right to left
-while fading from 0 to 1 with `OutQuad`. The card itself does not fade or scale.
-Its resting surface matches the page in both themes. A fixed outer wrapper
-supplies the observation bounds independently of the text's motion.
+On its first sampled overlap with the viewport, a mounted card fades from
+transparent to opaque over 320 ms with `OutQuad`. The thumbnail, scrim and
+captions fade together inside the card's fixed bounds. The fade starts
+immediately on overlap and image decoding proceeds independently.
+
+The captions have their own 480 ms timeline. The title starts 48 ms into it
+and the metadata starts at about 125 ms. Each slides 32px from right to left
+while fading in with `OutQuad`.
 
 Each shelf schedules its text entrances 80 ms apart, with at most 240 ms of
 additional delay. Cards arriving in the same sampled frame are ordered by their
@@ -136,14 +136,11 @@ Departing proximity or unmounting removes that card's reservation and cancels
 its queued animation. Rows schedule independently.
 
 The same entrance works for vertical page scrolling and horizontal shelves.
-Cards have no exit transition; leaving the expanded proximity region resets
-the playhead while offscreen. Reversing near a viewport edge keeps a revealed
-card visible; returning after a full departure replays it. Artwork initialization
-and caching remain independent of animation. Events are sampled once per engine
-tick, so fast native scrolling may skip the exact first-pixel position. The
-timeline authors the initial text position and opacity before any handler
-runs; the handler advances its shared playhead linearly while each track supplies
-its own easing and stagger.
+The card fades in once per mounted lifetime and stays opaque on return. A full
+departure from the expanded proximity region rearms the captions. A small
+reversal at the viewport edge lets both animations continue. Proximity events
+are sampled once per engine tick, so fast native scrolling may skip the exact
+first-pixel position.
 
 Detail popups use the same 32px `OutQuad` slide-and-fade for their copy: the
 eyebrow/title begin at 48 ms, metadata/genres at 128 ms, and synopsis at 208 ms.

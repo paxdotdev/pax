@@ -19,6 +19,7 @@ pub struct MovieCard {
     pub modal_open: Property<bool>,
     pub hover: Property<bool>,
     pub reveal_progress: Property<f64>,
+    pub card_opacity: Property<f64>,
 }
 
 // The visual card remains mounted in both modes; only the optional observation
@@ -30,6 +31,7 @@ pub struct MovieCardEntrance {
     pub entrances: Property<Vec<CardEntrance>>,
     pub hover: Property<bool>,
     pub reveal_progress: Property<f64>,
+    pub card_opacity: Property<f64>,
     pub revealed: Property<bool>,
     pub reveal_visit: Property<u64>,
 }
@@ -83,6 +85,13 @@ impl MovieCardEntrance {
             self.revealed.set(true);
             let visit = self.reveal_visit.get() + 1;
             self.reveal_visit.set(visit);
+            if visit == 1 && self.card_opacity.get() < 1.0 {
+                self.card_opacity.local().ease_to(
+                    1.0,
+                    Duration::Milliseconds(320.into()),
+                    EasingCurve::OutQuad,
+                );
+            }
             let index = self.index.get();
             self.entrances.update(|entries| {
                 entries.retain(|entry| entry.index != index);
@@ -107,6 +116,10 @@ impl MovieCardEntrance {
     }
 
     pub fn on_unmount(&mut self, _ctx: &NodeContext) {
+        if self.reveal_visit.get() > 0 {
+            self.card_opacity.local().cancel_transitions();
+            self.card_opacity.set(1.0);
+        }
         self.reveal_progress.local().cancel_transitions();
         self.forget_entrance();
     }
@@ -153,6 +166,7 @@ mod tests {
         assert!(!card.contains("@mount:"));
         assert!(card.contains("if !self.disable_card_entrances"));
         assert!(card.contains("self.disable_card_entrances ? 100 : self.reveal_progress"));
+        assert!(card.contains("self.disable_card_entrances ? 1 : self.card_opacity"));
         assert!(!MovieCard::default().disable_card_entrances.get());
     }
 }

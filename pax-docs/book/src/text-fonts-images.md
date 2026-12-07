@@ -459,6 +459,8 @@ node. Set width and height for the area the image should occupy.
 Images load asynchronously on most targets. Linux currently decodes local
 canvas images on its UI thread, so large files can stall the interface.
 Use appropriately sized assets even when their display bounds are small.
+On WebGPU, a decoded image stays eligible for drawing if its tile cannot
+record the first paint. A later draw can use the decoded pixels.
 
 A string is shorthand for `ImageSource::Url`. `source={self.image_path}`
 works the same way when `image_path` is a `Property<String>`; updating the

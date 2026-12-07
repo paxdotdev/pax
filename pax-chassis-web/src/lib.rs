@@ -2317,17 +2317,12 @@ impl PaxChassisWeb {
         )
         .map_err(JsValue::from_str)?;
         if let Some((viewport, observed)) = mount_inputs {
-            let horizon = prepared
-                .plans
-                .values()
-                .next()
-                .map_or(250., |p| p.horizon_ms());
-            prepared.demand = self.engine.borrow().observe_mount_hosts(
+            prepared.demand = self.engine.borrow().observe_mount_hosts_with_policy(
                 prepared.now,
                 viewport,
                 &prepared.hosts,
                 &observed,
-                horizon,
+                prepared.policy,
             );
         }
         let result = js_value_serde::to_value(&prepared.summaries());

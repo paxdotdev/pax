@@ -61,7 +61,7 @@ pub(in crate::engine) struct Mounts {
     gestures: Vec<Gesture>,
     epoch_clock: Instant,
     base_time: f64,
-    horizon: f64,
+    policy: PreparationPolicy,
     new_scene: bool,
     jobs: BTreeMap<Id, Ticket>,
     anchors: BTreeMap<Id, Anchor>,
@@ -95,7 +95,7 @@ impl Mounts {
             gestures: Vec::new(),
             epoch_clock: Instant::now(),
             base_time: at,
-            horizon: 250.,
+            policy: PreparationPolicy::default(),
             new_scene: false,
             jobs: Default::default(),
             anchors: Default::default(),
@@ -144,10 +144,12 @@ impl Mounts {
         viewport: [f64; 4],
         hosts: &BTreeMap<Id, PreparationHost>,
         observed: &[(Id, [f64; 2])],
-        horizon: f64,
+        policy: PreparationPolicy,
     ) {
         self.pending_hosts.observed(hosts);
         let mut scene = Scene::new(rect(viewport));
+        scene.safety = policy.safety_viewports;
+        scene.reverse = policy.reversal_viewports;
         for (&id, h) in hosts {
             let g = &h.geometry;
             let edges = |r: crate::engine::surface_scheduling::CoverageRect| {
@@ -170,7 +172,7 @@ impl Mounts {
                 },
             );
         }
-        if scene == self.base && self.gestures.is_empty() && self.horizon == horizon {
+        if scene == self.base && self.gestures.is_empty() && self.policy == policy {
             return;
         }
         self.activity.update(
@@ -181,7 +183,7 @@ impl Mounts {
         );
         self.gestures.clear();
         self.base = scene;
-        self.horizon = horizon;
+        self.policy = policy;
         self.new_scene = true;
     }
     pub(in crate::engine) fn settle_hosts(ctx: &RuntimeContext) {
@@ -257,7 +259,7 @@ impl Mounts {
         }
     }
     fn demand_at(&mut self, at: f64) -> Rc<ViewportDemand> {
-        let scene = self.activity.project(self.base.clone(), at, self.horizon);
+        let scene = self.activity.project(self.base.clone(), at, self.policy);
         if scene != self.demand.scene {
             self.demand = Rc::new(ViewportDemand::new(scene));
         }
@@ -674,10 +676,28 @@ impl crate::PaxEngine {
         observed: &[(u32, [f64; 2])],
         horizon: f64,
     ) -> Option<Rc<ViewportDemand>> {
+        self.observe_mount_hosts_with_policy(
+            now,
+            viewport,
+            hosts,
+            observed,
+            PreparationPolicy::with_horizon_ms(horizon),
+        )
+    }
+
+    /// Rank pending mounts with the policy used to prepare surfaces for this observation.
+    pub fn observe_mount_hosts_with_policy(
+        &self,
+        now: f64,
+        viewport: [f64; 4],
+        hosts: &BTreeMap<u32, PreparationHost>,
+        observed: &[(u32, [f64; 2])],
+        policy: PreparationPolicy,
+    ) -> Option<Rc<ViewportDemand>> {
         let mut state = self.runtime_context.startup.borrow_mut();
         let shared = state.share_viewport_demand;
         let live = state.live_mounts.as_mut()?;
-        live.observe(now, viewport, hosts, observed, horizon);
+        live.observe(now, viewport, hosts, observed, policy);
         shared.then(|| live.demand_at(now))
     }
     pub fn share_viewport_demand(&self) {

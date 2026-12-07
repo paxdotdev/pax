@@ -151,7 +151,7 @@ impl Activity {
                 .map(|h| h.id);
         }
     }
-    pub fn project(&self, mut scene: Scene, at: f64, horizon: f64) -> Scene {
+    pub fn project(&self, mut scene: Scene, at: f64, policy: PreparationPolicy) -> Scene {
         scene.active = self.active_at(at);
         scene.direction = [0, 0];
         for h in scene.hosts.values_mut() {
@@ -163,11 +163,7 @@ impl Activity {
             if Some(h.id) == scene.active {
                 scene.direction = a.direction.map(|x| x as i8);
             }
-            h.travel = [0, 1].map(|i| {
-                a.direction[i]
-                    * (a.speed[i] * horizon)
-                        .min(PreparationPolicy::default().max_viewports * h.viewport[i])
-            });
+            h.travel = policy.forward_travel(a, h.viewport);
         }
         scene
     }

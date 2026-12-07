@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use super::surface_scheduling::{
-    project_surface, Coverage, CoverageRect, HostObservation, ScrollActivityTracker,
+    project_surface, Coverage, CoverageRect, HostObservation, ScrollActivity, ScrollActivityTracker,
 };
 
 /// A host and the conservative clip between it and its nearest scrolling parent.
@@ -19,7 +19,7 @@ pub struct PreparationHost {
 
 /// Bounded prediction, independent of chassis event types. The horizon is an
 /// initial calibration value, not a guarantee of content preparation latency.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct PreparationPolicy {
     pub horizon_ms: f64,
     pub max_viewports: f64,
@@ -47,6 +47,22 @@ impl Default for PreparationPolicy {
             retention_viewports: 1.5,
             reserve_viewports: 6.0,
             reserve_tail_ms: 1500.0,
+        }
+    }
+}
+
+impl PreparationPolicy {
+    pub(super) fn forward_travel(self, motion: ScrollActivity, viewport: [f64; 2]) -> [f64; 2] {
+        [0, 1].map(|axis| {
+            motion.direction[axis]
+                * (motion.speed[axis] * self.horizon_ms).min(viewport[axis] * self.max_viewports)
+        })
+    }
+
+    pub(super) fn with_horizon_ms(horizon_ms: f64) -> Self {
+        Self {
+            horizon_ms,
+            ..Self::default()
         }
     }
 }
@@ -523,13 +539,9 @@ pub fn prepare_hosts(
             let deltas: Vec<_> = chain
                 .iter()
                 .map(|h| {
-                    let m = activity.get(h.geometry.id, now);
-                    [0, 1].map(|axis| {
-                        let travel = (m.speed[axis] * policy.horizon_ms)
-                            .min(h.geometry.viewport[axis] * policy.max_viewports)
-                            * m.direction[axis];
-                        clamped_travel(h, axis, travel)
-                    })
+                    let travel = policy
+                        .forward_travel(activity.get(h.geometry.id, now), h.geometry.viewport);
+                    [0, 1].map(|axis| clamped_travel(h, axis, travel[axis]))
                 })
                 .collect();
             let clips = trajectory(&chain, viewport, &deltas);

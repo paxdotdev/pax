@@ -272,7 +272,15 @@ fn physical_ownership_momentum_autoplay_recenter_and_expiry() {
     a.update(&s, &pos, &[], 0.);
     let mut observe = |s: &Scene, p: &BTreeMap<Id, [f64; 2]>, g: &[Gesture], t: f64| {
         a.update(s, p, g, t);
-        a.project(s.clone(), t, 200.)
+        a.project(
+            s.clone(),
+            t,
+            PreparationPolicy {
+                horizon_ms: 200.,
+                max_viewports: 0.25,
+                ..PreparationPolicy::default()
+            },
+        )
     };
     pos.get_mut(&1).unwrap()[1] += 20.;
     let next = observe(
@@ -286,6 +294,7 @@ fn physical_ownership_momentum_autoplay_recenter_and_expiry() {
     );
     assert_eq!(next.active, Some(1));
     assert_eq!(next.direction, [0, 1]);
+    assert_eq!(next.hosts[&1].travel[1], s.hosts[&1].viewport[1] * 0.25);
     pos.get_mut(&2).unwrap()[0] += 9.;
     pos.get_mut(&1).unwrap()[1] += 10.;
     let next = observe(&s, &pos, &[], 30.);
@@ -333,7 +342,7 @@ fn nested_gesture_tracks_the_host_that_moved() {
         }
         let mut observe = |s: &Scene, p: &BTreeMap<_, _>, g: &[Gesture], t| {
             activity.update(s, p, g, t);
-            activity.project(s.clone(), t, 200.)
+            activity.project(s.clone(), t, PreparationPolicy::with_horizon_ms(200.))
         };
         let shift = |s: &mut Scene, p: &mut BTreeMap<_, _>, id, y: f64| {
             let h = s.hosts.get_mut(&id).unwrap();

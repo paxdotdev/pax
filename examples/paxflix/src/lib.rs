@@ -23,7 +23,7 @@ pub struct Paxflix {
     pub embedded: Property<bool>,
     /// Embedded copies should leave global keyboard events to their host.
     pub disable_keyboard: Property<bool>,
-    /// Show card captions immediately without viewport observers or entrance scheduling.
+    /// Show cards fully opaque with their captions in place, without viewport observers or entrance scheduling.
     /// Defaults to false; hosts can disable decorative reveals independently of embedding.
     pub disable_card_entrances: Property<bool>,
     /// Use the host's pointer light instead of creating one inside Paxflix.

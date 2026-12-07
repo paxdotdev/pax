@@ -298,7 +298,11 @@ pub(super) fn analyze(input: &str) -> Result<Value, String> {
         if serial != d.observation {
             return Err(format!("missing host observation {}", d.observation));
         }
-        let scene = tracker.project(base.clone(), d.at, horizon);
+        let scene = tracker.project(
+            base.clone(),
+            d.at,
+            PreparationPolicy::with_horizon_ms(horizon),
+        );
         meter.observe(&scene);
         for o in &d.geometry {
             raw.insert(o.id, o.clone());
