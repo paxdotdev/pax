@@ -106,6 +106,32 @@ test('physical viewport budget follows the observed visible extent and display d
     assert.equal(pixels, 1200 * 900);
 });
 
+test('coverage capture clips a nested tile in owner content coordinates', () => {
+    const {pool, candidates} = harness(false);
+    const shelf = candidates.get(22);
+    const root = candidates.get(1);
+    root.visibleBounds = {left: 0, top: 0, right: 100, bottom: 900};
+    root.record.presentedBounds = root.visibleBounds;
+    shelf.visibleBounds = {left: 0, top: 388, right: 100, bottom: 488};
+    shelf.record.presentedBounds = shelf.visibleBounds;
+    pool.buildWarmScrollerCandidates = () => ({
+        candidates, viewport: [0, 0, 1000, 900],
+        prepared: [{id: shelf.id, required: [0, 0, 100, 100]}],
+    });
+    const {observeSurfaceReadiness} = surfaceRequire('./surface-capture');
+    let captured;
+    pool.surfaceTrace = {
+        capturing: true, recordPhase() {}, observeDemand() {}, recordAdmission() {},
+        captureCoverage(tiles, denied, canvases, clips, root) {
+            captured = observeSurfaceReadiness(tiles, denied, canvases, clips, root);
+        },
+    };
+    pool.syncWarmScrollerHosts();
+    const tile = captured.surfaces.find(s => s.owner === shelf.id);
+    assert.ok(tile, 'a visible shelf away from the window origin still contributes coverage');
+    assert.deepEqual(Array.from(tile.rect), [0, 0, 100, 100]);
+});
+
 test('excess density is replanned before an overloaded plan reaches the DOM', () => {
     const h = harness(false);
     // Main exposes admission attributes only while diagnostics are enabled.

@@ -184,6 +184,11 @@ so retired elements can have only their IDs and lifetime epochs. Events and
 grants each hold up to 32,768 records. Check `admission.dropped` and the Web
 rings' `overwritten` counts before interpreting a gap.
 
+Each `planned-coverage` observation clips a tile to the visible part of its
+owner's content. For a horizontal shelf inside a scrolling page, the reported
+rectangle uses shelf coordinates even as the shelf moves up the screen.
+Compare areas within the same layer and owner.
+
 For an Image, follow its node and asset path to `image-draw-ready`, then its
 tile ID, generation, and content revision to `tile-submitted`. The
 capture-local `submission` number identifies the exact `tile-published` or

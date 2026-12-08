@@ -603,6 +603,8 @@ instance and no homepage tree. This reduces mounting work, not Wasm download
 size. The old homepage modal, which created another app instance, is removed.
 Browser Back can restore or reload the homepage; the demo's Back to Pax link
 uses ordinary in-app navigation. Each new demo session starts with fresh state.
+The full-window demo also sets `disable_card_entrances=true`. Each card shows
+its poster at full opacity and its captions in their final positions from the first draw.
 
 The captures use `NativeImage` and live in `assets/paxflix/`; their README records
 their native/browser origins and regeneration commands. Device switching is not

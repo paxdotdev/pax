@@ -1958,7 +1958,7 @@ export class NativeElementPool {
         }
         if (this.surfaceTrace) this.recordSurfaceFramePhase("surface.prepare",
             performance.now() - prepareStart);
-        return observation;
+        return {candidates, viewport, prepared};
     }
 
     private preparationViewport(): SurfaceViewport {
@@ -2090,7 +2090,7 @@ export class NativeElementPool {
             this.surfaceTrace?.record('preparation-rejected', {reason:String(error)});
             return false;
         }
-        const {candidates: hosts, viewport} = observation;
+        const {candidates: hosts, viewport, prepared} = observation;
         const admissionStart = this.surfaceTrace ? performance.now() : 0;
         const candidates: SurfaceCandidate[] = [];
         const owners = new Map<number, ScrollerWarmCandidate>();
@@ -2186,8 +2186,8 @@ export class NativeElementPool {
         if (this.surfaceTrace) {
             this.surfaceTrace.observeDemand(candidates, decision.denied);
             if (this.surfaceTrace.capturing) this.surfaceTrace.captureCoverage(candidates, decision.denied, this.canvases,
-                new Map([...hosts].map(([id, host]) => [id,
-                    [host.visibleBounds.left,host.visibleBounds.top,host.visibleBounds.right,host.visibleBounds.bottom]])),
+                // Tile descriptors and required coverage share the owner's content coordinates.
+                new Map(prepared.map(host => [host.id, host.required])),
                 [0,0,window.innerWidth,window.innerHeight]);
             this.surfaceTrace.recordAdmission(decision.admitted, decision.denied, {
                 pendingCount, pendingLayers: [...pendingLayers], resources,
