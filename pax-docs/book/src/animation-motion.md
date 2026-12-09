@@ -386,13 +386,13 @@ the runnable `viewport-proximity` example, sampling limits, and handler code.
 ### Wind up a roll
 
 **Increment Cube** shows motion that responds to repeated input. Click or tap
-the cube to increment its count and add another full turn per axis. Directions
-are randomized when starting from rest. Pressing compresses the cube; releasing
-adds a brief expansion as it rolls.
+the cube to increment its count and roll toward the next face. A small sideways
+tilt gives the turn an arc. Pressing compresses the cube; releasing adds a
+brief expansion as it rolls.
 
-Each activation restarts a one-second deadline. Rust samples cubic ease-outs
-from the current angles toward the accumulated turns, so rapid taps accelerate
-the roll without jumping to a new pose. The cube settles with the latest count
+Each activation restarts a one-second deadline. Rust samples the current pose
+and eases toward the new face. Quick taps add spin in the current direction,
+with a cap on the remaining travel. The cube settles with the latest count
 upright. Inspect `src/motion.rs` for the interruption math and `src/input.rs`
 for the captured press/release handling.
 
@@ -400,8 +400,8 @@ for the captured press/release handling.
 pax-cli run --path examples/increment-cube --target web
 ```
 
-The 3D roll and rim effect require WGPU and the `3d` and `shaders` features.
-CPU rendering supplies a flat counter with the same press/release feedback.
+The 3D roll and brushed-steel finish require WGPU and the `3d` and `shaders` features.
+CPU rendering supplies a flat silver counter with the same press/release feedback.
 The example has no keyboard activation control and does not read the operating
 system's reduced-motion preference. See [3D primitives](2d-and-3d.md#3d-primitives)
 for the cube's spatial composition.
@@ -410,7 +410,7 @@ for the cube's spatial composition.
   path="increment-cube"
   title="Increment Cube"
   height="540"
-  files="src/increment.pax,src/lib.rs,src/motion.rs,src/input.rs,src/lib.pax">
+  files="src/increment.pax,src/lib.rs,src/motion.rs,src/input.rs,src/brushed_steel.wgsl,src/brushed_steel.rs,src/lib.pax">
 </pax-example>
 
 <a id="structural-transitions"></a>

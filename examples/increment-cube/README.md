@@ -6,9 +6,10 @@ activation spins the cube and lands on **1**; each later activation rolls to
 the next number. From 7 onward, the newest value replaces the oldest of the
 six printed numbers. The count survives responsive remounts in the website.
 
-Each roll adds one full pending turn per axis, then aligns the new number
-upright and square-on to the orthographic camera. Directions are randomized
-when starting from rest; the cube settles one second after the last activation.
+The cube takes a direct turn on X and Y, with a small sideways tilt that
+brings an edge into view. Quick clicks wind up the roll in the direction it
+is already turning, with at most two turns left to travel. It settles on
+the newest number one second after the last activation.
 
 Hovering the cube shows a pointing-hand cursor, including on the flat CPU counter.
 Pressing compresses the cube. Releasing makes it expand briefly and return to
@@ -32,14 +33,13 @@ handler returns immediately at rest. `src/lib.rs` owns input and publishes
 the pose and labels; `src/motion.rs` contains face history and interrupted-roll
 math.
 
-With `3d` and `shaders` enabled on WGPU, each `CuboidFace` paints its own
-translucent rectangle through `RimRefraction`. The captured contour stays on
-that face as it rotates; the native label sits outside the capture. The cube
-uses its host's lighting: a fixed point in the standalone wrapper, or the
-moving pointer light on the website. Ambient light alone does not light the rim. Rear labels
+With `3d` and `shaders` enabled on WGPU, each `CuboidFace` has an opaque
+`BrushedSteel` finish. Fine horizontal grain stays attached to the face as it
+turns, and host lights cast an elongated reflection along the grain. The native
+labels use dark ink. Rear labels
 remain mounted but transparent, so they do not obscure the current number or
 interrupt a captured poke. CPU rendering uses the same invitation, count, and
-press/release feedback without the 3D roll or shader.
+press/release feedback on a flat silver face without the 3D roll or reflections.
 
 All authored source is available through `increment_cube::sources()`.
 Active rolls continue while mounted, including offscreen; the example does

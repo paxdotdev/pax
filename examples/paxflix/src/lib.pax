@@ -15,7 +15,7 @@ if !embedded {
         }
         // Turn the center just outside the viewport; the tilted tip still grazes the cards.
         <StripLight anchor=50% x={((view_width + 48) * sweep_phase - 24)px} y=50%
-            width={(view_height * 1.15470054)px} height=1px rotate=-60deg z=62px
+            width={(view_height * 1.15470054)px} height=1px rotate=-60deg z=124px
             radius=245px intensity=1.15 color=rgb(244, 249, 255)/>
         if !self.inherit_pointer_light && self.pointer_active {
             <LightSource anchor=50% x={(pointer_x)px} y={(pointer_y)px} width=1px height=1px

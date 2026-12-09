@@ -1,5 +1,8 @@
 use pax_kit::*;
 use rand::Rng;
+extern crate self as increment_cube;
+pub mod brushed_steel;
+pub use brushed_steel::BrushedSteel;
 mod input;
 mod motion;
 
@@ -60,7 +63,9 @@ impl IncrementCube {
             },
             &deps,
         ));
-        self.pose([0.0; 3]);
+        // Start on the invitation opposite 1, so the first click is a real roll too.
+        self.motion = motion::Roll::at_face(if self.count.get() == 0 { 1 } else { 0 });
+        self.pose(self.motion.sample(0.0));
     }
 
     fn roll(&mut self, ctx: &NodeContext) {
@@ -71,9 +76,8 @@ impl IncrementCube {
         let mut rng = rand::thread_rng();
         let face = self.history.record(count);
         self.publish_faces();
-        let turns = std::array::from_fn(|_| if rng.gen() { 1 } else { -1 });
         self.motion
-            .wind(ctx.elapsed_time_millis() as f64, face, turns);
+            .wind(ctx.elapsed_time_millis() as f64, face, rng.gen());
         self.rolling.set(true);
         self.tick(ctx);
     }
@@ -83,7 +87,7 @@ impl IncrementCube {
             return;
         }
         let now = ctx.elapsed_time_millis() as f64;
-        self.pose(self.motion.sample(now).0);
+        self.pose(self.motion.sample(now));
         self.rolling.set(!self.motion.finished(now));
     }
 
@@ -235,6 +239,8 @@ pub fn sources() -> Vec<ExampleSource> {
         ("increment.pax", "pax", include_str!("increment.pax")),
         ("lib.rs", "rust", include_str!("lib.rs")),
         ("motion.rs", "rust", include_str!("motion.rs")),
+        ("brushed_steel.wgsl", "wgsl", include_str!("brushed_steel.wgsl")),
+        ("brushed_steel.rs", "rust", include_str!("brushed_steel.rs")),
         ("input.rs", "rust", include_str!("input.rs")),
         ("lib.pax", "pax", include_str!("lib.pax")),
         ("Cargo.toml", "toml", include_str!("../Cargo.toml")),

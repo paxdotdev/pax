@@ -1,5 +1,7 @@
 const SETTLE_MS: f64 = 1000.0;
 const TURN: f64 = 360.0;
+const BANK_DEG: f64 = 22.0;
+const QUICK_CLICK_MS: f64 = 400.0;
 
 // Inverse face transforms: each numbered face ends upright toward the viewer.
 // Order matches CuboidSide: front, back, right, left, top, bottom.
@@ -55,61 +57,81 @@ impl History {
     }
 }
 
-/// Retargetable three-axis winding with a fixed deadline after the latest click.
+/// A direct turn toward the next face, with a shallow arc on the other axis.
 #[derive(Clone, Debug, Default)]
 pub struct Roll {
     from: [f64; 3],
     to: [f64; 3],
+    bank: [f64; 3],
+    tangent: [f64; 3],
     started_ms: f64,
 }
 
 impl Roll {
-    pub fn sample(&self, now_ms: f64) -> ([f64; 3], [f64; 3]) {
-        let remaining = (1.0 - (now_ms - self.started_ms) / SETTLE_MS).clamp(0.0, 1.0);
-        let distance: [f64; 3] = std::array::from_fn(|i| self.to[i] - self.from[i]);
-        (
-            std::array::from_fn(|i| self.to[i] - distance[i] * remaining.powi(3)),
-            distance.map(|d| 3.0 * d * remaining.powi(2) / SETTLE_MS),
-        )
+    pub fn at_face(face: usize) -> Self {
+        Self {
+            from: REST_POSES[face],
+            to: REST_POSES[face],
+            ..Self::default()
+        }
     }
 
-    pub fn wind(&mut self, now_ms: f64, face: usize, turns: [i32; 3]) {
-        let resting = self.finished(now_ms);
-        if resting {
-            // Remove full turns without changing the resting orientation.
-            self.to = self.to.map(|angle| angle.rem_euclid(TURN));
-            self.from = self.to;
-        }
-        let (angles, speeds) = self.sample(now_ms);
-        for i in 0..3 {
-            let direction = if resting {
-                (turns[i] as f64).signum()
+    pub fn sample(&self, now_ms: f64) -> [f64; 3] {
+        let t = ((now_ms - self.started_ms) / SETTLE_MS).clamp(0.0, 1.0);
+        let u = t * t * (3.0 - 2.0 * t);
+        let arc = 4.0 * u * (1.0 - u);
+        std::array::from_fn(|i| {
+            self.from[i]
+                + (self.to[i] - self.from[i]) * u
+                + self.bank[i] * arc
+                + self.tangent[i] * t * (1.0 - t).powi(2)
+        })
+    }
+
+    pub fn wind(&mut self, now_ms: f64, face: usize, clockwise: bool) {
+        let t = ((now_ms - self.started_ms) / SETTLE_MS).clamp(0.0, 1.0);
+        let u = t * t * (3.0 - 2.0 * t);
+        let quick = !self.finished(now_ms) && now_ms - self.started_ms < QUICK_CLICK_MS;
+        let incoming: [f64; 3] = std::array::from_fn(|i| {
+            (self.to[i] - self.from[i] + self.bank[i] * 4.0 * (1.0 - 2.0 * u)) * 6.0 * t * (1.0 - t)
+                + self.tangent[i] * (1.0 - t) * (1.0 - 3.0 * t)
+        });
+        self.from = self.sample(now_ms);
+        let mut delta: [f64; 3] = std::array::from_fn(|i| {
+            let d = (REST_POSES[face][i] - self.from[i] + 180.0).rem_euclid(TURN) - 180.0;
+            if d == -180.0 && clockwise {
+                180.0
             } else {
-                (self.to[i] - self.from[i]).signum()
-            };
-            // Keep momentum on interruption. Random extra turns vary the path,
-            // retain the backlog, and increase speed even after a late click.
-            let extra = TURN * turns[i].unsigned_abs().max(1) as f64;
-            let distance = (self.to[i] - angles[i])
-                .abs()
-                .max(speeds[i].abs() * SETTLE_MS / 3.0)
-                + extra;
-            let target = REST_POSES[face][i];
-            let turns_to_target = (angles[i] + direction * distance - target) / TURN;
-            self.to[i] = target
-                + TURN
-                    * if direction > 0.0 {
-                        turns_to_target.ceil()
-                    } else {
-                        turns_to_target.floor()
-                    };
+                d
+            }
+        });
+        if quick {
+            // Wind the dominant axis forward to an equivalent upright landing. Cap the
+            // remaining spin at two turns no matter how many taps arrive in a burst.
+            let pending = [self.to[0] - self.from[0], self.to[1] - self.from[1]];
+            let axis = usize::from(pending[1].abs() > pending[0].abs());
+            let dir = pending[axis].signum();
+            let direct = (delta[axis] * dir).rem_euclid(TURN);
+            let desired = (pending[axis].abs() + 180.0).max(TURN);
+            let turns = ((desired - direct) / TURN)
+                .round()
+                .clamp(0.0, ((2.0 * TURN - direct) / TURN).floor());
+            delta[axis] = dir * (direct + turns * TURN);
         }
-        self.from = angles;
+        // Carry velocity into the new arc, limited to a monotone ease on each base angle.
+        self.tangent = std::array::from_fn(|i| {
+            delta[i].signum() * (incoming[i] * delta[i].signum()).clamp(0.0, 3.0 * delta[i].abs())
+        });
+        self.to = std::array::from_fn(|i| self.from[i] + delta[i]);
+        // Bank perpendicular to the turn. Short redirects get proportionally less tilt.
+        let gain = BANK_DEG / delta[0].hypot(delta[1]).max(90.0);
+        let gain = if clockwise { gain } else { -gain };
+        self.bank = [-delta[1] * gain, delta[0] * gain, 0.0];
         self.started_ms = now_ms;
     }
 
     pub fn finished(&self, now_ms: f64) -> bool {
-        self.to == self.from || now_ms >= self.started_ms + SETTLE_MS
+        self.from == self.to || now_ms >= self.started_ms + SETTLE_MS
     }
 }
 
@@ -155,14 +177,14 @@ mod tests {
         let mut history = History::new(0);
         let initial = [1, 2, 3, 4, 5, 6].map(Some);
         assert_eq!(history.numbers, initial);
-        let mut roll = Roll::default();
+        let mut roll = Roll::at_face(1);
         let first = history.record(1);
-        roll.wind(0.0, first, [1, -1, 1]);
-        assert_ne!(roll.sample(SETTLE_MS / 2.0).0, [0.0; 3]);
-        assert_eq!(
-            roll.sample(SETTLE_MS).0.map(|a| a.rem_euclid(TURN)),
-            REST_POSES[first]
-        );
+        roll.wind(0.0, first, false);
+        let [bank, yaw, z] = roll.sample(SETTLE_MS / 2.0);
+        close(bank.abs(), BANK_DEG);
+        close(yaw, 90.0);
+        close(z, 0.0);
+        assert_eq!(roll.sample(SETTLE_MS), REST_POSES[first]);
         assert_eq!(history.numbers[first], Some(1));
         for count in 2..=6 {
             let face = history.record(count);
@@ -187,24 +209,33 @@ mod tests {
 
     #[test]
     fn every_face_lands_at_its_upright_pose_and_exact_deadline() {
-        let mut roll = Roll::default();
-        for face in 0..6 {
-            let z = facing(REST_POSES[face]);
-            assert_eq!(z.into_iter().filter(|&value| value > 0.001).count(), 1);
-            close(z[face], 1.0);
-            let now = face as f64 * 5000.0;
-            let before = roll.sample(now).0;
-            roll.wind(now, face, [-1, 2, -3]);
-            for i in 0..3 {
-                close((roll.sample(now).0[i] - before[i]).rem_euclid(TURN), 0.0);
-                close(
-                    (roll.sample(now + SETTLE_MS).0[i] - REST_POSES[face][i]).rem_euclid(TURN),
-                    0.0,
-                );
-                close(roll.sample(now + SETTLE_MS).1[i], 0.0);
+        for start in 0..6 {
+            for face in (0..6).filter(|&f| f != start) {
+                for clockwise in [false, true] {
+                    let mut roll = Roll::at_face(start);
+                    roll.wind(0.0, face, clockwise);
+                    let delta: [f64; 3] = std::array::from_fn(|i| roll.to[i] - roll.from[i]);
+                    assert!(delta.iter().all(|d| d.abs() <= 180.0));
+                    let mut previous = 0.0;
+                    for frame in 0..=60 {
+                        let pose = roll.sample(SETTLE_MS * frame as f64 / 60.0);
+                        let dx = pose[0] - roll.from[0];
+                        let dy = pose[1] - roll.from[1];
+                        let forward = dx * delta[0] + dy * delta[1];
+                        assert!(forward >= previous - 1e-7, "turn reversed");
+                        previous = forward;
+                        let bank = (dx * delta[1] - dy * delta[0]) / delta[0].hypot(delta[1]);
+                        assert!(bank.abs() <= BANK_DEG + 1e-7);
+                        close(pose[2], 0.0);
+                    }
+                    for (actual, target) in roll.sample(SETTLE_MS).into_iter().zip(REST_POSES[face])
+                    {
+                        close((actual - target + 180.0).rem_euclid(TURN) - 180.0, 0.0);
+                    }
+                    assert!(!roll.finished(SETTLE_MS - 1.0));
+                    assert!(roll.finished(SETTLE_MS));
+                }
             }
-            assert!(!roll.finished(now + SETTLE_MS - 1.0));
-            assert!(roll.finished(now + SETTLE_MS));
         }
     }
 
@@ -253,37 +284,22 @@ mod tests {
     }
 
     #[test]
-    fn interruptions_preserve_pose_backlog_and_boost_each_axis() {
-        let mut roll = Roll::default();
-        for (face, now) in [100.0, 100.0, 120.0, 180.0, 220.0, 500.0, 510.0, 1409.0]
+    fn rapid_clicks_wind_up_in_place_without_an_unbounded_backlog() {
+        let mut roll = Roll::at_face(1);
+        for (face, now) in [0.0, 110.0, 110.0, 150.0, 500.0, 900.0]
             .into_iter()
             .enumerate()
         {
-            let (angles, speeds) = roll.sample(now);
-            let pending = std::array::from_fn::<_, 3, _>(|i| (roll.to[i] - angles[i]).abs());
-            roll.wind(now, face % 6, [2, -1, 3]);
-            for i in 0..3 {
-                close(roll.sample(now).0[i], angles[i]);
-                assert!(roll.sample(now).1[i].abs() > speeds[i].abs());
-                assert!((roll.to[i] - angles[i]).abs() >= pending[i] + TURN);
+            let before = roll.sample(now);
+            roll.wind(now, face, true);
+            assert_eq!(roll.sample(now), before);
+            let yaw = roll.to[1] - before[1];
+            if face == 1 {
+                assert!(yaw > 180.0);
+                assert!(roll.tangent[1] > 0.0);
             }
-            assert!(!roll.finished(now + 999.0));
-            assert!(roll.finished(now + 1000.0));
-        }
-    }
-
-    #[test]
-    fn random_paths_can_differ_but_settle_on_the_same_face() {
-        let mut a = Roll::default();
-        let mut b = Roll::default();
-        a.wind(0.0, 3, [1, -2, 3]);
-        b.wind(0.0, 3, [-3, 1, -1]);
-        assert_ne!(a.sample(170.0).0, b.sample(170.0).0);
-        for i in 0..3 {
-            close(
-                (a.sample(5000.0).0[i] - b.sample(5000.0).0[i]).rem_euclid(TURN),
-                0.0,
-            );
+            assert!(yaw.abs() <= if face == 5 { 180.0 } else { 2.0 * TURN });
+            close(facing(roll.sample(now + SETTLE_MS))[face], 1.0);
         }
     }
 }
