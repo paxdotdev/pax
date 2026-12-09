@@ -60,7 +60,7 @@ visible-first, then predicted incoming work.
 ##### `retention_viewports`
 Type: `f64`
 
-Spatial hysteresis for already submitted assignments; never starts work.
+Range for keeping submitted assignments. It also bounds optional pre-scroll first draws.
 
 ##### `reserve_viewports`
 Type: `f64`
@@ -103,6 +103,13 @@ must call `rank`; this AABB alone does not authorize cold preparation.
 
 Earliest predicted intersection, in milliseconds; `None` is outside the
 trajectory. A tile already intersecting the current clips has deadline 0.
+
+##### `idle_outer_distance`
+<pre><code class="api-signature language-rust ignore">pub fn idle_outer_distance(&amp;self, tile: <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#coveragerect">CoverageRect</a>) -&gt; Option&lt;f64&gt;</code></pre>
+
+Forward travel in window pixels before an outer vertical scroll can
+expose this tile with all nested scroll offsets held fixed. Only tiles
+the ordinary retention policy could keep after drawing are eligible.
 
 ##### `rank`
 <pre><code class="api-signature language-rust ignore">pub fn rank(&amp;self, tile: <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#coveragerect">CoverageRect</a>, retained_ready: bool) -&gt; (<a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#coverage">Coverage</a>, f64)</code></pre>

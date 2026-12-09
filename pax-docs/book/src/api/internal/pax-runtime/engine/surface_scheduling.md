@@ -175,6 +175,13 @@ Type: `u64`
 
 Near/safety and retained preparation admitted using spare capacity.
 
+#### Implementations
+##### `admit_idle_tile`
+<pre><code class="api-signature language-rust ignore">pub fn admit_idle_tile(&amp;mut self, candidates: &amp;[<a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#surfacecandidate">SurfaceCandidate</a>], budget: <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#surfacebudget">SurfaceBudget</a>, published: impl Fn(usize) -&gt; bool, distance: impl Fn(usize) -&gt; Option&lt;f64&gt;) -&gt; Option&lt;usize&gt;</code></pre>
+
+Fund one cold tile from otherwise unused capacity after every ordinary
+admission has displayed pixels. Its first draw uses the existing slot.
+
 ## Enums
 ### `Coverage`
 Lexicographic coverage classes; these are not visual z-order.

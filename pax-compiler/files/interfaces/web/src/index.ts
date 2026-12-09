@@ -551,6 +551,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 frameInProgress = true;
                 try { job(); } finally { finishEngineTurn(chassis, mount); }
             });
+            nativePool.idleBeforeScroll = () => admission?.idleBeforeScroll === true;
             groups = new AdmissionGroups(chassis, nativePool);
             nativePool.onAdmissionScroll = (id, foreground) => {
                 if (admission?.observedScroll(id, foreground)) nativePool.onAdmissionScroll = undefined;

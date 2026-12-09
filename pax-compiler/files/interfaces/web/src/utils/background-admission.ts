@@ -78,6 +78,9 @@ export class BackgroundAdmission {
         this.phase = 'draining';
         return true;
     }
+    get idleBeforeScroll() {
+        return this.input && this.phase === 'draining' && !this.hasScrollInput && this.gestureAt === -Infinity;
+    }
     enableInput() { this.input = true; }
     /** Programmatic movement updates demand without claiming an interactive grant. */
     observedScroll(id: number, foreground: boolean): boolean {

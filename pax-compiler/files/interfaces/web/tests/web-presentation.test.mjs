@@ -100,6 +100,22 @@ test('a ready ordinary frame publishes at seal and gives the foreground its fenc
     assert.deepEqual(log.slice(3), ['ButtonUpdate', 'input']);
 });
 
+test('a transparent clear counts as published only for its completed assignment', async () => {
+    const {canvas, owner, state} = harness();
+    canvas.submitClear();
+    await Promise.resolve();
+    owner.settled();
+    assert.equal(owner.hasPublished(canvas), false);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(owner.hasPublished(canvas), true);
+    canvas.dataset.surfaceContentRevision = '2';
+    assert.equal(owner.hasPublished(canvas), false);
+    canvas.dataset.surfaceContentRevision = '1';
+    canvas.dataset.surfaceGeneration = '2';
+    assert.equal(owner.hasPublished(canvas), false);
+});
+
 test('GPU copies replace the displayed canvas only with the matching native and hit revision', async () => {
     const {canvas, owner, state, log} = harness();
     const published = [];

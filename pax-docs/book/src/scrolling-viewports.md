@@ -623,7 +623,11 @@ the measured movement determines which scroller gets that lead. At rest it split
 that extra viewport between the available directions. WebGPU allocates multisample
 color backing on the first color write and depth/stencil on the first pass that needs it. During a pause,
 nearby artwork can draw once admitted, including before the first scroll while
-the current viewport animates. A jump gives the destination first
+the current viewport animates. While WebGPU first-viewport startup continues
+after the loader, browsers with spare capacity and speculation enabled can prepare one more tile
+below the viewport. Nearby tiles must already have displayed their content.
+The renderer uses the outer scroller’s vertical reach with all nested scrollers
+at their current offsets. A jump gives the destination first
 service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 A tile can release multisample and stencil working storage while retaining its

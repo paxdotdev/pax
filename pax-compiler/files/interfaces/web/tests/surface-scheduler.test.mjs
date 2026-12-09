@@ -82,6 +82,25 @@ test('the first unsubmitted nearby tile can draw at rest once visible tiles are 
     assert.equal(denied.incomingFirstDraw, null);
 });
 
+test('idle first draw yields to unpublished nearby work and stops on scroll', () => {
+    const page = {id: 1, parent: null, bounds: [0,0,100,100], viewport: [100,100],
+        content: [100,1000], offset: [0,0], observed: [0,0], basis: [1,0,0,1],
+        active: true, geometry: 'page'};
+    const prepare = {version: 1, now: 0, viewport: page.bounds, hosts: [page]};
+    const schedule = (idleBeforeScroll, published) => ({version: 2, now: 0, capacity: 3, idleBeforeScroll,
+        candidates: [0,350,320].map((y, i) => ({id: String(i), owner: 1, rect: [0,y,100,y+40],
+            retained: i === 0, ready: i === 0, published: i === 0 && published, pixels: 4000}))});
+    const [, waiting, idle, scrolling, constrained] = sharedSurfaceDecisions([
+        prepare, schedule(true, false), schedule(true, true), schedule(false, true),
+        {...schedule(true, true), limitSpeculation: true}]);
+    assert.deepEqual(waiting.admitted, [0]);
+    assert.deepEqual(idle.admitted, [0,2]);
+    assert.equal(idle.incomingFirstDraw, 2);
+    assert.deepEqual(constrained.admitted, [0]);
+    assert.deepEqual(scrolling.admitted, [0]);
+    assert.equal(scrolling.incomingFirstDraw, null);
+});
+
 test('a viewport jump resets canvas prediction and the next scroll establishes it again', () => {
     const prepare = (now, y) => ({version: 1, now, viewport: [0,0,100,100], hosts: [{
         id: 1, parent: null, bounds: [0,0,100,100], visible: [0,0,100,100],

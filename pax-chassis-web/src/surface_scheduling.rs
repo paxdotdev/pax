@@ -20,6 +20,8 @@ pub(crate) struct Snapshot {
     pub hosts: Vec<Host>,
     pub candidates: Vec<Candidate>,
     #[serde(default)]
+    idle_before_scroll: bool,
+    #[serde(default)]
     pub resources: Option<Resources>,
 }
 
@@ -409,6 +411,8 @@ pub(crate) struct Candidate {
     ready: bool,
     #[serde(default)]
     displayed: bool,
+    #[serde(default)]
+    published: bool,
     pixels: u64,
 }
 
@@ -452,7 +456,7 @@ fn rect([left, top, right, bottom]: [f64; 4]) -> CoverageRect {
 }
 
 pub(crate) fn schedule(
-    snapshot: Snapshot,
+    mut snapshot: Snapshot,
     activity: &mut ScrollActivityTracker,
     prepared: Option<&PreparedTransaction>,
     limit_speculation: bool,
@@ -483,12 +487,12 @@ pub(crate) fn schedule(
         .and_then(|p| p.demand.as_deref())
         .filter(|_| snapshot.version == 2);
     let mut priorities = demand.map(|_| Vec::with_capacity(snapshot.candidates.len()));
-    for c in snapshot.candidates {
+    for c in &mut snapshot.candidates {
         if !c.rect.iter().all(|v| v.is_finite()) {
             return Err("non-finite surface coverage");
         }
         let mut candidate = SurfaceCandidate {
-            id: c.id,
+            id: std::mem::take(&mut c.id),
             branch: c.owner.map_or(-1, i64::from),
             coverage: Coverage::Visible,
             distance: 0.0,
@@ -579,8 +583,8 @@ pub(crate) fn schedule(
         }
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
-    let result = shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
-    display_only.retain(|i| result.admitted.contains(i));
+    let mut result =
+        shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
     let mut unready = result
         .admitted
         .iter()
@@ -596,6 +600,31 @@ pub(crate) fn schedule(
     let incoming_first_draw = unready
         .find(|&i| candidates[i].coverage == Coverage::MovingAhead)
         .or(nearby);
+    let idle = prepared
+        .filter(|_| {
+            snapshot.version == 2
+                && snapshot.idle_before_scroll
+                && !limit_speculation
+                && incoming_first_draw.is_none()
+        })
+        .and_then(|p| {
+            result.admit_idle_tile(
+                &candidates,
+                budget,
+                |i| snapshot.candidates[i].published || snapshot.candidates[i].displayed,
+                |i| {
+                    let c = &snapshot.candidates[i];
+                    let id = c.owner?;
+                    let tile = shared::project_surface(rect(c.rect), &p.hosts[&id].geometry);
+                    p.plans[&id].idle_outer_distance(tile)
+                },
+            )
+        });
+    if let Some(i) = idle {
+        candidates[i].coverage = Coverage::FartherPreparation;
+    }
+    display_only.retain(|i| result.admitted.contains(i));
+    let incoming_first_draw = incoming_first_draw.or(idle.filter(|&i| !candidates[i].ready));
     Ok(Decision {
         incoming_first_draw,
         display_only,

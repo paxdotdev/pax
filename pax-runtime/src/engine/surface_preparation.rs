@@ -29,7 +29,7 @@ pub struct PreparationPolicy {
     /// Admission reserves this before forward speculation; execution remains
     /// visible-first, then predicted incoming work.
     pub reversal_viewports: f64,
-    /// Spatial hysteresis for already submitted assignments; never starts work.
+    /// Range for keeping submitted assignments. It also bounds optional pre-scroll first draws.
     pub retention_viewports: f64,
     /// Opportunistic forward distance, admitted only when capacity permits.
     pub reserve_viewports: f64,
@@ -122,6 +122,7 @@ pub struct PreparedHost {
     reversal: Vec<Vec<MovingClip>>,
     retention: Vec<Vec<MovingClip>>,
     reserve: Vec<(Vec<MovingClip>, f64)>,
+    outer_forward_retention: Option<(usize, f64)>,
     horizon_ms: f64,
 }
 
@@ -136,6 +137,7 @@ impl PreparedHost {
             safety: Vec::new(),
             reversal: Vec::new(),
             retention: Vec::new(),
+            outer_forward_retention: None,
             reserve: Vec::new(),
             horizon_ms,
         }
@@ -152,6 +154,14 @@ impl PreparedHost {
             return None;
         }
         intersection_start(&self.clips, projected_tile).map(|start| start * self.horizon_ms)
+    }
+
+    /// Forward travel in window pixels before an outer vertical scroll can
+    /// expose this tile with all nested scroll offsets held fixed. Only tiles
+    /// the ordinary retention policy could keep after drawing are eligible.
+    pub fn idle_outer_distance(&self, tile: CoverageRect) -> Option<f64> {
+        let (index, length) = self.outer_forward_retention?;
+        intersection_start(&self.retention[index], tile).map(|start| start * length)
     }
 
     /// Exact trajectory admission, not the enclosing candidate AABB. Retention
@@ -548,6 +558,7 @@ pub fn prepare_hosts(
             let mut safety = Vec::new();
             let mut reversal = Vec::new();
             let mut retention = Vec::new();
+            let mut outer_forward_retention = None;
             let mut reserve = Vec::new();
             let mut exposed = viewport;
             for (index, h) in chain.iter().enumerate() {
@@ -589,9 +600,9 @@ pub fn prepare_hosts(
                         };
                         reserve.push((trajectory(&chain, viewport, &deltas), age));
                     }
-                    for (span, paths) in [
-                        (policy.safety_viewports, &mut safety),
-                        (policy.retention_viewports, &mut retention),
+                    for (span, paths, retaining) in [
+                        (policy.safety_viewports, &mut safety, false),
+                        (policy.retention_viewports, &mut retention, true),
                     ] {
                         for travel in stationary_reach(
                             h.geometry.offset[axis],
@@ -605,6 +616,10 @@ pub fn prepare_hosts(
                             }
                             let mut deltas = vec![[0.0; 2]; chain.len()];
                             deltas[index][axis] = travel;
+                            if retaining && index == 0 && axis == 1 && travel > 0.0 {
+                                let [_, _, c, d] = h.geometry.basis;
+                                outer_forward_retention = Some((paths.len(), travel * c.hypot(d)));
+                            }
                             paths.push(trajectory(&chain, viewport, &deltas));
                         }
                     }
@@ -638,6 +653,7 @@ pub fn prepare_hosts(
                 safety,
                 reversal,
                 retention,
+                outer_forward_retention,
                 reserve,
                 horizon_ms: policy.horizon_ms,
             })
@@ -929,6 +945,12 @@ mod tests {
             p[&2].rank(r(450.0, 200.0, 100.0, 80.0), false).0,
             Coverage::StationaryNear
         );
+        assert_eq!(
+            p[&3].idle_outer_distance(r(0., 1050., 400., 100.)),
+            Some(750.)
+        );
+        assert_eq!(p[&3].idle_outer_distance(r(450., 1050., 100., 100.)), None);
+        assert_eq!(p[&1].idle_outer_distance(r(0., 1400., 400., 100.)), None);
         // Parent Y safety + child X safety must not create a Cartesian corner.
         assert_eq!(
             p[&2].rank(r(450.0, 320.0, 100.0, 40.0), false).0,
@@ -1040,6 +1062,7 @@ mod tests {
             safety: vec![],
             reversal: vec![],
             retention: vec![],
+            outer_forward_retention: None,
             reserve: vec![],
             horizon_ms: 100.0,
         };

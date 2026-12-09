@@ -434,6 +434,55 @@ pub struct SurfaceSchedule {
     pub borrowed_other_pixels: u64,
 }
 
+impl SurfaceSchedule {
+    /// Fund one cold tile from otherwise unused capacity after every ordinary
+    /// admission has displayed pixels. Its first draw uses the existing slot.
+    pub fn admit_idle_tile(
+        &mut self,
+        candidates: &[SurfaceCandidate],
+        budget: SurfaceBudget,
+        published: impl Fn(usize) -> bool,
+        distance: impl Fn(usize) -> Option<f64>,
+    ) -> Option<usize> {
+        if self.overloaded
+            || self.admitted.len() >= budget.surfaces
+            || self.denied.is_empty()
+            || self
+                .denied
+                .iter()
+                .any(|(_, reason)| *reason != DenialReason::OutsidePreparation)
+            || self.admitted.iter().any(|&i| !published(i))
+        {
+            return None;
+        }
+        let (position, _) = self
+            .denied
+            .iter()
+            .enumerate()
+            .filter(|(_, (i, _))| !published(*i))
+            .filter_map(|(pos, &(i, _))| Some((pos, distance(i)?)))
+            .min_by(|a, b| a.1.total_cmp(&b.1))?;
+        let index = self.denied[position].0;
+        let cost = candidates[index].backing_pixels;
+        if cost == 0 || cost > budget.backing_pixels.saturating_sub(self.backing_pixels) {
+            return None;
+        }
+        if cost > budget.optional_pixels.saturating_sub(self.optional_pixels) {
+            let (slots, pixels) = budget.borrowing_limit?;
+            if self.admitted.len() >= slots || cost > pixels.saturating_sub(self.backing_pixels) {
+                return None;
+            }
+            self.borrowed.push(index);
+            self.borrowed_other_pixels += cost;
+        }
+        self.denied.remove(position);
+        self.admitted.push(index);
+        self.backing_pixels += cost;
+        self.optional_pixels += cost;
+        Some(index)
+    }
+}
+
 fn distance(value: f64) -> f64 {
     if value.is_finite() {
         value.max(0.0)
@@ -800,6 +849,32 @@ mod tests {
             ready: false,
             backing_pixels: 20_000,
         }
+    }
+
+    #[test]
+    fn spare_draw_requires_publication_and_preserves_visible_headroom() {
+        let tiles = [
+            candidate("near", 1, Coverage::StationaryNear),
+            candidate("far", 2, Coverage::OutsidePreparation),
+            candidate("next", 1, Coverage::OutsidePreparation),
+        ];
+        let mut budget = SurfaceBudget {
+            surfaces: 4,
+            backing_pixels: 80_000,
+            optional_pixels: 20_000,
+            borrowing_limit: Some((2, 40_000)),
+        };
+        let mut plan = schedule_surfaces(&tiles, budget);
+        let distance = |i| Some(if i == 1 { 600. } else { 400. });
+        assert_eq!(plan.admit_idle_tile(&tiles, budget, |_| false, distance), None);
+        assert_eq!(plan.admit_idle_tile(&tiles, budget, |i| i == 0, distance), Some(2));
+        assert_eq!(plan.admitted, [0, 2]);
+        assert_eq!(plan.borrowed, [2]);
+        assert_eq!(plan.borrowed_other_pixels, 20_000);
+        budget.borrowing_limit = Some((1, 40_000));
+        let mut full = schedule_surfaces(&tiles, budget);
+        assert_eq!(full.admit_idle_tile(&tiles, budget, |i| i == 0, distance), None);
+        assert_eq!(full.admitted, [0]);
     }
 
     #[test]

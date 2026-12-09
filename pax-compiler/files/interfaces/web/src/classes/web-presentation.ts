@@ -123,6 +123,15 @@ export class WebPresentation {
     private cells = new Map<string, Set<DisplayedTile>>();
     private selectedCells = new Map<HTMLCanvasElement, string>();
 
+    // A completed transparent clear has no front canvas, but it also counts
+    // as a publication of this exact assignment.
+    private published = new WeakMap<HTMLCanvasElement, {generation: string; content: string}>();
+    hasPublished(source: HTMLCanvasElement): boolean {
+        const receipt = this.published.get(source);
+        return !!receipt && receipt.generation === source.dataset.surfaceGeneration
+            && receipt.content === source.dataset.surfaceContentRevision;
+    }
+
     displayedCell(host: HTMLElement, surface: SurfaceCanvasDescriptor, submitted: boolean): HTMLCanvasElement | undefined {
         if (submitted && !this.retired.size) return;
         const cells = this.cells.get(surface.hostSignature + '/' + surface.key);
@@ -173,6 +182,7 @@ export class WebPresentation {
                 removeFront(front);
                 this.fronts.delete(source);
             }
+            this.recordPublication(tile);
             this.observeTile?.('tile-cleared', tile);
             return;
         }
@@ -231,7 +241,12 @@ export class WebPresentation {
             if (element.height !== image.height) element.height = image.height;
             front.bitmap.transferFromImageBitmap(image);
         }
+        this.recordPublication(tile);
         this.observeTile?.('tile-published', tile);
+    }
+
+    private recordPublication({canvas, generation, content}: Tile) {
+        if (!this.hasPublished(canvas)) this.published.set(canvas, {generation, content});
     }
 
     private bindFront(source: HTMLCanvasElement, front: DisplayedTile) {

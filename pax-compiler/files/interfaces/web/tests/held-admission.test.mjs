@@ -170,8 +170,11 @@ test('a nested gesture preserves its target and can wake a consuming ancestor', 
         root.dispatchEvent(event);
     };
     admission.begin();
+    assert.equal(admission.idleBeforeScroll, false);
     admission.enableInput();
+    assert.equal(admission.idleBeforeScroll, true);
     wheel(-80);
+    assert.equal(admission.idleBeforeScroll, false, 'the gesture ends idle draws before an offset arrives');
     child.scrollHeight = child.clientHeight;
     wheel(-80);
     assert.equal(admission.observedScroll(17, false), false, 'a horizontally autoplaying shelf cannot claim vertical input');

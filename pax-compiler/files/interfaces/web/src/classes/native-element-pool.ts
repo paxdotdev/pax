@@ -83,7 +83,8 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
 }
 
 export class NativeElementPool {
-    presentation?: Pick<WebPresentation, 'displayedCell' | 'selectDisplayedCells' | 'displayedTileReferences'>;
+    idleBeforeScroll?: () => boolean;
+    presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells' | 'displayedTileReferences'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -2159,7 +2160,8 @@ export class NativeElementPool {
         const resources = this.canvasPool?.capacitySnapshot();
         const density = this.devicePixelRatio;
         const [left, top, right, bottom] = viewport;
-        const shared = this.chassis!.schedule_surfaces({version: 2, now,
+        const idleBeforeScroll = pendingLayers.size === 0 && this.idleBeforeScroll?.() === true;
+        const shared = this.chassis!.schedule_surfaces({version: 2, now, idleBeforeScroll,
             layers: layerIds,
             capacity: Math.max(0, browserCanvasPoolBudget() - pendingCount - (resources?.retiring ?? 0)),
             resources: {viewportPixels: Math.ceil((right - left) * density)
@@ -2169,6 +2171,7 @@ export class NativeElementPool {
             candidates: candidates.map(c => ({id: c.surface.id, owner: c.branch < 0 ? null : c.branch,
                 rect: [c.surface.left, c.surface.top, c.surface.left + c.surface.width, c.surface.top + c.surface.height],
                 retained: !!c.rank.retained, ready: !!c.rank.ready, displayed: !!c.displayedCell,
+                published: idleBeforeScroll && !!c.rank.ready && !!this.presentation?.hasPublished(this.canvases.get(c.surface.id)!),
                 pixels: (c.surface.backingWidth ?? 0) * (c.surface.backingHeight ?? 0)}))});
         if (shared.densityReplan && !densityReplanned) {
             this.layerCanvasPlanCache.clear();
