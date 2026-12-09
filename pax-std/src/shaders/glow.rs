@@ -1,17 +1,25 @@
-use pax_kit::pax_engine::pax_runtime::{
-    BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
-};
-use pax_kit::*;
-use std::rc::Rc;
+use pax_engine::*;
+use pax_runtime::api::*;
 
-/// A small colored halo underneath the original, crisp LED image. Requires WGPU.
+/// A small colored halo underneath the original, crisp artwork. Requires WGPU.
 #[pax]
-#[primitive("led_oscilloscope::led_glow::LedGlowInstance")]
-pub struct LedGlow {
-    /// Distance between LED centers in local pixels; sets the halo's scale.
-    pub pitch: Property<f64>,
+#[engine_import_path("pax_engine")]
+#[custom(Default)]
+#[primitive("pax_std::shaders::glow::GlowInstance")]
+pub struct Glow {
+    /// Halo sampling radius in local logical pixels (0–48). Defaults to 8.
+    pub radius: Property<f64>,
     /// Halo opacity, clamped to 0–1. Zero preserves the source image.
     pub strength: Property<f64>,
+}
+
+impl Default for Glow {
+    fn default() -> Self {
+        Self {
+            radius: Property::new(8.0),
+            strength: Property::new(1.0),
+        }
+    }
 }
 
 static GLOW: ShaderProgram = ShaderProgram {
@@ -73,11 +81,10 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     ],
 };
 
-impl LedGlow {
+impl Glow {
     fn recipe(&self) -> ShaderEffect {
-        let pitch = self.pitch.get().clamp(1., 64.);
-        // Fixed nine-tap support scales with the lamps, never with their changing occupancy.
-        let spacing = (pitch * 0.18) as f32;
+        let radius = self.radius.get().clamp(0., 48.);
+        let spacing = (radius / 4.) as f32;
         ShaderEffect {
             lighting: None,
             program: &GLOW,
@@ -89,48 +96,30 @@ impl LedGlow {
                 ],
             ],
             // Includes four taps on either axis and the half-resolution sampling footprint.
-            outset: (pitch * 0.72 + 3.).ceil(),
+            outset: (radius + 3.).ceil(),
         }
     }
 }
 
-pub struct LedGlowInstance {
-    base: BaseInstance,
-}
+effect_instance!(GlowInstance, Glow);
 
-impl InstanceNode for LedGlowInstance {
-    fn instantiate(args: InstantiationArgs) -> Rc<Self> {
-        Rc::new(Self {
-            base: BaseInstance::new(
-                args,
-                InstanceFlags {
-                    invisible_to_slot: false,
-                    invisible_to_raycasting: true,
-                    layer: Layer::Canvas,
-                    is_component: false,
-                    is_slot: false,
-                },
-            ),
-        })
-    }
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    fn base(&self) -> &BaseInstance {
-        &self.base
-    }
-
-    fn resolve_debug(
-        &self,
-        f: &mut std::fmt::Formatter,
-        _: Option<&ExpandedNode>,
-    ) -> std::fmt::Result {
-        f.debug_struct("LedGlow").finish()
-    }
-
-    fn shader_effect(&self, node: &ExpandedNode) -> Option<ShaderEffect> {
-        Some(node.with_properties_unwrapped(|p: &mut LedGlow| p.recipe()))
-    }
-
-    fn property_requires_occlusion_recompute(&self, _: &str) -> bool {
-        false
+    #[test]
+    fn sampling_reach_matches_padding_at_each_radius() {
+        let glow = Glow::default();
+        for (requested, reach) in [(-1., 0.), (7.2, 7.2), (60., 48.)] {
+            glow.radius.set(requested);
+            let effect = glow.recipe();
+            for pass in &effect.parameters {
+                let ShaderValue::Float(step) = pass[0] else {
+                    panic!("sample spacing")
+                };
+                assert_eq!(step * 4., reach as f32);
+            }
+            assert_eq!(effect.outset, (reach + 3_f64).ceil());
+        }
     }
 }

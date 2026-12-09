@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::{runtime_glass::RuntimeGlass, PaxflixShowcase, SiteTheme};
+use crate::{PaxflixShowcase, SiteTheme};
 use pax_kit::*;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
@@ -78,18 +78,22 @@ mod tests {
     }
 
     #[test]
-    fn glass_spans_the_paxflix_section() {
+    fn steel_spans_paxflix_without_fades_and_the_curtain_backs_the_footer_links() {
         let runtime = include_str!("runtime_section.pax");
         let (content, background) = runtime.rsplit_once("</Stacker>").unwrap();
         let (intro, _) = content.split_once("<PaxflixShowcase").unwrap();
         assert!(intro.contains(">Native to the metal</Text>"));
-        assert_eq!(runtime.matches("<RuntimeGlass ").count(), 1);
-        assert!(background.contains("<RuntimeGlass "));
+        assert!(background.contains("<BrushedSteel "));
+        assert!(!background.contains("backdrop_edge_fade"));
+        let footer = include_str!("resource_section.pax");
+        let (_, links_panel) = footer.split_once("id=footer_panel ").unwrap();
+        assert!(links_panel.contains("id=footer_links"));
+        assert_eq!(links_panel.matches("<HeroCurtain ").count(), 1);
         assert!(!runtime.contains("<ModularityRain"));
 
         for (paint, shader) in [
-            (include_str!("runtime_glass.pax"), "GlassBricks"),
-            (include_str!("modularity_rain.pax"), "WetPane"),
+            (runtime, "BrushedSteel"),
+            (include_str!("hero_curtain.pax"), "Sateen"),
         ] {
             let opening = format!("<{shader} ");
             let closing = format!("</{shader}>");

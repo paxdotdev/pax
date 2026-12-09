@@ -222,12 +222,8 @@
             align_multiline: TextAlignHorizontal::Center
         }
     }
-    .site_button_signal {
-        fill: {SiteTheme::cta_fill(SiteTheme::action_surface(self.light_mode, @gpu))}
-        corner_radius: 0px
-    }
     .site_source_tab {
-        source_tab_rim: true
+        source_tab_rim: false
         source_tab_pool_density: {self.light_mode ? None : Some(1.7)}
         source_tab_fill: {SiteTheme::action_surface(self.light_mode, @gpu)}
     }

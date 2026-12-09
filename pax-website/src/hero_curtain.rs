@@ -1,10 +1,11 @@
-use curtain_panel::{advance_draft, Sateen, DEFAULT_DRAFT_SPEED};
 use pax_kit::*;
 
 #[pax]
 #[file("hero_curtain.pax")]
 pub struct HeroCurtain {
     pub light_mode: Property<bool>,
+    /// Run the idle strip sweep locally when no logo is driving its position.
+    pub idle_sweep: Property<bool>,
     pub light_x: Property<f64>,
     pub light_y: Property<f64>,
     pub brightness: Property<f64>,
@@ -27,7 +28,12 @@ impl HeroCurtain {
     }
 
     pub fn animate(&mut self, ctx: &NodeContext) {
-        advance_draft(ctx, &self.last_ms, &self.phase, DEFAULT_DRAFT_SPEED);
+        Sateen::advance_draft(ctx, &self.last_ms, &self.phase, Sateen::DEFAULT_DRAFT_SPEED);
+        if self.idle_sweep.get() {
+            let (x, y) = crate::site_logo::idle_light_position(ctx.elapsed_time_millis() as f64);
+            self.light_x.set_if_neq(x);
+            self.light_y.set_if_neq(y);
+        }
     }
 }
 

@@ -1,5 +1,4 @@
 use crate::SiteTheme;
-use led_oscilloscope::LedGlow;
 use pax_kit::*;
 
 const WORDS: [&str; 5] = ["MAKE", "PLAY", "OPEN", "FREE", "CODE"];

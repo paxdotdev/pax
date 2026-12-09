@@ -65,3 +65,15 @@ pub use impressionist::*;
 pub use pool_floor_surface::*;
 pub use radiance::*;
 pub use rim_refraction::*;
+
+pub mod brushed_steel;
+pub mod glow;
+pub mod sateen;
+#[doc(hidden)]
+pub mod scale_surface;
+pub mod snakeskin;
+
+pub use brushed_steel::BrushedSteel;
+pub use glow::Glow;
+pub use sateen::Sateen;
+pub use snakeskin::Snakeskin;

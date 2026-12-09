@@ -85,9 +85,9 @@ pub struct ExampleHost {
     pub chrome_light_mode: Property<bool>,
     /// Light the source tab contour with scoped direct lights (GPU, shaders feature). Defaults to false.
     pub source_tab_rim: Property<bool>,
-    /// Optional cloud density for a rim-enabled source tab. None preserves the painted face.
+    /// Optional cloud surface for the tab, independent of the rim (GPU, shaders feature).
     pub source_tab_cloud_density: Property<Option<f64>>,
-    /// Optional pool-wave density for a rim-enabled tab. The tab fill supplies the floor color.
+    /// Optional pool-wave density, independent of the rim. The tab fill supplies the floor color.
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,
@@ -406,9 +406,9 @@ pub struct ExampleSourceViewer {
     pub chrome_light_mode: Property<bool>,
     /// Light the source tab contour with scoped direct lights (GPU, shaders feature). Defaults to false.
     pub source_tab_rim: Property<bool>,
-    /// Optional cloud density for a rim-enabled source tab. None preserves the painted face.
+    /// Optional cloud surface for the tab, independent of the rim (GPU, shaders feature).
     pub source_tab_cloud_density: Property<Option<f64>>,
-    /// Optional pool-wave density for a rim-enabled tab. The tab fill supplies the floor color.
+    /// Optional pool-wave density, independent of the rim. The tab fill supplies the floor color.
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,
@@ -523,9 +523,9 @@ pub struct ExampleSourceToggle {
     pub chrome_light_mode: Property<bool>,
     /// Light the source tab contour with scoped direct lights (GPU, shaders feature). Defaults to false.
     pub source_tab_rim: Property<bool>,
-    /// Optional cloud density for a rim-enabled source tab. None preserves the painted face.
+    /// Optional cloud surface for the tab, independent of the rim (GPU, shaders feature).
     pub source_tab_cloud_density: Property<Option<f64>>,
-    /// Optional pool-wave density for a rim-enabled tab. The tab fill supplies the floor color.
+    /// Optional pool-wave density, independent of the rim. The tab fill supplies the floor color.
     pub source_tab_pool_density: Property<Option<f64>>,
     /// Optional painted face for the source tab. None keeps the contrasting chrome color.
     pub source_tab_fill: Property<Option<Fill>>,

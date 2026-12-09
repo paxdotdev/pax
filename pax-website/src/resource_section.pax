@@ -2,47 +2,55 @@
     <ImportSettings>
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
-    <Stacker id=footer_content x=50% y=80px width={self.compact ? (100% - 48px) : 88%} autosize=true gutter=40px>
-        <Stacker width={self.compact ? 100% : 74%} autosize=true gutter=24px>
-            ///@reader.h2
-            <Text class="editorial_title" width=100%>Get started</Text>
-            <Text class="editorial_lead" width=100%>Start with a running project, change something, and make it yours.</Text>
-            <Text class="editorial_body" width=100%>The getting-started guide walks you through workstation setup, creating your first project, and running it.</Text>
+    <Stacker id=footer_content width=100% y=80px autosize=true gutter=40px>
+        <Stacker class="footer_column" autosize=true gutter=40px>
+            <Stacker width={self.compact ? 100% : 74%} autosize=true gutter=24px>
+                ///@reader.h2
+                <Text class="editorial_title" width=100%>Get started</Text>
+                <Text class="editorial_lead" width=100%>Start with a running project, change something, and make it yours.</Text>
+                <Text class="editorial_body" width=100%>The getting-started guide walks you through workstation setup, creating your first project, and running it.</Text>
+            </Stacker>
+            <GetStarted light_mode={self.light_mode} width=100% height={(self.get_started_height)px} ai=false placement="footer"
+                content_height=bind:self.get_started_height/>
+            <Stacker width=100% autosize=true autosize_x=false autosize_y=true gutter=16px
+                direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}
+                sizes={self.compact ? [] : [Some(320px), Some(220px)]}>
+                <WaveAction width=100% height=52px url="https://docs.pax.dev/getting-started.html" dark_face={self.light_mode} face_radius=6>
+                    <Text class="site_button_label" width=100% height=100%>Read the getting-started guide →</Text>
+                </WaveAction>
+                <WaveAction width=100% height=52px url="https://github.com/paxdotdev/pax/tree/main/examples" dark_face={!self.light_mode}
+                    face_radius=6 face_strokes=[{paint: {SiteTheme::rule(self.light_mode)}, width: 1px}]
+                    fallback_fill={SiteTheme::surface(self.light_mode)}>
+                    <Text class="site_button_outline_label" width=100% height=100%>Browse examples →</Text>
+                </WaveAction>
+            </Stacker>
+            <Text class="editorial_note" width=100% markdown=true
+                text="Using a coding agent? [Read the AI getting-started guide](/ai/) for setup, examples, and a working feedback loop."/>
+            ///@reader.ignore
+            <FrameworkSection light_mode={self.light_mode} width=100% height={(self.oscilloscope_height)px}
+                content_height=bind:self.oscilloscope_height/>
         </Stacker>
-        <GetStarted light_mode={self.light_mode} width=100% height={(self.get_started_height)px} ai=false placement="footer"
-            content_height=bind:self.get_started_height/>
-        <Stacker width=100% autosize=true autosize_x=false autosize_y=true gutter=16px
-            direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}
-            sizes={self.compact ? [] : [Some(320px), Some(220px)]}>
-            <WaveAction width=100% height=52px url="https://docs.pax.dev/getting-started.html" dark_face={self.light_mode}>
-                <Text class="site_button_label" width=100% height=100%>Read the getting-started guide →</Text>
-                <Rectangle class="site_button_signal" width=100% height=100% corner_radius=6/>
-            </WaveAction>
-            <WaveAction width=100% height=52px url="https://github.com/paxdotdev/pax/tree/main/examples" dark_face={!self.light_mode}>
-                <Text class="site_button_outline_label" width=100% height=100%>Browse examples →</Text>
-                <Rectangle width=100% height=100% corner_radius=6 fill={SiteTheme::cta_fill(@gpu ? SiteTheme::action_surface(!self.light_mode, true) : SiteTheme::surface(self.light_mode))} stroke={
-                    paint: {SiteTheme::rule(self.light_mode)}
-                    width: 1px
-                }/>
-            </WaveAction>
-        </Stacker>
-        <Text class="editorial_note" width=100% markdown=true
-            text="Using a coding agent? [Read the AI getting-started guide](/ai/) for setup, examples, and a working feedback loop."/>
-        ///@reader.ignore
-        <FrameworkSection light_mode={self.light_mode} width=100% height={(self.oscilloscope_height)px}
-            content_height=bind:self.oscilloscope_height/>
-        <Rectangle class="site_rule" width=100% height=1px/>
-        <Stacker id=footer_links autosize=true autosize_y=true gutter={self.compact ? 4px : 6px}
-            direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}>
-            <Text id=footer_destinations class="editorial_body" markdown=true wrap={self.compact}
-                text={"[Docs](https://docs.pax.dev/) · [GitHub](https://github.com/paxdotdev/pax) · [Blog]("
-                    + (@target.web ? "/blog/" : "https://pax.dev/blog/")
-                    + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"
-                    + (self.compact ? "" : " ·")}/>
-            <Button class="appearance_link" width=100px height=26px label={self.light_mode ? "Dark mode" : "Light mode"}
-                color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} @button_click=self.toggle_appearance/>
-        </Stacker>
-        <Text class="editorial_note" width={self.compact ? 100% : 74%}>Pax targets macOS, Windows (alpha), Linux (alpha), iOS, iPadOS, Android (alpha), and the web. Pax is in active development; APIs and capabilities continue to evolve.</Text>
+        <Group id=footer_panel width=100% autosize=true>
+            <Stacker class="footer_column" autosize=true gutter=40px>
+                <Rectangle class="site_rule" width=100% height=1px/>
+                <Stacker id=footer_links autosize=true autosize_y=true gutter={self.compact ? 4px : 6px}
+                    direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}>
+                    <Text id=footer_destinations class="editorial_body" markdown=true wrap={self.compact}
+                        text={"[Docs](https://docs.pax.dev/) · [GitHub](https://github.com/paxdotdev/pax) · [Blog]("
+                            + (@target.web ? "/blog/" : "https://pax.dev/blog/")
+                            + ") · [Community](https://discord.com/invite/Eq8KWAUc6b) · [Platform support](https://docs.pax.dev/targets-build-deploy.html)"
+                            + (self.compact ? "" : " ·")}/>
+                    <Button class="appearance_link" width=100px height=26px label={self.light_mode ? "Dark mode" : "Light mode"}
+                        color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} @button_click=self.toggle_appearance/>
+                </Stacker>
+                <Text class="editorial_note" width={self.compact ? 100% : 74%}>Pax targets macOS, Windows (alpha), Linux (alpha), iOS, iPadOS, Android (alpha), and the web. Pax is in active development; APIs and capabilities continue to evolve.</Text>
+            </Stacker>
+            ///@reader.ignore
+            <LightFrame width=100% anchor_y=0% height={100% + (Math::max(0.0, self.bottom_gap - 4.0))px}
+                layout_role=LayoutRole::Breakout _raycastable=false>
+                <HeroCurtain width=100% height=100% light_mode={self.light_mode} idle_sweep=true brightness=1.70/>
+            </LightFrame>
+        </Group>
     </Stacker>
     <Rectangle class="site_rule" x=50% y=0px width={self.compact ? (100% - 48px) : 88%} height=1px/>
     <Rectangle class="site_ink" width=100% height=100%/>
@@ -51,6 +59,10 @@
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
+    .footer_column {
+        x: 50%
+        width: {self.compact ? (100% - 48px) : 88%}
+    }
     if self.compact {
         #footer_links { width: 100% }
         #footer_destinations { width: 100% }

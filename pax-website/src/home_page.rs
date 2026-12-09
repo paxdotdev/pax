@@ -373,8 +373,8 @@ impl HomePage {
                 include_str!("../../examples/led-oscilloscope/src/geometry.rs"),
             ),
             (
-                "led-oscilloscope/led_glow.rs",
-                include_str!("../../examples/led-oscilloscope/src/led_glow.rs"),
+                "pax-std/src/shaders/glow.rs",
+                include_str!("../../pax-std/src/shaders/glow.rs"),
             ),
             (
                 "led-oscilloscope/foreground.rs",
@@ -392,6 +392,12 @@ impl HomePage {
                 .into(),
             });
         }
+        resource_sources.extend(section_sources(
+            "src/hero_curtain.pax",
+            include_str!("hero_curtain.pax"),
+            "src/hero_curtain.rs",
+            include_str!("hero_curtain.rs"),
+        ));
         self.resource_sources.set(resource_sources);
         let mut steerable_sources = section_sources(
             "src/steerable_section.pax",
@@ -401,9 +407,9 @@ impl HomePage {
         );
         steerable_sources.extend(get_started_sources());
         steerable_sources.push(ExampleSource {
-            label: "snakeskin/scales.wgsl".into(),
+            label: "pax-std/src/shaders/scales.wgsl".into(),
             language: "wgsl".into(),
-            code: include_str!("../../examples/fixtures/snakeskin/src/scales.wgsl").into(),
+            code: include_str!("../../pax-std/src/shaders/scales.wgsl").into(),
         });
         self.steerable_sources.set(steerable_sources);
         let mut runtime_sources = section_sources(
@@ -412,12 +418,6 @@ impl HomePage {
             "runtime_section.rs",
             include_str!("runtime_section.rs"),
         );
-        runtime_sources.extend(section_sources(
-            "runtime_glass.pax",
-            include_str!("runtime_glass.pax"),
-            "runtime_glass.rs",
-            include_str!("runtime_glass.rs"),
-        ));
         runtime_sources.extend(section_sources(
             "paxflix_showcase.pax",
             include_str!("paxflix_showcase.pax"),
@@ -506,9 +506,9 @@ impl HomePage {
                 .collect(),
         );
         runtime_sources.push(ExampleSource {
-            label: "glass-bricks/glass.wgsl".into(),
+            label: "pax-std/src/shaders/brushed_steel.wgsl".into(),
             language: "wgsl".into(),
-            code: include_str!("../../examples/fixtures/glass-bricks/src/glass.wgsl").into(),
+            code: include_str!("../../pax-std/src/shaders/brushed_steel.wgsl").into(),
         });
         self.runtime_sources.set(runtime_sources);
         macro_rules! gallery_source {

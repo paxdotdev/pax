@@ -1,14 +1,14 @@
-use crate::SkinPose;
-use pax_kit::pax_engine::pax_runtime::{
-    BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
-};
-use pax_kit::*;
+use super::snakeskin::SkinPose;
+use pax_engine::*;
+use pax_runtime::api::*;
+use pax_runtime::{BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs};
 use std::rc::Rc;
 
 /// Planar scale relief. The host supplies travel in scale pitches and the renderer
 /// supplies scoped lighting and a view direction on the surface plane.
 #[pax]
-#[primitive("snakeskin::surface::ScaleSurfaceInstance")]
+#[engine_import_path("pax_engine")]
+#[primitive("pax_std::shaders::scale_surface::ScaleSurfaceInstance")]
 pub struct ScaleSurface {
     pub base_color: Property<Color>,
     pub scale_pitch: Property<f64>,

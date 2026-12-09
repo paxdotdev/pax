@@ -40,9 +40,9 @@
     // The four letters share a landing column while lit. Only that narrow strip
     // needs the oscilloscope's two-pass glow, never the whole scrolling tape.
     if self.ready && @gpu && self.light_mode && !self.moving && self._visible {
-        <LedGlow x={(AcrosticRow::position(self.selected[0], self.phases[0]) * self.cell_px)px}
+        <Glow x={(AcrosticRow::position(self.selected[0], self.phases[0]) * self.cell_px)px}
             anchor=0% width={(self.cell_px)px} height={(4 * self.row_height)px}
-            pitch={Math::min(30, self.cell_px * 0.22)} strength={0.94 * self.light} layout_role=LayoutRole::Breakout>
+            radius={Math::min(30, self.cell_px * 0.22) * 0.72} strength={0.94 * self.light} layout_role=LayoutRole::Breakout>
             for row in 0..4 {
                 <Path x={(self.cell_px * 0.04)px} y={(row * self.row_height + self.cell_px * 0.04)px}
                     width={(self.cell_px * 0.92)px} height={(self.row_height - self.cell_px * 0.08)px}
@@ -50,7 +50,7 @@
                     fill={paint: {SiteTheme::daylight_light(self.hue)}, material: {Material::unlit()}}
                     stroke={paint: {SiteTheme::daylight_light(self.hue)}, width: {(self.cell_px * 0.027)px}, join: StrokeJoin::Round, material: {Material::unlit()}}/>
             }
-        </LedGlow>
+        </Glow>
     }
 </Group>
 

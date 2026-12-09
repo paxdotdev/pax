@@ -1,13 +1,16 @@
 use crate::SiteTheme;
 use pax_kit::*;
 
-/// A CTA link: the first slot is its label, the second its painted silhouette.
+/// A CTA link with a slotted label above its water surface.
 #[pax]
 #[file("wave_action.pax")]
 pub struct WaveAction {
     pub url: Property<String>,
     pub dark_face: Property<bool>,
     pub face_inset: Property<f64>,
+    pub face_radius: Property<f64>,
+    pub face_strokes: Property<Vec<Stroke>>,
+    pub fallback_fill: Property<Option<Fill>>,
     pub strength: Property<f64>,
     pub touching: Property<bool>,
 }

@@ -238,20 +238,16 @@ takes a grazing strip light scoped to the section and the route’s pointer ligh
 In light mode the scales are pearly ivory with soft seams; dark mode keeps the
 polished near-black scales. The text and prompt card follow the site theme.
 The top and bottom 100px of the scales fade to black in dark mode and to the
-page ivory in light mode, using the same unlit gradient shape as the glass wall.
+page ivory in light mode.
 Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
 color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
-“Native to the metal” and the Paxflix showcase share one full-width pressed-glass wall
-in `RuntimeSection`. The text, live tablet, device links, and source drawer sit
-in front of the glass. The dark and light themes use the fixture's dark and
-white backing paints. The wall uses 175% brick size, 0.70 thickness, 0.31
-surface ripple, and inner and outer bezel strengths of 0.25× and 0.40×.
-Three rear point lights at −52 px sweep right to left at 3.5× their individual
-speeds. Cyan (0, 225, 255), magenta (255, 7, 116), and amber (255, 162, 6)
-each have intensity 1.40 and a radius of 89% of the wall width. A light picks
-a new height and speed once its glow clears the wall. The route's white
-pointer at +95 px reflects off the front.
+“Native to the metal” and the Paxflix showcase share the cube’s brushed steel
+edge to edge, with no gradient fades. The section sets the steel's base color
+and grain contrast for each theme without dimming the light reflections.
+The links below the oscilloscope reuse the hero’s sateen curtain and idle strip
+light. The former glass wall and its roaming backlights are available in the
+[glass-bricks fixture](../examples/fixtures/glass-bricks/README.md).
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
@@ -272,9 +268,12 @@ use the screenshot link. The oscilloscope occupies its own centered study.
 
 Hero, footer and navigation CTAs use opaque pool-floor faces without a refractive
 rim. Hovering or holding a touch raises wave amplitude on that button alone:
-from 1.0 to 2.2 over the white paint (`#EEEEEE`), or from 0.18 to 0.8 over
-the dark paint. Leaving or releasing restores the resting strength. Wave speed
-and density stay constant. The hero swaps the light and dark faces in light mode.
+from 1.0 to 2.2 on light faces, or from 0.18 to 0.4 on dark faces.
+The dark face blends its reflections halfway back into the ink at full hover;
+the light floor eases from `#EEEEEE` to `#BEBEBE` so white crests stand out.
+Neither treatment dims the label. Leaving or releasing restores the resting
+paint and amplitude. Wave speed and density stay constant. The hero swaps the
+light and dark faces in light mode.
 View Source tabs retain their lit CMY contour: 2 logical
 pixels on white water faces (density 1.70), and 1 pixel on dark faces. The
 contour follows the tip as it folds into the close tab.
@@ -704,7 +703,7 @@ Content and visual design history are archived in
 
 `AuthoringSection` is the mounted “A declarative language for interactive graphics”
 introduction and cube stage. “Native to the metal” follows in `RuntimeSection`, with
-one glass wall continuing behind Paxflix. The dedicated cube
+brushed steel continuing behind Paxflix. The dedicated cube
 viewer contains only `increment.pax` and `lib.rs`, selected from the canonical
 example's source list. Compact inline and expanded presentations share the
 cube selection; the desktop drawer starts open with half the panel for code and
@@ -815,7 +814,7 @@ The graphic pauses its clock offscreen. There is no visible vocabulary legend
 or playback control; these are decorative outlines, not selectable vector text
 or a complete accessibility audit.
 System reduced-motion integration remains tracked separately in PAX-1048.
-In light mode, successive words cycle through cyan, magenta, and amber. The colored face is retained on CPU; on GPU a single column-sized instance of the oscilloscope’s two-pass `LedGlow` softens a brighter rim during each hold. No Radiance pass runs in this mode.
+In light mode, successive words cycle through cyan, magenta, and amber. The colored face is retained on CPU; on GPU a single column-sized instance of the standard two-pass `Glow` softens a brighter rim during each hold. No Radiance pass runs in this mode.
 
 In dark mode, the grayscale-to-white, unlit paints work on GPU and CPU. On GPU, the four
 selected letters also receive a restrained `Radiance` treatment: emitted-light

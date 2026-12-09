@@ -17,3 +17,7 @@ Enable the opt-in `shaders` Cargo feature on `pax-kit` or `pax-std`.
 - [shaders::pool_floor_surface](shaders/pool_floor_surface.md)
 - [shaders::radiance](shaders/radiance.md)
 - [shaders::rim_refraction](shaders/rim_refraction.md)
+- [shaders::brushed_steel](shaders/brushed_steel.md)
+- [shaders::glow](shaders/glow.md)
+- [shaders::sateen](shaders/sateen.md)
+- [shaders::snakeskin](shaders/snakeskin.md)

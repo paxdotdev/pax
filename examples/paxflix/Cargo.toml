@@ -9,8 +9,7 @@ default-run = "paxflix"
 title = "Paxflix"
 
 [dependencies]
-curtain-panel = { version = "0.39.2", path = "../fixtures/curtain-panel", default-features = false }
-pax-kit = { version = "0.39.2", path = "../../pax-kit" }
+pax-kit = { version = "0.39.2", path = "../../pax-kit", features = ["shaders"] }
 serde_json = "1"
 
 [lib]

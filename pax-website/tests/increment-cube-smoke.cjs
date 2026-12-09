@@ -33,18 +33,27 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
             for (const expected of [1, 2]) {
                 if (mobile) await page.touchscreen.tap(x, y);
                 else await page.mouse.click(x, y);
-                await page.waitForTimeout(1200); // Let the one-second roll land.
-                const centered = await page.locator('.native-leaf').filter({hasText: new RegExp('^' + expected + '$')})
-                    .evaluateAll((nodes, [x, y]) => nodes.some(node => {
+                // Sample after the one-second roll, not as the label crosses center in flight.
+                await page.waitForTimeout(1200);
+                await page.waitForFunction(([expected, x, y]) =>
+                    Array.from(document.querySelectorAll('.native-leaf')).some(node => {
+                        if (node.textContent.trim() !== String(expected)) return false;
                         for (let el = node; el; el = el.parentElement) {
                             if (Number(getComputedStyle(el).opacity) === 0) return false;
                         }
                         const r = node.getBoundingClientRect();
                         return r.width > 0 && r.height > 0
                             && Math.abs(r.left + r.width / 2 - x) < 3 && Math.abs(r.top + r.height / 2 - y) < 3;
-                    }), [x, y]);
-                assert(centered, 'the cube should settle on ' + expected + ' at its original center');
-                assert.equal(await prompt.count(), 0);
+                    }), [expected, x, y], {timeout: 6000});
+                // GPU keeps the invitation on the hidden opposite face for the
+                // first roll. The visitor must no longer see it at rest.
+                const visiblePrompt = await prompt.evaluateAll(nodes => nodes.some(node => {
+                    for (let el = node; el; el = el.parentElement) {
+                        if (Number(getComputedStyle(el).opacity) === 0) return false;
+                    }
+                    return node.getBoundingClientRect().width > 0;
+                }));
+                assert.equal(visiblePrompt, false);
             }
         } finally {
             await browser.close();

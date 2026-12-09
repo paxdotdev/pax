@@ -34,7 +34,7 @@ impl AuthoringSection {
                     ctx,
                     "authoring_content",
                     &self.content_height,
-                    &Property::new(0.0),
+                    &Property::new(crate::section_layout::SECTION_EDGE_PX),
                 ));
         }
     }
@@ -55,7 +55,7 @@ mod tests {
         assert!(!section.contains("<HeroCurtain"));
         assert!(!section.contains("<Impressionist"));
         assert!(!section.contains("<WetPane"));
-        assert!(section.contains("self.light_mode ? SiteTheme::ink(true) : BLACK"));
+        assert!(section.contains("<Rectangle class=\"site_ink\""));
         assert!(section.contains("id=authoring_intro"));
         assert!(section.contains("id=cube_stage"));
         assert!(section.contains("<ExampleHost"));

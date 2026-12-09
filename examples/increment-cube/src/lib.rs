@@ -1,8 +1,6 @@
 use pax_kit::*;
 use rand::Rng;
 extern crate self as increment_cube;
-pub mod brushed_steel;
-pub use brushed_steel::BrushedSteel;
 mod input;
 mod motion;
 
@@ -239,8 +237,6 @@ pub fn sources() -> Vec<ExampleSource> {
         ("increment.pax", "pax", include_str!("increment.pax")),
         ("lib.rs", "rust", include_str!("lib.rs")),
         ("motion.rs", "rust", include_str!("motion.rs")),
-        ("brushed_steel.wgsl", "wgsl", include_str!("brushed_steel.wgsl")),
-        ("brushed_steel.rs", "rust", include_str!("brushed_steel.rs")),
         ("input.rs", "rust", include_str!("input.rs")),
         ("lib.pax", "pax", include_str!("lib.pax")),
         ("Cargo.toml", "toml", include_str!("../Cargo.toml")),
