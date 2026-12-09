@@ -5,8 +5,10 @@
     <Group x={self.compact ? 14px : 18px} y=50% anchor_x=0px anchor_y=50%
         width={(SiteHeader::logo_width(self.compact))px} height={(SiteHeader::logo_height(self.compact))px}>
         if self.show_logo {
-            <NavLogo width=920.72px height=463.95px anchor=0% light_mode={self.light_mode}
-                scale={(SiteHeader::logo_height(self.compact) / 463.95 * 100)%}/>
+            <Link width=100% height=100% url="/" target=Target::Current>
+                <NavLogo width=920.72px height=463.95px anchor=0% light_mode={self.light_mode}
+                    scale={(SiteHeader::logo_height(self.compact) / 463.95 * 100)%}/>
+            </Link>
         } else {
             slot()
         }
