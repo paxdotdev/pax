@@ -16,10 +16,9 @@ passes in a quarter second. Pausing or changing speed preserves the pose.
 
 ## Use in another Pax app
 
-Depend on this crate with `default-features = false`, then import
-`snakeskin::Snakeskin` in the Rust module that owns your template. Its
-`pax-kit/shaders` dependency enables the shader path. The standalone
-fixture’s controls are behind the `demo` feature.
+Enable the `shaders` feature on `pax-kit` and use `pax_kit::*` in the Rust
+module that owns your template. The standard library provides `Snakeskin`;
+only this fixture's controls require its `demo` feature.
 
 ```pax
 <LightFrame width=100% height=480px>

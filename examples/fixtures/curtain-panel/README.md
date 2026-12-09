@@ -36,6 +36,6 @@ subtree capture and composite their output at the renderer’s backing density. 
 title with the decorative clock stopped.
 
 The [website hero curtain](../../../pax-website/src/hero_curtain.pax)
-imports `curtain_panel::Sateen` with the crate’s default features disabled. Its
+uses the standard `Sateen` component with `pax-kit/shaders` enabled. Its
 host binds a strip light to the logo sweep and drives `phase` separately with
-`advance_draft`. A hero-wide `LightFrame` lets the strip also light the glass buttons.
+`Sateen::advance_draft`. A hero-wide `LightFrame` lets the strip also light the glass buttons.

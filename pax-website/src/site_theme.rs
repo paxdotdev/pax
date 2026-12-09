@@ -82,7 +82,7 @@ impl SiteTheme {
     }
 
     pub fn action_amplitude(dark_face: bool, strength: f64) -> Option<f64> {
-        let (idle, active) = if dark_face { (0.18, 0.8) } else { (1.0, 2.2) };
+        let (idle, active) = if dark_face { (0.18, 0.4) } else { (1.0, 2.2) };
         Some(idle + (active - idle) * strength.clamp(0.0, 1.0))
     }
 
@@ -103,6 +103,19 @@ impl SiteTheme {
             opacity: Property::new(1.0.into()),
             ..surface
         }
+    }
+
+    pub fn wave_fill(dark_face: bool, gpu: bool, strength: f64, fallback: Option<Fill>) -> Fill {
+        let surface = if !gpu || !cfg!(feature = "app") {
+            fallback.unwrap_or_else(|| Self::action_surface(dark_face, gpu))
+        } else if dark_face {
+            Self::action_surface(true, true)
+        } else {
+            // Darken the floor, not the reflected light: wave crests can still reach white.
+            let level = (238.0 - 48.0 * strength.clamp(0.0, 1.0)) / 255.0;
+            Color::from_rgba_0_1([level, level, level, 1.0]).into()
+        };
+        Self::cta_fill(surface)
     }
 
     /// A narrow reflection on dark glass keeps the white label readable during the hero sweep.

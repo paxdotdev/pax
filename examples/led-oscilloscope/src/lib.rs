@@ -7,7 +7,6 @@ pub mod foreground;
 mod geometry;
 pub mod ink;
 pub mod knob;
-pub mod led_glow;
 mod message_editor;
 pub mod signature_pad;
 use display::{frequency_multiplier, Cell, Display, MAX_COLUMNS, ROWS};
@@ -15,7 +14,6 @@ pub use foreground::ForegroundInk;
 use geometry::disc;
 pub use ink::InkPoint;
 pub use knob::InstrumentKnob;
-pub use led_glow::LedGlow;
 pub use message_editor::MessageEditor;
 
 pax_kit::runnable! { root: crate::Example }

@@ -1,6 +1,5 @@
 use crate::{site_theme::ReducedMotion, GetStarted, SiteTheme};
 use pax_kit::*;
-use snakeskin::Snakeskin;
 
 #[pax]
 #[file("steerable_section.pax")]

@@ -315,7 +315,8 @@ not couple selected tabs or open state.
 For a lit source-tab outline, set `source_tab_rim=true` with `pax-kit/shaders`
 and the GPU renderer. Customize its face with `source_tab_fill`. Add
 `source_tab_pool_density={Some(1.7)}` for water or
-`source_tab_cloud_density={Some(3.4)}` for clouds. Keep text outside the effect.
+`source_tab_cloud_density={Some(3.4)}` for clouds. Either surface works with
+`source_tab_rim=false` when you want the texture without a lit outline. Keep text outside the effect.
 [ButtonRim](api/pax-std/reference/button_rim.md) provides the same effect for
 other controls, including amplitude, surface-only, and shared phase controls.
 See [CloudGlass](shaders-gpu-effects.md#cloudglass) for the cloud surface.

@@ -54,7 +54,7 @@ Effects such as Flashy and CloudGlass use scoped [scene lighting](drawing-stylin
 For custom WGSL filters, see [Writing a custom shader](#writing-a-custom-shader)
 and the [shader lighting API](api/pax-runtime-api/shader_effect.md#lighting).
 
-For examples of custom materials, explore the
+For interactive material studies, explore the
 [glass bricks](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/glass-bricks),
 [curtain panel](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/curtain-panel),
 and [rain pane](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/rain-pane)
@@ -419,16 +419,48 @@ Use a separate container around the intended source and pass the same light
 coordinates if both effects should share a light.
 See the [`RimRefraction` API reference](api/pax-std/shaders/rim_refraction.md).
 
+### Sateen, BrushedSteel, and Glow
+
+These standard containers use the same opt-in `shaders` feature as the filters above:
+
+```pax
+<LightFrame width=420px height=160px>
+    <BrushedSteel width=100% height=100% base_color=rgb(90,95,101) grain_strength=0.5>
+        <Rectangle width=100% height=100% corner_radius=12 fill=rgb(90,95,101)/>
+    </BrushedSteel>
+    <LightSource x=65% y=30% z=80px radius=500px intensity=1.5 color=WHITE/>
+</LightFrame>
+```
+
+- [BrushedSteel](api/pax-std/shaders/brushed_steel.md) uses the child's alpha as its silhouette. The default is silver;
+  `base_color` changes the metal without tinting its reflections. `grain_strength`
+  sets the contrast of the directional marks (0–2, default 1). The grain stays
+  still while scene lights or a rotating face move the highlight.
+- [Sateen](api/pax-std/shaders/sateen.md) generates an opaque rectangular cloth panel without capturing its
+  children. Set `body_color`, fold `spacing` in logical pixels, `depth`, `sheen`,
+  and `roughness`. A fixed `phase` gives stationary fabric under moving lights;
+  animate phase from 0 to 1 for one billow cycle. The shader owns no clock.
+  Supply a matching painted rectangle as its child for CPU rendering.
+- [Glow](api/pax-std/shaders/glow.md) puts a source-colored halo behind crisp GPU artwork. For example,
+  wrap an ellipse in `<Glow width=80px height=80px radius=8.0 strength=0.85>`.
+  Radius is the sampling reach in logical pixels (0–48); strength is 0–1.
+  Leave space for the halo at ancestor clip edges. CPU rendering shows the
+  original child without a halo. To migrate the oscilloscope's former
+  `LedGlow` recipe, use `radius = 0.72 × lamp pitch`.
+
+The curtain and increment-cube examples now use the standard containers rather
+than defining their shaders locally. Their lights, timers, and button handlers
+remain in the examples.
+
 ## Material examples
 
 ### Lighting a moving snakeskin panel
 
 The [snakeskin fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/snakeskin)
-exports `Snakeskin`. Its staggered scales move together as a bend travels along
+demonstrates the standard [Snakeskin](api/pax-std/shaders/snakeskin.md) component. Its staggered scales move together as a bend travels along
 the body. The inside rows bunch and the outer rows spread. A grazing light
-catches different scale crowns as the flank turns. Add the fixture crate as a
-path dependency with default features disabled and import `snakeskin::Snakeskin`
-in your component module.
+catches different scale crowns as the flank turns. Enable `pax-kit/shaders`
+and use `pax_kit::*` in your component module; no fixture dependency is needed.
 
 ```pax
 <LightFrame width=100% height=480px>

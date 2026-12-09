@@ -2,9 +2,14 @@
     @mouse_over=self.hover @mouse_out=self.leave
     @touch_start=self.press @touch_end=self.release @touch_cancel=self.cancel>
     slot(0)
+    if @gpu && self.dark_face && self.strength > 0.0 {
+        <Rectangle y=50% width=100% height={100% - (self.face_inset)px} corner_radius={self.face_radius}
+            fill=rgb(12, 17, 22) opacity={0.5 * self.strength} _raycastable=false/>
+    }
     <ButtonRim y=50% width=100% height={100% - (self.face_inset)px} enabled=true surface_only=true
         pool_density={SiteTheme::action_density(self.dark_face)}
         pool_amplitude={SiteTheme::action_amplitude(self.dark_face, self.strength)}>
-        slot(1)
+        <Rectangle width=100% height=100% corner_radius={self.face_radius} stroke={self.face_strokes}
+            fill={SiteTheme::wave_fill(self.dark_face, @gpu, self.strength, self.fallback_fill)}/>
     </ButtonRim>
 </Link>

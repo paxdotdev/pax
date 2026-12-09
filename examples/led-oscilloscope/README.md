@@ -105,11 +105,10 @@ second.
 `ForegroundInk` in `foreground.rs` colors the white foreground in one full-resolution
 shader pass. Its row or column address matches the display buffer, including message
 wraparound. Saturation and scrolling change uniforms without creating a path
-for every rainbow color. The colored foreground then enters `LedGlow` with the
+for every rainbow color. The colored foreground then enters `Glow` with the
 wave paths, so the halo follows the lamp colors.
 
-`LedGlow` in `led_glow.rs` is an example-owned shader primitive using Pax's
-experimental shader API. It captures only the lit paths, blurs them horizontally
+`Glow` comes from the Pax standard shader library. It captures only the lit paths, blurs them horizontally
 at half resolution, then blurs vertically and composites the original crisp
 bulbs over the halo at full resolution. Both passes use a fixed nine-tap kernel.
 Faint stationary grain modulates the halo, so moving light reveals texture
@@ -117,9 +116,9 @@ without another animation clock. Off lamps, the cabinet, and native controls
 stay outside the capture. LED occupancy remains binary. Together, foreground
 coloring and glow use three filter passes per effect tile, plus their subtree captures.
 
-Adjust `strength` on `LedGlow` in `lib.pax` (0–1; initially 0.85) to compare the
+Adjust `strength` on `Glow` in `lib.pax` (0–1; initially 0.85) to compare the
 appearance; zero returns the original image but still mounts the filter.
-`pitch` scales the halo with the bulbs. The capture bounds and sampling support
+The glow radius is 0.72 times the lamp pitch. The capture bounds and sampling support
 stay fixed while the content animates, allowing the renderer to reuse its
 shader pipelines and textures. Changed LED geometry still needs capture and
 filter work; this is not a claim that animation is free. Offscreen suspension

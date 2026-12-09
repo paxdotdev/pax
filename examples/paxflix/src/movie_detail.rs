@@ -2,7 +2,6 @@
 
 use crate::Movie;
 use crate::{CinemaTheme, FilmArtwork};
-use curtain_panel::{advance_draft, Sateen, DEFAULT_DRAFT_SPEED};
 use pax_kit::pax_engine::api::cursor::CursorStyle;
 use pax_kit::*;
 
@@ -36,11 +35,11 @@ impl MovieDetail {
     }
 
     pub fn billow(&mut self, ctx: &NodeContext) {
-        advance_draft(
+        Sateen::advance_draft(
             ctx,
             &self.cloth_last_ms,
             &self.cloth_phase,
-            DEFAULT_DRAFT_SPEED,
+            Sateen::DEFAULT_DRAFT_SPEED,
         );
     }
 

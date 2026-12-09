@@ -1,14 +1,14 @@
-use pax_kit::pax_engine::pax_runtime::{
-    BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
-};
-use pax_kit::*;
+use pax_engine::*;
+use pax_runtime::api::*;
+use pax_runtime::{BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs};
 use std::rc::Rc;
 
 /// A panel of gathered cloth. The shader supplies its uniform body colour.
 /// The host supplies a cyclic phase and scoped Pax lights.
 #[pax]
+#[engine_import_path("pax_engine")]
 #[custom(Default)]
-#[primitive("curtain_panel::sateen::SateenInstance")]
+#[primitive("pax_std::shaders::sateen::SateenInstance")]
 pub struct Sateen {
     /// Opaque cloth tint, independent of the lights. Defaults to black sateen.
     pub body_color: Property<Color>,
@@ -94,6 +94,32 @@ static IDENTITY_HALF: ShaderProgram = program(
 );
 
 impl Sateen {
+    /// Playback speed used by the fixture and website for the passive side draft.
+    pub const DEFAULT_DRAFT_SPEED: f64 = 1.95;
+
+    /// Advance the cyclic cloth phase at the fixture’s desktop or compact cadence.
+    /// Initialize `last_ms` when the visible clock mounts to resume the held pose.
+    pub fn advance_draft(
+        ctx: &NodeContext,
+        last_ms: &Property<f64>,
+        phase: &Property<f64>,
+        speed: f64,
+    ) {
+        let now = ctx.elapsed_time_millis() as f64;
+        let elapsed = now - last_ms.get();
+        let hz = if ctx.viewport.get().width < 700. {
+            30.
+        } else {
+            60.
+        };
+        if elapsed >= 100. || elapsed < 0. {
+            last_ms.set(now);
+        } else if elapsed >= 1000. / hz - 1. {
+            last_ms.set(now);
+            phase.set((phase.get() + speed * elapsed / 11000.).rem_euclid(1.));
+        }
+    }
+
     /// The tuned starting pose, in turns of the draft cycle.
     pub const INITIAL_PHASE: f64 = 0.16;
 

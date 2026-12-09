@@ -119,8 +119,8 @@ impl Example {
                     red,
                     green,
                     blue,
-                    intensity: 4.,
-                    radius_percent: 57.,
+                    intensity: 1.4,
+                    radius_percent: 89.,
                 })
                 .collect(),
         );
@@ -129,13 +129,12 @@ impl Example {
         self.pointer_x.set(0.65);
         self.pointer_y.set(0.25);
         self.depth.set(95.);
-        self.brick_size_percent.set(100.);
-        self.rear_speed.set(1.);
-        let glass = GlassBricks::default();
-        self.thickness.set(glass.thickness.get());
-        self.roughness.set(glass.roughness.get());
-        self.inner_bezel.set(glass.inner_bezel.get());
-        self.outer_bezel.set(glass.outer_bezel.get());
+        self.brick_size_percent.set(175.);
+        self.rear_speed.set(3.5);
+        self.thickness.set(0.70);
+        self.roughness.set(0.31);
+        self.inner_bezel.set(0.25);
+        self.outer_bezel.set(0.40);
         self.front.set(true);
         self.rear.set(true);
         self.playing.set(true);

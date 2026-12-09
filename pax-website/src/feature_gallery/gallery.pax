@@ -385,7 +385,7 @@
             </MarqueeCarousel>
         </Group>
     </Stacker>
-    <Rectangle class="gallery_bg" width=100% height=100%/>
+    <Rectangle class="site_ink" width=100% height=100%/>
 </Group>
 
 @settings {
@@ -397,9 +397,6 @@
         outline: {paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
         style: {font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"} font_size: 12px fill: {SiteTheme::paper(self.light_mode)}
             align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
-    }
-    .gallery_bg {
-        fill: {paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}
     }
     .gallery_rule {
         fill: {paint: rgba(252, 249, 242, 32), material: {Material::unlit()}}

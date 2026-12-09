@@ -24,11 +24,12 @@
                     <IncrementCube width=100% height=100% count=bind:self.cube_count/>
                 </ExampleHost>
             }
+            <Rectangle id=cube_stage_bg width=100% height=100% layout_role=LayoutRole::Breakout
+                z={@gpu ? -400px : 0px} fill={self.light_mode ? WHITE : BLACK} _raycastable=false/>
         </Stacker>
     </Stacker>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
-    <Rectangle width=100% height=100% z={@gpu ? -400px : 0px} _raycastable=false
-        fill={paint: {self.light_mode ? SiteTheme::ink(true) : BLACK}, material: {Material::unlit()}}/>
+    <Rectangle class="site_ink" width=100% height=100% z={@gpu ? -401px : 0px} _raycastable=false/>
 </LightFrame>
 
 @defaults {

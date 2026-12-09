@@ -601,7 +601,7 @@ preference. See [motion choices](animation-motion.md#paths-interaction-and-motio
   path="led-oscilloscope"
   title="LED Oscilloscope"
   height="520"
-  files="src/lib.pax,src/lib.rs,src/foreground.rs,src/led_glow.rs,src/display.rs,src/font.rs,src/knob.pax,src/knob.rs,src/geometry.rs">
+  files="src/lib.pax,src/lib.rs,src/foreground.rs,src/display.rs,src/font.rs,src/knob.pax,src/knob.rs,src/geometry.rs">
 </pax-example>
 
 ## Lighting and materials
