@@ -628,6 +628,42 @@ The captures use `NativeImage` and live in `assets/paxflix/`; their README recor
 their native/browser origins and regeneration commands. Device switching is not
 implemented in this version.
 
+### Benchmarking first poster exposure
+
+From the repository root, point the benchmark at a served release build of this website.
+It requires `uv`, installed Google Chrome, and hardware graphics. Use a fresh output directory for each run.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-sweep-01 --card-entrances off
+```
+
+The benchmark opens a fresh Chrome session at 1280 × 760 with device scale factor 2.
+Once the first fourteen shelf hosts exist, it films a fast vertical wheel sweep and an immediate return to an earlier shelf.
+A narrow ruler identifies the scroll position in Chrome’s sampled compositor frames.
+After the gesture it revisits the same positions and compares the four visible poster interiors on each exposed shelf with their settled artwork.
+
+Use `--card-entrances off` for the current full-window website route, or `on` when testing a build with entrances enabled. The option labels the capture. Omitting it records `unknown`.
+
+The scorer considers a poster recognizable when its interior has more than 0.80 correlation with the settled crop and more than 30% of its settled contrast. The same criteria apply on first entry and return. The main fields in `report.json` are:
+
+| Field | Reading |
+| --- | --- |
+| `exposures` | Each shelf’s recognizable poster count on its first sampled frame and at any time during that visit. Each poster records milliseconds from filmed entry to first recognition. Zero means visible on entry, and null means it missed the entire sampled visit. |
+| `previouslySeenOnReturn` | Of the returning posters actually seen on the forward sweep, how many appeared immediately and how many had appeared by the end. Per-poster `seenForward` and recovery times are in the return exposure. |
+| `missingAreaTimePercent` | Percentage of sampled poster-interior area × time missing in each direction. A clipped shelf contributes only its scored crop. Each frame contributes until the next sample. The existing `forwardMissingPercent` weights each scored poster equally. |
+| `motionSampleGaps` | Count of intervals above the 120 Hz budget (8.33 ms) and p95 interval between recorded frames during the gesture. These measure screencast cadence. They do not measure display refresh rate or prove a missed presentation. |
+| `coverage` | Decoded versus sampled frames, and shelf entries sampled at the expected first pose versus planned entries in each direction. A missing pose or unreadable ruler leaves an incomplete report with coverage and exits unsuccessfully. |
+
+The report also retains the time from reverse wheel input until all returning posters appear. Tile submission and publication times are joined by surface ID, generation, content revision, and submission serial relative to filmed shelf exposure. These receipts identify work on a tile. The poster crops show whether its artwork reached the recording.
+
+To recompute the frame scores and report from saved images without opening Chrome, run:
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py --rescore /tmp/paxflix-sweep-01
+```
+
+The raw film, reference images, timestamps and surface trace can be reused across scorer changes. Captures made before the entrance label was introduced report `unknown`. Compare multiple runs on the same hardware, browser version and entrance setting. Include incomplete recordings alongside scores.
+
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
