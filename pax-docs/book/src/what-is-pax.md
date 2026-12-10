@@ -32,22 +32,23 @@ For example, a Rust handler can load data and update a property, while a
 template expression derives the label or color to display. Read the template
 and Rust file together to understand a component's behavior.
 
-## Try it: Living Quilt
+## Try it: Increment Cube
 
-Living Quilt is an expressive showcase, available through
-`pax-cli create my-quilt --example=living-quilt`. Move the pointer to
-shift its light, click or tap the quilt to send a wave of color through the
-tiles, and click the Pax card to replay its entrance. The scene combines
-responsive components, Rust-driven motion, lighting, and feathered alpha masks.
-The GPU renderer adds lighting. The CPU renderer supports the color-reveal
-masks and draws the tiles without lighting.
+Click or tap the cube with the pink tag. It rolls and lands on **1**. Tap again before it settles:
+each tap adds one to the count and winds up the roll. Without GPU rendering,
+the same interaction updates a flat silver counter.
 
-<pax-example path="living-quilt" title="Living Quilt" height="640" files="src/lib.pax,src/lib.rs,src/quilt_scene.pax,src/logo_card.pax,src/wave.rs"></pax-example>
+<pax-example path="increment-cube" title="Increment Cube" height="540" files="src/increment.pax,src/lib.rs,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/lib.pax"></pax-example>
 
-The source tabs show how those parts fit together. For a smaller first project,
-`pax-cli create my-app` starts with Pax Logo: a logo, slider, and buttons.
-[Getting Started](getting-started.md#make-a-first-edit) walks through editing
-that simpler scene.
+Open `src/increment.pax` to see how one template describes all six faces.
+Each face reads its label from state; the cube reads its rotation from state,
+too. In `src/lib.rs`, the Rust handler increments the count and starts the roll.
+The template doesn't need a separate instruction to redraw.
+
+<a id="try-it-living-quilt"></a>
+
+For a layered scene that uses the same authoring model, try
+[Living Quilt in Compositing & Effects](compositing-effects.md#living-quilt).
 
 ## The Pax authoring loop
 
@@ -115,6 +116,12 @@ clipping, masking, and styling limits, described in
 bring these parts to the screen.
 
 ## Why choose Pax?
+
+Pax draws on HTML, XAML, and React for the idea that an interface can be
+described in terms of its parts. Visual Basic and Delphi are touchstones for
+how directly a control can connect to code. Flash and the Nintendo
+Entertainment System are influences for a different reason: an interaction
+can be worth making for the way it moves, sounds, or feels.
 
 The language is designed for ambitious user interfaces. Structure, reactive formulas,
 units, event bindings, conditional settings, and declarative motion live close

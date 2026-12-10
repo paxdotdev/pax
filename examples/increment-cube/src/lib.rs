@@ -11,6 +11,10 @@ pax_kit::runnable! { root: crate::Example }
 pub struct Example {}
 
 #[pax]
+#[file("invitation_tag.pax")]
+pub struct InvitationTag {}
+
+#[pax]
 pub struct CubeFace {
     pub side: CuboidSide,
     pub label: String,
@@ -43,10 +47,7 @@ impl IncrementCube {
         let count = self.count.clone();
         let deps = [count.untyped()];
         self.count_font_size.replace_with(LocalProperty::computed(
-            move || match count.get() {
-                0 => 46.0,
-                n => (270.0 / n.to_string().len() as f64).min(106.0),
-            },
+            move || (270.0 / count.get().to_string().len() as f64).min(106.0),
             &deps,
         ));
         self.pulse.set(1.0);
@@ -235,6 +236,7 @@ impl IncrementCube {
 pub fn sources() -> Vec<ExampleSource> {
     [
         ("increment.pax", "pax", include_str!("increment.pax")),
+        ("invitation_tag.pax", "pax", include_str!("invitation_tag.pax")),
         ("lib.rs", "rust", include_str!("lib.rs")),
         ("motion.rs", "rust", include_str!("motion.rs")),
         ("input.rs", "rust", include_str!("input.rs")),

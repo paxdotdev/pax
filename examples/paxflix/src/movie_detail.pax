@@ -14,7 +14,7 @@
                 y={(view_width > 650 && view_height < 620) ? (50% - 140px) : (100% - 320px)}
                 width={(view_width > 650 && view_height < 620) ? (60% - 20px) : (100% - 40px)}
                 height={(view_width > 650 && view_height < 620) ? 280px : 300px}>
-                <Text class=["eyebrow", "detail_heading"] width={(view_width > 650 && view_height < 620) ? (100% - 60px) : 100%} height=18px>Paxflix / FEATURE</Text>
+                <Text class=["eyebrow", "detail_heading"] width={(view_width > 650 && view_height < 620) ? (100% - 60px) : 100%} height=18px>Paxflix | FEATURE</Text>
                 <Text class=["film_title", "detail_heading"] anchor=0% y=24px width=100% height=52px>{movie.title}</Text>
                 <Text class=["label", "detail_metadata"] anchor=0% y={(view_width > 650 && view_height < 620) ? 70px : 80px} width=100%
                     height=22px>{movie.year + "   ·   " + movie.rating + "   ·   " + movie.runtime}</Text>

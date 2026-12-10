@@ -60,8 +60,7 @@
             <ExampleHost class="site_source_tab" width=100% height={(self.hero_span)px} title="Build user interfaces" sources={self.hero_sources}
                 drawer_open=bind:self.hero_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.hero_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <HeroSection light_mode=bind:self.light_mode content_height=bind:self.hero_height headline_cap_top=bind:self.headline_cap_top scroll_y=bind:self.scroll_y radiance_enabled=true
-                    exit_progress={self.hero_exit}/>
+                <HeroSection light_mode=bind:self.light_mode content_height=bind:self.hero_height scroll_y=bind:self.scroll_y radiance_enabled=true/>
             </ExampleHost>
             <AuthoringSection id=authoring_row light_mode={self.light_mode} width=100% height={(self.authoring_span)px} content_height=bind:self.authoring_height
                 sources={self.authoring_sources} selected_source=bind:self.authoring_source_selected
@@ -71,27 +70,27 @@
                 selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height scene_progress={self.runtime_progress}/>
             </ExampleHost>
-            <ExampleHost id=gallery_row class="site_source_tab" width=100% height={(Math::max(760, self.gallery_height))px} title="Simple meets powerful"
+            <ExampleHost id=gallery_row class="site_source_tab" width=100% height={(Math::max(@viewport.height, Math::max(760, self.gallery_height)))px} title="Simple meets powerful"
                 sources={self.feature_gallery_sources} drawer_open=bind:self.gallery_source_open
                 inline_source_viewer={!self.compact_sources} selected_source=bind:self.gallery_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <FeatureGallery light_mode={self.light_mode} content_height=bind:self.gallery_height outer_scroll_y={self.scroll_y}/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.steerable_height))px} title="Delightfully steerable" sources={self.steerable_sources}
+            <ExampleHost class="site_source_tab" width=100% height={(Math::max(@viewport.height, self.steerable_height))px} title="Delightfully steerable" sources={self.steerable_sources}
                 drawer_open=bind:self.steerable_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <SteerableSection light_mode={self.light_mode} content_height=bind:self.steerable_height/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.open_source_height))px} title="A love letter to the pixel"
+            <ExampleHost class="site_source_tab" width=100% height={(Math::max(@viewport.height, self.open_source_height))px} title="A love letter to the pixel"
                 sources={self.open_source_sources} drawer_open=bind:self.open_source_source_open
                 inline_source_viewer={!self.compact_sources} selected_source=bind:self.open_source_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <OpenSourceSection light_mode={self.light_mode} content_height=bind:self.open_source_height/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(400, self.resource_height))px} title="Get started" sources={self.resource_sources}
+            <ExampleHost class="site_source_tab" width=100% height={(Math::max(1.5 * @viewport.height, self.resource_height))px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height bottom_gap={self.headline_cap_top}/>
+                <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height/>
             </ExampleHost>
         </Stacker>
     </Scroller>

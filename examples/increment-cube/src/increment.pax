@@ -1,50 +1,47 @@
-if @gpu {
-    <Group id=stage x=50% y=50%>
-        <Cuboid id=cube fill=[]
-            @mouse_over=self.hover @mouse_out=self.leave
-            @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
-            @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
+<Group id=counter
+    @mouse_over=self.hover @mouse_out=self.leave
+    @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
+    @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
+    if @gpu {
+        <Cuboid id=cube fill=[]>
             for face in self.faces {
                 <CuboidFace width=100% height=100% side={face.side}>
-                    <Text class="count" wrap=false opacity={face.label_opacity}
-                        x=50% y=50% scale={(self.count == 1 && face.label == "2" ? 46 / self.count_font_size * 100 : 100)%}>{self.count <= 1 && face.label == "2" ? (@mobile ? "TAP" : "CLICK") : face.label}</Text>
+                    if self.count < 2 && face.side == CuboidSide::Back {
+                        <InvitationTag width=100% height=100% opacity={face.label_opacity}/>
+                    } else {
+                        <Text class="count" wrap=false opacity={face.label_opacity}>{face.label}</Text>
+                    }
                     <BrushedSteel width=100% height=100%>
                         <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
                     </BrushedSteel>
                 </CuboidFace>
             }
         </Cuboid>
-    </Group>
-} else {
-    <Group id=fallback x=50% y=50%
-        @mouse_over=self.hover @mouse_out=self.leave
-        @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
-        @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
-        <Text class="count">{self.count == 0 ? (@mobile ? "TAP" : "CLICK") : self.count}</Text>
+    } else {
+        if self.count == 0 {
+            <InvitationTag width=100% height=100%/>
+        } else {
+            <Text class="count">{self.count}</Text>
+        }
         <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
-    </Group>
-}
+    }
+</Group>
 
 @settings {
     @mount: mount
     @tick: tick
-    #stage {
-        width: 400px  height: 400px
-        scale: {(self.scale)%}
+    #counter {
+        x: 50%  y: 50%  width: 210px  height: 210px
+        scale: {(self.scale * self.pulse)%}
         layout_role: LayoutRole::Breakout
     }
     #cube {
         // The resting face sits just above the UI plane, beneath a host pointer light.
         x: 50%  y: 50%  z: -88px
         width: 210px  height: 210px  depth: 210px
-        scale: {(self.pulse * 100)%}
         rotate_x: {(self.rotation_x)deg}
         rotate_y: {(self.rotation_y)deg}
         rotate: {(self.rotation_z)deg}
-    }
-    #fallback {
-        width: 210px  height: 210px
-        scale: {(self.scale * self.pulse)%}
     }
     .count {
         width: 100%  height: 100%

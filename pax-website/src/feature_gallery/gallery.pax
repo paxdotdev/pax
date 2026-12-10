@@ -1,7 +1,8 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
-    <Stacker id=gallery_content y=80px width=100% autosize=true gutter=30px
-        sizes={self.compact ? [None, Some(546px)] : [None, Some(522px)]}>
+    // Reserve the rail height, including 36px of card insets and 12px of scroller chrome.
+    <Stacker id=gallery_content y=50% anchor_y=50% width=100% autosize=true gutter=30px
+        sizes={self.compact ? [None, Some(645.6px)] : [None, Some(616.8px)]}>
         <Stacker x=50% width={self.compact ? (100% - 48px) : 88%} autosize=true gutter=18px anchor_x=50%>
             <Group width=100% autosize=true>
                 ///@reader.h2
@@ -33,7 +34,7 @@
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="harbor"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="SPACE / 3D" title="Perspective and animatable cameras"
+                    category="SPACE | 3D" title="Perspective and animatable cameras"
                     summary="Animate camera position and zoom without changing layout. In perspective, nearby objects appear larger and move farther across the view as the camera pans."
                     docs_label="CAMERAS" docs_url="https://docs.pax.dev/2d-and-3d.html#controlling-the-root-camera">
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="theater"/>
@@ -81,7 +82,7 @@
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="mesh"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="3D-transformed forms" editable_art=true
+                    category="NATIVE | PLATFORM" title="3D-transformed forms" editable_art=true
                     summary="Apply 3D transforms to native form controls. Text fields remain editable, and the caret and selection stay aligned with the field."
                     docs_label="SPATIAL TRANSFORMS" docs_url="https://docs.pax.dev/2d-and-3d.html#add-depth-to-a-flat-interface">
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="tag"/>
@@ -138,7 +139,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="theme"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Native Scrolling"
+                    category="NATIVE | PLATFORM" title="Native Scrolling"
                     summary="Move Pax-rendered scenes and projected native content through one- or two-axis platform scroll regions with clipping and rounded masks."
                     docs_label="SCROLLER API" docs_url="https://docs.pax.dev/api/pax-std/core/scroller.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="scroll"/>
@@ -151,7 +152,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="materials"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Accelerometer & Gyro"
+                    category="NATIVE | PLATFORM" title="Accelerometer & Gyro"
                     summary="Bind device orientation and acceleration directly into reactive expressions; mobile WebKit permission remains an app-owned user gesture."
                     docs_label="BUILT-IN GLOBALS"
                     docs_url="https://docs.pax.dev/data-binding-expressions.html#built-in-globals">
@@ -197,7 +198,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="autosize"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="Declarative Routing"
+                    category="RUNTIME | APPLICATION" title="Declarative Routing"
                     summary="Declare routes in your template. A parent route can capture a parameter and pass the remaining path to a nested router."
                     docs_label="ROUTING GUIDE" docs_url="https://docs.pax.dev/routing.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="route"/>
@@ -217,7 +218,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="interrupt"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Scroll Snapping"
+                    category="NATIVE | PLATFORM" title="Scroll Snapping"
                     summary="Declare horizontal or vertical snap anchors that map to native scroll endpoints, with Carousel providing paged composition and keyboard navigation."
                     docs_label="CAROUSEL API" docs_url="https://docs.pax.dev/api/pax-std/layout/carousel.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="snap"/>
@@ -236,7 +237,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="lighting"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Photo Picker"
+                    category="NATIVE | PLATFORM" title="Photo Picker"
                     summary="Open the platform photo picker from slotted Pax content and receive the selected image through a typed event."
                     docs_label="PHOTO PICKER"
                     docs_url="https://docs.pax.dev/user-interface-controls.html#photopicker">
@@ -294,7 +295,7 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="clip"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="Transform-Aware Coordinates"
+                    category="RUNTIME | APPLICATION" title="Transform-Aware Coordinates"
                     summary="Convert window-space mouse and touch points into a node's normalized local coordinates through its full transform chain."
                     docs_label="EVENT HANDLING" docs_url="https://docs.pax.dev/event-handling-rust.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="coordinates"/>
@@ -307,38 +308,38 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="format"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="Computed Properties"
+                    category="RUNTIME | APPLICATION" title="Computed Properties"
                     summary="Build typed derived state in Rust's reactive property graph when template expressions are not the right ownership boundary."
                     docs_label="COMPUTED PROPERTIES"
                     docs_url="https://docs.pax.dev/state-properties.html#computed-properties">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="computed"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Touch Capture"
+                    category="NATIVE | PLATFORM" title="Touch Capture"
                     summary="Keep move, end, and cancel events routed through the subtree that won touch start, even when the finger leaves its bounds."
                     docs_label="EVENT HANDLING" docs_url="https://docs.pax.dev/event-handling-rust.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="touch_capture"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="TEXT / MEDIA" title="Hosted Fonts"
+                    category="TEXT | MEDIA" title="Hosted Fonts"
                     summary="Define a font by family, URL, style, and weight, then reuse it across text styles."
                     docs_label="FONT VALUES" docs_url="https://docs.pax.dev/text-fonts-images.html#font-values">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="fonts"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="TEXT / MEDIA" title="Reactive Image Sources"
+                    category="TEXT | MEDIA" title="Reactive Image Sources"
                     summary="Bind asset paths or URL-backed image sources to state so rendered imagery can change without imperative host-element management."
                     docs_label="IMAGE SOURCES" docs_url="https://docs.pax.dev/text-fonts-images.html#image-sources">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="moon"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="History-Aware Links"
+                    category="RUNTIME | APPLICATION" title="History-Aware Links"
                     summary="Same-origin links participate in browser history. Back and Forward revisit existing entries; following a new link after Back replaces the forward history."
                     docs_label="ROUTES AND HISTORY" docs_url="https://docs.pax.dev/routing.html#routes-and-history">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="tickets"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="Subscriptions & Effects"
+                    category="RUNTIME | APPLICATION" title="Subscriptions & Effects"
                     summary="Subscribe Rust side effects to property changes while keeping ordinary derived values inside Pax's deterministic reactive graph."
                     docs_label="SUBSCRIPTIONS" docs_url="https://docs.pax.dev/state-properties.html#subscriptions-and-effects">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="bell"/>
@@ -370,13 +371,13 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="guidebook"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="NATIVE / PLATFORM" title="Custom Cursors"
+                    category="NATIVE | PLATFORM" title="Custom Cursors"
                     summary="Select familiar platform cursor shapes declaratively for mouse-capable interfaces while touch-first targets simply ignore the affordance."
                     docs_label="CURSOR API" docs_url="https://docs.pax.dev/api/pax-runtime-api/cursor.html">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="cursors"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
-                    category="RUNTIME / APPLICATION" title="Project Metadata"
+                    category="RUNTIME | APPLICATION" title="Project Metadata"
                     summary="Set title, icon, favicon, bundle identifier, Apple development team, and Info.plist additions from Cargo package metadata."
                     docs_label="PROJECT METADATA"
                     docs_url="https://docs.pax.dev/getting-started.html#project-metadata">

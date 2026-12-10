@@ -6,7 +6,11 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
     <ImportSettings>
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
-    <Stacker id=hero_content x=50% y=24px width={self.compact ? (100% - 48px) : 88%} autosize=true autosize_x=false autosize_y=true 
+    if self.lift_snippet >= 1.0 {
+        <EventBlocker width=100% height=100%/>
+    }
+    <Stacker id=hero_content x=50% y={(24 + (self.content_height > 0 ? Math::max(0, @viewport.height - self.content_height) * 0.5 : 0))px}
+        width={self.compact ? (100% - 48px) : 88%} autosize=true autosize_x=false autosize_y=true
         direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal} gutter={self.compact ? 32px : 6%} 
         sizes={self.compact ? [] : [Some(28%), None]}>
         ///@reader.ignore
@@ -23,7 +27,8 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
                         color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} style={fill: TRANSPARENT}
                         @button_click=self.replay_logo/>
                 }
-                <SiteLogo id=hero_logo light_mode={self.light_mode} class="hero_sweep" width=100% height=100% progress={self.logo_progress}
+                <SiteLogo id=hero_logo
+                    opacity={1.0 - self.lift_logo} transform={HeroSection::lift(self.lift_logo, 14.0)} light_mode={self.light_mode} class="hero_sweep" width=100% height=100% progress={self.logo_progress}
                     radiance_enabled={self.radiance_enabled}
                     @viewport_proximity_change=self.logo_visibility/>
                 </Group>
@@ -31,18 +36,24 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
         </Group>
         <Stacker y={self.compact ? 0px : 56px} width=100% autosize=true gutter=26px>
             <Group width=100% height={(self.font_px * 2.52)px}>
-                <RotatingHeadline light_mode={self.light_mode} id=hero_heading width=100% height=100% font_px={self.font_px}
-                    playing={self.exit_progress < 100} theme_replay_pending={self.theme_replay_pending}/>
+                <RotatingHeadline light_mode={self.light_mode} id=hero_heading
+                    opacity={1.0 - self.lift_heading} transform={HeroSection::lift(self.lift_heading, 14.0)} width=100% height=100% font_px={self.font_px}
+                    playing={self.reduced_motion ? self.scroll_y < self.content_height : self.lift_heading < 1.0} theme_replay_pending={self.theme_replay_pending}/>
             </Group>
             <Stacker width=100% autosize=true gutter=12px>
-                <Text class="hero_copy" width=100%>Declare UIs in Pax and write logic in Rust.</Text>
-                <Text class="hero_copy" width=100%>Ship to native mobile, desktop, and web from a single codebase.</Text>
+                <Text id=hero_declare
+                    opacity={1.0 - self.lift_declare} transform={HeroSection::lift(self.lift_declare, 12.0)} class="hero_copy" width=100%>Declare UIs in Pax and write logic in Rust.</Text>
+                <Text id=hero_ship
+                    opacity={1.0 - self.lift_ship} transform={HeroSection::lift(self.lift_ship, 12.0)} class="hero_copy" width=100%>Ship to native mobile, desktop, and web from a single codebase.</Text>
             </Stacker>
             <Stacker width=100% height=56px direction=StackerDirection::Horizontal gutter=12px>
-                <GlassAction light_mode={self.light_mode} width=100% height=100% label="Get Started" url="https://docs.pax.dev/getting-started/" primary=true/>
-                <GlassAction light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
+                <GlassAction id=hero_start
+                    opacity={1.0 - self.lift_start} transform={HeroSection::lift(self.lift_start, 10.0)} light_mode={self.light_mode} width=100% height=100% label="Get Started" url="https://docs.pax.dev/getting-started/" primary=true/>
+                <GlassAction id=hero_github
+                    opacity={1.0 - self.lift_github} transform={HeroSection::lift(self.lift_github, 10.0)} light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
             </Stacker>
-            <GetStarted light_mode={self.light_mode} width=100% height={(self.get_started_height)px} ai=false placement="hero"
+            <GetStarted id=hero_snippet
+                    opacity={1.0 - self.lift_snippet} transform={HeroSection::lift(self.lift_snippet, 8.0)} light_mode={self.light_mode} width=100% height={(self.get_started_height)px} ai=false placement="hero"
                 content_height=bind:self.get_started_height/>
         </Stacker>
     </Stacker>
@@ -62,7 +73,7 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
     .hero_copy {
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: {self.compact ? 16px : 18px}
+            font_size: {self.compact ? 19.2px : 21.6px}
             fill: {SiteTheme::muted(self.light_mode)}
             align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left
@@ -70,52 +81,60 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
     }
 }
 
+// Clock 400 (80%) is the top of the snippet reaching the viewport edge.
+// The two CTAs start separately but share an exit edge.
 @timeline departure {
-    duration: 100,
-    playhead: {self.exit_progress},
+    duration: 500,
+    playhead: {self.exit_playhead},
     loop: false,
-    #hero_heading {
-        x: {
-            0%: 0px, Linear,
-            30%: 0px, InOutQuad,
-            100%: 14px,
-        }
+    self {
+        lift_heading: { 0%: 0, Linear, 24%: 1, }
+        lift_declare: { 0%: 0, Hold, 11%: 0, Linear, 39%: 1, }
+        lift_ship: { 0%: 0, Hold, 18%: 0, Linear, 47%: 1, }
+        lift_start: { 0%: 0, Hold, 30%: 0, Linear, 65%: 1, }
+        lift_github: { 0%: 0, Hold, 36%: 0, Linear, 65%: 1, }
+        lift_snippet: { 0%: 0, Hold, 52%: 0, Linear, 100%: 1, }
     }
 }
 
+// The first 200ms are the replay light pickup; the normal reveal starts at 200ms.
 @timeline logo_light {
-    playhead: {self.playhead_ms},
-    duration: 2100ms,
+    playhead: {self.playhead_ms + 200.0},
+    duration: 2300ms,
     loop: false,
     self {
         logo_progress: {
-            0ms: 0, Linear,
-            1440ms: 1,
+            0ms: 0, Hold,
+            200ms: 0, Linear,
+            1640ms: 1,
         }
         intro_light_x: {
-            0ms: 70, OutQuad,
-            210ms: 137.23, Linear,
-            600ms: 354.7567, Linear,
-            810ms: 572.2833, Linear,
-            985ms: 789.81, OutQuad,
-            1440ms: 892.72, InQuad,
-            1960ms: 160, OutCubic,
-            2100ms: 28,
+            0ms: {self.return_light_x}, InOutQuad,
+            200ms: 70, OutQuad,
+            410ms: 137.23, Linear,
+            800ms: 354.7567, Linear,
+            1010ms: 572.2833, Linear,
+            1185ms: 789.81, OutQuad,
+            1640ms: 892.72, InQuad,
+            2160ms: 160, OutCubic,
+            2300ms: 28,
         }
         intro_light_y: {
-            0ms: 23.34, Hold,
-            210ms: 23.34, OutQuad,
-            600ms: 190, InOutQuad,
-            810ms: 210, InOutQuad,
-            985ms: 200, InOutQuad,
-            1440ms: 185, InQuad,
-            1960ms: 225, OutCubic,
-            2100ms: 233,
+            0ms: {self.return_light_y}, InOutQuad,
+            200ms: 23.34, Hold,
+            410ms: 23.34, OutQuad,
+            800ms: 190, InOutQuad,
+            1010ms: 210, InOutQuad,
+            1185ms: 200, InOutQuad,
+            1640ms: 185, InQuad,
+            2160ms: 225, OutCubic,
+            2300ms: 233,
         }
         light_brightness: {
-            0ms: 5, Hold,
-            1960ms: 5, OutCubic,
-            2100ms: 1.70,
+            0ms: {self.return_brightness}, InOutQuad,
+            200ms: 5, Hold,
+            2160ms: 5, OutCubic,
+            2300ms: 1.70,
         }
     }
 }

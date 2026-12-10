@@ -318,16 +318,21 @@ The capture includes space for the feathered edge. If it exceeds the renderer's
 texture-size limit, masked content is hidden and a diagnostic is reported.
 Vello CPU limits captures, including feathering, to 4096 pixels per dimension.
 
-Living Quilt uses `alpha=true feather=2.0` for its moving color waves. See the
-[live Living Quilt and its source](what-is-pax.md#try-it-living-quilt) for the
-complete two-child composition: a colored quilt followed by a Group of repeated
-animated paths that supplies the coverage.
-
 Nested alpha masks on the content multiply their coverage, while ordinary
 geometric clips further restrict the result. An empty or fully transparent
 alpha source hides all content. Alpha masking modulates individual canvas
 draws; it does not flatten the content into an isolated group before applying
 transparency.
+
+<a id="living-quilt"></a>
+
+**Try it: Living Quilt.** Click or tap the quilt to send a wave of color through
+the tiles. In `src/lib.pax`, the first child of the mask is the colored quilt.
+The second is a group of moving paths: their coverage reveals the quilt, and
+`feather=2.0` softens the wave's edge. The mask works with either renderer;
+the pointer-driven lighting requires the GPU.
+
+<pax-example path="living-quilt" title="Living Quilt" height="640" files="src/lib.pax,src/lib.rs,src/quilt_scene.pax,src/logo_card.pax,src/wave.rs"></pax-example>
 
 Alpha masks can reveal canvas content inside a Scroller, including a nested
 Scroller with intervening Frames or Masks. The source and content use the

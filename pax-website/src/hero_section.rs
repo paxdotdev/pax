@@ -2,6 +2,7 @@ use crate::{site_shell::LogoNavigation, GetStarted, GlassAction, HeroCurtain, Ro
 use pax_kit::*;
 
 #[pax]
+#[has_helpers]
 #[file("hero_section.pax")]
 pub struct HeroSection {
     pub light_mode: Property<bool>,
@@ -21,6 +22,9 @@ pub struct HeroSection {
     pub light_brightness: Property<f64>,
     pub idle_light_x: Property<f64>,
     pub idle_light_y: Property<f64>,
+    pub return_light_x: Property<f64>,
+    pub return_light_y: Property<f64>,
+    pub return_brightness: Property<f64>,
     pub _light_last_ms: Property<f64>,
     pub _vertical_padding: Property<f64>,
     pub logo_docked: Property<bool>,
@@ -39,7 +43,48 @@ pub struct HeroSection {
     pub _logo_was_docked: Property<bool>,
     pub _logo_return_pending: Property<bool>,
     pub scroll_y: Property<f64>,
-    pub exit_progress: Property<f64>,
+    pub exit_playhead: Property<f64>,
+    pub lift_logo: Property<f64>,
+    pub lift_heading: Property<f64>,
+    pub lift_declare: Property<f64>,
+    pub lift_ship: Property<f64>,
+    pub lift_start: Property<f64>,
+    pub lift_github: Property<f64>,
+    pub lift_snippet: Property<f64>,
+    pub reduced_motion: Property<bool>,
+}
+
+#[helpers]
+impl HeroSection {
+    // The snippet is the last child of the centered content stack. Clock 400
+    // is its top reaching the viewport edge; earlier beats are in scroll pixels.
+    // Stretch only the final beat when the AI tab makes the snippet taller.
+    pub fn exit_clock(scroll: f64, viewport: f64, content: f64, snippet: f64) -> f64 {
+        if scroll <= 0.0 || content <= 0.0 || snippet <= 0.0 {
+            return 0.0;
+        }
+        let snippet_top = content + (viewport - content).max(0.0) * 0.5
+            - HERO_BOTTOM_INSET - snippet;
+        let offset = scroll - snippet_top;
+        if offset < 0.0 {
+            (400.0 + offset).max(0.0)
+        } else {
+            400.0 + 100.0 * (offset / (snippet - 40.0).max(1.0)).min(1.0)
+        }
+    }
+
+    pub fn lift(progress: f64, growth_percent: f64) -> Transform2D {
+        // Resolve the pivot against the painted element, not the Stacker cell
+        // whose intrinsic size may depend on that same element.
+        let center = Some([Size::Percent(50.0.into()); 2]);
+        let eased = progress * (2.0 - progress);
+        Transform2D {
+            translate: center,
+            anchor: center,
+            scale: Some([Size::Percent((100.0 + growth_percent * eased).into()); 2]),
+            ..Default::default()
+        }
+    }
 }
 
 impl HeroSection {
@@ -53,6 +98,10 @@ impl HeroSection {
         self.settle = FrameSettle::default();
         self._height_bound.set(false);
         self.bind_layout(ctx);
+        if let Ok(reduced) = ctx.with_store(|motion: &mut crate::site_theme::ReducedMotion| motion.0.clone()) {
+            let deps = [reduced.untyped()];
+            self.reduced_motion.replace_with(LocalProperty::computed(move || reduced.get(), &deps));
+        }
         if let Ok(present) = ctx.with_store(|nav: &mut LogoNavigation| nav.hero_present.clone()) {
             present.local().set(true);
         }
@@ -91,13 +140,21 @@ impl HeroSection {
         let now = ctx.elapsed_time_millis() as f64;
         let elapsed = (now - self._last_ms.get()).max(0.0);
         self._last_ms.set(now);
+        let next = if self.reduced_motion.get() {
+            0.0
+        } else {
+            let target = Self::exit_clock(self.scroll_y.get(), ctx.viewport.get().height,
+                height, self.get_started_height.get());
+            follow_exit_clock(self.exit_playhead.get(), target, elapsed)
+        };
+        self.exit_playhead.set_if_neq(next);
         let light = self.light_mode.get();
         if light != self.last_light_mode {
             self.last_light_mode = light;
             // A nav or Paxflix switch can happen while this logo is offscreen.
             self.rewind_for_theme();
         }
-        self.update_logo_return(ctx, now);
+        self.update_logo_return(ctx, now, elapsed);
         if !self._logo_started.get() {
             let replay = self.theme_replay_pending.get();
             if replay && (!self.logo_visible.get() || self.logo_docked.get() || self.portal_departure.get() > 0.0) {
@@ -122,7 +179,10 @@ impl HeroSection {
     }
 
     pub fn replay_logo(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.restart_logo_clock(ctx.elapsed_time_millis() as f64);
+        if !self._logo_return_pending.get() && !self.theme_replay_pending.get() {
+            self.begin_light_pickup(ctx.elapsed_time_millis() as f64);
+            self._logo_started.set(true);
+        }
     }
 
     fn restart_logo_clock(&self, now: f64) {
@@ -137,12 +197,14 @@ impl HeroSection {
     fn rewind_for_theme(&mut self) {
         self.theme_replay_pending.set_if_neq(true);
         self._logo_started.set_if_neq(false);
-        self.playhead_ms.set_if_neq(0.0);
+        if !self._logo_return_pending.get() {
+            self.playhead_ms.set_if_neq(0.0);
+        }
         self.settle = FrameSettle::default();
     }
 
     pub fn advance_logo(&mut self, ctx: &NodeContext) {
-        if self.theme_replay_pending.get() {
+        if self.theme_replay_pending.get() || self._logo_return_pending.get() {
             return;
         }
         let now = ctx.elapsed_time_millis() as f64;
@@ -162,13 +224,34 @@ impl HeroSection {
     }
 
 
-    fn update_logo_return(&mut self, ctx: &NodeContext, now: f64) {
+    fn begin_light_pickup(&self, now: f64) {
+        let idle = self.playhead_ms.get() >= 2100.0;
+        let (x, y) = if idle {
+            (self.idle_light_x.get(), self.idle_light_y.get())
+        } else {
+            (self.intro_light_x.get(), self.intro_light_y.get())
+        };
+        self.return_light_x.set(x);
+        self.return_light_y.set(y);
+        self.return_brightness.set(self.light_brightness.get());
+        self.playhead_ms.set(-200.0);
+        self._light_last_ms.set(now);
+    }
+
+    fn advance_return_light(&self, elapsed: f64) -> bool {
+        let next = (self.playhead_ms.get() + elapsed.max(0.0)).min(0.0);
+        self.playhead_ms.set_if_neq(next);
+        next == 0.0
+    }
+
+    fn update_logo_return(&mut self, ctx: &NodeContext, now: f64, elapsed: f64) {
         let docked = self.logo_docked.get();
         let was_docked = self._logo_was_docked.get();
         let pending = self._logo_return_pending.get();
         if docked == was_docked && !pending {
             return;
         }
+        let light_ready = !pending || self.advance_return_light(elapsed);
         let hidden = ctx
             .with_store(|nav: &mut LogoNavigation| nav.hidden.get())
             .unwrap_or(false);
@@ -185,10 +268,9 @@ impl HeroSection {
                 // Bring the initial pose home before unfurling, so none of the
                 // reveal is spent offscreen during the reverse portal trip.
                 self._logo_return_pending.set(true);
-                self.playhead_ms.set(0.0);
-                self._light_last_ms.set(now);
+                self.begin_light_pickup(now);
             }
-            LogoReturnAction::Replay => {
+            LogoReturnAction::Replay if light_ready => {
                 self._logo_return_pending.set(false);
                 self.restart_logo_clock(now);
             }
@@ -196,12 +278,10 @@ impl HeroSection {
                 // A reversal or source drawer interruption must not launch a
                 // new intro while the logo is leaving for the navigation.
                 self._logo_return_pending.set(false);
-                if !self.theme_replay_pending.get() {
-                    self.playhead_ms.set(2100.0);
-                }
+                self.playhead_ms.set(if self.theme_replay_pending.get() { 0.0 } else { 2100.0 });
                 self._light_last_ms.set(now);
             }
-            LogoReturnAction::None => {}
+            LogoReturnAction::Replay | LogoReturnAction::None => {}
         }
     }
 
@@ -216,9 +296,8 @@ impl HeroSection {
         let update = move || {
             let width = width.get().0;
             // Match the CTA-to-card gap: stack gutter, CLI tab row, then the card gutter.
-            let card_gap = 26.0 + 28.0 + 8.0;
             let top_inset = if width < 900.0 { 24.0 } else { 24.0 + 56.0 };
-            vertical_padding.set_if_neq(top_inset + card_gap);
+            vertical_padding.set_if_neq(top_inset + HERO_BOTTOM_INSET);
             let text_width = if width < 900.0 {
                 width - 48.0
             } else {
@@ -260,12 +339,17 @@ impl HeroSection {
         let ready = self._portal_ready.local();
         let docked = self.logo_docked.local();
         let lift = self.portal_lift.local();
+        let lift_logo = self.lift_logo.local();
+        let reduced = self.reduced_motion.local();
+        let depart = self.portal_departure.local();
         let deps = [
             geometry.untyped(),
             scroll_y.untyped(),
             nav.nav_bottom.untyped(),
             nav.hidden.local().untyped(),
             ready.untyped(),
+            reduced.untyped(),
+            depart.untyped(),
         ];
         ctx.subscribe(&deps, move || {
             if !ready.get() {
@@ -284,7 +368,16 @@ impl HeroSection {
                 .fold(f64::INFINITY, f64::min);
             // Include a generous painted-outset margin, not just the glyph box.
             // This remains fully above the viewport even if scrolling reverses to 0.
-            lift.set_if_neq(home_top.max(0.0) + home.bounds.1 * 1.4 + 96.0);
+            let travel = home_top.max(0.0) + home.bounds.1 * 1.4 + 96.0;
+            lift.set_if_neq(travel);
+            // The hero logo leaves by scrolling AND by flying into the nav.
+            // Sample that travel against its stationary home, not the scaled child.
+            let bottom = home_top + home.bounds.1;
+            let finish = (bottom - 40.0).max(1.0);
+            let start = (finish - (home.bounds.1 * 0.7).clamp(48.0, 120.0)).max(0.0);
+            lift_logo.set_if_neq(if reduced.get() { 0.0 } else {
+                ((scroll_y.get() + travel * depart.get() - start) / (finish - start)).clamp(0.0, 1.0)
+            });
             // Main's compact hero starts inside the future nav's bounds. Leave
             // enough departure distance for the 24px return hysteresis at rest.
             let boundary = nav.nav_bottom.get().min(home_top - 32.0);
@@ -340,6 +433,23 @@ impl FrameSettle {
     }
 }
 
+const HERO_BOTTOM_INSET: f64 = 26.0 + 28.0 + 8.0;
+
+// Only the return pose is filtered; neither native scrolling nor the outward
+// exit should lag its viewport landmark. Ease the remaining gap on each
+// rendered frame, including frames where no new scroll sample arrived.
+fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f64 {
+    const CLOCK_UNITS_PER_MS: f64 = 500.0 / 400.0;
+    const RETURN_TAU_MS: f64 = 34.0;
+    let gap = visible - target;
+    if gap <= 0.1 {
+        return target;
+    }
+    let dt = elapsed_ms.clamp(0.0, 50.0);
+    let catch_up = gap * -(-dt / RETURN_TAU_MS).exp_m1();
+    visible - catch_up.min(CLOCK_UNITS_PER_MS * dt)
+}
+
 fn should_dock(home_top: f64, nav_bottom: f64, docked: bool) -> bool {
     home_top.is_finite()
         && nav_bottom.is_finite()
@@ -379,6 +489,46 @@ fn logo_return_action(
 #[cfg(test)]
 mod portal_tests {
     use super::*;
+
+    #[test]
+    fn quick_return_respects_the_speed_limit_then_settles_exactly() {
+        let mut pose = 500.0;
+        for frame in 1..=40 {
+            let next = follow_exit_clock(pose, 0.0, 16.0);
+            assert!((0.0..=20.0).contains(&(pose - next)));
+            pose = next;
+            if frame < 25 { assert!(pose > 0.0); }
+        }
+        assert_eq!(pose, 0.0);
+        assert_eq!(follow_exit_clock(500.0, 0.0, 1500.0), 437.5);
+    }
+
+    #[test]
+    fn sparse_return_reports_move_on_intervening_frames_without_overshoot() {
+        let mut pose = 300.;
+        for target in [272., 272., 272., 244., 244., 244.] {
+            let next = follow_exit_clock(pose, target, 16.);
+            assert!(target < next && next < pose);
+            pose = next;
+        }
+        assert_eq!(follow_exit_clock(pose, 200., 0.), pose);
+        assert_eq!(follow_exit_clock(pose, 500., 0.), 500.);
+        let half = follow_exit_clock(300., 295., 8.);
+        assert!((follow_exit_clock(half, 295., 8.) - follow_exit_clock(300., 295., 16.)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hero_scroll_clock_holds_and_retraces_on_both_layouts() {
+        for (viewport, content, snippet) in [(900., 674., 125.), (664., 674., 119.)] {
+            let clock = |scroll| HeroSection::exit_clock(scroll, viewport, content, snippet);
+            let top = content + (viewport - content).max(0.0) * 0.5 - HERO_BOTTOM_INSET - snippet;
+            for (scroll, expected) in [(0., 0.), (top - 280., 120.), (top - 75., 325.),
+                (top, 400.), (top + snippet - 40., 500.), (top + snippet, 500.),
+                (top - 75., 325.), (0., 0.)] {
+                assert_eq!(clock(scroll), expected);
+            }
+        }
+    }
 
     #[test]
     fn hero_replay_restarts_the_logo_and_light_clock_without_switching_appearance() {
@@ -446,6 +596,27 @@ mod portal_tests {
         assert!(should_dock(home_top - 32.0, boundary, false));
         assert!(should_dock(home_top - 16.0, boundary, true));
         assert!(!should_dock(home_top, boundary, true));
+    }
+
+    #[test]
+    fn scroll_return_picks_up_the_active_light_and_holds_at_frame_zero() {
+        let hero = HeroSection::default();
+        hero.idle_light_x.set(830.0);
+        hero.idle_light_y.set(190.0);
+        hero.intro_light_x.set(370.0);
+        hero.intro_light_y.set(160.0);
+        for (elapsed, x, y, brightness) in [(4000.0, 830.0, 190.0, 1.7), (650.0, 370.0, 160.0, 5.0)] {
+            hero.playhead_ms.set(elapsed);
+            hero.light_brightness.set(brightness);
+            hero.begin_light_pickup(5000.0);
+            assert_eq!((hero.return_light_x.get(), hero.return_light_y.get()), (x, y));
+            assert_eq!(hero.return_brightness.get(), brightness);
+            assert_eq!(hero.playhead_ms.get(), -200.0);
+            assert!(!hero.advance_return_light(199.0));
+            assert!(hero.advance_return_light(1.0));
+            assert!(hero.advance_return_light(700.0));
+            assert_eq!(hero.playhead_ms.get(), 0.0);
+        }
     }
 
     #[test]

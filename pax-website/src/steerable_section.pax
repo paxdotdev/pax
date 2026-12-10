@@ -1,6 +1,6 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=80px
+    <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=50% anchor_y=50%
         width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
         ///@reader.h2
         <Text class="editorial_title" width=100%>Delightfully steerable</Text>

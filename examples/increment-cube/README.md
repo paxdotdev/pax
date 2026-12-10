@@ -1,8 +1,13 @@
 # Increment Cube
 
-The centered cube initially reads **CLICK** on desktop or **TAP** on mobile
-(`@mobile`, independent of window width). Its count starts at zero. The first
-activation spins the cube and lands on **1**; each later activation rolls to
+The centered cube starts with a pink **Click Me** tag on desktop or **Tap Me**
+on mobile (`@mobile`, independent of window width). The tag hangs from the
+top edge, one fifth of the way across from the left. Its punched paper and knotted
+string are drawn in `src/invitation_tag.pax`. The lettering uses the bundled
+[Great Vibes](https://github.com/google/fonts/tree/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/greatvibes)
+script face (license: `assets/fonts/OFL-GreatVibes.txt`). The count starts at zero. The first
+activation turns the tagged face away and lands on **1**. The tag gives way to
+**2** when that face is needed on the second roll. Each later activation rolls to
 the next number. From 7 onward, the newest value replaces the oldest of the
 six printed numbers. The count survives responsive remounts in the website.
 

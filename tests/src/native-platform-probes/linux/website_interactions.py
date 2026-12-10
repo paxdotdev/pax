@@ -314,8 +314,8 @@ class WebsiteInteractions:
         self.check(catalog["bounds"][2] > 1000, "Paxflix full-screen catalog uses viewport width")
         self.screenshot("website-paxflix-open")
         self.click(new_text("+   More info")[0])
-        self.wait(lambda s: bool(self.text("Paxflix / FEATURE", value=s)), "Paxflix movie detail opens")
-        detail = max(self.text("Paxflix / FEATURE"), key=lambda n: n["id"])
+        self.wait(lambda s: bool(self.text("Paxflix | FEATURE", value=s)), "Paxflix movie detail opens")
+        detail = max(self.text("Paxflix | FEATURE"), key=lambda n: n["id"])
         self.click(max(self.text("Play"), key=lambda n: n["id"]))
         self.wait(lambda s: bool(self.text("You found your next watch. Playback is a demo.", value=s)),
                   "Paxflix native click updates movie feedback")

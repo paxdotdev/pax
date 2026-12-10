@@ -11,8 +11,8 @@ use crate::feature_gallery::studies::FeatureStudy;
 pub mod instruments;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
-const DESKTOP_CARD_WIDTH_PX: f64 = 350.0;
-const COMPACT_CARD_WIDTH_PX: f64 = 286.0;
+const DESKTOP_CARD_WIDTH_PX: f64 = 385.0;
+const COMPACT_CARD_WIDTH_PX: f64 = 314.6;
 const CARD_GAP_PX: f64 = 14.0;
 const MARQUEE_SPEED_PX_PER_SECOND: f64 = 30.0;
 const OVERSCAN_CARDS: i64 = 2;
@@ -604,14 +604,14 @@ mod tests {
     #[test]
     fn gallery_starts_with_valid_card_geometry() {
         let gallery = FeatureGallery::default();
-        assert_eq!(gallery.card_width_px.get(), 350.0);
+        assert_eq!(gallery.card_width_px.get(), DESKTOP_CARD_WIDTH_PX);
         assert_eq!(
-            ready_marquee_stride(350.0, 24.0, (1280.0, 522.0)),
-            Some(374.0)
+            ready_marquee_stride(DESKTOP_CARD_WIDTH_PX, 24.0, (1280.0, 616.8)),
+            Some(409.0)
         );
         assert_eq!(
-            ready_marquee_stride(286.0, 24.0, (390.0, 546.0)),
-            Some(310.0)
+            ready_marquee_stride(COMPACT_CARD_WIDTH_PX, 24.0, (390.0, 645.6)),
+            Some(338.6)
         );
     }
 
@@ -807,7 +807,7 @@ mod tests {
 
     #[test]
     fn artboards_fit_both_card_sizes_with_stroke_bleed() {
-        for width in [286.0, 350.0] {
+        for width in [COMPACT_CARD_WIDTH_PX, DESKTOP_CARD_WIDTH_PX] {
             let scale = super::artboard_scale(width);
             assert!(288.0 * scale <= width - 48.0);
             assert!(144.0 * scale <= 144.0);

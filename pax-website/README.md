@@ -615,9 +615,9 @@ implemented in this version.
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **Native to the metal**, followed directly by its example, Paxflix.
 **Simple meets powerful** and the feature carousel precede **Delightfully steerable**, then the mission/acrostic section. **Get started** contains the
-shared CLI-first tabbed snippet and guide actions, then the oscilloscope, then
-the footer links. The gap below the last line mirrors the gap above “Build” in
-the hero, including the logo row when the hero stacks on smaller screens.
+shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
+buttons, then the oscilloscope and footer links. The section reserves 1.5
+viewports and grows when the content needs more room.
 
 The calculator no longer mounts on the homepage or contributes source tabs to
 its drawers. Its existing `/calculator/` URL remains available. Like `/paxflix/`,
@@ -719,7 +719,7 @@ the cube viewer shares the page's Solarized theme.
 `IncrementCube` mounts the canonical `examples/increment-cube` component.
 Clicking or tapping the cube accumulates
 randomized three-axis turns and settles one second after the latest activation.
-The centered front face reads CLICK on desktop and TAP on mobile. The first
+The cube starts with a pink “Click Me” or “Tap Me” tag hanging from its top edge. The first
 activation rolls to 1, the second to 2; from 7 onward the new number replaces
 the oldest. The cube remains centered across responsive remounts. Pressing
 compresses it and releasing briefly expands it. The six GPU faces each have
@@ -796,12 +796,21 @@ period described above. The word's clipping Frame has
 the ancestor Stacker's measured height. The fixed two-line signboard and its
 normal Text nodes determine the paragraph's position.
 
+The hero exit is scroll-driven, separate from the timed logo reveal. Its
+hand-tuned tracks use the CLI/AI snippet as a landmark: the headline and copy
+fade first, the neighboring buttons finish together, and the snippet finishes
+with about 40px left on-screen. The logo also counts the upward travel of its nav handoff.
+On return, each rendered frame closes part of the distance to the latest scroll
+sample (34ms time constant), even between input reports. Large jumps retain the
+speed limit of one full return per 400ms. There is no prediction or queued
+animation. Native scrolling and outward scrubbing remain direct, and reduced
+motion leaves the foreground at rest.
+
 ## Free and open source / kinetic acrostic
 
 `OpenSourceSection` follows the AI section and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
-creative mission and closes with a link to the Pax repository. The footer links
-to platform support and notes that APIs and capabilities evolve.
+creative mission and closes with a link to the Pax repository.
 The section and its lettering are inspectable through their own ExampleHost.
 
 `Acrostic` uses four retained cyclic tapes containing MAKE, PLAY, OPEN, FREE,
@@ -809,8 +818,12 @@ and CODE. A deterministic solver chooses matching letter occurrences for each
 row's direction, then aligns the word vertically at one of five horizontal
 columns. Rows ease independently over at most 2.3 seconds; the aligned word
 brightens to warm white during a 3.2-second reading hold and dims before travel.
-The field has seven visible cells per row on desktop, six on narrow layouts,
-and 80 retained individual Path letters,
+The field sizes its four rows to fill the section height, then fits as many
+whole columns as it can across the section (five at 1440×900, up to twelve on
+wide screens). The lettering stretches horizontally to absorb any remaining
+width, so the row tapes reach both edges while the copy card stays inset.
+If even three full-height columns would overflow, the field fits three to the
+width and centers the shorter artwork vertically. It has 80 retained individual Path letters,
 including clipped wrap overscan. Letter geometry does not change during playback.
 
 The graphic pauses its clock offscreen. There is no visible vocabulary legend
@@ -834,7 +847,9 @@ the first and last rows can cast light beyond its edges. The selected tape paths
 remain retained but hidden while those artboards draw them, avoiding doubled
 edges. During travel only the ordinary tape paths draw; CPU retains the same
 letter/color choreography without the shader.
-Desktop places the field beside the mission copy; narrow layouts stack it above.
+The mission copy sits on a centered, translucent black panel over the field.
+Where space permits, the panel leaves a full column clear on each side.
+The grid letterboxes rather than stretching or repeating its rows.
 
 The uppercase alphabet uses the same Manrope 800 font and offline extraction as
 the hero (800 is the font's maximum supported weight). The decorative grid fits

@@ -10,7 +10,6 @@ pub struct FramedStudy {
     pub light_mode: Property<bool>,
     pub url: Property<String>,
     pub label: Property<String>,
-    pub detail: Property<String>,
     pub scene_progress: Property<f64>,
     pub content_height: Property<f64>,
     pub stage_width: Property<f64>,
@@ -41,7 +40,7 @@ impl FramedStudy {
             logical_height.set_if_neq(logical_h);
             scale.set_if_neq(width / logical_width * 100.0);
             height.set_if_neq(projected_height);
-            content.set_if_neq(projected_height + 104.0);
+            content.set_if_neq(projected_height + 24.0 + 44.0);
         };
         update();
         ctx.subscribe(&deps, update);

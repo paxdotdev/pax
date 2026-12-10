@@ -3,10 +3,14 @@ use pax_kit::*;
 
 const WORDS: [&str; 5] = ["MAKE", "PLAY", "OPEN", "FREE", "CODE"];
 const TAPE: &str = "MAKEPLAYOPENFREECODE";
-const LANDING_COLUMNS: [usize; 5] = [1, 4, 2, 0, 3];
+const LANDING_RANKS: [usize; 5] = [1, 4, 2, 0, 3];
 const HOLD_MS: f64 = 3200.0;
 const TRAVEL_MS: f64 = 2300.0;
 const ROW_DURATIONS: [f64; 4] = [2100.0, 1800.0, 2300.0, 1950.0];
+const MAX_EXTRA_TURNS: usize = 2;
+const MIN_EXTRA_TURN_MS: f64 = 650.0;
+const QUEUED_HOLD_MS: f64 = 600.0;
+const ROW_ASPECT: f64 = 0.875; // 875-high artboard per 1000-wide cell
 
 #[pax]
 pub struct AcrosticGlyph {
@@ -35,6 +39,12 @@ pub struct Acrostic {
     pub cell_px: Property<f64>,
     pub row_height: Property<f64>,
     pub light: Property<f64>,
+    #[pax(rust)]
+    pub layout_columns: usize,
+    #[pax(rust)]
+    pub wind_starts: Vec<f64>,
+    #[pax(rust)]
+    pub queued_taps: usize,
     pub ready: Property<bool>,
     pub moving: Property<bool>,
     pub word_index: Property<usize>,
@@ -62,28 +72,43 @@ impl Acrostic {
                 })
                 .collect(),
         );
-        self.selected.set(vec![0, 1, 2, 3]);
-        self.phases.set(
-            (0..4)
-                .map(|row| wrap(LANDING_COLUMNS[0] as f64 - row as f64))
-                .collect(),
-        );
-        self.light.set(1.0);
-        // Begin with MAKE already illuminated, not a blank or half-solved sign.
-        self.phase_ms.set(400.0);
         self._last_ms.set(ctx.elapsed_time_millis() as f64);
         self.ready.set(true);
         self.layout(ctx);
     }
 
     pub fn height(width: f64, columns: usize) -> f64 {
-        width.max(0.0) / columns.max(1) as f64 * 3.5
+        width.max(0.0) / columns.max(1) as f64 * (4.0 * ROW_ASPECT)
+    }
+
+    pub fn fit_four_rows(field_width: f64, section_height: f64) -> (usize, f64) {
+        let cell = section_height.max(0.0) / (4.0 * ROW_ASPECT);
+        if cell == 0.0 {
+            return (3, 0.0);
+        }
+        let columns = (field_width / cell).floor().clamp(3.0, 12.0) as usize;
+        (columns, field_width.min(columns as f64 * cell))
     }
 
     fn layout(&mut self, ctx: &NodeContext) {
-        let cell = ctx.bounds_self.get().0.max(0.0) / self.columns.get().max(1) as f64;
+        let columns = self.columns.get().max(1);
+        if self.layout_columns != columns {
+            // A breakpoint can change mid-journey. Land the current word inside the new grid.
+            self.layout_columns = columns;
+            let word = self.word_index.get();
+            let slots: Vec<_> = (word * 4..word * 4 + 4).collect();
+            let column = landing_column(word, columns) as f64;
+            self.phases.set(slots.iter().map(|&slot| wrap(column - slot as f64)).collect());
+            self.selected.set(slots);
+            self.moving.set(false);
+            self.wind_starts.clear();
+            self.queued_taps = 0;
+            self.phase_ms.set(400.0);
+            self.light.set(1.0);
+        }
+        let cell = ctx.bounds_self.get().0.max(0.0) / columns as f64;
         self.cell_px.set_if_neq(cell);
-        self.row_height.set_if_neq(cell * 0.875);
+        self.row_height.set_if_neq(cell * ROW_ASPECT);
     }
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
@@ -93,8 +118,58 @@ impl Acrostic {
 
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {
         self.layout(ctx);
-        let now = ctx.elapsed_time_millis() as f64;
-        let dt = (now - self._last_ms.get()).clamp(0.0, 50.0);
+        self.advance_to(ctx.elapsed_time_millis() as f64);
+    }
+
+    pub fn spin(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
+        self.advance_to(ctx.elapsed_time_millis() as f64);
+        if self.ready.get() {
+            self.wind();
+        }
+    }
+
+    fn wind(&mut self) {
+        let time = self.phase_ms.get();
+        if !self.moving.get() && self.queued_taps == 0 {
+            self.begin_spin(true);
+        } else if self.moving.get() && time <= TRAVEL_MS - MIN_EXTRA_TURN_MS {
+            if self.wind_starts.len() < MAX_EXTRA_TURNS {
+                self.wind_starts.push(time);
+            }
+        } else {
+            // Don't cram a whole revolution into the last few frames. Show the
+            // promised word, then spend these taps on the next spin.
+            self.queued_taps = (self.queued_taps + 1).min(1 + MAX_EXTRA_TURNS);
+        }
+    }
+
+    fn begin_spin(&mut self, manual: bool) {
+        let next = (self.word_index.get() + 1) % WORDS.len();
+        let phases = self.phases.get();
+        let previous = self.journeys.get();
+        let column = landing_column(next, self.layout_columns);
+        let journeys: Vec<_> = WORDS[next].bytes().enumerate().map(|(row, letter)| {
+            let right = if manual && !previous.is_empty() {
+                previous[row].distance > 0.0
+            } else {
+                (row + next) % 2 == 0
+            };
+            plan_row(phases[row], letter, column, row, right)
+        }).collect();
+        self.selected.set(journeys.iter().map(|journey| journey.slot).collect());
+        self.journeys.set(journeys);
+        self.wind_starts.clear();
+        self.wind_starts.resize(self.queued_taps.saturating_sub(1), 0.0);
+        self.queued_taps = 0;
+        self.word_index.set(next);
+        self.hue.set((self.hue.get() + 1) % 3);
+        self.phase_ms.set(0.0);
+        self.light.set(0.0);
+        self.moving.set(true);
+    }
+
+    fn advance_to(&mut self, now: f64) {
+        let dt = (now - self._last_ms.get()).max(0.0);
         self._last_ms.set(now);
         if !self.ready.get() || !self._visible.get() {
             return;
@@ -107,7 +182,7 @@ impl Acrostic {
                     .iter()
                     .enumerate()
                     .map(|(row, journey)| {
-                        wrap(journey.from + journey.distance * ease(time / ROW_DURATIONS[row]))
+                        wrap(journey.sample(time, ROW_DURATIONS[row], &self.wind_starts))
                     })
                     .collect(),
             );
@@ -119,24 +194,9 @@ impl Acrostic {
             }
         } else {
             self.light.set_if_neq(illumination(time));
-            if time >= HOLD_MS {
-                let next = (self.word_index.get() + 1) % WORDS.len();
-                let phases = self.phases.get();
-                let journeys: Vec<_> = WORDS[next]
-                    .bytes()
-                    .enumerate()
-                    .map(|(row, letter)| {
-                        plan_row(phases[row], letter, LANDING_COLUMNS[next], row, next)
-                    })
-                    .collect();
-                self.selected
-                    .set(journeys.iter().map(|journey| journey.slot).collect());
-                self.journeys.set(journeys);
-                self.word_index.set(next);
-                self.hue.set((self.hue.get() + 1) % 3);
-                self.phase_ms.set(0.0);
-                self.light.set(0.0);
-                self.moving.set(true);
+            let queued = self.queued_taps > 0;
+            if time >= if queued { QUEUED_HOLD_MS } else { HOLD_MS } {
+                self.begin_spin(queued);
             } else {
                 self.phase_ms.set(time);
             }
@@ -206,6 +266,10 @@ impl AcrosticRow {
     }
 }
 
+fn landing_column(word: usize, columns: usize) -> usize {
+    (LANDING_RANKS[word] * columns.saturating_sub(1) + 2) / 4
+}
+
 fn wrap(value: f64) -> f64 {
     value.rem_euclid(TAPE.len() as f64)
 }
@@ -219,8 +283,19 @@ fn illumination(time: f64) -> f64 {
     ease(time / 380.0) * ease((HOLD_MS - time) / 280.0)
 }
 
-fn plan_row(from: f64, letter: u8, column: usize, row: usize, word: usize) -> RowJourney {
-    let right = (row + word) % 2 == 0;
+impl RowJourney {
+    fn sample(&self, time: f64, duration: f64, wind_starts: &[f64]) -> f64 {
+        // A whole tape turn preserves the chosen letter and column. Each new
+        // turn starts with zero velocity, adding to the motion already underway.
+        let turns: f64 = wind_starts.iter().map(|start| {
+            ease((time - start) / (duration - start).max(MIN_EXTRA_TURN_MS))
+        }).sum();
+        self.from + self.distance * ease(time / duration)
+            + self.distance.signum() * TAPE.len() as f64 * turns
+    }
+}
+
+fn plan_row(from: f64, letter: u8, column: usize, row: usize, right: bool) -> RowJourney {
     let minimum = 2.0 + row as f64 * 0.45;
     TAPE.bytes()
         .enumerate()
@@ -250,6 +325,68 @@ fn plan_row(from: f64, letter: u8, column: usize, row: usize, word: usize) -> Ro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mounted_grid(columns: usize) -> Acrostic {
+        let mut grid = Acrostic::default();
+        grid.layout_columns = columns;
+        grid.ready.set(true);
+        grid._visible.set(true);
+        grid.phases.set((0..4).map(|row| wrap(landing_column(0, columns) as f64 - row as f64)).collect());
+        grid
+    }
+
+    #[test]
+    fn windups_add_forward_travel_without_resetting_pose_or_landing_time() {
+        for columns in [4, 9] {
+            let mut grid = mounted_grid(columns);
+            grid.wind();
+            for time in [180.0, 360.0, 540.0] {
+                grid.advance_to(time);
+                let before = grid.phases.get();
+                grid.wind();
+                grid.advance_to(time);
+                assert_eq!(before, grid.phases.get());
+            }
+            assert_eq!(grid.word_index.get(), 1);
+            assert_eq!(grid.wind_starts, [180.0, 360.0]);
+            for (row, journey) in grid.journeys.get().iter().enumerate() {
+                let at = |t| journey.sample(t, ROW_DURATIONS[row], &grid.wind_starts);
+                let sign = journey.distance.signum();
+                for t in (0..TRAVEL_MS as usize).step_by(10) {
+                    assert!(sign * (at((t + 10) as f64) - at(t as f64)) >= -1e-10);
+                }
+                assert_eq!(at(TRAVEL_MS) - journey.from, journey.distance + sign * 40.0);
+            }
+            grid.advance_to(TRAVEL_MS - 1.0);
+            assert!(grid.moving.get());
+            grid.advance_to(TRAVEL_MS);
+            assert!(!grid.moving.get());
+            for (row, slot) in grid.selected.get().into_iter().enumerate() {
+                assert_eq!(TAPE.as_bytes()[slot], WORDS[1].as_bytes()[row]);
+                assert_eq!(AcrosticRow::position(slot, grid.phases.get()[row]), landing_column(1, columns) as f64);
+            }
+        }
+    }
+
+    #[test]
+    fn taps_during_autoplay_landing_bank_the_next_spin_without_reversing() {
+        let mut grid = mounted_grid(4);
+        grid.advance_to(HOLD_MS);
+        let signs: Vec<_> = grid.journeys.get().iter().map(|j| j.distance.signum()).collect();
+        grid.advance_to(HOLD_MS + TRAVEL_MS - 100.0);
+        grid.wind();
+        grid.wind();
+        let landing = HOLD_MS + TRAVEL_MS;
+        grid.advance_to(landing);
+        grid.advance_to(landing + QUEUED_HOLD_MS - 1.0);
+        assert!(!grid.moving.get());
+        assert_eq!(grid.word_index.get(), 1);
+        assert_eq!(grid.light.get(), 1.0);
+        grid.advance_to(landing + QUEUED_HOLD_MS);
+        assert_eq!(grid.word_index.get(), 2);
+        assert_eq!(grid.wind_starts, [0.0]);
+        assert_eq!(grid.journeys.get().iter().map(|j| j.distance.signum()).collect::<Vec<_>>(), signs);
+    }
 
     #[test]
     fn backlight_sweeps_up_once_per_hold_in_shared_column_space() {
@@ -302,32 +439,35 @@ mod tests {
 
     #[test]
     fn every_word_lands_exactly_and_moves_to_a_different_column() {
-        let mut phases: Vec<_> = (0..4)
-            .map(|r| wrap(LANDING_COLUMNS[0] as f64 - r as f64))
-            .collect();
-        for step in 1..101 {
-            let word = step % WORDS.len();
-            let column = LANDING_COLUMNS[word];
-            assert_ne!(
-                column,
-                LANDING_COLUMNS[(word + WORDS.len() - 1) % WORDS.len()]
-            );
-            for (row, letter) in WORDS[word].bytes().enumerate() {
-                let journey = plan_row(phases[row], letter, column, row, word);
-                assert_eq!(TAPE.as_bytes()[journey.slot], letter);
-                assert_eq!(journey.distance > 0.0, (row + word) % 2 == 0);
-                assert!(journey.distance.abs() <= TAPE.len() as f64 + 4.0);
-                phases[row] = wrap(journey.from + journey.distance);
-                assert!(
-                    (AcrosticRow::position(journey.slot, phases[row]) - column as f64).abs() < 1e-9
+        for columns in [4, 9] {
+            let mut phases: Vec<_> = (0..4)
+                .map(|r| wrap(landing_column(0, columns) as f64 - r as f64))
+                .collect();
+            for step in 1..101 {
+                let word = step % WORDS.len();
+                let column = landing_column(word, columns);
+                assert!(column < columns);
+                assert_ne!(
+                    column,
+                    landing_column((word + WORDS.len() - 1) % WORDS.len(), columns)
                 );
+                for (row, letter) in WORDS[word].bytes().enumerate() {
+                    let journey = plan_row(phases[row], letter, column, row, (row + word) % 2 == 0);
+                    assert_eq!(TAPE.as_bytes()[journey.slot], letter);
+                    assert_eq!(journey.distance > 0.0, (row + word) % 2 == 0);
+                    assert!(journey.distance.abs() <= TAPE.len() as f64 + 4.0);
+                    phases[row] = wrap(journey.from + journey.distance);
+                    assert!(
+                        (AcrosticRow::position(journey.slot, phases[row]) - column as f64).abs() < 1e-9
+                    );
+                }
             }
         }
     }
 
     #[test]
     fn wrap_never_leaves_a_hole_in_the_visible_field() {
-        for columns in [6.0, 7.0] {
+        for columns in [3.0, 4.0, 7.0, 9.0, 12.0] {
             for tick in 0..2000 {
                 let phase = tick as f64 / 100.0;
                 let mut positions: Vec<_> = (0..TAPE.len())

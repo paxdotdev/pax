@@ -4,7 +4,6 @@ pub struct OpeningStory {
     pub hero_span: f64,
     pub authoring_span: f64,
     pub runtime_span: f64,
-    pub hero_exit: f64,
     pub runtime_progress: f64,
 }
 
@@ -17,20 +16,21 @@ impl OpeningStory {
         runtime: f64,
     ) -> Self {
         let height = viewport.1.max(1.0);
-        // Reserve space on mount until the hero reports its content and insets.
-        let hero_span = if hero > 0.0 { hero } else { 580.0 };
-        let authoring_span = authoring.max(640.0);
+        // Reserve each chapter before staged mounting, then grow it if the
+        // measured content (including an open drawer or wrapped copy) needs more.
+        let hero_span = height.max(if hero > 0.0 { hero } else { 580.0 });
+        let editorial_floor = 1.5 * height;
+        let authoring_span = editorial_floor.max(authoring).max(640.0);
         let runtime_span = if runtime > 0.0 {
             runtime.max(400.0)
         } else {
             crate::runtime_section::pending_section_height(viewport.0)
-        };
+        }.max(editorial_floor);
         let scroll = scroll.max(0.0);
         Self {
             hero_span,
             authoring_span,
             runtime_span,
-            hero_exit: (scroll / hero_span).clamp(0.0, 1.0) * 100.0,
             runtime_progress: section_progress(
                 scroll,
                 height,
@@ -55,14 +55,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn hero_is_complete_at_the_top() {
-        for viewport in [(390.0, 844.0), (1280.0, 720.0), (1800.0, 1000.0)] {
-            let scene = OpeningStory::sample(0.0, viewport, 800.0, 1000.0, 1400.0);
-            assert_eq!(scene.hero_exit, 0.0);
-        }
-    }
-
-    #[test]
     fn scroll_never_changes_extents_and_reverse_sampling_is_deterministic() {
         let base = OpeningStory::sample(0.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
         for scroll in [-100.0, 400.0, 800.0, 1400.0, 10_000.0, 800.0, 0.0] {
@@ -72,8 +64,7 @@ mod tests {
             assert_eq!(scene.runtime_span, base.runtime_span);
             assert!((0.0..=100.0).contains(&scene.runtime_progress));
         }
-        let arrival = OpeningStory::sample(600.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
-        assert!(arrival.hero_exit > 0.0 && arrival.hero_exit < 100.0);
+        let arrival = OpeningStory::sample(420.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
         assert_eq!(arrival.runtime_progress, 0.0);
         let arrival = OpeningStory::sample(1600.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
         assert!(arrival.runtime_progress > 0.0 && arrival.runtime_progress < 50.0);
@@ -84,27 +75,28 @@ mod tests {
         let span = |width, measured| {
             OpeningStory::sample(0., (width, 600.), 600., 640., measured).runtime_span
         };
-        assert_eq!(span(1100., 0.), 736.);
-        assert_eq!(span(390., 0.), 400.);
-        assert_eq!(span(1100., 613.), 613., "a narrower open drawer's actual measurement wins");
-        assert_eq!(span(1100., 1036.), 1036.);
+        assert_eq!(span(1100., 0.), 900.);
+        assert_eq!(span(390., 0.), 900.);
+        assert_eq!(span(1100., 613.), 900.);
+        assert_eq!(span(1100., 1336.), 1336., "wrapped content can exceed the floor");
     }
 
     #[test]
-    fn tall_viewports_do_not_add_empty_screenfuls() {
+    fn opening_chapters_reserve_one_and_one_and_a_half_viewports() {
         let scene = OpeningStory::sample(0.0, (1280.0, 1600.0), 800.0, 1000.0, 1400.0);
-        assert_eq!(scene.hero_span, 800.0);
-        assert_eq!(scene.runtime_span, 1400.0);
+        assert_eq!(scene.hero_span, 1600.0);
+        assert_eq!(scene.authoring_span, 2400.0);
+        assert_eq!(scene.runtime_span, 2400.0);
     }
 
     #[test]
     fn paxflix_clock_tracks_the_language_sections_reflow() {
-        let before = OpeningStory::sample(1800.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
-        let after = OpeningStory::sample(2200.0, (1280.0, 720.0), 800.0, 1400.0, 1400.0);
+        let before = OpeningStory::sample(2300.0, (1280.0, 720.0), 800.0, 1500.0, 1400.0);
+        let after = OpeningStory::sample(2700.0, (1280.0, 720.0), 800.0, 1900.0, 1400.0);
         assert_eq!(before.runtime_progress, after.runtime_progress);
         assert_eq!(before.runtime_span, after.runtime_span);
         let minimum = OpeningStory::sample(0.0, (390.0, 844.0), 800.0, 0.0, 1400.0);
-        assert_eq!(minimum.authoring_span, 640.0);
+        assert_eq!(minimum.authoring_span, 1266.0);
     }
 
     #[test]

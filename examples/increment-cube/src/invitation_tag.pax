@@ -1,0 +1,38 @@
+// The cord is tied one fifth of the way across the cube's 210px top edge.
+<Path class="cord" elements={[
+    PathElement::Point(42px, 0px), PathElement::Cubic(41px, 3px, 41px, 8px), PathElement::Point(42px, 12px),
+    PathElement::Cubic(39px, 22px, 39px, 32px), PathElement::Point(42px, 39px),
+    PathElement::Cubic(45px, 34px, 44px, 21px), PathElement::Point(43px, 12px),
+    PathElement::Cubic(38px, 11px, 35px, 7px), PathElement::Point(37px, 6px),
+    PathElement::Cubic(41px, 4px, 45px, 11px), PathElement::Point(41px, 13px),
+    PathElement::Cubic(44px, 12px, 48px, 12px), PathElement::Point(50px, 16px)
+]}/>
+<Group x=42px y=39px width=146px height=52px anchor_x=134px anchor_y=26px rotate=-90deg _raycastable=false>
+    <Text class="invitation">{@mobile ? "Tap Me" : "Click Me"}</Text>
+    // The reverse-wound inner contour is a real hole, with the steel visible through it.
+    <Path width=100% height=100% _raycastable=false fill=rgb(230, 146, 189)
+        elements={[
+            PathElement::Point(4px, 1px), PathElement::Line, PathElement::Point(131px, 1px),
+            PathElement::Cubic(140px, 1px, 145px, 15px), PathElement::Point(145px, 26px),
+            PathElement::Cubic(145px, 38px, 139px, 51px), PathElement::Point(131px, 51px),
+            PathElement::Line, PathElement::Point(4px, 51px), PathElement::Cubic(1px, 51px, 1px, 49px), PathElement::Point(1px, 47px),
+            PathElement::Line, PathElement::Point(1px, 5px), PathElement::Cubic(1px, 2px, 2px, 1px), PathElement::Point(4px, 1px), PathElement::Close,
+            PathElement::Point(138px, 26px), PathElement::Cubic(138px, 21px, 130px, 21px), PathElement::Point(130px, 26px),
+            PathElement::Cubic(130px, 31px, 138px, 31px), PathElement::Point(138px, 26px), PathElement::Close
+        ]}/>
+</Group>
+
+@settings {
+    .cord {
+        width: 100%  height: 100%  fill: TRANSPARENT  _raycastable: false
+        stroke: {paint: rgb(64, 48, 45), width: 1.7px}
+    }
+    .invitation {
+        x: 4px  width: 122px  height: 52px  wrap: false  selectable: false  _raycastable: false
+        style: {
+            font: Font::Web("Great Vibes", "assets/fonts/GreatVibes-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: 33px  fill: rgb(22, 12, 18)
+            align_horizontal: TextAlignHorizontal::Center  align_vertical: TextAlignVertical::Center
+        }
+    }
+}

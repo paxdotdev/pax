@@ -26,7 +26,7 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
             await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
                 || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});
-            const prompt = page.locator('.native-leaf').filter({hasText: mobile ? /^TAP$/ : /^CLICK$/});
+            const prompt = page.locator('.native-leaf').filter({hasText: mobile ? /^Tap Me$/ : /^Click Me$/});
             const box = await scrollToCube(page, prompt);
             assert(box && box.width > 0 && box.height > 0);
             const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -43,10 +43,11 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                         }
                         const r = node.getBoundingClientRect();
                         return r.width > 0 && r.height > 0
-                            && Math.abs(r.left + r.width / 2 - x) < 3 && Math.abs(r.top + r.height / 2 - y) < 3;
+                            && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
                     }), [expected, x, y], {timeout: 6000});
-                // GPU keeps the invitation on the hidden opposite face for the
-                // first roll. The visitor must no longer see it at rest.
+                // In 3D the invitation is still on the far face at 1. At 2
+                // the same face returns with a number. CPU has just one face.
+                assert.equal(await prompt.count(), renderer === 'gpu' && expected === 1 ? 1 : 0);
                 const visiblePrompt = await prompt.evaluateAll(nodes => nodes.some(node => {
                     for (let el = node; el; el = el.parentElement) {
                         if (Number(getComputedStyle(el).opacity) === 0) return false;

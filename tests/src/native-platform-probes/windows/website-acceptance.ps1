@@ -355,7 +355,7 @@ function Invoke-WebsiteAcceptance {
  $launch=Named 'OPEN PAXFLIX FULL SCREEN  ↗'|Select-Object -First 1;if($null -eq $launch){$launch=Named 'TRY PAXFLIX  ↗'|Select-Object -First 1}
  Check 'Paxflix authored full-screen launch exists' ($null -ne $launch) 'Open Paxflix full screen';Reveal $launch $outer;Click-Visible $launch;Start-Sleep -Seconds 2
  [void](Assert-Visible 'PAXFLIX / LIVE');Mark 'paxflix-open'
- Click-Text 'Play film';[void](Assert-Visible 'Paxflix / FEATURE');Click-Text 'Play';[void](Assert-Visible 'You found your next watch. Playback is a demo.')
+ Click-Text 'Play film';[void](Assert-Visible 'Paxflix | FEATURE');Click-Text 'Play';[void](Assert-Visible 'You found your next watch. Playback is a demo.')
  Click-Text '↓   Download';[void](Assert-Visible 'Saved for an imaginary journey. Download is a demo.');Mark 'paxflix-detail-feedback';Click-Text '×'
  $profile=Visible-Named 'P'|Sort-Object {$_.Current.BoundingRectangle.Right} -Descending|Select-Object -First 1;Check 'Paxflix profile input exists' ($null -ne $profile) 'P';Click-Visible $profile
  [void](Assert-Visible 'YOUR Paxflix');Click-Text 'Dark mode';[void](Assert-Visible 'Light mode');Mark 'paxflix-light-theme'

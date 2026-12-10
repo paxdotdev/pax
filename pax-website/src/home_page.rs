@@ -11,7 +11,6 @@ pub struct HomePage {
     pub hero_span: Property<f64>,
     pub authoring_span: Property<f64>,
     pub runtime_span: Property<f64>,
-    pub hero_exit: Property<f64>,
     pub runtime_progress: Property<f64>,
     pub hero_source_open: Property<bool>,
     pub source_overlay_open: Property<bool>,
@@ -34,7 +33,6 @@ pub struct HomePage {
     pub resource_source_open: Property<bool>,
     pub resource_source_selected: Property<usize>,
     pub hero_height: Property<f64>,
-    pub headline_cap_top: Property<f64>,
     pub steerable_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
@@ -71,7 +69,6 @@ impl HomePage {
         let hero_span = self.hero_span.local();
         let authoring_span = self.authoring_span.local();
         let runtime_span = self.runtime_span.local();
-        let hero_exit = self.hero_exit.local();
         let runtime_progress = self.runtime_progress.local();
         let update_story = move || {
             let story = crate::scroll_story::OpeningStory::sample(
@@ -84,7 +81,6 @@ impl HomePage {
             hero_span.set_if_neq(story.hero_span);
             authoring_span.set_if_neq(story.authoring_span);
             runtime_span.set_if_neq(story.runtime_span);
-            hero_exit.set_if_neq(story.hero_exit);
             runtime_progress.set_if_neq(story.runtime_progress);
         };
         update_story();
@@ -661,9 +657,13 @@ mod content_tests {
         let resources = include_str!("resource_section.pax");
         assert_eq!(resources.matches("<FrameworkSection").count(), 1);
         let scope = resources.find("<FrameworkSection").unwrap();
-        assert!(resources.find("Browse examples →").unwrap() < scope);
+        let snippet = resources.find("<GetStarted").unwrap();
+        for label in ["Get Started", "GitHub"] {
+            let action = resources.find(&format!("label=\"{label}\"")).unwrap();
+            assert!(snippet < action && action < scope);
+        }
+        assert!(!resources.contains("Browse examples"));
         assert!(scope < resources.find("[Docs](https://docs.pax.dev/)").unwrap());
-        assert!(resources.find("<GetStarted").unwrap() < scope);
     }
 
     #[test]
@@ -673,9 +673,7 @@ mod content_tests {
         assert_eq!(hero.matches("<GetStarted").count(), 1);
         assert_eq!(footer.matches("<GetStarted").count(), 1);
         assert!(include_str!("get_started.pax").contains("cargo install pax-cli"));
-        assert!(footer.contains(
-            "macOS, Windows (alpha), Linux (alpha), iOS, iPadOS, Android (alpha), and the web."
-        ));
+        assert!(!footer.contains("Pax targets"));
         assert!(!hero.contains("(alpha)"));
         assert!(!hero.contains("Other targets are in beta."));
         assert!(!hero.contains("This website was built in Pax"));
