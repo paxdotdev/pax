@@ -167,7 +167,7 @@ impl RuntimeContext {
                 if !local_chart || !node.local_compositing.get() {
                     self.mark_node_occlusion_placement_dirty(node.id.to_u32());
                 }
-                if node.instance_node.borrow().base().flags().layer == Layer::Canvas
+                if node.instance_node.borrow().has_canvas_drawing()
                     && !(node.has_surface_local_canvas_placement()
                         && node.instance_node.borrow().geometry_is_scroller_local())
                 {

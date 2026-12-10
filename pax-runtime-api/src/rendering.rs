@@ -511,6 +511,21 @@ pub trait RenderContext {
         self.set_scene_lighting_with_transform(layer, lighting, surface_to_world);
     }
 
+    /// Update the layer's lighting and report whether it needs an ordinary flush.
+    /// In cooperative mode a backend may instead queue submissions for individual
+    /// receiving surfaces. Backends without receiver tracking retain the layer flush.
+    fn update_scene_lighting(
+        &mut self,
+        layer: usize,
+        lighting: &SceneLighting,
+        surface_to_world: kurbo::Affine,
+        view: [f32; 4],
+        _cooperative: bool,
+    ) -> bool {
+        self.set_scene_lighting_with_view(layer, lighting, surface_to_world, view);
+        true
+    }
+
     /// Installs lighting with the canvas's unscrolled world frame. The affine
     /// frame keeps planar lighting independent of tiling and native scrolling.
     fn set_scene_lighting_with_transform(

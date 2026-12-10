@@ -1738,7 +1738,7 @@ impl PaxEngine {
         &mut self,
         rcs: &mut dyn RenderContext,
         observe: &mut dyn FnMut(&'static str),
-        retry_pending_nodes: bool,
+        synchronous: bool,
     ) -> (Vec<usize>, Vec<usize>, Vec<usize>) {
         use crate::render_instrumentation::{Phase, Span};
         self.update_layer_count(rcs);
@@ -1758,7 +1758,7 @@ impl PaxEngine {
         // unrelated animation into whole-app retry work and blocks settled replay.
         // Real content changes and resource completions dirty their layers at
         // the source; preserve those bits and all pending node flags.
-        if retry_pending_nodes || !rcs.prepares_surface_content() {
+        if synchronous || !rcs.prepares_surface_content() {
             for id in self.runtime_context.dirty_canvas_node_ids() {
                 if let Some(node) = self.runtime_context.get_expanded_node_by_eid(id) {
                     self.runtime_context
@@ -1799,20 +1799,21 @@ impl PaxEngine {
             lighting_layers.sort_unstable();
             lighting_layers.dedup();
         }
-        for layer in &lighting_layers {
+        lighting_layers.retain(|&layer| {
             let collect_timing = Span::new(Phase::Lighting);
             let lighting = self
                 .runtime_context
-                .collect_scene_lighting_for_layer(*layer);
+                .collect_scene_lighting_for_layer(layer);
             drop(collect_timing);
             let _upload_timing = Span::new(Phase::LightingUpload);
-            rcs.set_scene_lighting_with_view(
-                *layer,
+            rcs.update_scene_lighting(
+                layer,
                 &lighting,
-                self.runtime_context.canvas_surface_to_world(*layer),
-                self.runtime_context.lighting_view_for_layer(*layer),
-            );
-        }
+                self.runtime_context.canvas_surface_to_world(layer),
+                self.runtime_context.lighting_view_for_layer(layer),
+                !synchronous,
+            )
+        });
         // Slot/scope changes can invalidate node masks during lighting resolution.
         // Value-only changes must not enter the full-canvas clear/replay path.
         dirty_layers.extend(self.runtime_context.dirty_canvas_layers());

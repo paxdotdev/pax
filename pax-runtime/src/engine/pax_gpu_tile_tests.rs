@@ -547,6 +547,7 @@ fn lighting_invalidates_only_recipient_tiles_across_layers() {
     let native = [MetalLayer::new(), MetalLayer::new(), MetalLayer::new()];
     let mut renderer = PaxGpuRenderer::new(|_, _| unreachable!("prebuilt targets"));
     let mut context = None;
+    let lit_tile_priority = Rc::new(Cell::new(0));
     for (layer, slots) in [(0, vec![0, 1]), (1, vec![2])] {
         let mut tiles = Vec::new();
         let mut surfaces = Vec::new();
@@ -582,12 +583,19 @@ fn lighting_invalidates_only_recipient_tiles_across_layers() {
             surfaces,
             active: true,
         };
+        let priority = Rc::clone(&lit_tile_priority);
         renderer
             .backends
             .borrow_mut()
             .push(RenderLayerState::Ready((
                 LayerTarget::new(tiles, true),
-                Box::pin(move || layout.clone()),
+                Box::pin(move || {
+                    let mut view = layout.clone();
+                    if layer == 0 {
+                        view.surfaces[1].replay_priority = priority.get();
+                    }
+                    view
+                }),
             )));
         assert_eq!(renderer.backends.borrow().len(), layer + 1);
     }
@@ -641,6 +649,30 @@ fn lighting_invalidates_only_recipient_tiles_across_layers() {
     renderer.set_scene_lighting(0, &lighting);
     renderer.flush(0, Rc::clone(&dirty));
     let flushed = renderer.flushed_surfaces.borrow().clone();
+    assert_eq!(flushed.len(), 1);
+    assert_eq!((flushed[0].0, flushed[0].1), (0, 1));
+    // An unlit visible sibling must not promote a warm recipient. The existing
+    // tile lease carries the update when the user scrolls back to it.
+    renderer.prepare_surface_content = true;
+    with_target(&mut renderer, |target| {
+        for tile in &mut target.renderers {
+            tile.presentation_ready = true;
+        }
+    });
+    lit_tile_priority.set(1);
+    lighting.lights.clear();
+    assert!(!renderer.update_scene_lighting(
+        0,
+        &lighting,
+        Affine::IDENTITY,
+        [0., 0., 1., 0.],
+        true,
+    ));
+    assert!(renderer.visible_submissions_drained());
+    lit_tile_priority.set(0);
+    assert!(renderer.submit_deferred_surface(true));
+    assert!(renderer.visible_submissions_drained());
+    let flushed = renderer.flushed_surfaces.borrow();
     assert_eq!(flushed.len(), 1);
     assert_eq!((flushed[0].0, flushed[0].1), (0, 1));
 }

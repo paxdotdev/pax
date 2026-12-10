@@ -603,7 +603,7 @@ impl RuntimeContext {
         borrow_mut!(self.node_cache).add_to_cache(node);
         self.refresh_scene_lighting_node(node);
         self.register_node_lifecycle_handlers(node);
-        if borrow!(node.instance_node).base().flags().layer == crate::api::Layer::Canvas {
+        if borrow!(node.instance_node).has_canvas_drawing() {
             // Initial drawing belongs to mount, independent of whether lighting
             // happens to assign a retained mask to this primitive.
             self.mark_canvas_node_dirty(node.id);
@@ -1887,7 +1887,10 @@ impl RuntimeContext {
             owner.changed_listener.invalidate();
             return false;
         }
-        borrow_mut!(self.dirty_canvas_nodes).insert(id);
+        let draws = borrow!(node.instance_node).has_canvas_drawing();
+        if draws {
+            borrow_mut!(self.dirty_canvas_nodes).insert(id);
+        }
         #[cfg(feature = "shaders")]
         let mut bounded = true;
         #[cfg(not(feature = "shaders"))]
@@ -1916,7 +1919,7 @@ impl RuntimeContext {
         for ids in borrow_mut!(self.targeted_canvas_replay_node_ids).values_mut() {
             ids.remove(&id.to_u32());
         }
-        bounded
+        draws && bounded
     }
 
     pub fn clear_canvas_node_dirty(&self, id: &ExpandedNodeIdentifier) {
@@ -1945,7 +1948,7 @@ impl RuntimeContext {
         for node in node_cache.eid_to_node.values() {
             if !node.is_render_source()
                 && node.occlusion.get().render_layer_id == layer
-                && borrow!(node.instance_node).base().flags().layer == crate::api::Layer::Canvas
+                && borrow!(node.instance_node).has_canvas_drawing()
             {
                 dirty_nodes.insert(node.id);
             }
@@ -2923,7 +2926,7 @@ impl RuntimeContext {
                 continue;
             };
             if node.occlusion.get().render_layer_id == layer
-                && borrow!(node.instance_node).base().flags().layer == crate::api::Layer::Canvas
+                && borrow!(node.instance_node).has_canvas_drawing()
             {
                 dirty_nodes.insert(id);
             }
@@ -2955,9 +2958,7 @@ impl RuntimeContext {
         let node_cache = borrow!(self.node_cache);
         let dirty_nodes = &mut *borrow_mut!(self.dirty_canvas_nodes);
         for node in node_cache.eid_to_node.values() {
-            if !node.is_render_source()
-                && borrow!(node.instance_node).base().flags().layer == crate::api::Layer::Canvas
-            {
+            if !node.is_render_source() && borrow!(node.instance_node).has_canvas_drawing() {
                 dirty_nodes.insert(node.id);
             }
         }
@@ -3772,6 +3773,10 @@ mod light_scope_tests {
     }
 
     impl InstanceNode for TestLightingNode {
+        fn has_canvas_drawing(&self) -> bool {
+            matches!(self.role, TestLightingRole::Surface)
+        }
+
         fn has_scene_lighting(&self) -> bool {
             matches!(
                 self.role,
@@ -4574,6 +4579,36 @@ mod light_scope_tests {
         ctx.collect_scene_lighting_for_layer(0);
         assert_eq!(ctx.canvas_node_light_mask(fixture.root_surface.id), 0b100);
         assert_light_masks_match_full_recompute(ctx);
+    }
+
+    #[test]
+    fn canvas_replay_keeps_emitters_in_lighting_and_draws_their_recipients() {
+        let light = TestLightingNode::new(TestLightingRole::Light(1.0), Vec::new());
+        let surface = TestLightingNode::new(TestLightingRole::Surface, Vec::new());
+        let (ctx, root) = mount_test_tree(vec![light.as_instance(), surface.as_instance()]);
+        let children = root.children.get();
+        let emitter = &children[0];
+        let recipient = &children[1];
+        let layer = recipient.occlusion.get().render_layer_id;
+        let check_replay = || {
+            assert!(!ctx.is_canvas_node_dirty(&emitter.id));
+            assert!(ctx.is_canvas_node_dirty(&recipient.id));
+            clear_dirty_canvas_nodes(&ctx);
+        };
+        check_replay();
+
+        ctx.mark_canvas_node_dirty(emitter.id);
+        assert!(!ctx.is_canvas_node_dirty(&emitter.id));
+        ctx.mark_canvas_nodes_on_layer_dirty_by_id(
+            layer,
+            &[emitter.id.to_u32(), recipient.id.to_u32()],
+        );
+        check_replay();
+        ctx.mark_canvas_nodes_on_layer_dirty(layer);
+        check_replay();
+        ctx.mark_all_canvas_nodes_dirty();
+        check_replay();
+        assert_eq!(ctx.collect_scene_lighting_for_layer(layer).lights.len(), 1);
     }
 
     #[test]

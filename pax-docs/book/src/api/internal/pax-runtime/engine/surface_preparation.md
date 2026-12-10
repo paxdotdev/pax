@@ -60,7 +60,12 @@ visible-first, then predicted incoming work.
 ##### `retention_viewports`
 Type: `f64`
 
-Range for keeping submitted assignments. It also bounds optional pre-scroll first draws.
+Base reach for keeping submitted assignments and discovering optional pre-scroll draws.
+
+##### `idle_forward_discovery`
+Type: `bool`
+
+Look one viewport farther down the outer scroller during pre-scroll preparation.
 
 ##### `reserve_viewports`
 Type: `f64`

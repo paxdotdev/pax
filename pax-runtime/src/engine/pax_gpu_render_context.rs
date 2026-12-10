@@ -3155,24 +3155,47 @@ impl RenderContext for PaxGpuRenderer {
         surface_to_world: Affine,
         view: [f32; 4],
     ) {
+        self.update_scene_lighting(layer, lighting, surface_to_world, view, false);
+    }
+
+    fn update_scene_lighting(
+        &mut self,
+        layer: usize,
+        lighting: &SceneLighting,
+        surface_to_world: Affine,
+        view: [f32; 4],
+        cooperative: bool,
+    ) -> bool {
         let mut lighting = to_pax_gpu_scene_lighting(lighting);
         lighting.surface_to_world = surface_to_world.as_coeffs().map(|v| v as f32);
         lighting.view = view;
         self.update_scene_lighting_cache(layer, &lighting);
+        let mut flush_layer = false;
         let mut backends = self.backends.borrow_mut();
         match backends.get_mut(layer) {
             Some(RenderLayerState::Pending) => {}
             Some(RenderLayerState::Failed) => {}
             Some(RenderLayerState::Ready((target, _))) => {
                 if !target.active {
-                    return;
+                    return false;
                 }
                 for (index, renderer) in target.renderers.iter_mut().enumerate() {
                     renderer
                         .renderer
                         .set_render_work_observer(self.surface_work_observer(layer, index));
                     if renderer.renderer.set_scene_lighting(lighting.clone()) {
-                        self.mark_render_surfaces_dirty(layer, [index]);
+                        if cooperative && self.prepare_surface_content {
+                            // A cold tile receives these uniforms with its first draw.
+                            // Ready tiles keep the obligation on their physical lease
+                            // so a scroll or reversal can change its submission priority.
+                            if renderer.presentation_ready {
+                                renderer.deferred_submission = true;
+                                self.note_pending_scratch(layer, renderer);
+                            }
+                        } else {
+                            self.mark_render_surfaces_dirty(layer, [index]);
+                            flush_layer = true;
+                        }
                     }
                 }
             }
@@ -3181,6 +3204,7 @@ impl RenderContext for PaxGpuRenderer {
                 layer
             ),
         }
+        flush_layer
     }
 
     fn clear_targeted_replay(&mut self, layer: usize) {
