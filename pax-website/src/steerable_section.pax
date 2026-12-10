@@ -3,7 +3,7 @@
     <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=50% anchor_y=50%
         width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
         ///@reader.h2
-        <Text class="editorial_title" width=100%>Delightfully steerable</Text>
+        <Text class="editorial_title" width=100%>Exquisitely steerable</Text>
         <Text class="editorial_lead" width=100%>Pax gives AI models an intuitive, powerful language for building detailed interactions, content, animations, shaders, games, and more.</Text>
         <Text class="editorial_body" width=100%>Try it: paste this prompt into Codex or Claude Code.</Text>
         // The reader gets a usable starter; the live card picks an idea on mount.

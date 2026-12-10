@@ -233,7 +233,7 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 The language introduction and Increment Cube share a solid black background.
 Copy retains the page gutters. Desktop opens the cube's source drawer by default;
 compact layouts stack the cube and inline source with an expand action.
-“Delightfully steerable” follows the toolkit carousel. Its snakeskin background
+“Exquisitely steerable” follows the toolkit carousel. Its snakeskin background
 takes a grazing strip light scoped to the section and the route’s pointer light.
 In light mode the scales are pearly ivory with soft seams; dark mode keeps the
 polished near-black scales. The text and prompt card follow the site theme.
@@ -614,7 +614,7 @@ implemented in this version.
 
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **Native to the metal**, followed directly by its example, Paxflix.
-**Simple meets powerful** and the feature carousel precede **Delightfully steerable**, then the mission/acrostic section. **Get started** contains the
+**Simple meets powerful** and the feature carousel precede **Exquisitely steerable**, then the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
 buttons, then the oscilloscope and footer links. The section reserves 1.5
 viewports and grows when the content needs more room.
@@ -821,7 +821,8 @@ brightens to warm white during a 3.2-second reading hold and dims before travel.
 The field sizes its four rows to fill the section height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
-width, so the row tapes reach both edges while the copy card stays inset.
+width, so the row tapes reach both edges. The centered copy card is at least
+as wide as the floating nav, unless its own pane is narrower.
 If even three full-height columns would overflow, the field fits three to the
 width and centers the shorter artwork vertically. It has 80 retained individual Path letters,
 including clipped wrap overscan. Letter geometry does not change during playback.

@@ -24,7 +24,7 @@
     ///@reader.ignore
     if self.compact_sources && self.steerable_source_open {
         <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Delightfully steerable" sources={self.steerable_sources} open=bind:self.steerable_source_open
+            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Exquisitely steerable" sources={self.steerable_sources} open=bind:self.steerable_source_open
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
         </MobileSourceSheet>
     }
@@ -76,7 +76,7 @@
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <FeatureGallery light_mode={self.light_mode} content_height=bind:self.gallery_height outer_scroll_y={self.scroll_y}/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(@viewport.height, self.steerable_height))px} title="Delightfully steerable" sources={self.steerable_sources}
+            <ExampleHost class="site_source_tab" width=100% height={(Math::max(@viewport.height, self.steerable_height))px} title="Exquisitely steerable" sources={self.steerable_sources}
                 drawer_open=bind:self.steerable_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <SteerableSection light_mode={self.light_mode} content_height=bind:self.steerable_height/>

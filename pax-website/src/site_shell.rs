@@ -46,6 +46,7 @@ pub(crate) struct LogoNavigation {
     pub hidden: Property<bool>,
     pub portal_progress: Property<f64>,
     pub nav_logo_width: LocalProperty<f64>,
+    pub island_width: LocalProperty<f64>,
 }
 impl Store for LogoNavigation {}
 
@@ -96,6 +97,7 @@ impl SiteShell {
             hidden: self.hide_nav.clone(),
             portal_progress: self.portal_progress.clone(),
             nav_logo_width,
+            island_width: self.island_width.local(),
         })
         .expect("the mounted site shell owns its navigation store");
         let bounds = ctx.bounds_self.clone();

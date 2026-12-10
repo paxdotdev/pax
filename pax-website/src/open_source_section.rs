@@ -19,7 +19,9 @@ impl OpenSourceSection {
     pub fn mount(&mut self, ctx: &NodeContext) {
         crate::section_layout::bind_compact(ctx, &self.compact, 760.0);
         let bounds = ctx.bounds_self.clone();
-        let deps = [bounds.untyped()];
+        let nav_width = ctx.with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
+            .unwrap_or_else(|_| LocalProperty::new(0.0));
+        let deps = [bounds.untyped(), nav_width.untyped()];
         let columns = self.columns.local();
         let panel_width = self.panel_width.local();
         let art_width = self.artwork_width.local();
@@ -27,7 +29,7 @@ impl OpenSourceSection {
         let art_height = self.artwork_height.local();
         let update = move || {
             let section = bounds.get();
-            let (count, width, panel) = mission_layout(section);
+            let (count, width, panel) = mission_layout(section, nav_width.get());
             columns.set_if_neq(count);
             art_width.set_if_neq(width);
             art_scale_x.set_if_neq(if width > 0.0 { 100.0 * section.0 / width } else { 100.0 });
@@ -49,7 +51,7 @@ impl OpenSourceSection {
     }
 }
 
-fn mission_layout((width, height): (f64, f64)) -> (usize, f64, f64) {
+fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f64) {
     let field = width.max(0.0);
     let (columns, art) = Acrostic::fit_four_rows(field, height);
     let clear_sides = field * (1.0 - 2.0 / columns as f64);
@@ -62,7 +64,8 @@ fn mission_layout((width, height): (f64, f64)) -> (usize, f64, f64) {
     } else {
         clear_sides.max((field - 32.0).clamp(0.0, 300.0))
     };
-    (columns, art, panel)
+    // The source drawer can leave the artwork narrower than the site's nav.
+    (columns, art, panel.max(nav_width).min(field))
 }
 
 #[cfg(test)]
@@ -71,16 +74,23 @@ mod tests {
 
     #[test]
     fn four_rows_fit_the_section_without_squeezing_the_copy() {
-        let (cols, art, panel) = mission_layout((1440., 900.));
+        let (cols, art, panel) = mission_layout((1440., 900.), 542.);
         assert_eq!(cols, 5);
         assert!((Acrostic::height(art, cols) - 900.).abs() < 1e-8);
         assert!(panel >= 300. && panel <= 1440. - 2. * 1440. / cols as f64);
-        let (cols, art, panel) = mission_layout((390., 844.));
+        let (cols, art, panel) = mission_layout((390., 844.), 216.);
         assert_eq!((cols, art, panel), (3, 390., 300.));
         assert_eq!(Acrostic::height(art, cols), 455.);
-        let (cols, art, _) = mission_layout((1920., 500.));
+        let (cols, art, _) = mission_layout((1920., 500.), 542.);
         assert_eq!(cols, 12);
         assert_eq!(Acrostic::height(art, cols), 500.);
+    }
+
+    #[test]
+    fn card_respects_live_nav_minimum_without_overflowing_its_pane() {
+        assert_eq!(mission_layout((900., 900.), 542.).2, 542.);
+        assert!(mission_layout((1440., 900.), 542.).2 > 542.);
+        assert_eq!(mission_layout((480., 900.), 542.).2, 480.);
     }
 
     #[test]
