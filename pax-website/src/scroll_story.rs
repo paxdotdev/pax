@@ -16,11 +16,15 @@ impl OpeningStory {
         runtime: f64,
     ) -> Self {
         let height = viewport.1.max(1.0);
-        // Reserve each chapter before staged mounting, then grow it if the
-        // measured content (including an open drawer or wrapped copy) needs more.
+        // Reserve space before staged mounting. Once the language section is
+        // measured, its bottom margin determines where the runtime section starts.
         let hero_span = height.max(if hero > 0.0 { hero } else { 580.0 });
         let editorial_floor = 1.5 * height;
-        let authoring_span = editorial_floor.max(authoring).max(640.0);
+        let authoring_span = if authoring > 0.0 {
+            authoring
+        } else {
+            editorial_floor.max(640.0)
+        };
         let runtime_span = if runtime > 0.0 {
             runtime.max(400.0)
         } else {
@@ -82,10 +86,10 @@ mod tests {
     }
 
     #[test]
-    fn opening_chapters_reserve_one_and_one_and_a_half_viewports() {
+    fn measured_language_section_fits_its_content_on_a_tall_viewport() {
         let scene = OpeningStory::sample(0.0, (1280.0, 1600.0), 800.0, 1000.0, 1400.0);
         assert_eq!(scene.hero_span, 1600.0);
-        assert_eq!(scene.authoring_span, 2400.0);
+        assert_eq!(scene.authoring_span, 1000.0);
         assert_eq!(scene.runtime_span, 2400.0);
     }
 

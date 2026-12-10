@@ -1,40 +1,47 @@
 <LightFrame width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
     <AmbientLight intensity=1 color=WHITE/>
-    <Stacker id=authoring_content y={50% - 40px} anchor_y=50% width=100% autosize=true gutter=0px sizes={AuthoringSection::content_sizes(self.compact)}>
-        <Group id=authoring_intro width=100% autosize=true>
-            <Stacker class="authoring_copy" autosize=true gutter=24px>
-                ///@reader.h2
-                <Text class="editorial_title" width=100%>A declarative language for interactive graphics</Text>
-                <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
-                <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
-            </Stacker>
-        </Group>
+    <Group id=authoring_content y=0px anchor_y=0% width=100% autosize=true autosize_x=false autosize_y=true>
         ///@reader.ignore
-        <Stacker id=cube_stage width=100% height=100% gutter=0px sizes={AuthoringSection::demo_sizes(self.compact)}>
-            if self.compact {
-                <IncrementCube width=100% height=100% count=bind:self.cube_count/>
-                <ExampleSourceViewer width=100% height=100% title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
+        <BookSpread width=100% height=100% layout_role=LayoutRole::Breakout
+            animate={@gpu && !self.reduced_motion} light_mode={self.light_mode} scroll_y={self.scroll_y}>
+            // Express a local Z scale with the available X rotation and Y scale.
+            // This keeps the cube's 3D face ordering inside a few pixels of paper.
+            <Group x=50% y=50% width=100% height=100% z={@gpu ? 4px : 0px} rotate_x={@gpu ? 90deg : 0deg}>
+                <Group x=50% y=50% width=100% height=100% scale_y={@gpu ? 1% : 100%}>
+                    <Group x=50% y=50% width=100% height=100% rotate_x={@gpu ? -90deg : 0deg}>
+                        <IncrementCube width=100% height=100% count=bind:self.cube_count/>
+                    </Group>
+                </Group>
+            </Group>
+            <Group width=100% height=100%>
+                <Button class="site_button_outline_label" x={100% - 12px} y=14px anchor_x=100% width=116px height=40px
+                    color={SiteTheme::ink(self.light_mode)} hover_color={SiteTheme::raised(self.light_mode)} corner_radius=0
+                    outline={paint: {SiteTheme::rule(self.light_mode)}, width: 1px} @button_click=self.expand_source>Expand source</Button>
+                <ExampleSourceViewer width=100% height=100% title={BookSpread::reading_width(@viewport.width, @viewport.height) < 324 ? "Source" : "Increment Cube"} sources={self.sources} selected_source=bind:self.selected_source
                     show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode} open=true show_close_tab=false/>
-                <Button class="site_button_outline_label" width=100% height=100% color={SiteTheme::ink(self.light_mode)} hover_color={SiteTheme::raised(self.light_mode)}
-                    corner_radius=0 outline={paint: {SiteTheme::rule(self.light_mode)}, width: 1px} @button_click=self.expand_source>Expand source</Button>
-            } else {
-                <ExampleHost class="site_source_tab" width=100% height=100% title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
-                    show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode} drawer_open=bind:self.demo_open drawer_width=50%>
-                    <IncrementCube width=100% height=100% count=bind:self.cube_count/>
-                </ExampleHost>
-            }
-            <Rectangle id=cube_stage_bg width=100% height=100% layout_role=LayoutRole::Breakout
-                z={@gpu ? -400px : 0px} fill={self.light_mode ? WHITE : BLACK} _raycastable=false/>
+            </Group>
+        </BookSpread>
+        <Stacker width=100% autosize=true gutter=0px
+            sizes={AuthoringSection::content_sizes(@viewport.width, @viewport.height, @gpu && !self.reduced_motion, self.reading_margin)}>
+            <Group width=100% height=100%/>
+            <Group id=authoring_intro width=100% autosize=true
+                z={@gpu ? (BookSpread::backdrop_z(@viewport.width, @viewport.height))px : 0px}>
+                <Stacker class="authoring_copy" autosize=true gutter=24px>
+                    ///@reader.h2
+                    <Text class="editorial_title" width=100%>A declarative language for interactive graphics</Text>
+                    <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
+                    <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
+                </Stacker>
+            </Group>
+            // Count the space below the last line of Manrope toward the visible margin.
+            <Group width=100% height=100%/>
+            <Group id=cube_stage width=100% height=100%/>
         </Stacker>
-    </Stacker>
+    </Group>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
-    <Rectangle class="site_ink" width=100% height=100% z={@gpu ? -401px : 0px} _raycastable=false/>
+    <Rectangle class="site_ink" width=100% height=100% z={@gpu ? (BookSpread::backdrop_z(@viewport.width, @viewport.height) - 1)px : 0px} _raycastable=false/>
 </LightFrame>
-
-@defaults {
-    demo_open: true
-}
 
 @settings {
     @mount: handle_mount
@@ -43,6 +50,5 @@
         x: {self.compact ? 24px : 6%}
         anchor_x: 0%
         width: {self.compact ? (100% - 48px) : 72.16%}
-        padding_y: {(Math::max(self.compact ? 32 : 64, @viewport.height * (self.compact ? 0.055 : 0.10)))px}
     }
 }

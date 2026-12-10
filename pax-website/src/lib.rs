@@ -13,6 +13,8 @@ mod analytics;
 #[cfg(feature = "app")]
 pub mod authoring_section;
 #[cfg(feature = "app")]
+pub mod book_spread;
+#[cfg(feature = "app")]
 pub mod brand_mark;
 #[cfg(feature = "app")]
 pub mod calculator_preview;

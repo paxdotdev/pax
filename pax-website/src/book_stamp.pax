@@ -1,0 +1,4 @@
+<BookCoverLogo width=100% height=100%
+    fill={paint: @gradient {linear: {start: [0%,100%], end: [100%,0%]},
+        0%: rgb(158,116,53), 42%: rgb(214,176,96), 55%: rgb(248,222,155), 76%: rgb(192,151,74), 100%: rgb(228,196,129)
+    }, material: {ambient: 0.65, diffuse: 0.12, specular: 0.08, metallic: 0.35, roughness: 0.6}}/>

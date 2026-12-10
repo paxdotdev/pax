@@ -1,0 +1,76 @@
+<Group width=100% height=100%>
+    // Close the print aperture without collapsing the coordinate system of its native scrollers.
+    <Frame x=50% y=50% width={self.show_print ? (self.pose.pane_width)px : 0px}
+        height={self.show_print ? (self.pose.pane_height)px : 0px}
+        rotate={self.pose.portrait ? -90deg : 0deg} z=1px>
+        <Group width={(self.pose.pane_width)px} height={(self.pose.pane_height)px}>
+            slot()
+            if !self.left {
+                <Rectangle width=100% height=100% fill={self.light_mode ? WHITE : BLACK} _raycastable=false/>
+            }
+        </Group>
+    </Frame>
+    if @gpu {
+        <Cuboid x={self.left ? 100% : 0%} y=50% width={100% - 4px} height={100% - 8px} depth={(self.pose.stock_depth)px} z={(-self.pose.stock_depth / 2)px}
+            fill=[]>
+            <CuboidFace width=100% height=100% side=CuboidSide::Front>
+                // The two inner paper faces meet while the cover is shut.
+                <Rectangle class="paper" width=100% height=100% scale={self.pose.fold < 90 ? 100% : 0%}/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side={self.left ? CuboidSide::Left : CuboidSide::Right}>
+                <Path width=100% height=100% elements={BookSpread::edge_rulings(true)} fill=[]
+                    stroke={paint: rgb(156,145,122), width: 0.65px} _raycastable=false/>
+                <Rectangle class="paper" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Top>
+                <Path width=100% height=100% elements={BookSpread::edge_rulings(false)} fill=[]
+                    stroke={paint: rgb(164,152,129), width: 0.65px} _raycastable=false/>
+                <Rectangle class="paper" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Bottom>
+                <Rectangle class="paper" width=100% height=100%/>
+            </CuboidFace>
+        </Cuboid>
+        <Cuboid width=100% height=100% z={(-self.pose.stock_depth - 2)px} depth=4px fill=[]>
+            <CuboidFace width=100% height=100% side=CuboidSide::Left>
+                <Rectangle class="board" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Right>
+                <Rectangle class="board" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Top>
+                <Rectangle class="board" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Bottom>
+                <Rectangle class="board" width=100% height=100%/>
+            </CuboidFace>
+            <CuboidFace width=100% height=100% side=CuboidSide::Front>
+                <Rectangle class="board" width=100% height=4px/>
+                <Rectangle class="board" y=100% width=100% height=4px/>
+                <Rectangle class="board" x={self.left ? 0% : 100%} width=4px height=100%/>
+            </CuboidFace>
+            <CuboidFace side=CuboidSide::Back width=100% height=100%>
+                <Group width=100% height=100% scale={self.show_print ? 0% : 100%}>
+                    <Rectangle class="foil_frame" x=50% y=50% width={100% - 40px} height={100% - 40px}/>
+                    if self.left {
+                        <BookStamp x=50% y=50% width={(self.pose.page_width * 0.29)px} height={(self.pose.page_width * 0.145)px}/>
+                    }
+                    <Rectangle width=100% height=100% fill={paint: @gradient { linear: {start: [0%,0%], end: [100%,84%]},
+                        0%: rgb(20,20,22), 31%: rgb(32,32,35), 44%: rgb(55,55,59), 56%: rgb(28,28,31), 100%: rgb(12,12,14)
+                    }, material: {Material::glossy(0.55)}}/>
+                </Group>
+            </CuboidFace>
+        </Cuboid>
+    }
+    if self.left {
+        <Rectangle x=50% y=50% width={100% - 23px} height={100% - 25px} scale={self.pose.fold < 90 ? 100% : 0%} z=0.5px _raycastable=false
+            fill={paint: @gradient {linear: {start: [0%,50%], end: [100%,50%]},
+                0%: rgb(230,224,208), 6%: rgb(242,238,224), 72%: rgb(244,240,227), 94%: rgb(233,227,211), 100%: rgb(203,195,175)
+            }, material: {Material::unlit()}}/>
+    }
+</Group>
+@settings {
+    .paper { fill: {paint: rgb(231,224,207), material: {Material::matte()}} _raycastable: false }
+    .board { fill: {paint: rgb(30,29,30), material: {Material::glossy(0.62)}} _raycastable: false }
+    .foil_frame { fill: TRANSPARENT stroke: {paint: rgb(108,99,84), width: 1px} _raycastable: false }
+}

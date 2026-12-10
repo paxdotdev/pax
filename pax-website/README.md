@@ -104,7 +104,7 @@ The publisher does not change GA settings or publish the independently owned blo
 | --- | --- | --- |
 | `copy_install` / `copy_ai_prompt` | Clipboard write **succeeded** | `hero` or `footer` |
 | `open_in_codex` | Visitor requested the handoff (not proof the app opened) | `hero` or `footer` |
-| `view_source` | A closed drawer opened; not a mount, resize, or default-open cube | Section identifier |
+| `view_source` | A source drawer or the compact cube source sheet opened | Section identifier |
 
 No clipboard contents, prompts, deep links, or per-frame/scroll events are passed
 by the app. **Before the first analytics-enabled staging or production cut**, in GA Admin → Data streams,
@@ -230,9 +230,9 @@ runs at half resolution and samples its declared solid color. Its clock pauses
 offscreen and resumes from the held pose. CPU rendering uses the plain cloth color.
 Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
-The language introduction and Increment Cube share a solid black background.
-Copy retains the page gutters. Desktop opens the cube's source drawer by default;
-compact layouts stack the cube and inline source with an expand action.
+The language introduction and Increment Cube share the page theme and gutters.
+See [Increment Cube and language section](#increment-cube-and-language-section)
+for the scroll-open spread and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. Its snakeskin background
 takes a grazing strip light scoped to the section and the route’s pointer light.
 In light mode the scales are pearly ivory with soft seams; dark mode keeps the
@@ -708,10 +708,27 @@ Content and visual design history are archived in
 introduction and cube stage. “Native to the metal” follows in `RuntimeSection`, with
 brushed steel continuing behind Paxflix. The dedicated cube
 viewer contains only `increment.pax` and `lib.rs`, selected from the canonical
-example's source list. Compact inline and expanded presentations share the
-cube selection; the desktop drawer starts open with half the panel for code and
-half for the live cube. The divider remains draggable. Source changes reset the code
-pane's horizontal and vertical offsets, so the new file opens at its beginning.
+example's source list. On WebGPU, a closed hardback rests horizontally above
+the heading. Its gold-stamped spine spans the space between the site gutters,
+halfway between the section boundary and the heading’s first line. When the spine
+reaches 84% of the viewport height, scrolling draws the book forward and
+down over the copy. The animation playhead eases
+to each new scroll sample over 90 ms in either direction. The front cover
+turns and the book opens at
+its middle, edge to edge across the viewport. The open spread has a fixed
+place in the document beneath the introduction and scrolls with the page. The
+space above and below the spread is twice the gap between the shelved spine
+and the heading. The section follows the measured height of the copy, spread
+and margins as the viewport changes.
+
+The cube occupies the left page and the source viewer occupies the right.
+In portrait viewports narrower than 900px, the binding stays horizontal and
+the cube sits above the upright source. Scroll over the code to read the
+selected file or over the cube or paper edge to scrub the book in reverse. Both
+pages stay mounted. **Expand source** opens the full-screen sliding reader on
+desktop and mobile with the current file selected. Selecting another file
+starts it at the beginning. Reduced motion and CPU rendering present the
+spread already open.
 
 Oscilloscope sources live in the Get started section's View Source panel;
 the cube viewer shares the page's Solarized theme.
@@ -726,8 +743,6 @@ compresses it and releasing briefly expands it. The six GPU faces each have
 a translucent surface with a refractive rim and a separate native label. The
 website's pointer light reveals the rim locally; the cube adds no fixed light to
 the page. CPU uses a flat counter with the same invitation and input behavior.
-Compact layouts stack below 900px; an explicit
-source expansion owns the full-screen sheet independently of the desktop drawer.
 
 ## Hero lettering
 

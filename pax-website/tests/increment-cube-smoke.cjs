@@ -3,19 +3,27 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium, devices} = require('playwright');
 
-async function scrollToCube(page, prompt) {
+async function scrollToCube(page, prompt, animated) {
     const {height} = page.viewportSize();
-    // Offscreen sections mount as the visitor scrolls; the label need not
-    // exist yet. Wheel over the page gutter, outside the embedded source viewer.
-    await page.mouse.move(12, height * 0.75);
+    const tab = page.locator('.native-leaf').filter({hasText: /^increment\.pax$/});
+    await page.mouse.move(3, height * 0.75);
     for (let step = 0; step < 40; step++) {
         const box = (await prompt.count()) ? await prompt.boundingBox() : null;
-        const dy = box ? box.y + box.height / 2 - height / 2 : height / 3;
-        if (box && Math.abs(dy) < 40) return box;
-        await page.mouse.wheel(0, Math.max(-height / 3, Math.min(height / 3, dy)));
-        await page.waitForTimeout(250);
+        const readable = await tab.evaluateAll(tabs => tabs.some(tab => {
+            const r = tab.getBoundingClientRect();
+            return r.width > 0 && Math.abs(r.width - tab.offsetWidth) < 0.01
+                && Math.abs(r.height - tab.offsetHeight) < 0.01
+                && r.top >= 0 && r.bottom + 75 < innerHeight;
+        }));
+        if (readable && box?.width && box.y > 0 && box.y + box.height < height) return box;
+        // An already-open spread can arrive before its native tab strip mounts.
+        // Hold the cube in the top half until the source is ready for input.
+        const delta = !animated && box?.width
+            ? box.y + box.height / 2 - height * 0.32 : height / 6;
+        if (Math.abs(delta) > 2) await page.mouse.wheel(0, Math.round(delta));
+        await page.waitForTimeout(300);
     }
-    assert.fail('the cube did not come into view after scrolling from the hero');
+    assert.fail('the open spread did not come into view after scrolling from the hero');
 }
 
 for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]]) {
@@ -24,10 +32,14 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
         try {
             const page = await browser.newPage(mobile ? devices['iPhone 13'] : {viewport: {width: 1440, height: 900}});
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
-            await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
-                || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});
+            // On GPU the page accepts input as soon as the loader exits. For the
+            // flat CPU fallback, exercise the fully mounted native controls.
+            await page.waitForFunction(renderer =>
+                document.querySelector('[data-pax-loading="active"]')
+                || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
+                renderer, {timeout: 120000});
             const prompt = page.locator('.native-leaf').filter({hasText: mobile ? /^Tap Me$/ : /^Click Me$/});
-            const box = await scrollToCube(page, prompt);
+            const box = await scrollToCube(page, prompt, renderer === 'gpu');
             assert(box && box.width > 0 && box.height > 0);
             const x = box.x + box.width / 2, y = box.y + box.height / 2;
             for (const expected of [1, 2]) {
@@ -56,8 +68,74 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 }));
                 assert.equal(visiblePrompt, false);
             }
+            await verifyBookSource(page, renderer);
         } finally {
             await browser.close();
         }
     });
+}
+
+async function verifyBookSource(page, renderer) {
+    const tab = page.locator('.native-leaf').filter({hasText: /^lib\.rs$/});
+    const tabBox = await tab.boundingBox();
+    await page.mouse.click(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2);
+    const code = page.locator('.native-leaf').filter({hasText: /^use pax_kit::\*;[\s\S]*pub struct IncrementCube/}).last();
+    await code.waitFor({state: 'attached'});
+    const inner = await code.evaluateHandle(e => e.closest('.scroller-container'));
+    const outer = await inner.evaluateHandle(e => {
+        for (let p = e.parentElement; p; p = p.parentElement) {
+            if (p.classList.contains('scroller-container') && p.scrollHeight > p.clientHeight) return p;
+        }
+    });
+    const pageOffset = () => outer.evaluate(e => e.scrollTop + window.scrollY);
+    const homeY = await pageOffset();
+    const view = await inner.boundingBox();
+    const visibleBottom = Math.min(view.y + view.height, page.viewportSize().height);
+    assert(visibleBottom > view.y);
+    await page.mouse.move(view.x + view.width / 2, (view.y + visibleBottom) / 2);
+    await page.mouse.wheel(0, 225);
+    await page.waitForFunction(e => e.scrollTop >= 220, inner);
+    const sourceY = await inner.evaluate(e => e.scrollTop);
+    assert.equal(await pageOffset(), homeY);
+
+    await page.getByRole('button', {name: 'Expand source', exact: true}).click();
+    const close = page.getByRole('button', {name: '×', exact: true}).filter({visible: true}).first();
+    await close.waitFor();
+    const sheet = await page.waitForFunction(() => Array.from(document.querySelectorAll('pre'))
+        .filter(e => /^use pax_kit::\*;/.test(e.textContent))
+        .map(e => e.closest('.scroller-container'))
+        .find(e => {
+            const r = e.getBoundingClientRect();
+            return r.width >= innerWidth - 1 && r.y >= 0 && r.y < 180;
+        }));
+    await close.click();
+    await page.waitForFunction(e => !e.isConnected, sheet);
+    await close.waitFor({state: 'hidden'});
+    assert.equal(await pageOffset(), homeY);
+    if (renderer === 'cpu') return;
+
+    await page.mouse.move(3, page.viewportSize().height / 2);
+    // The open book belongs to the document. Its paper and native controls
+    // should travel the same distance as the surrounding copy after landing.
+    const button = page.getByRole('button', {name: 'Expand source', exact: true});
+    const before = await button.boundingBox();
+    await page.mouse.wheel(0, 64);
+    await page.waitForFunction(({e, homeY}) => e.scrollTop + window.scrollY === homeY + 64, {e: outer, homeY});
+    await page.waitForFunction(({e, y}) => Math.abs(e.getBoundingClientRect().y - y) < 1,
+        {e: await button.elementHandle(), y: before.y - 64});
+    await page.mouse.wheel(0, -(homeY + 64));
+    await page.waitForFunction(e => e.scrollTop + window.scrollY === 0, outer);
+    await page.waitForFunction(e => {
+        const r = e.getBoundingClientRect();
+        return r.width * r.height < 1;
+    }, inner);
+    await page.mouse.wheel(0, homeY);
+    await page.waitForFunction(({e, homeY}) => e.scrollTop + window.scrollY === homeY, {e: outer, homeY});
+    // The web chassis can recycle hidden native surfaces. Check the visible
+    // reader and its offsets after reopening through the normal input path.
+    await code.waitFor({state: 'visible'});
+    const reopened = await code.evaluateHandle(e => e.closest('.scroller-container'));
+    await page.waitForFunction(e => e.clientWidth > 0 && e.getBoundingClientRect().width >= e.clientWidth - 1, reopened);
+    assert.equal(await reopened.evaluate(e => e.scrollTop), sourceY);
+    assert.match(await code.textContent(), /pub struct IncrementCube/);
 }
