@@ -29,8 +29,10 @@ pub struct PreparationPolicy {
     /// Admission reserves this before forward speculation; execution remains
     /// visible-first, then predicted incoming work.
     pub reversal_viewports: f64,
-    /// Range for keeping submitted assignments. It also bounds optional pre-scroll first draws.
+    /// Base reach for keeping submitted assignments and discovering optional pre-scroll draws.
     pub retention_viewports: f64,
+    /// Look one viewport farther down the outer scroller during pre-scroll preparation.
+    pub idle_forward_discovery: bool,
     /// Opportunistic forward distance, admitted only when capacity permits.
     pub reserve_viewports: f64,
     /// Recent pauses precede older reserve work; this is not an expiry deadline.
@@ -45,6 +47,7 @@ impl Default for PreparationPolicy {
             safety_viewports: 1.0,
             reversal_viewports: 1.0,
             retention_viewports: 1.5,
+            idle_forward_discovery: false,
             reserve_viewports: 6.0,
             reserve_tail_ms: 1500.0,
         }
@@ -615,11 +618,17 @@ pub fn prepare_hosts(
                                 continue;
                             }
                             let mut deltas = vec![[0.0; 2]; chain.len()];
-                            deltas[index][axis] = travel;
+                            let mut distance = travel;
                             if retaining && index == 0 && axis == 1 && travel > 0.0 {
+                                if policy.idle_forward_discovery {
+                                    distance =
+                                        clamped_travel(h, axis, travel + h.geometry.viewport[axis]);
+                                }
                                 let [_, _, c, d] = h.geometry.basis;
-                                outer_forward_retention = Some((paths.len(), travel * c.hypot(d)));
+                                outer_forward_retention =
+                                    Some((paths.len(), distance * c.hypot(d)));
                             }
+                            deltas[index][axis] = distance;
                             paths.push(trajectory(&chain, viewport, &deltas));
                         }
                     }

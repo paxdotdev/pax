@@ -101,11 +101,9 @@ opportunistic coverage, without refreshing its movement timestamp.
 ##### `observe_viewport`
 <pre><code class="api-signature language-rust ignore">pub fn observe_viewport(&amp;mut self, id: u32, offset: [f64; 2], viewport: [f64; 2], now: f64, geometry: &amp;str) -&gt; bool</code></pre>
 
-Records a local scroll offset for a viewport with known extents. A
-displacement greater than one viewport on either axis starts a new
-motion sample. The next incremental offset establishes direction again.
-Returns whether an existing observation in the same geometry was displaced
-by that amount.
+Returns true if the offset moved more than one viewport on either axis
+within the same geometry. Directional preparation across that distance
+requires corroborating motion on each axis that exceeded its viewport.
 
 ##### `recent`
 <pre><code class="api-signature language-rust ignore">pub fn recent(&amp;self, id: u32, now: f64, tail_ms: f64) -&gt; <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#scrollactivity">ScrollActivity</a></code></pre>

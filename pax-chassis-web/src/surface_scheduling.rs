@@ -68,6 +68,8 @@ pub(crate) struct PreparationSnapshot {
     #[serde(default)]
     track_mount_exposure: bool,
     #[serde(default)]
+    idle_before_scroll: bool,
+    #[serde(default)]
     readiness: Vec<(String, f64)>,
 }
 
@@ -322,7 +324,10 @@ pub(crate) fn prepare(
     }
     activity.retain(&hosts.keys().copied().collect());
     latency.observe(&snapshot.readiness);
-    let policy = latency.policy();
+    let policy = surface_preparation::PreparationPolicy {
+        idle_forward_discovery: snapshot.idle_before_scroll,
+        ..latency.policy()
+    };
     let plans = surface_preparation::prepare_hosts(
         &hosts,
         rect(snapshot.viewport),
@@ -589,7 +594,15 @@ pub(crate) fn schedule(
         .admitted
         .iter()
         .copied()
-        .filter(|&i| !candidates[i].ready)
+        .filter(|&i| {
+            let c = &candidates[i];
+            // A compatible front can cover this cell while its replacement is
+            // pending. Reserve the optional first draw for a cell still blank.
+            let displayed_offscreen = snapshot.idle_before_scroll
+                && c.coverage != Coverage::Visible
+                && snapshot.candidates[i].displayed;
+            !c.ready && !displayed_offscreen
+        })
         .peekable();
     // At rest an admitted tile can wait indefinitely behind a visible animation.
     // Give it the same bounded first draw only if it heads the pending work.

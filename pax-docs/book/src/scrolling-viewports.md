@@ -626,9 +626,16 @@ nearby artwork can draw once admitted, including before the first scroll while
 the current viewport animates. While WebGPU first-viewport startup continues
 after the loader, browsers with spare capacity and speculation enabled can prepare one more tile
 below the viewport. Nearby tiles must already have displayed their content.
-The renderer uses the outer scroller’s vertical reach with all nested scrollers
-at their current offsets. A jump gives the destination first
-service. With spare capacity the renderer can retain compatible submitted
+An offscreen cell with a compatible displayed bitmap can yield its first-draw
+turn to a blank cell while its replacement remains scheduled.
+Before the first scroll, the renderer can look one additional viewport down
+the outer scroller for a blank tile. Nested scrollers stay at their current
+offsets, and the same tile and pixel budgets apply.
+
+During fast scrolling, the browser can deliver multiple steps as one movement
+larger than a viewport. When that movement agrees with
+recent motion on the same axis, preparation continues ahead. A jump to a
+distant position gives the destination first service. With spare capacity the renderer can retain compatible submitted
 tiles from a previous view for up to five seconds to help on an immediate return.
 A tile can release multisample and stencil working storage while retaining its
 current displayed texture. On iPad Safari, when those attachments total more

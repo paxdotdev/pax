@@ -1918,7 +1918,8 @@ export class NativeElementPool {
             sampled.push(canvas);
         });
         const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:observations,readiness,
-            trackMountExposure: this.onAdmissionScroll !== undefined});
+            trackMountExposure: this.onAdmissionScroll !== undefined,
+            idleBeforeScroll: this.idleBeforeScroll?.() === true});
         // A successful observation consumes the sample. A new assignment or
         // content revision clears it, including when a pooled canvas is reused.
         sampled.forEach((canvas, i) => { canvas.dataset.surfacePreparationLatency = String(readiness[i][1]); });

@@ -18,6 +18,8 @@ struct ScrollSample {
     offset: [f64; 2],
     at: f64,
     moved_at: [f64; 2],
+    velocity: [f64; 2],
+    onset_delta: [Option<f64>; 2],
     geometry: String,
     activity: ScrollActivity,
 }
@@ -50,11 +52,9 @@ impl ScrollActivityTracker {
         self.observe_viewport(id, offset, [f64::INFINITY; 2], now, geometry);
     }
 
-    /// Records a local scroll offset for a viewport with known extents. A
-    /// displacement greater than one viewport on either axis starts a new
-    /// motion sample. The next incremental offset establishes direction again.
-    /// Returns whether an existing observation in the same geometry was displaced
-    /// by that amount.
+    /// Returns true if the offset moved more than one viewport on either axis
+    /// within the same geometry. Directional preparation across that distance
+    /// requires corroborating motion on each axis that exceeded its viewport.
     pub fn observe_viewport(
         &mut self,
         id: u32,
@@ -74,7 +74,6 @@ impl ScrollActivityTracker {
         });
         let reset = self.samples.get(&id).map_or(true, |old| {
             old.geometry != geometry
-                || jumped
                 || now < old.at
                 || (now - old.at > 1000.0 && old.offset != offset)
         });
@@ -85,6 +84,8 @@ impl ScrollActivityTracker {
                     offset,
                     at: now,
                     moved_at: [f64::NEG_INFINITY; 2],
+                    velocity: [0.0; 2],
+                    onset_delta: [None; 2],
                     geometry: geometry.into(),
                     activity: ScrollActivity::default(),
                 },
@@ -93,27 +94,58 @@ impl ScrollActivityTracker {
         }
         let old = self.samples.get_mut(&id).unwrap();
         let dt = (now - old.at).max(1.0);
+        let mut discontinuity = false;
         for axis in 0..2 {
             let delta = offset[axis] - old.offset[axis];
-            if delta.abs() > 0.1 {
-                let direction = delta.signum();
-                let sample = delta.abs() / dt;
-                // Ease in from rest. A moving axis that reverses has a measured
-                // incoming speed, independent of its outgoing momentum.
-                old.activity.speed[axis] = if now - old.moved_at[axis] > self.tail_ms {
-                    0.5 * sample
-                } else if direction != old.activity.direction[axis] {
-                    sample
-                } else {
-                    0.5 * (old.activity.speed[axis] + sample)
+            if delta.abs() <= 0.1 {
+                continue;
+            }
+            let elapsed = now - old.moved_at[axis];
+            let fresh = elapsed > self.tail_ms;
+            // A stationary poll can fall just before input delivery. Once moving,
+            // measure continuity between changes on this axis.
+            let velocity = delta / if fresh { dt } else { elapsed.max(1.0) };
+            let disjoint = delta.abs() > viewport[axis].max(1.0);
+            if disjoint {
+                let ratio = velocity / old.velocity[axis];
+                let corroborated = match old.onset_delta[axis] {
+                    // An idle poll can inflate the onset speed. Accept a slower
+                    // reading when the signed displacements also agree.
+                    Some(first) => ratio > 0.0 && ratio <= 2.0
+                        && (0.5..=2.0).contains(&(delta / first)),
+                    None => (0.5..=2.0).contains(&ratio),
                 };
-                old.activity.direction[axis] = direction;
-                old.moved_at[axis] = now;
+                discontinuity |= fresh || elapsed <= 0.0 || !corroborated;
+            }
+            old.onset_delta[axis] = (fresh && !disjoint).then_some(delta);
+            old.velocity[axis] = velocity;
+            old.moved_at[axis] = now;
+            let direction = delta.signum();
+            let speed = if disjoint { velocity.abs() } else { delta.abs() / dt };
+            old.activity.speed[axis] = if fresh {
+                0.5 * speed
+            } else if direction != old.activity.direction[axis] {
+                speed
+            } else {
+                0.5 * (old.activity.speed[axis] + speed)
+            };
+            old.activity.direction[axis] = direction;
+        }
+        if discontinuity {
+            old.activity = ScrollActivity::default();
+            // The new pose can seed the next measurement. A stationary axis
+            // cannot carry evidence from the other side of a jump.
+            for axis in 0..2 {
+                if (offset[axis] - old.offset[axis]).abs() <= 0.1 {
+                    old.moved_at[axis] = f64::NEG_INFINITY;
+                    old.velocity[axis] = 0.0;
+                    old.onset_delta[axis] = None;
+                }
             }
         }
         old.offset = offset;
         old.at = now;
-        false
+        jumped
     }
 
     pub fn get(&self, id: u32, now: f64) -> ScrollActivity {
@@ -1104,6 +1136,42 @@ mod tests {
         assert_eq!(t.get(1, 32.).direction, [-1., -1.]);
         t.observe_viewport(1, [250., 198.], viewport, 40., "host");
         assert_eq!(t.get(1, 40.), ScrollActivity::default());
+    }
+
+    #[test]
+    fn fast_onset_survives_idle_polling_without_accepting_arbitrary_jumps() {
+        let viewport = [640.; 2];
+        for (next, at, direction) in [
+            (1539., 67., 1.),   // two 513 px inputs coalesced
+            (4310., 67., 0.),   // distant destination
+            (-513., 67., 0.),   // abrupt reversal
+            (1539., 375., 0.),  // a new gesture after rest
+            (1539., 2000., 0.), // stale observation
+        ] {
+            let mut tracker = ScrollActivityTracker::default();
+            for (y, t) in [(0., 0.), (0., 8.), (513., 17.), (513., 65.)] {
+                tracker.observe_viewport(1, [0., y], viewport, t, "host");
+            }
+            assert!(tracker.observe_viewport(1, [0., next], viewport, at, "host"));
+            assert_eq!(tracker.get(1, at).direction, [0., direction]);
+        }
+    }
+
+    #[test]
+    fn discontinuity_drops_other_axis_history_and_reversal_can_reestablish_motion() {
+        let mut tracker = ScrollActivityTracker::default();
+        for (x, y, t, direction) in [
+            (0., 0., 0., [0., 0.]),
+            (0., 500., 25., [0., 1.]),
+            (0., 1500., 75., [0., 1.]),
+            (0., 500., 125., [0., 0.]),
+            (0., -500., 175., [0., -1.]),
+            (1000., -500., 195., [0., 0.]),
+            (1000., -1500., 225., [0., 0.]),
+        ] {
+            tracker.observe_viewport(1, [x, y], [640.; 2], t, "host");
+            assert_eq!(tracker.get(1, t).direction, direction);
+        }
     }
 
     #[test]
