@@ -48,6 +48,7 @@ pub struct PrivilegedAgentWebSocket {
     state: Data<AppState>,
     mailbox: Mailbox,
     runtime: Option<(String, String)>,
+    mounted_revision: Option<RevisionStamp>,
     capabilities: Vec<String>,
     session: Option<dev_session::DevSession>,
     pub(super) native_session: Option<String>,
@@ -90,6 +91,7 @@ impl PrivilegedAgentWebSocket {
             state,
             mailbox: Mailbox::default(),
             runtime: None,
+            mounted_revision: None,
             capabilities: vec!["inspect".into(), "capture".into(), "template_reload".into()],
             session: None,
             native_session: None,
@@ -156,6 +158,7 @@ impl PrivilegedAgentWebSocket {
         &mut self,
         ctx: &mut ws::WebsocketContext<Self>,
         server: dev_session::DevSession,
+        client_revision: Option<&RevisionStamp>,
     ) -> Result<(), String> {
         let connection = self.connection_id.unwrap();
         let (runtime, abi) = self
@@ -200,6 +203,18 @@ impl PrivilegedAgentWebSocket {
         // A hello and its snapshot share the template commit lock. Future
         // updates queue behind this response even when a file is saved mid-join.
         let revisions = self.state.revisions.lock().unwrap();
+        let mounted = self.mounted_revision.take();
+        let current = revisions.active_stamp();
+        if !self.preview_only
+            && self.native_session.is_none()
+            && self.state.managed.is_some()
+            && client_revision.or(mounted.as_ref()).zip(current.as_ref()).is_some_and(
+                |(client, server)| client.logic_revision_id != server.logic_revision_id,
+            )
+        {
+            send_agent_message_in_context(ctx, AgentMessage::ReloadPage);
+            return Ok(());
+        }
         if let Some(manifest) = revisions.active_manifest() {
             if !instance.cartridge_abi.is_empty()
                 && dev_session::cartridge_abi(manifest).map_err(|e| e.to_string())?
@@ -225,8 +240,14 @@ impl PrivilegedAgentWebSocket {
             instance.applied = old.applied.clone();
         }
         if instance.rejection.is_none() {
-            if let Some(snapshot) = revisions.active_snapshot()? {
-                send_agent_message_in_context(ctx, AgentMessage::LoadManifestResponse(snapshot));
+            let response = match current {
+                Some(stamp) if Some(&stamp) == mounted.as_ref() => {
+                    Some(AgentMessage::TemplateRevisionConfirmed(stamp))
+                }
+                _ => revisions.active_snapshot()?.map(AgentMessage::LoadManifestResponse),
+            };
+            if let Some(message) = response {
+                send_agent_message_in_context(ctx, message);
                 subscribers.insert(connection, ctx.address());
             }
         }
@@ -704,6 +725,12 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for PrivilegedAgentWe
                     }
                     return;
                 }
+                Ok(AgentMessage::MountedTemplateRevision(revision))
+                    if !self.preview_only && self.native_session.is_none() =>
+                {
+                    self.mounted_revision = Some(revision.clone());
+                    return;
+                }
                 Ok(AgentMessage::TemplateResult { revision, error }) => {
                     if let Some(p) = self
                         .state
@@ -722,26 +749,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for PrivilegedAgentWe
                 Ok(AgentMessage::LoadManifestRequest(request))
                     if !self.state.hot_reload.reloads_logic() =>
                 {
-                    if !self.preview_only
-                        && self.native_session.is_none()
-                        && self.state.managed.is_some()
-                    {
-                        let current = self.state.revisions.lock().unwrap().active_stamp();
-                        if request
-                            .active_revision
-                            .as_ref()
-                            .zip(current.as_ref())
-                            .is_some_and(|(client, server)| {
-                                client.logic_revision_id != server.logic_revision_id
-                            })
-                        {
-                            send_agent_message_in_context(ctx, AgentMessage::ReloadPage);
-                            return;
-                        }
-                    }
                     let server = self.state.dev_session.lock().unwrap().clone();
                     if let Some(server) = server.filter(|s| s.platform == "web") {
-                        if let Err(err) = self.join_project(ctx, server) {
+                        if let Err(err) = self.join_project(ctx, server, request.active_revision.as_ref()) {
                             log::warn!("join project: {err}");
                             ctx.stop();
                         }
@@ -1936,9 +1946,17 @@ mod tests {
             matches!(next(native.next().await), AgentMessage::LoadManifestResponse(snapshot) if snapshot.revision == first)
         );
         let (_, mut second_tab) = client.ws(srv.url("/ws")).connect().await.unwrap();
+        let mounted = |stamp| {
+            awc::ws::Message::Binary(
+                rmp_serde::to_vec(&AgentMessage::MountedTemplateRevision(stamp))
+                    .unwrap()
+                    .into(),
+            )
+        };
+        second_tab.send(mounted(first.clone())).await.unwrap();
         second_tab.send(hello()).await.unwrap();
         assert!(
-            matches!(next(second_tab.next().await), AgentMessage::LoadManifestResponse(s) if s.revision == first)
+            matches!(next(second_tab.next().await), AgentMessage::TemplateRevisionConfirmed(s) if s == first)
         );
         let second = commit(&first);
         for frame in [
@@ -1958,6 +1976,7 @@ mod tests {
             );
         }
         let (_, mut late) = client.ws(srv.url("/ws")).connect().await.unwrap();
+        late.send(mounted(first)).await.unwrap();
         late.send(hello()).await.unwrap();
         assert!(
             matches!(next(late.next().await), AgentMessage::LoadManifestResponse(s) if s.revision == third)

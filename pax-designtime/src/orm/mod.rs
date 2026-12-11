@@ -167,6 +167,18 @@ impl PaxManifestORM {
         self.insert_reload(ReloadType::Tree);
     }
 
+    // A local edit since mount requires ordinary snapshot reconciliation.
+    pub(crate) fn confirm_mounted_template(&mut self) -> bool {
+        if self.manifest_version.get() != 0
+            || !self.reload_queue.is_empty()
+            || validate_runtime_manifest(&self.manifest).is_err()
+        {
+            return false;
+        }
+        self.manifest_loaded_from_server.set(true);
+        true
+    }
+
     pub fn set_initial_server_manifest(&mut self, manifest: PaxManifest) -> Result<()> {
         validate_runtime_manifest(&manifest)?;
 

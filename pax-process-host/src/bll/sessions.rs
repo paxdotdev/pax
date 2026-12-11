@@ -230,14 +230,13 @@ impl Sessions {
         self.database.request_device(&p.operation, &device, retry)?;
         self.database.keep_device(&p.operation, &device.id)?;
         if retry {
-            let rows = self.database.devices(&p.operation)?;
             if self
                 .observations
                 .get(&p.operation)
                 .and_then(|s| s.builds.get(&device.variant()))
                 .is_some_and(|b| b.error.is_some())
             {
-                workstation::retry_build(&self.home, &p.operation, device.variant(), &rows)?;
+                workstation::retry_build(&self.home, &p.operation, device.variant())?;
             }
             if let Some(rows) = self.mobile.get_mut(&p.operation) {
                 rows.retain(|m| m.device.id != device.id)
@@ -383,6 +382,20 @@ impl Sessions {
                     let selected = self.database.select(&run, target, standalone, request)?;
                     if !selected.project.external {
                         workstation::write_targets(&self.home, &selected)?;
+                        if request.is_none()
+                            && target == Target::Web
+                            && self
+                                .observations
+                                .get(&selected.project.operation)
+                                .and_then(|r| r.builds.get(&target))
+                                .is_some_and(|b| b.error.is_some() && !b.building)
+                        {
+                            workstation::retry_build(
+                                &self.home,
+                                &selected.project.operation,
+                                target,
+                            )?;
+                        }
                         if selected.project.phase == Phase::Ready
                             && self
                                 .observations

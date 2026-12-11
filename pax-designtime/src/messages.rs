@@ -45,6 +45,10 @@ pub enum AgentMessage {
         error: Option<String>,
     },
     ReloadPage,
+    // Optional preamble to an ordinary manifest request. Older servers can
+    // ignore it and still deliver the full snapshot.
+    MountedTemplateRevision(RevisionStamp),
+    TemplateRevisionConfirmed(RevisionStamp),
 }
 
 /// Identifies the executable logic generation and the mutable template snapshot

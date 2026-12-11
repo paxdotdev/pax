@@ -380,12 +380,32 @@ pub(crate) fn stage_preview_manifest(
     let glue = fs::read_to_string(&path)?;
     fs::write(
         &path,
-        bind_preview_manifest(&glue, &entry, &serde_json::to_string(manifest)?)?,
+        bind_preview_manifest(
+            &glue,
+            &entry,
+            &manifest.main_component_type_id.to_string(),
+            &serde_json::to_string(manifest)?,
+        )?,
     )?;
     Ok(())
 }
 
-fn bind_preview_manifest(glue: &str, entry: &str, manifest_json: &str) -> eyre::Result<String> {
+pub(crate) fn bind_preview_manifest(
+    glue: &str,
+    entry: &str,
+    root: &str,
+    manifest_json: &str,
+) -> eyre::Result<String> {
+    bind_preview_entry(glue, entry, root, Some(manifest_json), None)
+}
+
+pub(crate) fn bind_preview_entry(
+    glue: &str,
+    entry: &str,
+    root: &str,
+    manifest_json: Option<&str>,
+    revision: Option<&pax_designtime::messages::RevisionStamp>,
+) -> eyre::Result<String> {
     let marker = format!("export function {entry}_preview_manifest_v1(");
     if !glue.lines().any(|line| line.starts_with(&marker)) {
         return Err(eyre!(
@@ -397,11 +417,25 @@ fn bind_preview_manifest(glue: &str, entry: &str, manifest_json: &str) -> eyre::
     let (main, tail) = glue
         .strip_suffix(&loader_alias)
         .map_or((glue, ""), |main| (main, loader_alias.as_str()));
+    // A warm artifact may already have its startup snapshot bound. Replace
+    // that one generated entry while preserving the original cartridge exports.
+    let bound_entry = format!("\n// Pax managed preview entry {entry}\n");
     let prefix = main
         .strip_suffix(&alias)
+        .or_else(|| main.rsplit_once(&bound_entry).map(|(prefix, _)| prefix))
         .ok_or_else(|| eyre!("Unrecognized Web cartridge entry"))?;
-    let snapshot = serde_json::to_string(manifest_json)?;
-    Ok(format!("{prefix}\nexport function init_web(host) {{\n    const preview = Object.create(host, {{paxPreviewManifest: {{value: {snapshot}}}}});\n    return {entry}(preview);\n}}\n{tail}"))
+    let mut properties = Vec::new();
+    if let Some(snapshot) = manifest_json {
+        let json = serde_json::to_string(snapshot)?;
+        properties.push(format!("paxPreviewManifest: {{value: {json}}}"));
+    }
+    if let Some(revision) = revision {
+        let json = serde_json::to_string(&serde_json::to_string(revision)?)?;
+        properties.push(format!("paxPreviewRevision: {{value: {json}}}"));
+    }
+    let properties = properties.join(", ");
+    let root = serde_json::to_string(root)?;
+    Ok(format!("{prefix}{bound_entry}export function init_web(host) {{\n    if (host.entry && host.entry !== {root}) return {entry}(host);\n    const preview = Object.create(host, {{{properties}}});\n    return {entry}(preview);\n}}\n{tail}"))
 }
 
 fn web_entry_alias(entrypoint: &str) -> String {
@@ -872,19 +906,30 @@ mod tests {
         let marker = "export function app_preview_manifest_v1() {}\n";
         let glue = format!("{marker}{}", super::web_entry_alias("app"));
         let snapshot = r#"{"text":"a\"b"}"#;
-        let bound = super::bind_preview_manifest(&glue, "app", snapshot).unwrap();
+        let bound = super::bind_preview_manifest(&glue, "app", "App", snapshot).unwrap();
         assert!(bound.contains(&serde_json::to_string(snapshot).unwrap()));
         assert!(bound.contains("return app(preview)"));
         let loader = "\nexport { app_loader as init_loading_screen };\n";
         let split =
-            super::bind_preview_manifest(&format!("{glue}{loader}"), "app", snapshot).unwrap();
+            super::bind_preview_manifest(&format!("{glue}{loader}"), "app", "App", snapshot)
+                .unwrap();
+        let rebound = super::bind_preview_manifest(&split, "app", "App", "{}").unwrap();
+        assert_eq!(rebound.matches("export function init_web(host)").count(), 1);
+        assert!(rebound.ends_with(loader));
+        let other_entry = format!("export function other_preview_manifest_v1() {{}}\n{rebound}");
+        assert!(super::bind_preview_manifest(&other_entry, "other", "Other", "{}").is_err());
+        assert!(!rebound.contains(&serde_json::to_string(snapshot).unwrap()));
         assert!(split.ends_with(loader));
         assert!(split.contains("return app(preview)"));
-        assert!(super::bind_preview_manifest(&glue, "other", snapshot).is_err());
-        assert!(super::bind_preview_manifest(marker, "app", snapshot).is_err());
-        assert!(
-            super::bind_preview_manifest(&super::web_entry_alias("app"), "app", snapshot).is_err()
-        );
+        assert!(super::bind_preview_manifest(&glue, "other", "Other", snapshot).is_err());
+        assert!(super::bind_preview_manifest(marker, "app", "App", snapshot).is_err());
+        assert!(super::bind_preview_manifest(
+            &super::web_entry_alias("app"),
+            "app",
+            "App",
+            snapshot
+        )
+        .is_err());
     }
 
     #[test]

@@ -27,6 +27,11 @@ Project…** to pick a folder containing `Cargo.toml`. From a terminal,
 the current step and elapsed time while it opens the native preview. Choose
 **Show build output** to follow a cold build or read a failed attempt.
 
+If a managed Web rebuild fails, the last successful preview can keep serving.
+Choose **Log** on the project row for the compiler output. After correcting
+the cause, choose **Retry Web** to rebuild on the same server. **Stop** ends
+the managed session and **Resume** starts it again.
+
 Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
 can take a small frame from a visible Mac preview in **Play**, or from a visible
 Web preview built with thumbnail support. It refreshes after edits, at most
@@ -341,7 +346,12 @@ Pax can reuse the previous Wasm or Mac bundle and mount the updated template
 on the first frame. For example, stop the `pool-floor` fixture, edit its
 density binding in `src/lib.pax`, and reopen it in Portal. The project log
 reports reuse or the reason for rebuilding. The first run with this capability
-builds each target and records its inputs.
+builds each target and records its inputs. When you refresh a browser tab on a
+running managed Web server, a compatible template snapshot is applied before
+the scene mounts. The browser reports which revision it mounted. If it is
+still current, the server confirms the revision and starts streaming edits.
+If a template changed while the page was opening, the server sends the
+current snapshot first. Older previews still receive a full snapshot on join.
 
 Pax discovers file-backed templates in the project and its local dependencies
 automatically. If Rust also embeds a template with `include_str!` or

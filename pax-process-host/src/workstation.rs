@@ -142,26 +142,17 @@ pub(crate) fn write_targets(home: &Path, run: &Run) -> Result<PathBuf> {
     Ok(dest)
 }
 
-pub(crate) fn retry_build(
-    home: &Path,
-    operation: &str,
-    variant: Target,
-    devices: &[(AppleDevice, u32)],
-) -> Result<()> {
+pub(crate) fn retry_build(home: &Path, operation: &str, variant: Target) -> Result<()> {
     let dest = home
         .join("jobs")
         .join(format!("{operation}.targets.retry.json"));
-    let mut entries: BTreeMap<String, u64> = if dest.exists() {
-        serde_json::from_slice(&fs::read(&dest)?)?
-    } else {
-        BTreeMap::new()
+    let mut entries: BTreeMap<String, u64> = match fs::read(&dest) {
+        Ok(data) => serde_json::from_slice(&data)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e.into()),
     };
-    let next = devices
-        .iter()
-        .filter(|(d, _)| d.variant() == variant)
-        .map(|(_, n)| u64::from(*n))
-        .sum();
-    entries.insert(variant.name().into(), next);
+    // The coordinator keys attempts by (source generation, target retry count).
+    *entries.entry(variant.name().into()).or_default() += 1;
     let file = tempfile::NamedTempFile::new_in(dest.parent().unwrap())?;
     serde_json::to_writer(file.as_file(), &entries)?;
     file.persist(dest)?;
@@ -711,6 +702,23 @@ pub(crate) fn choose<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retries_advance_only_the_requested_target() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let jobs = home.path().join("jobs");
+        fs::create_dir(&jobs)?;
+        retry_build(home.path(), "operation", Target::Web)?;
+        retry_build(home.path(), "operation", Target::IosSimulator)?;
+        retry_build(home.path(), "operation", Target::Web)?;
+        let attempts: BTreeMap<String, u64> =
+            serde_json::from_slice(&fs::read(jobs.join("operation.targets.retry.json"))?)?;
+        assert_eq!(
+            attempts,
+            [("ios-simulator".into(), 1), ("web".into(), 2)].into()
+        );
+        Ok(())
+    }
 
     #[test]
     fn packaged_cli_is_resolved_relative_to_the_relocated_app() -> Result<()> {

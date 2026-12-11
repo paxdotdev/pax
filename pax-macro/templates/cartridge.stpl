@@ -40,7 +40,7 @@
             let userland_manifest = <% if catalog { %>init_manifest_for(entry)<% } else { %>init_manifest()<% } %>;
             let userland_manifest = <%= engine_import_path %>::pax_chassis_web::web_preview_manifest(&host, userland_manifest)?;
             let userland_definition_to_instance_traverser = init_definition_to_instance_traverser(userland_manifest);
-            <%= engine_import_path %>::pax_chassis_web::PaxChassisWeb::new_designtime(userland_definition_to_instance_traverser, root, yield_mount, prepared_renderer)
+            <%= engine_import_path %>::pax_chassis_web::PaxChassisWeb::new_designtime(userland_definition_to_instance_traverser, root, yield_mount, prepared_renderer).with_mounted_template_revision(&host)?
         };
         <% } else { %>
         let chassis = {
@@ -117,7 +117,7 @@
             let userland_manifest = <% if catalog { %>init_manifest_for(entry)<% } else { %>init_manifest()<% } %>;
             let userland_manifest = <%= engine_import_path %>::pax_chassis_web::web_preview_manifest(&host, userland_manifest)?;
             let userland_definition_to_instance_traverser = init_definition_to_instance_traverser(userland_manifest);
-            <%= engine_import_path %>::pax_chassis_web::PaxChassisWeb::new_designtime(userland_definition_to_instance_traverser, root, yield_mount, prepared_renderer)
+            <%= engine_import_path %>::pax_chassis_web::PaxChassisWeb::new_designtime(userland_definition_to_instance_traverser, root, yield_mount, prepared_renderer).with_mounted_template_revision(&host)?
         };
         <% } else { %>
         let chassis = {

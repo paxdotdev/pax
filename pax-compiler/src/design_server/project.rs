@@ -3,7 +3,7 @@ use crate::dev_session::{self, ProjectServer, ProjectServerRegistration, TargetB
 use crate::{perform_build, RunContext, RunTarget};
 use actix_web::web::Data;
 use color_eyre::eyre::{eyre, Result};
-use pax_designtime::messages::AgentMessage;
+use pax_designtime::messages::{AgentMessage, RevisionStamp};
 use pax_manifest::PaxManifest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -28,15 +28,90 @@ struct Builds {
 
 enum Generation {
     Session(tempfile::TempDir),
+    Web(tempfile::TempDir, WebStartup),
     Desktop(crate::building::desktop::PreviewGeneration),
 }
 
 impl Generation {
     fn path(&self) -> &std::path::Path {
         match self {
-            Self::Session(directory) => directory.path(),
+            Self::Session(directory) | Self::Web(directory, _) => directory.path(),
             Self::Desktop(directory) => directory.path(),
         }
+    }
+}
+
+// A page request holds its generation lease. Cache the selected entry for
+// that lease and revision so repeated navigations share the serialized module.
+struct WebStartup {
+    entry: String,
+    abi: String,
+    main: pax_manifest::TypeId,
+    baseline: String,
+    cached: Mutex<Option<(RevisionStamp, Option<actix_web::web::Bytes>)>>,
+}
+
+fn startup_digest(manifest: &PaxManifest) -> Result<String> {
+    let mut value = serde_json::to_value(manifest)?;
+    value.sort_all_objects();
+    Ok(super::build_cache::manifest_digest(&serde_json::to_vec(
+        &value,
+    )?))
+}
+
+impl WebStartup {
+    fn module(
+        &self,
+        directory: &std::path::Path,
+        state: &AppState,
+    ) -> Result<Option<actix_web::web::Bytes>> {
+        let mut cached = self.cached.lock().unwrap();
+        let revisions = state.revisions.lock().unwrap();
+        let Some(stamp) = revisions.active_stamp() else {
+            return Ok(None);
+        };
+        if let Some((previous, module)) = cached.as_ref() {
+            if previous == &stamp {
+                return Ok(module.clone());
+            }
+        }
+        let Some(manifest) = revisions.active_manifest_clone() else {
+            return Ok(None);
+        };
+        drop(revisions);
+        let module = if manifest.main_component_type_id == self.main
+            && dev_session::cartridge_abi(&manifest)? == self.abi
+        {
+            let glue = fs::read_to_string(directory.join("web/pax-cartridge.js"))?;
+            // A reconciled warm artifact already overrides its embedded manifest.
+            // Preserve that override when adding the join revision to its entry.
+            let staged_override =
+                glue.contains(&format!("\n// Pax managed preview entry {}\n", self.entry));
+            let snapshot = if staged_override || startup_digest(&manifest)? != self.baseline {
+                Some(serde_json::to_string(&manifest)?)
+            } else {
+                None
+            };
+            let bound = crate::building::web::bind_preview_entry(
+                &glue,
+                &self.entry,
+                &self.main.to_string(),
+                snapshot.as_deref(),
+                Some(&stamp),
+            );
+            // Worktrees predating the startup hook still join over the WebSocket.
+            match bound {
+                Ok(module) => Some(actix_web::web::Bytes::from(module)),
+                Err(error) => {
+                    log::warn!("Using staged Web entry for template startup: {error}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        *cached = Some((stamp, module.clone()));
+        Ok(module)
     }
 }
 
@@ -310,11 +385,32 @@ impl Managed {
                 generation,
             )?)
         } else {
-            Generation::Session(
-                tempfile::Builder::new()
-                    .prefix(&format!("{name}-{generation}-"))
-                    .tempdir_in(self.0.directory.path())?,
-            )
+            let directory = tempfile::Builder::new()
+                .prefix(&format!("{name}-{generation}-"))
+                .tempdir_in(self.0.directory.path())?;
+            if name == "web"
+                && self
+                    .0
+                    .context
+                    .hot_reload
+                    .is_some_and(|mode| mode.reloads_pax())
+            {
+                let entry =
+                    crate::project_layout::ProjectLayout::resolve(&self.0.context.project_path)?
+                        .web_entrypoint;
+                Generation::Web(
+                    directory,
+                    WebStartup {
+                        entry,
+                        abi: dev_session::cartridge_abi(&manifest)?,
+                        main: manifest.main_component_type_id.clone(),
+                        baseline: startup_digest(&manifest)?,
+                        cached: Mutex::new(None),
+                    },
+                )
+            } else {
+                Generation::Session(directory)
+            }
         };
         let dest = if name == "web" || desktop {
             staging.path().join(name)
@@ -519,7 +615,13 @@ impl Managed {
             }
             descriptor.cartridge_abi = abi;
         }
-        let web_changed = products.iter().any(|(t, _)| t == "web");
+        // A sibling target may already have published this source generation
+        // while Web failed. Refresh its clients when Web itself catches up.
+        let web_replaced = products.iter().any(|(t, _)| t == "web")
+            && descriptor
+                .builds
+                .get("web")
+                .is_some_and(|b| b.generation > 0 && b.generation < generation);
         for (target, product) in products {
             self.install(target, product, generation);
         }
@@ -532,7 +634,7 @@ impl Managed {
             }
         }
         self.publish(descriptor)?;
-        if rebuild && web_changed {
+        if web_replaced {
             let peers = state.peers.lock().unwrap();
             for (id, subscriber) in state.template_previews.lock().unwrap().iter() {
                 if peers.get(id).is_some_and(|p| p.target == "web") {
@@ -679,6 +781,31 @@ pub(super) fn files(
                         .body("Run this project on Web to open a browser preview."),
                 ));
             };
+            if req.path() == "/pax-cartridge.js"
+                && (req.method() == actix_web::http::Method::GET
+                    || req.method() == actix_web::http::Method::HEAD)
+            {
+                let state = req
+                    .app_data::<Data<AppState>>()
+                    .expect("project server state")
+                    .clone();
+                let generation = lease.clone();
+                let module = actix_web::web::block(move || match generation.as_ref() {
+                    Generation::Web(directory, startup) => startup.module(directory.path(), &state),
+                    _ => Ok(None),
+                })
+                .await
+                .map_err(actix_web::error::ErrorInternalServerError)?
+                .map_err(actix_web::error::ErrorInternalServerError)?;
+                if let Some(module) = module {
+                    return Ok(req.into_response(
+                        HttpResponse::Ok()
+                            .insert_header((header::CACHE_CONTROL, "no-store"))
+                            .content_type("text/javascript; charset=utf-8")
+                            .body(module),
+                    ));
+                }
+            }
             let path = lease.path().join("web");
             let prefixes = crate::project_metadata::load_web_server_owned_prefixes(&path)
                 .map_err(actix_web::error::ErrorInternalServerError)?;
@@ -694,4 +821,61 @@ pub(super) fn files(
             Ok::<_, actix_web::Error>(response)
         }
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_startup_selects_only_the_latest_compatible_templates() -> Result<()> {
+        let baseline = super::super::tests::watcher_manifest();
+        let startup = WebStartup {
+            entry: "example".into(),
+            abi: dev_session::cartridge_abi(&baseline)?,
+            main: baseline.main_component_type_id.clone(),
+            baseline: startup_digest(&baseline)?,
+            cached: Mutex::default(),
+        };
+        let dir = tempfile::tempdir()?;
+        fs::create_dir(dir.path().join("web"))?;
+        fs::write(
+            dir.path().join("web/pax-cartridge.js"),
+            "export function example_preview_manifest_v1() {}\n\nexport { example as init_web };\n",
+        )?;
+        let state = AppState::new_empty();
+        let set = |revision: &str, manifest| {
+            *state.revisions.lock().unwrap() =
+                DebugRevisionCoordinator::new(revision.into(), manifest);
+        };
+        set("built", baseline.clone());
+        let module = startup.module(dir.path(), &state)?.unwrap();
+        let initial = std::str::from_utf8(&module)?;
+        assert!(initial.contains("paxPreviewRevision"));
+        assert!(!initial.contains("paxPreviewManifest"));
+        let mut edited = baseline.clone();
+        let root = edited.components.get_mut(&startup.main).unwrap();
+        root.template = None;
+        set("edited", edited.clone());
+        let module = startup
+            .module(dir.path(), &state)?
+            .expect("bound startup module");
+        let (_, payload) = std::str::from_utf8(&module)?
+            .split_once("paxPreviewManifest: {value: ")
+            .unwrap();
+        let json = serde_json::Deserializer::from_str(payload)
+            .into_iter::<String>()
+            .next()
+            .unwrap()?;
+        let selected: PaxManifest = serde_json::from_str(&json)?;
+        assert_eq!(startup_digest(&selected)?, startup_digest(&edited)?);
+        edited.components.retain(|id, _| id == &startup.main);
+        set("incompatible", edited);
+        assert!(startup.module(dir.path(), &state)?.is_none());
+        set("reverted", baseline);
+        let module = startup.module(dir.path(), &state)?.unwrap();
+        let reverted = std::str::from_utf8(&module)?;
+        assert!(reverted.contains("reverted") && !reverted.contains("paxPreviewManifest"));
+        Ok(())
+    }
 }

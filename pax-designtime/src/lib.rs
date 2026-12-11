@@ -47,6 +47,7 @@ pub struct DesigntimeManager {
     pending_prepare_app_revisions: Rc<RefCell<Vec<PrepareAppRevision>>>,
     pending_userland_source_update_responses: Rc<RefCell<Vec<UserlandSourceUpdateResponse>>>,
     revision_gate: RevisionGate,
+    mounted_template_revision: Option<messages::RevisionStamp>,
     runtime_id: String,
     cartridge_abi: String,
     last_rendered_manifest_version: Property<usize>,
@@ -91,6 +92,11 @@ impl DesigntimeManager {
             version: stamp.template_version,
         })
     }
+    /// Record the revision selected by the managed Web entry before its first join.
+    pub fn set_mounted_template_revision(&mut self, revision: messages::RevisionStamp) {
+        self.mounted_template_revision = Some(revision);
+    }
+
     pub fn get_last_rendered_manifest_version(&self) -> Property<usize> {
         self.last_rendered_manifest_version.clone()
     }
@@ -128,6 +134,7 @@ impl DesigntimeManager {
             pending_prepare_app_revisions: Rc::new(RefCell::new(Vec::new())),
             pending_userland_source_update_responses: Rc::new(RefCell::new(Vec::new())),
             revision_gate: RevisionGate::default(),
+            mounted_template_revision: None,
             runtime_id,
             cartridge_abi,
             last_rendered_manifest_version: Property::new(0),
@@ -419,9 +426,14 @@ impl DesigntimeManager {
                             "template_reload".into(),
                         ],
                     });
+                    if let Some(revision) = &self.mounted_template_revision {
+                        revision_messages
+                            .push(AgentMessage::MountedTemplateRevision(revision.clone()));
+                    }
                     revision_messages.extend(self.revision_gate.connection_messages());
                 }
                 ConnectionEvent::Disconnected => {
+                    self.mounted_template_revision = None;
                     self.revision_gate.disconnected();
                     self.pending_prepare_app_revisions.borrow_mut().clear();
                 }
@@ -505,7 +517,22 @@ impl DesigntimeManager {
                     }
                 }
             }
+            AgentMessage::TemplateRevisionConfirmed(revision) => {
+                if self.mounted_template_revision.take().as_ref() == Some(&revision)
+                    && self.revision_gate.admit_manifest(&revision) == ManifestAdmission::Apply
+                    && self.orm.confirm_mounted_template()
+                {
+                    self.revision_gate.commit_manifest(revision.clone());
+                    revision_messages.push(AgentMessage::TemplateResult {
+                        revision,
+                        error: None,
+                    });
+                } else {
+                    revision_messages.push(self.revision_gate.manifest_request());
+                }
+            }
             AgentMessage::LoadManifestResponse(response) => {
+                self.mounted_template_revision = None;
                 if self.revision_gate.admit_manifest(&response.revision)
                     == ManifestAdmission::Ignore
                 {

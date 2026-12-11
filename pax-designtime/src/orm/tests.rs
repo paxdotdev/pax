@@ -258,6 +258,23 @@ mod tests {
     }
 
     #[test]
+    fn mounted_revision_only_confirms_a_pristine_valid_manifest() {
+        let mut orm = PaxManifestORM::new(create_basic_manifest());
+        assert!(orm.confirm_mounted_template());
+        assert_eq!(orm.get_manifest_version().get(), 0);
+        assert!(orm.take_reload_queue().is_empty());
+
+        let mut edited = PaxManifestORM::new(create_basic_manifest());
+        edited.increment_manifest_version();
+        assert!(!edited.confirm_mounted_template());
+        assert!(!edited.manifest_loaded_from_server.get());
+
+        let mut invalid = create_basic_manifest();
+        invalid.components.remove(&invalid.main_component_type_id);
+        assert!(!PaxManifestORM::new(invalid).confirm_mounted_template());
+    }
+
+    #[test]
     fn initial_server_manifest_matching_pristine_manifest_does_not_reload() {
         let manifest = create_basic_manifest();
         let mut orm = PaxManifestORM::new(manifest.clone());

@@ -627,6 +627,20 @@ impl PaxChassisWeb {
     }
 
     #[cfg(feature = "designtime")]
+    #[doc(hidden)]
+    pub fn with_mounted_template_revision(self, host: &JsValue) -> Result<Self, JsValue> {
+        let value = Reflect::get(host, &JsValue::from_str("paxPreviewRevision"))?;
+        if let Some(json) = value.as_string() {
+            let revision =
+                serde_json::from_str(&json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+            self.designtime_manager
+                .borrow_mut()
+                .set_mounted_template_revision(revision);
+        }
+        Ok(self)
+    }
+
+    #[cfg(feature = "designtime")]
     pub fn handle_recv_designtime(&mut self) {
         self.designtime_manager
             .borrow_mut()
