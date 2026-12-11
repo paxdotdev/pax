@@ -127,7 +127,11 @@ impl WgpuRenderer<'_> {
         self.render_backend.spatial_fade_capture_count()
     }
 
-    pub(super) fn draw_spatial_fades(&mut self, active: &mut HashSet<CaptureKey>) -> bool {
+    pub(super) fn draw_spatial_fades(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+    ) -> bool {
         if self.depth_planes.is_empty()
             && !self.sorted_nodes.iter().any(|(_, id)|
                 self.belongs_to_draw_domain(*id) && matches!(&self.scene[id], RetainedNode::Solid(_)))
@@ -260,7 +264,7 @@ impl WgpuRenderer<'_> {
         let mut used_captures = Vec::new();
         self.spatial.hidden = base_hidden.clone();
         let base_namespace = self.spatial.namespace;
-        self.draw_spatial_scene_unfaded(active);
+        self.draw_spatial_scene_unfaded(active, finish_surface && planned.is_empty());
         used_spatial.append(&mut self.spatial.clip_keys);
         used_solid.append(&mut self.spatial.solid_clip_keys);
         for (component_id, bounds, members, states) in planned {
@@ -311,7 +315,7 @@ impl WgpuRenderer<'_> {
                     key.hash(&mut namespace);
                     self.spatial.namespace = namespace.finish();
                     self.render_backend.begin_capture();
-                    self.draw_spatial_scene_unfaded(active);
+                    self.draw_spatial_scene_unfaded(active, false);
                     self.render_backend.end_capture(key, signature, bounds);
                     self.resource_churn_stats.spatial_fade_renders += 1;
                     used_spatial.append(&mut self.spatial.clip_keys);

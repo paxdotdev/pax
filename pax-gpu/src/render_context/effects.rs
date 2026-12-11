@@ -541,7 +541,7 @@ impl WgpuRenderer<'_> {
                 // Keep the aligned sampling rectangle, but render its source into
                 // bounded attachments instead of clearing the entire padded tile.
                 assert!(self.render_backend.begin_bounded_capture(bounds));
-                self.draw_capture_scene(key, &nodes, active);
+                self.draw_capture_scene(key, &nodes, active, false);
                 let origin = self.render_backend.globals.origin;
                 let x = ((bounds.min_x - origin[0]) * dpr[0]).round().max(0.0) as u32;
                 let y = ((bounds.min_y - origin[1]) * dpr[1]).round().max(0.0) as u32;

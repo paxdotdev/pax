@@ -2947,6 +2947,7 @@ impl<'w> RenderBackend<'w> {
     pub(crate) fn draw_retained_segments(
         &mut self,
         segments: Vec<RetainedBatchSegment<'_>>,
+        finish_surface: bool,
     ) -> u64 {
         if segments.is_empty() {
             return 0;
@@ -2983,18 +2984,19 @@ impl<'w> RenderBackend<'w> {
             ));
             runs.push(segment.run);
         }
-        self.draw_retained_batch_runs_with_sync(&runs, &syncs);
+        self.draw_retained_batch_runs_with_sync(&runs, &syncs, finish_surface);
         1
     }
 
     pub(crate) fn draw_retained_batch_runs(&mut self, runs: &[RetainedBatchRun<'_>]) {
-        self.draw_retained_batch_runs_with_sync(runs, &[]);
+        self.draw_retained_batch_runs_with_sync(runs, &[], false);
     }
 
     fn draw_retained_batch_runs_with_sync(
         &mut self,
         runs: &[RetainedBatchRun<'_>],
         syncs: &[stencil::PreparedStencilSync],
+        finish_surface: bool,
     ) {
         if runs.iter().all(|run| run.draws.is_empty()) {
             return;
@@ -3035,6 +3037,18 @@ impl<'w> RenderBackend<'w> {
 
         {
             let screen_texture = self.current_color_write_view();
+            // Resolve the presentation surface with its final draw. Keep the samples
+            // stored for partial paints later in this frame.
+            let resolve_target = if finish_surface
+                && self.sample_count > 1
+                && self.retained_surfaces.as_ref().is_none_or(|s| s.stack.is_empty())
+            {
+                let frame = self.active_frame.as_ref().unwrap();
+                frame.color_resolve.mark_resolved();
+                Some(&frame.view)
+            } else {
+                None
+            };
             let stencil_texture = self.stencil_renderer.stencil_view_clone();
             let depth_stencil_attachment = Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &stencil_texture,
@@ -3052,7 +3066,7 @@ impl<'w> RenderBackend<'w> {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &screen_texture,
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target,
                     ops: wgpu::Operations {
                         load: load_op,
                         store: wgpu::StoreOp::Store,
@@ -3986,9 +4000,8 @@ impl<'w> RenderBackend<'w> {
             self.enqueue_command_buffer(encoder.finish());
         }
 
-        // Presentation and screenshot copies consume single-sample pixels. Keep
-        // this after all color writes (including clear-only frames) and before
-        // either consumer; finishing/yielding an encoder does not need a resolve.
+        // Resolve any writes still pending after the last draw or a clear-only
+        // frame before presentation and screenshot copies consume the pixels.
         let resolve_surface = self.multisampled_target.get().is_some()
             && self
                 .active_frame

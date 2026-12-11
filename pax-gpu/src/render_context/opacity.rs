@@ -304,19 +304,19 @@ impl WgpuRenderer<'_> {
         }
     }
 
-    pub(super) fn draw_opacity_plan(&mut self, plan: &[OpacityPlan]) {
+    pub(super) fn draw_opacity_plan(&mut self, plan: &[OpacityPlan], finish_surface: bool) {
         let mut batch = OpaqueBatch::default();
         self.append_opacity_plan(plan, &mut batch);
-        self.flush_opaque_batch(&mut batch);
+        self.flush_opaque_batch(&mut batch, finish_surface);
     }
 
-    fn flush_opaque_batch(&mut self, batch: &mut OpaqueBatch) {
+    fn flush_opaque_batch(&mut self, batch: &mut OpaqueBatch, finish_surface: bool) {
         if !batch.nodes.is_empty() {
             #[cfg(test)]
             {
                 self.opaque_batch_flushes += 1;
             }
-            self.draw_retained_nodes(&batch.nodes);
+            self.draw_retained_nodes(&batch.nodes, finish_surface);
             batch.nodes.clear();
         }
         #[cfg(feature = "3d")]
@@ -330,6 +330,7 @@ impl WgpuRenderer<'_> {
                     .surfaces
                     .iter()
                     .map(|(id, clip)| (std::slice::from_ref(id), *clip)),
+                finish_surface,
             );
             batch.surfaces.clear();
         }
@@ -341,14 +342,14 @@ impl WgpuRenderer<'_> {
                 OpacityPlan::Draw(nodes) => {
                     #[cfg(feature = "3d")]
                     if !batch.surfaces.is_empty() {
-                        self.flush_opaque_batch(batch);
+                        self.flush_opaque_batch(batch, false);
                     }
                     batch.nodes.extend_from_slice(nodes);
                 }
                 #[cfg(feature = "3d")]
                 OpacityPlan::SurfaceDraw(draws) => {
                     if !batch.nodes.is_empty() {
-                        self.flush_opaque_batch(batch);
+                        self.flush_opaque_batch(batch, false);
                     }
                     batch.surfaces.extend_from_slice(draws);
                 }
@@ -375,12 +376,12 @@ impl WgpuRenderer<'_> {
                     }
                     // Flush before entering scratch, even on a cache hit: composition
                     // must stay between the preceding and following sibling draws.
-                    self.flush_opaque_batch(batch);
+                    self.flush_opaque_batch(batch, false);
                     if !cached {
                         if !self.render_backend.begin_bounded_capture(*bounds) {
                             continue;
                         }
-                        self.draw_opacity_plan(children);
+                        self.draw_opacity_plan(children, false);
                         self.render_backend.end_capture(*key, *signature, *bounds);
                         self.resource_churn_stats.opacity_group_renders += 1;
                         self.observe_work(
@@ -410,7 +411,7 @@ impl WgpuRenderer<'_> {
             // Preserve the former split-pass path as a pixel-equivalence oracle.
             #[cfg(test)]
             if self.split_opaque_batches {
-                self.flush_opaque_batch(batch);
+                self.flush_opaque_batch(batch, false);
             }
         }
     }

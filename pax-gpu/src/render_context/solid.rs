@@ -496,7 +496,7 @@ impl WgpuRenderer<'_> {
         self.clip_arena.flush_to_gpu(&mut self.render_backend);
         if !solids.is_empty() {
             self.render_backend.clear_solid_depth();
-            self.draw_retained_nodes(&solids);
+            self.draw_retained_nodes(&solids, false);
         }
     }
 }

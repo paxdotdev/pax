@@ -5,7 +5,11 @@ use super::*;
 use crate::render_backend::capture::CaptureKey;
 
 impl WgpuRenderer<'_> {
-    pub(super) fn draw_separated_depth_bands(&mut self, active: &mut HashSet<CaptureKey>) -> bool {
+    pub(super) fn draw_separated_depth_bands(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+    ) -> bool {
         #[cfg(test)]
         if self.force_ordered_spatial {
             return false;
@@ -78,11 +82,12 @@ impl WgpuRenderer<'_> {
         // These are composition contexts, not raster captures. Their strictly
         // separated depth intervals prove global back-to-front order. Mixed
         // bands keep the painter; an opaque band clears and owns hardware depth.
-        for (_, mut ids) in bands {
+        let count = bands.len();
+        for (index, (_, mut ids)) in bands.into_iter().enumerate() {
             ids.sort_by_key(|id| (self.scene[id].z_index(), *id));
             let key = CaptureKey::DepthBand(self.spatial.namespace, *ids.iter().min().unwrap());
             active.insert(key);
-            self.draw_capture_scene(key, &ids, active);
+            self.draw_capture_scene(key, &ids, active, finish_surface && index + 1 == count);
         }
         true
     }
@@ -98,7 +103,7 @@ impl WgpuRenderer<'_> {
         self.spatial.fades = Default::default();
     }
 
-    pub(super) fn try_draw_opaque_spatial_scene(&mut self) -> bool {
+    pub(super) fn try_draw_opaque_spatial_scene(&mut self, finish_surface: bool) -> bool {
         let preparation = self.work_span_start();
         #[cfg(test)]
         if self.force_ordered_spatial {
@@ -265,7 +270,7 @@ impl WgpuRenderer<'_> {
         self.render_backend.clear_solid_depth();
         self.spatial.opaque_depth_active = true;
         self.finish_work_span("opaque depth preparation", preparation);
-        self.draw_retained_nodes(&draws);
+        self.draw_retained_nodes(&draws, finish_surface);
         self.spatial.opaque_depth_active = false;
         true
     }

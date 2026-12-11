@@ -25,6 +25,12 @@ impl ColorResolve {
         self.dirty.get()
     }
 
+    pub(super) fn mark_resolved(&self) {
+        self.dirty.set(false);
+        #[cfg(test)]
+        self.encoded_resolves.set(self.encoded_resolves.get() + 1);
+    }
+
     pub(super) fn write_view<'a>(
         &self,
         destination: &'a TextureView,
@@ -71,8 +77,6 @@ impl ColorResolve {
                 multiview_mask: None,
             });
         }
-        self.dirty.set(false);
-        #[cfg(test)]
-        self.encoded_resolves.set(self.encoded_resolves.get() + 1);
+        self.mark_resolved();
     }
 }

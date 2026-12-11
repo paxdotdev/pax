@@ -53,13 +53,14 @@ impl WgpuRenderer<'_> {
         key: CaptureKey,
         nodes: &[u32],
         active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
     ) {
         #[cfg(not(feature = "3d"))]
         {
             let _ = key;
             let plan = self.opacity_plan_at_depth(nodes, 0);
             collect_opacity_group_keys(&plan, active);
-            self.draw_opacity_plan(&plan);
+            self.draw_opacity_plan(&plan, finish_surface);
         }
         #[cfg(feature = "3d")]
         {
@@ -80,7 +81,7 @@ impl WgpuRenderer<'_> {
                     .collect(),
             );
             let mut captures = HashSet::new();
-            self.draw_spatial_scene(&mut captures);
+            self.draw_spatial_scene(&mut captures, finish_surface);
             self.spatial.captures = captures;
             self.sorted_nodes = main_nodes;
             let composition = std::mem::replace(&mut self.spatial, main);

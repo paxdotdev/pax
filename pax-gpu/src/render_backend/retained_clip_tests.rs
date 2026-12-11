@@ -339,6 +339,15 @@ fn opaque_scope_batching_matches_split_pass_pixels() {
 }
 
 fn draw_test_patch(tile: &mut RenderBackend, x: f32, rgba: [u8; 4]) {
+    draw_test_patch_with_finish(tile, x, rgba, false);
+}
+
+fn draw_test_patch_with_finish(
+    tile: &mut RenderBackend,
+    x: f32,
+    rgba: [u8; 4],
+    finish_surface: bool,
+) {
     let (texture, _) = tile.create_cached_texture("tile test", x as u64, &rgba, 1, 1);
     let draw = tile.create_image_draw(
         "tile test".into(),
@@ -347,7 +356,7 @@ fn draw_test_patch(tile: &mut RenderBackend, x: f32, rgba: [u8; 4]) {
         1.0,
     );
     let stencil_index = tile.get_clip_depth();
-    tile.draw_retained_batch_runs(&[RetainedBatchRun {
+    let run = RetainedBatchRun {
         alpha_mask: None,
         stencil_index,
         scissor: None,
@@ -355,7 +364,15 @@ fn draw_test_patch(tile: &mut RenderBackend, x: f32, rgba: [u8; 4]) {
             texture: &texture,
             draw: &draw,
         }],
-    }]);
+    };
+    tile.draw_retained_segments(
+        vec![RetainedBatchSegment {
+            run,
+            stencil_depth: stencil_index,
+            clips: Vec::new(),
+        }],
+        finish_surface,
+    );
 }
 
 fn push_test_clip(tile: &mut RenderBackend, left: f32, right: f32) {
@@ -453,11 +470,17 @@ fn cold_transparent_clear_preserves_output_and_first_clipped_draws_without_scrat
             // then clips the first red patch. The second draw must load those samples.
             tile.request_screenshot_capture(2);
             push_test_clip(&mut tile, 7., 27.);
-            draw_test_patch(&mut tile, 4., [255, 0, 0, 255]);
+            draw_test_patch_with_finish(&mut tile, 4., [255, 0, 0, 255], true);
+            if multisampling && !mirror {
+                assert!(!tile.active_frame.as_ref().unwrap().color_resolve.needs_resolve());
+            }
             assert!(!tile.active_frame.as_ref().unwrap().transparent_clear.get());
             assert_eq!(tile.multisampled_target.get().is_some(), multisampling);
             assert!(tile.stencil_renderer.has_attachment());
             draw_test_patch(&mut tile, 16., [0, 0, 255, 255]);
+            if multisampling {
+                assert!(tile.active_frame.as_ref().unwrap().color_resolve.needs_resolve());
+            }
             tile.present();
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let painted = tile.take_screenshot_capture(2).unwrap();

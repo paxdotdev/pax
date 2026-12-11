@@ -96,7 +96,11 @@ impl WgpuRenderer<'_> {
         }
     }
 
-    pub(super) fn draw_spatial_scene(&mut self, active: &mut HashSet<CaptureKey>) {
+    pub(super) fn draw_spatial_scene(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+    ) {
         // Fixed overlays and transfer flights are ordered presentation layers.
         // Resolve geometric depth independently inside each one, including solids.
         let mut domains = std::collections::BTreeMap::<u32, Vec<u32>>::new();
@@ -108,33 +112,38 @@ impl WgpuRenderer<'_> {
         }
         if domains.len() > 1 {
             self.spatial.opaque_depth.clear();
-            for (layer, nodes) in domains {
+            let count = domains.len();
+            for (index, (layer, nodes)) in domains.into_iter().enumerate() {
                 let key = CaptureKey::Presentation(self.spatial.namespace, layer);
                 active.insert(key);
-                self.draw_capture_scene(key, &nodes, active);
+                self.draw_capture_scene(key, &nodes, active, finish_surface && index + 1 == count);
             }
             return;
         }
-        if self.try_draw_opaque_spatial_scene() {
+        if self.try_draw_opaque_spatial_scene(finish_surface) {
             return;
         }
         self.spatial.opaque_depth.clear();
-        if self.draw_separated_depth_bands(active) {
+        if self.draw_separated_depth_bands(active, finish_surface) {
             return;
         }
-        if !self.draw_spatial_fades(active) {
-            self.draw_spatial_scene_unfaded(active);
+        if !self.draw_spatial_fades(active, finish_surface) {
+            self.draw_spatial_scene_unfaded(active, finish_surface);
         }
     }
 
-    pub(super) fn draw_spatial_scene_unfaded(&mut self, active: &mut HashSet<CaptureKey>) {
+    pub(super) fn draw_spatial_scene_unfaded(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+    ) {
         self.prepare_and_draw_solids();
         if self.depth_planes.is_empty() {
             self.clip_arena
                 .release_keys(&std::mem::take(&mut self.spatial.clip_keys));
             let plan = self.opacity_plan();
             collect_opacity_group_keys(&plan, active);
-            self.draw_opacity_plan(&plan);
+            self.draw_opacity_plan(&plan, finish_surface);
             return;
         }
         let nodes = self.visible_main_nodes();
@@ -314,9 +323,12 @@ impl WgpuRenderer<'_> {
                     .get(id)
                     .is_none_or(|scopes| scopes.iter().all(|scope| scope.opacity == 1.0))
             }) {
-                self.draw_surface_fragments(groups.iter().enumerate().map(|(index, group)| {
-                    (group.nodes.as_slice(), clips[index].map(|(_, _, id)| id))
-                }));
+                self.draw_surface_fragments(
+                    groups.iter().enumerate().map(|(index, group)| {
+                        (group.nodes.as_slice(), clips[index].map(|(_, _, id)| id))
+                    }),
+                    finish_surface,
+                );
             } else {
                 let (ordered, spatial_clips): (Vec<_>, Vec<_>) = groups
                     .iter()
@@ -328,14 +340,14 @@ impl WgpuRenderer<'_> {
                     .unzip();
                 let plan = self.opacity_plan_for_draws(&ordered, 0, Some(&spatial_clips));
                 collect_opacity_group_keys(&plan, active);
-                self.draw_opacity_plan(&plan);
+                self.draw_opacity_plan(&plan, finish_surface);
             }
         } else {
             for (index, group) in groups.iter().enumerate() {
                 self.spatial.region = clips[index].map(|(_, signature, id)| (index, signature, id));
                 let plan = self.opacity_plan_at_depth(&group.nodes, 0);
                 collect_opacity_group_keys(&plan, active);
-                self.draw_opacity_plan(&plan);
+                self.draw_opacity_plan(&plan, finish_surface && index + 1 == groups.len());
             }
         }
         self.spatial.region = None;
@@ -368,6 +380,7 @@ impl WgpuRenderer<'_> {
     pub(super) fn draw_surface_fragments<'a>(
         &mut self,
         groups: impl Iterator<Item = (&'a [u32], Option<u32>)>,
+        finish_surface: bool,
     ) {
         let mut current_clips = Vec::new();
         let mut segments = Vec::new();
@@ -415,7 +428,7 @@ impl WgpuRenderer<'_> {
             }
         }
         self.resource_churn_stats.spatial_paint_passes +=
-            self.render_backend.draw_retained_segments(segments);
+            self.render_backend.draw_retained_segments(segments, finish_surface);
     }
 }
 

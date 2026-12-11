@@ -1608,12 +1608,12 @@ impl<'w> WgpuRenderer<'w> {
         #[cfg(feature = "shaders")]
         active.extend(self.render_effects());
         #[cfg(feature = "3d")]
-        self.draw_spatial_scene(&mut active);
+        self.draw_spatial_scene(&mut active, true);
         #[cfg(not(feature = "3d"))]
         {
             let plan = self.opacity_plan();
             opacity::collect_opacity_group_keys(&plan, &mut active);
-            self.draw_opacity_plan(&plan);
+            self.draw_opacity_plan(&plan, true);
         }
         #[cfg(feature = "3d")]
         self.retire_capture_scenes(&active);
@@ -1638,7 +1638,7 @@ impl<'w> WgpuRenderer<'w> {
         self.current_node = None;
     }
 
-    fn draw_retained_nodes(&mut self, node_ids: &[u32]) {
+    fn draw_retained_nodes(&mut self, node_ids: &[u32], finish_surface: bool) {
         let preparation = self.work_span_start();
         let viewport_bounds = self.viewport_bounds();
         let mut current_clip_stack: Vec<u32> = Vec::new();
@@ -1741,7 +1741,7 @@ impl<'w> WgpuRenderer<'w> {
         }
         self.finish_work_span("retained draw preparation", preparation);
         let encoding = self.work_span_start();
-        self.render_backend.draw_retained_segments(segments);
+        self.render_backend.draw_retained_segments(segments, finish_surface);
         self.finish_work_span("retained command encoding", encoding);
     }
 
