@@ -154,6 +154,7 @@ impl NativeDev {
                         .runtime_context
                         .enqueue_native_message(NativeMessage::Screenshot(ScreenshotPatch {
                             id: self.next_id,
+                            thumbnail: pending.request.thumbnail_expires_at_ms.is_some(),
                             scale: Some(pending.request.scale),
                         }));
                 }

@@ -328,6 +328,7 @@ impl NodeContext {
         self.runtime_context
             .enqueue_native_message(NativeMessage::Screenshot(ScreenshotPatch {
                 id,
+                thumbnail: false,
                 scale: None,
             }));
     }

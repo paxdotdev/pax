@@ -34,7 +34,8 @@ the managed session and **Resume** starts it again.
 
 Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
 can take a small frame from a visible Mac preview in **Play**, or from a visible
-Web preview built with thumbnail support. It refreshes after edits, at most
+Web preview built with thumbnail support. Opening a preview or applying an
+edit makes it eligible for capture. Portal refreshes the thumbnail at most
 once every three minutes per project. The image stays on the project row
 after you stop the server or reopen Portal. A project with no capture shows
 its initial. Browsing these images reads the local cache.
@@ -486,8 +487,10 @@ selects JPEG and accepts an optional `--quality` value from `0.0` to `1.0`.
 Scaling the capture does not resize the application's viewport.
 
 Use `pax-cli dev look --thumbnail --format jpeg` to capture a visible Web or
-macOS project at up to 320 pixels on its longest edge. When a Mac guest is
-embedded in Portal, switch to **Play** to capture the guest viewport. Use
+macOS project at up to 320 pixels on its longest edge. Web thumbnails sample
+the displayed canvases and approximate native text and controls. For detailed
+inspection of native overlays, use `pax-cli dev look` in a visible tab. When a
+Mac guest is embedded in Portal, switch to **Play** to capture the guest viewport. Use
 `--path` and `--session` to select a particular connected preview.
 
 Web capture combines rendered layers and native content inside the Pax mount.

@@ -318,7 +318,11 @@ impl PaxChassisWeb {
             };
             let capture_id = next_web_dev_capture_id(&mut self.next_dev_capture_id);
             pending_request.capture_in_flight = Some(capture_id);
-            capture_requests.push((capture_id, scale));
+            capture_requests.push(ScreenshotPatch {
+                id: capture_id,
+                scale: Some(scale),
+                thumbnail: pending_request.request.thumbnail_expires_at_ms.is_some(),
+            });
         }
 
         for request_id in skipped {
@@ -339,13 +343,10 @@ impl PaxChassisWeb {
         }
 
         let engine = self.engine.borrow();
-        for (capture_id, scale) in capture_requests {
+        for patch in capture_requests {
             engine
                 .runtime_context
-                .enqueue_native_message(NativeMessage::Screenshot(ScreenshotPatch {
-                    id: capture_id,
-                    scale: Some(scale),
-                }));
+                .enqueue_native_message(NativeMessage::Screenshot(patch));
         }
     }
 }

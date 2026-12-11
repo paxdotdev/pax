@@ -1277,6 +1277,9 @@ pub enum FontWeightMessage {
 /// Request to capture a screenshot from the chassis.
 pub struct ScreenshotPatch {
     pub id: u32,
+    /// A best-effort preview of the presented viewport for the project browser.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub thumbnail: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scale: Option<f64>,
 }

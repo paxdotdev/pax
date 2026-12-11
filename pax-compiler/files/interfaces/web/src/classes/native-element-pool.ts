@@ -3612,7 +3612,7 @@ export class NativeElementPool {
             canvas = document.createElement('canvas');
             canvas.width = Math.max(1, Math.round(mount.clientWidth * scale));
             canvas.height = Math.max(1, Math.round(mount.clientHeight * scale));
-            const useHiddenTabCanvasFallback = document.hidden;
+            const usePresentedCanvases = patch.thumbnail || document.hidden;
 
             ctx = canvas.getContext('2d');
             if (!ctx) {
@@ -3645,7 +3645,7 @@ export class NativeElementPool {
 
             const canvasLayerKeys = new Map<number, Set<string>>();
             const requestId = patch.id!;
-            if (!useHiddenTabCanvasFallback) {
+            if (!usePresentedCanvases) {
                 for (const { layerId, key } of canvasLayers) {
                     let layerKeys = canvasLayerKeys.get(layerId);
                     if (layerKeys == null) {
@@ -3802,10 +3802,9 @@ export class NativeElementPool {
                 return captures;
             };
 
-            if (useHiddenTabCanvasFallback) {
-                // Hidden tabs can stop servicing off-screen render/screenshot requests. Fall back to
-                // the mounted DOM canvases plus native/text fallbacks, which preserves the last
-                // active visual state without depending on background rendering support.
+            if (usePresentedCanvases) {
+                // Use the last presented surfaces. Full-resolution readbacks can stall a live
+                // preview for seconds, and background tabs may never service them.
                 for (const layer of canvasLayers) {
                     drawLayerCanvasFallback(layer);
                 }
@@ -3838,7 +3837,7 @@ export class NativeElementPool {
                 .some((element) => element.childElementCount > 0);
 
             if (hasNativeOverlayContent) {
-                if (!document.hidden) {
+                if (!usePresentedCanvases && !document.hidden) {
                     const overlayRoot = Array
                         .from(mount.children)
                         .find((element) => element instanceof HTMLElement && element.classList.contains(NATIVE_OVERLAY_CLASS));
@@ -4728,7 +4727,7 @@ function drawStyledControlBox(
     }
 
     const radius = parseCssPx(style.borderRadius, 0);
-    const background = nonTransparentColor(style.backgroundColor, '#ffffff');
+    const background = nonTransparentColor(style.backgroundColor, 'transparent');
     const borderWidth = parseCssPx(style.borderWidth, 0);
     const borderColor = nonTransparentColor(style.borderColor, 'transparent');
 
@@ -4766,7 +4765,7 @@ function drawControlText(
     }
 
     ctx.save();
-    ctx.fillStyle = nonTransparentColor(style.color, '#000000');
+    ctx.fillStyle = style.color;
     ctx.font = style.font;
     ctx.textBaseline = 'middle';
     ctx.textAlign = textAlignForControl(style, fallbackAlign);
