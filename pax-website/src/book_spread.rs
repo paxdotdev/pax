@@ -1,4 +1,5 @@
 use pax_kit::*;
+use std::{cell::RefCell, collections::VecDeque};
 
 #[pax]
 #[file("book_spread.pax")]
@@ -8,6 +9,7 @@ pub struct BookSpread {
     pub animate: Property<bool>,
     pub light_mode: Property<bool>,
     pub pose: Property<BookPose>,
+    pub page: Property<BookPageSize>,
 }
 
 #[pax]
@@ -15,7 +17,8 @@ pub struct BookSpread {
 pub struct BookLeaf {
     pub left: Property<bool>,
     pub show_print: Property<bool>,
-    pub pose: Property<BookPose>,
+    pub page: Property<BookPageSize>,
+    pub show_paper: Property<bool>,
     pub light_mode: Property<bool>,
 }
 
@@ -31,13 +34,18 @@ pub struct BookStamp {}
 
 #[pax]
 #[derive(PartialEq)]
-pub struct BookPose {
+pub struct BookPageSize {
     pub page_width: f64,
     pub page_height: f64,
     pub pane_width: f64,
     pub pane_height: f64,
     pub portrait: bool,
     pub stock_depth: f64,
+}
+
+#[pax]
+#[derive(PartialEq)]
+pub struct BookPose {
     pub center_y: f64,
     pub lift_z: f64,
     pub offset_x: f64,
@@ -56,6 +64,70 @@ pub struct BookPose {
 const STOCK: f64 = 32.;
 const BOARD: f64 = 4.;
 const HALF_GUTTER: f64 = 5.;
+
+const SCROLL_EASE_MS: u64 = 90;
+const FULL_TURN_MS: u64 = 400;
+const MAX_TURN_STEP_MS: u64 = 50;
+
+struct ScrollPlayhead {
+    sampled_at: Option<u64>,
+    target: f64,
+    // Each observed change finishes its own ease, even when newer input reverses direction.
+    changes: VecDeque<(u64, f64)>,
+}
+
+impl ScrollPlayhead {
+    fn new(target: f64) -> Self {
+        Self {
+            sampled_at: None,
+            target,
+            changes: VecDeque::new(),
+        }
+    }
+
+    fn is_settled_at(&self, requested: f64) -> bool {
+        self.target == requested && self.changes.is_empty()
+    }
+
+    fn sample(&mut self, now: u64, requested: f64) -> f64 {
+        // Start on input and discard excess elapsed time after a missed frame,
+        // so an idle clock or a stall cannot spend the whole turn in one tick.
+        let elapsed = now.saturating_sub(self.sampled_at.unwrap_or(now));
+        let step = elapsed.min(MAX_TURN_STEP_MS) as f64 / FULL_TURN_MS as f64;
+        let target = requested.clamp(self.target - step, self.target + step);
+        let position = self.blend(now, target);
+        self.sampled_at = (!self.is_settled_at(requested)).then_some(now);
+        position
+    }
+
+    fn blend(&mut self, now: u64, target: f64) -> f64 {
+        while self
+            .changes
+            .front()
+            .is_some_and(|&(at, _)| now - at >= SCROLL_EASE_MS)
+        {
+            self.changes.pop_front();
+        }
+        let delta = target - self.target;
+        if delta != 0. {
+            if let Some((_, change)) = self.changes.back_mut().filter(|(at, _)| *at == now) {
+                *change += delta;
+            } else {
+                self.changes.push_back((now, delta));
+            }
+            self.target = target;
+        }
+        self.changes
+            .iter()
+            .fold(target, |position, &(at, delta)| {
+                let t = (now - at) as f64 / SCROLL_EASE_MS as f64;
+                // Uneased fraction. Both endpoint slopes are zero, and its integral
+                // of 1/3 preserves OutQuad's mean delay under constant-speed input.
+                position - delta * (1. - t).powi(4) * (1. + 4. * t)
+            })
+            .clamp(0., 1.)
+    }
+}
 
 struct SpreadSize {
     page_width: f64,
@@ -204,29 +276,55 @@ impl BookSpread {
             &deps,
             PartialEq::eq,
         );
-        let playhead = LocalProperty::new(target.get());
-        let shown = playhead.clone();
         let animate = self.animate.local();
-        let previous = std::cell::Cell::new(target.get());
-        ctx.subscribe(&[target.untyped(), animate.untyped()], move || {
-            let next = target.get();
-            let last = previous.replace(next);
-            if !animate.get() {
-                shown.cancel_transitions();
-                shown.set_if_neq(1.);
-            } else if next != last {
-                // Retarget from the current eased pose, including on reversal.
-                // The native scroll offset and both document anchors stay independent.
-                shown.ease_to(
-                    next,
-                    Duration::Milliseconds(90.into()),
-                    EasingCurve::OutQuad,
-                );
-            }
-        });
+        let clock = ctx.elapsed_millis.clone();
+        let smoother = RefCell::new(ScrollPlayhead::new(target.get()));
+        let playhead = LocalProperty::computed_with_optional_inputs_and_cutoff(
+            &[target.untyped(), animate.untyped()],
+            [clock.untyped()],
+            move |[follow_clock]| {
+                let next = target.get();
+                let mut smoother = smoother.borrow_mut();
+                if !animate.get() {
+                    follow_clock(false);
+                    *smoother = ScrollPlayhead::new(1.);
+                    return 1.;
+                }
+                if smoother.is_settled_at(next) {
+                    follow_clock(false);
+                    return next;
+                }
+                follow_clock(true);
+                let position = smoother.sample(clock.get(), next);
+                if smoother.is_settled_at(next) {
+                    follow_clock(false);
+                }
+                position
+            },
+            PartialEq::eq,
+            "book scroll playhead",
+        );
 
         let bounds = ctx.bounds_self.clone();
         let viewport = ctx.viewport.clone();
+        let page_bounds = bounds.clone();
+        let page_viewport = viewport.clone();
+        self.page.replace_with(LocalProperty::computed_with_cutoff(
+            move || {
+                let size = SpreadSize::new(page_bounds.get().0, page_viewport.get().height);
+                let (pane_width, pane_height) = size.pane_size();
+                BookPageSize {
+                    page_width: size.page_width,
+                    page_height: size.page_height,
+                    pane_width,
+                    pane_height,
+                    portrait: size.portrait,
+                    stock_depth: STOCK,
+                }
+            },
+            &[bounds.untyped(), viewport.untyped()],
+            PartialEq::eq,
+        ));
         let deps = [bounds.untyped(), viewport.untyped(), playhead.untyped()];
         self.pose.replace_with(LocalProperty::computed_with_cutoff(
             move || {
@@ -324,14 +422,7 @@ impl BookPose {
         let shelf_top = shelf_y - (STOCK + BOARD) * shelf_scale;
         let center = shelf_y + (reading_y - shelf_y) * travel;
         let top = (center - scale * (max_y - min_y) / 2.).max(shelf_top);
-        let (pane_width, pane_height) = size.pane_size();
         Self {
-            page_width: size.page_width,
-            page_height: size.page_height,
-            pane_width,
-            pane_height,
-            portrait: size.portrait,
-            stock_depth: STOCK,
             center_y: top - scale * min_y,
             lift_z: lift,
             offset_x: -scale * (min_x + max_x) * 0.5,
@@ -355,6 +446,78 @@ impl BookPose {
 mod tests {
     use super::*;
     use pax_kit::math::{Generic, Point3, Transform3, Vector3};
+
+    #[test]
+    fn scroll_reversal_preserves_position_and_velocity_then_settles() {
+        let mut playhead = ScrollPlayhead::new(0.2);
+        assert!((playhead.blend(0, 0.8) - 0.2).abs() < 1e-14);
+        let before = playhead.blend(29, 0.8);
+        let turn = playhead.blend(30, 0.8);
+        assert!((playhead.blend(30, 0.1) - turn).abs() < 1e-14);
+        let after = playhead.blend(31, 0.1);
+        let incoming = turn - before;
+        let outgoing = after - turn;
+        assert!(incoming > 0.01 && (incoming - outgoing).abs() < 0.0015);
+        assert!(playhead.blend(70, 0.1) < turn);
+        assert_eq!(playhead.blend(120, 0.1), 0.1);
+        assert!(playhead.changes.is_empty());
+    }
+
+    #[test]
+    fn scroll_filter_is_bounded_and_independent_of_tick_spacing() {
+        let mut dense = ScrollPlayhead::new(0.);
+        let mut sparse = ScrollPlayhead::new(0.);
+        let mut previous_time = 0;
+        let mut previous_target = 0.;
+        for (now, target) in [
+            (0, 1.),
+            (17, 0.),
+            (17, 0.75),
+            (43, 1.),
+            (110, 0.),
+            (540, 0.),
+        ] {
+            for t in previous_time..now {
+                assert!((0.0..=1.0).contains(&dense.blend(t, previous_target)));
+            }
+            assert_eq!(dense.blend(now, target), sparse.blend(now, target));
+            previous_time = now;
+            previous_target = target;
+        }
+        assert_eq!(sparse.blend(541, 0.), 0.);
+        assert!(sparse.changes.is_empty());
+    }
+
+    #[test]
+    fn fast_scroll_gives_a_full_turn_at_least_four_hundred_ms_in_either_direction() {
+        for (start, end) in [(0., 1.), (1., 0.)] {
+            let mut playhead = ScrollPlayhead::new(start);
+            for now in (0..400).step_by(10) {
+                let position = playhead.sample(now, end);
+                assert!((position - start).abs() <= now as f64 / 400. + 1e-12);
+                assert_ne!(position, end);
+            }
+            assert_ne!(playhead.sample(400, end), end);
+            assert_eq!(playhead.sample(490, end), end);
+            assert!(playhead.is_settled_at(end));
+        }
+    }
+
+    #[test]
+    fn a_stall_and_reversal_follow_the_latest_input_without_replaying_the_fling() {
+        let mut playhead = ScrollPlayhead::new(0.);
+        assert_eq!(playhead.sample(1000, 1.), 0.);
+        playhead.sample(2000, 1.);
+        assert_eq!(playhead.target, 0.125);
+        playhead.sample(2010, 0.);
+        assert!(playhead.target < 0.125);
+        for t in (2020..=2200).step_by(10) {
+            assert!(playhead.sample(t, 0.) <= 0.125);
+        }
+        assert!(playhead.is_settled_at(0.));
+        assert_eq!(playhead.sample(3000, 1.), 0.);
+        assert_eq!(playhead.target, 0.);
+    }
 
     #[test]
     fn the_projected_binding_and_leaves_stay_centered_and_fit_during_the_turn() {

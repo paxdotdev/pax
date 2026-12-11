@@ -503,11 +503,6 @@ impl HomePage {
                 .filter(|source| matches!(source.label.as_str(), "increment.pax" | "lib.rs"))
                 .collect(),
         );
-        runtime_sources.push(ExampleSource {
-            label: "pax-std/src/shaders/brushed_steel.wgsl".into(),
-            language: "wgsl".into(),
-            code: include_str!("../../pax-std/src/shaders/brushed_steel.wgsl").into(),
-        });
         self.runtime_sources.set(runtime_sources);
         macro_rules! gallery_source {
             ($file:literal) => {

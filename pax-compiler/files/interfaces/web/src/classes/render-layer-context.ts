@@ -672,11 +672,17 @@ class Container {
 
 }
 
+type SvgClip = {definition: SVGClipPathElement, path: SVGPathElement};
+type MaskSlot = {path: SVGPathElement, root: SVGElement, clips: (SvgClip & {group: SVGGElement})[]};
+type SvgMask = {mask: SVGMaskElement, backdrop: SVGRectElement, slots: MaskSlot[]};
+
 class SvgEffectManager {
     // Positional slots are adapter resources, not geometric identities. A membership
     // change updates their values; stable entries (especially opacity-only patches)
     // retain path/group objects without changing the cross-platform wire format.
-    private maskEntries = new Map<number, {path: SVGPathElement, root: SVGElement, clipCount: number}[]>();
+    private maskEntries = new Map<number, SvgMask>();
+
+    private containerClips = new Map<string, SvgClip>();
 
     private setAttribute(element: SVGElement, name: string, value: string) {
         if (element.getAttribute(name) !== value) element.setAttribute(name, value);
@@ -707,16 +713,17 @@ class SvgEffectManager {
 
         // An empty clip intersects to nothing. Removing its definition would
         // leave a dangling SVG reference, which browsers can treat as no clip.
+        let clip = this.containerClips.get(id);
         if (pathData == null) {
-            this.removeElement(id);
+            clip?.definition.remove();
+            this.containerClips.delete(id);
             return;
         }
-
-        let clipPath = this.getOrCreateClipPath(id);
-        let path = this.getOrCreatePathChild(clipPath);
-        if (path.getAttribute("d") !== pathData) {
-            path.setAttribute("d", pathData);
+        if (!clip) {
+            clip = this.createClip(id);
+            this.containerClips.set(id, clip);
         }
+        this.setAttribute(clip.path, "d", pathData);
     }
 
     updateMask(id: number, entries: NativeMaskEntry[], sizeX: number, sizeY: number) {
@@ -724,62 +731,82 @@ class SvgEffectManager {
             return;
         }
 
-        if (!Number.isFinite(sizeX) || !Number.isFinite(sizeY) || sizeX <= 0 || sizeY <= 0) {
-            this.removeElement(nativeMaskId(id));
-            this.maskEntries.delete(id);
-            this.removeUnusedMaskClips(id, new Set());
+        let state = this.maskEntries.get(id);
+        if (!entries.length || !Number.isFinite(sizeX) || !Number.isFinite(sizeY) || sizeX <= 0 || sizeY <= 0) {
+            if (state) {
+                for (const slot of state.slots) this.removeSlotClips(slot);
+                state.mask.remove();
+                this.maskEntries.delete(id);
+            }
             return;
         }
 
-        if (entries.length === 0) {
-            this.removeElement(nativeMaskId(id));
-            this.maskEntries.delete(id);
-            this.removeUnusedMaskClips(id, new Set());
-            return;
+        if (!state) {
+            const mask = document.createElementNS(SVG_NS, "mask");
+            mask.setAttribute("id", nativeMaskId(id));
+            mask.setAttribute("maskUnits", "userSpaceOnUse");
+            mask.setAttribute("maskContentUnits", "userSpaceOnUse");
+            mask.setAttribute("mask-type", "luminance");
+            const backdrop = document.createElementNS(SVG_NS, "rect");
+            backdrop.dataset.role = "backdrop";
+            backdrop.setAttribute("fill", "white");
+            mask.appendChild(backdrop);
+            this.defs.appendChild(mask);
+            mask.setAttribute("x", "0");
+            mask.setAttribute("y", "0");
+            backdrop.setAttribute("x", "0");
+            backdrop.setAttribute("y", "0");
+            state = {mask, backdrop, slots: []};
+            this.maskEntries.set(id, state);
+        }
+        const {mask, backdrop, slots} = state;
+        for (const element of [mask, backdrop]) {
+            this.setAttribute(element, "width", String(sizeX));
+            this.setAttribute(element, "height", String(sizeY));
         }
 
-        let mask = this.getOrCreateMask(id);
-        this.setAttribute(mask, "x", "0");
-        this.setAttribute(mask, "y", "0");
-        this.setAttribute(mask, "width", `${sizeX}`);
-        this.setAttribute(mask, "height", `${sizeY}`);
-        let backdrop = this.getOrCreateBackdrop(mask);
-        this.setAttribute(backdrop, "x", "0");
-        this.setAttribute(backdrop, "y", "0");
-        this.setAttribute(backdrop, "width", `${sizeX}`);
-        this.setAttribute(backdrop, "height", `${sizeY}`);
-
-        let slots = this.maskEntries.get(id) ?? [];
-        let desiredClipIds = new Set<string>();
         entries.forEach((entry, index) => {
             let slot = slots[index];
             if (!slot) {
                 const path = document.createElementNS(SVG_NS, "path");
                 path.setAttribute("fill", "black");
-                slot = {path, root: path, clipCount: -1};
+                slot = {path, root: path, clips: []};
                 slots.push(slot);
             }
             this.setAttribute(slot.path, "d", entry.path);
-            this.setAttribute(slot.path, "fill-opacity", `${entry.opacity ?? 1}`);
-            if (slot.clipCount !== entry.clips.length) {
+            this.setAttribute(slot.path, "fill-opacity", String(entry.opacity ?? 1));
+            if (slot.clips.length !== entry.clips.length) {
                 slot.root.remove();
-                slot.root = this.wrapWithClips(id, index, slot.path, entry.clips, desiredClipIds);
-                slot.clipCount = entry.clips.length;
-            } else {
-                [...entry.clips].reverse().forEach((clip, clipIndex) => {
-                    const clipId = nativeMaskClipId(id, index, clipIndex);
-                    desiredClipIds.add(clipId);
-                    this.updateClipPath(clipId, clip);
-                });
+                while (slot.clips.length > entry.clips.length) {
+                    slot.clips.pop()!.definition.remove();
+                }
+                slot.root = slot.clips.length ? slot.clips[slot.clips.length - 1].group : slot.path;
+                for (let i = slot.clips.length; i < entry.clips.length; i++) {
+                    const clipId = nativeMaskClipId(id, index, i);
+                    const clip = this.createClip(clipId);
+                    const group = document.createElementNS(SVG_NS, "g");
+                    group.setAttribute("clip-path", `url(#${clipId})`);
+                    group.appendChild(slot.root);
+                    slot.clips.push({...clip, group});
+                    slot.root = group;
+                }
             }
-            // Reordering is needed only after membership/clip-depth changes.
-            if (mask.children[index + 1] !== slot.root) {
-                mask.appendChild(slot.root);
+            // Definitions are indexed from the innermost wrapper outwards.
+            for (let i = 0; i < slot.clips.length; i++) {
+                this.setAttribute(slot.clips[i].path, "d", entry.clips[entry.clips.length - 1 - i]);
             }
+            if (mask.children[index + 1] !== slot.root) mask.appendChild(slot.root);
         });
-        for (const slot of slots.splice(entries.length)) slot.root.remove();
-        this.maskEntries.set(id, slots);
-        this.removeUnusedMaskClips(id, desiredClipIds);
+        while (slots.length > entries.length) {
+            const slot = slots.pop()!;
+            this.removeSlotClips(slot);
+            slot.root.remove();
+        }
+    }
+
+    private removeSlotClips(slot: MaskSlot) {
+        for (const clip of slot.clips) clip.definition.remove();
+        slot.clips.length = 0;
     }
 
     cleanUp() {
@@ -787,94 +814,20 @@ class SvgEffectManager {
         this.root = undefined;
         this.defs = undefined;
         this.maskEntries.clear();
+        this.containerClips.clear();
     }
 
-    private wrapWithClips(
-        id: number,
-        entryIndex: number,
-        element: SVGElement,
-        clips: string[],
-        desiredClipIds: Set<string>,
-    ) {
-        let current: SVGElement = element;
-        [...clips].reverse().forEach((clipPathData, clipIndex) => {
-            let clipPathId = nativeMaskClipId(id, entryIndex, clipIndex);
-            desiredClipIds.add(clipPathId);
-            this.updateClipPath(clipPathId, clipPathData);
-
-            let group = document.createElementNS(SVG_NS, "g");
-            group.setAttribute("clip-path", `url(#${clipPathId})`);
-            group.appendChild(current);
-            current = group;
-        });
-        return current;
+    private createClip(id: string): SvgClip {
+        const definition = document.createElementNS(SVG_NS, "clipPath");
+        definition.setAttribute("id", id);
+        definition.setAttribute("clipPathUnits", "userSpaceOnUse");
+        const path = document.createElementNS(SVG_NS, "path");
+        definition.appendChild(path);
+        this.defs!.appendChild(definition);
+        return {definition, path};
     }
 
-    private getOrCreateClipPath(id: string) {
-        let existing = this.defs?.querySelector<SVGClipPathElement>(`#${CSS.escape(id)}`);
-        if (existing) {
-            return existing;
-        }
 
-        let clipPath = document.createElementNS(SVG_NS, "clipPath");
-        clipPath.setAttribute("id", id);
-        clipPath.setAttribute("clipPathUnits", "userSpaceOnUse");
-        this.defs?.appendChild(clipPath);
-        return clipPath;
-    }
-
-    private getOrCreatePathChild(parent: SVGElement) {
-        let existing = parent.querySelector<SVGPathElement>(":scope > path");
-        if (existing) {
-            return existing;
-        }
-
-        let path = document.createElementNS(SVG_NS, "path");
-        parent.appendChild(path);
-        return path;
-    }
-
-    private getOrCreateMask(id: number) {
-        let existing = this.defs?.querySelector<SVGMaskElement>(`#${CSS.escape(nativeMaskId(id))}`);
-        if (existing) {
-            return existing;
-        }
-
-        let mask = document.createElementNS(SVG_NS, "mask");
-        mask.setAttribute("id", nativeMaskId(id));
-        mask.setAttribute("maskUnits", "userSpaceOnUse");
-        mask.setAttribute("maskContentUnits", "userSpaceOnUse");
-        mask.setAttribute("mask-type", "luminance");
-        this.defs?.appendChild(mask);
-        return mask;
-    }
-
-    private getOrCreateBackdrop(mask: SVGMaskElement) {
-        let existing = mask.querySelector<SVGRectElement>(':scope > rect[data-role="backdrop"]');
-        if (existing) {
-            return existing;
-        }
-
-        let backdrop = document.createElementNS(SVG_NS, "rect");
-        backdrop.dataset.role = "backdrop";
-        backdrop.setAttribute("fill", "white");
-        mask.appendChild(backdrop);
-        return backdrop;
-    }
-
-    private removeUnusedMaskClips(id: number, desiredIds: Set<string>) {
-        this.defs
-            ?.querySelectorAll(`[id^="${nativeMaskClipPrefix(id)}"]`)
-            .forEach((elem) => {
-                if (!desiredIds.has(elem.id)) {
-                    elem.remove();
-                }
-            });
-    }
-
-    private removeElement(id: string) {
-        this.defs?.querySelector(`#${CSS.escape(id)}`)?.remove();
-    }
 }
 
 const MASKED_NATIVE_LEAF_CLASS = "masked-native-leaf";

@@ -1878,7 +1878,7 @@ fn occluder_only_clips_and_relative_geometry_still_update_cutouts() {
             .unwrap()
             .as_ref()
             .clone();
-    assert_eq!(mask.entries[0].clips[0], bez_path_to_svg_path_data(&exact));
+    assert_eq!(mask.entries[0].clips[0], bez_path_to_svg_fill_data(&exact));
     let initial = native.native_mask_hash.get();
     clip.get_common_properties()
         .borrow()

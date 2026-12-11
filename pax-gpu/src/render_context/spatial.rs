@@ -341,6 +341,30 @@ impl WgpuRenderer<'_> {
         self.spatial.region = None;
     }
 
+    pub(super) fn spatial_paint_clips(
+        &self,
+        id: u32,
+        node: &RetainedNode,
+        region: Option<u32>,
+    ) -> Vec<ClipReference> {
+        let solid = self
+            .spatial
+            .solid_clips
+            .get(&id)
+            .map_or(&[][..], Vec::as_slice);
+        let mut clips = Vec::with_capacity(
+            usize::from(region.is_some()) + node.clip_stack().len() + solid.len(),
+        );
+        // Neighboring draws in one spatial region intersect the same stencil.
+        // Keep it below their individual clips so changing receivers retains it.
+        if let Some(clip_id) = region {
+            clips.push(ClipReference::Stencil { clip_id });
+        }
+        clips.extend_from_slice(node.clip_stack());
+        clips.extend_from_slice(solid);
+        clips
+    }
+
     pub(super) fn draw_surface_fragments<'a>(
         &mut self,
         groups: impl Iterator<Item = (&'a [u32], Option<u32>)>,
@@ -372,18 +396,7 @@ impl WgpuRenderer<'_> {
                     #[cfg(feature = "shaders")]
                     RetainedNode::Effect(node) => RetainedDraw::Effect(node.id),
                 };
-                let mut clips = node.clip_stack().to_vec();
-                clips.extend(
-                    self.spatial
-                        .solid_clips
-                        .get(id)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                );
-                if let Some(clip_id) = spatial_clip {
-                    clips.push(ClipReference::Stencil { clip_id });
-                }
+                let clips = self.spatial_paint_clips(*id, node, spatial_clip);
                 let (prefix, pushes) = clip_stack_sync(&current_clips, &clips, &self.clip_arena);
                 update_current_clip_stack(&mut current_clips, prefix, &pushes);
                 let draws = vec![draw];

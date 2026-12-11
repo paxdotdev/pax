@@ -66,6 +66,26 @@ test('native mask clips retain empty intersections and recover on subsequent mot
     assert.equal(parent.querySelectorAll('[id^="pax-native-mask-88-clip-"]').length, 0);
 });
 
+test('moving an existing mask updates its retained paths without searching defs', () => {
+    const {effects, parent} = harness();
+    const update = (path, clips) => effects.updateMask(2, [{path, clips}], 100, 40);
+    update('M1,1Z', ['M2,2Z', 'M3,3Z']);
+    const mask = parent.querySelector('#pax-native-mask-2');
+    const inner = parent.querySelector('#pax-native-mask-2-clip-0-0');
+    const clipPath = inner.children[0];
+    const hole = mask.descendants().find(e => e.tag === 'path');
+    for (const element of parent.descendants()) {
+        element.querySelectorAll = () => { throw new Error('mask update searched the DOM'); };
+    }
+    update('M4,4Z', ['M5,5Z', 'M6,6Z']);
+    assert.equal(hole.getAttribute('d'), 'M4,4Z');
+    assert.equal(clipPath.getAttribute('d'), 'M6,6Z');
+    update('M1,1Z', ['M2,2Z']);
+    assert.equal(clipPath.getAttribute('d'), 'M2,2Z');
+    update('M1,1Z', []);
+    assert.equal(inner.parentElement, undefined);
+});
+
 test('an absent clip removes its definition; an empty clip remains a valid empty region', () => {
     const {effects, parent} = harness();
     effects.updateClipPath('clip', 'M0,0H100V40H0Z');

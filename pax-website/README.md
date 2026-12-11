@@ -242,9 +242,8 @@ page ivory in light mode.
 Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
 color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
 
-“Native to the metal” and the Paxflix showcase share the cube’s brushed steel
-edge to edge, with no gradient fades. The section sets the steel's base color
-and grain contrast for each theme without dimming the light reflections.
+“Native to the metal” and the Paxflix showcase share the page’s solid background
+in both light and dark mode.
 The links below the oscilloscope reuse the hero’s sateen curtain and idle strip
 light. The former glass wall and its roaming backlights are available in the
 [glass-bricks fixture](../examples/fixtures/glass-bricks/README.md).
@@ -705,15 +704,16 @@ Content and visual design history are archived in
 ## Increment Cube and language section
 
 `AuthoringSection` is the mounted “A declarative language for interactive graphics”
-introduction and cube stage. “Native to the metal” follows in `RuntimeSection`, with
-brushed steel continuing behind Paxflix. The dedicated cube
-viewer contains only `increment.pax` and `lib.rs`, selected from the canonical
-example's source list. On WebGPU, a closed hardback rests horizontally above
+introduction and cube stage. “Native to the metal” follows in `RuntimeSection`.
+The dedicated cube viewer contains only `increment.pax` and `lib.rs`, selected
+from the canonical example's source list. On WebGPU, a closed hardback rests horizontally above
 the heading. Its gold-stamped spine spans the space between the site gutters,
 halfway between the section boundary and the heading’s first line. When the spine
 reaches 84% of the viewport height, scrolling draws the book forward and
-down over the copy. The animation playhead eases
-to each new scroll sample over 90 ms in either direction. The front cover
+down over the copy. A fast fling takes at least 400 ms to turn the whole book in either direction.
+The playhead follows the latest scroll position and blends its movement over 90 ms,
+so the book turns smoothly when scrolling reverses. A dropped frame can advance
+the underlying turn by at most one eighth of its full travel. The front cover
 turns and the book opens at
 its middle, edge to edge across the viewport. The open spread has a fixed
 place in the document beneath the introduction and scrolls with the page. The

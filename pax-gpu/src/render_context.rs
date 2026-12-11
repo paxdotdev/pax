@@ -1653,21 +1653,14 @@ impl<'w> WgpuRenderer<'w> {
                 continue;
             }
             self.resource_churn_stats.retained_nodes_visible += 1;
-            #[cfg_attr(not(feature = "3d"), allow(unused_mut))]
-            let mut effective_clips = node.clip_stack().to_vec();
             #[cfg(feature = "3d")]
-            effective_clips.extend(
-                self.spatial
-                    .solid_clips
-                    .get(node_id)
-                    .into_iter()
-                    .flatten()
-                    .copied(),
+            let effective_clips = self.spatial_paint_clips(
+                *node_id,
+                node,
+                self.spatial.region.map(|(_, _, clip_id)| clip_id),
             );
-            #[cfg(feature = "3d")]
-            if let Some((_, _, clip_id)) = self.spatial.region {
-                effective_clips.push(ClipReference::Stencil { clip_id });
-            }
+            #[cfg(not(feature = "3d"))]
+            let effective_clips = node.clip_stack().to_vec();
             if let Some(batch_clip_stack) = current_batch_clip_stack.as_ref() {
                 if !clip_stacks_match(batch_clip_stack, &effective_clips) {
                     record_retained_batch_stats(&mut self.resource_churn_stats, &current_batch);

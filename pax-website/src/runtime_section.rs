@@ -78,12 +78,13 @@ mod tests {
     }
 
     #[test]
-    fn steel_spans_paxflix_without_fades_and_the_curtain_backs_the_footer_links() {
+    fn paxflix_uses_the_page_background_and_the_curtain_backs_the_footer_links() {
         let runtime = include_str!("runtime_section.pax");
         let (content, background) = runtime.rsplit_once("</Stacker>").unwrap();
         let (intro, _) = content.split_once("<PaxflixShowcase").unwrap();
         assert!(intro.contains(">Native to the metal</Text>"));
-        assert!(background.contains("<BrushedSteel "));
+        assert!(background.contains("<Rectangle class=\"site_ink\""));
+        assert!(!runtime.contains("<BrushedSteel "));
         assert!(!background.contains("backdrop_edge_fade"));
         let footer = include_str!("resource_section.pax");
         let (_, links_panel) = footer.split_once("id=footer_panel ").unwrap();
@@ -91,23 +92,12 @@ mod tests {
         assert_eq!(links_panel.matches("<HeroCurtain ").count(), 1);
         assert!(!runtime.contains("<ModularityRain"));
 
-        for (paint, shader) in [
-            (runtime, "BrushedSteel"),
-            (include_str!("hero_curtain.pax"), "Sateen"),
-        ] {
-            let opening = format!("<{shader} ");
-            let closing = format!("</{shader}>");
-            let captured = paint
-                .split_once(&opening)
-                .unwrap()
-                .1
-                .split_once(&closing)
-                .unwrap()
-                .0;
-            assert!(captured.contains("<Rectangle"));
-            assert!(!captured.contains("<Text"));
-            assert!(!captured.contains("slot("));
-        }
+        let curtain = include_str!("hero_curtain.pax");
+        let (_, sateen) = curtain.split_once("<Sateen ").unwrap();
+        let (captured, _) = sateen.split_once("</Sateen>").unwrap();
+        assert!(captured.contains("<Rectangle"));
+        assert!(!captured.contains("<Text"));
+        assert!(!captured.contains("slot("));
     }
 
     #[test]

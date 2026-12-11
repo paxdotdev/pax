@@ -2,7 +2,7 @@
 //! and SVG serialization; opacity is deliberately outside the geometry key.
 use kurbo::{Affine, BezPath, Rect, Shape};
 use pax_message::MaskPathPatch;
-use pax_runtime_api::{bez_path_to_svg_path_data, math::ProjectedPlane, DepthPlane};
+use pax_runtime_api::{bez_path_to_svg_fill_data, math::ProjectedPlane, DepthPlane};
 use std::{collections::HashMap, rc::Rc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -266,8 +266,8 @@ fn materialize(
     }
     stats.serializations += 1 + clips.len() as u64;
     Some(MaskPathPatch {
-        path: bez_path_to_svg_path_data(&path),
-        clips: clips.iter().map(bez_path_to_svg_path_data).collect(),
+        path: bez_path_to_svg_fill_data(&path),
+        clips: clips.iter().map(bez_path_to_svg_fill_data).collect(),
         opacity: Some(entry.opacity),
     })
 }
@@ -299,7 +299,7 @@ pub(super) fn camera_entry(
         path.close_path();
     }
     Some(MaskPathPatch {
-        path: bez_path_to_svg_path_data(&path),
+        path: bez_path_to_svg_fill_data(&path),
         clips: vec![],
         opacity: Some(1.),
     })

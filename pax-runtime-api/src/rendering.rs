@@ -776,27 +776,89 @@ pub trait RenderContext {
     }
 }
 
-/// Convert a kurbo BezPath to a SVG-friendly drawing string
+/// Converts a Bézier path to SVG path data, preserving all segments.
 pub fn bez_path_to_svg_path_data(path: &BezPath) -> String {
-    use kurbo::PathEl;
+    encode_svg_path(path, false)
+}
 
-    let mut data = String::new();
-    for element in path.elements() {
+/// Converts a filled outline to SVG path data, omitting cubics that stay at a single point.
+/// Use the general encoder for stroked paths, where a zero-length segment can have caps.
+pub fn bez_path_to_svg_fill_data(path: &BezPath) -> String {
+    encode_svg_path(path, true)
+}
+
+#[inline]
+fn encode_svg_path(path: &BezPath, fill_only: bool) -> String {
+    use kurbo::PathEl;
+    use std::fmt::Write;
+
+    let mut data = String::with_capacity(path.elements().len() * 16);
+    let mut current = None;
+    let mut start = None;
+    for &element in path.elements() {
         match element {
-            PathEl::MoveTo(point) => data.push_str(&format!("M{:.3},{:.3}", point.x, point.y)),
-            PathEl::LineTo(point) => data.push_str(&format!("L{:.3},{:.3}", point.x, point.y)),
-            PathEl::QuadTo(ctrl, point) => data.push_str(&format!(
-                "Q{:.3},{:.3} {:.3},{:.3}",
-                ctrl.x, ctrl.y, point.x, point.y
-            )),
-            PathEl::CurveTo(ctrl1, ctrl2, point) => data.push_str(&format!(
-                "C{:.3},{:.3} {:.3},{:.3} {:.3},{:.3}",
-                ctrl1.x, ctrl1.y, ctrl2.x, ctrl2.y, point.x, point.y
-            )),
-            PathEl::ClosePath => data.push('Z'),
+            PathEl::MoveTo(p) => {
+                start = Some(p);
+                current = start;
+                write!(data, "M{:.3},{:.3}", p.x, p.y)
+            }
+            PathEl::LineTo(p) => {
+                current = Some(p);
+                write!(data, "L{:.3},{:.3}", p.x, p.y)
+            }
+            PathEl::QuadTo(c, p) => {
+                current = Some(p);
+                write!(data, "Q{:.3},{:.3} {:.3},{:.3}", c.x, c.y, p.x, p.y)
+            }
+            PathEl::CurveTo(a, b, p) => {
+                if fill_only && current == Some(p) && a == p && b == p {
+                    continue;
+                }
+                current = Some(p);
+                write!(
+                    data,
+                    "C{:.3},{:.3} {:.3},{:.3} {:.3},{:.3}",
+                    a.x, a.y, b.x, b.y, p.x, p.y
+                )
+            }
+            PathEl::ClosePath => {
+                current = start;
+                data.push('Z');
+                continue;
+            }
         }
+        .expect("writing to a String is infallible");
     }
     data
+}
+
+#[cfg(test)]
+mod svg_fill_tests {
+    use super::*;
+
+    #[test]
+    fn only_drops_exact_point_cubics_in_the_current_subpath() {
+        let mut path = BezPath::new();
+        path.move_to((0., 0.));
+        path.line_to((2., 2.));
+        path.close_path();
+        path.curve_to((0., 0.), (0., 0.), (0., 0.));
+        path.move_to((4., 4.));
+        path.curve_to((4., 4.), (4., 4.), (4., 4.));
+        path.curve_to((4.0001, 4.), (4., 4.), (4., 4.));
+        path.curve_to((5., 5.), (5., 5.), (5., 5.));
+
+        let fill = bez_path_to_svg_fill_data(&path);
+        assert_eq!(
+            fill,
+            concat!(
+                "M0.000,0.000L2.000,2.000ZM4.000,4.000",
+                "C4.000,4.000 4.000,4.000 4.000,4.000",
+                "C5.000,5.000 5.000,5.000 5.000,5.000"
+            )
+        );
+        assert_eq!(bez_path_to_svg_path_data(&path).matches('C').count(), 4);
+    }
 }
 
 /// Render layer selected for a primitive or native surface.

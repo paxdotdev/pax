@@ -39,8 +39,10 @@ the pose and labels; `src/motion.rs` contains face history and interrupted-roll
 math.
 
 With `3d` and `shaders` enabled on WGPU, each `CuboidFace` has an opaque
-`BrushedSteel` finish. Fine horizontal grain stays attached to the face as it
-turns, and host lights cast an elongated reflection along the grain. The native
+`BrushedSteel` finish. The face loop sets `rectangular_coverage=true` on the
+steel backing, so all six sides skip the offscreen capture of their opaque
+rectangles. Fine horizontal grain stays attached to each face as it turns,
+and host lights cast an elongated reflection along the grain. The native
 labels use dark ink. Rear labels
 remain mounted but transparent, so they do not obscure the current number or
 interrupt a captured poke. CPU rendering uses the same invitation, count, and

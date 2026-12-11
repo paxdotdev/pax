@@ -197,10 +197,18 @@ Runtime can choose the appropriate layer.
 The drawing contract shared by Pax runtime backends.
 
 ## Functions
+### `bez_path_to_svg_fill_data`
+<pre><code class="api-signature language-rust ignore">pub fn bez_path_to_svg_fill_data(path: &amp;BezPath) -&gt; String</code></pre>
+
+Converts a filled outline to SVG path data, omitting cubics that stay at a single point.
+Use the general encoder for stroked paths, where a zero-length segment can have caps.
+
+---
+
 ### `bez_path_to_svg_path_data`
 <pre><code class="api-signature language-rust ignore">pub fn bez_path_to_svg_path_data(path: &amp;BezPath) -&gt; String</code></pre>
 
-Convert a kurbo BezPath to a SVG-friendly drawing string
+Converts a Bézier path to SVG path data, preserving all segments.
 
 ## Type Aliases
 ### `RenderWorkObserver`

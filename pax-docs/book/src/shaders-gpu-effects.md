@@ -435,7 +435,11 @@ These standard containers use the same opt-in `shaders` feature as the filters a
 - [BrushedSteel](api/pax-std/shaders/brushed_steel.md) uses the child's alpha as its silhouette. The default is silver;
   `base_color` changes the metal without tinting its reflections. `grain_strength`
   sets the contrast of the directional marks (0–2, default 1). The grain stays
-  still while scene lights or a rotating face move the highlight.
+  still while scene lights or a rotating face move the highlight. For an opaque
+  rectangular panel, set `rectangular_coverage=true` to fill its local bounds
+  directly on WGPU and skip the child capture. The rectangle has filtered edges.
+  Leave the property at its default of `false` for rounded corners, holes, or
+  translucent child silhouettes. CPU rendering uses the painted children.
 - [Sateen](api/pax-std/shaders/sateen.md) generates an opaque rectangular cloth panel without capturing its
   children. Set `body_color`, fold `spacing` in logical pixels, `depth`, `sheen`,
   and `roughness`. A fixed `phase` gives stationary fabric under moving lights;
@@ -448,9 +452,17 @@ These standard containers use the same opt-in `shaders` feature as the filters a
   original child without a halo. To migrate the oscilloscope's former
   `LedGlow` recipe, use `radius = 0.72 × lamp pitch`.
 
-The curtain and increment-cube examples now use the standard containers rather
-than defining their shaders locally. Their lights, timers, and button handlers
-remain in the examples.
+The curtain and increment-cube examples use the standard containers. Their
+lights, timers, and button handlers live in the examples.
+
+The [Increment Cube](animation-motion.md#wind-up-a-roll) uses the following
+backing on each face. Its invitation and number are siblings of the steel.
+
+```pax
+<BrushedSteel width=100% height=100% rectangular_coverage=true>
+    <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
+</BrushedSteel>
+```
 
 ## Material examples
 

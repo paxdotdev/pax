@@ -7,7 +7,7 @@ use kurbo::{Affine, BezPath, Rect, Shape};
 use pax_message::{borrow, MaskPathPatch, NativeMaskPatch, ScrollerPatch};
 use pax_runtime_api::Layer;
 #[cfg(test)]
-use pax_runtime_api::{bez_path_to_svg_path_data, Window};
+use pax_runtime_api::{bez_path_to_svg_fill_data, Window};
 
 use crate::scene_geometry::{CoverageBounds, PreparedCanvasGeometry};
 #[cfg(test)]
@@ -2503,7 +2503,7 @@ fn project_mask_entry(
     let raster_bounds = bounds.inflate(1., 1.);
     let project = |path: &BezPath| {
         let path = inverse.project_path(path, Some(raster_bounds));
-        (!path.elements().is_empty()).then(|| bez_path_to_svg_path_data(&path))
+        (!path.elements().is_empty()).then(|| bez_path_to_svg_fill_data(&path))
     };
     // Every clip is an intersection. If projection leaves any one empty, this
     // paint cannot occlude the native leaf; omit it on every chassis.
@@ -2544,7 +2544,7 @@ fn camera_mask_entry(node: &ExpandedNode, ctx: &RuntimeContext) -> Option<MaskPa
         path.close_path();
     }
     Some(MaskPathPatch {
-        path: bez_path_to_svg_path_data(&path),
+        path: bez_path_to_svg_fill_data(&path),
         clips: vec![],
         opacity: Some(1.),
     })
@@ -2946,12 +2946,12 @@ fn update_native_masks(drawables: &[DrawableInfo], ctx: &RuntimeContext) -> Nati
                             .flat_map(|coverage| coverage.entries.iter())
                             .filter(|entry| entry.bounds.intersects(bounds))
                             .map(|entry| MaskPathPatch {
-                                path: bez_path_to_svg_path_data(&(inverse * entry.path.clone())),
+                                path: bez_path_to_svg_fill_data(&(inverse * entry.path.clone())),
                                 clips: entry
                                     .clips
                                     .iter()
                                     .map(|clip| {
-                                        bez_path_to_svg_path_data(&(inverse * clip.clone()))
+                                        bez_path_to_svg_fill_data(&(inverse * clip.clone()))
                                     })
                                     .collect(),
                                 opacity: Some(entry.opacity),

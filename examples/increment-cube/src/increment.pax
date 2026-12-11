@@ -11,7 +11,7 @@
                     } else {
                         <Text class="count" wrap=false opacity={face.label_opacity}>{face.label}</Text>
                     }
-                    <BrushedSteel width=100% height=100%>
+                    <BrushedSteel width=100% height=100% rectangular_coverage=true>
                         <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
                     </BrushedSteel>
                 </CuboidFace>

@@ -1,14 +1,14 @@
 <Group width=100% height=100%>
     <Group x={50% + (self.pose.offset_x)px} y={(self.pose.center_y)px} anchor_x=0px anchor_y=0px
         width=0px height=0px z={(self.pose.lift_z)px} scale={(100 * self.pose.scale)%} rotate={(self.pose.roll)deg}>
-        <Group width=0px height={(self.pose.page_height)px} anchor_y=50% rotate_x={(self.pose.pitch)deg}>
+        <Group width=0px height={(self.page.page_height)px} anchor_y=50% rotate_x={(self.pose.pitch)deg}>
             <Group width=0px height=100% rotate_y={(self.pose.yaw)deg}>
-                <BookLeaf pose={self.pose} light_mode={self.light_mode} left=true show_print={self.pose.show_cube}
-                    x={(-self.pose.hinge)px} anchor_x=100% width={(self.pose.page_width)px} height=100% rotate_y={(self.pose.fold)deg}>
+                <BookLeaf page={self.page} show_paper={self.pose.fold < 90} light_mode={self.light_mode} left=true show_print={self.pose.show_cube}
+                    x={(-self.pose.hinge)px} anchor_x=100% width={(self.page.page_width)px} height=100% rotate_y={(self.pose.fold)deg}>
                     slot(0)
                 </BookLeaf>
-                <BookLeaf pose={self.pose} light_mode={self.light_mode} left=false show_print={self.pose.show_source}
-                    x={(self.pose.hinge)px} anchor_x=0% width={(self.pose.page_width)px} height=100% rotate_y={(-self.pose.fold)deg}>
+                <BookLeaf page={self.page} show_paper={self.pose.fold < 90} light_mode={self.light_mode} left=false show_print={self.pose.show_source}
+                    x={(self.pose.hinge)px} anchor_x=0% width={(self.page.page_width)px} height=100% rotate_y={(-self.pose.fold)deg}>
                     slot(1)
                 </BookLeaf>
                 if @gpu {
