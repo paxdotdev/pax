@@ -1,10 +1,12 @@
 # Pax
 
-**A language built for living interfaces.**
+**Build user interfaces.**
 
-Pax is a language-first GUI framework for Rust, combining declarative UI
-authoring with Rust application logic and a portable, high-performance runtime
-for macOS, iOS, iPadOS, and the web.
+Pax is a declarative language for interactive graphics. Pax programs blend 2D and 3D graphics, animations, native UI controls, native scrolling, responsive layouts, shaders, (and more,) into coherent, data-driven scenes.
+
+Build native mobile, desktop, and web apps from one Rust codebase. 
+
+Steer AI with visual precision, for fanciful and ambitious ideas. 
 
 [Get started](https://docs.pax.dev/getting-started/) ·
 [Read the docs](https://docs.pax.dev/) ·
@@ -261,4 +263,12 @@ cargo install pax-cli
 pax-cli create my-first-project
 cd my-first-project
 pax-cli run --target web
+```
+
+**Or Get Started with Codex or Claude Code:**
+
+```sh
+Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started.
+
+Make a [...16-beat, 8-voice drum kit loop grid.  Include a waveform visualizer above. Use a Rust audio synthesis library]
 ```
