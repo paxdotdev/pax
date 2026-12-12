@@ -15,6 +15,9 @@ use std::collections::{BTreeSet, VecDeque};
 use std::rc::{Rc, Weak};
 use web_time::Instant;
 
+// Do not renew this window from momentum or programmatic offset changes.
+const INTERACTIVE_INPUT_MS: f64 = 100.;
+
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct Counts {
     registered: u32,
@@ -49,12 +52,20 @@ struct Ticket {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::engine) enum MountScope {
     Viewport,
-    All,
+    Loader,
+    Background,
+}
+
+#[derive(Clone, Copy)]
+pub(in crate::engine) struct Grant {
+    scope: MountScope,
+    interactive_at: Option<f64>,
 }
 
 pub(in crate::engine) enum Unit {
     Maintenance,
     Mount(PendingMount),
+    Deferred,
     Empty,
 }
 pub(in crate::engine) struct Mounts {
@@ -65,8 +76,12 @@ pub(in crate::engine) struct Mounts {
     demand: Rc<ViewportDemand>,
     activity: Activity,
     gestures: Vec<Gesture>,
+    last_input_at: Option<f64>,
+    remote_wait_since: Option<f64>,
     epoch_clock: Instant,
     base_time: f64,
+    #[cfg(test)]
+    pub(in crate::engine) frozen_time: Option<f64>,
     policy: PreparationPolicy,
     new_scene: bool,
     jobs: BTreeMap<Id, Ticket>,
@@ -99,8 +114,12 @@ impl Mounts {
             base,
             activity: Default::default(),
             gestures: Vec::new(),
+            last_input_at: None,
+            remote_wait_since: None,
             epoch_clock: Instant::now(),
             base_time: at,
+            #[cfg(test)]
+            frozen_time: None,
             policy: PreparationPolicy::default(),
             new_scene: false,
             jobs: Default::default(),
@@ -153,7 +172,36 @@ impl Mounts {
         self.jobs.values().any(|t| t.work.legal_now())
     }
     fn now(&self) -> f64 {
+        #[cfg(test)]
+        if let Some(at) = self.frozen_time {
+            return at;
+        }
         self.base_time + self.epoch_clock.elapsed().as_secs_f64() * 1000.
+    }
+    fn grant(&mut self, scope: MountScope, now: f64) -> Grant {
+        let fresh_input = self
+            .last_input_at
+            .is_some_and(|t| (0.0..INTERACTIVE_INPUT_MS).contains(&(now - t)));
+        let interactive =
+            scope == MountScope::Background && fresh_input && self.index.scene.direction != [0, 0];
+        if !interactive {
+            self.remote_wait_since = None;
+        }
+        Grant {
+            scope,
+            interactive_at: interactive.then_some(now),
+        }
+    }
+    fn defer_remote(&mut self, now: f64) -> bool {
+        // Even uninterrupted input must let a distant ancestor discover its
+        // children. Allow one normal winner after a full activity tail. Neither
+        // a new gesture nor a change of winner can restart that wait.
+        let since = *self.remote_wait_since.get_or_insert(now);
+        if (0.0..self.activity.tail_ms).contains(&(now - since)) {
+            return true;
+        }
+        self.remote_wait_since = None;
+        false
     }
     fn mark(&mut self, id: Id) {
         if self.anchors.contains_key(&id) && self.dirty.insert(id) {
@@ -236,12 +284,15 @@ impl Mounts {
             }
         }
     }
-    pub(in crate::engine) fn begin_grant(&mut self) {
+    pub(in crate::engine) fn begin_grant(&mut self, scope: MountScope) -> Grant {
         self.meter.begin_grant();
         self.counts.grant_count += 1;
+        let now = self.now();
         // Time alone can expire momentum between two identical host observations.
+        let before_gesture = scope == MountScope::Background && self.last_input_at.is_none();
         if self.new_scene
-            || self.index.scene.active != self.activity.active_at(self.now())
+            || self.index.scene.before_gesture != before_gesture
+            || self.index.scene.active != self.activity.active_at(now)
             || self.index.scene.direction != [0, 0]
             || self
                 .index
@@ -250,14 +301,23 @@ impl Mounts {
                 .values()
                 .any(|h| h.travel != [0., 0.])
         {
-            let demand = self.demand_at(self.now());
-            let next = self.pending_hosts.mount_scene(&demand.scene);
+            let demand = self.demand_at(now);
+            let mut next = self.pending_hosts.mount_scene(&demand.scene);
+            // Both loader scopes retain the stationary nested preparation
+            // region, even if a gesture was observed before input handoff.
+            if scope != MountScope::Background && next.direction != [0, 0] {
+                next.to_mut().loader = true;
+            }
+            if before_gesture {
+                next.to_mut().before_gesture = true;
+            }
             if self.index.scene != *next {
                 self.index.observe(next.into_owned());
                 self.meter.observe(&self.index.scene);
             }
             self.new_scene = false;
         }
+        self.grant(scope, now)
     }
     fn begin_cycle(&mut self, ctx: &RuntimeContext) {
         if !self.cycle {
@@ -486,7 +546,7 @@ impl Mounts {
         &mut self,
         ctx: &RuntimeContext,
         incoming: Option<PendingMount>,
-        scope: MountScope,
+        grant: Grant,
     ) -> Unit {
         if let Some(work) = incoming {
             return self.register(ctx, work);
@@ -504,9 +564,9 @@ impl Mounts {
                 return Unit::Maintenance;
             }
         }
-        let next = match scope {
+        let next = match grant.scope {
             MountScope::Viewport => self.index.next_near(0, &self.meter),
-            MountScope::All => self.index.next(0, &self.meter),
+            MountScope::Loader | MountScope::Background => self.index.next(0, &self.meter),
         };
         match next {
             Next::Refresh => {
@@ -519,6 +579,17 @@ impl Mounts {
                     && self.counts.selected % self.check_stride == 0
                 {
                     self.check_choice(ctx, choice);
+                }
+                // Leave the ticket and its service turn intact. Every grant
+                // reselects from the full frontier, including both far lanes.
+                if choice.tier == Tier::Remote
+                    && grant.interactive_at.is_some_and(|at| {
+                        self.jobs[&choice.id].work.legal_now() && self.defer_remote(at)
+                    })
+                {
+                    self.cycle = false;
+                    self.height_observed_this_cycle = false;
+                    return Unit::Deferred;
                 }
                 let ticket = self
                     .jobs
@@ -534,7 +605,7 @@ impl Mounts {
                 self.counts.selected += 1;
                 Unit::Mount(ticket.work)
             }
-            Next::Selected(None) if scope == MountScope::Viewport => Unit::Empty,
+            Next::Selected(None) if grant.scope == MountScope::Viewport => Unit::Empty,
             Next::Selected(None) => {
                 panic!("live mount frontier has no reachable runnable ticket")
             }
@@ -686,10 +757,14 @@ impl crate::PaxEngine {
     }
     pub fn mount_scroll_intent(&self, host: Option<u32>, dx: f64, dy: f64) {
         let mut state = self.runtime_context.startup.borrow_mut();
-        if !state.accepts_mount_input() && !state.share_viewport_demand {
+        let mounting = state.accepts_mount_input();
+        if !mounting && !state.share_viewport_demand {
             return;
         }
         if let Some(l) = state.live_mounts.as_mut() {
+            if mounting && dx.is_finite() && dy.is_finite() && (dx != 0. || dy != 0.) {
+                l.last_input_at = Some(l.now());
+            }
             l.gestures.push(Gesture {
                 host,
                 delta: [dx, dy],
@@ -765,5 +840,51 @@ impl crate::PaxEngine {
             .live_mounts
             .as_ref()
             .map(|v| v.counts.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn deferred(live: &mut Mounts, scope: MountScope, now: f64) -> bool {
+        live.grant(scope, now)
+            .interactive_at
+            .is_some_and(|at| live.defer_remote(at))
+    }
+
+    #[test]
+    fn remote_deferral_expires_with_input_even_during_momentum() {
+        let mut live = Mounts::new(0.);
+        let scope = MountScope::Background;
+        live.index.scene.direction = [0, 1];
+        assert!(!deferred(&mut live, scope, 0.));
+        live.last_input_at = Some(10.);
+        assert!(!deferred(&mut live, scope, 9.));
+        assert!(!deferred(&mut live, MountScope::Viewport, 10.));
+        assert!(!deferred(&mut live, MountScope::Loader, 10.));
+        live.index.scene.direction = [0, 0];
+        assert!(!deferred(&mut live, scope, 10.));
+        live.index.scene.direction = [0, 1];
+        assert!(deferred(&mut live, scope, 10.));
+        assert!(deferred(&mut live, scope, 109.9));
+        assert!(!deferred(&mut live, scope, 110.));
+        assert_eq!(live.remote_wait_since, None);
+    }
+
+    #[test]
+    fn continuous_input_and_reversals_do_not_renew_a_remote_wait() {
+        let mut live = Mounts::new(0.);
+        let scope = MountScope::Background;
+        live.index.scene.direction = [0, 1];
+        for now in [0., 80., 160., 240.] {
+            live.last_input_at = Some(now);
+            assert!(deferred(&mut live, scope, now));
+            live.index.scene.direction[1] *= -1;
+        }
+        let release = live.activity.tail_ms;
+        assert!(deferred(&mut live, scope, release - 0.1));
+        assert!(!deferred(&mut live, scope, release));
+        assert!(deferred(&mut live, scope, release));
     }
 }

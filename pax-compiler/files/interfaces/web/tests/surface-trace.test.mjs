@@ -312,6 +312,30 @@ test('profile aggregates survive ring overflow and have bounded residency', () =
     assert.equal(h.trace.profilePhases.size, 0);
 });
 
+test('extended recording doubles both rings for one capture and still reports overflow', () => {
+    const {SurfaceTrace} = surfaceRequire('./surface-trace', {
+        requestAnimationFrame: () => 1, cancelAnimationFrame() {}, setTimeout: () => 1, clearTimeout() {},
+    });
+    const mount = {addEventListener() {}, removeEventListener() {}};
+    const trace = new SurfaceTrace(mount);
+    mount.ownerDocument = {defaultView: {navigator:{}, location:{}}, hasFocus: () => true};
+    try {
+        for (const [options, scale] of [[{extended:true}, 2], [undefined, 1]]) {
+            mount.paxCapture.start(options);
+            // capture-start already occupies one event slot.
+            for (let i=0; i<8192*scale; i++) trace.capture.event(i, 'probe');
+            for (let i=0; i<=2048*scale; i++) trace.capture.observe(i, {layers:[], surfaces:[]});
+            const result = mount.paxCapture.stop();
+            assert.equal(result.events.length, 8192*scale);
+            assert.equal(result.observations.length, 2048*scale);
+            assert.equal(result.overwritten.events, 1);
+            assert.equal(result.overwritten.observations, 1);
+        }
+    } finally {
+        trace.dispose();
+    }
+});
+
 test('finite capture includes service gates and is stopped and detached on disposal', () => {
     const h = harness();
     const controls = h.mount.paxCapture;

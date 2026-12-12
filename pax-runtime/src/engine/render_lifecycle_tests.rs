@@ -1016,6 +1016,47 @@ fn cooperative_animation_cannot_starve_admitted_incoming_tiles_across_frames() {
 }
 
 #[test]
+fn repairing_an_already_drawn_viewport_yields_before_new_offscreen_work() {
+    for prefer_preparation in [false, true] {
+        let mut engine = engine();
+        let mut renderer = RecordingRenderer::default();
+        engine.tick();
+        engine.runtime_context.layer_count.set(3);
+        engine.render(&mut renderer);
+        renderer.cached = true;
+        renderer.events.clear();
+        renderer.priorities = HashMap::from([(0, 3), (1, 1), (2, 0)]);
+        let mut state = surface_work::RenderWorkState::default();
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        state.begin(1);
+        let idle = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.);
+        assert!(!idle.visible_pending);
+
+        // A scroll changed the visible set after the last seal. The redraw is
+        // already submitted, and the next lease is waiting for its first draw.
+        renderer.jobs = vec![replay_job(1)];
+        state.prefer_preparation = prefer_preparation;
+        state.set_incoming_surface_selected(true);
+        state.request_publication_boundary();
+        let repair = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.);
+        assert!(!repair.visible_pending && repair.pending);
+        assert!(renderer.events.is_empty());
+        assert_eq!(repair.units, 0);
+
+        // New visible work must still be serviced, and the old optional grant
+        // must be available once there is a publication opportunity.
+        renderer.jobs.push(replay_job(2));
+        state.request_publication_boundary();
+        let changed =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.);
+        assert!(!changed.visible_pending);
+        assert_eq!(renderer.events, [("submit", 2)]);
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.);
+        assert_eq!(renderer.events, [("submit", 2), ("submit", 1)]);
+    }
+}
+
+#[test]
 fn cooperative_preparation_turn_preserves_visible_priority_and_frame_allowance() {
     let (mut engine, mut renderer, mut state) = exhausted_cooperative_probe();
     state.prefer_preparation = true;

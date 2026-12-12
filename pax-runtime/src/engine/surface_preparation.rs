@@ -146,6 +146,43 @@ impl PreparedHost {
         }
     }
 
+    /// Extend a stationary child's discovery rectangle along a single moving
+    /// parent's axis. The ordinary trajectories and ranks stay unchanged.
+    #[doc(hidden)]
+    pub fn nested_vertical_sweep(
+        &self,
+        parent: &PreparationHost,
+        child: &PreparationHost,
+        travel: f64,
+    ) -> Option<(CoverageRect, f64)> {
+        let aligned =
+            |h: &HostObservation| h.projection.is_none() && h.basis[1] == 0. && h.basis[2] == 0.;
+        let g = &child.geometry;
+        if !self.visible.has_area()
+            || g.parent != Some(parent.geometry.id)
+            || !aligned(&parent.geometry)
+            || !aligned(g)
+            || !travel.is_finite()
+        {
+            return None;
+        }
+        let delta = clamped_travel(parent, 1, travel);
+        let path = trajectory(&[parent, child], self.visible, &[[0., delta], [0., 0.]]);
+        let (start, _) = feasible_interval(&path)?;
+        let [left, top] = child.content_origin;
+        let content = CoverageRect {
+            left,
+            top,
+            right: left + child.content[0],
+            bottom: top + child.content[1],
+        };
+        // With axis-aligned clips and one moving axis, the sweep is a rectangle.
+        let bounds = intersect(unproject(swept_intersection(&path), g, content)?, content);
+        bounds
+            .has_area()
+            .then_some((bounds, start * (delta * parent.geometry.basis[3]).abs()))
+    }
+
     pub fn horizon_ms(&self) -> f64 {
         self.horizon_ms
     }

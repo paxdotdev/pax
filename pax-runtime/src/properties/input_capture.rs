@@ -1574,6 +1574,7 @@ impl RuntimeContext {
 enum TopologyChange {
     #[default]
     None,
+    Branches,
     KnownOrigins,
     UnknownOrigin,
 }
@@ -1582,13 +1583,25 @@ enum TopologyChange {
 pub(super) struct CaptureChanges {
     pub(super) dirty: HashSet<u32>,
     topology: TopologyChange,
+    branches: HashSet<u32>,
 }
 
 impl CaptureChanges {
+    pub(super) fn branch_changed(&mut self, id: u32) {
+        self.dirty.insert(id);
+        if matches!(
+            self.topology,
+            TopologyChange::None | TopologyChange::Branches
+        ) {
+            self.topology = TopologyChange::Branches;
+            self.branches.insert(id);
+        }
+    }
+
     pub(super) fn structure_changed(&mut self, origin: Option<u32>) {
         if let Some(id) = origin {
             self.dirty.insert(id);
-            if self.topology == TopologyChange::None {
+            if self.topology != TopologyChange::UnknownOrigin {
                 self.topology = TopologyChange::KnownOrigins;
             }
         } else {
@@ -1603,15 +1616,138 @@ struct InputWatches {
     other_subscription: DependencyEventSubscription,
 }
 
+// During incremental mounting, the only changed edges may be newly attached
+// children of already presented parents. Prove that against the old snapshot
+// before replacing any watches. Removals, moved children and new lexical routes
+// need the full presentation walk.
+struct InputInsertions {
+    children: Vec<(usize, Vec<usize>)>,
+    added: Vec<(usize, Rc<ExpandedNode>)>,
+}
+
+impl InputInsertions {
+    fn plan(
+        ctx: &RuntimeContext,
+        front: &CapturedInputView,
+        branches: &HashSet<u32>,
+    ) -> Option<Self> {
+        if !ctx.startup.borrow().is_active()
+            || !ctx.presentation.borrow().uses_authored_order()
+            || matches!(
+                ctx.application.context().phase(),
+                pax_runtime_api::AppPhase::Closing | pax_runtime_api::AppPhase::Closed
+            )
+        {
+            return None;
+        }
+        let root = ctx.get_root_expanded_node()?;
+        if front.root != Some(root.id.to_u32() as usize)
+            || front.nodes.get(front.root?)?.mounted.as_ptr() != Rc::as_ptr(&root)
+        {
+            return None;
+        }
+        let mut todo = Vec::new();
+        for &id in branches {
+            let key = id as usize;
+            let Some(old) = front.nodes.get(key) else {
+                continue;
+            };
+            let node = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id))?;
+            if old.mounted.as_ptr() != Rc::as_ptr(&node)
+                || old.identity.mount_epoch != node.mount_epoch.get()
+                || old.retained_exit
+                || old.exit
+                || old.flattened_slot_controller
+                || old.parent != node.render_parent_node().map(|n| n.id.to_u32() as usize)
+            {
+                return None;
+            }
+            // Route-only ancestors have records but no incoming hit edge.
+            if Some(key) != front.root && !front.children.get(&old.parent?)?.contains(&key) {
+                return None;
+            }
+            todo.push(node);
+        }
+        let mut children = Vec::new();
+        let mut added = Vec::new();
+        let mut fresh = HashSet::new();
+        while let Some(node) = todo.pop() {
+            if node.is_render_source()
+                || !node.exiting_children.borrow().is_empty()
+                || node
+                    .expanded_projected_children
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|v| !v.is_empty())
+            {
+                return None;
+            }
+            let key = node.id.to_u32() as usize;
+            let mut existing = front
+                .children
+                .get(&key)
+                .into_iter()
+                .flat_map(|ids| ids.iter());
+            let current = node.presentation_children(ctx);
+            let mut ids = Vec::with_capacity(current.len());
+            for child in current {
+                let id = child.id.to_u32();
+                let slot = id as usize;
+                ids.push(slot);
+                if let Some(old) = front.nodes.get(slot) {
+                    if existing.next() != Some(&slot)
+                        || old.mounted.as_ptr() != Rc::as_ptr(&child)
+                        || old.identity.mount_epoch != child.mount_epoch.get()
+                        || old.retained_exit
+                    {
+                        return None;
+                    }
+                } else {
+                    if child.mount_epoch.get() != 1
+                        || !fresh.insert(id)
+                        || !Rc::ptr_eq(&child.template_parent.upgrade()?, &node)
+                        || !Rc::ptr_eq(&child.render_parent_node()?, &node)
+                    {
+                        return None;
+                    }
+                    added.push((key, child.clone()));
+                    todo.push(child);
+                }
+            }
+            if existing.next().is_some() {
+                return None;
+            }
+            if !ids.is_empty() {
+                children.push((key, ids));
+            }
+        }
+        if added.is_empty()
+            || !branches
+                .iter()
+                .all(|id| fresh.contains(id) || front.nodes.get(*id as usize).is_some())
+        {
+            return None;
+        }
+        Some(Self { children, added })
+    }
+}
+
 /// Owns the incremental capture independently of the revision installed for input.
 #[derive(Default)]
 pub struct InputPublisher {
     latest: Option<Rc<CapturedInputView>>,
     changes: DependencyEventQueue,
     watches: HashMap<u32, InputWatches>,
+    #[cfg(test)]
+    insertion_captures: usize,
 }
 
 impl InputPublisher {
+    #[cfg(test)]
+    pub(crate) fn insertion_captures(&self) -> usize {
+        self.insertion_captures
+    }
+
     fn record(
         &mut self,
         ctx: &RuntimeContext,
@@ -1661,6 +1797,20 @@ impl InputPublisher {
         &mut self,
         ctx: &RuntimeContext,
     ) -> Result<Rc<CapturedInputView>, InputCaptureError> {
+        self.capture_with_limits(
+            ctx,
+            InputCaptureLimits {
+                nodes: 100_000,
+                payload_bytes: 128 * 1024 * 1024,
+            },
+        )
+    }
+
+    pub(super) fn capture_with_limits(
+        &mut self,
+        ctx: &RuntimeContext,
+        limits: InputCaptureLimits,
+    ) -> Result<Rc<CapturedInputView>, InputCaptureError> {
         let _graph = ctx.property_graph.enter();
         if let Some(reason) = ctx.settled_surface_blocker() {
             if reason != "geometry" {
@@ -1671,13 +1821,10 @@ impl InputPublisher {
         if let Some(reason) = ctx.settled_surface_blocker() {
             return Err(InputCaptureError::Unsettled(reason));
         }
-        let limits = InputCaptureLimits {
-            nodes: 100_000,
-            payload_bytes: 128 * 1024 * 1024,
-        };
         let CaptureChanges {
             mut dirty,
             topology,
+            branches,
         } = ctx
             .input_capture_changes
             .borrow_mut()
@@ -1695,17 +1842,33 @@ impl InputPublisher {
         // Membership and lexical routes can change far from the notifying node
         // (slots, overlays, retained exits). Rediscover edges from the live tree;
         // only invalidated or newly related bodies need new property reads.
-        if topology == TopologyChange::KnownOrigins {
+        let insertions = if topology == TopologyChange::Branches {
+            self.latest
+                .as_ref()
+                .and_then(|front| InputInsertions::plan(ctx, front, &branches))
+        } else {
+            None
+        };
+        if matches!(
+            topology,
+            TopologyChange::KnownOrigins | TopologyChange::Branches
+        ) && insertions.is_none()
+        {
             let geometry = geometry.into_iter().collect();
             return self.capture_topology(ctx, limits, Some((&dirty, &geometry)));
         }
         if let Some(previous) = self
             .latest
             .clone()
-            .filter(|_| topology == TopologyChange::None)
+            .filter(|_| topology == TopologyChange::None || insertions.is_some())
         {
-            // With unchanged membership, only a record in the displayed view
-            // can receive a replacement. Parked nodes can still signal a pose.
+            if insertions.is_some() {
+                // We drained the attachment notifications. Any error below
+                // must force the retry to rediscover the full topology.
+                self.latest = None;
+            }
+            // Only a record in the displayed view can receive a replacement.
+            // Parked nodes can still signal a pose.
             dirty.retain(|id| previous.nodes.get(*id as usize).is_some());
             // A world-space property can be invalidated throughout a subtree
             // whose resolved pose did not move. Keep the immutable body and its
@@ -1739,6 +1902,7 @@ impl InputPublisher {
             let viewport = ctx.shared_globals().viewport.get().bounds;
             if dirty.is_empty()
                 && poses.is_empty()
+                && insertions.is_none()
                 && viewport == (previous.viewport.width, previous.viewport.height)
             {
                 return Ok(previous);
@@ -1777,6 +1941,42 @@ impl InputPublisher {
                 record.retained_exit = old.retained_exit;
                 record.exit |= old.retained_exit;
                 next.nodes.0.insert(id as usize, Rc::new(record));
+            }
+            if let Some(insertions) = insertions {
+                if next.nodes.len() + insertions.added.len() > limits.nodes {
+                    return Err(InputCaptureError::Capacity);
+                }
+                for (parent, child) in insertions.added {
+                    let mut record = self.record(ctx, &child)?.node;
+                    if record.unclippable || record.exit || record.flattened_slot_controller {
+                        return self.capture_topology(ctx, limits, None);
+                    }
+                    let key = record.identity.id as usize;
+                    record.parent = Some(parent);
+                    record.template_parent = Some(parent);
+                    next.payload_bytes = next
+                        .payload_bytes
+                        .checked_add(record.payload_bytes())
+                        .and_then(|n| n.checked_add(std::mem::size_of::<(u32, usize)>()))
+                        .ok_or(InputCaptureError::Capacity)?;
+                    if next.payload_bytes > limits.payload_bytes {
+                        return Err(InputCaptureError::Capacity);
+                    }
+                    if record.scroll.is_some() {
+                        next.scroll_indices.insert(key);
+                    }
+                    next.nodes.0.insert(key, Rc::new(record));
+                }
+                for (parent, children) in insertions.children {
+                    next.children.insert(parent, Rc::new(children));
+                }
+                if let Some(reason) = ctx.settled_surface_blocker() {
+                    return Err(InputCaptureError::Unsettled(reason));
+                }
+                #[cfg(test)]
+                {
+                    self.insertion_captures += 1;
+                }
             }
             next.viewport = pax_runtime_api::Viewport::new(viewport.0, viewport.1);
             #[cfg(feature = "3d")]

@@ -79,6 +79,7 @@ pub(crate) struct BrowserSurfacePolicy {
     surface_dimension_cap: Option<u32>,
     ios_webkit: bool,
     phone_webkit: bool,
+    desktop_chrome: bool,
 }
 
 impl BrowserSurfacePolicy {
@@ -112,6 +113,11 @@ impl BrowserSurfacePolicy {
             surface_dimension_cap,
             ios_webkit,
             phone_webkit: ios_webkit && !ipad,
+            desktop_chrome: !isi_os
+                && user_agent.contains("Chrome/")
+                && !["Android", "Mobile", "Edg/", "OPR/"]
+                    .iter()
+                    .any(|ua| user_agent.contains(ua)),
         }
     }
 
@@ -130,8 +136,17 @@ impl BrowserSurfacePolicy {
     }
 
     pub(crate) fn idle_surface_scratch_budget(self) -> Option<u64> {
-        (self.ios_webkit && !self.phone_webkit && !self.use_cpu_fallback)
-            .then_some(512 * 1024 * 1024)
+        if self.use_cpu_fallback {
+            None
+        } else if self.ios_webkit && !self.phone_webkit {
+            Some(512 * 1024 * 1024)
+        } else {
+            self.desktop_chrome.then_some(256 * 1024 * 1024)
+        }
+    }
+
+    pub(crate) fn desktop_chrome_webgpu(self) -> bool {
+        self.desktop_chrome && !self.use_cpu_fallback
     }
 
     pub(crate) fn limit_speculation(self) -> bool {
@@ -249,6 +264,26 @@ mod tests {
         renderer.observe_backend_limit(2048);
         assert_eq!(policy.max_surface_dimension(1), 2048);
         assert_eq!(policy.revision(), 2);
+    }
+
+    #[test]
+    fn desktop_chrome_reclaims_scroll_scratch_only_on_gpu() {
+        let chrome = BrowserSurfacePolicy::for_navigator(DESKTOP_USER_AGENT, 0, true);
+        assert!(chrome.desktop_chrome_webgpu());
+        assert_eq!(
+            chrome.idle_surface_scratch_budget(),
+            Some(256 * 1024 * 1024)
+        );
+        for (ua, gpu) in [
+            (DESKTOP_USER_AGENT.to_owned(), false),
+            (format!("{DESKTOP_USER_AGENT} Edg/140"), true),
+            (format!("{DESKTOP_USER_AGENT} Android"), true),
+            ("Firefox/130".to_owned(), true),
+        ] {
+            let other = BrowserSurfacePolicy::for_navigator(&ua, 0, gpu);
+            assert!(!other.desktop_chrome_webgpu());
+            assert_eq!(other.idle_surface_scratch_budget(), None);
+        }
     }
 
     #[test]

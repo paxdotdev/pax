@@ -199,7 +199,8 @@ Deeper coverage on a recently moving axis; yields to all near coverage.
 ##### `FartherPreparation`
 ##### `OutsidePreparation`
 ##### `ReadyReturn`
-A submitted tile in the last viewport left by a disjoint scroll.
+A submitted tile from an earlier viewport or a recently exited child strip.
+These returns use spare capacity after ordinary preparation.
 
 ## Functions
 ### `project_surface`

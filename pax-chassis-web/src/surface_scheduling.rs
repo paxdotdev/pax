@@ -86,7 +86,14 @@ impl PreparationSnapshot {
 struct ReturnRegion {
     bounds: CoverageRect,
     left_at: f64,
-    latest_jump: bool,
+    kind: ReturnKind,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ReturnKind {
+    LatestJump,
+    EarlierJump,
+    Overlap,
 }
 
 fn same_content_space(old: &PreparationHost, new: &PreparationHost) -> bool {
@@ -125,13 +132,20 @@ pub(crate) struct PreparedTransaction {
     pub now: f64,
     pub hosts: BTreeMap<u32, PreparationHost>,
     pub plans: BTreeMap<u32, PreparedHost>,
+    prioritize_parent_scroll: bool,
     disjoint_scrolls: HashSet<u32>,
     // Kept only for moving, visible hosts while mounting awaits its first foreground grant.
     mount_origins: BTreeMap<u32, ScrollView>,
-    // The last nonoverlapping viewport, in this host's content coordinates.
+    // The last jumped-from viewport or a recently scrolled-out child strip.
     // Its rectangle suggests reuse. Current tile descriptors and submission
     // state decide whether any backing is actually eligible.
     return_regions: BTreeMap<u32, ReturnRegion>,
+    nested_reserve: BTreeMap<u32, NestedReserve>,
+}
+
+struct NestedReserve {
+    distance: f64,
+    can_start: bool,
 }
 
 #[derive(Serialize)]
@@ -155,11 +169,122 @@ impl PreparedTransaction {
         self.return_regions.get(&id).map(|region| region.bounds)
     }
 
+    // At a content edge the stationary plan normally lends the unused reach
+    // to the other side. While a parent moves across a stationary shelf, keep
+    // the shelf's own safety margin on both sides but defer that extra reach.
+    fn beyond_cross_axis_margin(
+        &self,
+        child: &PreparationHost,
+        cell: CoverageRect,
+        activity: &ScrollActivityTracker,
+    ) -> bool {
+        let g = &child.geometry;
+        let Some(id) = g.parent else { return false };
+        let parent = &self.hosts[&id];
+        let p = &parent.geometry;
+        let motion = activity.get(id, self.now).direction;
+        let axis = match motion {
+            [0., y] if y != 0. => 1,
+            [x, 0.] if x != 0. => 0,
+            _ => return false,
+        };
+        let cross = 1 - axis;
+        let aligned =
+            |h: &HostObservation| h.projection.is_none() && h.basis[1] == 0. && h.basis[2] == 0.;
+        if !aligned(p)
+            || !aligned(g)
+            || self.disjoint_scrolls.contains(&id)
+            || self.disjoint_scrolls.contains(&g.id)
+            || activity.get(g.id, self.now).direction != [0., 0.]
+            || child.content[axis] > g.viewport[axis]
+            || child.content[cross] <= g.viewport[cross]
+        {
+            return false;
+        }
+        let position = p.offset[axis] - parent.content_origin[axis];
+        if (motion[axis] > 0. && position + p.viewport[axis] >= parent.content[axis])
+            || (motion[axis] < 0. && position <= 0.)
+        {
+            return false;
+        }
+        let margin = self.policy.safety_viewports * g.viewport[cross];
+        let start = g.offset[cross];
+        let (lo, hi) = if cross == 0 {
+            (cell.left, cell.right)
+        } else {
+            (cell.top, cell.bottom)
+        };
+        hi <= start - margin || lo >= start + g.viewport[cross] + margin
+    }
+
+    // A continuous scroll can take a nested host beyond normal retention
+    // just before a reversal. Remember only its last exposed strip, for one
+    // short interval from departure. Idle observations never renew it.
+    fn overlap_return(&self, previous: &Self, id: u32) -> Option<ReturnRegion> {
+        const OVERLAP_WINDOW_MS: f64 = 250.;
+        let host = &self.hosts[&id];
+        let parent = host.geometry.parent?;
+        let required = previous.plans[&id].required;
+        let region = if required.has_area() {
+            if previous.hosts[&parent].geometry.offset == self.hosts[&parent].geometry.offset {
+                return None;
+            }
+            ReturnRegion {
+                bounds: required,
+                left_at: self.now,
+                kind: ReturnKind::Overlap,
+            }
+        } else {
+            *previous.return_regions.get(&id).filter(|r| {
+                r.kind == ReturnKind::Overlap && self.now - r.left_at <= OVERLAP_WINDOW_MS
+            })?
+        };
+
+        // Only accept the translation explained by this parent's own
+        // affine scroll. A layout, clip, or independent child scroll
+        // invalidates the strip, even while the child is fully hidden.
+        let old = &previous.hosts[&id];
+        let before = &previous.hosts[&parent];
+        let after = &self.hosts[&parent];
+        let last = &previous.plans[&parent];
+        let now = &self.plans[&parent];
+        if !last.required.intersects(now.required)
+            || last.visible != now.visible
+            || !same_content_space(before, after)
+            || before.geometry.bounds != after.geometry.bounds
+            || before.intermediate_clip != after.intermediate_clip
+            || before.geometry.basis != after.geometry.basis
+            || before.geometry.projection.is_some()
+            || after.geometry.projection.is_some()
+            || old.geometry.offset != host.geometry.offset
+            || old.geometry.basis != host.geometry.basis
+            || old.geometry.projection.is_some()
+            || host.geometry.projection.is_some()
+        {
+            return None;
+        }
+        let [a, b, c, d] = after.geometry.basis;
+        let dx = before.geometry.offset[0] - after.geometry.offset[0];
+        let dy = before.geometry.offset[1] - after.geometry.offset[1];
+        let x = a * dx + c * dy;
+        let y = b * dx + d * dy;
+        let translated = |r: CoverageRect| CoverageRect {
+            left: r.left + x,
+            top: r.top + y,
+            right: r.right + x,
+            bottom: r.bottom + y,
+        };
+        (translated(old.geometry.bounds) == host.geometry.bounds
+            && old.intermediate_clip.map(translated) == host.intermediate_clip)
+            .then_some(region)
+    }
+
     fn observe_scrolls(
         &mut self,
         previous: &Self,
         moved: HashSet<u32>,
         track_mount_exposure: bool,
+        retain_overlap: bool,
     ) {
         const RETURN_WINDOW_MS: f64 = 5_000.;
         if self.now < previous.now
@@ -244,20 +369,185 @@ impl PreparedTransaction {
                         ReturnRegion {
                             bounds: old_plan.required,
                             left_at: self.now,
-                            latest_jump: true,
+                            kind: ReturnKind::LatestJump,
                         },
                     );
                 }
-            } else if let Some(mut region) = previous.return_regions.get(&id).copied() {
+                continue;
+            }
+            if let Some(mut region) = previous
+                .return_regions
+                .get(&id)
+                .copied()
+                .filter(|r| r.kind != ReturnKind::Overlap)
+            {
                 // Keep the most recent view while its submitted tiles fit. An
                 // older nested view has only its original short return window.
-                region.latest_jump &= !new_jump;
-                if region.latest_jump || self.now - region.left_at <= RETURN_WINDOW_MS {
+                if new_jump {
+                    region.kind = ReturnKind::EarlierJump;
+                }
+                if region.kind == ReturnKind::LatestJump
+                    || self.now - region.left_at <= RETURN_WINDOW_MS
+                {
+                    self.return_regions.insert(id, region);
+                    continue;
+                }
+            }
+            if retain_overlap && !displaced && !plan.required.has_area() {
+                if let Some(region) = self.overlap_return(previous, id) {
                     self.return_regions.insert(id, region);
                 }
             }
         }
         self.disjoint_scrolls.extend(jumps);
+    }
+
+    // Let a slow approach prepare nested strips before the parent accelerates.
+    // The parent keeps its normal range. Extra cells stay outside every ordinary
+    // ranking path, including history, until we know the actual spare capacity.
+    pub(crate) fn extend_nested_reserve(&mut self, activity: &ScrollActivityTracker) {
+        if !self.prioritize_parent_scroll || self.policy.idle_forward_discovery {
+            return;
+        }
+        const EXTRA_VIEWPORTS: f64 = 2.;
+        for (&id, child) in &self.hosts {
+            let Some(parent) = child.geometry.parent else {
+                continue;
+            };
+            let g = &child.geometry;
+            let plan = &self.plans[&id];
+            if plan.unavailable_reason.is_some()
+                || plan.prepared.has_area()
+                || self.return_regions.contains_key(&id)
+                || child.content[1] > g.viewport[1]
+                || child.content[0] <= g.viewport[0]
+                || self.disjoint_scrolls.contains(&id)
+                || self.disjoint_scrolls.contains(&parent)
+            {
+                continue;
+            }
+            // A jump is reported only on its first observation. Its velocity
+            // can outlive that event, even on an identical follow-up poll.
+            if self
+                .return_regions
+                .get(&parent)
+                .is_some_and(|region| self.now - region.left_at <= self.policy.horizon_ms)
+            {
+                continue;
+            }
+            let h = &self.hosts[&parent];
+            let motion = activity.get(parent, self.now);
+            let [x, y] = motion.direction;
+            if h.geometry.parent.is_some()
+                || x != 0.
+                || y == 0.
+                || activity.get(id, self.now).direction != [0., 0.]
+            {
+                continue;
+            }
+            let height = h.geometry.viewport[1];
+            let travel = y * (self.policy.reserve_viewports + EXTRA_VIEWPORTS) * height;
+            if let Some((rect, distance)) =
+                self.plans[&parent].nested_vertical_sweep(h, child, travel)
+            {
+                let can_start =
+                    motion.speed[1] * self.policy.horizon_ms <= EXTRA_VIEWPORTS * height;
+                self.plans.get_mut(&id).unwrap().prepared = rect;
+                self.nested_reserve.insert(
+                    id,
+                    NestedReserve {
+                        distance,
+                        can_start,
+                    },
+                );
+            }
+        }
+    }
+
+    fn fund_nested_reserve(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &mut [SurfaceCandidate],
+        input: &[Candidate],
+        resources: &Resources,
+        budget: SurfaceBudget,
+    ) {
+        let Some((slots, pixels)) = budget.borrowing_limit else {
+            return;
+        };
+        if self.nested_reserve.is_empty()
+            || result.overloaded
+            || result
+                .denied
+                .iter()
+                .any(|(_, r)| *r != shared::DenialReason::OutsidePreparation)
+        {
+            return;
+        }
+        let mut may_assign = resources.unavailable_surfaces == 0
+            && resources.unreleased_pixels == 0
+            && result
+                .admitted
+                .iter()
+                .all(|&i| candidates[i].ready && candidates[i].coverage != Coverage::ReadyReturn);
+        let mut choices = Vec::new();
+        for &(i, _) in &result.denied {
+            let c = &input[i];
+            let Some(id) = c.owner else { continue };
+            let Some(reserve) = self.nested_reserve.get(&id) else {
+                continue;
+            };
+            if !self.plans[&id].prepared.intersects(rect(c.rect))
+                || (!c.retained && (!reserve.can_start || c.displayed || c.ready))
+            {
+                continue;
+            }
+            choices.push((i, reserve.distance));
+        }
+        // Keep matching leases first, including those waiting to initialize.
+        // A pending assignment prevents a second cold assignment on the next poll.
+        choices.sort_by(|&(a, da), &(b, db)| {
+            candidates[b]
+                .retained
+                .cmp(&candidates[a].retained)
+                .then(da.total_cmp(&db))
+        });
+        for (position, (i, distance)) in choices.into_iter().enumerate() {
+            let c = &mut candidates[i];
+            let cost = c.backing_pixels;
+            // The next parent tile can consume a viewport in one step. Avoid
+            // drawing several new strips only to evict them at that boundary.
+            let margin = if position > 0 && !c.retained {
+                resources.viewport_pixels
+            } else {
+                0
+            };
+            if (!c.retained && !may_assign)
+                || cost == 0
+                || result.admitted.len() >= slots
+                || cost
+                    > pixels
+                        .saturating_sub(result.backing_pixels)
+                        .saturating_sub(margin)
+            {
+                break;
+            }
+            if cost
+                > budget
+                    .optional_pixels
+                    .saturating_sub(result.optional_pixels)
+            {
+                result.borrowed.push(i);
+                result.borrowed_other_pixels += cost;
+            }
+            result.denied.retain(|(j, _)| i != *j);
+            result.admitted.push(i);
+            result.backing_pixels += cost;
+            result.optional_pixels += cost;
+            c.coverage = Coverage::FartherPreparation;
+            c.distance = distance;
+            may_assign &= c.retained && c.ready;
+        }
     }
 
     pub fn summaries(&self) -> Vec<PreparedSummary> {
@@ -286,6 +576,7 @@ pub(crate) fn prepare(
     activity: &mut ScrollActivityTracker,
     latency: &mut surface_preparation::PreparationLatency,
     previous: Option<&PreparedTransaction>,
+    prioritize_parent_scroll: bool,
 ) -> Result<PreparedTransaction, &'static str> {
     if snapshot.version != 1
         || !snapshot.now.is_finite()
@@ -343,16 +634,23 @@ pub(crate) fn prepare(
     );
     let mut prepared = PreparedTransaction {
         policy,
+        prioritize_parent_scroll,
         demand: None,
         disjoint_scrolls: HashSet::new(),
         mount_origins: BTreeMap::new(),
         return_regions: BTreeMap::new(),
+        nested_reserve: BTreeMap::new(),
         now: snapshot.now,
         hosts,
         plans,
     };
     if let Some(prior) = previous {
-        prepared.observe_scrolls(prior, moved, snapshot.track_mount_exposure);
+        prepared.observe_scrolls(
+            prior,
+            moved,
+            snapshot.track_mount_exposure,
+            prioritize_parent_scroll,
+        );
     }
     Ok(prepared)
 }
@@ -536,6 +834,7 @@ pub(crate) fn schedule(
     }
     let mut candidates = Vec::new();
     let mut display_only = Vec::new();
+    let mut overlap_returns = Vec::new();
     let demand = prepared
         .and_then(|p| p.demand.as_deref())
         .filter(|_| snapshot.version == 2);
@@ -561,16 +860,45 @@ pub(crate) fn schedule(
                 if plan.unavailable_reason.is_some() {
                     candidate.coverage = Coverage::OutsidePreparation;
                 } else {
-                    let tile = shared::project_surface(rect(c.rect), &host.geometry);
+                    let cell = rect(c.rect);
                     let submitted = c.retained && c.ready;
                     let has_pixels = submitted || c.displayed;
-                    (candidate.coverage, candidate.distance) = plan.rank(tile, has_pixels);
-                    if candidate.coverage == Coverage::OutsidePreparation
-                        && has_pixels
-                        && p.return_region(owner)
-                            .is_some_and(|r| r.intersects(rect(c.rect)))
+                    let returning = p
+                        .return_regions
+                        .get(&owner)
+                        .filter(|r| r.bounds.intersects(cell));
+                    // A rotated tile's projected bounds can touch the reverse
+                    // sweep even though only the old strip enumerated the cell.
+                    // Such a cell may keep pixels, never start cold work.
+                    if returning.is_some_and(|r| r.kind == ReturnKind::Overlap)
+                        && !plan.prepared.intersects(cell)
                     {
-                        candidate.coverage = Coverage::ReadyReturn;
+                        candidate.coverage = Coverage::OutsidePreparation;
+                    } else {
+                        let tile = shared::project_surface(cell, &host.geometry);
+                        (candidate.coverage, candidate.distance) = plan.rank(tile, has_pixels);
+                        if p.prioritize_parent_scroll
+                            && !snapshot.idle_before_scroll
+                            && candidate.coverage == Coverage::StationaryNear
+                            && !c.retained
+                            && !c.ready
+                            && !c.displayed
+                            && p.beyond_cross_axis_margin(host, cell, activity)
+                        {
+                            candidate.coverage = Coverage::OutsidePreparation;
+                        }
+                    }
+                    if candidate.coverage == Coverage::OutsidePreparation && has_pixels {
+                        if let Some(region) = returning {
+                            if region.kind != ReturnKind::Overlap {
+                                candidate.coverage = Coverage::ReadyReturn;
+                            } else if submitted {
+                                // A detached front proves placement but not the
+                                // current content revision. Extend only a live,
+                                // matching submission beyond ordinary retention.
+                                overlap_returns.push(candidates.len());
+                            }
+                        }
                     }
                     if c.displayed
                         && !submitted
@@ -617,7 +945,7 @@ pub(crate) fn schedule(
         candidates.push(candidate);
     }
     let policy = shared::ResidencyPolicy::default();
-    let budget = match snapshot.resources {
+    let budget = match &snapshot.resources {
         Some(r) => {
             let mut budget =
                 policy.available(snapshot.capacity, r.viewport_pixels, r.unreleased_pixels);
@@ -636,6 +964,19 @@ pub(crate) fn schedule(
         }
         None => SurfaceBudget::count_only(snapshot.capacity),
     };
+    // Require explicit slot and pixel reserves for this extra history.
+    // The shared history pass sorts by cost, so a cheap short return
+    // must also stand aside when a jump return is competing.
+    if !overlap_returns.is_empty()
+        && budget.borrowing_limit.is_some()
+        && !candidates
+            .iter()
+            .any(|c| c.coverage == Coverage::ReadyReturn)
+    {
+        for i in overlap_returns {
+            candidates[i].coverage = Coverage::ReadyReturn;
+        }
+    }
     let mut result =
         shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
     let mut unready = result
@@ -684,6 +1025,18 @@ pub(crate) fn schedule(
     if let Some(i) = idle {
         candidates[i].coverage = Coverage::FartherPreparation;
     }
+    if let (Some(p), Some(resources)) = (
+        prepared.filter(|_| snapshot.version == 2 && !snapshot.idle_before_scroll),
+        &snapshot.resources,
+    ) {
+        p.fund_nested_reserve(
+            &mut result,
+            &mut candidates,
+            &snapshot.candidates,
+            resources,
+            budget,
+        );
+    }
     display_only.retain(|i| result.admitted.contains(i));
     let incoming_first_draw = incoming_first_draw.or(idle.filter(|&i| !candidates[i].ready));
     Ok(Decision {
@@ -730,4 +1083,726 @@ pub(crate) fn schedule(
         borrowed_other_pixels: result.borrowed_other_pixels,
         borrowing_limit: budget.borrowing_limit,
     })
+}
+
+#[cfg(test)]
+mod overlap_return_tests {
+    use super::*;
+
+    const PARENT: u32 = 1;
+    const SHELF: u32 = 2;
+    const SCREEN: [f64; 4] = [0., 0., 100., 100.];
+    const TILE: [f64; 4] = [0., 0., 100., 40.];
+    const EXIT: f64 = 20.;
+    const FAR: f64 = 285.;
+
+    fn host(id: u32, parent: Option<u32>, bounds: [f64; 4], y: f64, content: [f64; 2]) -> Host {
+        Host {
+            id,
+            parent,
+            bounds,
+            visible: None,
+            viewport: [bounds[2] - bounds[0], bounds[3] - bounds[1]],
+            offset: [0., y],
+            observed: [0., y],
+            basis: [1., 0., 0., 1.],
+            projection: None,
+            active: true,
+            geometry: format!("host-{id}"),
+            content: Some(content),
+            content_origin: [0.; 2],
+            intermediate_clip: None,
+        }
+    }
+
+    fn view(now: f64, y: f64) -> PreparationSnapshot {
+        PreparationSnapshot {
+            version: 1,
+            now,
+            viewport: SCREEN,
+            hosts: vec![
+                host(PARENT, None, SCREEN, y, [100., 3000.]),
+                host(
+                    SHELF,
+                    Some(PARENT),
+                    [0., 20. - y, 100., 60. - y],
+                    0.,
+                    [300., 40.],
+                ),
+            ],
+            track_mount_exposure: false,
+            idle_before_scroll: false,
+            readiness: vec![],
+        }
+    }
+
+    #[derive(Default)]
+    struct Sequence {
+        activity: ScrollActivityTracker,
+        latency: surface_preparation::PreparationLatency,
+    }
+
+    impl Sequence {
+        fn step(
+            &mut self,
+            previous: Option<&PreparedTransaction>,
+            next: PreparationSnapshot,
+        ) -> PreparedTransaction {
+            prepare(next, &mut self.activity, &mut self.latency, previous, true).unwrap()
+        }
+
+        fn depart(&mut self) -> PreparedTransaction {
+            let first = self.step(None, view(0., 0.));
+            let clipped = self.step(Some(&first), view(10., 40.));
+            assert_eq!(edges(clipped.plans[&SHELF].required), [0., 20., 100., 40.]);
+            assert!(clipped.return_region(SHELF).is_none());
+            let exit = self.step(Some(&clipped), view(EXIT, 60.));
+            assert!(!exit.plans[&SHELF].required.has_area());
+            assert!(exit.disjoint_scrolls.is_empty());
+            assert!(exit.return_region(PARENT).is_none());
+            exit
+        }
+
+        // Every parent step overlaps, even once the shelf is beyond the
+        // normal 1.5-screen retention corridor.
+        fn far(&mut self) -> PreparedTransaction {
+            let mut last = self.depart();
+            for (now, y) in [(30., 135.), (40., 210.), (50., FAR)] {
+                last = self.step(Some(&last), view(now, y));
+                assert!(last.disjoint_scrolls.is_empty());
+            }
+            assert!(!last.plans[&SHELF].prepared.has_area());
+            last
+        }
+    }
+
+    fn tile(retained: bool, ready: bool, displayed: bool) -> Candidate {
+        Candidate {
+            id: "shelf-0".into(),
+            layer_id: None,
+            owner: Some(SHELF),
+            rect: TILE,
+            retained,
+            ready,
+            displayed,
+            published: false,
+            pixels: 4_000,
+        }
+    }
+
+    fn request(p: &PreparedTransaction, tile: Candidate) -> Snapshot {
+        Snapshot {
+            version: 2,
+            now: p.now,
+            capacity: 64,
+            layers: vec![],
+            hosts: vec![],
+            candidates: vec![tile],
+            idle_before_scroll: false,
+            resources: Some(Resources {
+                viewport_pixels: 10_000,
+                unreleased_pixels: 0,
+                unavailable_surfaces: 0,
+            }),
+        }
+    }
+
+    fn decide(p: &PreparedTransaction, s: Snapshot) -> Decision {
+        schedule(s, &mut ScrollActivityTracker::default(), Some(p), false).unwrap()
+    }
+
+    fn shelf_admission(
+        seq: &mut Sequence,
+        plan: &PreparedTransaction,
+        left: f64,
+        retained: bool,
+        displayed: bool,
+    ) -> bool {
+        let mut cell = tile(retained, retained, displayed);
+        cell.rect = [left, 0., (left + 100.).min(300.), 40.];
+        let snapshot = request(plan, cell);
+        let result = schedule(snapshot, &mut seq.activity, Some(plan), false).unwrap();
+        !result.admitted.is_empty()
+    }
+
+    // The farther shelf has the lower ID and is listed first. At y=166 both
+    // shelves are outside the six-screen reserve but within the next two.
+    const NEAR_SHELF: u32 = 3;
+
+    fn reserve_view(now: f64, y: f64) -> PreparationSnapshot {
+        let mut s = view(now, y);
+        s.hosts[1].bounds = [0., 1000. - y, 100., 1040. - y];
+        s.hosts.push(host(
+            NEAR_SHELF,
+            Some(PARENT),
+            [0., 920. - y, 100., 960. - y],
+            0.,
+            [300., 40.],
+        ));
+        s
+    }
+
+    fn reserve_plan(seq: &mut Sequence, delta: f64) -> PreparedTransaction {
+        let first = seq.step(None, reserve_view(0., 150.));
+        let mut p = seq.step(Some(&first), reserve_view(10., 150. + delta));
+        assert!(!p.plans[&NEAR_SHELF].prepared.has_area());
+        p.extend_nested_reserve(&seq.activity);
+        p
+    }
+
+    fn reserve_request(p: &PreparedTransaction) -> Snapshot {
+        let mut s = request(p, tile(false, false, false));
+        s.candidates.push(Candidate {
+            id: "near".into(),
+            owner: Some(NEAR_SHELF),
+            ..tile(false, false, false)
+        });
+        s.candidates.push(Candidate {
+            id: "root".into(),
+            owner: None,
+            rect: SCREEN,
+            pixels: 10_000,
+            ..tile(true, true, false)
+        });
+        s
+    }
+
+    #[test]
+    fn nested_reserve_waits_for_each_submission_and_never_takes_first_draw() {
+        let mut seq = Sequence::default();
+        // The first sample uses half the measured speed. 0.8 px/ms over
+        // 250 ms is exactly two screen heights.
+        let p = reserve_plan(&mut seq, 16.);
+        assert_eq!(p.plans[&NEAR_SHELF].prepared, rect(TILE));
+        assert!(!p.plans[&NEAR_SHELF].required.has_area());
+        let mut run = |s| schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+        let first = run(reserve_request(&p));
+        assert_eq!(first.admitted, [2, 1]);
+        assert_eq!(first.ranks[1].coverage, Coverage::FartherPreparation as u8);
+        assert!(first.incoming_first_draw.is_none());
+
+        for ready in [false, true] {
+            let mut s = reserve_request(&p);
+            s.candidates[1].retained = true;
+            s.candidates[1].ready = ready;
+            let d = run(s);
+            assert_eq!(d.admitted, if ready { vec![2, 1, 0] } else { vec![2, 1] });
+            assert!(d.incoming_first_draw.is_none());
+        }
+
+        let mut s = reserve_request(&p);
+        s.candidates[1].displayed = true;
+        let d = run(s);
+        assert!(!d.admitted.contains(&1));
+        assert!(d.display_only.is_empty());
+    }
+
+    #[test]
+    fn nested_reserve_yields_to_ordinary_work_and_keeps_existing_leases_first() {
+        let mut seq = Sequence::default();
+        let p = reserve_plan(&mut seq, 16.);
+        for case in ["unready", "retiring", "one slot", "denied", "borrow"] {
+            let mut s = reserve_request(&p);
+            s.candidates[0].retained = true;
+            s.candidates[0].ready = true;
+            match case {
+                "unready" => s.candidates[2].ready = false,
+                "retiring" => s.resources.as_mut().unwrap().unavailable_surfaces = 1,
+                "one slot" => s.capacity = 6,
+                _ => s.candidates.push(Candidate {
+                    id: "ordinary".into(),
+                    owner: Some(PARENT),
+                    rect: [0., 266., 100., 366.],
+                    pixels: if case == "denied" {
+                        shared::ResidencyPolicy::default().backing_pixels
+                    } else {
+                        20_000
+                    },
+                    ..tile(true, true, false)
+                }),
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+            assert_eq!(d.admitted[0], 2, "{case}");
+            assert_eq!(d.admitted.contains(&1), case == "borrow", "{case}");
+            if case == "borrow" {
+                assert_eq!(&d.admitted[..2], &[2, 3]);
+                assert_eq!(d.borrowed.len(), 2);
+                assert_eq!(d.borrowed_other_pixels, 8_000);
+                assert_eq!((d.backing_pixels, d.optional_pixels), (38_000, 28_000));
+            } else if case != "denied" {
+                assert_eq!(d.admitted, [2, 0], "{case}");
+            }
+        }
+    }
+
+    #[test]
+    fn nested_reserve_preserves_headroom_even_inside_the_optional_allowance() {
+        let mut seq = Sequence::default();
+        let p = reserve_plan(&mut seq, 16.);
+        for (slots, pixels, fits) in [(6, 24_000, true), (5, 24_000, false), (6, 23_999, false)] {
+            let mut s = reserve_request(&p);
+            // Unreleased pixels already block new leases. A retained strip
+            // still has to fit inside the four-slot and one-screen reserves.
+            s.candidates[1].retained = true;
+            s.candidates[1].ready = true;
+            s.capacity = slots;
+            s.resources.as_mut().unwrap().unreleased_pixels =
+                shared::ResidencyPolicy::default().backing_pixels - pixels;
+            let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+            assert_eq!(d.admitted.contains(&1), fits, "{slots} {pixels}");
+            assert_eq!(d.backing_pixels, if fits { 14_000 } else { 10_000 });
+            assert!(d.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn another_cold_strip_needs_room_for_the_next_parent_tile() {
+        let mut seq = Sequence::default();
+        let p = reserve_plan(&mut seq, 16.);
+        for (remaining, fits) in [(10_000, true), (9_999, false)] {
+            let mut s = reserve_request(&p);
+            s.candidates[1].retained = true;
+            s.candidates[1].ready = true;
+            // Leave exactly the two strips plus the specified margin below the
+            // borrowing ceiling. Only a new assignment needs this extra room.
+            s.candidates[2].pixels =
+                shared::ResidencyPolicy::default().backing_pixels - 10_000 - 8_000 - remaining;
+            let d = decide(&p, s);
+            assert_eq!(&d.admitted[..2], &[2, 1]);
+            assert_eq!(d.admitted.contains(&0), fits);
+        }
+    }
+
+    #[test]
+    fn fast_motion_keeps_a_submitted_strip_but_reversal_releases_it() {
+        let mut seq = Sequence::default();
+        let fast = reserve_plan(&mut seq, 17.);
+        let mut s = reserve_request(&fast);
+        s.candidates[0].retained = true;
+        s.candidates[0].ready = true;
+        let d = schedule(s, &mut seq.activity, Some(&fast), false).unwrap();
+        assert_eq!(d.admitted, [2, 0]);
+
+        let mut back = seq.step(Some(&fast), reserve_view(40., 150.));
+        back.extend_nested_reserve(&seq.activity);
+        assert!(!back.plans[&SHELF].prepared.has_area());
+        let mut s = reserve_request(&back);
+        s.candidates[0].retained = true;
+        s.candidates[0].ready = true;
+        let d = schedule(s, &mut seq.activity, Some(&back), false).unwrap();
+        assert_eq!(d.admitted, [2]);
+    }
+
+    #[test]
+    fn nested_reserve_waits_for_a_simultaneous_return_on_another_branch() {
+        let scene = |now, y, other_y| {
+            let mut s = reserve_view(now, y);
+            s.hosts.push(host(4, None, SCREEN, other_y, [100., 3000.]));
+            s
+        };
+        let mut seq = Sequence::default();
+        let prior = seq.step(None, scene(0., 150., 1300.));
+        let mut p = seq.step(Some(&prior), scene(10., 166., 0.));
+        p.extend_nested_reserve(&seq.activity);
+        assert!(p.plans[&NEAR_SHELF].prepared.has_area());
+        let mut s = reserve_request(&p);
+        s.candidates.push(Candidate {
+            id: "return".into(),
+            owner: Some(4),
+            rect: [0., 1300., 100., 1400.],
+            pixels: 10_000,
+            ..tile(true, true, false)
+        });
+        let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+        assert_eq!(d.ranks[3].coverage, Coverage::ReadyReturn as u8);
+        assert_eq!(d.admitted, [2, 3]);
+    }
+
+    #[test]
+    fn nested_reserve_excludes_disjoint_motion_and_returning_shelves() {
+        let mut seq = Sequence::default();
+        let first = seq.step(None, reserve_view(0., 0.));
+        let moving = seq.step(Some(&first), reserve_view(100., 60.));
+        let mut jump = seq.step(Some(&moving), reserve_view(250., 165.));
+        // The preceding advance corroborates forward motion even though
+        // the two visible rectangles are disjoint.
+        assert_eq!(seq.activity.get(PARENT, jump.now).direction, [0., 1.]);
+        assert!(jump.disjoint_scrolls.contains(&PARENT));
+        jump.extend_nested_reserve(&seq.activity);
+        assert!(!jump.plans[&NEAR_SHELF].prepared.has_area());
+        let mut repeated = seq.step(Some(&jump), reserve_view(251., 165.));
+        repeated.extend_nested_reserve(&seq.activity);
+        assert!(!repeated.plans[&NEAR_SHELF].prepared.has_area());
+
+        let mut seq = Sequence::default();
+        let prior = seq.step(None, reserve_view(0., 1000.));
+        let jump = seq.step(Some(&prior), reserve_view(10., 150.));
+        let mut moving = seq.step(Some(&jump), reserve_view(300., 166.));
+        assert!(moving.return_region(SHELF).is_some());
+        moving.extend_nested_reserve(&seq.activity);
+        assert!(moving.plans[&NEAR_SHELF].prepared.has_area());
+        assert!(!moving.plans[&SHELF].prepared.has_area());
+    }
+
+    #[test]
+    fn vertical_parent_motion_preserves_the_next_horizontal_strip() {
+        let mut seq = Sequence::default();
+        let first = seq.step(None, view(0., 0.));
+        assert!(shelf_admission(&mut seq, &first, 200., false, false));
+        let moving = seq.step(Some(&first), view(10., 10.));
+        assert!(shelf_admission(&mut seq, &moving, 0., false, false));
+        assert!(shelf_admission(&mut seq, &moving, 100., false, false));
+        assert!(!shelf_admission(&mut seq, &moving, 200., false, false));
+        assert!(shelf_admission(&mut seq, &moving, 200., true, false));
+        assert!(shelf_admission(&mut seq, &moving, 200., false, true));
+
+        // Keep this cell beyond the margin even after the four-pixel turn.
+        assert!(!shelf_admission(&mut seq, &moving, 220., false, false));
+        let mut sideways = view(20., 15.);
+        sideways.hosts[1].offset[0] = 4.;
+        sideways.hosts[1].observed[0] = 4.;
+        let turning = seq.step(Some(&moving), sideways);
+        assert!(shelf_admission(&mut seq, &turning, 220., false, false));
+    }
+
+    #[test]
+    fn stationary_reach_returns_on_pause_and_ignores_diagonal_or_rotated_motion() {
+        for case in ["pause", "diagonal", "rotated", "default"] {
+            let mut seq = Sequence::default();
+            let first = seq.step(None, view(0., 0.));
+            let mut next = view(10., 10.);
+            if case == "diagonal" {
+                next.hosts[0].content = Some([300., 3000.]);
+                next.hosts[0].observed[0] = 1.;
+                next.hosts[0].offset[0] = 1.;
+            }
+            if case == "rotated" {
+                next.hosts[1].basis = [1., 0.01, 0., 1.];
+            }
+            let mut plan = prepare(
+                next,
+                &mut seq.activity,
+                &mut seq.latency,
+                Some(&first),
+                case != "default",
+            )
+            .unwrap();
+            if case == "pause" {
+                plan = seq.step(Some(&plan), view(300., 10.));
+            }
+            assert!(
+                shelf_admission(&mut seq, &plan, 200., false, false),
+                "{case}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlap_requires_host_opt_in() {
+        let mut sequence = Sequence::default();
+        let first = sequence.step(None, view(0., 0.));
+        let clipped = sequence.step(Some(&first), view(10., 40.));
+        let exit = prepare(
+            view(EXIT, 60.),
+            &mut sequence.activity,
+            &mut sequence.latency,
+            Some(&clipped),
+            false,
+        )
+        .unwrap();
+        assert!(exit.return_region(SHELF).is_none());
+    }
+
+    #[test]
+    fn rotated_overlap_cannot_turn_a_cold_cell_into_reversal_work() {
+        let rotated = |now, y| {
+            let mut s = view(now, y);
+            s.viewport = [0., 0., 640., 480.];
+            s.hosts[0] = host(PARENT, None, [0., 0., 50., 50.], y, [50., 1000.]);
+            let child = &mut s.hosts[1];
+            child.bounds = [-238., -53. - y, 162., 347. - y];
+            child.viewport = [200., 200.];
+            child.content = Some([512., 200.]);
+            child.offset = [56., 0.];
+            child.observed = child.offset;
+            child.basis = [1., 1., -1., 1.];
+            s
+        };
+        let mut seq = Sequence::default();
+        let first = seq.step(None, rotated(0., 300.));
+        let exit = seq.step(Some(&first), rotated(10., 348.));
+        let far = seq.step(Some(&exit), rotated(20., 388.));
+        assert!(far.disjoint_scrolls.is_empty());
+
+        // At DPR 1 the first column ends at x=256. Only the old strip
+        // overlaps it, but its projected bounding box reaches the reverse sweep.
+        let cell = rect([0., 0., 256., 200.]);
+        let plan = &far.plans[&SHELF];
+        assert!(first.plans[&SHELF].required.intersects(cell));
+        assert!(plan.prepared.has_area() && !plan.prepared.intersects(cell));
+        let projected = shared::project_surface(cell, &far.hosts[&SHELF].geometry);
+        assert_eq!(plan.rank(projected, false).0, Coverage::ReversalNear);
+
+        assert!(far.return_region(SHELF).unwrap().intersects(cell));
+        for ready in [false, true] {
+            let mut c = tile(ready, ready, false);
+            c.rect = edges(cell);
+            c.pixels = 256 * 200;
+            let mut s = request(&far, c);
+            s.resources.as_mut().unwrap().viewport_pixels = 640 * 480;
+            let d = decide(&far, s);
+            assert!(d.incoming_first_draw.is_none());
+            if ready {
+                assert_eq!(d.ranks[0].coverage, Coverage::ReadyReturn as u8);
+                assert_eq!(d.admitted.len(), 1);
+            } else {
+                assert_eq!(d.ranks[0].coverage, Coverage::OutsidePreparation as u8);
+                assert!(d.admitted.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_last_exposed_strip_survives_until_the_original_deadline() {
+        let mut seq = Sequence::default();
+        let far = seq.far();
+        let strip = rect([0., 20., 100., 40.]);
+        assert_eq!(far.return_region(SHELF), Some(strip));
+        let exact = seq.step(Some(&far), view(EXIT + 250., FAR));
+        assert_eq!(exact.return_region(SHELF), Some(strip));
+        let d = decide(&exact, request(&exact, tile(true, true, false)));
+        assert_eq!(d.admitted, [0]);
+        assert_eq!(d.ranks[0].coverage, Coverage::ReadyReturn as u8);
+        assert_eq!((d.backing_pixels, d.optional_pixels), (4_000, 4_000));
+        assert!(d.incoming_first_draw.is_none());
+        let expired = seq.step(Some(&exact), view(EXIT + 250.01, FAR));
+        assert!(expired.return_region(SHELF).is_none());
+        assert!(decide(&expired, request(&expired, tile(true, true, false)))
+            .admitted
+            .is_empty());
+    }
+
+    #[test]
+    fn reentry_restores_visible_rank_and_only_a_new_exit_renews_history() {
+        let mut seq = Sequence::default();
+        let exit = seq.depart();
+        let held = seq.step(Some(&exit), view(70., 60.));
+        assert_eq!(held.return_regions[&SHELF].left_at, EXIT);
+        let back = seq.step(Some(&held), view(75., 59.));
+        assert_eq!(edges(back.plans[&SHELF].required), [0., 39., 100., 40.]);
+        assert!(back.return_region(SHELF).is_none());
+        let visible = decide(&back, request(&back, tile(false, false, false)));
+        assert_eq!(visible.ranks[0].coverage, Coverage::Visible as u8);
+        let again = seq.step(Some(&back), view(80., 60.));
+        assert_eq!(again.return_regions[&SHELF].left_at, 80.);
+        assert_eq!(
+            again.return_region(SHELF),
+            Some(back.plans[&SHELF].required)
+        );
+        let reset = seq.step(Some(&again), view(79., 60.));
+        assert!(reset.return_region(SHELF).is_none());
+    }
+
+    #[test]
+    fn clip_must_travel_with_the_child_and_parent_scroll() {
+        let clipped = |now, y| {
+            let mut s = view(now, y);
+            s.hosts[1].intermediate_clip = Some([5., 25. - y, 95., 55. - y]);
+            s
+        };
+        let mut seq = Sequence::default();
+        let first = seq.step(None, clipped(0., 0.));
+        let exit = seq.step(Some(&first), clipped(EXIT, 60.));
+        assert_eq!(exit.return_region(SHELF), Some(rect([5., 5., 95., 35.])));
+        let mut changed = clipped(30., 70.);
+        changed.hosts[1].intermediate_clip.as_mut().unwrap()[0] += 1.;
+        let invalid = seq.step(Some(&exit), changed);
+        assert!(invalid.return_region(SHELF).is_none());
+        let hidden = seq.step(Some(&invalid), clipped(40., 70.));
+        assert!(hidden.return_region(SHELF).is_none());
+    }
+
+    #[test]
+    fn changed_geometry_cannot_seed_or_carry_a_region() {
+        for before_exit in [true, false] {
+            for change in [
+                "child offset",
+                "basis",
+                "projection",
+                "singular",
+                "origin",
+                "extent",
+                "parent",
+                "viewport",
+                "placement",
+                "clip",
+                "parent clip",
+                "parent basis",
+                "parent extent",
+            ] {
+                let mut seq = Sequence::default();
+                let prior = if before_exit {
+                    seq.step(None, view(0., 0.))
+                } else {
+                    seq.depart()
+                };
+                let mut next = view(30., 70.);
+                let h = &mut next.hosts[1];
+                match change {
+                    "child offset" => h.offset[0] = 20.,
+                    "basis" => h.basis[0] = 2.,
+                    "projection" => {
+                        h.projection = Some([
+                            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., -50., 0., 1.,
+                        ])
+                    }
+                    "singular" => h.basis[0] = 0.,
+                    "origin" => h.content_origin[0] = -10.,
+                    "extent" => h.content = Some([400., 40.]),
+                    "parent" => h.parent = Some(999),
+                    "viewport" => h.viewport[0] = 90.,
+                    "placement" => h.bounds[0] += 1.,
+                    "clip" => h.intermediate_clip = Some(h.bounds),
+                    "parent clip" => next.hosts[0].intermediate_clip = Some([0., 0., 90., 100.]),
+                    "parent basis" => next.hosts[0].basis[0] = 2.,
+                    "parent extent" => next.hosts[0].content = Some([100., 4000.]),
+                    _ => unreachable!(),
+                }
+                let changed = seq.step(Some(&prior), next);
+                assert!(
+                    changed.return_region(SHELF).is_none(),
+                    "{change} {before_exit}"
+                );
+                assert!(changed.plans[&PARENT].unavailable_reason.is_none());
+                if matches!(change, "singular" | "parent") {
+                    let s = request(&changed, tile(true, true, true));
+                    assert!(decide(&changed, s).admitted.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_current_submissions_intersecting_the_strip_get_extra_lifetime() {
+        let far = Sequence::default().far();
+        for mut c in [
+            tile(false, false, false),
+            tile(false, false, true),
+            tile(true, false, true),
+            tile(false, true, false),
+            Candidate {
+                rect: [100., 0., 200., 40.],
+                ..tile(true, true, true)
+            },
+            Candidate {
+                rect: [0., 0., 100., 20.],
+                ..tile(true, true, true)
+            },
+        ] {
+            c.published = true;
+            let d = decide(&far, request(&far, c));
+            assert_eq!(d.ranks[0].coverage, Coverage::OutsidePreparation as u8);
+            assert!(d.admitted.is_empty());
+            assert!(d.display_only.is_empty());
+            assert!(d.incoming_first_draw.is_none());
+            assert_eq!(d.backing_pixels, 0);
+        }
+    }
+
+    #[test]
+    fn ordinary_retention_and_jump_history_keep_their_display_only_semantics() {
+        let mut seq = Sequence::default();
+        let exit = seq.depart();
+        let near = seq.step(Some(&exit), view(30., 135.));
+        let near = seq.step(Some(&near), view(40., 195.));
+        let d = decide(&near, request(&near, tile(false, false, true)));
+        assert_eq!(d.ranks[0].coverage, Coverage::FartherPreparation as u8);
+        assert_eq!(d.display_only, [0]);
+
+        let mut seq = Sequence::default();
+        let start = seq.step(None, view(0., 0.));
+        let jump = seq.step(Some(&start), view(10., FAR));
+        assert!(jump.disjoint_scrolls.contains(&PARENT));
+        assert_eq!(jump.return_region(SHELF), Some(rect(TILE)));
+        let held = seq.step(Some(&jump), view(6_000., FAR));
+        let d = decide(&held, request(&held, tile(false, false, true)));
+        assert_eq!(d.ranks[0].coverage, Coverage::ReadyReturn as u8);
+        assert_eq!(d.display_only, [0]);
+        let displaced = seq.step(Some(&held), view(6_010., 450.));
+        assert!(displaced.return_region(SHELF).is_none());
+    }
+
+    #[test]
+    fn a_cheaper_short_return_cannot_evict_a_jump() {
+        let mut seq = Sequence::default();
+        let mut current = seq.step(None, view(0., 1500.));
+        for (i, y) in [0., 40., 60., 135., 210., FAR].into_iter().enumerate() {
+            current = seq.step(Some(&current), view(10. * (i + 1) as f64, y));
+        }
+        let jumped_from = [0., 1500., 100., 1600.];
+        assert_eq!(current.return_region(PARENT), Some(rect(jumped_from)));
+        assert!(current.return_region(SHELF).is_some());
+        let mut s = request(&current, tile(true, true, false));
+        s.capacity = 5; // One spare slot after the visible reserve.
+        s.candidates.push(Candidate {
+            id: "jump".into(),
+            owner: Some(PARENT),
+            rect: jumped_from,
+            pixels: 10_000,
+            ..tile(false, false, true)
+        });
+        let d = decide(&current, s);
+        assert_eq!(d.admitted, [1]);
+        assert_eq!(d.display_only, [1]);
+    }
+
+    #[test]
+    fn no_extra_history_without_slot_and_pixel_reserves() {
+        let far = Sequence::default().far();
+        let mut count_only = request(&far, tile(true, true, false));
+        count_only.resources = None;
+        assert!(decide(&far, count_only).admitted.is_empty());
+        let constrained = schedule(
+            request(&far, tile(true, true, false)),
+            &mut ScrollActivityTracker::default(),
+            Some(&far),
+            true,
+        )
+        .unwrap();
+        assert!(constrained.admitted.is_empty());
+    }
+
+    #[test]
+    fn returns_yield_to_ordinary_grants_and_cannot_spend_reserves_or_exceed_history_cap() {
+        let far = Sequence::default().far();
+        for (limit, reason) in [
+            ("slots", "preparation-budget"),
+            ("backing", "backing-pixel-budget"),
+            ("history", "optional-pixel-budget"),
+        ] {
+            let mut s = request(&far, tile(true, true, false));
+            s.candidates.push(Candidate {
+                id: "required".into(),
+                owner: Some(PARENT),
+                rect: [0., FAR, 100., FAR + 100.],
+                pixels: 10_000,
+                ..tile(false, false, false)
+            });
+            match limit {
+                "slots" => s.capacity = 5,
+                "backing" => {
+                    let cap = shared::ResidencyPolicy::default().backing_pixels;
+                    s.resources.as_mut().unwrap().unreleased_pixels = cap - 23_999;
+                }
+                "history" => s.candidates[0].pixels = 20_001,
+                _ => unreachable!(),
+            }
+            let d = decide(&far, s);
+            assert_eq!(d.admitted, [1]);
+            assert_eq!(d.denied, [(0, reason)]);
+            assert_eq!(d.backing_pixels, 10_000);
+            assert!(d.display_only.is_empty());
+            assert!(!d.overloaded);
+        }
+    }
 }

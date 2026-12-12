@@ -638,6 +638,38 @@ test('a newly required tile invalidates coverage even if a prepared lease is sti
     assert.deepEqual(log, ['close keep']);
 });
 
+test('only repeated invalidation of a completed submission asks for a publication boundary', () => {
+    const {canvas, owner, chassis, state, log} = harness();
+    let requests = 0;
+    chassis.request_publication_boundary = () => requests++;
+    owner.receive([{ButtonCreate: {id: 8}}]);
+    canvas.submit('held');
+    const invalidate = (coverage, completed = true) => {
+        assert.ok(owner.settled());
+        if (completed) state.complete = state.fence;
+        state.coverage = coverage;
+        assert.equal(owner.publish(), false);
+        assert.equal(owner.hasPendingFrame, false);
+    };
+    invalidate('A+B');
+    assert.equal(requests, 0);
+    state.fence++;
+    invalidate('B+C', false);
+    assert.equal(requests, 0, 'a pending fence can still hide preparation');
+    invalidate('C');
+    assert.equal(requests, 1);
+    assert.deepEqual(log, []);
+    assert.ok(owner.settled());
+    assert.deepEqual(log, ['ButtonCreate', 'draw held', 'input']);
+    owner.finishTurn();
+    assert.ok(owner.publish());
+
+    state.fence++;
+    invalidate('A');
+    assert.equal(requests, 1, 'a successful publication ends the retry chain');
+    owner.dispose();
+});
+
 test('a large responsive replacement survives a late fence and a coverage retry in order', () => {
     const {canvas, owner, state, applied, log} = harness();
     const replacement = [];

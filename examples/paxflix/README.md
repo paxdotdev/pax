@@ -1,7 +1,7 @@
 # Paxflix
 
 A fictional cinema library built in Pax for PAX-1000. It contains **35 original
-ImageGen films, 420 real cards, forty-two horizontal Scrollers, and one vertical page
+ImageGen films, 840 real cards, 84 horizontal Scrollers, and one vertical page
 Scroller**. Clicking a card opens its full-resolution still, synopsis and local
 Play/Download feedback. It has no media backend or real download action.
 The package title is `Paxflix`, also used for the native home-screen label.
@@ -71,9 +71,8 @@ disable scrolling, hover, dialogs, or image preparation. The default is `false`,
 so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
-Each instance mounts all 420 card trees with its shelves. Scroll preparation
-only governs rendering resources, not application lifecycle; there is no
-first-visit row-mount gate. Two embedded instances therefore mount 840 cards.
+Each instance mounts all 840 card trees with its shelves, including rows the
+viewer never visits. Two embedded instances therefore mount 1,680 cards.
 This intentionally separates startup cost from tile and image readiness during
 scrolling. In animated mode, helper components own the mount subscriptions and
 proximity bindings for scheduled text entrances.
@@ -199,7 +198,7 @@ Vertical page Scroller
   Half-viewport hero: full-size still + title + summary + two actions
   Category title and previous/next controls
     Edge-to-edge horizontal Scroller: ten cards with text over a lower image fade
-  …twenty more independent shelves…
+  …83 more independent shelves…
   Small closing credit
 Root overlay, when selected
   Detail panel: same film, full-size still, synopsis, Play / Download / close
@@ -239,10 +238,10 @@ detail indicator without changing the shelf geometry.
 
 `catalog.json` owns stable film IDs, titles, years, runtimes, ratings, genres,
 synopses and image paths. `src/catalog.rs` retains ten evenly distributed shelves
-and adds thirty-two thematic collections with ten different films each.
-Every film appears at least
-twice, and the curated collections have distinct selections. Page height and footer placement use the
-actual shelf count. This is a curated fixture, not a recommendation system.
+and adds 74 thematic collections with ten different films each.
+Every film appears at least twice. Each thematic collection has a distinct
+selection and a different opening sequence of four posters. The collections
+are fixed. Page height and footer placement use the actual shelf count.
 The [desktop Chrome scroll benchmark](../../pax-website/README.md#benchmarking-first-poster-exposure)
 uses the full-window website route to film repeated high-speed reversals across this catalog.
 Shelf arrow controls ease their bound native
@@ -288,8 +287,8 @@ API credentials or image-generation service is needed to run the finished app.
 2. Read `target/debug/pax-cli dev status --path examples/paxflix` and
    copy the **web** session ID. Use `--session <id>` for subsequent commands,
    especially if a native session is also running.
-3. Use `dev inspect tree --session <id>` to verify 420 MovieCard components,
-   423 Image nodes including the logo and both hero layers, and 43 ScrollerHost nodes with the
+3. Use `dev inspect tree --session <id>` to verify 840 MovieCard components,
+   843 Image nodes including the logo and both hero layers, and 85 ScrollerHost nodes with the
    modal closed. `for` expands the full collection; it is not list virtualization.
 4. Move the first shelf from start to end and back, then jump to the bottom of
    the page and return. Repeat three times, alternating axes quickly. Test real

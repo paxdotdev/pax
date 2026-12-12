@@ -249,6 +249,11 @@ mount.paxCapture.start();
 const capture = mount.paxCapture.stop();
 ```
 
+For a long scroll that fills the Web trace, use `mount.paxCapture.start({extended: true})`
+for that recording. This raises the limits from 8,192 events and 2,048 coverage
+observations to 16,384 and 4,096. A longer history can use more memory.
+The 20-second cutoff and Rust admission limits stay the same.
+
 In the saved report, `admission.events` records enqueue, selection, and
 completed attachment. A blocked job gets an `eligible` event when its parent
 installs a child list that makes it runnable. A job already queued when
@@ -275,6 +280,13 @@ A tile submitted before capture can publish without a submission number.
 Publication records the update to the displayed canvas. Use a screen recording
 to measure the first frame in which the visitor actually sees the image, and
 repeat the interaction with capture off for frame timings.
+
+For the repository's Paxflix benchmark, use `--gesture sustained` for the
+original route or `--gesture sustained-full` to reach all 84 shelves. Repeat
+the same gesture with `--visual-only` to check whether surface tracing affects poster
+visibility. This keeps Chrome's clock check and the filmed poster comparison
+but omits tile receipts. Screencast sample intervals cannot tell you the
+display frame rate. See `pax-website/README.md` for the recording commands.
 
 Open a GPU example with `?pax_scroll_perf&pax_surface_trace` and expand
 **Surface trace snapshot**. **Profile 2 seconds** observes the current workload

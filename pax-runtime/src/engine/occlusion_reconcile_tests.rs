@@ -13,6 +13,7 @@ use std::cell::RefCell;
 enum Kind {
     Canvas,
     Native,
+    HitTarget,
     Group,
     ResponsiveGroup,
     Aperture,
@@ -70,12 +71,14 @@ fn make_probe(
             args(children),
             InstanceFlags {
                 invisible_to_slot: false,
-                invisible_to_raycasting: true,
+                invisible_to_raycasting: !matches!(kind, Kind::HitTarget),
                 is_component: false,
                 is_slot: false,
                 layer: match kind {
                     Kind::Canvas => Layer::Canvas,
-                    Kind::Native | Kind::Scroller | Kind::BeforeNative => Layer::Native,
+                    Kind::Native | Kind::HitTarget | Kind::Scroller | Kind::BeforeNative => {
+                        Layer::Native
+                    }
                     _ => Layer::DontCare,
                 },
             },
@@ -99,6 +102,15 @@ impl InstanceNode for Probe {
     }
     fn resolve_scroll_offset(&self, _: &ExpandedNode) -> Option<(f64, f64)> {
         (self.retained && matches!(self.kind, Kind::Scroller)).then_some((0., 0.))
+    }
+    fn prepare_hit_shape(&self, node: &ExpandedNode) -> pax_runtime_api::HitShape {
+        let (w, h) = node.presentation_transform_and_bounds.get().bounds;
+        if self.retained && matches!(self.kind, Kind::Scroller) {
+            // Match ScrollerHost's use of the same rounded aperture for paint and input.
+            pax_runtime_api::HitShape::RoundedRect(kurbo::RoundedRect::new(0., 0., w, h, 8.))
+        } else {
+            pax_runtime_api::HitShape::Rect(Rect::new(0., 0., w, h))
+        }
     }
     fn resolve_local_occlusion_path(&self, _: &ExpandedNode) -> Option<BezPath> {
         (self.retained && matches!(self.kind, Kind::Canvas))
@@ -2411,6 +2423,26 @@ fn same_size_replacement_finds_records_that_left_presentation_without_unmounting
 }
 
 #[test]
+fn sequential_order_lookup_matches_ranges_across_insertions_moves_and_removals() {
+    let mut previous = OcclusionTopology::default();
+    let root = previous.begin(1, None, 0, None, 1);
+    for id in 2..6 {
+        let index = previous.begin(id, Some(1), 0, None, 1);
+        previous.order.push((id, Occlusion::default()));
+        previous.end(index, 1);
+    }
+    previous.order.push((1, Occlusion::default()));
+    previous.end(root, 1);
+    previous.assign_z_indices(&OcclusionTopology::default());
+    for edited in [[2, 8, 3, 4, 5, 1], [4, 2, 3, 5, 6, 1], [2, 4, 5, 1, 7, 8]] {
+        let mut lookup = previous.ordered_lookup();
+        for id in edited {
+            assert_eq!(lookup(id), previous.previous_order(id));
+        }
+    }
+}
+
+#[test]
 fn staged_prefixes_leave_room_for_a_visibility_branch() {
     fn layout(ids: &[u32], previous: &OcclusionTopology) -> OcclusionTopology {
         let mut topology = OcclusionTopology::default();
@@ -2592,6 +2624,330 @@ fn affine_clip_and_isolated_scroller_insertions_reconcile() {
             .unwrap();
         settle(&root, &ctx);
         assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+}
+
+// Mount the subtree synchronously, then reconcile it as one startup grant.
+// This fixes the grant boundary independently of the mount scheduler.
+fn reconcile_web_startup_grant(root: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) {
+    ctx.drain_node_effects();
+    let mut startup = crate::engine::startup::Startup::pending();
+    startup.retain_scroller_layers = true;
+    let prior = ctx.startup.replace(startup);
+    settle_occlusion_effects(root, ctx);
+    ctx.startup.replace(prior);
+}
+
+#[test]
+fn web_startup_defaults_to_traversal_order_without_host_opt_in() {
+    let shelf = || retained_probe(Kind::Scroller, vec![retained_probe(Kind::Canvas, vec![])]);
+    let (ctx, root) = mount(vec![shelf(), shelf()]);
+    ctx.register_root_expanded_node(&root);
+    ctx.edit_globals(|g| g.platform = Platform::Web);
+    let group = root.children.get()[0].clone();
+    settle_occlusion_effects(&root, &ctx);
+    let inserted = add(&group, Kind::Scroller, &ctx);
+    ctx.drain_node_effects();
+    let prior = ctx
+        .startup
+        .replace(crate::engine::startup::Startup::pending());
+    settle_occlusion_effects(&root, &ctx);
+    ctx.startup.replace(prior);
+    assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
+    assert_eq!(inserted.browser_content_layer_id.get(), Some(1));
+}
+
+#[test]
+fn web_startup_appends_island_slots_without_replacing_existing_canvas_owners() {
+    use crate::properties::input_capture::InputPublisher;
+    use pax_message::NativeMessage;
+
+    let shelf = || {
+        retained_probe(
+            Kind::Scroller,
+            vec![
+                retained_probe(Kind::Canvas, vec![]),
+                retained_probe(Kind::Native, vec![]),
+            ],
+        )
+    };
+    let (ctx, root) = mount(vec![shelf(), shelf()]);
+    ctx.register_root_expanded_node(&root);
+    ctx.edit_globals(|g| g.platform = Platform::Web);
+    let group = root.children.get()[0].clone();
+    settle_occlusion_effects(&root, &ctx);
+    let original = group.children.get();
+    let slots = || {
+        original
+            .iter()
+            .map(|n| n.browser_content_layer_id.get().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let old_slots = slots();
+    let old_canvas = original[0].children.get()[0].clone();
+    let old_layer = old_canvas.occlusion.get().render_layer_id;
+    let before = ctx.occlusion_stats();
+    clear(&ctx);
+    ctx.take_canvas_node_removals();
+
+    let inserted = group
+        .create_children_detached(
+            vec![(
+                retained_probe(Kind::Scroller, vec![shelf()]),
+                group.stack.clone(),
+            )],
+            &ctx,
+            &Rc::downgrade(&group),
+        )
+        .remove(0);
+    attach(
+        &group,
+        vec![original[0].clone(), inserted.clone(), original[1].clone()],
+        &ctx,
+    );
+    reconcile_web_startup_grant(&root, &ctx);
+    assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+    assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+    assert_eq!(
+        slots(),
+        old_slots,
+        "a sibling insertion moved an existing lease"
+    );
+    assert_eq!(old_canvas.occlusion.get().render_layer_id, old_layer);
+    assert!(!ctx
+        .take_canvas_node_removals()
+        .contains(&(old_layer, old_canvas.id.to_u32())));
+    assert_eq!(ctx.layer_count.get(), 5);
+    let inner = inserted.children.get()[0].clone();
+    let messages = ctx.take_native_messages();
+    for (host, slot) in [(&inserted, 3u32), (&inner, 4)] {
+        assert_eq!(host.browser_content_layer_id.get(), Some(slot));
+        assert_eq!(ctx.get_layer_scroller_owner(slot as usize), Some(host.id));
+        assert!(messages
+            .iter()
+            .any(|m| matches!(m, NativeMessage::ScrollerUpdate(p)
+            if p.id == host.id.to_u32() && p.content_layer_id == Some(slot))));
+    }
+    assert!(!messages
+        .iter()
+        .any(|m| matches!(m, NativeMessage::ScrollerUpdate(p)
+        if p.content_layer_id.is_some() && original.iter().any(|n| n.id.to_u32() == p.id))));
+
+    // Revisit a displaced ordinal after startup and insert another sibling.
+    // Checking a physical slot as a traversal rank would wrongly rebuild here.
+    let later = add(&group, Kind::Scroller, &ctx);
+    ctx.mark_occlusion_dirty_for_node(original[0].id.to_u32());
+    settle_occlusion_effects(&root, &ctx);
+    assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+    assert_eq!(slots(), old_slots);
+    assert_eq!(later.browser_content_layer_id.get(), Some(5));
+    assert_eq!(ctx.layer_count.get(), 6);
+    for slot in 1..6 {
+        let owner = ctx
+            .get_layer_scroller_owner(slot)
+            .expect("missing physical island");
+        assert_eq!(
+            ctx.occlusion_state.borrow().owned_layers[&owner.to_u32()],
+            slot
+        );
+    }
+
+    // Compare the same live scene with a canonical rebuild by logical owner.
+    // The physical slot number is the only intentional difference.
+    let snapshot = || {
+        let view = InputPublisher::default().capture(&ctx).unwrap();
+        let hits = [(8., 8.), (40., 40.), (301., 201.)].map(|point| {
+            view.hit_targets(point.into(), &HashMap::new(), true)
+                .unwrap()
+                .into_iter()
+                .map(|hit| (hit.identity.id, hit.identity.mount_epoch))
+                .collect::<Vec<_>>()
+        });
+        let state = ctx.occlusion_state.borrow();
+        let ordered = state
+            .topology
+            .order
+            .iter()
+            .map(|&(id, order)| {
+                let node = ctx
+                    .get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id))
+                    .unwrap();
+                let owner = ctx.get_layer_scroller_owner(order.render_layer_id);
+                (
+                    id,
+                    owner,
+                    order.z_index,
+                    order.parent_frame,
+                    node.native_mask_hash.get(),
+                    node.presentation_cache_hash.get(),
+                    state.records[&id].clips.clone(),
+                    node.local_compositing.get(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (hits, ordered)
+    };
+    let incremental = snapshot();
+    assert!(incremental.0[0]
+        .iter()
+        .any(|(id, _)| *id == inner.children.get()[1].id.to_u32()));
+    ctx.occlusion_state.borrow_mut().records.clear();
+    ctx.mark_occlusion_dirty();
+    settle_occlusion_effects(&root, &ctx);
+    assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
+    assert_ne!(
+        slots(),
+        old_slots,
+        "fixture did not actually shift the canonical ordinals"
+    );
+    assert_eq!(snapshot(), incremental);
+}
+
+#[test]
+fn web_startup_retained_child_below_parent_slot_preserves_clips_and_visible_hits() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let target = || retained_probe(Kind::HitTarget, vec![]);
+    let (ctx, root) = mount(vec![
+        retained_probe(
+            Kind::Scroller,
+            vec![target(), retained_probe(Kind::Canvas, vec![])],
+        ),
+        target(),
+    ]);
+    ctx.register_root_expanded_node(&root);
+    ctx.edit_globals(|g| g.platform = Platform::Web);
+    let group = root.children.get()[0].clone();
+    let inner = group.children.get()[0].clone();
+    let back = group.children.get()[1].clone();
+    let front = inner.children.get()[0].clone();
+    let canvas = inner.children.get()[1].clone();
+    inner
+        .get_common_properties()
+        .borrow()
+        .y
+        .set(Some(Size::Pixels(40.into())));
+    front
+        .get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(30.into())));
+    settle_occlusion_effects(&root, &ctx);
+    assert_eq!(inner.browser_content_layer_id.get(), Some(1));
+    let before = ctx.occlusion_stats();
+    clear(&ctx);
+
+    // Wrap an already mounted island. The outer host's physical slot now
+    // follows its child's slot even though it precedes it in the traversal.
+    let outer = group
+        .create_children_detached(
+            vec![(retained_probe(Kind::Scroller, vec![]), group.stack.clone())],
+            &ctx,
+            &Rc::downgrade(&group),
+        )
+        .remove(0);
+    attach(
+        &group,
+        vec![inner.clone(), outer.clone(), back.clone()],
+        &ctx,
+    );
+    let props = outer.get_common_properties();
+    props.borrow().width.set(Some(Size::Pixels(96.into())));
+    props.borrow().height.set(Some(Size::Pixels(80.into())));
+    crate::NodeRef::new(&inner, &ctx)
+        .move_to_append_child(&crate::NodeRef::new(&outer, &ctx))
+        .unwrap();
+    reconcile_web_startup_grant(&root, &ctx);
+    assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+    assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+    let messages = ctx.take_native_messages();
+    assert!(messages.iter().any(|m| matches!(m,
+        pax_message::NativeMessage::ScrollerUpdate(p) if p.id == inner.id.to_u32()
+        && p.content_layer_id.is_none()
+        && p.presented_clip_bounds == Some([0., 40., 96., 80.]))));
+
+    let check = |outer_slot: usize, inner_slot: usize| {
+        for (host, slot) in [(&outer, outer_slot), (&inner, inner_slot)] {
+            assert_eq!(host.browser_content_layer_id.get(), Some(slot as u32));
+            assert_eq!(ctx.get_layer_scroller_owner(slot), Some(host.id));
+        }
+        assert_eq!(inner.occlusion.get().render_layer_id, outer_slot);
+        assert_eq!(inner.occlusion.get().parent_frame, Some(outer.id.to_u32()));
+        for child in [&canvas, &front] {
+            assert_eq!(child.occlusion.get().render_layer_id, inner_slot);
+            assert_eq!(child.canvas_owner.get(), Some(inner.id.to_u32()));
+        }
+
+        let view = InputPublisher::default().capture(&ctx).unwrap();
+        let host = |id| view.scroll_hosts().find(|h| h.id == id).unwrap();
+        let vertical = (host(outer.id.to_u32()), (0., 20.));
+        let horizontal = (host(inner.id.to_u32()), (30., 0.));
+        let check_hit = |point: (f64, f64), offsets: &HashMap<_, _>, expected: &ExpandedNode| {
+            let hits = view.hit_targets(point.into(), offsets, false).unwrap();
+            assert_eq!(
+                hits.first().map(|hit| hit.identity.id),
+                Some(expected.id.to_u32()),
+                "top visible recipient at {point:?} with {offsets:?}"
+            );
+        };
+        // Both displayed offsets are needed to bring the front target to (0, 20).
+        for offset in [vertical, horizontal] {
+            check_hit((8., 28.), &HashMap::from([offset]), &back);
+        }
+        let offsets = HashMap::from([vertical, horizontal]);
+        for point in [(8., 28.), (88., 72.)] {
+            check_hit(point, &offsets, &front);
+        }
+        // Inside both bounding boxes, outside one rounded corner at a time.
+        for point in [(1., 21.), (95., 79.)] {
+            check_hit(point, &offsets, &back);
+        }
+
+        let state = ctx.occlusion_state.borrow();
+        let record = &state.records[&canvas.id.to_u32()];
+        assert_eq!(record.clips, [outer.id.to_u32(), inner.id.to_u32()]);
+        assert!(matches!(record.coverage_bounds, CoverageBounds::Finite(_)));
+        (record.coverage_bounds, inner.presentation_cache_hash.get())
+    };
+    let incremental = check(2, 1);
+    ctx.occlusion_state.borrow_mut().records.clear();
+    ctx.mark_occlusion_dirty();
+    settle_occlusion_effects(&root, &ctx);
+    assert_eq!(check(1, 2), incremental);
+}
+
+#[test]
+fn web_startup_island_slots_rebuild_on_removal_or_owner_reordering() {
+    for remove in [false, true] {
+        let shelf = || retained_probe(Kind::Scroller, vec![retained_probe(Kind::Canvas, vec![])]);
+        let (ctx, root) = mount(vec![shelf(), shelf()]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|g| g.platform = Platform::Web);
+        let group = root.children.get()[0].clone();
+        settle_occlusion_effects(&root, &ctx);
+        let original = group.children.get();
+        let later = add(&group, Kind::Scroller, &ctx);
+        reconcile_web_startup_grant(&root, &ctx);
+        assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+        assert_eq!(later.browser_content_layer_id.get(), Some(3));
+        let before = ctx.occlusion_stats();
+        let mut next = vec![later, original[0].clone()];
+        if !remove {
+            next.push(original[1].clone());
+        }
+        attach(&group, next.clone(), &ctx);
+        settle_occlusion_effects(&root, &ctx);
+        assert!(ctx.occlusion_stats().rebuilds > before.rebuilds);
+        assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
+        assert_eq!(ctx.layer_count.get(), next.len() + 1);
+        for (i, host) in next.iter().rev().enumerate() {
+            assert_eq!(ctx.get_layer_scroller_owner(i + 1), Some(host.id));
+            assert_eq!(host.browser_content_layer_id.get(), Some((i + 1) as u32));
+        }
+        assert!(ctx
+            .get_layer_scroller_owner(ctx.layer_count.get())
+            .is_none());
         assert_full_rebuild_matches(&root, &ctx);
     }
 }

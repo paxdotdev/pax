@@ -403,7 +403,7 @@ startup, disable the loader, set `yield_mount = false` under
 yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
-the standalone Paxflix desktop route mounts the full 42-shelf catalogue.
+the standalone Paxflix desktop route mounts the full 84-shelf catalogue.
 The homepage includes desktop Paxflix (a capture on compact layouts) and,
 on first approach, a responsive live oscilloscope. Opening an example's route mounts a
 single example without the homepage. See
@@ -669,19 +669,79 @@ New recordings require a **120 Hz compositor clock** by default. On macOS, the r
 The recorder traces Chrome’s renderer compositor between the first wheel dispatch and the final scroll position. In `run.json`, `cadence.intervalUs` counts the periods Chrome assigned, `beginFrames` counts distinct frame times, and `maxObservationGapMs` gives the longest unsampled interval. Qualification requires at least two frame times, all assigned periods within 8.25–8.42 ms, and no observation gap over 150 ms. A failed clock check saves the film and timing data and exits before scoring. A qualified clock establishes the frame opportunities available to the renderer. The delivered screencast frames are a separate sample of the artwork.
 
 Use `--gesture compound` to stress first exposure and repeated high-speed reversals.
-The driver waits for all 42 shelves, briefly scrolls at slow, medium and fast speeds,
+By default the compound and sustained gestures request extended Web tracing
+(16,384 events and 4,096 coverage observations). A complete run requires a trace
+that spans the film, with no overflow or dropped admission events. Offline
+rescoring enforces the original 120 Hz requirement when requested.
+By default the driver waits for all 84 shelf hosts, briefly scrolls at slow, medium and fast speeds,
 then sends 22 very-fast forward inputs. It reverses at the same speed and makes two
 back-and-forth trips. Each leg starts fast, eases into a glide, then accelerates
 into the next turn. With a 640 px scrolling viewport, the fastest wheel deltas
-are ±576 CSS px at 36 ms intervals. The route checks both ends of its runway.
+are ±576 CSS px at 36 ms intervals. This route keeps the original turns
+at 13,836 and 2,052 CSS px and reaches shelf 41.
 
 ```sh
 uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-compound-01 --gesture compound --card-entrances off
 ```
 
+If Chrome’s screencast skips positions where only the bottom 12 CSS px or less
+of a shelf remain visible at the top edge, try `--gesture compound-coverage`.
+It shifts those targets up by one wheel unit (12 CSS px here). On the
+84-shelf layout this changes nine of 172 targets. The timing, turns, visible shelves
+and scoreable shelves stay the same. Individual wheel deltas and crop positions
+change, so compare runs using the same gesture. Both variants require the same
+entry and reversal coverage. A sample at a shifted position cannot establish what
+appeared at the original position.
+
 In the compound report, `phases` gives measured signed viewport heights per second from the first to last distinct filmed step in each phase, sampled and planned step counts, shelf-entry coverage, and the first frame with a poster mismatch. `coverage.reversals` lists the incoming and outgoing wheel deltas and frame coverage at each turn. `visits` tracks a shelf across speed changes and across a turn if it stays visible. For repeated visits in either direction, `seenBeforeExit` identifies posters recognized before their shelf was filmed fully outside the viewport between visits.
 
 An entry score requires samples at the first scoreable step and its predecessor within two input intervals. A missed or ambiguous entry has a null score. An individual crop with too little reference texture also scores null. An incomplete report retains the observed crop scores in `film.json`. A complete report can contain visible failures. Review full frames for clipped edges, captions, and small patches of missing artwork that can leave a poster recognizable.
+
+Use `--gesture sustained` to check scrolling while Chrome keeps delivering input
+between the usual wheel steps. It sends one synthetic mouse scroll per phase
+along the compound route. Each phase uses its average speed, including the
+glide. There can be a short pause between commands. This is a separate
+diagnostic for sustained motion. Use the same gesture for both sides of a
+comparison and check the turns on a physical trackpad as well.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-sustained-01 --gesture sustained --card-entrances off
+```
+
+Use `--gesture sustained-full` to reach all 84 shelves. It extends only the
+very-fast portions of the same 16 phases. The four reversals alternate
+between 28,812 and 2,052 CSS px. This plans 392 visits instead of the
+shorter route's 177. Compare like gestures and start modes. The longer
+recording can overflow the bounded surface trace. Use `--visual-only`
+for a first look at poster visibility without surface tracing.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-full-01 --gesture sustained-full --visual-only --card-entrances off
+```
+
+In a sustained report, `coverage.badShelfSamples` counts filmed shelf appearances
+with at least one mismatched poster. A shelf counts once for each sample in
+which all plausible ruler positions agree on all four crop scores. Ambiguous
+samples are listed separately. Each visit uses its first sampled crop, which
+may be later than the first displayed frame. A return in `priorCorrectReturn`
+requires an earlier four-poster match and a filmed full exit. Check the
+unscored entries, `reversals` and `maxMotionSampleGapMs` even when no samples
+failed. A `diagnostic` report can miss an exact turn. It requires both route
+endpoints and at least two interior samples showing unambiguous movement in
+each phase. A missing endpoint, insufficient motion, unreadable frame,
+unsampled visit or incomplete trace makes the report `incomplete`.
+
+To see whether Pax surface tracing changes the result, repeat the same
+sustained gesture with `--visual-only`. This keeps Chrome's clock check, the
+screencast, the reference comparison and the same motion and visit checks.
+It omits Pax surface tracing, so a usable report has status `visual-only`,
+`coverage.traceComplete` set to false and no tile receipts. Keep visual
+controls separate from traced runs. A dropped trace still fails a normal
+run. Offline rescoring reads the recorded mode automatically.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-visual-01 --gesture sustained --visual-only --card-entrances off --references /tmp/paxflix-sustained-01/references
+```
 
 The first run collects settled reference views after filming. Each shelf’s four poster interiors come from a view that covers their scoreable area. Neighboring shelves can share a view. Inspect those reference images before using them as the expected artwork. To skip the settling waits and screenshots on subsequent runs, supply that run’s reference directory.
 
@@ -690,6 +750,42 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.
 ```
 
 Use the checkout that produced the served site. Reuse checks the local Paxflix source and thumbnail fingerprints, measured layout, capture settings, Chrome mode and version, and GPU. Collect a fresh set when the intended appearance changes, including changes to rendering outside the fingerprinted files. Each run keeps its own copy for offline analysis. The scorer aligns settled shelf crops with the ruler position at each sampled pose. Older runs with per-position reference images still support `--rescore`.
+
+To test the first scroll while shelves are still mounting, add `--start reveal`
+to either compound or sustained gesture. First collect a complete 84-shelf reference
+set with the default `--start shelves` and inspect the settled artwork.
+Saved 42-shelf films still support `--rescore`. New recordings require fresh
+references for the larger catalog.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-reveal-01 --gesture sustained-full --start reveal --visual-only --card-entrances off --references /tmp/paxflix-full-01/references
+```
+
+The recorder waits for the loader overlay to hide, then prepares the screencast.
+In `report.json`, `coverage.reveal.firstWheelAfterRevealMs` measures the delay from
+that observed change to dispatch of the first wheel, including recording setup.
+`mountedShelves` counts the shelf hosts measured just before dispatch. Compare runs
+with similar delays and mount counts. This timing does not measure presentation.
+
+The recorder plans the route from the cached layout and checks the live shelves
+against it. It requires a partial set of at least two shelves including the initial
+viewport. After filming it verifies all 84 positions and checks that each initial
+owner stayed at its original shelf. Missing or changed geometry invalidates the run.
+`run.json` retains the measurements in `reveal` for offline verification.
+
+The default `--start shelves` can still overlap card mounting. To isolate
+scrolling after mounting, use `--start drained` with either compound or
+sustained gesture. The driver waits for the full-window app's mount promise
+and empty background mount queues. It checks that the counts stay unchanged
+through screencast setup and saves both samples in `coverage.mounts`. This
+does not guarantee that offscreen tiles have finished drawing.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-mounted-01 --gesture sustained --start drained --card-entrances off --references /tmp/paxflix-sustained-01/references
+```
+
+Compare runs with the same start mode. All three modes use the same poster,
+visit, reversal and clock checks.
 
 Use `--card-entrances off` for the current full-window website route, or `on` when testing a build with entrances enabled. The option labels the capture. Omitting it records `unknown`.
 

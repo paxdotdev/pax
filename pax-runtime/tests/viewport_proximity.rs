@@ -1225,12 +1225,25 @@ fn indexed_native_masks_match_full_for_movement_opacity_clipping_and_structure()
     y(&paint, -50.0);
     engine.tick();
     assert_masks_match_full(&mut engine, &[native.clone()]);
-    // Order changes and deletion take the structural path and remove old coverage.
-    root.children.set(vec![native.clone(), clip.clone()]);
+    // Occlusion reads mounted presentation order. Exercise the same attachment
+    // path as a real reorder and removal, including the clip's frame boundary.
+    let reordered = root.attach_children(
+        vec![native.clone(), clip.clone()],
+        &engine.runtime_context,
+        &root.parent_frame,
+    );
+    root.children.set(reordered);
     engine.tick();
+    assert!(paint.occlusion.get().z_index < native.occlusion.get().z_index);
     assert_eq!(native.native_mask_hash.get(), 0);
-    clip.children.set(vec![]);
+    let remaining = clip.attach_children(
+        vec![],
+        &engine.runtime_context,
+        &LocalProperty::new(Some(clip.id)),
+    );
+    clip.children.set(remaining);
     engine.tick();
+    assert_eq!(paint.attached.get(), 0);
     assert_masks_match_full(&mut engine, &[native]);
     TRACK_OCCLUSION.with(|flag| flag.set(false));
 }

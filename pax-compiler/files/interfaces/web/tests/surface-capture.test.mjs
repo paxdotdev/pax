@@ -55,7 +55,7 @@ test('warm and unavailable owner surfaces cannot inflate visible demand', () => 
 });
 
 test('finite capture retains independent bounded causal and observation rings with aggregate gaps', () => {
-    const c = new SurfaceCapture(10,{test:true},3);
+    const c = new SurfaceCapture(10,{test:true},{events:3,observations:3});
     for(let i=0;i<10;i++) c.event(10+i,'submit',{generation:String(i)});
     for(const at of [10,20,100,110]) c.frame(at,false);
     const observation = observeSurfaceReadiness([candidate('a')],[],new Map(),clips(),[0,0,100,100]);

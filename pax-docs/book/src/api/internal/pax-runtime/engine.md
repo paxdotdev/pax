@@ -197,11 +197,19 @@ deferred subtrees. Ordinary ticks remain held until all work ends; the host
 can release input separately once its loading screen has exited.
 The first acknowledgement must follow the host's font/measurement gate.
 
+##### `retain_startup_scroller_layers`
+<pre><code class="api-signature language-rust ignore">pub fn retain_startup_scroller_layers(&amp;self)</code></pre>
+
+Keep existing physical layers when a new isolated scroller mounts
+earlier in WebGPU traversal. For hosts with local stacking inside each
+scroller. Call after enabling resumable startup, before mounting.
+
 ##### `service_background_mounts`
 <pre><code class="api-signature language-rust ignore">pub fn service_background_mounts(&amp;mut self, budget_ms: f64, now_ms: impl FnMut() -&gt; f64) -&gt; bool</code></pre>
 
 Admit a batch before an ordinary tick. That tick settles its effects and
 runs lifecycle handlers on the mounted tree. Return whether more work exists.
+During recent scroll input a grant may yield with distant mounts still pending.
 
 ##### `service_loader_mounts`
 <pre><code class="api-signature language-rust ignore">pub fn service_loader_mounts(&amp;mut self, budget_ms: f64, nearby_only: bool, now_ms: impl FnMut() -&gt; f64) -&gt; bool</code></pre>

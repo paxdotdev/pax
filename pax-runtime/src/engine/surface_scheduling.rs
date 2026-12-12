@@ -121,7 +121,9 @@ impl ScrollActivityTracker {
             old.velocity[axis] = velocity;
             old.moved_at[axis] = now;
             let direction = delta.signum();
-            let speed = if disjoint { velocity.abs() } else { delta.abs() / dt };
+            // Sample-to-sample time includes stationary polls and changes to
+            // the other axis. Use the same movement interval as jump detection.
+            let speed = velocity.abs();
             old.activity.speed[axis] = if fresh {
                 0.5 * speed
             } else if direction != old.activity.direction[axis] {
@@ -186,7 +188,8 @@ pub enum Coverage {
     ForwardReserve,
     FartherPreparation,
     OutsidePreparation,
-    /// A submitted tile in the last viewport left by a disjoint scroll.
+    /// A submitted tile from an earlier viewport or a recently exited child strip.
+    /// These returns use spare capacity after ordinary preparation.
     ReadyReturn,
 }
 
@@ -1185,6 +1188,41 @@ mod tests {
         assert_eq!(t.recent(1, 5000.0, f64::INFINITY).direction, [0.0, 1.0]);
         t.observe(1, [0.0, 100.0], 5010.0, "resized");
         assert_eq!(t.recent(1, 5010.0, f64::INFINITY).direction, [0.0; 2]);
+    }
+
+    #[test]
+    fn unchanged_polls_do_not_inflate_velocity_or_reversals() {
+        let mut sparse = ScrollActivityTracker::default();
+        let mut frequent = ScrollActivityTracker::default();
+        for t in [&mut sparse, &mut frequent] {
+            t.observe(1, [0., 0.], 0., "host");
+            t.observe(1, [0., 12.], 36., "host");
+        }
+        // A continuation can remeasure the same pose right before a wheel.
+        frequent.observe(1, [0., 12.], 71., "host");
+        for t in [&mut sparse, &mut frequent] {
+            t.observe(1, [0., 24.], 72., "host");
+        }
+        assert_eq!(sparse.get(1, 72.), frequent.get(1, 72.));
+        assert_eq!(frequent.get(1, 72.).speed[1], 0.25);
+
+        frequent.observe(1, [0., 24.], 107., "host");
+        for t in [&mut sparse, &mut frequent] {
+            t.observe(1, [0., 6.], 108., "host");
+        }
+        assert_eq!(sparse.get(1, 108.), frequent.get(1, 108.));
+        assert_eq!(frequent.get(1, 108.).direction, [0., -1.]);
+        assert_eq!(frequent.get(1, 108.).speed[1], 0.5);
+    }
+
+    #[test]
+    fn motion_on_one_axis_does_not_shorten_the_other_axis_interval() {
+        let mut tracker = ScrollActivityTracker::default();
+        tracker.observe(1, [0., 0.], 0., "host");
+        tracker.observe(1, [0., 10.], 20., "host");
+        tracker.observe(1, [20., 10.], 39., "host");
+        tracker.observe(1, [20., 20.], 40., "host");
+        assert_eq!(tracker.get(1, 40.).speed[1], 0.375);
     }
 
     #[test]

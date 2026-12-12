@@ -144,7 +144,17 @@ impl Indexed {
                 .copied()
                 .filter(|id| !next.hosts.contains_key(id)),
         );
-        if (self.scene.active, self.scene.direction) != (next.active, next.direction) {
+        if (
+            self.scene.active,
+            self.scene.direction,
+            self.scene.loader,
+            self.scene.before_gesture,
+        ) != (
+            next.active,
+            next.direction,
+            next.loader,
+            next.before_gesture,
+        ) {
             hosts.extend(self.scene.active);
             hosts.extend(next.active);
         }

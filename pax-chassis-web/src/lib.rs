@@ -465,6 +465,9 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
+            if surface_policy.browser.desktop_chrome_webgpu() {
+                engine.retain_startup_scroller_layers();
+            }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
                 == Some("1")
             {
@@ -558,6 +561,9 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
+            if surface_policy.browser.desktop_chrome_webgpu() {
+                engine.retain_startup_scroller_layers();
+            }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
                 == Some("1")
             {
@@ -1909,6 +1915,13 @@ impl PaxChassisWeb {
         self.submission_wake.is_some()
     }
 
+    #[doc(hidden)]
+    pub fn request_publication_boundary(&mut self) {
+        if self.surface_policy.browser.desktop_chrome_webgpu() {
+            self.render_work.request_publication_boundary();
+        }
+    }
+
     /// Replenish a display allowance without restarting a held startup scene.
     pub fn continue_render_work(&mut self, epoch: u32) {
         self.render_work.continue_epoch(epoch);
@@ -2360,11 +2373,13 @@ impl PaxChassisWeb {
             .borrow()
             .has_indexed_mounts()
             .then(|| snapshot.mount_inputs());
+        let allow_reserve = !self.engine.borrow().startup_pending();
         let mut prepared = surface_scheduling::prepare(
             snapshot,
             &mut self.surface_activity.borrow_mut(),
             &mut self.surface_preparation_latency.borrow_mut(),
             self.surface_preparation.borrow().as_ref(),
+            self.surface_policy.browser.desktop_chrome_webgpu(),
         )
         .map_err(JsValue::from_str)?;
         if let Some((viewport, observed)) = mount_inputs {
@@ -2375,6 +2390,9 @@ impl PaxChassisWeb {
                 &observed,
                 prepared.policy,
             );
+        }
+        if allow_reserve {
+            prepared.extend_nested_reserve(&self.surface_activity.borrow());
         }
         let result = js_value_serde::to_value(&prepared.summaries());
         *self.surface_preparation.borrow_mut() = Some(prepared);
@@ -3270,9 +3288,26 @@ mod js_value_serde {
             .map_err(|_| JsSerializeError)
     }
 
+    // Per-frame host plans repeat the same field names for every tile.
+    // Decode each static key once. Keep dynamic map keys and values out of the cache.
+    fn set_static_field(target: &Object, key: &'static str, value: JsValue) -> Result<()> {
+        thread_local! {
+            static KEYS: std::cell::RefCell<HashMap<&'static str, JsValue>> = Default::default();
+        }
+        let name = KEYS.with(|keys| {
+            keys.borrow_mut()
+                .entry(key)
+                .or_insert_with(|| JsValue::from_str(key))
+                .clone()
+        });
+        Reflect::set(target.as_ref(), &name, &value)
+            .map(|_| ())
+            .map_err(|_| JsSerializeError)
+    }
+
     fn variant_object(variant: &'static str, value: JsValue) -> Result<JsValue> {
         let object = Object::new();
-        set_field(&object, variant, value)?;
+        set_static_field(&object, variant, value)?;
         Ok(object.into())
     }
 
@@ -3375,7 +3410,7 @@ mod js_value_serde {
             key: &'static str,
             value: &T,
         ) -> Result<()> {
-            set_field(&self.object, key, value.serialize(&JsSerializer)?)
+            set_static_field(&self.object, key, value.serialize(&JsSerializer)?)
         }
 
         fn end(self) -> Result<JsValue> {

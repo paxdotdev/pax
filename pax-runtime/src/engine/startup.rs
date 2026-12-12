@@ -29,6 +29,7 @@ const BACKGROUND_EFFECT_LIMIT: usize = 2048;
 
 #[derive(Default)]
 pub(crate) struct Startup {
+    pub(super) retain_scroller_layers: bool,
     profile: Option<StartupProfile>,
     // Kept separate while service owns the report, so nested callbacks can record
     // phases without holding a Startup borrow across application code.
@@ -567,10 +568,17 @@ impl PaxEngine {
             self.root_expanded_node.is_none(),
             "enable before mounting the root"
         );
-        *self.runtime_context.startup.borrow_mut() = Startup {
-            active: true,
-            ..Default::default()
-        };
+        *self.runtime_context.startup.borrow_mut() = Startup::pending();
+    }
+
+    /// Keep existing physical layers when a new isolated scroller mounts
+    /// earlier in WebGPU traversal. For hosts with local stacking inside each
+    /// scroller. Call after enabling resumable startup, before mounting.
+    pub fn retain_startup_scroller_layers(&self) {
+        self.runtime_context
+            .startup
+            .borrow_mut()
+            .retain_scroller_layers = true;
     }
 
     pub fn startup_pending(&self) -> bool {
@@ -842,9 +850,10 @@ impl PaxEngine {
             .live_mounts
             .take()
             .expect("active mount frontier");
-        live.begin_grant();
+        let grant = live.begin_grant(scope);
         let mounted = live.counts.mounted;
         let conditional_units = live.counts.conditional_units;
+        let prior_maintenance = live.counts.maintenance;
         let mut pending = true;
         loop {
             #[cfg(feature = "profiling")]
@@ -882,14 +891,15 @@ impl PaxEngine {
                     .or_else(|| state.stack.pop_back())
                     .or_else(|| state.deferred.pop_front())
             };
-            let action = live.step(ctx, incoming, scope);
+            let action = live.step(ctx, incoming, grant);
 
             #[cfg(feature = "profiling")]
             let maintenance = matches!(action, SelectionUnit::Maintenance);
             match action {
+                SelectionUnit::Deferred => break,
                 SelectionUnit::Empty => {
                     // A foreground tick may expose more children of the last attachment.
-                    pending = scope == MountScope::All
+                    pending = scope != MountScope::Viewport
                         || ctx.startup.borrow().awaiting_background_settlement
                         || (live.len() > 0 && live.needs_first_observation());
                     break;
@@ -926,7 +936,9 @@ impl PaxEngine {
         }
         if live.counts.mounted > mounted {
             live.counts.grants_with_mount += 1;
-        } else if live.counts.conditional_units == conditional_units {
+        } else if live.counts.conditional_units == conditional_units
+            && live.counts.maintenance > prior_maintenance
+        {
             live.counts.slices_all_maintenance += 1;
         }
         ctx.startup.borrow_mut().live_mounts = Some(live);
@@ -934,12 +946,13 @@ impl PaxEngine {
     }
     /// Admit a batch before an ordinary tick. That tick settles its effects and
     /// runs lifecycle handlers on the mounted tree. Return whether more work exists.
+    /// During recent scroll input a grant may yield with distant mounts still pending.
     pub fn service_background_mounts(
         &mut self,
         budget_ms: f64,
         now_ms: impl FnMut() -> f64,
     ) -> bool {
-        self.service_mounts(MountScope::All, budget_ms, now_ms)
+        self.service_mounts(MountScope::Background, budget_ms, now_ms)
     }
 
     /// During the authored loader exit, use ordinary priority so mounting a distant
@@ -954,7 +967,7 @@ impl PaxEngine {
         if nearby_only {
             return self.service_mounts(MountScope::Viewport, budget_ms, now_ms);
         }
-        if !self.service_mounts(MountScope::All, budget_ms, now_ms) {
+        if !self.service_mounts(MountScope::Loader, budget_ms, now_ms) {
             return false;
         }
         let ctx = &self.runtime_context;
@@ -1344,6 +1357,13 @@ fn drain_startup_effects(
 }
 
 impl Startup {
+    pub(super) fn pending() -> Self {
+        Self {
+            active: true,
+            ..Default::default()
+        }
+    }
+
     pub(crate) fn is_prioritizing(&self) -> bool {
         self.active && (!self.viewport_published || self.settling_viewport)
     }
@@ -3026,6 +3046,122 @@ mod tests {
         assert_eq!((&ordinary.0, &ordinary.1), (&indexed.0, &indexed.1));
         #[cfg(feature = "profiling")]
         assert_eq!(indexed, run(true, true));
+    }
+
+    #[test]
+    fn remote_grants_yield_and_reselect_the_pending_frontier() {
+        use crate::engine::surface_preparation::PreparationHost;
+        use crate::engine::surface_scheduling::{CoverageRect, HostObservation};
+
+        fn observe(engine: &PaxEngine, at: f64, left: f64, y: f64, input: bool) {
+            let ctx = &engine.runtime_context;
+            ctx.startup
+                .borrow_mut()
+                .live_mounts
+                .as_mut()
+                .unwrap()
+                .frozen_time = Some(at);
+            let bounds = CoverageRect {
+                left,
+                top: 0.,
+                right: left + 6000.,
+                bottom: 240.,
+            };
+            let offset = [0., y];
+            let host = PreparationHost {
+                geometry: HostObservation {
+                    id: 1000,
+                    parent: None,
+                    bounds,
+                    visible: bounds,
+                    viewport: [6000., 240.],
+                    offset,
+                    basis: [1., 0., 0., 1.],
+                    projection: None,
+                    active: true,
+                },
+                content: [6000., 4000.],
+                content_origin: [0.; 2],
+                intermediate_clip: None,
+            };
+            if input {
+                engine.mount_scroll_intent(Some(1000), 0., 10.);
+            }
+            engine.observe_mount_hosts(
+                at,
+                [left, 0., bounds.right, 240.],
+                &std::collections::BTreeMap::from([(1000, host)]),
+                &[(1000, offset)],
+                250.,
+            );
+        }
+        fn grant(engine: &mut PaxEngine) -> bool {
+            let mut steps = 0.;
+            let pending = engine.service_background_mounts(100., || {
+                steps += 1.;
+                steps
+            });
+            assert!(steps < 100., "a remote-only grant should yield, not spin");
+            pending
+        }
+
+        enum Resume {
+            Exposed,
+            Paused,
+            Continuous,
+        }
+        for resume in [Resume::Exposed, Resume::Paused, Resume::Continuous] {
+            let mut engine = new_engine();
+            engine.hold_presentation();
+            let root = engine.mount_root_component(component(
+                (0..4)
+                    .map(|i| box_at(3000. + 400. * i as f64, vec![]) as Rc<dyn InstanceNode>)
+                    .collect(),
+            ));
+            assert!(reach_checkpoint(&mut engine).pending);
+            assert!(engine.begin_background_mounting());
+            engine.enable_indexed_mounts(0.);
+            engine.prioritize_background_owners();
+            engine.publish_presentation();
+            let children = root.children.get();
+            // Both the root and every pending owner are outside this camera.
+            observe(&engine, 0., 12000., 0., false);
+            observe(&engine, 10., 12000., 10., true);
+            assert!(grant(&mut engine));
+            engine.tick();
+            assert!(grant(&mut engine));
+            assert!(engine.has_runnable_background_mount());
+            assert_eq!(engine.background_counts()[4] as usize, children.len());
+            assert!(children.iter().all(|n| n.attached.get() == 0));
+            match resume {
+                Resume::Exposed => {
+                    // A camera change can promote the work even under live input.
+                    observe(&engine, 20., 0., 20., true);
+                    grant(&mut engine);
+                }
+                Resume::Paused => {
+                    // Offset samples alone must not extend the input window.
+                    observe(&engine, 110., 12000., 20., false);
+                    grant(&mut engine);
+                }
+                Resume::Continuous => {
+                    for (at, y) in [(90., 20.), (170., 30.), (250., 40.)] {
+                        observe(&engine, at, 12000., y, true);
+                        assert!(grant(&mut engine));
+                        assert!(children.iter().all(|n| n.attached.get() == 0));
+                    }
+                    observe(&engine, 260., 12000., 50., true);
+                    assert!(grant(&mut engine));
+                    assert_eq!(children.iter().filter(|n| n.attached.get() == 1).count(), 1);
+                    // A full loader grant must still drain distant work.
+                    engine.service_loader_mounts(1., false, || 0.);
+                }
+            }
+            engine.tick();
+            assert!(children.iter().all(|n| n.attached.get() == 1));
+            assert!(!grant(&mut engine));
+            assert!(!engine.startup_pending());
+        }
     }
 
     #[test]

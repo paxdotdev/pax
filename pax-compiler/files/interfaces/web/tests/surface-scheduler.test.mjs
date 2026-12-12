@@ -428,6 +428,37 @@ test('reverse buffer is funded before forward demand and materializes the new ex
     assert.ok(result.plans.get(1).surfaces[2].replayPriority > 1);
 });
 
+test('a mounted shelf can use spare backing without getting the incoming first draw', () => {
+    const prepare = (now, y, mounted, retainOverlap) => ({
+        version: 1, now, mounted, retainOverlap, viewport: [0,0,100,100], hosts: [
+            {id: 1, parent: null, bounds: [0,0,100,100], viewport: [100,100], content: [100,3000],
+                offset: [0,y], observed: [0,y], basis: [1,0,0,1], active: true, geometry: 'page'},
+            {id: 2, parent: 1, bounds: [0,920-y,100,960-y], viewport: [100,40], content: [300,40],
+                offset: [0,0], observed: [0,0], basis: [1,0,0,1], active: false, geometry: 'shelf'},
+        ],
+    });
+    const schedule = {version: 2, now: 10, capacity: 64,
+        resources: {viewportPixels: 10000, unreleasedPixels: 0}, candidates: [
+            {id: 'page', owner: 1, rect: [0,166,100,266], retained: true, ready: true, pixels: 10000},
+            {id: 'strip', owner: 2, rect: [0,0,100,40], retained: false, ready: false, pixels: 4000},
+            {id: 'side', owner: 2, rect: [100,0,200,40], retained: false, ready: false, pixels: 4000},
+        ]};
+    for (const [mounted, enabled] of [[false, true], [true, false], [true, true]]) {
+        const [, hosts, decision] = sharedSurfaceDecisions([
+            prepare(0, 150, mounted, enabled), prepare(10, 166, mounted, enabled), schedule,
+        ]);
+        assert.deepEqual(decision.admitted, mounted && enabled ? [0,1] : [0]);
+        assert.equal(decision.incomingFirstDraw, null);
+        if (mounted && enabled) {
+            assert.deepEqual(hosts.find(h => h.id === 2).prepared, [0,0,100,40]);
+            const result = materializeSurfaceSchedule(
+                schedule.candidates.map(c => candidate(c.id, c.owner, 0)), decision);
+            assert.ok(result.plans.get(1).surfaces[0].replayPriority <= 0);
+            assert.ok(result.plans.get(2).surfaces[0].replayPriority > 1);
+        }
+    }
+});
+
 test('nested ready reverse surfaces borrow beyond the optional allowance before far forward work',()=>{
     const prepare=(now,y)=>({version:1,now,viewport:[0,0,100,100],hosts:[
         {id:1,parent:null,bounds:[0,0,100,100],visible:[0,0,100,100],viewport:[100,100],
