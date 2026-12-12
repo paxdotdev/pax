@@ -11,7 +11,7 @@ import json
 import shutil
 import time
 from io import BytesIO
-from itertools import pairwise
+from itertools import groupby, pairwise
 from math import ceil, floor
 from pathlib import Path
 from urllib.parse import urljoin
@@ -27,19 +27,67 @@ FILM = (640, 380)
 SWEEP = [513, 1026, 1539, 2052, 2564, 3077, 3590, 4103, 4310, 2564]
 OFFSETS_MS = [0, 48, 96, 144, 192, 240, 288, 336, 384, 450]
 COMPOUND_INTERVAL_MS = 36
+SUSTAINED_GESTURES = ("sustained", "sustained-full")
+COMPOUND_GESTURES = ("compound", "compound-coverage", *SUSTAINED_GESTURES)
+COMPOUND_SHELVES = 84
+
+# The loader enables input when it hides the overlay. Waiting for the app
+# promise would also wait for shelves well outside the first viewport.
+OBSERVE_REVEAL = """{
+    const observer = new MutationObserver(records => {
+        for (const {target} of records) {
+            if (target.matches('.pax-loading-host > .pax-loading-overlay') && target.hidden === true) {
+                window.scrollBenchmarkReveal = {overlay:target, hiddenAt:performance.now()};
+                observer.disconnect();
+                break;
+            }
+        }
+    });
+    observer.observe(document, {subtree:true, attributes:true, attributeFilter:['hidden']});
+}"""
+
+BEFORE_FIRST_WHEEL = """() => {
+    const {overlay, hiddenAt} = window.scrollBenchmarkReveal;
+    const {outer, measure} = window.scrollBenchmark;
+    if (!overlay.isConnected || overlay.parentElement !== outer.closest('.pax-loading-host')
+        || overlay.hidden !== true || overlay.getClientRects().length || outer.scrollTop !== 0) {
+        throw Error('Expected the hidden Paxflix loader and an unscrolled viewport before input');
+    }
+    const live = measure(2);
+    if (!live) throw Error('Missing shelf hosts before the first wheel');
+    return {loaderHiddenAt:hiddenAt, measuredAt:performance.now(), live};
+}"""
+
+# All shelf hosts can exist while their cards are still being mounted.
+# Match PaxEngine::background_counts and keep the counters for offline checks.
+DRAINED = """() => {
+    // Queue counts can transiently reach zero during the last mount.
+    // The full-window route exposes paxApp once init_web has resolved.
+    if (!window.paxApp) return false;
+    const counts = window.chassis?.background_counts?.();
+    if (counts?.length !== 6) throw Error('Expected Pax background mount counts');
+    if (counts.slice(3).some(Boolean)) return false;
+    if (scrollBenchmark.outer.scrollTop !== 0) throw Error('Expected an unscrolled viewport');
+    return {at:performance.now(), appMounted:true, counts:Array.from(counts)};
+}"""
 
 # The ruler scrolls on Chrome's compositor. Reading scrollTop on the main thread
 # alone cannot tell us which shelf appears in a captured frame.
-SETUP = """minimumShelves => {
+SETUP = """({minimumShelves, visualOnly}) => {
     const outer = [...document.querySelectorAll('.scroller-container')]
         .find(e => e.scrollHeight - e.clientHeight >= 4310);
     if (!outer || outer.scrollTop !== 0) return false;
-    const rails = [...outer.querySelectorAll('.scroller-container')]
-        .filter(e => e.scrollWidth > e.clientWidth + 150)
-        .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+    const shelfRails = minimum => {
+        const rails = [...outer.querySelectorAll('.scroller-container')]
+            .filter(e => e.scrollWidth > e.clientWidth + 150)
+            .sort((a,b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top);
+        return rails.length >= minimum && rails.every(e => e.querySelector('[data-role=scroller-canvas-host]'))
+            ? rails : null;
+    };
     const capture = document.querySelector('[data-pax-private-tiles]')?.paxCapture;
-    if (rails.length < minimumShelves || !capture || rails.some(e => !e.querySelector('[data-role=scroller-canvas-host]'))) return false;
-    const clip = outer.getBoundingClientRect();
+    const initial = shelfRails(minimumShelves);
+    if (visualOnly && capture) throw Error('Unexpected Pax surface trace in visual-only run');
+    if (!initial || (!visualOnly && !capture)) return false;
     const ruler = document.createElement('canvas');
     ruler.width = 20;
     ruler.height = outer.scrollHeight;
@@ -55,18 +103,29 @@ SETUP = """minimumShelves => {
         ctx.fillRect(0,y,20,8);
     }
     outer.append(ruler);
-    window.scrollBenchmark = {outer, capture};
-    return {top:clip.top, bottom:clip.bottom, maxScroll:outer.scrollHeight - outer.clientHeight,
-        rulerX:ruler.getBoundingClientRect().left, rulerTop:ruler.getBoundingClientRect().top,
-        rails:rails.map(e => {
-            const box = e.getBoundingClientRect();
-            const host = e.querySelector('[data-role=scroller-canvas-host]');
-            // Mirrors movie_shelf.pax's ten-card rail and 16px gaps.
-            const width = (e.clientHeight - 36) / .75;
-            const gutter = (e.scrollWidth - (width + 16) * 10 + 16) / 2;
-            return {owner:host.dataset.scrollerId, top:box.top, height:e.clientHeight,
-                    x:box.left + gutter, width};
-        })};
+    // Measure again after a reveal run without adding another ruler or
+    // scrolling back. Express all positions in the original coordinate space.
+    const geometry = rails => {
+        if (!outer.isConnected || ruler.parentElement !== outer) throw Error('Paxflix scroller replaced');
+        const clip = outer.getBoundingClientRect(), dy = outer.scrollTop;
+        const strip = ruler.getBoundingClientRect();
+        return {top:clip.top, bottom:clip.bottom, maxScroll:outer.scrollHeight - outer.clientHeight,
+            rulerX:strip.left, rulerTop:strip.top + dy,
+            rails:rails.map(e => {
+                const box = e.getBoundingClientRect();
+                const host = e.querySelector('[data-role=scroller-canvas-host]');
+                // Mirrors movie_shelf.pax's ten-card rail and 16px gaps.
+                const width = (e.clientHeight - 36) / .75;
+                const gutter = (e.scrollWidth - (width + 16) * 10 + 16) / 2;
+                return {owner:host.dataset.scrollerId, top:box.top + dy, height:e.clientHeight,
+                        x:box.left + gutter, width};
+            })};
+    };
+    window.scrollBenchmark = {outer, capture, measure(minimum) {
+        const rails = shelfRails(minimum);
+        return rails && geometry(rails);
+    }};
+    return geometry(initial);
 }"""
 
 
@@ -94,6 +153,55 @@ def reference_settings(geometry, entrances, chrome, gpu, inputs):
     return {"version":2, "viewport":list(VIEW), "film":list(FILM), "dpr":2,
             "cardEntrances":entrances, "chrome":chrome, "gpu":gpu, "inputs":inputs,
             "geometry":{**geometry, "rails":rails}}
+
+
+def require_catalog(geometry, *, archived=False):
+    count = len(geometry["rails"])
+    # Older films carry their own geometry and reference images. Never mix
+    # those references into a fresh recording of the longer catalog.
+    if count != COMPOUND_SHELVES and not (archived and count == 42):
+        raise ValueError(f"Expected all {COMPOUND_SHELVES} shelves in the layout or reference atlas, got {count}")
+
+
+def reveal_owners(reference, measured, *, full=False):
+    """Map mounted owners to their exact atlas slots, allowing gaps during mounting."""
+    expected, live = reference["rails"], measured["rails"]
+    if full and len(live) != len(expected):
+        raise ValueError("Reveal requires a complete final layout matching the reference atlas")
+    if not full and not 2 <= len(live) < len(expected):
+        raise ValueError("Reveal requires a partial set of mounted shelves before scrolling")
+    if {**measured, "rails":expected} != reference:
+        raise ValueError("Reveal viewport, scroll range or ruler differs from the reference layout")
+    # Adding scrollTop back to a scrolled DOMRect introduces subpixel rounding.
+    # Only the final vertical position undergoes this conversion.
+    tolerance = .002 if full else 0
+    owners = {}
+    for rail in live:
+        owner = rail.get("owner")
+        if not owner or owner in owners.values():
+            raise ValueError(f"Missing or duplicate shelf owner during reveal: {owner}")
+        slots = [i for i, r in enumerate(expected) if abs(r["top"] - rail["top"]) <= tolerance
+                 and all(r[k] == rail[k] for k in ("height", "x", "width"))]
+        if len(slots) != 1 or slots[0] in owners:
+            raise ValueError(f"Unmatched or duplicate shelf position during reveal: {rail}")
+        owners[slots[0]] = owner
+    if any(i not in owners and r["top"] < reference["bottom"] and r["top"] + r["height"] > reference["top"]
+           for i, r in enumerate(expected)):
+        raise ValueError("Missing shelf in the initial viewport during reveal")
+    return owners
+
+
+def verified_reveal_geometry(reference, reveal, first_wheel, *, archived=False):
+    """Use only the owners measured in this run, with the verified reference coordinates."""
+    require_catalog(reference, archived=archived)
+    if not 0 <= reveal["loaderHiddenAt"] <= reveal["measuredAt"] <= first_wheel <= reveal["verifiedAt"]:
+        raise ValueError("Invalid reveal or first wheel timing")
+    setup = reveal_owners(reference, reveal["setup"])
+    live = reveal_owners(reference, reveal["live"])
+    final = reveal_owners(reference, reveal["final"], full=True)
+    if not setup.items() <= live.items() <= final.items():
+        raise ValueError("A shelf owner changed position or disappeared during reveal")
+    return {**reference, "rails":[{**r, "owner":final[i]} for i, r in enumerate(reference["rails"])]}
 
 
 def reference_poses(geo):
@@ -133,39 +241,133 @@ async def capture_references(page, root, settings):
     save(root / "atlas.json", {"settings":settings, "shelvesByPose":poses})
 
 
+def coverage_steps(geometry, steps, unit):
+    """Avoid recurring Chrome screencast gaps at barely clipped shelf bottoms."""
+    def shelf_sets(pose):
+        visible = {i for i, rail in enumerate(geometry["rails"], 1)
+                   if rail["top"] - pose < geometry["bottom"]
+                   and rail["top"] + rail["height"] - pose > geometry["top"]}
+        return visible, {shelf for shelf, _ in crops(geometry, pose)}
+
+    adjusted = steps.copy()
+    for i, (pose, offset, phase) in enumerate(steps):
+        if not any(0 < r["top"] + r["height"] - pose - geometry["top"] <= 12 for r in geometry["rails"]):
+            continue
+        # Move only this absolute target. A turn, endpoint or collapsed wheel
+        # would change the gesture, even if the same shelves remained visible.
+        target = pose - unit
+        before = steps[i-1][0] if i else 0
+        after = steps[i+1][0] if i+1 < len(steps) else pose
+        if not (before < target < pose < after or after < target < pose < before):
+            raise ValueError(f"Coverage adjustment would change the wheel sequence at step {i+1}")
+        if shelf_sets(pose) != shelf_sets(target):
+            raise ValueError(f"Coverage adjustment would change visible or scoreable shelves at step {i+1}")
+        adjusted[i] = (target, offset, phase)
+    return adjusted
+
+
 def gesture_steps(gesture, geometry):
     if gesture == "sweep":
         return [(p, t, "forward" if i < len(SWEEP) - 1 else "return")
                 for i, (p, t) in enumerate(zip(SWEEP, OFFSETS_MS))]
     height = geometry["bottom"] - geometry["top"]
     unit = max(1, floor(height * .02))
+    # Keep the original route for comparisons. On the full route, split the
+    # additional travel evenly around each glide so the upper turn stays put.
+    extra = 13 if gesture == "sustained-full" else 0
     steps = []
     pose = 0
     phases = [("slow", [1] * 20), ("medium", [3] * 9), ("fast", [10] * 5),
-              ("very-fast", [48] * 22)]
+              ("very-fast", [48] * (22 + 2 * extra))]
     glide = [36, 24, 12, 6, 3, 2, 2, 3, 6, 12, 24, 36]
     for cycle in (1, 2):
         for direction, sign in (("back", -1), ("forward", 1)):
             leg = f"{direction}-{cycle}"
-            phases.extend([(f"{leg}-vfast-in", [48 * sign] * 8),
+            phases.extend([(f"{leg}-vfast-in", [48 * sign] * (8 + extra)),
                            (f"{leg}-glide", [d * sign for d in glide]),
-                           (f"{leg}-vfast-out", [48 * sign] * 9)])
+                           (f"{leg}-vfast-out", [48 * sign] * (9 + extra))])
     for phase, strides in phases:
         for stride in strides:
             pose += stride * unit
             steps.append((pose, len(steps) * COMPOUND_INTERVAL_MS, phase))
     if any(p <= 0 or p >= geometry["maxScroll"] for p, _, _ in steps):
         raise ValueError("The compound gesture needs more scroll range to reverse before the bottom")
+    if gesture == "sustained-full":
+        require_catalog(geometry)
+        if not any(s == COMPOUND_SHELVES for s, _ in crops(geometry, pose)):
+            raise ValueError("The full gesture must reach the final shelf before reversing")
+    if gesture == "compound-coverage":
+        return coverage_steps(geometry, steps, unit)
     return steps
 
 
-async def record(url, out, entrances, references, gesture="sweep", cadence="120"):
+def sustained_inputs(steps):
+    """Replace each phase with one Chrome gesture of the same nominal speed and distance."""
+    previous = 0
+    for phase, group in groupby(steps, key=lambda step: step[2]):
+        targets = list(group)
+        pose = targets[-1][0]
+        delta = pose - previous
+        speed = round(1000 * abs(delta) / (COMPOUND_INTERVAL_MS * len(targets)))
+        yield dict(phase=phase, pose=pose, delta=delta, speed=speed)
+        previous = pose
+
+
+async def dispatch_sustained(cdp, steps, origin):
+    wheels = list(sustained_inputs(steps))
+    for w in wheels:
+        w["at"] = time.time_ns() / 1e6 - origin
+        await asyncio.wait_for(cdp.send("Input.synthesizeScrollGesture", {
+            "x":28, "y":380, "yDistance":-w["delta"], "speed":w["speed"],
+            "gestureSourceType":"mouse", "preventFling":True}), timeout=10)
+        w["completed"] = time.time_ns() / 1e6 - origin
+    return wheels
+
+
+def validate_start(start, gesture, references, visual_only=False):
+    if visual_only and gesture not in SUSTAINED_GESTURES:
+        raise ValueError("--visual-only requires --gesture sustained or sustained-full")
+    if start == "reveal" and (gesture not in COMPOUND_GESTURES or not references):
+        raise ValueError("--start reveal requires a compound or sustained --gesture and --references")
+    if start == "drained" and gesture not in COMPOUND_GESTURES:
+        raise ValueError("--start drained requires a compound or sustained --gesture")
+
+
+def verify_drained(run, *, archived=False):
+    validate_start("drained", run["gesture"], None)
+    require_catalog(run["geometry"], archived=archived)
+    snapshots = run.get("mounts") or {}
+    ready, live = snapshots.get("ready"), snapshots.get("beforeWheel")
+    for sample in (ready, live):
+        counts = sample.get("counts") if isinstance(sample, dict) else None
+        if (not isinstance(counts, list) or sample.get("appMounted") is not True or len(counts) != 6
+                or not all(type(v) is int and v >= 0 for v in counts)
+                or counts[0] == 0 or any(counts[3:])):
+            raise ValueError("Expected a mounted app and empty mount queues at setup and before input")
+    if (ready["counts"] != live["counts"]
+            or not 0 <= ready["at"] <= live["at"] <= run["wheels"][0]["at"]):
+        raise ValueError("Mount counters changed during setup or were measured outside the start window")
+
+
+def validate_cadence(run):
+    # A failed recording still saves run.json for diagnostics. Rescoring it
+    # must enforce the same clock requirement as the original capture.
+    clock = run.get("cadence") or {}
+    if run.get("requestedCadence") == "120" and clock.get("verified120Hz") is not True:
+        raise ValueError(f"120 Hz unverified during the gesture: {clock}. See run.json.")
+
+
+async def record(url, out, entrances, references, gesture="sweep", cadence="120", start="shelves",
+                 visual_only=False):
+    validate_start(start, gesture, references, visual_only)
     require_120 = cadence == "120"
     frames = []
     inputs = reference_inputs()
     if references:
         # Keep each film self-contained so --rescore also works after moving it.
         saved = json.loads((references / "atlas.json").read_text())
+        if gesture in COMPOUND_GESTURES:
+            require_catalog(saved["settings"]["geometry"])
         for pose in saved["shelvesByPose"]:
             filename = f"{int(pose)}.jpg"
             shutil.copyfile(references / filename, out / "references" / filename)
@@ -186,9 +388,28 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
                 style.textContent = '[data-pax-surface-inspector] { display: none !important; }';
                 document.head.append(style);
             }, {once: true})""")
-            await page.goto(url)
-            minimum_shelves = 42 if gesture == "compound" else 14
-            geometry = await (await page.wait_for_function(SETUP, arg=minimum_shelves, timeout=60000)).json_value()
+            minimum_shelves = COMPOUND_SHELVES if gesture in COMPOUND_GESTURES else 14
+            if start == "reveal":
+                await page.add_init_script(OBSERVE_REVEAL)
+                await page.goto(url, wait_until="domcontentloaded")
+                await page.wait_for_function("() => !!window.scrollBenchmarkReveal", timeout=60000)
+                minimum_shelves = 2
+            else:
+                await page.goto(url)
+            setup_args = {"minimumShelves":minimum_shelves, "visualOnly":visual_only}
+            geometry = await (await page.wait_for_function(SETUP, arg=setup_args, timeout=60000)).json_value()
+            if start == "drained":
+                ready = await page.wait_for_function(DRAINED, timeout=60000)
+                mounts = {"ready":await ready.json_value()}
+                geometry = await page.evaluate("n => scrollBenchmark.measure(n)", COMPOUND_SHELVES)
+                if not geometry:
+                    raise ValueError("Lost shelf hosts while draining mount queues")
+            if start == "reveal":
+                setup = geometry
+                geometry = saved["settings"]["geometry"]
+                reveal_owners(geometry, setup)
+            elif gesture in COMPOUND_GESTURES:
+                require_catalog(geometry)
             steps = gesture_steps(gesture, geometry)
             panels = []
             for frame in page.frames:
@@ -208,7 +429,8 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
                 await cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
 
             cdp.on("Page.screencastFrame", on_frame)
-            await page.evaluate("scrollBenchmark.capture.start()")
+            if not visual_only:
+                await page.evaluate("extended => scrollBenchmark.capture.start({extended})", gesture in COMPOUND_GESTURES)
             initial = await page.evaluate("""() => [...document.querySelectorAll('canvas[data-surface-generation]')]
                 .map(c => ({id:c.id, generation:c.dataset.surfaceGeneration,
                             hostSignature:c.dataset.hostSignature, key:c.dataset.tileKey}))""")
@@ -219,23 +441,48 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
             await asyncio.sleep(.14)
             origin = await page.evaluate("performance.timeOrigin")
             loop = asyncio.get_running_loop()
+            if start == "reveal":
+                # Mounting continues during screencast setup. Count live shelves
+                # again next to the first input, before starting the gesture clock.
+                reveal = await page.evaluate(BEFORE_FIRST_WHEEL)
+                reveal["setup"] = setup
+                reveal_owners(geometry, reveal["live"])
+            if start == "drained":
+                mounts["beforeWheel"] = await page.evaluate(DRAINED)
+                if not mounts["beforeWheel"]:
+                    raise ValueError("Mount queues refilled before input")
             await page.evaluate("performance.mark('paxflix-wheel-start')")
-            start = loop.time()
-            wheels = []
-            prev = 0
-            for y, offset, phase in steps:
-                await asyncio.sleep(max(0, start + offset / 1000 - loop.time()))
-                wheels.append({"pose":y, "phase":phase, "at":time.time_ns() / 1e6 - origin})
-                await cdp.send("Input.dispatchMouseEvent", {"type":"mouseWheel", "x":28, "y":380,
-                               "deltaX":0, "deltaY":y - prev})
-                prev = y
+            if gesture in SUSTAINED_GESTURES:
+                wheels = await dispatch_sustained(cdp, steps, origin)
+                prev = wheels[-1]["pose"]
+            else:
+                started = loop.time()
+                wheels = []
+                prev = 0
+                for y, offset, phase in steps:
+                    await asyncio.sleep(max(0, started + offset / 1000 - loop.time()))
+                    wheels.append({"pose":y, "phase":phase, "at":time.time_ns() / 1e6 - origin})
+                    await cdp.send("Input.dispatchMouseEvent", {"type":"mouseWheel", "x":28, "y":380,
+                                   "deltaX":0, "deltaY":y - prev})
+                    prev = y
             await page.wait_for_function("y => scrollBenchmark.outer.scrollTop === y", arg=prev, timeout=5000)
             await page.evaluate("performance.mark('paxflix-wheel-end')")
             await asyncio.sleep(.6)
             await cdp.send("Page.stopScreencast")
             cdp.remove_listener("Page.screencastFrame", on_frame)
-            capture = await page.evaluate("scrollBenchmark.capture.stop()")
+            if frames and gesture in COMPOUND_GESTURES and not visual_only:
+                # Chrome can deliver a final screencast timestamp just ahead of
+                # the page clock. Keep the trace open through that image.
+                last_frame = max(stamp for stamp, _ in frames) * 1000 - origin
+                await page.wait_for_function("t => performance.now() >= t", arg=last_frame, timeout=1000)
+            capture = {"traceDisabled":True} if visual_only else await page.evaluate("scrollBenchmark.capture.stop()")
             cadence_result = await clock.stop()
+            if start == "reveal":
+                final = await page.wait_for_function("n => scrollBenchmark.measure(n)",
+                                                     arg=COMPOUND_SHELVES, timeout=30000)
+                reveal["final"] = await final.json_value()
+                reveal["verifiedAt"] = await page.evaluate("performance.now()")
+                geometry = verified_reveal_geometry(geometry, reveal, wheels[0]["at"])
             save(out / "capture.json", capture)
             times = []
             for i, (stamp, data) in enumerate(sorted(frames)):
@@ -245,10 +492,15 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
                    "chromeMode":mode, "browserPid":browser_pid, "requestedCadence":cadence, "cadence":cadence_result,
                    "gpu":gpu, "geometry":geometry, "tracePanelsAtStart":panels,
                    "wheels":wheels, "frameTimes":times, "initialSurfaces":initial}
+            if visual_only:
+                run["visualOnly"] = True
+            if start == "reveal":
+                run.update(start=start, reveal=reveal)
+            if start == "drained":
+                run.update(start=start, mounts=mounts)
             save(out / "run.json", run)
 
-            if require_120 and not cadence_result["verified120Hz"]:
-                raise ValueError(f"120 Hz unverified during the gesture: {cadence_result}. See run.json.")
+            validate_cadence(run)
             if not references:
                 # Prepare references after the filmed gesture, on its already-warm page.
                 await capture_references(page, out / "references", settings)
@@ -439,6 +691,17 @@ def label_steps(film, steps):
             film[i]["phase"] = steps[high]["phase"]
 
 
+def trace_covers_film(film, capture, receipts):
+    # The trace can time out independently of either bounded ring. A single
+    # early submission/publication pair cannot establish coverage of the turns.
+    return (bool(film) and capture.get("startedAt") is not None
+            and capture.get("endedAt") is not None
+            and capture["startedAt"] <= film[0]["at"] <= film[-1]["at"] <= capture["endedAt"]
+            and not any(capture["overwritten"].values())
+            and not (capture.get("admission") or {}).get("dropped")
+            and any("submitted" in r and "published" in r for r in receipts))
+
+
 def compound_report(run, capture, film, areas):
     steps = [{"pose":0, "phase":"initial"}, *run["wheels"]]
     label_steps(film, steps)
@@ -511,13 +774,12 @@ def compound_report(run, capture, film, areas):
     reversal_covered = bool(reversals) and all(t["covered"] for t in reversals)
     receipts = tile_receipts(run, capture)
     unscored = sum(bits.count(None) for f in film for bits in f["shelves"].values())
-    trace_complete = not any(capture["overwritten"].values()) and any(
-        "submitted" in r and "published" in r for r in receipts)
+    trace_complete = trace_covers_film(film, capture, receipts)
     complete = (len(observed) == len(film) and reversal_covered and trace_complete and not unscored
                 and all(v["entryCovered"] for v in visits)
                 and all(p["sampledSteps"] == p["plannedSteps"] and p["viewportHeightsPerSecond"] is not None
                         for p in phases.values()))
-    return {"gesture":"compound", "status":"complete" if complete else "incomplete",
+    return {"gesture":run.get("gesture", "compound"), "status":"complete" if complete else "incomplete",
             "cardEntrances":run["cardEntrances"], "coverage":{"sampledFrames":len(film),
             "decodedFrames":sum(f["pose"] is not None for f in film), "attributedFrames":len(observed),
             "reversalCovered":reversal_covered, "reversals":reversals,
@@ -526,16 +788,297 @@ def compound_report(run, capture, film, areas):
             "phases":phases, "visits":visits, "tileReceipts":receipts}
 
 
+def poster_scores(im, geo, pose, reference_crop, compound):
+    shelves = {}
+    for shelf, roi in crops(geo, pose):
+        try:
+            recognizable = matches(im[roi], reference_crop(pose, shelf, roi))
+        except IndistinctReference:
+            if not compound:
+                raise
+            recognizable = None
+        shelves.setdefault(shelf, []).append(recognizable)
+    return shelves
+
+
+def ruler_table(geo, band):
+    """Reuse overlapping rows of the benchmark's exact integer-pose patterns."""
+    height = band.stop - band.start
+    table = np.empty((int(geo["maxScroll"]) + 1, height), np.float32)
+    # Leave four rows of halo at each edge for Lanczos. A film row shifts
+    # the ruler by two CSS pixels, so cover even and odd offsets separately.
+    count = FILM[1] - 8 - height + 1
+    for parity in (0, 1):
+        for start in range(parity, len(table), 2 * count):
+            strip = ruler_pattern(geo, start + 2 * (band.start - 4))[4:-4]
+            target = table[start:start + 2 * count:2]
+            target[:] = np.lib.stride_tricks.sliding_window_view(strip, height)[:len(target)]
+    return table
+
+
+def consensus(alternatives):
+    """Keep a shelf only when every plausible position gives the same four decisions."""
+    scores, uncertain = {}, []
+    for shelf in sorted(set().union(*alternatives)):
+        answers = [s.get(shelf) for s in alternatives]
+        first = answers[0]
+        if first and len(first) == 4 and None not in first and all(a == first for a in answers):
+            scores[shelf] = first
+        else:
+            uncertain.append(shelf)
+    return scores, uncertain
+
+
+def sustained_film(out, run, band, reference_crop):
+    geo = run["geometry"]
+    table = ruler_table(geo, band[0])
+    diff = np.empty_like(table)
+    film = []
+    for i, at in enumerate(run["frameTimes"]):
+        im = image(out / "frames" / f"{i}.jpg")
+        np.subtract(table, im[band].mean(axis=(1, 2)), out=diff)
+        np.abs(diff, out=diff)
+        errors = diff.mean(axis=1)
+        p = int(errors.argmin())
+        f = dict(frame=i, at=at, pose=None, poses=[], shelves={}, uncertain=[])
+        film.append(f)
+        poses = np.flatnonzero(errors <= max(3, 3 * errors[p])).tolist()
+        # A nonlocal match cannot establish the position or even the visible shelves.
+        if errors[p] >= 15 or poses[-1] - poses[0] > 4:
+            continue
+        f.update(pose=p, poses=poses)
+        decisions = [poster_scores(im, geo, y, reference_crop, True) for y in poses]
+        f["shelves"], f["uncertain"] = consensus(decisions)
+    return film
+
+
+def sustained_path(run):
+    phases, turns = {}, [(0, 0)]
+    previous_delta, distance, pose, completed = 0, 0, 0, 0
+    expected = sustained_inputs(gesture_steps(run.get("gesture", "sustained"), run["geometry"]))
+    for plan, wheel in zip(expected, run["wheels"], strict=True):
+        if not plan.items() <= wheel.items() or not completed <= wheel["at"] < wheel["completed"]:
+            raise ValueError(f"Unexpected sustained input during {plan['phase']}")
+        if previous_delta * wheel["delta"] < 0:
+            turns.append((distance, pose))
+        end = distance + abs(wheel["delta"])
+        phases[wheel["phase"]] = dict(start=distance, end=end, leg=len(turns)-1, speed=plan["speed"])
+        distance, pose = end, wheel["pose"]
+        previous_delta, completed = wheel["delta"], wheel["completed"]
+    return turns + [(distance, pose)], phases
+
+
+def align_sustained(film, turns):
+    # Distance along the planned path is monotone across reversals. Constrain
+    # each frame by both neighbours, without inferring pose from input time.
+    for f in film:
+        f["distances"] = sorted({d + abs(p - a)
+                                 for (d, a), (_, b) in pairwise(turns)
+                                 for p in f["poses"] if min(a, b) <= p <= max(a, b)})
+    for frames, sign in ((film, 1), (reversed(film), -1)):
+        bound = 0 if sign == 1 else turns[-1][0]
+        for f in frames:
+            if not f["poses"]:
+                continue
+            valid = [d for d in f["distances"] if sign * (d - bound) >= 0]
+            if not valid:
+                raise ValueError(f"No ordered ruler alignment at frame {f['frame']}")
+            f["distances"] = valid
+            bound = valid[0 if sign == 1 else -1]
+
+
+def sustained_visits(geo, turns, phases):
+    """Enumerate every planned scoreable interval, including completely unsampled visits."""
+    scoreable = [{s for s, _ in crops(geo, p)} for p in range(max(p for _, p in turns) + 1)]
+    active, visits = {}, []
+    for (start, a), (end, b) in pairwise(turns):
+        for d in range(start, end + 1):
+            pose = a + (d - start) * (1 if b > a else -1)
+            present = scoreable[pose]
+            for shelf in sorted(present - active.keys()):
+                name = next(k for k, phase in phases.items() if phase["end"] >= d)
+                visit = dict(shelf=shelf, phase=name if d else "initial", leg=phases[name]["leg"],
+                             entryPose=pose, start=d)
+                visits.append(visit)
+                active[shelf] = visit
+            for shelf in active.keys() - present:
+                active.pop(shelf)["end"] = d - 1
+    for visit in active.values():
+        visit["end"] = turns[-1][0]
+    return visits
+
+
+def measure_sustained(geo, film, visits):
+    prior = {}
+    for visit in visits:
+        shelf, start, end = (visit[k] for k in ("shelf", "start", "end"))
+        previous = prior.get(shelf)
+        prior[shelf] = visit
+        possible = [f for f in film if any(start <= d <= end for d in f["distances"])]
+        samples = [f for f in possible if min(f["distances"]) >= start
+                   and max(f["distances"]) <= end and shelf in f["shelves"]]
+        complete = [f["frame"] for f in samples if all(f["shelves"][shelf])]
+        visit.update(first=previous is None, entryFrame=None, onEntry=None, gapMs=None,
+                     samples=len(samples), badSamples=len(samples) - len(complete),
+                     firstComplete=complete[0] if complete else None, exitFrame=None,
+                     priorCorrectFrame=None, priorCorrectReturn=False)
+        if previous is not None:
+            # A clipped edge can remain visible after it stops being scoreable.
+            # Require a full exit in this absence and an earlier all-four match.
+            rail = geo["rails"][shelf - 1]
+            exits = [f["frame"] for f in film if f["distances"]
+                     and previous["end"] < min(f["distances"]) and max(f["distances"]) < start
+                     and all(rail["top"] - p >= geo["bottom"]
+                             or rail["top"] + rail["height"] - p <= geo["top"] for p in f["poses"])]
+            if exits:
+                visit["exitFrame"] = exits[-1]
+                correct = [f["frame"] for f in film[:exits[-1]]
+                           if shelf in f["shelves"] and all(f["shelves"][shelf])]
+                if correct:
+                    visit.update(priorCorrectFrame=correct[-1], priorCorrectReturn=True)
+        if not possible:
+            visit["reason"] = "no sample"
+            continue
+        # Never substitute a later clear sample for an uncertain entry.
+        entry = possible[0]
+        i = entry["frame"]
+        visit.update(entryFrame=i, sampledPose=entry["pose"])
+        prev = film[i-1] if i else None
+        if prev and prev["distances"]:
+            visit["gapMs"] = round(entry["at"] - prev["at"], 3)
+        if entry not in samples:
+            visit["reason"] = "ambiguous position or crop"
+        elif not start and (i or entry["distances"] != [0]):
+            visit["reason"] = "initial position missing"
+        elif start and (not prev or not prev["distances"] or max(prev["distances"]) >= start):
+            visit["reason"] = "no unambiguous predecessor"
+        else:
+            visit["onEntry"] = entry["shelves"][shelf]
+
+
+def sustained_turns(film, turns):
+    reversals = []
+    for d, pose in turns[1:-1]:
+        hits = [f["frame"] for f in film if f["distances"] == [d]]
+        before = [f for f in film if f["distances"] and max(f["distances"]) < d]
+        after = [f for f in film if f["distances"] and min(f["distances"]) > d]
+        row = dict(target=pose, exactFrames=hits, covered=False)
+        if before and after:
+            left, right = before[-1], after[0]
+            span = film[left["frame"]:right["frame"]+1]
+            nearest = min((f for f in span if f["poses"]), key=lambda f: abs(f["pose"] - pose))
+            gaps = [b["at"] - a["at"] for a, b in pairwise(span)]
+            row.update(beforeFrame=left["frame"], afterFrame=right["frame"], nearest=nearest["pose"],
+                       bracketMs=round(right["at"] - left["at"], 3), maxGapMs=round(max(gaps), 3),
+                       covered=bool(hits) and all(f["distances"] == [d] for f in span[1:-1]))
+        reversals.append(row)
+    return reversals
+
+
+def sustained_report(run, capture, film):
+    if any(b["at"] <= a["at"] for a, b in pairwise(film)):
+        raise ValueError("Sustained frames require strictly increasing timestamps")
+    geo = run["geometry"]
+    turns, phases = sustained_path(run)
+    align_sustained(film, turns)
+    visits = sustained_visits(geo, turns, phases)
+    measure_sustained(geo, film, visits)
+    decoded = [f for f in film if f["distances"]]
+    for phase in phases.values():
+        # Exclude holds at phase boundaries from sampled motion.
+        moving = [f for f in decoded if phase["start"] < min(f["distances"])
+                  and max(f["distances"]) < phase["end"]]
+        phase["interiorFrames"] = len(moving)
+        if len(moving) >= 2 and max(moving[0]["distances"]) < min(moving[-1]["distances"]):
+            a, b = moving[0], moving[-1]
+            scale = 1000 / ((geo["bottom"] - geo["top"]) * (b["at"] - a["at"]))
+            phase["viewportHeightsPerSecond"] = [
+                round((min(b["distances"]) - max(a["distances"])) * scale, 2),
+                round((max(b["distances"]) - min(a["distances"])) * scale, 2)]
+
+    def entries(group):
+        scored = [v for v in group if v["onEntry"] is not None]
+        return dict(total=len(group), scored=len(scored), misses=sum(not all(v["onEntry"]) for v in scored))
+
+    # A missing or truncated trace must never downgrade a traced run to a
+    # visual control. Require independent opt-in in both recording files.
+    visual_only = run.get("visualOnly") is True
+    if visual_only != (capture == {"traceDisabled":True}):
+        raise ValueError("Surface capture does not match the recorded visual-only mode")
+    receipts = [] if visual_only else tile_receipts(run, capture)
+    trace = not visual_only and trace_covers_film(film, capture, receipts)
+    gaps = [b["at"] - a["at"] for a, b in pairwise(decoded) if max(a["distances"]) < min(b["distances"])]
+    coverage = dict(sampledFrames=len(film), decodedFrames=len(decoded), traceComplete=trace,
+                    uncertainShelfSamples=sum(len(f["uncertain"]) for f in film),
+                    scoredShelfSamples=sum(len(f["shelves"]) for f in film),
+                    badShelfSamples=sum(not all(bits) for f in film for bits in f["shelves"].values()),
+                    sampledFramesWithMismatch=sum(any(not all(v) for v in f["shelves"].values()) for f in film),
+                    maxMotionSampleGapMs=round(max(gaps), 3) if gaps else None,
+                    reversals=sustained_turns(film, turns), plannedVisits=len(visits),
+                    first=entries([v for v in visits if v["first"]]),
+                    revisit=entries([v for v in visits if not v["first"]]),
+                    priorCorrectReturn=entries([v for v in visits if v["priorCorrectReturn"]]))
+    usable = ((trace or visual_only) and len(decoded) == len(film) and bool(decoded)
+              and decoded[0]["distances"] == [0] and decoded[-1]["distances"] == [turns[-1][0]]
+              and all(v["samples"] for v in visits)
+              and all("viewportHeightsPerSecond" in p for p in phases.values()))
+    status = "visual-only" if visual_only else "diagnostic"
+    return dict(gesture=run.get("gesture", "sustained"), status=status if usable else "incomplete",
+                cardEntrances=run["cardEntrances"], coverage=coverage, phases=phases,
+                visits=visits, tileReceipts=receipts)
+
+
+def save_compound_report(out, run, film, report):
+    if run.get("start") == "drained":
+        report["start"] = "drained"
+        report["coverage"]["mounts"] = run["mounts"]
+    if run.get("start") == "reveal":
+        first_wheel = run["wheels"][0]["at"]
+        reveal = run["reveal"]
+        report["start"] = "reveal"
+        report["coverage"]["reveal"] = {
+            "loaderHiddenAt":reveal["loaderHiddenAt"], "firstWheelAt":first_wheel,
+            "firstWheelAfterRevealMs":round(first_wheel - reveal["loaderHiddenAt"], 3),
+            "mountedShelves":len(reveal["live"]["rails"]), "verifiedShelves":len(run["geometry"]["rails"])}
+    save(out / "film.json", film)
+    save(out / "report.json", report)
+    print(json.dumps({k:report[k] for k in ("status", "coverage", "phases")}, indent=2))
+    if report["status"] == "incomplete":
+        kind = "sustained" if report["gesture"] in SUSTAINED_GESTURES else "compound"
+        raise ValueError(f"Incomplete {kind} capture. See per-visit coverage and observed frames in report.json.")
+
+
 def analyze(out):
     run = json.loads((out / "run.json").read_text())
+    validate_cadence(run)
+    if run.get("start") == "drained":
+        verify_drained(run, archived=True)
     capture = json.loads((out / "capture.json").read_text())
-    compound = run.get("gesture") == "compound"
+    compound = run.get("gesture") in COMPOUND_GESTURES
     if not compound and any(capture["overwritten"].values()):
         raise ValueError("Surface trace overflowed")
     geo = run["geometry"]
+    if run.get("start") == "reveal":
+        validate_start("reveal", run["gesture"], out / "references")
+        atlas = json.loads((out / "references/atlas.json").read_text())
+        first_wheel = run["wheels"][0]["at"]
+        reveal = run["reveal"]
+        if geo != verified_reveal_geometry(atlas["settings"]["geometry"], reveal, first_wheel, archived=True):
+            raise ValueError("Recorded reveal layout differs from the verified shelf positions or owners")
     x = int(geo["rulerX"]/2) + 3
     band = np.s_[int(geo["top"]/2)+20:int(geo["bottom"]/2)-20, x:x+4]
     poses = {0, *(w["pose"] for w in run["wheels"])}
+    if run.get("gesture") in SUSTAINED_GESTURES:
+        settings = json.loads((out / "references/atlas.json").read_text())["settings"]
+        expected = reference_settings(geo, run["cardEntrances"], run["chrome"], run["gpu"], settings["inputs"])
+        if run["chromeMode"] != "headless":
+            expected["chromeMode"] = run["chromeMode"]
+        if settings != expected:
+            raise ValueError("Sustained reference settings differ from the recording")
+        _, reference_crop = load_references(out / "references", geo, [0], band)
+        film = sustained_film(out, run, band, reference_crop)
+        report = sustained_report(run, capture, film)
+        return save_compound_report(out, run, film, report)
     patterns, reference_crop = load_references(out / "references", geo, poses, band)
     areas = {}
     for pose in poses:
@@ -557,24 +1100,11 @@ def analyze(out):
             continue
         if not sequence or sequence[-1] != pose:
             sequence.append(pose)
-        shelves = {}
-        for shelf, roi in crops(geo, pose):
-            try:
-                recognizable = matches(im[roi], reference_crop(pose, shelf, roi))
-            except IndistinctReference:
-                if not compound:
-                    raise
-                recognizable = None
-            shelves.setdefault(shelf, []).append(recognizable)
+        shelves = poster_scores(im, geo, pose, reference_crop, compound)
         film.append(dict(at=at, pose=pose, shelves=shelves))
     if compound:
         report = compound_report(run, capture, film, areas)
-        save(out / "film.json", film)
-        save(out / "report.json", report)
-        print(json.dumps({k:report[k] for k in ("status", "coverage", "phases")}, indent=2))
-        if report["status"] == "incomplete":
-            raise ValueError("Incomplete compound capture. See per-visit coverage and observed frames in report.json.")
-        return
+        return save_compound_report(out, run, film, report)
     save(out / "film.json", film)
     # A falling ruler pose identifies the filmed reversal even when frames are unreadable.
     decoded = [(i, f["pose"]) for i, f in enumerate(film) if f["pose"] is not None]
@@ -647,24 +1177,36 @@ async def main():
                         help="Label the served build's authored setting; does not change it")
     parser.add_argument("--rescore", type=Path, help="Recompute film.json and report.json in a saved run")
     parser.add_argument("--references", type=Path, help="Reuse a compatible run's references directory")
-    parser.add_argument("--gesture", choices=("sweep", "compound"), help="Wheel sequence (default: sweep)")
+    parser.add_argument("--gesture", choices=("sweep", *COMPOUND_GESTURES),
+                        help="Scroll gesture (default: sweep). Use sustained-full to reach all 84 shelves.")
+    parser.add_argument("--visual-only", action="store_true",
+                        help="Film sustained motion without Pax surface tracing or tile receipts")
+    parser.add_argument("--start", choices=("shelves", "reveal", "drained"),
+                        help="Wait for shelf hosts (default), loader reveal with cached references, or empty mount queues")
     parser.add_argument("--cadence", choices=("120", "native"),
                         help="Require a verified 120 Hz compositor clock (default), or use native headless cadence")
     args = parser.parse_args()
     if args.rescore:
-        if args.site or args.output or args.card_entrances or args.references or args.gesture or args.cadence:
+        if (args.site or args.output or args.card_entrances or args.references or args.gesture
+                or args.cadence or args.start or args.visual_only):
             parser.error("--rescore takes only the saved run directory")
         analyze(args.rescore)
         return
     if not args.site or not args.output:
         parser.error("recording requires a site URL and --output")
+    try:
+        validate_start(args.start, args.gesture, args.references, args.visual_only)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.references and not (args.references / "atlas.json").is_file():
         parser.error("--references requires a completed shelf reference set containing atlas.json")
     args.output.mkdir(parents=True, exist_ok=False)
     for name in ("frames", "references"):
         (args.output / name).mkdir()
-    await record(urljoin(args.site.rstrip("/")+"/", "paxflix/?pax_surface_trace=1"),
-                 args.output, args.card_entrances or "unknown", args.references, args.gesture or "sweep", args.cadence or "120")
+    route = "paxflix/" if args.visual_only else "paxflix/?pax_surface_trace=1"
+    await record(urljoin(args.site.rstrip("/")+"/", route),
+                 args.output, args.card_entrances or "unknown", args.references, args.gesture or "sweep",
+                 args.cadence or "120", args.start or "shelves", args.visual_only)
     analyze(args.output)
 
 

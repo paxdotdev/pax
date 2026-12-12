@@ -157,6 +157,35 @@ fn loader_grants_stop_at_the_nearby_frontier_without_retiring_distant_work() {
 }
 
 #[test]
+fn idle_page_lead_only_reorders_background_mounts_after_handoff() {
+    let mut scene = base();
+    scene.direction = [0, 0];
+    scene.loader = true;
+    let mut r = Rig::new(scene.clone());
+    r.entry(21, 2, 108., 139.); // both the page and the hidden shelf must move
+    r.entry(22, 3, 66., 35.); // a neighbor on an exposed shelf
+    r.entry(23, 1, 30., 278.); // another page movement in the same direction
+    r.expect(22, Tier::NestedVisible);
+    r.delete(22);
+    r.expect(21, Tier::NestedWarm);
+    scene.loader = false;
+    scene.before_gesture = true;
+    r.observe(scene.clone());
+    r.expect(23, Tier::NestedVisible);
+    r.entry(22, 3, 66., 35.);
+    r.expect(22, Tier::NestedVisible);
+    r.delete(22);
+    let demand = ViewportDemand::new(scene.clone());
+    assert_eq!(
+        demand.priority(Some(1), [30., 278., 38., 286.]).0,
+        Tier::Remote as u8
+    );
+    scene.before_gesture = false;
+    r.observe(scene);
+    r.expect(21, Tier::NestedWarm);
+}
+
+#[test]
 fn clipped_nested_bands_donation_and_partial_discovery() {
     let mut r = Rig::new(base());
     r.entry(20, 2, 20., 139.); // current shelf column, reached by page scroll alone
@@ -184,6 +213,85 @@ fn clipped_nested_bands_donation_and_partial_discovery() {
     r.job(12, &[24], 0, Status::Runnable);
     r.expect(12, Tier::Forward);
 }
+#[test]
+fn parent_motion_prioritizes_exposed_columns_without_changing_tile_demand() {
+    let mut scene = base();
+    scene.hosts.get_mut(&1).unwrap().travel = [0., 70.];
+    let mut r = Rig::new(scene.clone());
+    r.entry(10, 3, 14., 25.);
+    r.entry(20, 2, 20., 139.);
+    r.entry(21, 2, 108., 139.); // requires independent horizontal travel
+    r.entry(24, 1, 30., 340.);
+    r.entry(25, 1, 30., -140.);
+    for (id, tier) in [
+        (10, Tier::Visible),
+        (20, Tier::Leading),
+        (24, Tier::Forward),
+        (25, Tier::Reverse),
+    ] {
+        r.expect(id, tier);
+        r.delete(id);
+    }
+    r.expect(21, Tier::Remote);
+    let demand = ViewportDemand::new(scene.clone());
+    assert_eq!(
+        demand.priority(Some(2), [108., 139., 116., 147.]).0,
+        Tier::NestedWarm as u8
+    );
+    let mut loader = scene.clone();
+    loader.loader = true;
+    r.observe(loader);
+    r.expect(21, Tier::NestedWarm);
+    r.observe(scene.clone());
+    r.expect(21, Tier::Remote);
+
+    // The same ticket promotes on a measured simultaneous sweep, then
+    // resumes ordinary two-gesture speculation at rest.
+    let mut both = scene.clone();
+    both.hosts.get_mut(&2).unwrap().travel = [30., 0.];
+    r.observe(both);
+    r.expect(21, Tier::Leading);
+    r.observe(scene.clone());
+    r.expect(21, Tier::Remote);
+    scene.hosts.get_mut(&1).unwrap().travel = [0., 0.];
+    scene.direction = [0, 0];
+    r.observe(scene);
+    r.expect(21, Tier::NestedWarm);
+}
+
+#[test]
+fn mount_prediction_requires_an_aligned_single_axis_child_of_the_moving_parent() {
+    let mut scene = base();
+    scene.hosts.insert(1, h(1, None, scene.viewport, 0, 500.));
+    scene.hosts.get_mut(&1).unwrap().travel = [-70., 0.];
+    scene.direction = [-1, 0];
+    scene
+        .hosts
+        .insert(3, h(3, Some(1), rect([20., 5., 60., 55.]), 1, 100.));
+    let mut r = Rig::new(scene.clone());
+    r.entry(30, 3, 35., 66.);
+    r.expect(30, Tier::Remote);
+    let mut reversed = scene.clone();
+    reversed.direction = [1, 0];
+    reversed.hosts.get_mut(&1).unwrap().travel = [70., 0.];
+    r.observe(reversed);
+    r.expect(30, Tier::Remote);
+
+    for change in [
+        (|s: &mut Scene| s.direction = [-1, 1]) as fn(&mut Scene),
+        |s| s.hosts.get_mut(&1).unwrap().travel = [0., 0.],
+        |s| s.hosts.get_mut(&3).unwrap().content[0] += 10.,
+        |s| s.hosts.get_mut(&1).unwrap().basis[2] = 0.25,
+        |s| s.hosts.get_mut(&3).unwrap().projective = true,
+        |s| s.hosts.get_mut(&3).unwrap().parent = None,
+    ] {
+        let mut next = scene.clone();
+        change(&mut next);
+        r.observe(next);
+        r.expect(30, Tier::NestedVisible);
+    }
+}
+
 #[test]
 fn queued_extent_follows_two_later_rows_through_a_jump_and_reversal() {
     let mut r = Rig::new(base());

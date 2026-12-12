@@ -144,6 +144,135 @@ fn independent_mixed_cells_retain_their_native_content_until_their_ancestors_ope
     }
 }
 
+#[test]
+fn web_startup_group_transfer_keeps_native_parent_clip_and_observed_hits() {
+    use pax_runtime::properties::input_capture::InputPublisher;
+    use pax_runtime::PaxEngine;
+    use std::collections::HashMap;
+
+    let bounds = |x: i32, y: i32, w: i32, h: i32| {
+        let cp = CommonProperties::default();
+        cp.x.set(Some(Size::Pixels(x.into())));
+        cp.y.set(Some(Size::Pixels(y.into())));
+        cp.width.set(Some(Size::Pixels(w.into())));
+        cp.height.set(Some(Size::Pixels(h.into())));
+        cp
+    };
+    let host = |w: i32, h: i32| {
+        let props = ScrollerHost::default();
+        props.scroll_width.set(Size::Pixels(w.into()));
+        props.scroll_height.set(Size::Pixels(h.into()));
+        props.corner_radius.set(16.);
+        props
+    };
+    let rect = |cp| RectangleInstance::instantiate(args(Rectangle::default(), cp));
+    let mut rail = args(host(240, 96), bounds(0, 40, 160, 96));
+    rail.children = Some(RefCell::new(vec![rect(bounds(30, 0, 160, 96))]));
+    // Keep the new parent outside the initial viewport, so only the rail
+    // receives an island on the first pass.
+    let mut page = args(host(96, 200), bounds(800, 0, 96, 80));
+    page.children = Some(RefCell::new(vec![GroupInstance::instantiate(args(
+        Group::default(),
+        bounds(0, 0, 160, 200),
+    ))]));
+    let mut frame = args(Frame::default(), bounds(0, 0, 320, 240));
+    frame.children = Some(RefCell::new(vec![
+        ScrollerHostInstance::instantiate(rail),
+        ScrollerHostInstance::instantiate(page),
+        rect(bounds(0, 0, 320, 240)),
+    ]));
+    let mut app = args(Group::default(), Default::default());
+    app.component_template = Some(RefCell::new(vec![FrameInstance::instantiate(frame)]));
+    let ctx = Rc::new(crate::test_support::runtime_context_with_target(
+        (320., 240.),
+        Platform::Web,
+        OS::Mac,
+    ));
+    let mut engine = PaxEngine {
+        runtime_context: ctx.clone(),
+        root_expanded_node: None,
+        scroller_tiling_policy: Default::default(),
+    };
+    engine.enable_resumable_startup();
+    engine.retain_startup_scroller_layers();
+    engine.hold_presentation();
+    let root = engine.mount_root_component(ComponentInstance::instantiate(app));
+    for _ in 0..200 {
+        engine.service_startup(0., || 0.);
+        if engine.accept_startup_measurements() {
+            break;
+        }
+    }
+    assert!(engine.begin_background_mounting());
+    engine.publish_presentation();
+    let frame = root.children.get()[0].clone();
+    let children = frame.children.get();
+    let (inner, outer, back) = (&children[0], &children[1], &children[2]);
+    let front = inner.children.get()[0].clone();
+    assert_eq!(inner.parent_frame.get(), Some(frame.id));
+    assert_eq!(inner.browser_content_layer_id.get(), Some(1));
+    assert_eq!(outer.attached.get(), 0);
+    let rebuilds = ctx.occlusion_stats().rebuilds;
+    ctx.take_native_messages();
+
+    // Admit the Group and transfer the live rail before the next settlement.
+    outer
+        .get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(0.into())));
+    assert!(engine.service_background_mounts(1., || 0.));
+    let app = root.get_node_context(&ctx).app_root().unwrap();
+    let siblings = app.content_children().one().unwrap().content_children();
+    let group = siblings.nth(1).unwrap().content_children().one().unwrap();
+    siblings
+        .nth(0)
+        .unwrap()
+        .move_to_append_child(&group)
+        .unwrap();
+    let messages = engine.tick();
+    assert_eq!(ctx.occlusion_stats().rebuilds, rebuilds);
+    assert_eq!(ctx.get_layer_scroller_owner(2), Some(outer.id));
+    assert_eq!(ctx.get_layer_scroller_owner(1), Some(inner.id));
+    assert_eq!(inner.occlusion.get().render_layer_id, 2);
+    assert_eq!(inner.parent_frame.get(), Some(outer.id));
+    assert_eq!(front.occlusion.get().render_layer_id, 1);
+    let mut parent = None;
+    let mut clip = None;
+    for message in messages {
+        if let NativeMessage::ScrollerUpdate(p) = message {
+            if p.id == inner.id.to_u32() {
+                assert!(p.content_layer_id.is_none());
+                parent = p.parent_frame.or(parent);
+                clip = p.presented_clip_bounds.or(clip);
+            }
+        }
+    }
+    assert_eq!(parent, Some(Some(outer.id.to_u32())));
+    assert_eq!(clip, Some([0., 40., 96., 80.]));
+
+    let view = InputPublisher::default().capture(&ctx).unwrap();
+    let identity = |id| view.scroll_hosts().find(|host| host.id == id).unwrap();
+    let x = (identity(inner.id.to_u32()), (30., 0.));
+    let y = (identity(outer.id.to_u32()), (0., 20.));
+    let first = |point: (f64, f64), offsets: &HashMap<_, _>| {
+        view.hit_targets(point.into(), offsets, false).unwrap()[0]
+            .identity
+            .id
+    };
+    for offset in [x, y] {
+        assert_eq!(first((8., 28.), &HashMap::from([offset])), back.id.to_u32());
+    }
+    let both = HashMap::from([x, y]);
+    for point in [(8., 28.), (88., 72.)] {
+        assert_eq!(first(point, &both), front.id.to_u32());
+    }
+    // Each point is inside both boxes but outside a different rounded clip.
+    for point in [(1., 21.), (95., 79.)] {
+        assert_eq!(first(point, &both), back.id.to_u32());
+    }
+}
+
 struct Fixture {
     context: Rc<RuntimeContext>,
     _root: Rc<ExpandedNode>,

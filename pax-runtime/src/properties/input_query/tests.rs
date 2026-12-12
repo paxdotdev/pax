@@ -1473,3 +1473,136 @@ fn displayed_membership_tracks_additions_and_equal_count_replacements() {
         assert!(at(&early).contains(&old_target));
     }
 }
+
+#[test]
+fn displayed_startup_insertions_match_fresh_hits_and_preserve_earlier_views() {
+    check_displayed_startup_insertions(false);
+}
+
+#[test]
+fn retry_after_failed_startup_capture_rediscovers_inserted_children() {
+    check_displayed_startup_insertions(true);
+}
+
+fn check_displayed_startup_insertions(retry: bool) {
+    use crate::properties::input_capture::{
+        CapturedInputView, InputCaptureError, InputCaptureLimits, InputPublisher,
+    };
+
+    let mut engine = crate::test_support::empty_engine(
+        (800., 600.),
+        Platform::Web,
+        OS::Mac,
+        Box::new(|| 0),
+        Default::default(),
+    );
+    let ctx = engine.runtime_context.clone();
+    let _graph = ctx.property_graph.enter();
+    engine.enable_resumable_startup();
+    engine.hold_presentation();
+    let leaf = || HitNode::new(vec![], true, false, None, Default::default());
+    let branch = HitNode::new(vec![leaf(), leaf()], true, true, None, Default::default());
+    let mut template = args(vec![]);
+    template.component_template = Some(RefCell::new(vec![branch, leaf(), leaf()]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(template));
+    let children = root.children.get();
+    let (branch, middle, last) = (&children[0], &children[1], &children[2]);
+    place(branch, 20., 20., 40., 40.);
+    place(middle, 20., 20., 100., 100.);
+    place(last, 20., 20., 100., 100.);
+    // Choose the initial membership independently of the overlapping hit bounds.
+    root.get_node_context(&ctx)
+        .set_startup_planner(|root, plan| {
+            plan.require(&root.children.get()[1], plan.demand());
+        });
+    for _ in 0..8 {
+        engine.service_startup(1., || 0.);
+        if engine.accept_startup_measurements() {
+            break;
+        }
+    }
+    assert!(engine.begin_background_mounting());
+    engine.publish_presentation();
+    engine.tick();
+
+    let hits = |view: &CapturedInputView, x| {
+        view.hit_targets((x, 35.).into(), &HashMap::new(), false)
+            .unwrap()
+    };
+    let ids = |view: &CapturedInputView, x| {
+        hits(view, x)
+            .into_iter()
+            .map(|hit| (hit.identity.id, hit.identity.mount_epoch))
+            .collect::<Vec<_>>()
+    };
+    let mut publisher = InputPublisher::default();
+    let mut check = |insertions: usize, expected: &[&Rc<ExpandedNode>]| {
+        if retry && insertions == 1 {
+            // Fail after the attachment notifications were drained. The next
+            // capture gets no new input and must still find both additions.
+            let limits = InputCaptureLimits {
+                nodes: 1,
+                payload_bytes: usize::MAX,
+            };
+            assert!(matches!(
+                publisher.capture_with_limits(&ctx, limits),
+                Err(InputCaptureError::Capacity)
+            ));
+        }
+        let staged = publisher.capture(&ctx).unwrap();
+        assert_eq!(
+            publisher.insertion_captures(),
+            insertions.saturating_sub(usize::from(retry))
+        );
+        let fresh = InputPublisher::default().capture(&ctx).unwrap();
+        assert_eq!(staged.node_count(), fresh.node_count());
+        for x in [15., 25., 35., 75., 125.] {
+            assert_eq!(ids(&staged, x), ids(&fresh, x), "at x = {x}");
+        }
+        assert_eq!(
+            ids(&staged, 35.),
+            expected
+                .iter()
+                .map(|n| (n.id.to_u32(), n.mount_epoch.get()))
+                .collect::<Vec<_>>()
+        );
+        staged
+    };
+    let initial = check(0, &[middle]);
+    let original = hits(&initial, 35.);
+
+    // Two mount units insert siblings on both sides of the displayed child.
+    let mut clock = 0.;
+    assert!(engine.service_background_mounts(2., || {
+        clock += 1.;
+        clock
+    }));
+    engine.tick();
+    let siblings = check(1, &[branch, middle, last]);
+    let before_grandchildren = hits(&siblings, 35.);
+    let grandchildren = branch.children.get();
+    for child in &grandchildren {
+        place(child, 10., 10., 60., 60.);
+    }
+    let (first, second) = (&grandchildren[0], &grandchildren[1]);
+    assert!(engine.service_background_mounts(0., || 0.));
+    engine.tick();
+    let nested = check(2, &[branch, first, middle, last]);
+    let before_removal = hits(&nested, 35.);
+    assert!(hits(&nested, 75.)
+        .iter()
+        .all(|hit| hit.identity.id != first.id.to_u32()));
+
+    // The last local insertion must not mask a removal and reorder elsewhere.
+    let remaining =
+        root.attach_children(vec![last.clone(), branch.clone()], &ctx, &root.parent_frame);
+    root.children.set(remaining);
+    assert!(engine.service_background_mounts(0., || 0.));
+    engine.tick();
+    assert!(engine.startup_pending());
+    check(2, &[last, branch, first, second]);
+    assert_eq!(hits(&initial, 35.), original);
+    assert_eq!(hits(&siblings, 35.), before_grandchildren);
+    assert_eq!(hits(&nested, 35.), before_removal);
+    assert!(initial.resolve_target(&ctx, original[0]).is_none());
+}

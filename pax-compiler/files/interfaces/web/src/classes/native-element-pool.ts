@@ -3631,35 +3631,40 @@ export class NativeElementPool {
             const canvasLayers = Array
                 .from(mount.querySelectorAll(`canvas.${CANVAS_CLASS}`))
                 .reduce<ScreenshotCanvasLayer[]>((acc, element, index) => {
-                    if (!(element instanceof HTMLCanvasElement) || !isRenderableScreenshotCanvas(element, mount)) {
+                    if (!(element instanceof HTMLCanvasElement)) {
                         return acc;
                     }
                     const layerId = screenshotCanvasLayerId(element);
-                    if (layerId == null) {
+                    const scrollerOrder = screenshotScrollerOrder(element, mount);
+                    if (layerId == null || !scrollerOrder) {
                         return acc;
                     }
                     const front = displayedTiles?.get(element);
                     acc.push({
                         get element() { return front?.element ?? element; },
+                        hasSource: front?.hasSource ?? element.dataset.paxDisplayedTile === undefined,
+                        canReadSource: front?.canReadSource ?? (() => element.dataset.paxDisplayedTile === undefined),
                         index,
                         key: screenshotCanvasTileKey(element),
                         layerId,
+                        scrollerOrder,
                         zIndex: screenshotCanvasZIndex(element),
                     });
                     return acc;
-                }, [])
-                .sort(compareScreenshotCanvasLayers);
+                }, []);
+            const useScrollerOrder = hasScreenshotScrollerOrder(canvasLayers);
+            canvasLayers.sort((a, b) => compareScreenshotCanvasLayers(a, b, useScrollerOrder));
 
             const canvasLayerKeys = new Map<number, Set<string>>();
             const requestId = patch.id!;
             if (!usePresentedCanvases) {
-                for (const { layerId, key } of canvasLayers) {
-                    let layerKeys = canvasLayerKeys.get(layerId);
-                    if (layerKeys == null) {
-                        layerKeys = new Set<string>();
-                        canvasLayerKeys.set(layerId, layerKeys);
-                    }
-                    layerKeys.add(key);
+                for (const { layerId, canReadSource } of canvasLayers) {
+                    if (canReadSource() && !canvasLayerKeys.has(layerId)) canvasLayerKeys.set(layerId, new Set());
+                }
+                // Requests cover the entire layer. Drain replies from siblings
+                // with pending revisions too, even though we cannot paint them.
+                for (const { layerId, key, hasSource } of canvasLayers) {
+                    if (hasSource) canvasLayerKeys.get(layerId)?.add(key);
                 }
             }
 
@@ -3831,7 +3836,8 @@ export class NativeElementPool {
                     const screenshot = surfaceScreenshots.get(
                         layerSurfaceScreenshotKey(layer.layerId, layer.key),
                     );
-                    if (screenshot === undefined) {
+                    // A recycled (slot, key) can now describe a different scroller.
+                    if (screenshot === undefined || !layer.canReadSource()) {
                         drawLayerCanvasFallback(layer);
                         continue;
                     }
@@ -3899,11 +3905,16 @@ export class NativeElementPool {
     }
 }
 
+type ScreenshotScroller = {owner: HTMLElement; zIndex: number};
+
 type ScreenshotCanvasLayer = {
     element: HTMLCanvasElement;
+    hasSource: boolean;
+    canReadSource: () => boolean;
     index: number;
     key: string;
     layerId: number;
+    scrollerOrder: ScreenshotScroller[];
     zIndex: number;
 };
 
@@ -3970,9 +3981,33 @@ function screenshotCanvasZIndex(canvas: HTMLCanvasElement) {
     return layerId == null ? 0 : layerId * 2;
 }
 
-function compareScreenshotCanvasLayers(left: ScreenshotCanvasLayer, right: ScreenshotCanvasLayer) {
+function hasScreenshotScrollerOrder(layers: ScreenshotCanvasLayer[]) {
+    // Settled scrollers have distinct paint keys. Use the existing slot order
+    // for the whole capture if placement is incomplete. A pairwise fallback
+    // could produce a cyclic sort.
+    const owners = new Map<number, HTMLElement>();
+    for (const {layerId, scrollerOrder} of layers) {
+        if ((layerId === 0) !== (scrollerOrder.length === 0)) return false;
+        for (const {owner, zIndex} of scrollerOrder) {
+            if (!Number.isFinite(zIndex) || (owners.has(zIndex) && owners.get(zIndex) !== owner)) return false;
+            owners.set(zIndex, owner);
+        }
+    }
+    return true;
+}
+
+function compareScreenshotCanvasLayers(left: ScreenshotCanvasLayer, right: ScreenshotCanvasLayer, useScrollerOrder: boolean) {
     if (left.zIndex !== right.zIndex) {
         return left.zIndex - right.zIndex;
+    }
+    if (useScrollerOrder) {
+        // All island canvases use local z=0. Compare sibling scrollers at the
+        // first divergent ancestor, painting an owner's canvas before its children.
+        const a = left.scrollerOrder, b = right.scrollerOrder;
+        for (let i = 0; i < Math.min(a.length, b.length); i++) {
+            if (a[i].zIndex !== b[i].zIndex) return a[i].zIndex - b[i].zIndex;
+        }
+        if (a.length !== b.length) return a.length - b.length;
     }
     if (left.layerId !== right.layerId) {
         return left.layerId - right.layerId;
@@ -3980,18 +4015,21 @@ function compareScreenshotCanvasLayers(left: ScreenshotCanvasLayer, right: Scree
     return left.index - right.index;
 }
 
-function isRenderableScreenshotCanvas(canvas: HTMLCanvasElement, mount: HTMLElement) {
+function screenshotScrollerOrder(canvas: HTMLCanvasElement, mount: HTMLElement): ScreenshotScroller[] | undefined {
     if (canvas.closest('[data-role="canvas-pool-host"]')) {
-        return false;
+        return;
     }
     if (canvas.width <= 1 || canvas.height <= 1) {
-        return false;
+        return;
     }
     const rect = canvas.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) {
-        return false;
+        return;
     }
 
+    // Snapshot the displayed ancestry during the visibility check, before
+    // asynchronous readback can replace a front or reassign a physical slot.
+    const order: ScreenshotScroller[] = [];
     let current: HTMLElement | null = canvas;
     while (current != null) {
         const style = window.getComputedStyle(current);
@@ -4000,14 +4038,16 @@ function isRenderableScreenshotCanvas(canvas: HTMLCanvasElement, mount: HTMLElem
             || style.visibility === "hidden"
             || style.visibility === "collapse"
         ) {
-            return false;
+            return;
         }
         if (current === mount) {
-            return true;
+            return order.reverse();
+        }
+        if (current.classList.contains(SCROLLER_CONTAINER)) {
+            order.push({owner: current, zIndex: Number.parseInt(style.zIndex, 10)});
         }
         current = current.parentElement;
     }
-    return false;
 }
 
 function screenshotRectInMount(element: Element, mount: HTMLElement): ScreenshotRect {

@@ -134,6 +134,9 @@ pub struct RenderWorkState {
     // held. Retry that reconciliation in the next display epoch.
     pub(super) retry_reconciliation: bool,
     pub(super) urgent_complete: bool,
+    // A previous publication fell behind changing visible demand. Recheck
+    // visible work before extending the next fence with optional draws.
+    pub(super) publication_requested: bool,
     // A draw may exhaust its CPU slice before the renderer can seal visible
     // work. Give the host that opportunity before submitting offscreen pixels.
     pub(super) yield_after_visible_draw: bool,
@@ -149,6 +152,11 @@ pub struct RenderWorkState {
 }
 
 impl RenderWorkState {
+    #[doc(hidden)]
+    pub fn request_publication_boundary(&mut self) {
+        self.publication_requested = true;
+    }
+
     /// Allow the current host grant to service the selected optional tile once this epoch.
     #[doc(hidden)]
     pub fn set_incoming_surface_selected(&mut self, selected: bool) {

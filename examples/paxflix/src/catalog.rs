@@ -112,6 +112,78 @@ pub fn shelves(movies: &[Movie]) -> Vec<Shelf> {
             [23, 31, 27, 2, 34, 13, 15, 6, 11, 32],
         ),
         ("Closing credits", [9, 20, 33, 25, 2, 13, 24, 22, 15, 0]),
+        ("One more encore", [4, 25, 16, 22, 12, 32, 10, 15, 23, 31]),
+        ("Saltwater stories", [26, 15, 3, 1, 7, 17, 24, 5, 34, 21]),
+        ("Before sunrise", [28, 0, 33, 4, 1, 14, 23, 20, 18, 30]),
+        (
+            "Letters and postcards",
+            [29, 9, 17, 13, 26, 21, 33, 6, 18, 28],
+        ),
+        ("Into the woods", [14, 34, 7, 24, 11, 5, 31, 23, 2, 17]),
+        ("The comeback trail", [12, 22, 25, 16, 4, 9, 26, 15, 19, 2]),
+        (
+            "A little bit of magic",
+            [23, 27, 32, 18, 11, 20, 6, 29, 34, 8],
+        ),
+        (
+            "Strangers in transit",
+            [33, 13, 1, 21, 19, 9, 17, 28, 30, 5],
+        ),
+        ("Race to the finish", [22, 12, 28, 10, 0, 18, 1, 32, 30, 19]),
+        ("Family secrets", [24, 27, 26, 2, 31, 12, 15, 11, 9, 14]),
+        ("On another planet", [20, 30, 8, 32, 3, 0, 23, 18, 34, 27]),
+        ("Summer in the air", [16, 2, 21, 15, 26, 31, 22, 9, 6, 10]),
+        ("The last crossing", [1, 19, 15, 26, 5, 33, 3, 9, 7, 12]),
+        ("Love by design", [6, 29, 13, 4, 33, 21, 10, 11, 16, 25]),
+        ("Off the map", [30, 5, 3, 19, 26, 32, 7, 8, 34, 17]),
+        ("Made by hand", [15, 6, 11, 27, 10, 32, 9, 16, 29, 31]),
+        ("Unfinished business", [25, 12, 4, 26, 24, 9, 27, 1, 11, 31]),
+        ("Follow the clues", [7, 33, 14, 0, 18, 1, 27, 24, 30, 28]),
+        (
+            "A place at the table",
+            [10, 31, 9, 2, 21, 6, 29, 22, 15, 16],
+        ),
+        ("On borrowed time", [18, 27, 0, 28, 13, 4, 30, 1, 8, 10]),
+        ("Little heroes", [32, 23, 34, 15, 22, 16, 27, 2, 8, 31]),
+        ("Down the coast", [21, 1, 26, 17, 3, 7, 15, 9, 33, 24]),
+        ("Just the two of us", [13, 6, 4, 33, 29, 21, 5, 19, 15, 2]),
+        (
+            "Hidden in plain sight",
+            [11, 18, 34, 7, 3, 14, 27, 29, 20, 24],
+        ),
+        ("Open roads", [9, 12, 19, 25, 17, 5, 2, 28, 21, 22]),
+        (
+            "Written in the stars",
+            [0, 23, 30, 8, 20, 13, 6, 33, 32, 27],
+        ),
+        (
+            "Small town legends",
+            [22, 16, 31, 25, 2, 29, 24, 12, 14, 15],
+        ),
+        (
+            "The sound of suspense",
+            [14, 0, 1, 18, 28, 7, 30, 11, 4, 27],
+        ),
+        (
+            "High above the clouds",
+            [8, 32, 5, 30, 23, 20, 17, 0, 12, 19],
+        ),
+        ("Sibling stories", [2, 26, 12, 31, 24, 9, 15, 27, 10, 22]),
+        ("Life finds a way", [34, 20, 24, 8, 17, 7, 3, 11, 31, 5]),
+        ("A change of plans", [21, 33, 6, 10, 29, 9, 13, 19, 25, 32]),
+        ("Brave new frontiers", [19, 3, 30, 20, 5, 26, 15, 8, 0, 32]),
+        ("Behind the curtain", [25, 4, 11, 32, 16, 10, 6, 22, 27, 23]),
+        ("Winter escapes", [29, 5, 24, 14, 31, 2, 21, 13, 6, 33]),
+        ("Out for delivery", [28, 9, 18, 23, 0, 33, 26, 29, 1, 32]),
+        ("Weather the storm", [17, 7, 15, 5, 26, 3, 24, 8, 19, 34]),
+        ("Rivals and allies", [10, 29, 22, 19, 12, 4, 16, 5, 26, 6]),
+        (
+            "Once upon a midnight",
+            [27, 14, 23, 33, 4, 0, 18, 1, 28, 11],
+        ),
+        ("Back to our roots", [31, 24, 2, 9, 25, 22, 12, 26, 34, 16]),
+        ("Last stop together", [33, 1, 13, 19, 21, 9, 15, 26, 5, 30]),
+        ("Until next time", [15, 13, 4, 23, 2, 25, 31, 6, 9, 0]),
     ] {
         shelves.push(Shelf {
             id: shelves.len(),
@@ -163,13 +235,13 @@ mod tests {
         let movies = catalog();
         let rows = shelves(&movies);
         let mut counts = vec![0; movies.len()];
-        assert_eq!(rows.len(), 42);
+        assert_eq!(rows.len(), 84);
         assert_eq!(
             rows.iter()
                 .map(|row| &row.title)
                 .collect::<HashSet<_>>()
                 .len(),
-            42
+            rows.len()
         );
         for (id, row) in rows.iter().enumerate() {
             assert_eq!(row.id, id);
@@ -191,9 +263,18 @@ mod tests {
                 assert_eq!(movie.synopsis, original.synopsis);
             }
         }
-        assert_eq!(counts.iter().sum::<usize>(), 420);
+        assert_eq!(counts.iter().sum::<usize>(), 840);
         assert!(counts.iter().all(|count| *count >= 2));
+        // The desktop benchmark scores the four posters at the start of each rail.
+        let posters = |s: &Shelf| std::array::from_fn::<_, 4, _>(|i| s.movies[i].id);
         for (index, row) in rows.iter().enumerate().skip(10) {
+            assert!(
+                rows[..index]
+                    .iter()
+                    .all(|other| posters(other) != posters(row)),
+                "new collection repeats the same opening posters: {}",
+                row.title
+            );
             let selection: HashSet<_> = row.movies.iter().map(|movie| movie.id).collect();
             assert!(
                 rows[..index].iter().all(|other| {

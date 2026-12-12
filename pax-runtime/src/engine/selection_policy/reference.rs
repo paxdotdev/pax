@@ -11,6 +11,9 @@ struct RawMove {
     vector: Vec2,
 }
 fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
+    if scene.skip_cross_axis_prediction(h) {
+        return Vec::new();
+    }
     let active = scene.active == Some(h.id);
     let heading = if active { scene.direction } else { [0, 0] };
     let mut moves = Vec::new();
@@ -39,6 +42,15 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
         let position = (h.offset[i] - h.origin[i]).clamp(0., range);
         let width = (stationary_width * h.viewport[i]).min(range);
         let low = (position - width / 2.).clamp(0., range - width);
+        if active && heading == [0, 0] && scene.before_gesture && h.parent.is_none() {
+            let extra = ((stationary_width + 2. * scene.safety) * h.viewport[i]).min(range);
+            let start = (position - extra / 2.).clamp(0., range - extra);
+            for end in [start, start + extra] {
+                let mut d = [0.; 2];
+                d[i] = end - position;
+                add(Tier::NestedVisible, d);
+            }
+        }
         for sign in [-1i8, 1] {
             let in_front = heading[i] == sign;
             let mut displacement = [0.; 2];

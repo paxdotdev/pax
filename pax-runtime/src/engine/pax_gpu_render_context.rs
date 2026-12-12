@@ -48,6 +48,7 @@ pub struct LayerRenderer {
     deferred_submission: bool,
     scratch_residency: ScratchResidency,
     last_scratch_use: Option<web_time::Instant>,
+    early_release_used: bool,
     // Resizing a browser backing clears its pixels. Wait for an admitted,
     // atomic replay/submission rather than clearing during layout planning.
     pending_backing_resize: bool,
@@ -345,6 +346,7 @@ impl LayerRenderer {
             deferred_submission: false,
             scratch_residency: ScratchResidency::Funded,
             last_scratch_use: None,
+            early_release_used: false,
             pending_backing_resize: false,
             publication_ready: false,
         }
@@ -838,6 +840,7 @@ pub struct PaxGpuRenderer {
     layer_outside_viewport: Box<dyn Fn(usize) -> bool>,
     borrowed_surface_scratch: Option<Box<dyn Fn(usize, &str) -> Option<bool>>>,
     idle_scratch_budget: Option<u64>,
+    early_scratch_release: Option<fn(&str) -> bool>,
     last_scratch_sweep: Option<web_time::Instant>,
     pending_scratch_layers: RefCell<HashSet<usize>>,
     surface_ready_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>>,
@@ -965,6 +968,7 @@ impl PaxGpuRenderer {
             layer_outside_viewport: Box::new(|_| false),
             borrowed_surface_scratch: None,
             idle_scratch_budget: None,
+            early_scratch_release: None,
             last_scratch_sweep: None,
             pending_scratch_layers: Default::default(),
             surface_ready_callback: Default::default(),
@@ -1028,12 +1032,25 @@ impl PaxGpuRenderer {
         self
     }
 
+    /// Allow a host to reclaim idle working textures once per eligible tile
+    /// before the normal two-second threshold. The predicate sees the physical
+    /// host signature. This requires a soft attachment budget.
+    pub fn with_early_scratch_release(mut self, eligible: fn(&str) -> bool) -> Self {
+        self.early_scratch_release = Some(eligible);
+        self
+    }
+
     fn trim_idle_surface_scratch(&mut self, budget: u64, now: web_time::Instant) {
         use pax_gpu::render_backend::SurfaceScratchRelease;
         use std::time::Duration;
+        let interval = if self.early_scratch_release.is_some() {
+            32
+        } else {
+            500
+        };
         if self
             .last_scratch_sweep
-            .is_some_and(|last| now - last < Duration::from_millis(500))
+            .is_some_and(|last| now - last < Duration::from_millis(interval))
         {
             return;
         }
@@ -1054,7 +1071,12 @@ impl PaxGpuRenderer {
                     continue;
                 };
                 if bytes != 0
-                    && now - last >= Duration::from_secs(2)
+                    && (now - last >= Duration::from_secs(2)
+                        || (!tile.early_release_used
+                            && now - last >= Duration::from_millis(72)
+                            && self
+                                .early_scratch_release
+                                .is_some_and(|eligible| eligible(&tile.host_signature))))
                     && target.active
                     && !target.needs_replay
                     && !tile.deferred_submission
@@ -1077,6 +1099,9 @@ impl PaxGpuRenderer {
                 .try_release_surface_scratch()
                 == SurfaceScratchRelease::Released
             {
+                // A slow animation can redraw between sweeps. Never make
+                // the same backing reallocate at that cadence.
+                target.renderers[index].early_release_used = true;
                 resident -= bytes;
                 if resident <= budget {
                     break;

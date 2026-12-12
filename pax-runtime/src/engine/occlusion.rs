@@ -392,6 +392,9 @@ struct OcclusionTopology {
     branches: Vec<TopologyBranch>,
     positions: HashMap<u32, usize>,
     order: Vec<(u32, Occlusion)>,
+    // A Web startup insertion assigned a physical slot out of traversal order.
+    // Keep that distinction until a full rebuild recreates canonical slots.
+    appended_slots: bool,
 }
 
 impl OcclusionTopology {
@@ -410,7 +413,22 @@ impl OcclusionTopology {
             .find_map(|&(candidate, order)| (candidate == id).then_some(order))
     }
 
+    // Most edits insert a few entries into an otherwise unchanged order.
+    // Read matching runs sequentially. A move, removal or new drawable can
+    // always use its own traversal range instead.
+    fn ordered_lookup(&self) -> impl FnMut(u32) -> Option<Occlusion> + '_ {
+        let mut next = self.order.iter().peekable();
+        move |id| {
+            if let Some(&(_, order)) = next.next_if(|(candidate, _)| *candidate == id) {
+                Some(order)
+            } else {
+                self.previous_order(id)
+            }
+        }
+    }
+
     fn assign_z_indices(&mut self, previous: &Self) {
+        let mut lookup = previous.ordered_lookup();
         // Keep existing keys whenever the intervening run fits. After exhausting
         // a gap, spread that neighborhood out to accommodate future insertions.
         const REBALANCE_SPACING: i64 = 256;
@@ -426,7 +444,7 @@ impl OcclusionTopology {
         for i in 0..=len {
             let right = if i == len {
                 end
-            } else if let Some(old) = previous.previous_order(self.order[i].0) {
+            } else if let Some(old) = lookup(self.order[i].0) {
                 let key = i64::from(old.z_index);
                 let slots = (i - start + 1) as i64;
                 if key - left < slots || end - key < (len - i) as i64 {
@@ -995,6 +1013,7 @@ fn try_reconcile_structure(
         topology: OcclusionTopology,
         next_layer: usize,
         inserted_layers: usize,
+        append_base: Option<usize>,
         changed_owners: Vec<(u32, usize)>,
         inspected: u64,
         reused: u64,
@@ -1074,14 +1093,14 @@ fn try_reconcile_structure(
                 {
                     let new_start = walk.topology.branches.len();
                     let new_order_start = walk.topology.order.len();
-                    // An untouched branch inherits one layer and allocates a
-                    // contiguous range for its inner scrollers. Insertion shifts
-                    // that range without changing any of its geometry inputs.
+                    // Insertions always shift traversal ranges. Independent
+                    // Web islands can keep their existing physical slots.
+                    let slot_shift = if walk.append_base.is_some() { 0 } else { shift };
                     let remap = |old| {
                         if old == branch.layer {
                             layer_id
                         } else {
-                            old + shift
+                            old + slot_shift
                         }
                     };
                     for old in &state.topology.branches[index..branch.end] {
@@ -1097,9 +1116,9 @@ fn try_reconcile_structure(
                         retained.layer = remap(old.layer);
                         retained.layer_start += shift;
                         retained.layer_end += shift;
-                        if shift > 0 {
+                        if slot_shift > 0 {
                             if let Some(&owned) = state.owned_layers.get(&old.id) {
-                                walk.changed_owners.push((old.id, owned + shift));
+                                walk.changed_owners.push((old.id, owned + slot_shift));
                             }
                         }
                         retained.end = new_start + old.end - index;
@@ -1109,7 +1128,7 @@ fn try_reconcile_structure(
                         walk.topology.branches.push(retained);
                     }
                     let orders = &state.topology.order[branch.order_start..branch.order_end];
-                    if shift == 0 {
+                    if slot_shift == 0 && layer_id == branch.layer {
                         walk.topology.order.extend_from_slice(orders);
                     } else {
                         walk.topology
@@ -1252,17 +1271,30 @@ fn try_reconcile_structure(
         };
         drop(instance);
         let (child_layer, previous_child_layer) = if owns_layer {
-            let assigned = walk.next_layer;
+            let mut assigned = walk.next_layer;
             if let Some(&previous) = state.owned_layers.get(&id) {
-                // Insertion shifts a suffix of the canonical layer sequence.
-                // Reorders and removals still require a full preflight.
-                if previous + walk.inserted_layers != assigned {
+                // The branch begins just before the scroller's own ordinal.
+                // Check for a genuine reorder independently of its backing slot.
+                let ordinal = if walk.append_base.is_some() {
+                    let Some(&position) = state.topology.positions.get(&id) else {
+                        return false;
+                    };
+                    assigned = previous;
+                    state.topology.branches[position].layer_start
+                } else {
+                    previous
+                };
+                if ordinal + walk.inserted_layers != walk.next_layer {
                     return false;
                 }
                 if previous != assigned {
                     walk.changed_owners.push((id, assigned));
                 }
             } else {
+                if let Some(base) = walk.append_base {
+                    assigned = base + walk.inserted_layers;
+                    walk.topology.appended_slots |= assigned != walk.next_layer;
+                }
                 walk.inserted_layers += 1;
                 walk.changed_owners.push((id, assigned));
             }
@@ -1337,18 +1369,36 @@ fn try_reconcile_structure(
     {
         return false;
     }
+    // Canvas and native z are local to a clipped Web island. During incremental
+    // mounting, inserting a sibling ahead of it must not replace its GPU lease.
+    // Only append to a complete, dense owner map. Never reuse a vacated slot.
+    let globals = ctx.shared_globals();
+    let append = globals.platform.is_web()
+        && globals.renderer_is_gpu
+        && (state.topology.appended_slots || {
+            let startup = ctx.startup.borrow();
+            startup.is_active() && startup.retain_scroller_layers
+        })
+        && state.unsafe_layers.is_empty()
+        && state.isolated_scrollers.len() == state.owned_layers.len()
+        && state.owned_layers.len() + 1 == ctx.layer_count.get();
+    if state.topology.appended_slots && !append {
+        return false;
+    }
     let origins = state.structural_nodes.len();
     let capacity = state.topology.branches.len() + origins;
     let mut walk = Walk {
         added: HashMap::new(),
         migrated: HashMap::new(),
         topology: OcclusionTopology {
+            appended_slots: state.topology.appended_slots,
             branches: Vec::with_capacity(capacity),
             positions: HashMap::with_capacity(capacity),
             order: Vec::with_capacity(state.topology.order.len() + origins),
         },
         next_layer: 1,
         inserted_layers: 0,
+        append_base: append.then(|| ctx.layer_count.get()),
         changed_owners: Vec::new(),
         inspected: 0,
         reused: 0,
@@ -1369,11 +1419,10 @@ fn try_reconcile_structure(
     {
         return false;
     }
-
-    // Each distinct visited ID came from either records or added. If all old
-    // records survived, an insertion needs no whole-scene disappearance scan.
+    // Each visited ID is unique and belongs either to records or to added.
+    // Only a shortfall can mean a previously live record disappeared.
     let mut missing = Vec::new();
-    if walk.topology.positions.len() - walk.added.len() != state.records.len() {
+    if walk.topology.positions.len() != state.records.len() + walk.added.len() {
         for (&id, record) in &state.records {
             if !walk.topology.positions.contains_key(&id) {
                 if complex(record) {
@@ -1384,40 +1433,67 @@ fn try_reconcile_structure(
         }
     }
 
+    if let Some(base) = walk.append_base {
+        debug_assert!(
+            state.owned_layers.iter().all(|(&id, &slot)| {
+                (1..base).contains(&slot)
+                    && state.isolated_scrollers.get(&id) == Some(&slot)
+                    && ctx.get_layer_scroller_owner(slot) == Some(crate::ExpandedNodeIdentifier(id))
+            }),
+            "retained islands must own every preexisting slot exactly once"
+        );
+        debug_assert_eq!(
+            walk.changed_owners.len(),
+            walk.inserted_layers,
+            "an island insertion tried to replace an existing owner"
+        );
+        debug_assert!(
+            walk.changed_owners
+                .iter()
+                .enumerate()
+                .all(|(i, (id, slot))| *slot == base + i && !state.owned_layers.contains_key(id)),
+            "new islands must occupy exactly the newly appended slots"
+        );
+    }
+
     // Renumbering after insertion/removal is not a relative-order change. For
     // real moves, repair overlaps only in the changed surviving order interval.
-    let surviving: Vec<_> = walk
+    // A rebuild can drop a detached record while keeping its traversal entry.
+    let complete = missing.is_empty() && state.topology.positions.len() == state.records.len();
+    let mut previous = state
         .topology
         .order
         .iter()
-        .filter(|(id, _)| state.records.contains_key(id))
-        .map(|(id, _)| *id)
-        .collect();
-    let previous: Vec<_> = state
-        .topology
-        .order
-        .iter()
-        .filter(|(id, _)| {
-            walk.topology.positions.contains_key(id) && state.records.contains_key(id)
+        .map(|&(id, _)| id)
+        .filter(|id| {
+            complete || (walk.topology.positions.contains_key(id) && state.records.contains_key(id))
         })
-        .map(|(id, _)| *id)
-        .collect();
-    if previous.len() != surviving.len() {
+        .peekable();
+    let mut changed_range = None;
+    for (i, &(id, _)) in walk.topology.order.iter().enumerate() {
+        if previous.peek() != Some(&id) && walk.added.contains_key(&id) {
+            continue;
+        }
+        let Some(old) = previous.next() else {
+            return false;
+        };
+        if old != id {
+            changed_range.get_or_insert(i..i).end = i + 1;
+        }
+    }
+    if previous.next().is_some() {
         return false;
     }
-    let first = previous.iter().zip(&surviving).position(|(a, b)| a != b);
-    if let Some(first) = first {
-        let last = previous
-            .iter()
-            .zip(&surviving)
-            .rposition(|(a, b)| a != b)
-            .unwrap();
-        for &id in &surviving[first..=last] {
-            let record = &state.records[&id];
-            if state.unsafe_layers.contains(&record.render_layer_id) {
-                return false;
-            }
-        }
+    let reordered: Vec<_> = walk.topology.order[changed_range.unwrap_or_default()]
+        .iter()
+        .filter_map(|&(id, _)| state.records.contains_key(&id).then_some(id))
+        .collect();
+    if reordered.iter().any(|id| {
+        state
+            .unsafe_layers
+            .contains(&state.records[id].render_layer_id)
+    }) {
+        return false;
     }
     ctx.prepare_scene_geometry();
     // Translate all old footprints into the new layer numbering before any
@@ -1453,19 +1529,12 @@ fn try_reconcile_structure(
             affected.insert(id);
         }
     }
-    if let Some(first) = first {
-        let last = previous
-            .iter()
-            .zip(&surviving)
-            .rposition(|(a, b)| a != b)
-            .unwrap();
-        for &id in &surviving[first..=last] {
-            let record = &state.records[&id];
-            if record.layer == Layer::Canvas {
-                include_old_overlaps(record, ctx, affected);
-            } else if record.layer != Layer::DontCare {
-                affected.insert(id);
-            }
+    for &id in &reordered {
+        let record = &state.records[&id];
+        if record.layer == Layer::Canvas {
+            include_old_overlaps(record, ctx, affected);
+        } else if record.layer != Layer::DontCare {
+            affected.insert(id);
         }
     }
     for id in missing {
@@ -1514,8 +1583,9 @@ fn try_reconcile_structure(
         containers.insert(id);
     }
     walk.topology.assign_z_indices(&state.topology);
+    let mut lookup = state.topology.ordered_lookup();
     for &(id, order) in &walk.topology.order {
-        let old = state.topology.previous_order(id);
+        let old = lookup(id);
         let retained = !walk.migrated.contains_key(&id) && !added_ids.contains(&id);
         if retained && old == Some(order) {
             continue;
@@ -1531,6 +1601,7 @@ fn try_reconcile_structure(
             state.stats.orders_updated += 1;
         }
     }
+    drop(lookup);
     for (id, (layer, clips)) in walk.migrated {
         let record = state.records.get_mut(&id).unwrap();
         // Keep the old geometry/coverage until the ordinary dirty-record path

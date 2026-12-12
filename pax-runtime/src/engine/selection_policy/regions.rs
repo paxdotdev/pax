@@ -23,6 +23,9 @@ pub(super) struct Motion {
 /// its scroll does not need to move. Two independent hypotheses are the cold
 /// speculation limit; observed simultaneous motion uses the separate exact sweep.
 pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
+    if lead_viewports > 0. && s.skip_cross_axis_prediction(h) {
+        return Vec::new();
+    }
     let active = s.active == Some(h.id);
     let moving = active && s.direction != [0, 0];
     let mut out = Vec::new();
@@ -73,6 +76,22 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
                 local[i] = f64::from(sign) * local[i].abs().max(s.reverse * h.viewport[i]);
             }
             add(tier, local);
+        }
+        // After handoff give one more page move the same opportunity as
+        // a turn into a visible child, before speculating on both moves.
+        if active && !moving && s.before_gesture && h.parent.is_none() && lead_viewports > 0. {
+            let outer = crate::engine::surface_preparation::stationary_reach(
+                h.offset[i],
+                h.origin[i],
+                h.content[i],
+                h.viewport[i],
+                (radius + s.safety) * h.viewport[i],
+            );
+            for step in outer {
+                let mut local = [0.; 2];
+                local[i] = step;
+                add(Tier::NestedVisible, local);
+            }
         }
     }
     if moving {

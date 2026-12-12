@@ -83,9 +83,10 @@ export class SurfaceCapture {
     private observationCount = 0;
     private unsubmittedObservations = 0;
 
-    constructor(readonly startedAt: number, private metadata: Record<string, unknown>, capacity = 8192) {
-        this.events = new TraceRing(capacity);
-        this.observations = new TraceRing(Math.min(capacity, 2048));
+    constructor(readonly startedAt: number, private metadata: Record<string, unknown>,
+                limits = {events: 8192, observations: 2048}) {
+        this.events = new TraceRing(limits.events);
+        this.observations = new TraceRing(limits.observations);
     }
     get active() { return this.endedAt == null; }
     event(at: number, event: string, details: Record<string, unknown> = {}) {

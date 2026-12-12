@@ -168,6 +168,10 @@ pub(crate) struct PresentationState {
 }
 
 impl PresentationState {
+    pub(crate) fn uses_authored_order(&self) -> bool {
+        self.placements.is_empty() && self.overlays.is_empty() && self.flights.is_empty()
+    }
+
     pub(crate) fn clear_overlay_order(&mut self) {
         self.overlay_order.take();
     }

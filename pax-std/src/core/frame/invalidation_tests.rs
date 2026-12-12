@@ -217,38 +217,143 @@ fn frame_parent_change_is_observed_independently_of_order() {
     fixture.assert_content_dirty();
 }
 
-#[test]
-fn inserting_a_scroller_replays_the_shifted_surface_with_retained_paint() {
+fn mount_scrolled_frame(
+    mut scroller: InstantiationArgs,
+    props: Frame,
+) -> (Rc<RuntimeContext>, Rc<ExpandedNode>) {
     let ctx = Rc::new(crate::test_support::runtime_context_with_target(
         (320.0, 240.0),
         Platform::Web,
         OS::Mac,
     ));
-    let props = Frame::default();
-    let mut frame = args(props.clone());
+    let mut frame = args(props);
     frame.children = Some(RefCell::new(vec![RectangleInstance::instantiate(args(
         Rectangle::default(),
     ))]));
-    let mut scroller = args(ScrollerHost::default());
     scroller.children = Some(RefCell::new(vec![FrameInstance::instantiate(frame)]));
     let mut app = args(Frame::default());
     app.component_template = Some(RefCell::new(vec![ScrollerHostInstance::instantiate(
         scroller,
     )]));
     let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(app), &ctx);
-    let settle = || {
-        root.recurse_update(&ctx);
-        for _ in 0..16 {
-            ctx.drain_node_effects();
-            if !ctx.take_occlusion_dirty() {
-                ctx.prepare_scene_geometry();
-                return;
-            }
-            pax_runtime::engine::occlusion::update_node_occlusion(&root, &ctx);
+    settle_scrolled_frame(&root, &ctx);
+    (ctx, root)
+}
+
+fn settle_scrolled_frame(root: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) {
+    root.recurse_update(ctx);
+    for _ in 0..16 {
+        ctx.drain_node_effects();
+        if !ctx.take_occlusion_dirty() {
+            ctx.prepare_scene_geometry();
+            return;
         }
-        panic!("Frame placement did not settle");
+        pax_runtime::engine::occlusion::update_node_occlusion(root, ctx);
+    }
+    panic!("Frame placement did not settle");
+}
+
+#[test]
+fn web_gpu_scroll_preserves_a_clean_owned_canvas_and_pending_redraws() {
+    let props = ScrollerHost {
+        scroll_height: Property::new(Size::Pixels(1200.into())),
+        ..Default::default()
     };
-    settle();
+    let scope = props.clone();
+    let mut scroller = args(props.clone());
+    scroller.properties_scope = PropertiesScopeInit::Factory(Box::new(move |_| {
+        [
+            (
+                "scroll_pos_y".into(),
+                Variable::new_from_typed_property(scope.scroll_pos_y.clone()),
+            ),
+            (
+                "_presentation_scroll_y".into(),
+                Variable::new_from_typed_property(scope._presentation_scroll_y.clone()),
+            ),
+            (
+                "scroll_height".into(),
+                Variable::new_from_typed_property(scope.scroll_height.clone()),
+            ),
+        ]
+        .into()
+    }));
+    let (ctx, root) = mount_scrolled_frame(scroller, Frame::default());
+    let host = root.children.get()[0].clone();
+    let id = host.id.to_u32();
+    let leaf = host.children.get()[0].children.get()[0].clone();
+    let layer = leaf.occlusion.get().render_layer_id;
+    assert_eq!(ctx.get_layer_scroller_owner(layer), Some(host.id));
+    ctx.resize_canvas_layers_to(ctx.layer_count.get());
+    ctx.clear_all_dirty_canvases();
+    ctx.clear_canvas_node_dirty(&leaf.id);
+    ctx.take_native_messages();
+    let revision = ctx.canvas_geometry_for_node(&leaf).local_paint_revision;
+    let check_pose = |y: f64, command: Option<f64>| {
+        settle_scrolled_frame(&root, &ctx);
+        assert_eq!(ctx.get_scroller_surface_scroll(id), Some((0., y)));
+        assert!(ctx.take_native_messages().iter().any(|m| {
+            matches!(m, pax_message::NativeMessage::ScrollerUpdate(p)
+                if p.id == id && p.presentation_scroll_y == Some(y) && p.scroll_y == command)
+        }));
+        assert_eq!(leaf.occlusion.get().render_layer_id, layer);
+        assert_eq!(
+            ctx.canvas_geometry_for_node(&leaf).local_paint_revision,
+            revision
+        );
+        assert!(!ctx.is_canvas_node_dirty(&leaf.id));
+        assert!(!ctx.is_canvas_dirty(&layer));
+    };
+
+    // The chassis updates presentation before delivering the native observation.
+    assert_eq!(
+        ctx.update_scroller_surface_scroll(id, 0., 180., 0., 180.),
+        pax_runtime::ScrollerSurfaceStateChange::ScrollOnly
+    );
+    host.instance_node.borrow().handle_native_interrupt(
+        &host,
+        &pax_message::NativeInterrupt::ScrollerPosition(
+            pax_message::ScrollerPositionInterruptArgs {
+                id,
+                scroll_x: 0.,
+                scroll_y: 180.,
+                presentation_scroll_x: Some(0.),
+                presentation_scroll_y: Some(180.),
+                scroll_revision_x: Some(0),
+                scroll_revision_y: Some(1),
+            },
+        ),
+    );
+    check_pose(180., None);
+    props.scroll_pos_y.set(36.);
+    check_pose(36., Some(36.));
+
+    ctx.set_canvas_dirty(layer);
+    props.scroll_pos_y.set(72.);
+    settle_scrolled_frame(&root, &ctx);
+    assert_eq!(ctx.get_scroller_surface_scroll(id), Some((0., 72.)));
+    assert!(
+        ctx.is_canvas_dirty(&layer),
+        "independent redraw survives scroll"
+    );
+
+    ctx.clear_all_dirty_canvases();
+    props.scroll_height.set(Size::Pixels(1600.into()));
+    settle_scrolled_frame(&root, &ctx);
+    assert_eq!(
+        ctx.get_scroller_surface_state(id).unwrap().content_height,
+        1600.
+    );
+    assert!(
+        ctx.is_canvas_dirty(&layer),
+        "changed pane geometry still redraws"
+    );
+}
+
+#[test]
+fn inserting_a_scroller_replays_the_shifted_surface_with_retained_paint() {
+    let props = Frame::default();
+    let (ctx, root) = mount_scrolled_frame(args(ScrollerHost::default()), props.clone());
     let host = root.children.get()[0].clone();
     let frame = host.children.get()[0].clone();
     let leaf = frame.children.get()[0].clone();
@@ -276,7 +381,7 @@ fn inserting_a_scroller_replays_the_shifted_surface_with_retained_paint() {
         if clip_changed {
             props.corner_radius.set(8.0);
         }
-        settle();
+        settle_scrolled_frame(&root, &ctx);
         let new = frame.occlusion.get().render_layer_id;
         assert_eq!(new, old + 1);
         assert_eq!(ctx.get_layer_scroller_owner(new), Some(host.id));

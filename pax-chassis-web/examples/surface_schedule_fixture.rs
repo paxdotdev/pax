@@ -15,13 +15,25 @@ fn main() {
         .into_iter()
         .map(|snapshot| {
             if snapshot.get("viewport").is_some() {
-                let next = surface_scheduling::prepare(
+                let retain_overlap = snapshot
+                    .get("retainOverlap")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mounted = snapshot
+                    .get("mounted")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let mut next = surface_scheduling::prepare(
                     serde_json::from_value(snapshot).unwrap(),
                     &mut activity,
                     &mut latency,
                     prepared.as_ref(),
+                    retain_overlap,
                 )
                 .unwrap();
+                if mounted {
+                    next.extend_nested_reserve(&activity);
+                }
                 let value = serde_json::to_value(next.summaries()).unwrap();
                 prepared = Some(next);
                 value

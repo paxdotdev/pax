@@ -1036,6 +1036,7 @@ impl RuntimeContext {
         id: u32,
         state: ScrollerSurfaceState,
     ) -> ScrollerSurfaceStateChange {
+        let mut offset_only = false;
         let change = {
             let mut states = borrow_mut!(self.scroller_surface_states);
             use std::collections::hash_map::Entry;
@@ -1056,6 +1057,7 @@ impl RuntimeContext {
                     } else if !previous.geometry_eq(&state) {
                         ScrollerSurfaceStateChange::Geometry
                     } else if !previous.scroll_eq(&state) {
+                        offset_only = previous.content_origin == state.content_origin;
                         ScrollerSurfaceStateChange::ScrollOnly
                     } else {
                         return ScrollerSurfaceStateChange::Unchanged;
@@ -1074,7 +1076,9 @@ impl RuntimeContext {
                 self.mark_occlusion_presentation_dirty(id);
                 self.invalidate_viewport_presentation();
                 self.mark_layer_canvas_plans_dirty();
-                self.mark_scroller_content_layers_dirty(id);
+                if !offset_only || !self.scrolls_retained_surface(id) {
+                    self.mark_scroller_content_layers_dirty(id);
+                }
             }
             ScrollerSurfaceStateChange::Structural => {
                 // Topology can reconcile unchanged while the new surface state
@@ -1353,6 +1357,31 @@ impl RuntimeContext {
     /// Find the scroller that owns a render layer, when one exists.
     pub fn get_layer_scroller_owner(&self, layer_id: usize) -> Option<ExpandedNodeIdentifier> {
         borrow!(self.layer_scroller_owners).get(&layer_id).copied()
+    }
+
+    fn scrolls_retained_surface(&self, id: u32) -> bool {
+        let globals = self.shared_globals();
+        if !globals.platform.is_web() || !globals.renderer_is_gpu {
+            return false;
+        }
+        let Some(node) = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) else {
+            return false;
+        };
+        #[cfg(feature = "3d")]
+        if node
+            .spatial_geometry()
+            .get()
+            .world_transform()
+            .try_as_2d()
+            .is_none()
+        {
+            return false;
+        }
+        !node.has_perspective_camera()
+            && node
+                .browser_content_layer_id
+                .get()
+                .is_some_and(|layer| self.get_layer_scroller_owner(layer as usize) == Some(node.id))
     }
 
     fn mark_scroller_content_layers_dirty(&self, scroller_id: u32) {
@@ -1664,11 +1693,13 @@ impl RuntimeContext {
 
     #[track_caller]
     pub fn mark_occlusion_dirty(&self) {
+        self.invalidate_input_topology(None);
         self.mark_occlusion_dirty_with_origin(None, false);
     }
 
     #[track_caller]
     pub(crate) fn mark_occlusion_dirty_for_node(&self, id: u32) {
+        self.invalidate_input_topology(Some(id));
         self.mark_occlusion_dirty_with_origin(Some(id), false);
     }
 
@@ -1676,6 +1707,7 @@ impl RuntimeContext {
     // Reparent, replacement and removal separately invalidate the full index.
     #[track_caller]
     pub(crate) fn mark_presentation_membership_dirty(&self, id: u32) {
+        self.invalidate_input_topology(Some(id));
         self.mark_occlusion_dirty_with_origin(Some(id), true);
     }
 
@@ -1691,7 +1723,19 @@ impl RuntimeContext {
         if self.is_undisplayed_parked_node(branch) {
             return;
         }
-        self.mark_presentation_membership_dirty(origin.to_u32());
+        if let Some(changes) = self.input_capture_changes.borrow_mut().as_mut() {
+            if self
+                .startup
+                .try_borrow()
+                .is_ok_and(|startup| startup.is_active())
+            {
+                changes.branch_changed(origin.to_u32());
+            } else {
+                changes.structure_changed(Some(origin.to_u32()));
+            }
+        }
+        self.scene_geometry.borrow_mut().input.topology_dirty = true;
+        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()), true);
     }
 
     pub(crate) fn is_undisplayed_parked_node(&self, node: &ExpandedNode) -> bool {
@@ -1705,7 +1749,6 @@ impl RuntimeContext {
 
     #[track_caller]
     fn mark_occlusion_dirty_with_origin(&self, node: Option<u32>, membership_only: bool) {
-        self.invalidate_input_topology(node);
         self.occlusion_dirty.set(true);
         let mut state = self.occlusion_state.borrow_mut();
         state.structural = true;
@@ -1776,6 +1819,10 @@ impl RuntimeContext {
         // Reconcile ownership after occlusion settles. A structural edit is not
         // evidence that light slots, recipient masks, or GPU contents changed.
         self.lighting_topology_dirty.set(true);
+        self.refresh_existing_lighting();
+    }
+
+    fn refresh_existing_lighting(&self) {
         if !borrow!(self.scene_lighting_nodes).is_empty()
             || !borrow!(self.canvas_node_light_masks).is_empty()
         {
@@ -1826,6 +1873,12 @@ impl RuntimeContext {
     }
 
     fn mark_occlusion_presentation_dirty(&self, id: u32) {
+        // Both native observations and authored offsets move retained
+        // recipients through inherited lights, including nested islands.
+        let globals = self.shared_globals();
+        if globals.platform.is_web() && globals.renderer_is_gpu {
+            self.refresh_existing_lighting();
+        }
         self.scene_geometry.borrow_mut().input.invalidate_scroll(id);
         self.occlusion_dirty.set(true);
         self.occlusion_state.borrow_mut().scrolled.insert(id);
@@ -4878,11 +4931,19 @@ mod light_scope_tests {
             TestLightingNode::new(TestLightingRole::Surface, Vec::new()).as_instance(),
             TestLightingNode::new(TestLightingRole::Surface, Vec::new()).as_instance(),
         ]);
+        context.edit_globals(|globals| {
+            globals.platform = Platform::Web;
+            globals.os = OS::Mac;
+            globals.target = TargetInfo::new(Platform::Web, OS::Mac);
+        });
+        context.layer_count.set(2);
+        context.resize_canvas_layers_to(2);
         let nodes = root.children.get();
         let surface = &nodes[2];
         let mut occlusion = surface.occlusion.get();
         occlusion.render_layer_id = 1;
         surface.occlusion.set(occlusion);
+        nodes[1].browser_content_layer_id.set(Some(1));
         context.register_layer_scroller_owner(1, nodes[1].id);
         context.set_scroller_surface_state(
             nodes[1].id.to_u32(),
@@ -4897,6 +4958,25 @@ mod light_scope_tests {
         );
         let before = context.collect_scene_lighting_for_layer(1);
         let visits = context.lighting_mask_node_visits.get();
+        clear_dirty_canvas_nodes(&context);
+        context.clear_all_dirty_canvases();
+        context.take_scene_lighting_dirty();
+
+        // A native presentation change can arrive without a logical property write.
+        assert_eq!(
+            context.update_scroller_surface_scroll(nodes[1].id.to_u32(), 0., 0., 0., 420.),
+            ScrollerSurfaceStateChange::ScrollOnly
+        );
+        assert!(context.take_scene_lighting_dirty());
+        let native = context.collect_scene_lighting_for_layer(1);
+        assert_eq!(
+            native.lights[0].position.y - before.lights[0].position.y,
+            420.
+        );
+        assert!(!context.is_canvas_dirty(&1));
+        assert!(!context.is_canvas_node_dirty(&surface.id));
+
+        // Reverse through the setter. The same light slot must move with the new pose.
         context.set_scroller_surface_state(
             nodes[1].id.to_u32(),
             ScrollerSurfaceState {
@@ -4907,7 +4987,10 @@ mod light_scope_tests {
                     .unwrap()
             },
         );
+        assert!(context.take_scene_lighting_dirty());
         let after = context.collect_scene_lighting_for_layer(1);
+        assert!(!context.is_canvas_dirty(&1));
+        assert!(!context.is_canvas_node_dirty(&surface.id));
         assert_eq!(
             after.lights[0].position.y - before.lights[0].position.y,
             300.0
@@ -4930,6 +5013,18 @@ mod light_scope_tests {
                 (tilted.lights[0].position.z - before.lights[0].position.z - 300.).abs() < 1e-9
             );
             assert_eq!(context.lighting_mask_node_visits.get(), visits);
+            assert!(!context.is_canvas_dirty(&1));
+            let id = nodes[1].id.to_u32();
+            let tilted_scroll = ScrollerSurfaceState {
+                scroll_y: 325.,
+                presentation_scroll_y: 325.,
+                ..context.get_scroller_surface_state(id).unwrap()
+            };
+            assert_eq!(
+                context.set_scroller_surface_state(id, tilted_scroll),
+                ScrollerSurfaceStateChange::ScrollOnly
+            );
+            assert!(context.is_canvas_dirty(&1));
         }
         // Move the recipient into an unrelated layer. It must lose its old mask
         // even if the previous layer is collected before the new one.

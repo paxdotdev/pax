@@ -229,7 +229,7 @@ impl PaxEngine {
                 return false;
             }
         }
-        !self
+        let retained = !self
             .runtime_context
             .dirty_canvas_layers()
             .into_iter()
@@ -237,7 +237,12 @@ impl PaxEngine {
                 rcs.ordinary_layer_priority(layer)
                     .is_none_or(|rank| rank <= 0)
             })
-            && rcs.can_retain_visible_frame()
+            && rcs.can_retain_visible_frame();
+        if retained {
+            // Retention already separates visible submission from preparation.
+            state.publication_requested = false;
+        }
+        retained
     }
 
     /// Submit resident visible tiles without inspecting the live scene. A later
@@ -351,6 +356,13 @@ impl PaxEngine {
             }
         }
 
+        // After a coverage repair, even an empty visible pass can end a long
+        // chain of submitted frames that never reach the display. Reclassify
+        // the live view first and preserve the epoch's preparation allowance.
+        let publish = std::mem::take(&mut state.publication_requested);
+        if publish {
+            state.urgent_complete = false;
+        }
         loop {
             if let Some(blocker) = self.runtime_context.settled_surface_blocker() {
                 report.blocked = true;
@@ -369,6 +381,7 @@ impl PaxEngine {
             state.preparation.accumulate(next);
             let tried_preparation = !prepared
                 && !visible_needs_draw
+                && !publish
                 && !state.yield_after_visible_draw
                 && state.prefer_preparation
                 && report.units == 0;
@@ -427,7 +440,7 @@ impl PaxEngine {
                     // A previous slice already returned to the host. With no
                     // urgent work in this call, don't schedule another input/
                     // layout synchronization merely to discover idle work.
-                    if report.units > 0 || state.yield_after_visible_draw {
+                    if publish || report.units > 0 || state.yield_after_visible_draw {
                         state.yield_after_visible_draw = false;
                         report.pending = true;
                         break;

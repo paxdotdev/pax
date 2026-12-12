@@ -110,6 +110,13 @@ Supplies the current optional-residency decision for a physical tile's layer and
 Return `Some(true)` when the backing borrows beyond its ordinary allowance.
 A pending host observation returns `None` and preserves the previous decision.
 
+##### `with_early_scratch_release`
+<pre><code class="api-signature language-rust ignore">pub fn with_early_scratch_release(self, eligible: fn()) -&gt; Self</code></pre>
+
+Allow a host to reclaim idle working textures once per eligible tile
+before the normal two-second threshold. The predicate sees the physical
+host signature. This requires a soft attachment budget.
+
 ##### `with_idle_surface_scratch_budget`
 <pre><code class="api-signature language-rust ignore">pub fn with_idle_surface_scratch_budget(self, bytes: Option&lt;u64&gt;) -&gt; Self</code></pre>
 

@@ -340,7 +340,7 @@ fn get_gpu_render_context(
     let priority_installed = installed.clone();
     let viewport_plan = installed.clone();
     let scratch_plan = installed.clone();
-    PaxGpuRenderer::new(move |layer, request| {
+    let renderer = PaxGpuRenderer::new(move |layer, request| {
         let window = window.clone();
         let surface_policy = surface_policy;
         let policy = policy.clone();
@@ -522,29 +522,35 @@ fn get_gpu_render_context(
             .initialization_priority(Some(layer), |s| {
                 unowned_installed_canvas(&priority_document, s)
             })
-    })
+    });
+    if surface_policy.desktop_chrome_webgpu() {
+        renderer.with_early_scratch_release(|host| host.starts_with("scroller:"))
+    } else {
+        renderer
+    }
 }
 
 fn unowned_installed_canvas(document: &Document, surface: &InstalledSurface) -> bool {
-    installed_canvas(document, surface).is_some_and(|canvas| {
-        canvas
-            .get_attribute("data-pax-surface-owners")
-            .and_then(|v| v.parse::<u32>().ok())
-            .unwrap_or(0)
-            == 0
-    })
+    // Most candidates in a live layout already have an owner. Reject those
+    // before resolving the canvas generation and walking its physical host.
+    document
+        .get_element_by_id(&surface.id)
+        .is_some_and(|element| {
+            element
+                .get_attribute("data-pax-surface-owners")
+                .and_then(|v| v.parse::<u32>().ok())
+                .unwrap_or(0)
+                == 0
+                && element
+                    .dyn_ref::<HtmlCanvasElement>()
+                    .is_some_and(|c| matches_installation(c, surface))
+        })
 }
 
-fn installed_canvas(document: &Document, surface: &InstalledSurface) -> Option<HtmlCanvasElement> {
-    let canvas: HtmlCanvasElement = document.get_element_by_id(&surface.id)?.dyn_into().ok()?;
-    if canvas.get_attribute("data-surface-generation").as_deref()
-        != Some(surface.generation.as_str())
-        || canvas_host_owner_signature(&canvas) != surface.host_signature
-        || canvas.parent_element().is_none()
-    {
-        return None;
-    }
-    Some(canvas)
+fn matches_installation(canvas: &HtmlCanvasElement, surface: &InstalledSurface) -> bool {
+    canvas.get_attribute("data-surface-generation").as_deref() == Some(surface.generation.as_str())
+        && canvas_host_owner_signature(canvas) == surface.host_signature
+        && canvas.parent_element().is_some()
 }
 
 fn query_layer_canvas_targets(
@@ -560,7 +566,10 @@ fn query_layer_canvas_targets(
         .iter()
         .filter(|s| s.layer_id == layer)
         .filter_map(|s| {
-            let canvas = installed_canvas(document, s)?;
+            let canvas: HtmlCanvasElement = document.get_element_by_id(&s.id)?.dyn_into().ok()?;
+            if !matches_installation(&canvas, s) {
+                return None;
+            }
             if defer_transient_root_host_surfaces
                 && canvas
                     .parent_element()?
@@ -583,7 +592,7 @@ fn query_layer_canvas_targets(
             report_density_fallback(&canvas, &surface, max_surface_dimension);
             Some(LayerCanvasTarget {
                 key: s.key.clone(),
-                // installed_canvas validated both fields against the physical
+                // matches_installation validated both fields against the physical
                 // lease in this same synchronous selection.
                 host_signature: canvas_assignment_signature(
                     &canvas,

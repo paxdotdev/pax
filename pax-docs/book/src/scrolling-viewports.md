@@ -612,16 +612,31 @@ On WebGPU, mounting follows the part of each nested scroller exposed through
 its ancestors. A settled nested viewport can inform mount order before its
 browser host appears. An unclipped item with affine placement can reuse its
 bounds in the enclosing scroller as that scroller moves. A layout change
-refreshes those bounds for the next scheduling decision. Paging across the exposed part of a shelf gives new
-content the foreground mount allowance, up to 2 ms per grant.
+refreshes those bounds for the next scheduling decision. Paging across the
+exposed part of a shelf gives new content the foreground mount allowance,
+up to 2 ms per grant.
+
+After the loader releases input and before the first scroll gesture, Pax
+can mount cards farther down a stationary page before it prepares distant
+columns on shelves that are still offscreen. Cards just outside a visible
+shelf still get priority. This changes mount order within the existing
+allowance and leaves the tile budget unchanged.
+
+During background mounting, a vertical scroll through horizontal shelves
+favors the columns each shelf can expose at its current offset. Scrolling
+the shelf itself changes that priority. Recent wheel or touch input can
+defer distant mounts, with periodic turns for distant work even during
+continuous input. A fast fling immediately after the loader disappears can
+still reach a shelf before its cards have mounted.
 
 An exposed scroller prepares one local viewport on either side at rest. At
 a content edge the unused distance shifts to the other side. Mount and tile
 preparation use the same forward-distance calculation on each moving axis.
-Mounting in the active scroller then looks one extra viewport ahead. In a nested gesture,
-the measured movement determines which scroller gets that lead. At rest it splits
-that extra viewport between the available directions. WebGPU allocates multisample
-color backing on the first color write and depth/stencil on the first pass that needs it. During a pause,
+Mounting in the active scroller then looks one extra viewport ahead. In a
+nested gesture, measured movement determines which scroller gets that lead.
+Repeated observations at the same offset between two movements do not
+shorten the interval used to estimate speed. At rest, mounting splits that
+extra viewport between the available directions. During a pause,
 nearby artwork can draw once admitted, including before the first scroll while
 the current viewport animates. While WebGPU first-viewport startup continues
 after the loader, browsers with spare capacity and speculation enabled can prepare one more tile
@@ -635,13 +650,52 @@ offsets, and the same tile and pixel budgets apply.
 During fast scrolling, the browser can deliver multiple steps as one movement
 larger than a viewport. When that movement agrees with
 recent motion on the same axis, preparation continues ahead. A jump to a
-distant position gives the destination first service. With spare capacity the renderer can retain compatible submitted
-tiles from a previous view for up to five seconds to help on an immediate return.
-A tile can release multisample and stencil working storage while retaining its
-current displayed texture. On iPad Safari, when those attachments total more
-than 512 MiB, tiles displayed in the last two seconds keep their attachments
-and idle tiles can release theirs. A change to a shelf’s layer number can also reuse
-its scroller and tile cell’s bitmap if placement and raster size still match.
+distant position gives the destination first service. With spare capacity
+the renderer can retain compatible submitted tiles from a previous view for
+up to five seconds to help on an immediate return.
+
+On desktop Chrome with WebGPU, mounting a shelf earlier in the list can
+leave existing isolated scrollers on their current surfaces. When scrolling
+the parent moves a shelf out of view, spare capacity can keep its last
+exposed strip for up to 250 ms. This only preserves matching submitted
+tiles. New work for the current view takes priority.
+
+While a page moves vertically through stationary horizontal shelves, Pax
+keeps one viewport of horizontal preparation on each side. At the end of
+a shelf it can defer the extra tiles that would normally use the other
+side’s unused reach. This applies to new tiles on aligned WebGPU surfaces
+in desktop Chrome. Scrolling the shelf itself restores the usual range.
+
+After startup mounting finishes, desktop Chrome with WebGPU can also use
+a slower vertical approach to prepare the first visible part of a shelf
+before the page accelerates. For a stationary horizontal shelf directly
+inside the page scroller, Pax can look up to two viewport heights beyond
+the usual forward range. It assigns one extra tile at a time when the
+ordinary tiles are ready and no return needs that space. These tiles use
+the existing backing budget and can be evicted as the view changes.
+
+Moving a planar scroller on its own WebGPU surface can reuse its artwork
+while inherited lighting follows the new position.
+
+During sustained scrolling, the set of visible tiles can change while a
+frame is waiting for the GPU. After repeated changes on desktop Chrome
+with WebGPU, Pax checks whether the previous submission has finished.
+If it has, Pax gives the current view a chance to appear before drawing
+more offscreen tiles. The visible tiles, native elements and hit geometry
+still have to agree. A tile that has not finished drawing can still appear
+late.
+
+WebGPU allocates multisample color storage on the first color write and
+depth/stencil storage on the first pass that needs it. A tile can release
+this working storage while keeping its displayed texture. Desktop Chrome
+uses a 256 MiB soft target for these attachments. Under pressure an idle
+scroller tile can release them once after 72 ms, then uses the usual
+two-second idle threshold if it redraws. On iPad Safari the soft target
+is 512 MiB and the idle threshold is two seconds. These targets apply
+only to working storage. Total GPU memory can be higher.
+
+A change to a shelf’s layer number can also reuse its scroller and tile
+cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
 

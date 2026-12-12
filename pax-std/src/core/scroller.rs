@@ -718,11 +718,18 @@ impl InstanceNode for ScrollerHostInstance {
                                 // scroll changes, their vector content needs a redraw to stay aligned.
                                 mark_canvas_descendants_dirty(&expanded_node, &context);
                             } else if scroll_updated {
-                                // Scroller islands keep geometry in content coordinates, but
-                                // inherited lights must be re-expressed through the current scroll
-                                // transform and uploaded to the retained surface.
-                                if let Some(layer) = scroller_island_layer {
-                                    context.set_canvas_dirty(layer);
+                                // The browser moves an owned planar WebGPU surface. The
+                                // surface state already schedules inherited lighting, even
+                                // when the chassis observed the offset before this patch.
+                                let globals = context.globals();
+                                if !(owns_surface
+                                    && retained_pose
+                                    && globals.platform.is_web()
+                                    && globals.renderer_is_gpu)
+                                {
+                                    if let Some(layer) = scroller_island_layer {
+                                        context.set_canvas_dirty(layer);
+                                    }
                                 }
                             }
                         } else if presentation_changed && !scroll_updated {

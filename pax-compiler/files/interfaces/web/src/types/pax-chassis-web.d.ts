@@ -142,12 +142,17 @@ export class PaxChassisWeb {
   web_submission_fence(): bigint | undefined;
   web_submission_complete(serial: bigint): boolean;
   wake_on_web_submission(serial: bigint, callback: () => void): boolean;
+  request_publication_boundary(): void;
   continue_render_work(epoch: number): void;
   render_work_is_settled(): boolean;
   settle_render_feedback(): any[];
   service_render_work(slice_ms: number): import('../utils/cooperative-render').RenderWorkResult & {
     visible_pending: boolean; blocker: string | null; units: number; ordinary_layers: number; atomic_fallbacks: number;
-    elapsed_ms: number; max_unit_ms: number; preparation: object;
+    elapsed_ms: number; max_unit_ms: number;
+    preparation: {
+      visible_wait?: [layer: number, reason: 'region' | 'dirty_layer' | 'allowance'
+        | 'fallback_target' | 'replay_target' | {render_path: string} | {settlement: string}];
+    };
   };
   render_profiled(): [[string, number][], [{initializations: number; submitted: number; deferred: number; dirty_layers: number; cache_misses: number; blocked: boolean; blocker: string | null; elapsed_ms: number}, {initializations: number; submitted: number; deferred: number; dirty_layers: number; cache_misses: number; blocked: boolean; blocker: string | null; elapsed_ms: number}]];
 /**

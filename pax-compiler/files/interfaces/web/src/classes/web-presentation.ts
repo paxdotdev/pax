@@ -85,6 +85,12 @@ type DisplayedTile = {
     cell?: string;
 };
 
+type ScreenshotTile = Readonly<{
+    element: HTMLCanvasElement;
+    hasSource: boolean;
+    canReadSource: () => boolean;
+}>;
+
 function removeFront(front: DisplayedTile) {
     front.element.remove();
     front.gpu?.close();
@@ -114,6 +120,7 @@ export class WebPresentation {
     // Keep its fence until that turn accounts for admission and advances the clock.
     private publishedFence?: bigint;
     private publishedInTurn = false;
+    private repairingSubmission = false;
     private armed = false;
     private disposed = false;
     private fronts = new Map<HTMLCanvasElement, DisplayedTile>();
@@ -151,12 +158,30 @@ export class WebPresentation {
         this.selectedCells = cells;
     }
 
-    // Screenshot readback spans several frames. Keep the placement of the
-    // same logical tile even if publication replaces its canvas in that time.
-    displayedTileReferences(): ReadonlyMap<HTMLCanvasElement, Readonly<{element: HTMLCanvasElement}>> {
-        const tiles = new Map<HTMLCanvasElement, DisplayedTile>();
-        for (const front of this.fronts.values()) tiles.set(front.element, front);
-        for (const front of this.retired) tiles.set(front.element, front);
+    // A front can outlive its lease. Follow a replacement display element, but
+    // only read GPU pixels from the assignment published at request time.
+    displayedTileReferences(): ReadonlyMap<HTMLCanvasElement, ScreenshotTile> {
+        const tiles = new Map<HTMLCanvasElement, ScreenshotTile>();
+        const track = (front: DisplayedTile, source?: HTMLCanvasElement) => {
+            const host = front.element.parentElement;
+            const {paxDisplayedTile: id, layerId, tileKey} = front.element.dataset;
+            const signature = source?.dataset.hostSignature;
+            const receipt = source && this.published.get(source);
+            const lease = source && id && receipt ? {canvas: source, id, ...receipt} : undefined;
+            tiles.set(front.element, {
+                get element() { return front.element; },
+                hasSource: !!source && source.dataset.layerId === layerId && source.dataset.tileKey === tileKey,
+                canReadSource: () => !!lease && current(lease)
+                    && this.fronts.get(lease.canvas) === front && front.content === lease.content
+                    && lease.canvas.parentElement === host && front.element.parentElement === host
+                    && lease.canvas.dataset.layerId === layerId && lease.canvas.dataset.tileKey === tileKey
+                    && lease.canvas.dataset.hostSignature === signature
+                    && (layerId === '0' ? host === this.root && signature === 'root'
+                        : host?.dataset.scrollerId != null && signature === 'scroller:' + host.dataset.scrollerId),
+            });
+        };
+        this.fronts.forEach((front, source) => track(front, source));
+        for (const front of this.retired) track(front);
         return tiles;
     }
 
@@ -512,6 +537,14 @@ export class WebPresentation {
         const required = sealed.coverage.required;
         if (sealed.fence === undefined || this.coverage()?.signature !== sealed.coverage.signature
             || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
+            // Repeated repairs can keep extending an already completed fence
+            // with offscreen work. Give the next visible check a chance to
+            // seal first. Every assignment and input check still runs again.
+            if (this.repairingSubmission && !sealed.retained && sealed.fence !== undefined
+                && this.chassis.web_submission_complete(sealed.fence)) {
+                this.chassis.request_publication_boundary();
+            }
+            this.repairingSubmission = !sealed.retained;
             const later = this.working;
             this.sealed = undefined;
             this.working = sealed.batch;
@@ -569,6 +602,7 @@ export class WebPresentation {
         this.native?.publishInitialText(sealed.textFeedbackRevision);
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
+        this.repairingSubmission = false;
         this.publishedInTurn = true;
         return true;
     }

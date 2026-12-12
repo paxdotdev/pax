@@ -89,6 +89,8 @@ struct Scene {
     viewport: Rect,
     active: Domain,
     direction: [i8; 2],
+    loader: bool,
+    before_gesture: bool,
     hosts: BTreeMap<Id, Host>,
     safety: f64,
     reverse: f64,
@@ -100,6 +102,8 @@ impl Scene {
             viewport,
             active: None,
             direction: [0, 0],
+            loader: false,
+            before_gesture: false,
             hosts: BTreeMap::new(),
             safety: policy.safety_viewports,
             reverse: policy.reversal_viewports,
@@ -109,6 +113,29 @@ impl Scene {
         domain
             .and_then(|id| self.hosts.get(&id))
             .map_or(Vec2::ZERO, Host::bias)
+    }
+    // A stationary shelf cannot expose another column by scrolling its parent.
+    // Keep its actual aperture and the measured sweep, but stop speculating
+    // about an independent gesture on the other axis while ranking mounts.
+    fn skip_cross_axis_prediction(&self, child: &Host) -> bool {
+        if self.loader || child.parent != self.active || child.parent.is_none() {
+            return false;
+        }
+        let axis = match self.direction {
+            [0, -1 | 1] => 1,
+            [-1 | 1, 0] => 0,
+            _ => return false,
+        };
+        let Some(parent) = self.active.and_then(|id| self.hosts.get(&id)) else {
+            return false;
+        };
+        let aligned = |h: &Host| !h.projective && h.basis[1] == 0. && h.basis[2] == 0.;
+        parent.travel[axis] != 0.
+            && child.travel == [0., 0.]
+            && aligned(parent)
+            && aligned(child)
+            && child.content[axis] <= child.viewport[axis]
+            && child.content[1 - axis] > child.viewport[1 - axis]
     }
     fn chain(&self, mut domain: Domain) -> Option<Vec<&Host>> {
         let mut chain = Vec::new();
