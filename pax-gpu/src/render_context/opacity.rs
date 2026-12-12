@@ -62,6 +62,8 @@ impl WgpuRenderer<'_> {
                         RetainedNode::Effect(node) => node.visible,
                     })
                     .filter(|n| n.intersects_bounds(&viewport))
+                    // Skip plane grouping and fragment draws. Retain the node for reopening.
+                    .filter(|node| !self.clip_arena.has_empty_stencil(node.clip_stack()))
                     .map(|_| *id)
             })
             .collect();

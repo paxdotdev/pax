@@ -78,6 +78,19 @@ function harness(onApply = () => {}, groups, arm = true, text) {
     return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
 }
 
+test('only synchronous hosts can suppress hidden masks after bootstrap becomes atomic', () => {
+    for (const enabled of [false, true]) {
+        const {owner, chassis, log} = harness(undefined, undefined, false, {synchronousFrameMasks: enabled});
+        chassis.set_synchronous_frame_masks = value => log.push('masks ' + value);
+        chassis.prepare_displayed_input = () => false;
+        owner.settled();
+        assert.deepEqual(log, []);
+        chassis.prepare_displayed_input = () => true;
+        owner.settled();
+        assert.deepEqual(log, enabled ? ['input', 'masks true'] : ['input']);
+    }
+});
+
 test('a ready ordinary frame publishes at seal and gives the foreground its fence exactly once', () => {
     const {canvas, owner, state, log} = harness();
     state.complete = state.fence;
@@ -934,4 +947,17 @@ test('applying a later-generation update at publication cannot count new feedbac
     owner.receiveSettled([]);
     assert.equal(owner.settled(), true);
     assert.deepEqual(log, ['TextUpdate', 'input', 'visible', 'input']);
+});
+
+test('a guarded continuation keeps a ready bitmap, native mask and hit view together until publication', () => {
+    const {canvas, owner, state, log} = harness();
+    state.complete = state.fence;
+    owner.receive([{NativeMaskUpdate: {id: 7}}]);
+    canvas.submit('book');
+    assert.ok(owner.settled(false));
+    assert.deepEqual(log, []);
+    owner.finishTurn();
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['NativeMaskUpdate', 'draw book', 'input']);
+    assert.equal(owner.publish(), false);
 });

@@ -643,6 +643,15 @@ impl GpuContext {
         self.frame_pacing.completed_through(serial)
     }
 
+    #[cfg(target_arch = "wasm32")]
+    #[doc(hidden)]
+    pub fn wait_for_submission(
+        &self,
+        serial: u64,
+    ) -> impl std::future::Future<Output = bool> + 'static {
+        self.frame_pacing.wait_for(serial)
+    }
+
     /// Fence all submissions made by the admitted rendering turn on this device.
     /// Empty turns consume no allowance. Completion never waits on the host thread.
     pub fn finish_render_turn(&self, frame: RenderFrame) {

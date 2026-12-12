@@ -692,6 +692,13 @@ yields between drawing units so browser tasks can run. A complex unit can still
 take substantial time, and native scrolling can expose content before drawing
 finishes. This policy does not guarantee a frame rate or virtualize the scene.
 
+On WebGPU with resumable mounting enabled, a frame that misses a refresh can
+publish between refreshes when the GPU finishes. Pax publishes the canvas,
+native updates, and hit geometry together, then gives the browser a chance to
+paint that frame before replacing it. Once all visible tiles have pixels, Pax
+can redraw smaller layers first to finish more work in one turn. This leaves
+first-paint priority, stacking order, and hit testing unchanged.
+
 The former `pax_render_yield` query switch is no longer read. Initial mounting
 has a separate `yield_mount` setting; see
 [resumable startup](how-pax-runs.md#resumable-startup-on-web) for that policy.

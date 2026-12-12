@@ -23,7 +23,10 @@ class Element {
     style = {}; dataset = {}; children = []; parentElement;
     classList = {contains: () => false};
     get firstElementChild() { return this.children[0]; }
-    setAttribute() {}
+    attributes = new Map();
+    setAttribute(name, value) { this.attributes.set(name, value); }
+    getAttribute(name) { return this.attributes.get(name) ?? null; }
+    remove() { this.parentElement?.removeChild(this); }
     appendChild(child) {
         child.parentElement?.removeChild(child);
         this.children.push(child); child.parentElement = this;
@@ -39,16 +42,53 @@ function fixture(supportsClip = true) {
     const root = new Element();
     const {RenderLayerManager, ContainerStyle, nativeFrameBoxInverse} = load('../src/classes/render-layer-context.ts', {
         require: path => path === '../utils/helpers' ? helpers : path === './native-placement' ? placement : {},
-        document: {createElement: () => new Element(), querySelectorAll: selector => root.querySelectorAll(selector)},
+        document: {createElement: () => new Element(), createElementNS: () => new Element(),
+            querySelectorAll: selector => root.querySelectorAll(selector)},
         CSS: {supports: () => supportsClip},
     });
     const manager = new RenderLayerManager({getFromPool: () => new Element(), returnToPool() {}});
     manager.layers = [{native:root}];
-    manager.effects = {updateClipPath() {}};
+    manager.effects.attach(new Element());
     return {root, manager, ContainerStyle, nativeFrameBoxInverse};
 }
 const geometry = {clipIsRect:true, clipContent:true, width:200, height:100,
     borderRadius:20, transform:[0.5,0,0,0.5,120,40]};
+
+test('a Frame starting at zero size has a real SVG clip before it opens and after it closes', () => {
+    const {manager} = fixture();
+    const effects = manager.effects;
+    const update = effects.updateClipPath.bind(effects);
+    let writes = 0;
+    effects.updateClipPath = (...args) => { writes++; update(...args); };
+    const closed = {clipContent:true, clipIsRect:true, clipPath:'', width:0, height:0, transform:[1,0,0,1,0,0]};
+    manager.addContainer(1);
+    manager.updateContainer(1, {});
+    assert.equal(writes, 0);
+    manager.updateContainer(1, closed);
+    const box = manager.getOrCreateContainer(1, 0).parentElement;
+    const id = 'pax-container-clip-1';
+    assert.equal(box.style.clipPath, 'url(#' + id + ')');
+    const clip = effects.containerClips.get(id);
+    assert.equal(clip?.path.getAttribute('d'), 'M0,0L0,0L0,0L0,0Z');
+    manager.updateContainer(1, {});
+    manager.updateContainer(1, closed);
+    assert.equal(writes, 1, 'unchanged clips must not rewrite SVG');
+    manager.updateContainer(1, {width:50, height:40});
+    assert.equal(box.dataset.paxClipMode, 'box');
+    manager.updateContainer(1, {width:0, height:0});
+    assert.equal(box.style.clipPath, 'url(#' + id + ')');
+    assert.equal(effects.containerClips.get(id), clip);
+    assert.equal(clip.path.getAttribute('d'), 'M0,0L0,0L0,0L0,0Z');
+    assert.equal(writes, 3);
+
+    manager.addContainer(2);
+    const pending = manager.getOrCreateContainer(2, 0).parentElement;
+    assert.equal(pending.style.clipPath, 'inset(50%)', 'bootstrap must not reference a missing definition');
+    manager.updateContainer(2, {...closed, clipContent:false});
+    assert.equal(pending.style.clipPath, 'none');
+    manager.updateContainer(2, {transform:[1,0,0,1,4,0]});
+    assert.equal(writes, 3, 'unclipped frames require no SVG updates');
+});
 
 test('scroller-local Frame clips retain their chart through box, SVG and world handoffs', () => {
     const {root, manager} = fixture();

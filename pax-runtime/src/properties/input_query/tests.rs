@@ -1455,4 +1455,21 @@ fn displayed_membership_tracks_additions_and_equal_count_replacements() {
     assert!(!ids(&next).contains(&first[0].id.to_u32()));
     assert!(at(&early).contains(&old_target));
     assert!(early.resolve_target(&ctx, old_target).is_none());
+
+    // The previous view is only a sizing hint. Grow well past it, retire the
+    // whole branch, and grow again while an old view remains queryable.
+    for count in [33, 0, 9] {
+        let batch: Vec<_> = (0..count).flat_map(|_| add()).collect();
+        for leaf in &batch {
+            place(leaf, 0., 0., 40., 40.);
+        }
+        attach(batch);
+        engine.tick();
+        let updated = publisher.capture(&ctx).unwrap();
+        let fresh = InputPublisher::default().capture(&ctx).unwrap();
+        assert_eq!(updated.node_count(), original.node_count() + count);
+        assert_eq!(updated.payload_bytes(), fresh.payload_bytes());
+        assert_eq!(ids(&updated), ids(&fresh));
+        assert!(at(&early).contains(&old_target));
+    }
 }

@@ -1829,10 +1829,10 @@ impl PaxEngine {
             self.runtime_context
                 .mark_canvas_nodes_on_layer_dirty_by_id(*layer, &missing);
         }
-        let dirty_node_ids_before_expansion = self.runtime_context.dirty_canvas_node_ids();
         let retains_canvas_nodes = rcs.retains_canvas_nodes();
         let mut retained_full_replay_layers = Vec::new();
         if retains_canvas_nodes && !rcs.separates_surface_replay() {
+            let dirty_node_ids_before_expansion = self.runtime_context.dirty_canvas_node_ids();
             for layer in &dirty_layers {
                 let has_retained_removal = removal_layers.contains(layer);
                 let has_targeted_conflict =
@@ -1854,6 +1854,7 @@ impl PaxEngine {
             }
         }
         if !retains_canvas_nodes && (!dirty_layers.is_empty() || !removals.is_empty()) {
+            let dirty_node_ids_before_expansion = self.runtime_context.dirty_canvas_node_ids();
             for layer in &dirty_layers {
                 let can_use_targeted_replay_nodes = targeted_replay_node_ids
                     .get(layer)
@@ -1872,8 +1873,7 @@ impl PaxEngine {
                 }
             }
         }
-        let dirty_node_ids = self.runtime_context.dirty_canvas_node_ids();
-        let has_dirty_nodes = !dirty_node_ids.is_empty();
+        let has_dirty_nodes = self.runtime_context.has_dirty_canvas_nodes();
         let has_node_removals = !removals.is_empty();
         if !has_dirty_nodes && !has_node_removals {
             for layer in &dirty_layers {

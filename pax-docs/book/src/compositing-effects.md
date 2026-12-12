@@ -119,9 +119,13 @@ a different property contract. For ordinary grouping without a crop, use
 Group. [Layout](layout-responsiveness.md#choose-a-container) covers autosizing
 and choosing the Frame's dimensions.
 
-Clipping changes visibility, not the child's layout size or application
-state. A clipped child remains mounted. Nested Frames further restrict the
-visible area; a child's transform does not free it from an ancestor's clip.
+Clipped children stay mounted and retain their state. On the web, a Frame
+can start with zero width or height and keep its clipped native controls
+hidden until it opens. Give the content explicit dimensions if it should
+keep its layout while the Frame changes size.
+
+Nested Frames further restrict the visible area. A child's transform does
+not free it from an ancestor's clip.
 Leave room inside that boundary for strokes and animated overshoot, or
 place the decoration outside the clipped subtree.
 

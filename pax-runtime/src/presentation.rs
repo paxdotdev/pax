@@ -6,7 +6,7 @@ use pax_runtime_api::math::{Transform2, Vector2};
 use pax_runtime_api::{Interpolatable, LocalProperty, NativeLiquidGlassScope, Window};
 use std::{
     cell::OnceCell,
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     rc::{Rc, Weak},
 };
 
@@ -157,7 +157,9 @@ impl AuthoredOverlayOrder {
 #[derive(Default)]
 pub(crate) struct PresentationState {
     placements: HashMap<ExpandedNodeIdentifier, Placement>,
-    overlays: HashSet<ExpandedNodeIdentifier>,
+    // Every presented edge checks membership, usually against one or two
+    // overlays. Compare their numeric IDs directly and keep authored order separate.
+    overlays: BTreeSet<ExpandedNodeIdentifier>,
     overlay_order: OnceCell<AuthoredOverlayOrder>,
     #[cfg(test)]
     pub(crate) overlay_order_walks: std::cell::Cell<usize>,

@@ -264,6 +264,8 @@ pub struct PaxChassisWeb {
     input_publisher: InputPublisher,
     displayed_input: Option<Rc<CapturedInputView>>,
     prepared_input: Option<Rc<CapturedInputView>>,
+    #[cfg(target_arch = "wasm32")]
+    submission_wake: Option<futures_util::future::AbortHandle>,
     displayed_scrolls: Option<js_sys::Function>,
     native_scroller_positions: HashMap<u32, (f64, f64)>,
     synthetic_scroll_gesture: Option<SyntheticScrollGesture>,
@@ -283,6 +285,10 @@ pub struct PaxChassisWeb {
 
 impl std::ops::Drop for PaxChassisWeb {
     fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(wake) = self.submission_wake.take() {
+            wake.abort();
+        }
         let graph = self.engine.borrow().runtime_context.property_graph.clone();
         PROPERTY_WAKERS.with(|wakers| {
             wakers.borrow_mut().remove(&graph.id());
@@ -499,6 +505,8 @@ impl PaxChassisWeb {
             input_publisher: Default::default(),
             displayed_input: None,
             prepared_input: None,
+            #[cfg(target_arch = "wasm32")]
+            submission_wake: None,
             displayed_scrolls: None,
             native_scroller_positions: HashMap::new(),
             synthetic_scroll_gesture: None,
@@ -581,6 +589,8 @@ impl PaxChassisWeb {
             input_publisher: Default::default(),
             displayed_input: None,
             prepared_input: None,
+            #[cfg(target_arch = "wasm32")]
+            submission_wake: None,
             displayed_scrolls: None,
             native_scroller_positions: HashMap::new(),
             synthetic_scroll_gesture: None,
@@ -1888,6 +1898,17 @@ impl PaxChassisWeb {
         self._renderer_host.completed_through(serial)
     }
 
+    // Each host can have only one sealed submission awaiting publication.
+    #[cfg(target_arch = "wasm32")]
+    #[doc(hidden)]
+    pub fn wake_on_web_submission(&mut self, serial: u64, callback: js_sys::Function) -> bool {
+        if let Some(wake) = self.submission_wake.take() {
+            wake.abort();
+        }
+        self.submission_wake = self._renderer_host.submission_wake(serial, callback);
+        self.submission_wake.is_some()
+    }
+
     /// Replenish a display allowance without restarting a held startup scene.
     pub fn continue_render_work(&mut self, epoch: u32) {
         self.render_work.continue_epoch(epoch);
@@ -2281,6 +2302,15 @@ impl PaxChassisWeb {
     pub fn has_runnable_background_mount(&self) -> bool {
         self.engine.borrow().has_runnable_background_mount()
     }
+
+    #[doc(hidden)]
+    pub fn set_synchronous_frame_masks(&self, enabled: bool) {
+        self.engine
+            .borrow()
+            .runtime_context
+            .set_synchronous_frame_masks(enabled);
+    }
+
     #[cfg(feature = "profiling")]
     pub fn configure_projected_heights(&self, enabled: bool) {
         self.engine.borrow().configure_projected_heights(enabled);

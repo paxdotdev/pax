@@ -312,6 +312,7 @@ struct OcclusionRecord {
     // coverage is mapped only after selection in the shared spatial index.
     clip: Option<Rc<BezPath>>,
     clip_transform: Affine,
+    empty_local_clip: bool,
     clips: Vec<u32>,
     // Placement-independent primitives retain their original path. Exact
     // projection happens only for native-mask candidates, in the current pose.
@@ -529,6 +530,15 @@ pub(crate) struct OcclusionState {
 }
 
 impl OcclusionState {
+    pub(crate) fn invalidate_frame_clips(&mut self) {
+        // A host capability change can alter the proof for an unchanged clip.
+        // The coverage pass will also repair its retained native dependents.
+        self.dirty
+            .extend(self.records.iter().filter_map(|(&id, record)| {
+                (record.clips_content && record.clip.is_some() && !record.scrolls).then_some(id)
+            }));
+    }
+
     pub(crate) fn layer_has_escaped_content(&self, layer: usize) -> bool {
         self.unsafe_layers.contains(&layer)
     }
@@ -781,6 +791,9 @@ pub(crate) fn update_node_occlusion_observed(
     }
     for &id in &dirty {
         let record = state.records.get_mut(&id).unwrap();
+        if record.clip.is_some() || record.scrolls {
+            containers.insert(id);
+        }
         if record.clip.is_some() {
             let node = ctx
                 .get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id))
@@ -788,9 +801,20 @@ pub(crate) fn update_node_occlusion_observed(
             record.clip = node.world_clip_geometry.get().0;
             record.clip_transform =
                 Affine::from(node.presentation_transform_and_bounds.get().transform);
-        }
-        if record.clip.is_some() || record.scrolls {
-            containers.insert(id);
+            let empty = empty_local_clip(&node, ctx, record.scrolls);
+            if empty != record.empty_local_clip {
+                record.empty_local_clip = empty;
+                // External host motion normally leaves retained content-local masks
+                // alone. Closing or reopening the clip must also reach those leaves.
+                for &child in state.clip_dependents.get(&id).into_iter().flatten() {
+                    if matches!(
+                        state.records[&child].layer,
+                        Layer::Native | Layer::NativeNonOccluding
+                    ) {
+                        affected.insert(child);
+                    }
+                }
+            }
         }
     }
     completed("occlusion.coverage.clips");
@@ -966,7 +990,6 @@ fn try_reconcile_structure(
     containers: &mut HashSet<u32>,
 ) -> bool {
     struct Walk {
-        seen: HashSet<u32>,
         added: HashMap<u32, OcclusionRecord>,
         migrated: HashMap<u32, (usize, Vec<u32>)>,
         topology: OcclusionTopology,
@@ -979,33 +1002,44 @@ fn try_reconcile_structure(
     // Follow both old and current ancestry: reparenting must open the source and
     // destination branches. Projection's render parents, not lexical parents,
     // define this topology. Unknown notifications retain the full preflight.
-    let mut changed = HashSet::new();
+    let mut changed = HashMap::new();
     let mut local = !state.structural_unknown
-        && !state.topology.branches.is_empty()
+        && state
+            .topology
+            .branches
+            .first()
+            .is_some_and(|branch| branch.id == root.id.to_u32())
         && state.unsafe_layers.is_empty();
     if local {
-        // The caller has already added every structural origin to the dirty set.
-        for &id in dirty.iter() {
-            let mut reaches_root = false;
-            let mut old = Some(id);
+        // False marks an old-only visit. Only a current visit (true) can
+        // cover the new ancestry after a transfer, even on a detached path.
+        for &origin in dirty.iter() {
+            let mut old = Some(origin);
             while let Some(id) = old {
-                reaches_root |= id == root.id.to_u32();
-                changed.insert(id);
+                if changed.insert(id, false).is_some() {
+                    break;
+                }
                 old = state
                     .topology
                     .positions
                     .get(&id)
                     .and_then(|&i| state.topology.branches[i].parent);
             }
-            let mut node = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id));
+        }
+        for &origin in dirty.iter() {
+            // Previous membership proves a path to this root. New origins
+            // still need their own proof: a current chain can be detached.
+            let mut reaches_root = state.topology.positions.contains_key(&origin);
+            let mut node = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(origin));
             while let Some(current) = node {
                 reaches_root |= current.id == root.id;
-                changed.insert(current.id.to_u32());
+                let traced = changed.insert(current.id.to_u32(), true) == Some(true);
+                if traced && reaches_root {
+                    break;
+                }
                 node = current.render_parent_node();
             }
             if !reaches_root {
-                // A detached/replaced origin is not proof that every retained
-                // branch is unchanged. Keep the conservative preflight.
                 local = false;
                 break;
             }
@@ -1024,11 +1058,11 @@ fn try_reconcile_structure(
         container: Option<u32>,
         clips: &[u32],
         parent: Option<u32>,
-        changed: Option<&HashSet<u32>>,
+        changed: Option<&HashMap<u32, bool>>,
         walk: &mut Walk,
     ) -> bool {
         let id = node.id.to_u32();
-        if changed.is_some_and(|changed| !changed.contains(&id)) {
+        if changed.is_some_and(|changed| !changed.contains_key(&id)) {
             if let Some(&index) = state.topology.positions.get(&id) {
                 let branch = &state.topology.branches[index];
                 let shift = walk.inserted_layers;
@@ -1051,7 +1085,12 @@ fn try_reconcile_structure(
                         }
                     };
                     for old in &state.topology.branches[index..branch.end] {
-                        if !walk.seen.insert(old.id) || !state.records.contains_key(&old.id) {
+                        // The replacement index is also the uniqueness check across
+                        // copied branches and individually inspected nodes.
+                        let position = walk.topology.branches.len();
+                        if walk.topology.positions.insert(old.id, position).is_some()
+                            || !state.records.contains_key(&old.id)
+                        {
                             return false;
                         }
                         let mut retained = old.clone();
@@ -1067,9 +1106,6 @@ fn try_reconcile_structure(
                         retained.order_start =
                             new_order_start + old.order_start - branch.order_start;
                         retained.order_end = new_order_start + old.order_end - branch.order_start;
-                        walk.topology
-                            .positions
-                            .insert(old.id, walk.topology.branches.len());
                         walk.topology.branches.push(retained);
                     }
                     let orders = &state.topology.order[branch.order_start..branch.order_end];
@@ -1091,7 +1127,7 @@ fn try_reconcile_structure(
                 // not to throw away unrelated retained coverage.
             }
         }
-        if !walk.seen.insert(id) {
+        if walk.topology.positions.contains_key(&id) {
             return false;
         }
         walk.inspected += 1;
@@ -1198,6 +1234,7 @@ fn try_reconcile_structure(
                     // Every added record is dirty. The clip pass captures its
                     // settled transform before any coverage or mask query.
                     clip_transform: Affine::IDENTITY,
+                    empty_local_clip: has_clip && empty_local_clip(node, ctx, scrolls),
                     clips: clips.to_vec(),
                     path: None,
                     path_is_local: false,
@@ -1300,11 +1337,16 @@ fn try_reconcile_structure(
     {
         return false;
     }
+    let origins = state.structural_nodes.len();
+    let capacity = state.topology.branches.len() + origins;
     let mut walk = Walk {
-        seen: HashSet::new(),
         added: HashMap::new(),
         migrated: HashMap::new(),
-        topology: Default::default(),
+        topology: OcclusionTopology {
+            branches: Vec::with_capacity(capacity),
+            positions: HashMap::with_capacity(capacity),
+            order: Vec::with_capacity(state.topology.order.len() + origins),
+        },
         next_layer: 1,
         inserted_layers: 0,
         changed_owners: Vec::new(),
@@ -1324,12 +1366,22 @@ fn try_reconcile_structure(
         local.then_some(&changed),
         &mut walk,
     ) || walk.next_layer != ctx.layer_count.get() + walk.inserted_layers
-        || state
-            .records
-            .iter()
-            .any(|(id, r)| !walk.seen.contains(id) && complex(r))
     {
         return false;
+    }
+
+    // Each distinct visited ID came from either records or added. If all old
+    // records survived, an insertion needs no whole-scene disappearance scan.
+    let mut missing = Vec::new();
+    if walk.topology.positions.len() - walk.added.len() != state.records.len() {
+        for (&id, record) in &state.records {
+            if !walk.topology.positions.contains_key(&id) {
+                if complex(record) {
+                    return false;
+                }
+                missing.push(id);
+            }
+        }
     }
 
     // Renumbering after insertion/removal is not a relative-order change. For
@@ -1345,7 +1397,9 @@ fn try_reconcile_structure(
         .topology
         .order
         .iter()
-        .filter(|(id, _)| walk.seen.contains(id) && state.records.contains_key(id))
+        .filter(|(id, _)| {
+            walk.topology.positions.contains_key(id) && state.records.contains_key(id)
+        })
         .map(|(id, _)| *id)
         .collect();
     if previous.len() != surviving.len() {
@@ -1414,12 +1468,6 @@ fn try_reconcile_structure(
             }
         }
     }
-    let missing: Vec<_> = state
-        .records
-        .keys()
-        .filter(|id| !walk.seen.contains(id))
-        .copied()
-        .collect();
     for id in missing {
         state.removed.push(state.records.remove(&id).unwrap());
     }
@@ -1491,11 +1539,13 @@ fn try_reconcile_structure(
         record.clips = clips;
         dirty.insert(id);
     }
-    dirty.retain(|id| walk.seen.contains(id));
+    dirty.retain(|id| walk.topology.positions.contains_key(id));
     state.stats.topology_nodes_visited += walk.inspected;
     state.stats.topology_nodes_reused += walk.reused;
     state.topology = walk.topology;
     if migrated {
+        // A changed parent can alter light ancestry for an entire subtree.
+        ctx.mark_lighting_topology_dirty();
         refresh_container_membership(ctx, state);
     } else {
         // Retained records kept their clip lineage and surface owner. Only
@@ -1587,6 +1637,9 @@ fn assign_occlusion(
         ctx.set_canvas_dirty(new.render_layer_id);
     }
     if new != old {
+        if old.render_layer_id != new.render_layer_id {
+            ctx.note_light_recipient(node, Some(old.render_layer_id));
+        }
         node.occlusion.set(new);
     }
     order_only
@@ -1938,6 +1991,22 @@ fn retained_pose_delta(node: &ExpandedNode, prepared: Affine) -> Affine {
     Affine::IDENTITY
 }
 
+// Only a zero extent in the actual local clip proves the target stays hidden
+// through scroll and projection. A zero-sized layout can still carry a custom
+// clip, and a collapsed projection can expand again as the camera moves.
+fn empty_local_clip(node: &ExpandedNode, ctx: &RuntimeContext, scrolls: bool) -> bool {
+    // Web Frames clip their native descendants independently of punch-through.
+    // Other chassis can transfer clipping to a nested scroller, and a delegated
+    // scroll host need not constrain its children to the element's own bounds.
+    if scrolls || !ctx.synchronous_frame_masks.get() {
+        return false;
+    }
+    node.local_clip_geometry.get().0.is_some_and(|path| {
+        let bounds = path.bounding_box();
+        bounds.is_finite() && (bounds.width() == 0. || bounds.height() == 0.)
+    })
+}
+
 fn update_indexed_mask(id: u32, ctx: &RuntimeContext, state: &mut OcclusionState) {
     let Some(record) = state.records.get(&id) else {
         return;
@@ -1945,6 +2014,22 @@ fn update_indexed_mask(id: u32, ctx: &RuntimeContext, state: &mut OcclusionState
     let Some(node) = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id)) else {
         return;
     };
+    // The native container owns this clip. Keep the receiver mounted and
+    // preserve any camera aperture while dropping obsolete paint cutouts.
+    if ctx.synchronous_frame_masks.get()
+        && record.clips.iter().any(|id| {
+            state.records.get(id).is_some_and(|clip| {
+                clip.layer == Layer::DontCare && clip.clips_content && clip.empty_local_clip
+            })
+        })
+    {
+        emit_empty_mask(
+            &node,
+            node.presentation_transform_and_bounds.get().bounds,
+            ctx,
+        );
+        return;
+    }
     #[cfg(feature = "3d")]
     if node.has_perspective_camera() {
         update_projected_mask(&node, ctx, state);
@@ -2724,6 +2809,7 @@ fn update_node_occlusion_recursive(
                 .unclippable
                 .get()
                 .unwrap_or(false),
+            empty_local_clip: has_effect_clip && empty_local_clip(node, ctx, scrolls_content),
             clip: world_clip,
             clip_transform: Affine::from(node.presentation_transform_and_bounds.get().transform),
             clips: active_clip_ids.to_vec(),

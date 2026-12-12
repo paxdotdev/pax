@@ -22,7 +22,7 @@ function harness(synchronized = false) {
     const module = {exports: {}};
     vm.runInNewContext(transformSync(`
         let admission;
-        let ordinaryRenderPending = false, retainOnInterruption = false, frameInProgress = false;
+        let ordinaryRenderPending = false, retainOnInterruption = false, frameInProgress = false, paintPending = false;
         const presentation = synchronized ? {settled() {return true;}} : undefined;
         const surfaceTraceEnabled = false;
         const chassis = {
@@ -158,7 +158,7 @@ test('parked text joins the next capture through ordinary or held scene settleme
         const calls = [];
         const module = {exports: {}};
         vm.runInNewContext(transformSync(`
-            let admission, pendingViewportResize, settled = settledAtEntry;
+            let admission, pendingViewportResize, fenceRetry, paintPending = false, settled = settledAtEntry;
             let frameInProgress = false, ordinaryRenderPending = held, retainOnInterruption = false;
             const currentMount = {}, frameScheduler = {}, renderEpoch = 1;
             const mountYieldEnabled = false, perfTraceEnabled = false, liveSession = undefined;

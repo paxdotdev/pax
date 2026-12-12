@@ -1172,9 +1172,13 @@ impl RuntimeContext {
             parent: Option<usize>,
             escapes_clip: bool,
         }
-        let mut order = Vec::<Visit>::new();
+        // Mounts often add just a few nodes per capture. Reserve the previous
+        // working set with room for growth, without retaining peak scratch.
+        let previous = nodes.len();
+        let capacity = previous.next_power_of_two().min(limits.nodes);
+        let mut order = Vec::<Visit>::with_capacity(capacity);
         let mut routes: Vec<Rc<ExpandedNode>> = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = HashSet::with_capacity(previous);
         let mut presentation_node_count = None;
         let mut payload_bytes = 0usize;
         let viewport = self.shared_globals().viewport.get();

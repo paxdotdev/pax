@@ -14,7 +14,7 @@ import {PhotoPickerUpdatePatch} from "./messages/photo-picker-update-patch";
 import {ImageLoadPatch} from "./messages/image-load-patch";
 import {ImageLoader} from "./image-loader";
 import {MeshLoader} from "./mesh-loader";
-import {ContainerStyle, RenderLayerManager, setLeafLocalOpacity} from "./render-layer-context";
+import {ContainerStyle, RenderLayerManager, requiresWebkitSvgReferenceFallback, setLeafLocalOpacity} from "./render-layer-context";
 import {ObjectManager} from "../pools/object-manager";
 import {
     IMAGE,
@@ -138,6 +138,7 @@ export class NativeElementPool {
     textFeedbackRevision = 0;
     private textLayoutValidFrom = 0;
     coherentInitialText = false;
+    get synchronousFrameMasks() { return !requiresWebkitSvgReferenceFallback(); }
     private pendingTextPresentation = new Map<number, InitialTextPresentation>();
     registeredFontFaces: Set<string>;
     private canvasPool?: CanvasPool;
@@ -383,6 +384,7 @@ export class NativeElementPool {
     }
 
     onAdmissionScroll?: (id: number, foreground: boolean) => void;
+    onPageMotion?: () => void;
 
     nativeScrollerForTarget(target: EventTarget | null): number | undefined {
         const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
@@ -421,14 +423,18 @@ export class NativeElementPool {
 
             if (moved) this.surfaceTrace?.observeScroll(id, measurement.presentationScrollX, measurement.presentationScrollY,
                 [state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY]);
-            if (moved && this.onAdmissionScroll) {
+            if (moved && (this.onAdmissionScroll || this.onPageMotion)) {
                 const viewport = this.layoutViewport;
                 const page = state.delegatesToPageScroll || !!(state.isRootScroller && viewport && state.clipContent &&
                     state.viewportWidth !== undefined && state.viewportHeight !== undefined &&
                     nearlyEqual(state.viewportWidth, viewport.width) && nearlyEqual(state.viewportHeight, viewport.height) &&
                     isViewportAnchoredTransform(state.transform));
-                if (page) this.onAdmissionScroll(id, true);
-                else state.admissionScrollPending = true;
+                if (page) {
+                    this.onAdmissionScroll?.(id, true);
+                    this.onPageMotion?.();
+                } else if (this.onAdmissionScroll) {
+                    state.admissionScrollPending = true;
+                }
             }
 
             state.lastMeasuredScrollX = measurement.scrollX;
@@ -2169,7 +2175,8 @@ export class NativeElementPool {
                     * Math.ceil((bottom - top) * density),
                 unreleasedPixels: pendingPixels + (resources?.retiringPixels ?? 0),
                 unavailableSurfaces: pendingCount + (resources?.retiring ?? 0)},
-            candidates: candidates.map(c => ({id: c.surface.id, owner: c.branch < 0 ? null : c.branch,
+            candidates: candidates.map(c => ({id: c.surface.id, layerId: c.layerId,
+                owner: c.branch < 0 ? null : c.branch,
                 rect: [c.surface.left, c.surface.top, c.surface.left + c.surface.width, c.surface.top + c.surface.height],
                 retained: !!c.rank.retained, ready: !!c.rank.ready, displayed: !!c.displayedCell,
                 published: idleBeforeScroll && !!c.rank.ready && !!this.presentation?.hasPublished(this.canvases.get(c.surface.id)!),

@@ -28,6 +28,29 @@ test('real Rust bridge output materializes unchanged descriptors and signed repl
     assert.equal(result.backingPixels, 40000);
 });
 
+test('ready visible redraws use total layer pixels while preserving installation and optional ranks', () => {
+    const host = {id: 1, parent: null, bounds: [0,0,100,100], viewport: [100,100],
+        content: [100,1000], offset: [0,0], observed: [0,0], basis: [1,0,0,1],
+        active: true, geometry: 'page'};
+    const tiles = [['d',6,100], ['a',7,80], ['c',7,80], ['b',4,100], ['e',4,900,110], ['f',6,900,150]]
+        .map(([id,layerId,pixels,y = 0]) => ({id, layerId, pixels, owner: y ? 1 : null,
+            rect: [0,y,100,y+30], retained: true, ready: y === 0}));
+    const snapshot = (patch = {}) => ({version: 2, now: 0, capacity: 6,
+        candidates: tiles.map(t => t.id === 'c' ? {...t, ...patch} : t)});
+    const [, ready, ...fallback] = sharedSurfaceDecisions([
+        {version: 1, now: 0, viewport: host.bounds, hosts: [host]},
+        snapshot(), snapshot({ready: false}), snapshot({retained: false}), snapshot({layerId: undefined}),
+    ]);
+    const result = materializeSurfaceSchedule(tiles.map(t => candidate(t.id, t.layerId, 0)), ready);
+    assert.deepEqual(result.admitted.map(c => c.surface.id), ['a','b','c','d','e','f']);
+    assert.deepEqual(Array.from(result.plans.keys()), [7,4,6]);
+    const plan = layer => Array.from(result.plans.get(layer).surfaces, s => [s.id, s.replayPriority]);
+    assert.deepEqual(plan(7), [['a',-4], ['c',-3]], 'both tiles contribute to the layer cost');
+    assert.deepEqual(plan(4), [['b',-6], ['e',1]], 'the nearby first draw keeps its slot');
+    assert.deepEqual(plan(6), [['d',-5], ['f',7]], 'equal costs preserve the original order');
+    for (const decision of fallback) assert.equal(decision.redrawOrdinals, undefined);
+});
+
 test('invalid prepared branch is denied without freezing healthy admission and recovers', () => {
     const host = (id, width) => ({id, parent: null, bounds: [0,0,100,100],
         visible:[0,0,100,100],viewport:[width,100],content:[100,1000],
@@ -229,6 +252,12 @@ test('a submitted tile or its compatible displayed bitmap can survive a disjoint
         {...returning, capacity: 1}, prepare(32,10), {...returning, now: 32}]);
     assert.deepEqual(funded.displayOnly, [1]);
     assert.equal(funded.backingPixels, 384);
+    const [, , redraw] = sharedSurfaceDecisions([...atLanding, {...returning, candidates: [
+        {...candidates[0], layerId: 7}, renumbered,
+        {...candidates[0], id: 'small', layerId: 8, pixels: 48},
+    ]}]);
+    assert.deepEqual(redraw.displayOnly, [1]);
+    assert.deepEqual(redraw.redrawOrdinals, [1,0], 'the return bitmap has no draw slot');
     const hostPlan = materializeSurfaceSchedule(returning.candidates.map(c => candidate(c.id, 1, 0)), funded);
     assert.deepEqual(Array.from(hostPlan.plans.get(1).surfaces, s => s.id), ['0']);
     assert.deepEqual(scarce.displayOnly, []);

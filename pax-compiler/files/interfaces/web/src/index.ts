@@ -59,7 +59,7 @@ import { StartupScheduler, StartupWork } from "./utils/startup-scheduler";
 import { readStartupOptions, readLoaderOptions, type LoaderExit } from "./utils/startup-options";
 import { readWheelEvents, type WheelEvents } from "./utils/input-options";
 import { FrameScheduler } from "./utils/frame-scheduler";
-import { CooperativeRenderScheduler } from "./utils/cooperative-render";
+import { CooperativeRenderScheduler, enqueueRenderTask } from "./utils/cooperative-render";
 import {BackgroundAdmission} from "./utils/background-admission";
 import {AdmissionGroups} from "./classes/admission-groups";
 
@@ -220,6 +220,8 @@ let presentation: WebPresentation | undefined;
 let admission: BackgroundAdmission | undefined;
 let cooperativeRender: CooperativeRenderScheduler | undefined;
 let renderEpoch = 0;
+let fenceRetry: {serial: bigint} | undefined;
+let paintPending = false;
 let hiddenTabPumpHandle: number | null = null;
 let pendingAsyncInterruptFlush = false;
 const frameScheduler = new FrameScheduler(globallySuspended);
@@ -230,7 +232,11 @@ const frameScheduler = new FrameScheduler(globallySuspended);
  */
 function setSuspended(suspended: boolean) {
     suspended ||= liveSession?.loaderExited === true;
-    if (suspended) cooperativeRender?.invalidate();
+    if (suspended) {
+        cooperativeRender?.invalidate();
+        fenceRetry = undefined;
+        // A quick suspend/resume can precede the next paint opportunity.
+    }
     frameScheduler.setSuspended(suspended);
     if (!suspended) startupScheduler?.request();
 }
@@ -508,6 +514,8 @@ function resetHostState() {
 }
 
 function disposeCurrentChassis() {
+    fenceRetry = undefined;
+    paintPending = false;
     admission?.dispose(); admission = undefined;
     startupScheduler?.dispose();
     startupScheduler = undefined;
@@ -559,6 +567,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             });
             nativePool.idleBeforeScroll = () => admission?.idleBeforeScroll === true;
             groups = new AdmissionGroups(chassis, nativePool);
+            nativePool.onPageMotion = () => admission?.observePageMotion();
             nativePool.onAdmissionScroll = (id, foreground) => {
                 if (admission?.observedScroll(id, foreground)) nativePool.onAdmissionScroll = undefined;
             };
@@ -682,7 +691,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     retainOnInterruption = chassis.render_work_is_settled();
                 }
                 if (presentation && !report.visible_pending && !report.blocker) {
-                    ordinaryRenderPending = !presentation.settled();
+                    ordinaryRenderPending = !presentation.settled(!paintPending);
                 } else if (presentation && report.preparation?.visible_wait) {
                     // The engine still owns first paint. Let the lease monitor
                     // attribute a persistent wait even before the next seal.
@@ -832,6 +841,9 @@ function ensureHiddenTabPump(chassis: PaxChassisWeb, mount: Element) {
         if (!document.hidden) {
             return;
         }
+        // The timer owns hidden progress. A throttled completion task can
+        // otherwise survive the entire hidden interval and run after resume.
+        fenceRetry = undefined;
         renderEpoch = (renderEpoch + 1) >>> 0;
         requestFrameFlush(chassis, mount);
     };
@@ -994,7 +1006,28 @@ function runStartupFrame(chassis: PaxChassisWeb, mount: Element) {
     }
 }
 
-function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
+// Retry a late submission, or a ready successor held back so the last pose
+// can paint. Each retry needs a refresh, uses its remaining budget and goes
+// through ordinary publication before sampling at most one successor.
+function retryAfterFence(chassis: PaxChassisWeb, mount: Element) {
+    const fence = presentation?.pendingFence;
+    if (!mountYieldEnabled || document.hidden || fence === undefined || fence === fenceRetry?.serial) return;
+    if (admission && !admission.canRetrySubmission) return;
+    const retry = {serial: fence};
+    fenceRetry = retry;
+    const wake = () => enqueueRenderTask(() => {
+        if (chassis !== currentChassis || mount !== currentMount || fenceRetry !== retry) return;
+        fenceRetry = undefined;
+        if (document.hidden || frameScheduler.suspended || frameInProgress || paintPending ||
+            presentation?.pendingFence !== fence || !chassis.web_submission_complete(fence)) return;
+        if (admission && !admission.canRetrySubmission) return;
+        runFrame(chassis, mount, false, true);
+    });
+    if (chassis.web_submission_complete(fence)) wake();
+    else if (!chassis.wake_on_web_submission(fence, wake)) fenceRetry = undefined;
+}
+
+function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromFence = false) {
     if (frameScheduler.suspended || frameInProgress || chassis !== currentChassis || mount !== currentMount) {
         return;
     }
@@ -1006,6 +1039,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
         if (admission?.finishIf(() => nativePool.startupTextReady() && nativePool.startupSurfacesReady()
             && chassis.render_work_is_settled() && !chassis.has_pending_properties())) {
             nativePool.onAdmissionScroll = undefined;
+            nativePool.onPageMotion = undefined;
             liveSession?.didMount();
         }
     };
@@ -1017,9 +1051,20 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
         }
         return;
     }
+    const protectPaint = refresh && paintPending;
     frameInProgress = true;
     try {
         if (refresh) admission?.prepareLoaderFrame();
+        // Preserve the published pose through paint. A sealed successor can
+        // lend its detached grant. An unfinished one can use this refresh's
+        // drawing allowance while settled() still guards publication.
+        if (protectPaint && (presentation?.hasPendingFrame || !ordinaryRenderPending)) {
+            if (presentation?.awaitingFence) {
+                admission?.waitingForSubmission();
+                retryAfterFence(chassis, mount);
+            }
+            return;
+        }
         nativePool.beginTraceFrame(renderEpoch);
         initializeChassis(chassis, mount);
         const retainVisibleFrame = (frame: WebPresentation) => sharedWorkBudget.remaining > 0 &&
@@ -1037,13 +1082,23 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
                     if (presentation.awaitingFence) {
                         if (fence === undefined) admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
                         else admission?.waitingForSubmission();
+                        if (refresh) retryAfterFence(chassis, mount);
                     }
                     return;
                 }
+                fenceRetry = undefined;
                 // A surface changed after submission. Repair the same revision.
                 ordinaryRenderPending = true;
+                if (fromFence) {
+                    // The discarded submission never published. A repair can
+                    // publish immediately, so give it a foreground turn.
+                    cooperativeRender?.invalidate();
+                    return;
+                }
             } else {
                 publishedFence = fence;
+                fenceRetry = undefined;
+                if (fromFence) paintPending = true;
                 // Input that arrived during submission already superseded this
                 // pose. Capture its successor at the next tick's first draw.
                 retainNextPose = retained && !chassis.render_work_is_settled();
@@ -1083,6 +1138,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
                     retainOnInterruption = true;
                 }
                 cooperativeRender!.beginFrame();
+                if (protectPaint && presentation.awaitingFence) retryAfterFence(chassis, mount);
                 // A settled draw still gives text its normal paint opportunity
                 // when backpressure prevented the early parked-text pass.
                 nativePool.finishTextFrame(canSettle ? textAfterDraw : 'all');
@@ -1140,6 +1196,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false) {
             nativePool.finishTextFrame(textAfterDraw);
         });
     } finally {
+        if (protectPaint) paintPending = false;
         finishEngineTurn(chassis, mount);
     }
 }

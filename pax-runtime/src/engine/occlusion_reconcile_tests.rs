@@ -15,6 +15,7 @@ enum Kind {
     Native,
     Group,
     ResponsiveGroup,
+    Aperture,
     Clip,
     Scroller,
     BeforeNative,
@@ -104,6 +105,10 @@ impl InstanceNode for Probe {
             .then(|| Rect::new(0., 0., 40., 40.).to_path(0.1))
     }
     fn resolve_local_clip_path(&self, node: &ExpandedNode) -> Option<BezPath> {
+        if matches!(self.kind, Kind::Aperture) {
+            let (w, h) = node.layout_bounds.get();
+            return Some(Rect::new(0., 0., w, h).to_path(0.1));
+        }
         (self.retained && matches!(self.kind, Kind::Clip | Kind::Scroller)).then(|| {
             let (w, h) = if matches!(self.kind, Kind::Scroller) {
                 node.layout_bounds.get()
@@ -131,7 +136,7 @@ impl InstanceNode for Probe {
         matches!(self.kind, Kind::BeforeNative)
     }
     fn clips_content(&self, _: &ExpandedNode) -> bool {
-        matches!(self.kind, Kind::Scroller | Kind::Clip)
+        matches!(self.kind, Kind::Scroller | Kind::Clip | Kind::Aperture)
     }
     fn accepts_transferred_children(&self) -> bool {
         matches!(self.kind, Kind::Group | Kind::Clip | Kind::Scroller)
@@ -1732,6 +1737,212 @@ fn isolated_scroller_clip_resize_preserves_content_local_masks() {
     }
 }
 
+#[cfg(feature = "3d")]
+#[test]
+fn empty_local_clip_skips_mask_queries_until_first_exposed_pose() {
+    for camera in [None, Some(perspective_camera())] {
+        let projected = camera.is_some();
+        let mut root_args = args(vec![]);
+        root_args.component_camera = camera;
+        root_args.component_template = Some(RefCell::new(vec![
+            retained_probe(Kind::Canvas, vec![]),
+            probe(Kind::Aperture, vec![probe(Kind::Native, vec![])]),
+        ]));
+        let mut engine = crate::test_support::empty_engine(
+            (300., 200.),
+            Platform::Web,
+            OS::Mac,
+            Box::new(|| 0),
+            Default::default(),
+        );
+        engine
+            .runtime_context
+            .edit_globals(|g| g.renderer_is_gpu = true);
+        engine.runtime_context.set_synchronous_frame_masks(true);
+        let root = engine.mount_root_component(ComponentInstance::instantiate(root_args));
+        engine.tick();
+        let canvas = root.children.get()[0].clone();
+        let clip = root.children.get()[1].clone();
+        let native = clip.children.get()[0].clone();
+        assert_eq!(native.has_perspective_camera(), projected);
+        for node in [&canvas, &clip, &native] {
+            let props = node.get_common_properties();
+            props.borrow().width.set(Some(Size::Pixels(80.into())));
+            props.borrow().height.set(Some(Size::Pixels(80.into())));
+        }
+        engine.tick();
+        let original = native.native_mask_hash.get();
+        assert_ne!(original, 0);
+        let width = clip.get_common_properties().borrow().width.clone();
+        let x = canvas.get_common_properties().borrow().x.clone();
+        let empty_mask_update = |messages: &[pax_message::NativeMessage]| {
+            messages.iter().find_map(|message| match message {
+                pax_message::NativeMessage::NativeMaskUpdate(p) if p.id == native.id.to_u32() => {
+                    Some(p.entries.is_empty())
+                }
+                _ => None,
+            })
+        };
+        for offset in [10, 0] {
+            let before = engine.runtime_context.occlusion_stats();
+            width.set(Some(Size::Pixels(0.into())));
+            assert_eq!(empty_mask_update(&engine.tick()), Some(true));
+            x.set(Some(Size::Pixels(offset.into())));
+            assert_eq!(empty_mask_update(&engine.tick()), None);
+            let after = engine.runtime_context.occlusion_stats();
+            assert_eq!(after.masks_evaluated, before.masks_evaluated);
+            assert_eq!(
+                after.mask_path_serializations,
+                before.mask_path_serializations
+            );
+            width.set(Some(Size::Pixels(80.into())));
+            assert_eq!(empty_mask_update(&engine.tick()), Some(false));
+            let hash = native.native_mask_hash.get();
+            assert_ne!(hash, 0);
+            assert_eq!(hash == original, offset == 0);
+            assert_full_rebuild_matches(&root, &engine.runtime_context);
+        }
+    }
+}
+
+#[test]
+fn empty_local_clip_reopens_retained_scroller_masks() {
+    let (ctx, root) = mount(vec![probe(
+        Kind::Aperture,
+        vec![retained_probe(
+            Kind::Scroller,
+            vec![
+                retained_probe(Kind::Canvas, vec![]),
+                retained_probe(Kind::Native, vec![]),
+            ],
+        )],
+    )]);
+    ctx.set_synchronous_frame_masks(true);
+    let clip = root.children.get()[0].children.get()[0].clone();
+    let host = clip.children.get()[0].clone();
+    let native = host.children.get()[1].clone();
+    for node in [&host, &native] {
+        let props = node.get_common_properties();
+        props.borrow().width.set(Some(Size::Pixels(80.into())));
+        props.borrow().height.set(Some(Size::Pixels(80.into())));
+    }
+    settle_occlusion_effects(&root, &ctx);
+    assert!(native.local_compositing.get() && native.retained_native_placement().is_some());
+    let original = native.native_mask_hash.get();
+    assert_ne!(original, 0);
+    let width = clip.get_common_properties().borrow().width.clone();
+    for w in [0, 100, 0, 100] {
+        width.set(Some(Size::Pixels(w.into())));
+        settle(&root, &ctx);
+        assert_eq!(
+            native.native_mask_hash.get(),
+            if w == 0 { 0 } else { original }
+        );
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+    // Without an independent Web Frame clip the leaf still needs its mask.
+    width.set(Some(Size::Pixels(0.into())));
+    settle(&root, &ctx);
+    assert_eq!(native.native_mask_hash.get(), 0);
+    for enabled in [false, true, false] {
+        ctx.set_synchronous_frame_masks(enabled);
+        settle(&root, &ctx);
+        assert_eq!(
+            native.native_mask_hash.get(),
+            if enabled { 0 } else { original }
+        );
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+}
+
+#[test]
+fn zero_layout_width_does_not_close_a_nonempty_custom_clip() {
+    // The local and world-only Clip probes both use a fixed 60px aperture.
+    for retained in [true, false] {
+        let (ctx, root) = mount(vec![
+            probe(Kind::Canvas, vec![]),
+            make_probe(Kind::Clip, vec![probe(Kind::Native, vec![])], retained),
+        ]);
+        ctx.set_synchronous_frame_masks(true);
+        let siblings = root.children.get()[0].children.get();
+        let clip = &siblings[1];
+        let native = clip.children.get()[0].clone();
+        let props = native.get_common_properties();
+        props.borrow().width.set(Some(Size::Pixels(80.into())));
+        props.borrow().height.set(Some(Size::Pixels(80.into())));
+        settle(&root, &ctx);
+        let original = native.native_mask_hash.get();
+        assert_ne!(original, 0);
+
+        clip.get_common_properties()
+            .borrow()
+            .width
+            .set(Some(Size::Pixels(0.into())));
+        settle(&root, &ctx);
+        assert_eq!(native.native_mask_hash.get(), original);
+        siblings[0]
+            .get_common_properties()
+            .borrow()
+            .x
+            .set(Some(Size::Pixels(10.into())));
+        settle(&root, &ctx);
+        assert_ne!(native.native_mask_hash.get(), 0);
+        assert_ne!(native.native_mask_hash.get(), original);
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+}
+
+#[test]
+fn empty_frame_masks_and_captured_hits_preserve_unclippable_descendants() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let (ctx, root) = mount(vec![
+        probe(Kind::Canvas, vec![]),
+        probe(
+            Kind::Aperture,
+            vec![probe(
+                Kind::BeforeNative,
+                vec![probe(Kind::Native, vec![]), probe(Kind::Native, vec![])],
+            )],
+        ),
+    ]);
+    ctx.register_root_expanded_node(&root);
+    ctx.set_synchronous_frame_masks(true);
+    let frame = root.children.get()[0].children.get()[1].clone();
+    let parent = frame.children.get()[0].clone();
+    let normal = parent.children.get()[0].clone();
+    let escape = parent.children.get()[1].clone();
+    for node in [&parent, &normal, &escape] {
+        let props = node.get_common_properties();
+        props.borrow().width.set(Some(Size::Pixels(80.into())));
+        props.borrow().height.set(Some(Size::Pixels(80.into())));
+    }
+    escape
+        .get_common_properties()
+        .borrow()
+        .unclippable
+        .set(Some(true));
+    let width = frame.get_common_properties().borrow().width.clone();
+    let mut publisher = InputPublisher::default();
+    for w in [100, 0, 100] {
+        width.set(Some(Size::Pixels(w.into())));
+        settle_occlusion_effects(&root, &ctx);
+        let view = publisher.capture(&ctx).unwrap();
+        let hits = view
+            .hit_targets((8., 8.).into(), &HashMap::new(), true)
+            .unwrap();
+        for node in [&parent, &normal, &escape] {
+            let visible = w != 0 || node.id == escape.id;
+            assert_eq!(node.native_mask_hash.get() != 0, visible);
+            assert_eq!(
+                hits.iter().any(|hit| hit.identity.id == node.id.to_u32()),
+                visible
+            );
+        }
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+}
+
 #[test]
 fn shared_clips_are_not_baked_into_native_cutouts() {
     let (ctx, root) = mount(vec![probe(
@@ -2169,6 +2380,34 @@ fn insertion_and_removal_preserve_geometry_and_unchanged_masks() {
     settle(&root, &ctx);
     assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
     assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
+fn same_size_replacement_finds_records_that_left_presentation_without_unmounting() {
+    for kind in [Kind::Canvas, Kind::Clip] {
+        let (ctx, root) = mount(vec![probe(kind, vec![]), probe(Kind::Native, vec![])]);
+        let parent = root.children.get()[0].clone();
+        let hidden = parent.children.get()[0].clone();
+        let count = ctx.occlusion_state.borrow().records.len();
+        let before = ctx.occlusion_stats();
+
+        // Simulate a presentation-only departure in the same pass as a mount.
+        // The cache still contains the outgoing node, unlike after an unmount.
+        hidden.admission_parked.set(true);
+        ctx.mark_occlusion_dirty_for_node(parent.id.to_u32());
+        let added = add(&parent, Kind::Group, &ctx);
+        settle(&root, &ctx);
+
+        let after = ctx.occlusion_stats();
+        assert_eq!(after.rebuilds > before.rebuilds, matches!(kind, Kind::Clip));
+        {
+            let state = ctx.occlusion_state.borrow();
+            assert_eq!(state.records.len(), count);
+            assert!(!state.contains_node(hidden.id.to_u32()));
+            assert!(state.contains_node(added.id.to_u32()));
+        }
+        assert_full_rebuild_matches(&root, &ctx);
+    }
 }
 
 #[test]
@@ -3169,6 +3408,33 @@ fn retiring_mask_sources_invalidates_the_owner_and_reuses_unrelated_branches() {
     let after = ctx.occlusion_stats();
     assert_eq!(before.rebuilds, after.rebuilds);
     assert!(after.topology_nodes_reused - before.topology_nodes_reused >= 32);
+    assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
+fn shared_dirty_ancestry_cannot_prove_membership_for_a_detached_origin() {
+    let (ctx, root) = mount(vec![
+        probe(Kind::Group, vec![probe(Kind::Native, vec![])]),
+        probe(
+            Kind::Group,
+            (0..16).map(|_| probe(Kind::Canvas, vec![])).collect(),
+        ),
+    ]);
+    let groups = root.children.get()[0].children.get();
+    let original = groups[0].children.get();
+    // A transient mount leaves no record and no live render parent.
+    add(&groups[0], Kind::Canvas, &ctx);
+    attach(&groups[0], original, &ctx);
+    add(&groups[0], Kind::Canvas, &ctx);
+    for node in groups[1].children.get() {
+        ctx.mark_node_occlusion_dirty(node.id.to_u32());
+    }
+    let before = ctx.occlusion_stats();
+    settle(&root, &ctx);
+    let after = ctx.occlusion_stats();
+    assert_eq!(after.rebuilds, before.rebuilds);
+    assert_eq!(after.topology_nodes_reused, before.topology_nodes_reused);
+    assert!(after.topology_nodes_visited > before.topology_nodes_visited);
     assert_full_rebuild_matches(&root, &ctx);
 }
 

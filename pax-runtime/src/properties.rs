@@ -173,6 +173,9 @@ pub struct RuntimeContext {
     layer_light_scopes:
         RefCell<HashMap<usize, Vec<(ExpandedNodeIdentifier, Option<ExpandedNodeIdentifier>)>>>,
     lighting_topology_dirty: Cell<bool>,
+    // None requires a full walk. During incremental mounting retain each
+    // recipient's first layer until its final placement is known.
+    light_recipient_edits: RefCell<Option<HashMap<ExpandedNodeIdentifier, Option<usize>>>>,
     layer_light_recipients: RefCell<HashMap<usize, LayerLightRecipients>>,
     #[cfg(test)]
     lighting_mask_node_visits: Cell<usize>,
@@ -182,6 +185,7 @@ pub struct RuntimeContext {
     targeted_canvas_replay_node_ids: RefCell<HashMap<usize, HashSet<u32>>>,
     removed_canvas_nodes: RefCell<Vec<(usize, u32)>>,
     occlusion_dirty: Cell<bool>,
+    pub(crate) synchronous_frame_masks: Cell<bool>,
     pub(crate) occlusion_state: RefCell<crate::engine::occlusion::OcclusionState>,
     pub(crate) work_profile: Rc<RefCell<Option<crate::work_profile::WorkProfile>>>,
     layer_canvas_plan_generation: Cell<u32>,
@@ -362,6 +366,7 @@ impl RuntimeContext {
             scene_lighting_dirty: Default::default(),
             layer_light_scopes: Default::default(),
             lighting_topology_dirty: Cell::new(true),
+            light_recipient_edits: Default::default(),
             layer_light_recipients: Default::default(),
             #[cfg(test)]
             lighting_mask_node_visits: Cell::new(0),
@@ -369,6 +374,7 @@ impl RuntimeContext {
             targeted_canvas_replay_node_ids: Default::default(),
             removed_canvas_nodes: Default::default(),
             occlusion_dirty: Cell::new(true),
+            synchronous_frame_masks: Cell::new(false),
             occlusion_state: Default::default(),
             work_profile: Default::default(),
             layer_canvas_plan_generation: Cell::new(1),
@@ -449,6 +455,7 @@ impl RuntimeContext {
             scene_lighting_dirty: Default::default(),
             layer_light_scopes: Default::default(),
             lighting_topology_dirty: Cell::new(true),
+            light_recipient_edits: Default::default(),
             layer_light_recipients: Default::default(),
             #[cfg(test)]
             lighting_mask_node_visits: Cell::new(0),
@@ -456,6 +463,7 @@ impl RuntimeContext {
             targeted_canvas_replay_node_ids: Default::default(),
             removed_canvas_nodes: Default::default(),
             occlusion_dirty: Cell::new(true),
+            synchronous_frame_masks: Cell::new(false),
             occlusion_state: Default::default(),
             work_profile: Default::default(),
             layer_canvas_plan_generation: Cell::new(1),
@@ -536,6 +544,7 @@ impl RuntimeContext {
             scene_lighting_dirty: Default::default(),
             layer_light_scopes: Default::default(),
             lighting_topology_dirty: Cell::new(true),
+            light_recipient_edits: Default::default(),
             layer_light_recipients: Default::default(),
             #[cfg(test)]
             lighting_mask_node_visits: Cell::new(0),
@@ -543,6 +552,7 @@ impl RuntimeContext {
             targeted_canvas_replay_node_ids: Default::default(),
             removed_canvas_nodes: Default::default(),
             occlusion_dirty: Cell::new(true),
+            synchronous_frame_masks: Cell::new(false),
             occlusion_state: Default::default(),
             work_profile: Default::default(),
             layer_canvas_plan_generation: Cell::new(1),
@@ -602,6 +612,7 @@ impl RuntimeContext {
     pub fn add_to_cache(&self, node: &Rc<ExpandedNode>) {
         borrow_mut!(self.node_cache).add_to_cache(node);
         self.refresh_scene_lighting_node(node);
+        self.note_light_recipient(node, None);
         self.register_node_lifecycle_handlers(node);
         if borrow!(node.instance_node).has_canvas_drawing() {
             // Initial drawing belongs to mount, independent of whether lighting
@@ -1641,14 +1652,31 @@ impl RuntimeContext {
         self.occlusion_state.borrow_mut().diagnostics = enabled;
     }
 
+    // Only opt in when the host clips native descendants independently and
+    // can restore punch-through in the same revision that exposes them.
+    #[doc(hidden)]
+    pub fn set_synchronous_frame_masks(&self, enabled: bool) {
+        if self.synchronous_frame_masks.replace(enabled) != enabled {
+            self.occlusion_state.borrow_mut().invalidate_frame_clips();
+            self.occlusion_dirty.set(true);
+        }
+    }
+
     #[track_caller]
     pub fn mark_occlusion_dirty(&self) {
-        self.mark_occlusion_dirty_with_origin(None);
+        self.mark_occlusion_dirty_with_origin(None, false);
     }
 
     #[track_caller]
     pub(crate) fn mark_occlusion_dirty_for_node(&self, id: u32) {
-        self.mark_occlusion_dirty_with_origin(Some(id));
+        self.mark_occlusion_dirty_with_origin(Some(id), false);
+    }
+
+    // Child-list and admission changes preserve existing light ancestry.
+    // Reparent, replacement and removal separately invalidate the full index.
+    #[track_caller]
+    pub(crate) fn mark_presentation_membership_dirty(&self, id: u32) {
+        self.mark_occlusion_dirty_with_origin(Some(id), true);
     }
 
     #[track_caller]
@@ -1663,7 +1691,7 @@ impl RuntimeContext {
         if self.is_undisplayed_parked_node(branch) {
             return;
         }
-        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()));
+        self.mark_presentation_membership_dirty(origin.to_u32());
     }
 
     pub(crate) fn is_undisplayed_parked_node(&self, node: &ExpandedNode) -> bool {
@@ -1676,7 +1704,7 @@ impl RuntimeContext {
     }
 
     #[track_caller]
-    fn mark_occlusion_dirty_with_origin(&self, node: Option<u32>) {
+    fn mark_occlusion_dirty_with_origin(&self, node: Option<u32>, membership_only: bool) {
         self.invalidate_input_topology(node);
         self.occlusion_dirty.set(true);
         let mut state = self.occlusion_state.borrow_mut();
@@ -1708,7 +1736,11 @@ impl RuntimeContext {
             }
         }
         drop(state);
-        self.mark_lighting_topology_dirty();
+        if membership_only {
+            self.mark_lighting_membership_dirty();
+        } else {
+            self.mark_lighting_topology_dirty();
+        }
     }
 
     pub(crate) fn mark_viewport_occlusion_dirty(&self) {
@@ -1727,7 +1759,20 @@ impl RuntimeContext {
         self.scene_geometry.borrow_mut().input.topology_dirty = true;
     }
 
+    pub(crate) fn note_light_recipient(&self, node: &ExpandedNode, old_layer: Option<usize>) {
+        if let Some(edits) = borrow_mut!(self.light_recipient_edits).as_mut() {
+            if borrow!(node.instance_node).base().flags().layer == crate::api::Layer::Canvas {
+                edits.entry(node.id).or_insert(old_layer);
+            }
+        }
+    }
+
     pub(crate) fn mark_lighting_topology_dirty(&self) {
+        *borrow_mut!(self.light_recipient_edits) = None;
+        self.mark_lighting_membership_dirty();
+    }
+
+    fn mark_lighting_membership_dirty(&self) {
         // Reconcile ownership after occlusion settles. A structural edit is not
         // evidence that light slots, recipient masks, or GPU contents changed.
         self.lighting_topology_dirty.set(true);
@@ -1968,13 +2013,14 @@ impl RuntimeContext {
             return;
         }
         let cache = borrow!(self.node_cache);
-        let mut previous = borrow_mut!(self.layer_light_recipients);
-        let mut next = HashMap::<usize, LayerLightRecipients>::new();
+        let mut edits = borrow_mut!(self.light_recipient_edits);
+        let mut next = borrow_mut!(self.layer_light_recipients);
+        let previous = edits.is_none().then(|| std::mem::take(&mut *next));
         let mut inherited =
             HashMap::<ExpandedNodeIdentifier, Rc<Vec<ExpandedNodeIdentifier>>>::new();
-        for node in cache.eid_to_node.values() {
+        let mut visit = |node: &Rc<ExpandedNode>, old_layer: Option<usize>| {
             if borrow!(node.instance_node).base().flags().layer != crate::api::Layer::Canvas {
-                continue;
+                return;
             }
             // Memoize each parent once across the whole reconciliation, rather
             // than walking every recipient's ancestry again for every layer.
@@ -1998,27 +2044,45 @@ impl RuntimeContext {
                 inherited.insert(parent.id, Rc::clone(&ancestry));
             }
             let layer = node.occlusion.get().render_layer_id;
+            if let Some(old) = old_layer.filter(|&old| old != layer) {
+                if let Some(source) = next.get_mut(&old) {
+                    source.ancestry.remove(&node.id);
+                    source.pending.remove(&node.id);
+                    if source.ancestry.is_empty() {
+                        next.remove(&old);
+                    }
+                }
+            }
             let recipients = next.entry(layer).or_default();
-            let old = previous.get(&layer);
+            let old = previous.as_ref().and_then(|layers| layers.get(&layer));
             if old.is_none_or(|old| {
                 old.ancestry.get(&node.id) != Some(&ancestry) || old.pending.contains(&node.id)
             }) {
                 recipients.pending.insert(node.id);
             }
             recipients.ancestry.insert(node.id, ancestry);
+        };
+        if let Some(changes) = edits.as_mut() {
+            for (id, old_layer) in changes.drain() {
+                if let Some(node) = cache.eid_to_node.get(&id) {
+                    visit(node, old_layer);
+                }
+            }
+        } else {
+            for node in cache.eid_to_node.values() {
+                visit(node, None);
+            }
+            // Only a full invalidation can remove or replace a recipient.
+            borrow_mut!(self.canvas_node_light_masks).retain(|id, _| {
+                cache.eid_to_node.get(id).is_some_and(|node| {
+                    next.get(&node.occlusion.get().render_layer_id)
+                        .is_some_and(|recipients| recipients.ancestry.contains_key(id))
+                })
+            });
+            *edits = Some(HashMap::new());
         }
-        // Includes replacement of a Canvas primitive by a non-Canvas primitive.
-        // Layer moves stay pending in the destination even if the source layer
-        // resolves first, and uncollected changes survive another reconciliation.
-        borrow_mut!(self.canvas_node_light_masks).retain(|id, _| {
-            cache.eid_to_node.get(id).is_some_and(|node| {
-                next.get(&node.occlusion.get().render_layer_id)
-                    .is_some_and(|recipients| recipients.ancestry.contains_key(id))
-            })
-        });
         borrow_mut!(self.layer_light_scopes).retain(|layer, _| next.contains_key(layer));
         borrow_mut!(self.lighting_overflow_counts).retain(|layer, _| next.contains_key(layer));
-        *previous = next;
     }
 
     /// Resolve registered direct/ambient contributors in the target layer's coordinates.
@@ -2032,6 +2096,7 @@ impl RuntimeContext {
             && borrow!(self.canvas_node_light_masks).is_empty()
         {
             if self.lighting_topology_dirty.replace(false) {
+                *borrow_mut!(self.light_recipient_edits) = None;
                 borrow_mut!(self.layer_light_recipients).clear();
                 borrow_mut!(self.layer_light_scopes).clear();
                 borrow_mut!(self.lighting_overflow_counts).clear();
@@ -3722,6 +3787,7 @@ mod light_scope_tests {
     #[derive(Clone, Copy)]
     enum TestLightingRole {
         Frame,
+        Scroller,
         Light(f64),
         Ambient(f64),
         Surface,
@@ -3748,6 +3814,7 @@ mod light_scope_tests {
                         invisible_to_raycasting: true,
                         layer: match role {
                             TestLightingRole::Frame => Layer::DontCare,
+                            TestLightingRole::Scroller => Layer::Native,
                             TestLightingRole::Light(_)
                             | TestLightingRole::Ambient(_)
                             | TestLightingRole::Surface => Layer::Canvas,
@@ -3850,6 +3917,14 @@ mod light_scope_tests {
 
         fn establishes_light_frame(&self) -> bool {
             matches!(self.role, TestLightingRole::Frame)
+        }
+
+        fn scrolls_content(&self, _: &ExpandedNode) -> bool {
+            matches!(self.role, TestLightingRole::Scroller)
+        }
+
+        fn clips_content(&self, _: &ExpandedNode) -> bool {
+            matches!(self.role, TestLightingRole::Scroller)
         }
 
         fn base(&self) -> &BaseInstance {
@@ -4495,13 +4570,73 @@ mod light_scope_tests {
         assert_eq!(ctx.canvas_node_light_mask(fixture.nested_surface.id), 0);
         assert!(ctx.dirty_canvas_node_ids().is_empty());
 
+        let sibling = || {
+            borrow!(ctx.layer_light_recipients)[&0].ancestry[&fixture.sibling_surface.id].clone()
+        };
+        let retained = sibling();
         fixture.nested_surface.clone().recurse_mount(ctx);
         clear_dirty_canvas_nodes(ctx);
         ctx.collect_scene_lighting_for_layer(0);
+        assert!(Rc::ptr_eq(&retained, &sibling()));
         assert_eq!(ctx.lighting_mask_node_visits.get(), visits + 1);
         assert_eq!(ctx.canvas_node_light_mask(fixture.nested_surface.id), 0b111);
         assert_eq!(ctx.dirty_canvas_node_ids(), vec![fixture.nested_surface.id]);
         assert_light_masks_match_full_recompute(ctx);
+    }
+
+    #[test]
+    fn recipient_admission_tracks_the_first_layer_and_preserves_a_pending_move() {
+        use TestLightingRole::{Frame, Light, Scroller, Surface};
+
+        let leaf = |role| TestLightingNode::new(role, vec![]).as_instance();
+        let local = TestLightingNode::new(Light(2.), vec![]);
+        let host = TestLightingNode::new(Scroller, vec![local.as_instance(), leaf(Surface)]);
+        let parent = TestLightingNode::new(Frame, vec![leaf(Light(1.)), host.as_instance()]);
+        let (ctx, root) = mount_test_tree(vec![parent.as_instance()]);
+        let parent = root.children.get()[0].clone();
+        let node = parent.children.get()[1].children.get()[1].clone();
+        let append = |role| {
+            let mut children = parent.children.get();
+            children.extend(parent.create_children_detached(
+                [(leaf(role), parent.stack.clone())],
+                &ctx,
+                &Rc::downgrade(&parent),
+            ));
+            let attached = parent.attach_children(children, &ctx, &parent.parent_frame);
+            parent.children.set(attached);
+            ctx.drain_node_effects();
+            crate::engine::occlusion::update_node_occlusion(&root, &ctx);
+        };
+
+        ctx.collect_scene_lighting_for_layer(1);
+        assert_eq!(ctx.canvas_node_light_mask(node.id), 0b11);
+        let before = ctx.occlusion_stats();
+        // Sibling scrollers take the first layer in reverse presentation order.
+        // Shift the same surface twice before lighting runs again.
+        for layer in [2, 3] {
+            append(Scroller);
+            assert_eq!(node.occlusion.get().render_layer_id, layer);
+            assert_eq!(
+                borrow!(ctx.light_recipient_edits).as_ref().unwrap()[&node.id],
+                Some(1)
+            );
+        }
+        let after = ctx.occlusion_stats();
+        assert_eq!(after.rebuilds, before.rebuilds);
+        assert!(after.structural_reconciliations >= before.structural_reconciliations + 2);
+        ctx.collect_scene_lighting_for_layer(1);
+        assert!(!borrow!(ctx.layer_light_recipients).contains_key(&1));
+        assert!(!borrow!(ctx.layer_light_recipients).contains_key(&2));
+        // A separate admission must preserve pending work on the destination.
+        append(Surface);
+        ctx.collect_scene_lighting_for_layer(0);
+        assert!(borrow!(ctx.layer_light_recipients)[&3]
+            .pending
+            .contains(&node.id));
+        local.set_enabled(false);
+        ctx.collect_scene_lighting_for_layer(3);
+        assert_eq!(ctx.canvas_node_light_mask(node.id), 0b01);
+        assert_light_masks_match_full_recompute(&ctx);
     }
 
     #[test]

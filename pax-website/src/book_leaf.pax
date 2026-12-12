@@ -11,56 +11,41 @@
         </Group>
     </Frame>
     if @gpu {
-        <Cuboid x={self.left ? 100% : 0%} y=50% width={100% - 4px} height={100% - 8px} depth={(self.page.stock_depth)px} z={(-self.page.stock_depth / 2)px}
-            fill=[]>
-            <CuboidFace width=100% height=100% side=CuboidSide::Front>
-                // The two inner paper faces meet while the cover is shut.
-                <Rectangle class="paper" width=100% height=100% scale={self.show_paper ? 100% : 0%}/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side={self.left ? CuboidSide::Left : CuboidSide::Right}>
+        // A plain face ends at its own edges. Only the live print needs a clipping frame.
+        <Group x={self.left ? 100% : 0%} y=50% width={100% - 4px} height={100% - 8px} z={(-self.page.stock_depth / 2)px}>
+            // The two inner paper faces meet while the cover is shut.
+            <Rectangle class="paper" width=100% height=100% z={(self.page.stock_depth / 2)px} scale={self.show_paper ? 100% : 0%}/>
+            <Group x={self.left ? 0% : 100%} anchor_x=50% width={(self.page.stock_depth)px} height=100%
+                rotate_y={self.left ? -90deg : 90deg}>
                 <Path width=100% height=100% elements={BookSpread::edge_rulings(true)} fill=[]
                     stroke={paint: rgb(156,145,122), width: 0.65px} _raycastable=false/>
                 <Rectangle class="paper" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Top>
+            </Group>
+            <Group anchor_y=50% width=100% height={(self.page.stock_depth)px} rotate_x=90deg>
                 <Path width=100% height=100% elements={BookSpread::edge_rulings(false)} fill=[]
                     stroke={paint: rgb(164,152,129), width: 0.65px} _raycastable=false/>
                 <Rectangle class="paper" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Bottom>
-                <Rectangle class="paper" width=100% height=100%/>
-            </CuboidFace>
-        </Cuboid>
-        <Cuboid width=100% height=100% z={(-self.page.stock_depth - 2)px} depth=4px fill=[]>
-            <CuboidFace width=100% height=100% side=CuboidSide::Left>
-                <Rectangle class="board" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Right>
-                <Rectangle class="board" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Top>
-                <Rectangle class="board" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Bottom>
-                <Rectangle class="board" width=100% height=100%/>
-            </CuboidFace>
-            <CuboidFace width=100% height=100% side=CuboidSide::Front>
-                <Rectangle class="board" width=100% height=4px/>
-                <Rectangle class="board" y=100% width=100% height=4px/>
-                <Rectangle class="board" x={self.left ? 0% : 100%} width=4px height=100%/>
-            </CuboidFace>
-            <CuboidFace side=CuboidSide::Back width=100% height=100%>
-                <Group width=100% height=100% scale={self.show_print ? 0% : 100%}>
-                    <Rectangle class="foil_frame" x=50% y=50% width={100% - 40px} height={100% - 40px}/>
-                    if self.left {
-                        <BookStamp x=50% y=50% width={(self.page.page_width * 0.29)px} height={(self.page.page_width * 0.145)px}/>
-                    }
-                    <Rectangle width=100% height=100% fill={paint: @gradient { linear: {start: [0%,0%], end: [100%,84%]},
-                        0%: rgb(20,20,22), 31%: rgb(32,32,35), 44%: rgb(55,55,59), 56%: rgb(28,28,31), 100%: rgb(12,12,14)
-                    }, material: {Material::glossy(0.55)}}/>
-                </Group>
-            </CuboidFace>
-        </Cuboid>
+            </Group>
+            <Rectangle class="paper" y=100% anchor_y=50% width=100% height={(self.page.stock_depth)px} rotate_x=-90deg/>
+        </Group>
+        <Group width=100% height=100% z={(-self.page.stock_depth - 2)px}>
+            <Rectangle class="board" anchor_x=50% width=4px height=100% rotate_y=-90deg/>
+            <Rectangle class="board" x=100% anchor_x=50% width=4px height=100% rotate_y=90deg/>
+            <Rectangle class="board" anchor_y=50% width=100% height=4px rotate_x=90deg/>
+            <Rectangle class="board" y=100% anchor_y=50% width=100% height=4px rotate_x=-90deg/>
+            <Rectangle class="board" width=100% height=4px z=2px/>
+            <Rectangle class="board" y=100% width=100% height=4px z=2px/>
+            <Rectangle class="board" x={self.left ? 0% : 100%} width=4px height=100% z=2px/>
+            <Group x=50% y=50% width=100% height=100% z=-2px rotate_y=180deg scale={self.show_print ? 0% : 100%}>
+                <Rectangle class="foil_frame" x=50% y=50% width={100% - 40px} height={100% - 40px}/>
+                if self.left {
+                    <BookStamp x=50% y=50% width={(self.page.page_width * 0.29)px} height={(self.page.page_width * 0.145)px}/>
+                }
+                <Rectangle width=100% height=100% fill={paint: @gradient { linear: {start: [0%,0%], end: [100%,84%]},
+                    0%: rgb(20,20,22), 31%: rgb(32,32,35), 44%: rgb(55,55,59), 56%: rgb(28,28,31), 100%: rgb(12,12,14)
+                }, material: {Material::glossy(0.55)}}/>
+            </Group>
+        </Group>
     }
     if self.left {
         <Rectangle x=50% y=50% width={100% - 23px} height={100% - 25px} scale={self.show_paper ? 100% : 0%} z=0.5px _raycastable=false

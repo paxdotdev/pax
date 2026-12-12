@@ -456,18 +456,11 @@ impl WgpuRenderer<'_> {
         if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&id) {
             node.bounds = bounds;
             node.visible = false;
-            // A positive stencil clip with no triangles admits no fragments.
             // Detached or nested captures can have consumers outside this clip.
             if !program.samples_subtree()
                 && !self.effect_nodes.contains_key(&id)
                 && !self.source_nodes.contains_key(&id)
-                && node.clip_stack.iter().any(|clip| match clip {
-                    ClipReference::Stencil { clip_id } => self
-                        .clip_arena
-                        .get(*clip_id)
-                        .is_some_and(|entry| entry.geometry.indices.is_empty()),
-                    _ => false,
-                })
+                && self.clip_arena.has_empty_stencil(&node.clip_stack)
             {
                 return;
             }

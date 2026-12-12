@@ -297,7 +297,7 @@ export class WebPresentation {
     constructor(private root: Element, private chassis: PaxChassisWeb,
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
-        private text?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'>) {
+        private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument);
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
@@ -446,7 +446,7 @@ export class WebPresentation {
         if (this.armed && !this.hasPendingFrame && !this.disposed && this.groups?.advance([this.working.messages])) {
             this.receive(this.chassis.settle_render_feedback());
         }
-        this.settledTextFeedbackRevision = this.text?.textFeedbackRevision;
+        this.settledTextFeedbackRevision = this.native?.textFeedbackRevision;
     }
 
     // Detach native messages and hit geometry while the retained tile scenes
@@ -467,7 +467,7 @@ export class WebPresentation {
 
     // During bootstrap native work still applies directly. Once armed, admit
     // another animation sample only after this revision reaches the display.
-    settled(): boolean {
+    settled(allowImmediate = true): boolean {
         if (this.hasPendingFrame || this.disposed) return false;
         const coverage = this.coverage();
         if (coverage === undefined) return !this.armed;
@@ -476,7 +476,10 @@ export class WebPresentation {
             if (this.chassis.prepare_displayed_input()) {
                 this.chassis.publish_displayed_input();
                 this.armed = true;
-                if (this.text) this.text.coherentInitialText = true;
+                // Startup patches can yield between a Frame and its children.
+                // Only a sealed batch can restore their masks as the Frame opens.
+                if (this.native?.synchronousFrameMasks) this.chassis.set_synchronous_frame_masks(true);
+                if (this.native) this.native.coherentInitialText = true;
             }
             return true;
         }
@@ -485,7 +488,7 @@ export class WebPresentation {
         this.seal(coverage, fence);
         // A foreground turn can publish a late pose, tick, then seal its successor.
         // Give the browser a chance to paint the first pose before replacing it.
-        if (!this.publishedInTurn && this.publishReady()) this.publishedFence = fence;
+        if (allowImmediate && !this.publishedInTurn && this.publishReady()) this.publishedFence = fence;
         return this.hasPendingFrame;
     }
 
@@ -563,7 +566,7 @@ export class WebPresentation {
         // Matching native measurements, geometry and pixels now belong to this
         // displayed pose. Font changes, new size requests or retired leaves are
         // checked again after applying the ordered native patches above.
-        this.text?.publishInitialText(sealed.textFeedbackRevision);
+        this.native?.publishInitialText(sealed.textFeedbackRevision);
         this.chassis.publish_displayed_input();
         this.sealed = undefined;
         this.publishedInTurn = true;
@@ -573,7 +576,7 @@ export class WebPresentation {
     dispose() {
         this.disposed = true;
         this.capture?.dispose();
-        if (this.text) this.text.coherentInitialText = false;
+        if (this.native) this.native.coherentInitialText = false;
         this.publishedFence = undefined;
         this.groups?.publish([]);
         this.root.removeEventListener('pax-tile-submission', this.submitted);

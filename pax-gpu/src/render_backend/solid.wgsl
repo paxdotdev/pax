@@ -77,7 +77,10 @@ fn profile_stop(instance: u32, ring: u32) -> vec2<f32> {
         // A tapered wall is a trapezoid. Undo the interpolated section scale
         // here so its two triangles agree on the original cross-section.
         let source = in.local.xy / in.section_scale;
-        color = sample_gradient_stops(paint, dot(source - paint.position, paint.main_axis));
+        let segment = gradient_segment(paint.stops_set1, paint.stops_set2, paint.stop_count,
+                                       dot(source - paint.position, paint.main_axis));
+        color = mix(section_gradients[in.instance].colors[segment.left],
+                    section_gradients[in.instance].colors[segment.right], segment.weight);
     }
     return apply_lighting(color, solid.material, in.world, normalize(in.normal), solid.lights.x, in.local / grain_size);
 }

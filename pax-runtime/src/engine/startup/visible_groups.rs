@@ -518,9 +518,9 @@ impl RuntimeContext {
             return false;
         };
         if let Some(parent) = node.render_parent_node() {
-            self.mark_occlusion_dirty_for_node(parent.id.to_u32());
+            self.mark_presentation_membership_dirty(parent.id.to_u32());
         }
-        self.mark_occlusion_dirty_for_node(id);
+        self.mark_presentation_membership_dirty(id);
         self.mark_canvas_node_dirty(node.id);
         true
     }

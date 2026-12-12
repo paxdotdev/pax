@@ -13,61 +13,34 @@ struct Gradient {
     _pad: array<vec4<u32>, 3>,
 }
 
-// Vector fills and source-plane paints on solids use the same stop interpolation.
-fn sample_gradient_stops(gradient: Gradient, color_space: f32) -> vec4<f32> {
-    // Find the appropriate stop segment
-    var left_idx = 0u;
-    var right_idx = 1u;
-    
-    // Handle edge cases first
-    if color_space <= gradient_stop(gradient, 0u) {
-        return gradient_color(gradient, 0u);
-    }
-    if color_space >= gradient_stop(gradient, gradient.stop_count - 1u) {
-        return gradient_color(gradient, gradient.stop_count - 1u);
-    }
+// Vector and solid paints share the same search. Fetch the two chosen
+// colors directly from their respective storage or uniform buffers.
+struct GradientSegment {
+    left: u32,
+    right: u32,
+    weight: f32,
+}
 
-    // Find the segment using a fixed loop
-    for (var i = 0u; i < 7u; i++) {
-        if i >= gradient.stop_count - 1u { break; }
-        if gradient_stop(gradient, i + 1u) > color_space {
-            left_idx = i;
-            right_idx = i + 1u;
+fn gradient_stop(a: vec4<f32>, b: vec4<f32>, index: u32) -> f32 {
+    return select(a, b, index >= 4u)[index & 3u];
+}
+
+fn gradient_segment(a: vec4<f32>, b: vec4<f32>, count: u32, x: f32) -> GradientSegment {
+    if x <= a.x { return GradientSegment(0u, 0u, 0.0); }
+    let last = count - 1u;
+    if x >= gradient_stop(a, b, last) { return GradientSegment(last, last, 0.0); }
+
+    // Strict comparison keeps a hard edge at coincident interior stops.
+    var right = 1u;
+    for (var i = 1u; i < 8u; i++) {
+        if i >= count { break; }
+        if x < gradient_stop(a, b, i) {
+            right = i;
             break;
         }
     }
-
-    let left_stop = gradient_stop(gradient, left_idx);
-    let right_stop = gradient_stop(gradient, right_idx);
-    let left_col = gradient_color(gradient, left_idx);
-    let right_col = gradient_color(gradient, right_idx);
-    
-    let t = (color_space - left_stop) / (right_stop - left_stop);
-    return mix(left_col, right_col, t);
-}
-
-fn gradient_stop(gradient: Gradient, index: u32) -> f32 {
-    switch index {
-        case 0u: { return gradient.stops_set1[0]; }
-        case 1u: { return gradient.stops_set1[1]; }
-        case 2u: { return gradient.stops_set1[2]; }
-        case 3u: { return gradient.stops_set1[3]; }
-        case 4u: { return gradient.stops_set2[0]; }
-        case 5u: { return gradient.stops_set2[1]; }
-        case 6u: { return gradient.stops_set2[2]; }
-        default: { return gradient.stops_set2[3]; }
-    }
-}
-
-fn gradient_color(gradient: Gradient, index: u32) -> vec4<f32> {
-    switch index {
-        case 0u: { return gradient.colors[0]; }
-        case 1u: { return gradient.colors[1]; }
-        case 2u: { return gradient.colors[2]; }
-        case 3u: { return gradient.colors[3]; }
-        case 4u: { return gradient.colors[4]; }
-        case 5u: { return gradient.colors[5]; }
-        case 6u: { return gradient.colors[6]; }
-        default: { return gradient.colors[7]; }
-    }
+    let left = right - 1u;
+    let start = gradient_stop(a, b, left);
+    let end = gradient_stop(a, b, right);
+    return GradientSegment(left, right, (x - start) / (end - start));
 }

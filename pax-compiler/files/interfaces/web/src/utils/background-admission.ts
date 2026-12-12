@@ -3,6 +3,7 @@ import {sharedWorkBudget} from './shared-work-budget';
 
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
+const pageSettleMs = 120;
 const minimumSlack = 0.25;
 
 function inputPending() {
@@ -18,6 +19,7 @@ export class BackgroundAdmission {
     private nearbyMountsPending = true;
     private inLoaderHeadroom = false;
     private hasScrollInput = false;
+    private pageMotionUntil?: number;
     private previouslyServed = -1;
     private ticks = 0;
     private lastGrantTick = 0;
@@ -82,6 +84,22 @@ export class BackgroundAdmission {
     }
     get idleBeforeScroll() {
         return this.input && this.phase === 'draining' && !this.hasScrollInput && this.gestureAt === -Infinity;
+    }
+    // Only measured page offsets renew this window. First exposure of a
+    // nested scroller still earns its normal grant, including autoplay.
+    // Let idle mounting catch up as soon as the page comes to rest.
+    observePageMotion() {
+        if (this.input && this.phase === 'draining') this.pageMotionUntil = performance.now() + pageSettleMs;
+    }
+    // Keep loader and idle grants on their normal refresh. During interactive
+    // mounting, moving the next tick to a later task can miss this refresh's
+    // fixed deadline. Only do that after serving the held scene's grant.
+    get canRetrySubmission() {
+        if (this.phase === 'finished') return true;
+        if (this.phase === 'prepared') return this.input; // No deferred tree at reveal.
+        return this.phase === 'draining' && this.hasScrollInput &&
+            (this.pageMotionUntil === undefined || performance.now() < this.pageMotionUntil) &&
+            (this.previouslyServed === this.epoch || this.heldPreparationMs > 0);
     }
     enableInput() { this.input = true; }
     /** Programmatic movement updates demand without claiming an interactive grant. */

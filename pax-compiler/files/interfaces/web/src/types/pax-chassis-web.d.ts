@@ -115,6 +115,7 @@ export class PaxChassisWeb {
   start_selection_capture?(base: number, maximum: number): void;
   selection_observation?(frame: number): void;
   finish_selection_capture?(): unknown;
+  set_synchronous_frame_masks(enabled: boolean): void;
   configure_projected_heights?(enabled: boolean): void;
   inspect_projected_heights?(): unknown;
   mount_scroll_intent(host: number | undefined, dx: number, dy: number): void;
@@ -140,6 +141,7 @@ export class PaxChassisWeb {
   publish_displayed_input(): void;
   web_submission_fence(): bigint | undefined;
   web_submission_complete(serial: bigint): boolean;
+  wake_on_web_submission(serial: bigint, callback: () => void): boolean;
   continue_render_work(epoch: number): void;
   render_work_is_settled(): boolean;
   settle_render_feedback(): any[];

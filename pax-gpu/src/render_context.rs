@@ -728,6 +728,17 @@ struct ClipArena {
 }
 
 impl ClipArena {
+    // This is a positive stencil stack. A clip with no triangles admits
+    // no samples, regardless of the viewport, depth or camera transform.
+    fn has_empty_stencil(&self, clips: &[ClipReference]) -> bool {
+        clips.iter().any(|clip| match clip {
+            ClipReference::Stencil { clip_id } => self
+                .get(*clip_id)
+                .is_some_and(|entry| entry.geometry.indices.is_empty()),
+            _ => false,
+        })
+    }
+
     fn new() -> Self {
         Self {
             slots: Vec::new(),
@@ -5064,6 +5075,41 @@ mod tests {
         assert_eq!(arena.slots.len(), 1001);
         assert_eq!(arena.entries.len(), 1000);
         assert_eq!(arena.slots[0].transform, identity.transform);
+    }
+
+    #[test]
+    fn empty_stencil_proof_follows_the_current_geometry_in_a_reused_slot() {
+        let mut arena = ClipArena::new();
+        let clips = [
+            ClipReference::Alpha { owner: 5 },
+            ClipReference::Stencil { clip_id: 0 },
+            ClipReference::Scissor(ScissorRect {
+                min_x: 0.,
+                min_y: 0.,
+                max_x: 1.,
+                max_y: 1.,
+            }),
+        ];
+        assert!(
+            !arena.has_empty_stencil(&clips),
+            "a missing slot is inconclusive"
+        );
+        let transform = Transform2D::identity();
+        let (key, _, _) = arena
+            .sync_clip(5, 0, 1, VertexBuffers::new(), transform)
+            .unwrap();
+        assert!(arena.has_empty_stencil(&clips));
+        let triangle = VertexBuffers {
+            vertices: [[0., 0.], [1., 0.], [0., 1.]]
+                .map(|position| stencil::Vertex { position })
+                .to_vec(),
+            indices: vec![0, 1, 2],
+        };
+        let (_, _, changed) = arena.sync_clip(5, 0, 2, triangle, transform).unwrap();
+        assert!(changed);
+        assert!(!arena.has_empty_stencil(&clips));
+        arena.release_keys(&[key]);
+        assert!(!arena.has_empty_stencil(&clips));
     }
 
     #[test]

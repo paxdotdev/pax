@@ -86,6 +86,25 @@ impl WebRendererFamily {
             .map(|gpu| gpu.fenced_submission())
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn submission_wake(
+        &self,
+        serial: u64,
+        callback: js_sys::Function,
+    ) -> Option<futures_util::future::AbortHandle> {
+        let gpu = self.gpu.try_lock()?;
+        let (ready, cancel) =
+            futures_util::future::abortable(gpu.as_ref()?.wait_for_submission(serial));
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Ok(true) = ready.await {
+                if let Err(error) = callback.call0(&JsValue::NULL) {
+                    log::error!("submission wake scheduling failed: {error:?}");
+                }
+            }
+        });
+        Some(cancel)
+    }
+
     pub(crate) fn completed_through(&self, serial: u64) -> bool {
         self.gpu.try_lock().is_some_and(|slot| {
             slot.as_ref()

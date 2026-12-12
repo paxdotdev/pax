@@ -25,6 +25,25 @@ struct State {
     pending: HashMap<RenderFrame, u64>,
     serial: u64,
     completed: u64,
+    #[cfg(any(target_arch = "wasm32", test))]
+    waiters: HashMap<u64, std::task::Waker>,
+}
+
+// A suspended Web host can cancel and re-register against a stalled fence.
+// Retire its old waker even if the device never completes that submission.
+#[cfg(any(target_arch = "wasm32", test))]
+struct SubmissionWait {
+    state: std::sync::Weak<Mutex<State>>,
+    id: u64,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Drop for SubmissionWait {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.upgrade() {
+            state.lock().unwrap().waiters.remove(&self.id);
+        }
+    }
 }
 #[derive(Default)]
 pub(super) struct FramePacing {
@@ -37,6 +56,36 @@ impl FramePacing {
 
     pub(super) fn completed_through(&self, serial: u64) -> bool {
         self.state.lock().unwrap().completed >= serial
+    }
+
+    // Observe the existing queue acknowledgment. The weak reference keeps a
+    // pending task from retaining its own waker via the pacing state.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(super) fn wait_for(
+        &self,
+        serial: u64,
+    ) -> impl std::future::Future<Output = bool> + 'static {
+        use std::task::Poll;
+
+        static NEXT_WAIT: AtomicU64 = AtomicU64::new(1);
+        let wait = SubmissionWait {
+            state: Arc::downgrade(&self.state),
+            id: NEXT_WAIT.fetch_add(1, Ordering::Relaxed),
+        };
+        std::future::poll_fn(move |cx| {
+            let Some(state) = wait.state.upgrade() else {
+                return Poll::Ready(false);
+            };
+            let mut state = state.lock().unwrap();
+            if state.completed >= serial {
+                return Poll::Ready(true);
+            }
+            if !state.pending.values().any(|&pending| pending >= serial) {
+                return Poll::Ready(false);
+            }
+            state.waiters.insert(wait.id, cx.waker().clone());
+            Poll::Pending
+        })
     }
 
     pub(super) fn ready(&self, frame: RenderFrame) -> bool {
@@ -82,6 +131,16 @@ impl Drop for Completion {
         if state.pending.get(&self.frame) == Some(&self.serial) {
             state.pending.remove(&self.frame);
         }
+        #[cfg(any(target_arch = "wasm32", test))]
+        {
+            // A cancellation can also settle a waiter. Never call the executor
+            // under the lock it needs to check the original submission.
+            let waiters = std::mem::take(&mut state.waiters);
+            drop(state);
+            for waiter in waiters.into_values() {
+                waiter.wake();
+            }
+        }
     }
 }
 #[cfg(test)]
@@ -101,6 +160,51 @@ mod tests {
         latest.complete();
         assert!(pacing.completed_through(serial));
     }
+
+    #[test]
+    fn submission_wait_tracks_extensions_and_distinguishes_cancellation() {
+        use std::future::Future;
+        use std::task::{Context, Poll, Wake, Waker};
+
+        struct Signal(AtomicU64);
+        impl Wake for Signal {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+
+        let signal = Arc::new(Signal(AtomicU64::new(0)));
+        let waker = Waker::from(signal.clone());
+        let mut cx = Context::from_waker(&waker);
+        let pacing = FramePacing::default();
+        let frame = RenderFrame::default();
+        let first = pacing.submitted(frame);
+        let last = pacing.submitted(frame);
+        let serial = pacing.submission_serial();
+        for _ in 0..3 {
+            let mut cancelled = std::pin::pin!(pacing.wait_for(serial));
+            assert!(cancelled.as_mut().poll(&mut cx).is_pending());
+            assert_eq!(pacing.state.lock().unwrap().waiters.len(), 1);
+        }
+        assert!(pacing.state.lock().unwrap().waiters.is_empty());
+        let mut pending = std::pin::pin!(pacing.wait_for(serial));
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        first.complete();
+        assert_eq!(signal.0.load(Ordering::Relaxed), 1);
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        last.complete();
+        assert_eq!(signal.0.load(Ordering::Relaxed), 2);
+        assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(true));
+        assert!(pollster::block_on(pacing.wait_for(serial)));
+
+        let cancelled = pacing.submitted(frame);
+        let mut pending = std::pin::pin!(pacing.wait_for(pacing.submission_serial()));
+        assert!(pending.as_mut().poll(&mut cx).is_pending());
+        drop(cancelled);
+        assert_eq!(pending.as_mut().poll(&mut cx), Poll::Ready(false));
+    }
+
     #[test]
     fn completion_reopens_capacity_without_queueing_more_frames() {
         let pacing = FramePacing::default();

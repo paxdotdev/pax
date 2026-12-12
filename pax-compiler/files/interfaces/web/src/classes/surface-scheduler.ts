@@ -21,6 +21,8 @@ export type SurfaceCandidate = {
 export type SurfaceDenial = {id: string; reason: string};
 export type SharedSurfaceDecision = {
     admitted: number[];
+    // Indexed by admitted position, unlike candidate indices in displayOnly.
+    redrawOrdinals?: number[];
     displayOnly?: number[];
     borrowed?: number[];
     incomingFirstDraw?: number | null;
@@ -44,12 +46,12 @@ export function materializeSurfaceSchedule(candidates: SurfaceCandidate[], decis
         // A return bitmap counts against admission even without a render target.
         if (displayOnly.has(decision.admitted[priority])) return;
         const plan = plans.get(candidate.layerId) ?? {layerId: candidate.layerId, active: true, surfaces: []};
-        // An ordinal encodes the single global rank for existing renderer APIs.
-        // It is preparation order, never draw/z order or surface identity.
+        // The replay ordinal can change without reordering DOM installation.
+        const redraw = decision.redrawOrdinals?.[priority] ?? priority;
         plan.surfaces.push({...candidate.surface,
             borrowedScratch: borrowed.has(decision.admitted[priority]),
             // Existing replay batching uses <= 0 for visible coverage.
-            replayPriority: candidate.rank.coverage === 0 ? priority - admitted.length
+            replayPriority: candidate.rank.coverage === 0 ? redraw - admitted.length
                 : candidate === incoming ? incomingFirstDrawRank : priority + incomingFirstDrawRank + 1});
         plans.set(candidate.layerId, plan);
     });

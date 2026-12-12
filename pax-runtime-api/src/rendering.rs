@@ -787,12 +787,42 @@ pub fn bez_path_to_svg_fill_data(path: &BezPath) -> String {
     encode_svg_path(path, true)
 }
 
+// Keep the three-decimal wire format used by native masks. Scaling can round
+// a nearby value onto a half-thousandth, so leave all ties to the formatter.
+#[inline]
+fn push_svg_coordinate(data: &mut String, value: f64) {
+    use std::fmt::Write;
+
+    let scaled = value.abs() * 1000.;
+    let rounded = scaled.round_ties_even();
+    if !(rounded < 1_000_000_000.) || (scaled - rounded).abs() == 0.5 {
+        write!(data, "{value:.3}").expect("writing to a String is infallible");
+        return;
+    }
+    if value.is_sign_negative() {
+        data.push('-');
+    }
+    let digits = rounded as u32;
+    let whole = digits / 1000;
+    write!(data, "{whole}").expect("writing to a String is infallible");
+    data.push('.');
+    data.push(char::from(b'0' + (digits / 100 % 10) as u8));
+    data.push(char::from(b'0' + (digits / 10 % 10) as u8));
+    data.push(char::from(b'0' + (digits % 10) as u8));
+}
+
+#[inline]
+fn push_svg_point(data: &mut String, prefix: char, point: kurbo::Point) {
+    data.push(prefix);
+    push_svg_coordinate(data, point.x);
+    data.push(',');
+    push_svg_coordinate(data, point.y);
+}
+
 #[inline]
 fn encode_svg_path(path: &BezPath, fill_only: bool) -> String {
     use kurbo::PathEl;
-    use std::fmt::Write;
-
-    let mut data = String::with_capacity(path.elements().len() * 16);
+    let mut data = String::with_capacity(path.elements().len() * 20);
     let mut current = None;
     let mut start = None;
     for &element in path.elements() {
@@ -800,34 +830,31 @@ fn encode_svg_path(path: &BezPath, fill_only: bool) -> String {
             PathEl::MoveTo(p) => {
                 start = Some(p);
                 current = start;
-                write!(data, "M{:.3},{:.3}", p.x, p.y)
+                push_svg_point(&mut data, 'M', p);
             }
             PathEl::LineTo(p) => {
                 current = Some(p);
-                write!(data, "L{:.3},{:.3}", p.x, p.y)
+                push_svg_point(&mut data, 'L', p);
             }
             PathEl::QuadTo(c, p) => {
                 current = Some(p);
-                write!(data, "Q{:.3},{:.3} {:.3},{:.3}", c.x, c.y, p.x, p.y)
+                push_svg_point(&mut data, 'Q', c);
+                push_svg_point(&mut data, ' ', p);
             }
             PathEl::CurveTo(a, b, p) => {
                 if fill_only && current == Some(p) && a == p && b == p {
                     continue;
                 }
                 current = Some(p);
-                write!(
-                    data,
-                    "C{:.3},{:.3} {:.3},{:.3} {:.3},{:.3}",
-                    a.x, a.y, b.x, b.y, p.x, p.y
-                )
+                push_svg_point(&mut data, 'C', a);
+                push_svg_point(&mut data, ' ', b);
+                push_svg_point(&mut data, ' ', p);
             }
             PathEl::ClosePath => {
                 current = start;
                 data.push('Z');
-                continue;
             }
         }
-        .expect("writing to a String is infallible");
     }
     data
 }
@@ -835,6 +862,39 @@ fn encode_svg_path(path: &BezPath, fill_only: bool) -> String {
 #[cfg(test)]
 mod svg_fill_tests {
     use super::*;
+
+    #[test]
+    fn mask_coordinates_keep_the_standard_three_decimal_encoding() {
+        let check = |x: f64| {
+            let mut s = String::new();
+            push_svg_coordinate(&mut s, x);
+            assert_eq!(s, format!("{x:.3}"), "{x:?}");
+        };
+        for x in [
+            -0.0,
+            0.0005,
+            -0.0005,
+            0.0625,
+            0.1875,
+            0.2495,
+            999999.9995,
+            1_000_000.,
+            f64::MAX,
+            f64::NAN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            check(x);
+        }
+        // Some binary fractions straddle the half-thousandth after scaling.
+        for n in 0..2048 {
+            let x = (n as f64 + 0.5) / 1000.;
+            for value in [x, x.next_up(), x.next_down()] {
+                check(value);
+                check(-value);
+            }
+        }
+    }
 
     #[test]
     fn only_drops_exact_point_cubics_in_the_current_subpath() {

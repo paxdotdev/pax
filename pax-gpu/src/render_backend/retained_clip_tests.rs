@@ -2625,6 +2625,59 @@ fn retained_image_opacity_pixels() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn gradient_segments_preserve_hard_stops_endpoints_and_bank_boundaries() {
+    use crate::{GradientStop, GradientType};
+
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    // Pixel centers coincide with the first, interior and last duplicated stops.
+    let positions = [2.5, 2.5, 6.5, 12.5, 12.5, 20.5, 28.5, 28.5];
+    for (frame, count) in [8, 5, 1, 4, 7, 2, 6, 3, 8].into_iter().enumerate() {
+        renderer.begin_node(1, 0, 0);
+        renderer.fill_path(
+            rect(0., 0., 32., 32.),
+            Fill::Gradient {
+                gradient_type: GradientType::Linear,
+                pos: point(0., 0.),
+                main_axis: Vector2D::new(32., 0.),
+                off_axis: Vector2D::zero(),
+                stops: positions[..count]
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &stop)| GradientStop {
+                        color: Color::rgba(i as f32 / 7., 0., 0., 1.),
+                        stop,
+                    })
+                    .collect(),
+            },
+        );
+        renderer.end_node(1);
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+        for x in 0..32 {
+            let at = x as f32 + 0.5;
+            let index = if at <= positions[0] {
+                0.
+            } else if at >= positions[count - 1] {
+                (count - 1) as f32
+            } else {
+                let right = positions[..count].iter().position(|&s| s > at).unwrap();
+                let start = positions[right - 1];
+                (right - 1) as f32 + (at - start) / (positions[right] - start)
+            };
+            let expected = (index * 255. / 7.).round() as u8;
+            let actual = image.rgba[(8 * 32 + x) * 4];
+            assert!(
+                expected.abs_diff(actual) <= 1,
+                "count={count}, x={x}, expected={expected}, actual={actual}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn paint_blend_pixels_preserve_alpha_geometry_and_retained_updates() {
     use crate::{GradientStop, GradientType, Vector2D};
     let layer = MetalLayer::new();
@@ -4907,6 +4960,55 @@ fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
         assert_pixel(&image, 24, 24, [0; 4]);
         let stats = renderer.take_resource_churn_stats();
         assert_eq!(stats.effect_passes, u64::from(exposed));
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn opaque_depth_reopens_empty_stencil_without_rebuilding_paint() {
+    use pax_runtime_api::DepthPlane;
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    for (frame, exposed) in [false, true, false, true].into_iter().enumerate() {
+        renderer.begin_node(9, 9, 0);
+        renderer.save();
+        let mut path = Path::builder();
+        if exposed {
+            path.begin(point(0., 0.));
+            path.line_to(point(32., 0.));
+            path.line_to(point(0., 32.));
+            path.end(true);
+        }
+        renderer.clip(path.build());
+        renderer.end_node(9);
+        if frame == 0 {
+            renderer.begin_node(1, 1, 0);
+            renderer.set_node_depth_plane(1, Some(DepthPlane::default()));
+            renderer.fill_path(
+                rect(0., 0., 32., 32.),
+                Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+            );
+            renderer.end_node(1);
+        }
+        renderer.restore();
+        submit_changed_scene(&mut renderer);
+        let stats = renderer.take_resource_churn_stats();
+        assert_eq!(stats.opaque_depth_draws, u64::from(exposed));
+        if frame > 0 {
+            assert_eq!(stats.vector_geometry_rebuilds, 0, "only the clip changed");
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(
+            &image,
+            8,
+            8,
+            if exposed { [255, 0, 0, 255] } else { [0; 4] },
+        );
+        assert_pixel(&image, 24, 24, [0; 4]);
+        renderer.take_resource_churn_stats();
     }
 }
 
@@ -11178,10 +11280,16 @@ fn extrusion_gradient_matches_flat_caps_and_continues_down_a_tapered_wall() {
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         renderer.take_screenshot_capture(0).unwrap()
     };
+    // Straddle the packed stop banks on both the flat storage buffer and
+    // the extruded uniform. The last blue stop starts the wall's ramp.
     let stops = [
         (0., api::Color::RED),
         (24., api::Color::RED),
         (24., api::Color::BLUE),
+        (24., api::Color::BLUE),
+        (24., api::Color::BLUE),
+        (64., api::Color::GREEN),
+        (64., api::Color::GREEN),
         (64., api::Color::GREEN),
     ];
     let gpu_color = |color: &api::Color| Color {

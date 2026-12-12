@@ -410,6 +410,7 @@ fn observation(h: Host) -> HostObservation {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct Candidate {
     id: String,
+    layer_id: Option<usize>,
     owner: Option<u32>,
     rect: [f64; 4],
     retained: bool,
@@ -425,6 +426,8 @@ pub(crate) struct Candidate {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct Decision {
     admitted: Vec<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    redraw_ordinals: Vec<usize>,
     display_only: Vec<usize>,
     borrowed: Vec<usize>,
     incoming_first_draw: Option<usize>,
@@ -458,6 +461,51 @@ fn rect([left, top, right, bottom]: [f64; 4]) -> CoverageRect {
         right,
         bottom,
     }
+}
+
+// An ordinary redraw spends one indivisible unit per layer. Once every
+// visible tile has pixels, let small layers finish before a large unit can
+// exhaust the slice. Keep admission, first paint and optional work in order.
+fn redraw_ordinals(
+    admitted: &[usize],
+    candidates: &[SurfaceCandidate],
+    observed: &[Candidate],
+) -> Vec<usize> {
+    if admitted.len() < 2 {
+        return Vec::new();
+    }
+    let mut pixels = BTreeMap::<usize, u64>::new();
+    let mut order = Vec::new();
+    // Visible coverage is the leading tier. A display-only bitmap can
+    // belong only to farther preparation or return coverage.
+    for (slot, &i) in admitted.iter().enumerate() {
+        let c = &candidates[i];
+        if c.coverage != Coverage::Visible {
+            break;
+        }
+        let Some(layer) = observed[i].layer_id.filter(|_| c.ready && c.retained) else {
+            return Vec::new();
+        };
+        let area = pixels.entry(layer).or_default();
+        *area = area.saturating_add(c.backing_pixels);
+        order.push((slot, layer));
+    }
+    if pixels.len() < 2 {
+        return Vec::new();
+    }
+    order.sort_by_key(|&(_, layer)| pixels[&layer]);
+    if order
+        .iter()
+        .enumerate()
+        .all(|(rank, (slot, _))| *slot == rank)
+    {
+        return Vec::new();
+    }
+    let mut ordinals = vec![0; order.len()];
+    for (rank, (slot, _)) in order.into_iter().enumerate() {
+        ordinals[slot] = rank;
+    }
+    ordinals
 }
 
 pub(crate) fn schedule(
@@ -639,6 +687,7 @@ pub(crate) fn schedule(
     display_only.retain(|i| result.admitted.contains(i));
     let incoming_first_draw = incoming_first_draw.or(idle.filter(|&i| !candidates[i].ready));
     Ok(Decision {
+        redraw_ordinals: redraw_ordinals(&result.admitted, &candidates, &snapshot.candidates),
         incoming_first_draw,
         display_only,
         admitted: result.admitted,

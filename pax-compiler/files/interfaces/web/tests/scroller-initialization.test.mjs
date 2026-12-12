@@ -257,3 +257,23 @@ test('the startup FIFO may yield between native create and update without resett
     assert.equal(work.service(1), false);
     h.sample(); assert.deepEqual(positions(h), [[1, 3949, 4025.6]]);
 });
+
+test('page motion remains observable after first exposure without rearming gallery tracking', () => {
+    for (const kind of ['nested', 'viewport', 'delegated']) {
+        const h = harness(false, kind === 'delegated');
+        const parentFrame = kind === 'nested' ? 99 : null;
+        h.pool.scrollerCreate({id: 1, renderLayerId: 0, parentFrame});
+        h.update({...geometry, clipContent: true, scrollX: 0, scrollY: 0});
+        h.sample();
+        if (kind === 'viewport') h.pool.layoutViewport = {width: geometry.sizeX, height: geometry.sizeY};
+        let offsets = 0;
+        h.pool.onPageMotion = () => offsets++;
+        for (const y of [100, 100, 50]) {
+            h.leaf().scrollTop = y;
+            h.pool.activateScrollerMeasurement(1);
+            h.observe();
+        }
+        assert.equal(offsets, kind === 'nested' ? 0 : 2, kind);
+        assert.ok(!h.pool.scrollerMeasurementStates.get(1).admissionScrollPending);
+    }
+});

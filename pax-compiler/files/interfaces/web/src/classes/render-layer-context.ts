@@ -638,6 +638,7 @@ class Container {
     id: number;
     parentFrame: number | undefined;
     styles: ContainerStyle;
+    private clipConfigured = false;
 
     constructor(id: number, parentId: number | undefined) {
         this.parentFrame = parentId;
@@ -646,6 +647,9 @@ class Container {
     }
 
     update(patch: Partial<ContainerStyle>) {
+        // FrameCreate installs no SVG definition. A first clip at the origin
+        // can have the same path as the zero-sized placeholder.
+        if (patch.clipContent != null) this.clipConfigured = true;
         this.styles = {...this.styles, ...patch};
     }
 
@@ -654,6 +658,8 @@ class Container {
     }
 
     clipPathValue() {
+        // Bootstrap can yield after creating the wrapper but before FrameUpdate.
+        if (!this.clipConfigured) return "inset(50%)";
         if (!this.styles.clipContent) {
             return "none";
         }
@@ -661,7 +667,7 @@ class Container {
     }
 
     clipPathData() {
-        if (!this.styles.clipContent) {
+        if (!this.clipConfigured || !this.styles.clipContent) {
             return undefined;
         }
         if (this.styles.clipPath && this.styles.clipPath.length > 0) {
@@ -1101,7 +1107,7 @@ function clampMaskOpacity(value: number | undefined) {
     return Number.isFinite(opacity) ? Math.max(0, Math.min(1, opacity)) : 1;
 }
 
-function requiresWebkitSvgReferenceFallback() {
+export function requiresWebkitSvgReferenceFallback() {
     if (typeof navigator === "undefined") {
         return false;
     }

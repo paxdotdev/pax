@@ -45,6 +45,12 @@ pub struct HeroSection {
     pub scroll_y: Property<f64>,
     pub exit_playhead: Property<f64>,
     pub lift_logo: Property<f64>,
+    pub track_heading: Property<f64>,
+    pub track_declare: Property<f64>,
+    pub track_ship: Property<f64>,
+    pub track_start: Property<f64>,
+    pub track_github: Property<f64>,
+    pub track_snippet: Property<f64>,
     pub lift_heading: Property<f64>,
     pub lift_declare: Property<f64>,
     pub lift_ship: Property<f64>,
@@ -98,6 +104,7 @@ impl HeroSection {
         self.settle = FrameSettle::default();
         self._height_bound.set(false);
         self.bind_layout(ctx);
+        self.bind_departure();
         if let Ok(reduced) = ctx.with_store(|motion: &mut crate::site_theme::ReducedMotion| motion.0.clone()) {
             let deps = [reduced.untyped()];
             self.reduced_motion.replace_with(LocalProperty::computed(move || reduced.get(), &deps));
@@ -282,6 +289,27 @@ impl HeroSection {
                 self._light_last_ms.set(now);
             }
             LogoReturnAction::Replay | LogoReturnAction::None => {}
+        }
+    }
+
+    fn bind_departure(&self) {
+        // Each exit track holds at its endpoints while neighboring tracks animate.
+        // Keep the held subtrees out of the transform and opacity updates.
+        for (track, lift) in [
+            (&self.track_heading, &self.lift_heading),
+            (&self.track_declare, &self.lift_declare),
+            (&self.track_ship, &self.lift_ship),
+            (&self.track_start, &self.lift_start),
+            (&self.track_github, &self.lift_github),
+            (&self.track_snippet, &self.lift_snippet),
+        ] {
+            let input = track.local();
+            let deps = [input.untyped()];
+            lift.replace_with(LocalProperty::computed_with_cutoff(
+                move || input.get(),
+                &deps,
+                f64::eq,
+            ));
         }
     }
 
@@ -489,6 +517,35 @@ fn logo_return_action(
 #[cfg(test)]
 mod portal_tests {
     use super::*;
+
+    #[test]
+    fn held_exit_tracks_do_not_invalidate_the_heading_until_reversal() {
+        use pax_kit::api::properties::{drain_effects, PropertyGraph};
+        use std::{cell::Cell, rc::Rc};
+
+        let graph = PropertyGraph::new(|| {});
+        let _entered = graph.enter();
+        let hero = HeroSection::default();
+        hero.bind_departure();
+        let lift = hero.lift_heading.local();
+        let deps = [lift.untyped()];
+        let reads = Rc::new(Cell::new(0));
+        let counted = reads.clone();
+        let visual = LocalProperty::computed(
+            move || {
+                counted.set(counted.get() + 1);
+                lift.get()
+            },
+            &deps,
+        );
+        let track = hero.track_heading.local();
+        for (sample, expected_reads) in [(0., 1), (1., 2), (1., 2), (0.8, 3), (0., 4)] {
+            track.set(sample);
+            drain_effects(1000);
+            assert_eq!(visual.get(), sample);
+            assert_eq!(reads.get(), expected_reads);
+        }
+    }
 
     #[test]
     fn quick_return_respects_the_speed_limit_then_settles_exactly() {

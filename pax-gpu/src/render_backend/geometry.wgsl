@@ -208,5 +208,7 @@ fn gradient(fill_id: u32, coord: vec2<f32>) -> vec4<f32> {
         if color_space < 0.0 { return vec4<f32>(0.0); }
     }
 
-    return sample_gradient_stops(gradient, color_space);
+    let segment = gradient_segment(gradient.stops_set1, gradient.stops_set2, gradient.stop_count, color_space);
+    return mix(gradients.gradients[fill_id].colors[segment.left],
+               gradients.gradients[fill_id].colors[segment.right], segment.weight);
 }
