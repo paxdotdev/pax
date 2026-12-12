@@ -1,7 +1,7 @@
 # Paxflix
 
 A fictional cinema library built in Pax for PAX-1000. It contains **35 original
-ImageGen films, 210 real cards, twenty-one horizontal Scrollers, and one vertical page
+ImageGen films, 420 real cards, forty-two horizontal Scrollers, and one vertical page
 Scroller**. Clicking a card opens its full-resolution still, synopsis and local
 Play/Download feedback. It has no media backend or real download action.
 The package title is `Paxflix`, also used for the native home-screen label.
@@ -71,9 +71,9 @@ disable scrolling, hover, dialogs, or image preparation. The default is `false`,
 so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
-Each instance mounts all 210 card trees with its shelves. Scroll preparation
+Each instance mounts all 420 card trees with its shelves. Scroll preparation
 only governs rendering resources, not application lifecycle; there is no
-first-visit row-mount gate. Two embedded instances therefore mount 420 cards.
+first-visit row-mount gate. Two embedded instances therefore mount 840 cards.
 This intentionally separates startup cost from tile and image readiness during
 scrolling. In animated mode, helper components own the mount subscriptions and
 proximity bindings for scheduled text entrances.
@@ -99,17 +99,10 @@ controls and rounded clips are authored in Pax; none is baked into the stills.
 The navigation logo is a transparent PNG with the same peach lettering in both
 modes.
 
-On GPU, a strip tilted 30° clockwise from vertical spans the height of the
-catalog viewport. Its center swings from 24 px beyond the left edge to 24 px
-beyond the right in eight seconds and back in eight. At each turnaround the
-tilted tip still grazes the cards instead of disappearing for a beat. The shelves
-scroll underneath the light. The caption gradient catches a subdued
-diffuse wash and narrower highlight; a thin glaze over the artwork catches
-a fainter reflection from the same light. Away from the light the tabs match
-the black (or ivory) page. Moving the pointer or touching the catalog adds a
-local reflection without capturing the gesture. One `LightFrame` keeps the
-strip inside the instance; the sweep clock stops when the app is offscreen.
-CPU rendering keeps the original unlit fade.
+On GPU, moving the pointer or touching the catalog lights the caption gradient
+and adds a fainter reflection to the artwork glaze. Away from the pointer
+light the tabs match the black or ivory page. An embedded catalog can inherit
+its host’s pointer light. CPU rendering uses an unlit fade.
 
 On its first sampled overlap with the viewport, a mounted card fades from
 transparent to opaque over 320 ms with `OutQuad`. The thumbnail, scrim and
@@ -246,11 +239,12 @@ detail indicator without changing the shelf geometry.
 
 `catalog.json` owns stable film IDs, titles, years, runtimes, ratings, genres,
 synopses and image paths. `src/catalog.rs` retains ten evenly distributed shelves
-and adds eleven thematic collections with ten different films each. The latest
-five are Turn up the volume, Far from familiar, Small moments, big stories,
-Under cover of night, and Take the scenic route. Every film appears at least
+and adds thirty-two thematic collections with ten different films each.
+Every film appears at least
 twice, and the curated collections have distinct selections. Page height and footer placement use the
 actual shelf count. This is a curated fixture, not a recommendation system.
+The [desktop Chrome scroll benchmark](../../pax-website/README.md#benchmarking-first-poster-exposure)
+uses the full-window website route to film repeated high-speed reversals across this catalog.
 Shelf arrow controls ease their bound native
 scroll position by two cards over 360ms with `OutQuad`, clamped at either end.
 A new arrow press retargets from the current position; wheel or touch input
@@ -294,8 +288,8 @@ API credentials or image-generation service is needed to run the finished app.
 2. Read `target/debug/pax-cli dev status --path examples/paxflix` and
    copy the **web** session ID. Use `--session <id>` for subsequent commands,
    especially if a native session is also running.
-3. Use `dev inspect tree --session <id>` to verify 210 MovieCard components,
-   213 Image nodes including the logo and both hero layers, and 22 ScrollerHost nodes with the
+3. Use `dev inspect tree --session <id>` to verify 420 MovieCard components,
+   423 Image nodes including the logo and both hero layers, and 43 ScrollerHost nodes with the
    modal closed. `for` expands the full collection; it is not list virtualization.
 4. Move the first shelf from start to end and back, then jump to the bottom of
    the page and return. Repeat three times, alternating axes quickly. Test real

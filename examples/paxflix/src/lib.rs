@@ -29,7 +29,6 @@ pub struct Paxflix {
     /// Use the host's pointer light instead of creating one inside Paxflix.
     pub inherit_pointer_light: Property<bool>,
     pub lights_visible: Property<bool>,
-    pub sweep_phase: Property<f64>,
     pub pointer_active: Property<bool>,
     pub pointer_x: Property<f64>,
     pub pointer_y: Property<f64>,
@@ -59,13 +58,6 @@ impl Paxflix {
     pub fn light_visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
         self.lights_visible
             .set_if_neq(event.current.is_in_viewport());
-    }
-
-    pub fn sweep(&mut self, ctx: &NodeContext) {
-        const PERIOD_MS: u128 = 16_000;
-        let cycle = (ctx.elapsed_time_millis() % PERIOD_MS) as f64 / PERIOD_MS as f64;
-        self.sweep_phase
-            .set((1.0 - (std::f64::consts::TAU * cycle).cos()) * 0.5);
     }
 
     fn place_light(&self, ctx: &NodeContext, x: f64, y: f64) {

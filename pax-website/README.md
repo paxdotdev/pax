@@ -374,7 +374,7 @@ startup, disable the loader, set `yield_mount = false` under
 yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
-the standalone Paxflix desktop route mounts the full 21-shelf catalogue.
+the standalone Paxflix desktop route mounts the full 42-shelf catalogue.
 The homepage includes desktop Paxflix (a capture on compact layouts) and,
 on first approach, a responsive live oscilloscope. Opening an example's route mounts a
 single example without the homepage. See
@@ -580,8 +580,8 @@ on compact layouts. All three devices remain visible in either layout.
 The live tablet uses `embedded=true`, `disable_keyboard=true`, and
 `disable_card_entrances=true`: it omits standalone safe-area UI and global keyboard
 handling, and skips shelf-card entrance observers while retaining interaction and
-nested scrolling. Its scoped strip lights the caption tabs; `inherit_pointer_light=true`
-lets those tabs reflect the site's pointer light without mounting another one.
+nested scrolling. With `inherit_pointer_light=true`, the caption tabs and artwork
+reflect the site's pointer light.
 Its viewport stays at 1024×768 logical pixels. Only the outer
 device stage scales to the available width, without a maximum-width cap; the
 scroll-sampled arrival, hold, and departure poses transform those frames without
@@ -618,14 +618,38 @@ It requires `uv`, installed Google Chrome, and hardware graphics. Use a fresh ou
 uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-sweep-01 --card-entrances off
 ```
 
-The benchmark opens a fresh Chrome session at 1280 × 760 with device scale factor 2.
-Once the first fourteen shelf hosts exist, it films a fast vertical wheel sweep and an immediate return to an earlier shelf.
-A narrow ruler identifies the scroll position in Chrome’s sampled compositor frames.
-After the gesture it revisits the same positions and compares the four visible poster interiors on each exposed shelf with their settled artwork.
+The benchmark launches a fresh hardware Google Chrome session at 1280 × 760 with device scale factor 2. Once at least fourteen shelf hosts exist, it films a fast vertical wheel sweep and an immediate return to an earlier shelf. A narrow ruler identifies the scroll position in Chrome’s sampled compositor frames. The recorder hides the fixed surface-inspector control so its label cannot obscure the artwork. Programmatic tile tracing stays active.
+
+New recordings require a **120 Hz compositor clock** by default. On macOS, the runner opens a separate Chrome instance in the background on the display, with a temporary profile and without activating its window. Other platforms use headless Chrome and must pass the same clock check. To reproduce an older headless baseline at the browser’s native cadence, pass `--cadence native`.
+
+The recorder traces Chrome’s renderer compositor between the first wheel dispatch and the final scroll position. In `run.json`, `cadence.intervalUs` counts the periods Chrome assigned, `beginFrames` counts distinct frame times, and `maxObservationGapMs` gives the longest unsampled interval. Qualification requires at least two frame times, all assigned periods within 8.25–8.42 ms, and no observation gap over 150 ms. A failed clock check saves the film and timing data and exits before scoring. A qualified clock establishes the frame opportunities available to the renderer. The delivered screencast frames are a separate sample of the artwork.
+
+Use `--gesture compound` to stress first exposure and repeated high-speed reversals.
+The driver waits for all 42 shelves, briefly scrolls at slow, medium and fast speeds,
+then sends 22 very-fast forward inputs. It reverses at the same speed and makes two
+back-and-forth trips. Each leg starts fast, eases into a glide, then accelerates
+into the next turn. With a 640 px scrolling viewport, the fastest wheel deltas
+are ±576 CSS px at 36 ms intervals. The route checks both ends of its runway.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-compound-01 --gesture compound --card-entrances off
+```
+
+In the compound report, `phases` gives measured signed viewport heights per second from the first to last distinct filmed step in each phase, sampled and planned step counts, shelf-entry coverage, and the first frame with a poster mismatch. `coverage.reversals` lists the incoming and outgoing wheel deltas and frame coverage at each turn. `visits` tracks a shelf across speed changes and across a turn if it stays visible. For repeated visits in either direction, `seenBeforeExit` identifies posters recognized before their shelf was filmed fully outside the viewport between visits.
+
+An entry score requires samples at the first scoreable step and its predecessor within two input intervals. A missed or ambiguous entry has a null score. An individual crop with too little reference texture also scores null. An incomplete report retains the observed crop scores in `film.json`. A complete report can contain visible failures. Review full frames for clipped edges, captions, and small patches of missing artwork that can leave a poster recognizable.
+
+The first run collects settled reference views after filming. Each shelf’s four poster interiors come from a view that covers their scoreable area. Neighboring shelves can share a view. Inspect those reference images before using them as the expected artwork. To skip the settling waits and screenshots on subsequent runs, supply that run’s reference directory.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-sweep-02 --card-entrances off --references /tmp/paxflix-sweep-01/references
+```
+
+Use the checkout that produced the served site. Reuse checks the local Paxflix source and thumbnail fingerprints, measured layout, capture settings, Chrome mode and version, and GPU. Collect a fresh set when the intended appearance changes, including changes to rendering outside the fingerprinted files. Each run keeps its own copy for offline analysis. The scorer aligns settled shelf crops with the ruler position at each sampled pose. Older runs with per-position reference images still support `--rescore`.
 
 Use `--card-entrances off` for the current full-window website route, or `on` when testing a build with entrances enabled. The option labels the capture. Omitting it records `unknown`.
 
-The scorer considers a poster recognizable when its interior has more than 0.80 correlation with the settled crop and more than 30% of its settled contrast. The same criteria apply on first entry and return. The main fields in `report.json` are:
+The scorer considers a poster recognizable when its interior has more than 0.80 correlation with the settled crop and more than 30% of its settled contrast. The same criteria apply on first entry and return. The default fast sweep reports the following fields in `report.json`.
 
 | Field | Reading |
 | --- | --- |
