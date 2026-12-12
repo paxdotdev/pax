@@ -1,0 +1,30 @@
+<Group width=100% height=100%>
+    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+    <Group x=50% y=50% width={(Math::min(428, @viewport.width - 32))px} height=238px>
+        <Text x=24px y=25px width={100% - 110px} height=74px
+            style={font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold),
+                font_size: 30px, fill: {SiteTheme::paper(self.light_mode)}}>Stay in the loop</Text>
+        <Button x={100% - 14px} anchor_x=100% y=18px width=64px height=44px label="Close"
+            color={SiteTheme::raised(self.light_mode)} corner_radius=22
+            style={font_size: 14px, fill: {SiteTheme::paper(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center}
+            @button_click=self.close/>
+        <Link x=24px y=100px width={100% - 48px} height=48px url={@target.web ? "/blog/" : "https://www.pax.dev/blog/"} target=Target::Current>
+            <Text class="destination" width=100% height=100%>Blog</Text>
+        </Link>
+        <Link x=24px y=155px width={100% - 48px} height=48px url="https://discord.com/invite/Eq8KWAUc6b" target=Target::New>
+            <Text class="destination" width=100% height=100%>Discord</Text>
+        </Link>
+        <Rectangle class="site_rule" x=24px y=96px width={100% - 48px} height=1px/>
+        <Rectangle class="site_rule" x=24px y=151px width={100% - 48px} height=1px/>
+        <Rectangle width=100% height=100% corner_radius=18 fill={SiteTheme::surface(self.light_mode)}
+            stroke={paint: {SiteTheme::muted(self.light_mode)}, width: 1px}/>
+    </Group>
+    <EventBlocker width=100% height=100% background=rgba(0,0,0,164)/>
+</Group>
+@settings {
+    @key_down: key_down
+    .destination {
+        style: {font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold),
+            font_size: 20px, fill: {SiteTheme::paper(self.light_mode)}, align_vertical: TextAlignVertical::Center}
+    }
+}

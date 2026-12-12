@@ -586,3 +586,11 @@ mod tests {
         assert_eq!(light_time(end, 16., false, true), end);
     }
 }
+
+#[pax]
+#[file("native_pigment.pax")]
+pub struct NativePigment {
+    pub light_mode: Property<bool>,
+    pub font_px: Property<f64>,
+    pub pigment_phase: Property<f64>,
+}

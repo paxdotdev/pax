@@ -91,12 +91,12 @@ body > .content { padding-top: 64px; min-height: 60vh; }
 .body blockquote { color: var(--text-color); border-color: var(--divider-color); }
 #skip-link { z-index: 30; }
 @media (max-width: 759px) {
-  .pax-site-header { --island-width: 216px; --island-height: 48px; --island-gap: 8px; }
+  .pax-site-header { --island-width: 232px; --island-height: 48px; --island-gap: 8px; }
   .pax-header-fallback { padding-left: 14px; }
   .pax-home { width: 51.6px; }
   .pax-home img { height: 26px; }
   .pax-header-links { gap: 4px; }
-  .pax-header-links a:nth-child(1) { width: 44px; }
+  .pax-header-links .pax-updates { width: 54px; }
   .pax-header-links .pax-get-started { width: 94px; height: 36px; }
   .pax-header-links .pax-desktop-link { display: none; }
   body > .content { padding-top: 32px; }

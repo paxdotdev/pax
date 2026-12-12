@@ -160,15 +160,15 @@ test('compact nav leaves the gutters open and the footer appearance link respond
         await page.mouse.move(8, 550);
         await page.mouse.wheel(0, 900);
         await page.waitForFunction(() => [...document.querySelectorAll('.native-leaf')].some(el =>
-            el.textContent === 'Blog' && Math.abs(el.getBoundingClientRect().y - 10) < 1));
-        const blog = page.locator('.native-leaf').filter({hasText: /^Blog$/}).first();
-        const box = await blog.boundingBox();
-        const island = await blog.evaluate(el => {
+            el.textContent === 'Updates' && Math.abs(el.getBoundingClientRect().y - 10) < 1));
+        const updates = page.locator('.native-leaf').filter({hasText: /^Updates$/}).first();
+        const box = await updates.boundingBox();
+        const island = await updates.evaluate(el => {
             const r = el.closest('.scroller-container').getBoundingClientRect();
             return {x: r.x, width: r.width};
         });
-        assert.equal(island.x, 52);
-        assert.equal(island.width, 216);
+        assert.equal(island.x, 44);
+        assert.equal(island.width, 232);
         assert(box && Math.abs(island.x + island.width - (box.x + box.width) - 104) < 1);
         await (await visitFooter(page, 'Light mode')).tap();
         await page.waitForFunction(() => document.documentElement.dataset.paxTheme === 'light');

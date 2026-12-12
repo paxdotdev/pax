@@ -10,6 +10,7 @@ pub struct SiteHeader {
     pub light_mode: Property<bool>,
     /// Standalone blog headers own the preference; routed site headers inherit it.
     pub owns_theme: Property<bool>,
+    pub updates_open: Property<bool>,
     pub compact: Property<bool>,
     pub show_logo: Property<bool>,
     pub controls_visible: Property<bool>,
@@ -29,6 +30,15 @@ impl SiteHeader {
 
 impl SiteHeader {
     const COMPACT_LINKS_BREAKPOINT: f64 = 390.0;
+
+    pub fn updates(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
+        if self.owns_theme.get() {
+            // The blog hosts only the nav-sized island. Open the full website dialog.
+            ctx.navigate_to("/?updates", NavigationTarget::Current);
+        } else {
+            self.updates_open.set(true);
+        }
+    }
 
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         if self.owns_theme.get() {

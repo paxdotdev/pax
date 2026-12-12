@@ -1,0 +1,91 @@
+<Group width=100% height=100%>
+    <Group x=5px y={self.side_prompt ? 8px : 68px} width={(self.box_width)px} height={(self.box_height)px}>
+        // A single native text run keeps a drag selection through every material swap.
+        ///@reader.h2
+        <Text x={(self.text_x)px} y={(self.text_y)px} z={self.mode == 4 ? (self.font_px)px : 0px} width={100% - 15px} height=100% clip=true wrap={self.compact} selectable=true style={
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {(self.font_px)px} fill: TRANSPARENT
+            align_horizontal: TextAlignHorizontal::Left align_multiline: TextAlignHorizontal::Left
+            align_vertical: TextAlignVertical::Center
+        }>Exquisitely steerable</Text>
+        ///@reader.ignore
+        <Group x={self.side_prompt ? (100% + 24px) : (Math::max(self.box_width, 244))px}
+            anchor_x={self.side_prompt ? 0% : 100%} y={self.side_prompt ? 50% : -12px}
+            anchor_y={self.side_prompt ? 50% : 100%} width=244px height=52px>
+            if self.prompt != "" {
+                <PromptBubble roll={self.roll} x={self.side_prompt ? 0px : (100% - 10px)} anchor_x={self.side_prompt ? 0% : 100%}
+                    y=2.6px width={(SteerableTitle::prompt_width(self.prompt))px} height=46.8px
+                    light_mode={self.light_mode} message={self.prompt}/>
+            }
+        </Group>
+        if self.cursor {
+            <Path x={self.count == 0 ? 5px : 100%} y={self.count == 0 ? 4px : 100%} anchor=0%
+                width=16px height=22px fill=WHITE stroke={paint: rgb(24,28,41), width: 1.5px}
+                elements=[PathElement::Point(0%,0%),PathElement::Line,PathElement::Point(96%,54%),PathElement::Line,
+                    PathElement::Point(56%,61%),PathElement::Line,PathElement::Point(36%,99%),PathElement::Close]/>
+        }
+        if self.selected {
+            <SelectionBox width=100% height=100% _raycastable=false/>
+        }
+        if self.mode == 2 || self.mode == 3 {
+            <Mask width=100% height=100% alpha=true>
+                if self.mode == 2 {
+                    <NativePigment width=100% height=100% light_mode={self.light_mode} font_px={self.font_px} pigment_phase={self.time}/>
+                } else {
+                    <Group width=100% height=100%>
+                        <Rectangle x={(-12 + self.sweep*124)%} anchor_x=50% y=-20% anchor_y=0%
+                            width=7% height=145% rotate=16deg fill=@gradient { linear: {start: [0%,50%] end: [100%,50%]}
+                                0%: rgba(255,246,209,0) 48%: rgb(255,249,221) 100%: rgba(255,246,209,0) }/>
+                        <Rectangle class="foil" width=100% height=100%/>
+                    </Group>
+                }
+                <Group width=100% height=100%>
+                    for cluster in self.clusters key cluster.byte_start {
+                        if cluster.ordinal < self.count && cluster.byte_start != 11 {
+                            <Path x={(self.text_x + (cluster.x - (self.compact && cluster.byte_start >= 12 ? self.wrap_origin : 0)) * self.font_px)px}
+                            y={(self.text_y + SteerableTitle::baseline(self.compact && cluster.byte_start >= 12) * self.font_px)px} anchor=0% width={(self.font_px)px} height={(self.font_px)px} elements={cluster.elements} smoothing=PathSmoothing::None fill=WHITE/>
+                        }
+                    }
+                </Group>
+            </Mask>
+        } else if self.mode == 4 {
+            // Keep the deepest tilted back face above the canvas while the front stays at local z=0.
+            <LightFrame z={(0.55 * self.font_px)px} width=100% height=100%>
+                for cluster in self.clusters key cluster.byte_start {
+                    if cluster.ordinal < self.count && cluster.byte_start != 11 {
+                        <Extruder x={(self.text_x + (cluster.x - (self.compact && cluster.byte_start >= 12 ? self.wrap_origin : 0)) * self.font_px)px}
+                            y={(self.text_y + SteerableTitle::baseline(self.compact && cluster.byte_start >= 12) * self.font_px)px} anchor=0% width={(self.font_px)px} height={(self.font_px)px}
+                            rotate_x={self.tilt_x} rotate_y={self.tilt_y} transform={self.face_transform}
+                            start={(0 - SteerableTitle::depth(self.time, cluster.ordinal, self.font_px))px} end=0px>
+                            <Path class="foil" width=100% height=100% elements={cluster.elements} smoothing=PathSmoothing::None/>
+                        </Extruder>
+                    }
+                }
+                <StripLight x=50% y={(-0.7 * self.font_px)px} width=110% height=1px
+                    z={(2.2 * self.font_px)px} radius={(9.0 * self.font_px)px} intensity=2.2 color=rgb(255,244,218)/>
+                <AmbientLight color=rgb(255,240,219) intensity=0.56/>
+            </LightFrame>
+        } else {
+            for cluster in self.clusters key cluster.byte_start {
+                if cluster.ordinal < self.count && cluster.byte_start != 11 {
+                    <Path x={(self.text_x + (cluster.x - (self.compact && cluster.byte_start >= 12 ? self.wrap_origin : 0)) * self.font_px)px}
+                        y={(self.text_y + SteerableTitle::baseline(self.compact && cluster.byte_start >= 12) * self.font_px)px} anchor=0% width={(self.font_px)px} height={(self.font_px)px} elements={cluster.elements} smoothing=PathSmoothing::None fill={SiteTheme::paper(self.light_mode)}/>
+                }
+            }
+        }
+    </Group>
+</Group>
+@settings {
+    @mount: mount
+    @pre_render: sample
+    .foil {
+        fill: {paint: @gradient {
+            linear: {start: [0%,0%] end: [20%,100%]}
+            0%: {self.light_mode ? rgb(126,77,20) : rgb(255,215,132)}
+            40%: {self.light_mode ? rgb(162,100,23) : rgb(189,128,40)}
+            52%: rgb(255,231,161)
+            65%: {self.light_mode ? rgb(116,66,14) : rgb(158,97,26)}
+            100%: {self.light_mode ? rgb(176,117,32) : rgb(239,185,76)}
+        } material: {Material::metallic(0.82)}}
+    }
+}

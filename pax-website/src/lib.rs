@@ -113,7 +113,7 @@ pub use hero_curtain::HeroCurtain;
 #[cfg(feature = "app")]
 pub use mobile_source_sheet::MobileSourceSheet;
 #[cfg(feature = "app")]
-pub use steerable_section::SteerableSection;
+pub use steerable_section::{PromptBubble, SelectionBox, SteerableSection, SteerableTitle};
 pub use nav_logo::NavLogo;
 #[cfg(feature = "app")]
 pub use open_source_section::OpenSourceSection;
@@ -122,7 +122,7 @@ pub use paxflix_showcase::PaxflixShowcase;
 #[cfg(feature = "app")]
 pub use resource_section::ResourceSection;
 #[cfg(feature = "app")]
-pub use rotating_headline::RotatingHeadline;
+pub use rotating_headline::{NativePigment, RotatingHeadline};
 #[cfg(feature = "app")]
 pub use route_pages::{CalculatorPage, NotFoundPage, PaxflixPage, PlaygroundPage};
 #[cfg(feature = "app")]
@@ -133,7 +133,7 @@ pub use framed_study::FramedStudy;
 pub use site_logo::SiteLogo;
 pub use site_header::SiteHeader;
 #[cfg(feature = "app")]
-pub use site_shell::SiteShell;
+pub use site_shell::{SiteShell, StayInLoop};
 pub use site_theme::SiteTheme;
 
 #[cfg(feature = "app")]
@@ -142,6 +142,7 @@ pub use site_theme::SiteTheme;
 #[file("lib.pax")]
 pub struct Example {
     pub light_mode: Property<bool>,
+    pub updates_open: Property<bool>,
     pub page_scroll_y: Property<f64>,
     pub source_overlay_open: Property<bool>,
     pub pointer_light_x: Property<f64>,
@@ -154,6 +155,14 @@ impl Example {
     pub fn mount(&mut self, ctx: &NodeContext) {
         site_theme::connect_preference(ctx, &self.light_mode);
         site_theme::connect_motion(ctx);
+        #[cfg(target_arch = "wasm32")]
+        if web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
+            .is_some_and(|params| params.has("updates"))
+        {
+            self.updates_open.set(true);
+        }
     }
 
     pub fn move_pointer_light(&mut self, ctx: &NodeContext, event: Event<MouseMove>) {

@@ -90,6 +90,7 @@ The mount uses `init_web` without page-scroll/history ownership and handles
 `pax-navigate` as document navigation. The HTML header is the startup/error
 fallback and remains the keyboard/screen-reader navigation after enhancement;
 keyboard focus restores its visual rendering. No blog Router or iframe is used.
+The Updates action in both headers opens the full website’s Stay in the loop dialog at `/?updates`.
 An embedded instance is retained during browser back/forward-cache suspension.
 
 For publication, build the header with `--release`, then run (from a shell with

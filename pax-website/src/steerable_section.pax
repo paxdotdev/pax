@@ -1,24 +1,66 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    <Stacker id=steerable_content x={self.compact ? 24px : 6%} anchor_x=0% y=50% anchor_y=50%
-        width={self.compact ? (100% - 48px) : 74%} autosize=true gutter=24px>
-        ///@reader.h2
-        <Text class="editorial_title" width=100%>Exquisitely steerable</Text>
-        <Text class="editorial_lead" width=100%>Pax gives AI models an intuitive, powerful language for building detailed interactions, content, animations, shaders, games, and more.</Text>
-        <Text class="editorial_body" width=100%>Try it: paste this prompt into Codex or Claude Code.</Text>
+    <Stacker id=steerable_content x={self.section_width < 760 ? 24px : 6%} anchor_x=0% y=50% anchor_y=50%
+        width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=24px>
+        <Group width=100% height={self.section_width < 760 ? 201px : 110px} @viewport_proximity_change=self.visibility>
+            <SteerableTitle width=100% height=100% compact={self.section_width < 760} selected={self.title_selected}
+                prompt={self.title_prompt} roll={self.roll} count={self.count} cursor={self.cursor}
+                enlargement={self.enlargement} mode={self.mode} time={self.material_time} sweep={self.sweep}
+                light_mode={self.light_mode}/>
+        </Group>
+        ///@reader.ignore
+        <Group x=14px width={100% - 14px} height={self.section_width < 700 ? 100px : 54px}>
+            if self.background_prompt != "" {
+                <PromptBubble roll={self.roll} class="canvas_prompt" x=0px y=0px light_mode={self.light_mode} message={self.background_prompt}/>
+            }
+            if self.subtitle_prompt != "" {
+                <PromptBubble roll={self.roll} class="canvas_prompt" x={self.section_width < 700 ? 0px : 192px} y=0px
+                    light_mode={self.light_mode} message={self.subtitle_prompt}/>
+            }
+            if self.subtitle {
+                <Group y={self.section_width < 700 ? 66px : 10px} width=172px height=34px>
+                    if self.subtitle_selected {
+                        <SelectionBox x=-4px y=-2px width={100% + 8px} height={100% + 4px} _raycastable=false/>
+                    }
+                    <Text class="editorial_lead" width=100% height=100%>思いどおりに。</Text>
+                </Group>
+            }
+        </Group>
+        <Text class="canvas_copy" x=14px width={self.section_width > 870 ? 720px : (100% - 14px)}>Pax was born and has grown up alongside AI. The language and dev-tooling are optimized for AI collaboration, to give you control over the finest creative details.</Text>
+        ///@reader.ignore
+        <Group x=14px width={100% - 14px} height={self.section_width < 700 ? 120px : 55px}>
+            if self.picker_prompt != "" {
+                <PromptBubble roll={self.roll} class="canvas_prompt" x={self.section_width < 700 ? 0px : 180px} y={self.section_width < 700 ? 58px : 0px}
+                    light_mode={self.light_mode} message={self.picker_prompt}/>
+            }
+            if self.picker {
+                if self.picker_selected {
+                    <SelectionBox x=-4px y=23px anchor_y=50% width=52px height=52px _raycastable=false/>
+                }
+                <ColorPickerSwatch y=23px anchor_y=50% width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
+                <Text class="editorial_note" x=56px y=23px anchor_y=50% width=120px height=24px>Snakeskin color</Text>
+            }
+        </Group>
+        <Text class="prompt_cta" width=100%>Try it in Codex or Claude Code:</Text>
         // The reader gets a usable starter; the live card picks an idea on mount.
         // Give staged mounting a visible box until the card reports its measured height.
         <GetStarted light_mode={self.light_mode} width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
             ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
             prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
     </Stacker>
-    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
-    ///#ignore
+    ///@reader.ignore
+    if self.canvas_selected {
+        <SelectionBox x=50% y=50% width=100% height=100% _raycastable=false/>
+    }
+    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.section_width < 760 ? (100% - 48px) : 88%} height=1px/>
+    ///@reader.ignore
     <LightFrame width=100% height=100% _raycastable=false>
         <Rectangle class="backdrop_edge_fade" y=50px/>
         <Rectangle class="backdrop_edge_fade" y={100% - 50px} rotate=180deg/>
-        <Snakeskin id=steerable_skin width=100% height=100% opacity={self.light_mode ? 42% : 75%} visible=bind:skin_visible/>
-        if @gpu && self.skin_visible {
+        if self.skin {
+            <Snakeskin base_color={self.tint} id=steerable_skin width=100% height=100% opacity={self.light_mode ? 42% : 75%} visible=bind:skin_visible/>
+        }
+        if @gpu && self.skin_visible && self.skin {
             <StripLight x={100% + 56px} y=48% anchor=50% width=520px height=1px rotate=90deg
                 z=158px radius=1400px intensity=1.65 color=rgb(252,251,249)/>
         }
@@ -26,11 +68,41 @@
 </Group>
 
 @settings {
+    .prompt_cta {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold)
+            font_size: {@viewport.width < 760 ? 19px : 24px}
+            fill: {SiteTheme::paper(self.light_mode)}
+            align_horizontal: TextAlignHorizontal::Left
+            align_multiline: TextAlignHorizontal::Left
+            align_vertical: TextAlignVertical::Top
+        }
+    }
+    .canvas_copy {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {@viewport.width < 760 ? 22.4px : 25.2px}
+            fill: {SiteTheme::muted(self.light_mode)}
+            align_horizontal: TextAlignHorizontal::Left
+            align_multiline: TextAlignHorizontal::Left
+            align_vertical: TextAlignVertical::Top
+        }
+    }
+    .canvas_prompt {
+        anchor: 0%
+        width: 439.4px
+        height: 54.6px
+    }
+    if self.section_width < 498 {
+        .canvas_prompt {
+            width: {100% - 10px}
+            height: 62px
+        }
+    }
     @mount: mount
-    @pre_render: measure
+    @pre_render: update
     if self.light_mode {
         #steerable_skin {
-            base_color: rgb(235, 231, 225)
             roughness: 0.08
         }
     }

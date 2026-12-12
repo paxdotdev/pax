@@ -34,6 +34,7 @@ pub struct HomePage {
     pub resource_source_open: Property<bool>,
     pub resource_source_selected: Property<usize>,
     pub hero_height: Property<f64>,
+    pub updates_open: Property<bool>,
     pub steerable_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
@@ -48,6 +49,10 @@ pub struct HomePage {
 }
 
 impl HomePage {
+    pub fn notify(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.updates_open.set(true);
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         ctx.declare_row_height("authoring_row", crate::authoring_section::HEIGHT_SOURCE)
             .expect("authoring row measures its content stack");
@@ -189,6 +194,11 @@ impl HomePage {
             "src/rotating_headline.rs",
             include_str!("rotating_headline.rs"),
         ));
+        hero_sources.push(ExampleSource {
+            label: "src/native_pigment.pax".into(),
+            language: "pax".into(),
+            code: include_str!("native_pigment.pax").into(),
+        });
         hero_sources.extend(section_sources(
             "src/hero_letter.pax",
             include_str!("hero_letter.pax"),
@@ -406,6 +416,18 @@ impl HomePage {
             "src/steerable_section.rs",
             include_str!("steerable_section.rs"),
         );
+        for (label, code) in [
+            ("src/selection_box.pax", include_str!("selection_box.pax")),
+            ("src/steerable_title.pax", include_str!("steerable_title.pax")),
+            ("src/native_pigment.pax", include_str!("native_pigment.pax")),
+            ("src/prompt_bubble.pax", include_str!("prompt_bubble.pax")),
+        ] {
+            steerable_sources.push(ExampleSource {
+                label: label.into(),
+                language: "pax".into(),
+                code: code.into(),
+            });
+        }
         steerable_sources.extend(get_started_sources());
         steerable_sources.push(ExampleSource {
             label: "pax-std/src/shaders/scales.wgsl".into(),

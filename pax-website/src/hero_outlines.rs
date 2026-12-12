@@ -115,36 +115,37 @@ pub fn acrostic_glyphs() -> Vec<(char, Vec<PathElement>)> {
 }
 
 pub fn hero_runs() -> [HeroRun; WORDS.len()] {
-    let outlines: Vec<Vec<PathElement>> = OUTLINES
-        .iter()
-        .map(|commands| {
-            let mut elements = Vec::new();
-            for command in *commands {
-                command.append(&mut elements);
-            }
-            elements
-        })
-        .collect();
-    std::array::from_fn(|index| {
-        let run = &RUNS[index];
-        HeroRun {
-            advance: run.advance,
-            baseline: run.baseline,
-            cap_height: run.cap_height,
-            clusters: run
-                .clusters
-                .iter()
-                .enumerate()
-                .map(|(ordinal, cluster)| HeroCluster {
-                    byte_start: cluster.byte_start,
-                    byte_end: cluster.byte_end,
-                    ordinal,
-                    glyph_ids: cluster.glyph_ids.to_vec(),
-                    x: cluster.x,
-                    advance: cluster.advance,
-                    elements: outlines[cluster.outline].clone(),
-                })
-                .collect(),
-        }
-    })
+    std::array::from_fn(|index| decode_run(&RUNS[index]))
+}
+
+pub fn steerable_run() -> HeroRun {
+    decode_run(&RUNS[3])
+}
+
+fn decode_run(run: &BakedRun) -> HeroRun {
+    HeroRun {
+        advance: run.advance,
+        baseline: run.baseline,
+        cap_height: run.cap_height,
+        clusters: run
+            .clusters
+            .iter()
+            .enumerate()
+            .map(|(ordinal, cluster)| HeroCluster {
+                byte_start: cluster.byte_start,
+                byte_end: cluster.byte_end,
+                ordinal,
+                glyph_ids: cluster.glyph_ids.to_vec(),
+                x: cluster.x,
+                advance: cluster.advance,
+                elements: {
+                    let mut elements = Vec::new();
+                    for command in OUTLINES[cluster.outline] {
+                        command.append(&mut elements);
+                    }
+                    elements
+                },
+            })
+            .collect(),
+    }
 }

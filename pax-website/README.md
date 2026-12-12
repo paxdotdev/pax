@@ -233,14 +233,22 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
 for the scroll-open spread and compact layout.
-“Exquisitely steerable” follows the toolkit carousel. Its snakeskin background
-takes a grazing strip light scoped to the section and the route’s pointer light.
-In light mode the scales are pearly ivory with soft seams; dark mode keeps the
-polished near-black scales. The text and prompt card follow the site theme.
-The top and bottom 100px of the scales fade to black in dark mode and to the
-page ivory in light mode.
-Reduced motion holds the pose, and CPU rendering uses the corresponding flat base
-color. The section uses the same `GetStarted` prompt card as the hero, pinned to AI mode without tabs, so readers can copy a prompt, open it in Codex, or try another idea. The circuit board now lives in the [3D guide](../pax-docs/book/src/layout-responsiveness.md#turn-a-circuit-board-over).
+“Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the canvas while the heading
+is in view. Eight handles select the target before each edit. The heading grows,
+takes on the hero’s Signac pigment and catches a gold foil reflection. Between heading
+edits the canvas gains a snakeskin background and a Japanese subtitle. GPU rendering
+also adds a wave of depth behind the letter faces. The heading grows from its
+upper-left ink corner and keeps that position through each material change. An overhead strip light shades the front
+faces and sidewalls of the gold letters. The subtitle and tint swatch acquire the
+same handles as soon as they appear. Opening the picker pauses the sequence while
+you edit the material. “Back to the original.” restores the ink, size, background
+and near-black tint and removes both added elements. The heading stays selectable through
+every material change. The paragraph below the Japanese subtitle stays in place throughout
+the sequence. The page scrolls freely.
+Software rendering uses solid background paint. Reduced motion shows the finished
+canvas with stationary foil and an operable picker. The shared GetStarted card supports copying, opening a Codex draft, and drawing another idea. The Portal announcement and the navigation’s Updates action open
+**Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
+the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
 “Native to the metal” and the Paxflix showcase share the page’s solid background
 in both light and dark mode.
@@ -307,7 +315,7 @@ scroll. Animated transforms leave the reserved home and section layout unchanged
 The centered island measures 542 × 52px on desktop, 14px below the safe top.
 The space between the logo and Blog matches the other link labels; Get Started
 stays inset 6px from the right edge. Below 760px, the island shows just the
-logo, Blog, and Get Started in at most 216 × 48px, with an 8px top gap and at
+logo, Updates, and Get Started in at most 232 × 48px, with an 8px top gap and at
 least 10px on either side. Pages without a hero show the static `NavLogo`.
 On first reveal, the logo starts unfurling
 after its layout height has been stable for 100 ms, including on slower displays.
@@ -668,7 +676,8 @@ The raw film, reference images, timestamps and surface trace can be reused acros
 
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **Native to the metal**, followed directly by its example, Paxflix.
-**Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**, then the mission/acrostic section. **Get started** contains the
+**Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**,
+then the Pax Portal announcement and the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
 buttons, then the oscilloscope and footer links. The section reserves 1.5
 viewports and grows when the content needs more room.

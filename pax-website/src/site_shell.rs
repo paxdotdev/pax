@@ -54,6 +54,7 @@ impl Store for LogoNavigation {}
 #[file("site_shell.pax")]
 pub struct SiteShell {
     pub light_mode: Property<bool>,
+    pub updates_open: Property<bool>,
     pub has_hero: Property<bool>,
     pub hide_nav: Property<bool>,
     pub nav_shown: Property<bool>,
@@ -116,7 +117,7 @@ impl SiteShell {
             // Match the visible logo-to-Blog gap to the other links, including
             // the space inside their centered click targets.
             island_width.set_if_neq(if small {
-                (available - 20.0).clamp(0.0, 216.0)
+                (available - 20.0).clamp(0.0, 232.0)
             } else {
                 542.0
             });
@@ -191,4 +192,22 @@ impl SiteShell {
         self.hero_present.get() && self.hero_docked.get()
     }
 
+}
+
+#[pax]
+#[file("stay_in_loop.pax")]
+pub struct StayInLoop {
+    pub light_mode: Property<bool>,
+    pub open: Property<bool>,
+}
+
+impl StayInLoop {
+    pub fn close(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.open.set(false);
+    }
+    pub fn key_down(&mut self, _: &NodeContext, event: Event<KeyDown>) {
+        if event.keyboard.key == "Escape" {
+            self.open.set(false);
+        }
+    }
 }

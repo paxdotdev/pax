@@ -15,9 +15,8 @@
     </Group>
     if self.controls_visible {
         if self.compact {
-            <Link x={100% - 6px - 94px - 4px} anchor_x=100% y=50% width=44px height=44px url="/blog/" target=Target::Current>
-                <Text class="nav_link" width=100% height=100% selectable=false>Blog</Text>
-            </Link>
+            <Button class="nav_updates" x={100% - 6px - 94px - 4px} anchor_x=100% y=50% width=54px height=44px
+                label="Updates" @button_click=self.updates/>
         } else {
             <Stacker x={100% - 6px - 112px - 22px} anchor_x=100% y=50% width=290px height=44px
                 direction=StackerDirection::Horizontal gutter=22px sizes=[Some(46px), Some(51px), Some(62px), None]>
@@ -30,9 +29,7 @@
                 <Link width=100% height=100% url="https://github.com/paxdotdev/pax" target=Target::New>
                     <Text class="nav_link" width=100% height=100% selectable=false>GitHub</Text>
                 </Link>
-                <Link width=100% height=100% url="https://discord.com/invite/Eq8KWAUc6b" target=Target::New>
-                    <Text class="nav_link" width=100% height=100% selectable=false>Discord</Text>
-                </Link>
+                <Button class="nav_updates" width=100% height=100% label="Updates" @button_click=self.updates/>
             </Stacker>
         }
         <WaveAction x={100% - 6px} anchor_x=100% y=50% width={self.compact ? 94px : 112px} height=44px
@@ -56,6 +53,15 @@
             align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
         }
+    }
+    .nav_updates {
+        color: TRANSPARENT
+        hover_color: {SiteTheme::raised(self.light_mode)}
+        corner_radius: 18
+        outline: {width: 0px}
+        style: {font: {Font::Web("Manrope", self.font_url, FontStyle::Normal, FontWeight::SemiBold)},
+            font_size: 13px, fill: {SiteTheme::muted(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center,
+            align_vertical: TextAlignVertical::Center}
     }
     .nav_cta_label {
         style: TextStyle {
