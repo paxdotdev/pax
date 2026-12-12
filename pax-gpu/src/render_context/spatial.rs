@@ -297,7 +297,7 @@ impl WgpuRenderer<'_> {
             }
             let geometry = tessellate_clip_geometry(&path.build(), self.tolerance);
             let signature = hash_clip_geometry(&geometry);
-            let (key, id) = self
+            let (key, id, _) = self
                 .clip_arena
                 .sync_key(
                     ClipArenaKey::SpatialRegion(self.spatial.namespace, index),

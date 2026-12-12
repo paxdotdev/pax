@@ -4861,6 +4861,55 @@ fn shader_effect_solid_inputs_use_layout_and_release_capture_storage() {
     }
 }
 
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "solid red",
+        passes: &[ShaderPass {
+            label: "solid red",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> {return sample_input0(p);}",
+            parameters: &[],
+            inputs: [ShaderInput::SolidColor([255, 0, 0, 255]); 2],
+            downsample: 1,
+        }],
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    for (frame, exposed) in [false, true, false, true].into_iter().enumerate() {
+        renderer.begin_node(9, 9, 0);
+        renderer.save();
+        let mut path = Path::builder();
+        if exposed {
+            path.begin(point(0., 0.));
+            path.line_to(point(32., 0.));
+            path.line_to(point(0., 32.));
+            path.end(true);
+        }
+        renderer.clip(path.build());
+        renderer.end_node(9);
+        renderer.begin_shader_effect(1, 2, &effect, Transform2D::identity(), (32., 32.), &[], &[]);
+        renderer.end_shader_effect();
+        renderer.restore();
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&image, 8, 8, if exposed { [255, 0, 0, 255] } else { [0; 4] });
+        assert_pixel(&image, 24, 24, [0; 4]);
+        let stats = renderer.take_resource_churn_stats();
+        assert_eq!(stats.effect_passes, u64::from(exposed));
+    }
+}
+
 // A screenshot request forces a redraw. Verify ordinary rendering submitted
 // the change before requesting a separate pixel capture.
 fn submit_changed_scene(renderer: &mut WgpuRenderer) {

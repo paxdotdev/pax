@@ -453,7 +453,7 @@ impl WgpuRenderer<'_> {
                 let path = inverse_solid_mask(viewport, pieces, sample_margin);
                 let geometry = tessellate_clip_with(&mut tessellator, &path, self.tolerance);
                 let signature = hash_clip_geometry(&geometry);
-                if let Some((key, clip_id)) =
+                if let Some((key, clip_id, _)) =
                     self.clip_arena
                         .sync_key(key, signature, geometry, Transform2D::identity())
                 {

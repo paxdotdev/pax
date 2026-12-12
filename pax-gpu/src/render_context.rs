@@ -746,7 +746,7 @@ impl ClipArena {
         geometry_signature: u64,
         geometry: VertexBuffers<stencil::Vertex, u32>,
         transform: Transform2D,
-    ) -> Option<(ClipArenaKey, u32)> {
+    ) -> Option<(ClipArenaKey, u32, bool)> {
         self.sync_key(
             ClipArenaKey::Node {
                 node_id,
@@ -764,7 +764,7 @@ impl ClipArena {
         geometry_signature: u64,
         geometry: VertexBuffers<stencil::Vertex, u32>,
         transform: Transform2D,
-    ) -> Option<(ClipArenaKey, u32)> {
+    ) -> Option<(ClipArenaKey, u32, bool)> {
         let clip_id = if let Some(clip_id) = self.key_to_id.get(&key).copied() {
             clip_id
         } else {
@@ -791,9 +791,11 @@ impl ClipArena {
             self.dirty = true;
         }
 
+        let mut empty_changed = false;
         match self.entries.get_mut(&clip_id) {
             Some(entry) => {
                 if entry.geometry_signature != geometry_signature {
+                    empty_changed = entry.geometry.indices.is_empty() != geometry.indices.is_empty();
                     entry.geometry_signature = geometry_signature;
                     entry.geometry = geometry;
                 }
@@ -811,7 +813,7 @@ impl ClipArena {
             }
         }
 
-        Some((key, clip_id))
+        Some((key, clip_id, empty_changed))
     }
 
     fn release_keys(&mut self, keys: &[ClipArenaKey]) {
@@ -1823,7 +1825,7 @@ impl<'w> WgpuRenderer<'w> {
         let geometry = tessellate_clip_geometry(&path, self.tolerance);
         let geometry_signature = hash_clip_geometry(&geometry);
         let clip_index = current_node.owned_clip_keys.len() as u32;
-        let Some((clip_key, clip_id)) = self.clip_arena.sync_clip(
+        let Some((clip_key, clip_id, empty_changed)) = self.clip_arena.sync_clip(
             current_node.id,
             clip_index,
             geometry_signature,
@@ -1832,6 +1834,8 @@ impl<'w> WgpuRenderer<'w> {
         ) else {
             return;
         };
+        // A clip-only owner can reopen a retained effect without changing its clip ID.
+        self.scene_dirty |= empty_changed;
         #[cfg(feature = "3d")]
         if let Some(plane) = self.projection {
             let value = GpuTransform::projected(plane, 1.);
@@ -5067,7 +5071,7 @@ mod tests {
         let mut arena = ClipArena::new();
         let mut keys = Vec::new();
         for node in 0..1000 {
-            let (key, id) = arena
+            let (key, id, _) = arena
                 .sync_clip(
                     node,
                     0,
@@ -5081,7 +5085,7 @@ mod tests {
         }
         arena.release_keys(&keys[..500]);
         for node in 1000..1500 {
-            let (_, id) = arena
+            let (_, id, _) = arena
                 .sync_clip(
                     node,
                     0,
