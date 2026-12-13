@@ -3,7 +3,9 @@ import {sharedWorkBudget} from './shared-work-budget';
 
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
-const beforeExitAllowance = 6;
+// Only a route that explicitly holds the loader before its exit can use
+// a longer batch. That hold has its own deadline and no interactive input.
+const beforeExitAllowance = 15;
 const pageSettleMs = 120;
 const minimumSlack = 0.25;
 
@@ -19,7 +21,8 @@ export class BackgroundAdmission {
     private input = false;
     private nearbyMountsPending = true;
     private inLoaderHeadroom = false;
-    private beforeExitDeadline = 0;
+    // Undefined until the route opts in. Zero marks release into the exit animation.
+    private beforeExitDeadline?: number;
     private hasScrollInput = false;
     private pageMotionUntil?: number;
     private previouslyServed = -1;
@@ -141,7 +144,7 @@ export class BackgroundAdmission {
     }
     prepareLoaderFrame() {
         if (!this.preparingLoader) return;
-        if (this.beforeExitDeadline > 0) {
+        if (this.beforeExitDeadline) {
             const remaining = Math.min(beforeExitAllowance, this.beforeExitDeadline - performance.now());
             if (remaining <= minimumSlack || !this.chassis.admission_can_continue()) return;
             // The opted-in loader still covers this document. Keep the normal
@@ -150,6 +153,10 @@ export class BackgroundAdmission {
             this.previouslyServed = this.epoch;
             return;
         }
+        // Repeated attachments can interrupt every draw of the new tiles.
+        // During exit let admitted artwork finish before adding more nodes.
+        if (this.beforeExitDeadline === 0 && !this.inLoaderHeadroom &&
+            this.chassis.can_prepare_incoming_surface()) return;
         const allowance = Math.min(mountAllowance, sharedWorkBudget.remaining);
         if (allowance <= minimumSlack || !this.chassis.admission_can_continue()) return;
         // The loader and main app share this refresh. Give the normal foreground
@@ -188,8 +195,8 @@ export class BackgroundAdmission {
             this.phase = 'settling';
         }
     }
-    // The host has just checked the sealed revision's fence. The displayed
-    // scene stays frozen while detached attachments use spare time on this rAF.
+    // A retained scene is independent of live attachments even before its
+    // last submission has a fence. Both waits share one preparation allowance.
     // Charge actual time until the next tick settles the resulting effects.
     waitingForSubmission() {
         if (this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
@@ -201,7 +208,7 @@ export class BackgroundAdmission {
         this.grant(cap);
         this.heldPreparationMs += performance.now() - start;
     }
-    afterSubmission(fence: bigint | undefined, currentFence: () => bigint | undefined) {
+    afterSubmission(fence: bigint | undefined, currentFence: () => bigint | undefined, retained = false) {
         const sameSubmission = fence === this.lastSubmittedFence;
         const alreadyServed = this.previouslyServed === this.epoch;
         this.lastSubmittedFence = fence;
@@ -219,6 +226,12 @@ export class BackgroundAdmission {
             if (!this.hasScrollInput && sameSubmission && this.slack() > minimumSlack && this.chassis.admission_can_continue()) {
                 this.grant(mountAllowance);
             }
+            return;
+        }
+        // Finishing a partial submission doesn't start a new scene. Spend
+        // only what remains until the next tick settles the attachments.
+        if (retained && this.hasScrollInput) {
+            this.waitingForSubmission();
             return;
         }
         const epoch = this.epoch, tick = this.ticks, interrupt = this.interrupt;

@@ -129,6 +129,8 @@ pub struct RenderWorkState {
     epoch: Option<u32>,
     incoming_selected: bool,
     incoming_attempted: bool,
+    pub(super) loader_repaint_enabled: bool,
+    pub(super) loader_repainted: bool,
     pub(super) setup_complete: bool,
     // Backend initialization can defer a removal while application ticks are
     // held. Retry that reconciliation in the next display epoch.
@@ -163,6 +165,11 @@ impl RenderWorkState {
         self.incoming_selected = selected;
     }
 
+    #[doc(hidden)]
+    pub fn set_loader_repaint_enabled(&mut self, enabled: bool) {
+        self.loader_repaint_enabled = enabled;
+    }
+
     pub(super) fn take_incoming_turn(&mut self) -> bool {
         if !self.incoming_selected || self.incoming_attempted {
             return false;
@@ -190,6 +197,7 @@ impl RenderWorkState {
                 self.setup_complete = false;
             }
             self.incoming_attempted = false;
+            self.loader_repainted = false;
             self.preparation = SurfaceWorkReport::default();
             self.attempted_layers.clear();
             self.epoch = Some(epoch);
@@ -243,12 +251,15 @@ mod tests {
         state.preparation.submitted = 1;
         state.preparation.elapsed_ms = 6.0;
         state.setup_complete = true;
+        state.loader_repainted = true;
         state.begin(7);
+        assert!(state.loader_repainted);
         assert_eq!(state.preparation.submitted, 1);
         assert_eq!(state.preparation.elapsed_ms, 6.0);
         assert!(!state.setup_complete);
         assert!(!SurfaceWorkBudget::new(4.0).admits(1, state.preparation.elapsed_ms));
         state.begin(8);
+        assert!(!state.loader_repainted);
         assert_eq!(state.preparation.submitted, 0);
         assert_eq!(state.preparation.elapsed_ms, 0.0);
     }

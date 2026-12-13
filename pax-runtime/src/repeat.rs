@@ -1391,6 +1391,11 @@ impl InstanceNode for RepeatInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, _property_name: &str) -> bool {
+        // Only reconciled children contribute coverage, not the repeat source.
+        false
+    }
+
     fn instantiate(args: InstantiationArgs) -> Rc<Self>
     where
         Self: Sized,

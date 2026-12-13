@@ -96,8 +96,8 @@ use pax_manifest::{
 use crate::ComputableTransform;
 use crate::{
     add_symmetric_padding_to_content_layout_hull, apply_container_frame, apply_padding_frame,
-    compute_tab, ComponentInstance, ContainerPlacement, HandlerLocation, InstanceNode,
-    InstanceNodePtr, ReceivedChildrenSource, RuntimeContext, RuntimePropertiesStackFrame,
+    ComponentInstance, ContainerPlacement, HandlerLocation, InstanceNode, InstanceNodePtr,
+    ReceivedChildrenSource, RuntimeContext, RuntimePropertiesStackFrame,
 };
 
 #[derive(Clone)]
@@ -2698,11 +2698,11 @@ impl ExpandedNode {
         let frame = frame.clone();
         let deps = [frame.untyped()];
         self.parent_frame
-            .replace_with(LocalProperty::computed(move || frame.get(), &deps));
+            .replace_with_computed(move || frame.get(), &deps, None);
         let glass = glass.clone();
         let deps = [glass.untyped()];
         self.liquid_glass_scope
-            .replace_with(LocalProperty::computed(move || glass.get(), &deps));
+            .replace_with_computed(move || glass.get(), &deps, None);
         self.inherit_suspend(parent);
         self.bind_to_parent_bounds(context);
         *borrow_mut!(self.parent_binding_sources) = Some(sources);
@@ -2711,16 +2711,13 @@ impl ExpandedNode {
 
     fn bind_overlay_root(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
         *self.render_parent.borrow_mut() = Weak::new();
-        self.parent_frame.replace_with(LocalProperty::new(None));
-        self.liquid_glass_scope
-            .replace_with(LocalProperty::new(None));
+        self.parent_frame.replace_with_literal(None, None);
+        self.liquid_glass_scope.replace_with_literal(None, None);
         self.container_frame.set(None);
         let suspended = self.get_common_properties().borrow()._suspended.clone();
         let deps = [suspended.untyped()];
-        self.suspended.replace_with(LocalProperty::computed(
-            move || suspended.get().unwrap_or(false),
-            &deps,
-        ));
+        self.suspended
+            .replace_with_computed(move || suspended.get().unwrap_or(false), &deps, None);
         self.bind_to_parent_bounds(context);
     }
 
@@ -2898,14 +2895,13 @@ impl ExpandedNode {
         );
 
         let layout = self.layout_properties();
-        let local = compute_tab(
+        let (local, deps) = crate::layout::tab_binding(
             layout.clone(),
             extra_transform.clone(),
             effective_parent_transform_and_bounds.clone(),
         );
-        let deps = [local.untyped()];
         self.local_transform_and_bounds.replace_with_computed(
-            move || local.get().cast_spaces(),
+            move || local().cast_spaces(),
             &deps,
             None,
         );
@@ -2958,7 +2954,7 @@ impl ExpandedNode {
             ];
             // Trigonometry and authored layout belong to local pose. Only the
             // parent/local matrix product changes when an ancestor animates.
-            let local_geometry = LocalProperty::computed(
+            self.local_spatial_geometry.replace_with_computed(
                 move || {
                     let local = local.get();
                     let rx = rotate_x.get().unwrap_or_default().get_as_radians();
@@ -2990,20 +2986,20 @@ impl ExpandedNode {
                     )
                 },
                 &deps,
+                None,
             );
-            self.local_spatial_geometry.replace_with(local_geometry);
             let local_geometry = self.local_spatial_geometry.clone();
             let deps = [parent_geometry.untyped(), local_geometry.untyped()];
             let target_geometry = LocalProperty::computed(
                 move || parent_geometry.get().append_geometry(local_geometry.get()),
                 &deps,
             );
-            self.spatial_geometry
-                .replace_with(crate::presentation::bind_move_geometry(
-                    self,
-                    ctx,
-                    target_geometry,
-                ));
+            crate::presentation::bind_move_geometry(
+                self,
+                ctx,
+                target_geometry,
+                &self.spatial_geometry,
+            );
             let geometry = self.spatial_geometry.clone();
             let deps = [geometry.untyped()];
             self.transform_and_bounds.replace_with_computed(
@@ -3049,8 +3045,7 @@ impl ExpandedNode {
                 },
                 &deps,
             );
-            self.transform_and_bounds
-                .replace_with(crate::presentation::bind_move_geometry(self, ctx, target));
+            crate::presentation::bind_move_geometry(self, ctx, target, &self.transform_and_bounds);
         }
 
         #[cfg(feature = "3d")]
@@ -3181,20 +3176,15 @@ impl ExpandedNode {
         {
             // The exposed scope merges common properties with typed properties.
             // Only the latter describe local shape; layout bounds track sizing.
-            let common = self
-                .get_common_properties()
-                .borrow()
-                .retrieve_property_scope();
+            let common = self.get_common_properties();
+            let common = common.borrow();
             let mut local_deps: Vec<_> = self
                 .properties_scope
                 .borrow()
                 .iter()
                 .filter(|(name, value)| {
                     instance_node.property_requires_occlusion_recompute(name)
-                        && common.get(*name).is_none_or(|property| {
-                            property.get_untyped_property().get_id()
-                                != value.get_untyped_property().get_id()
-                        })
+                        && !common.is_common_slot(name, value)
                 })
                 .map(|(_, value)| value.get_untyped_property().clone())
                 .collect();
@@ -3221,7 +3211,7 @@ impl ExpandedNode {
             );
         } else {
             self.local_occlusion_geometry
-                .replace_with(LocalProperty::default());
+                .replace_with_literal(Default::default(), None);
         }
         drop(instance_node);
 
@@ -3349,23 +3339,22 @@ impl ExpandedNode {
         let previous = Rc::new(RefCell::new(classes.get()));
         let weak_self = Rc::downgrade(self);
         let runtime_context = Rc::clone(context);
-        self.selector_classes_listener
-            .replace_with(LocalProperty::computed_with_name(
-                move || {
-                    let current = classes.get();
-                    if *previous.borrow() == current {
-                        return;
-                    }
-                    *previous.borrow_mut() = current;
-                    let Some(node) = weak_self.upgrade() else {
-                        return;
-                    };
-                    node.reset_removed_runtime_properties.set(true);
-                    node.reapply_runtime_settings(&runtime_context);
-                },
-                &[self.selector_metadata.borrow().classes.untyped()],
-                "selector classes listener",
-            ));
+        self.selector_classes_listener.replace_with_computed(
+            move || {
+                let current = classes.get();
+                if *previous.borrow() == current {
+                    return;
+                }
+                *previous.borrow_mut() = current;
+                let Some(node) = weak_self.upgrade() else {
+                    return;
+                };
+                node.reset_removed_runtime_properties.set(true);
+                node.reapply_runtime_settings(&runtime_context);
+            },
+            &[self.selector_metadata.borrow().classes.untyped()],
+            Some("selector classes listener"),
+        );
         context.register_expanded_node_effect_property_named(
             self,
             &self.selector_classes_listener,
@@ -3378,93 +3367,90 @@ impl ExpandedNode {
         let weak_self = Rc::downgrade(self);
         let context = Rc::clone(ctx);
         let previous = RefCell::new(None);
-        self.children_listener
-            .replace_with(LocalProperty::computed_with_name(
-                move || {
-                    let Some(node) = weak_self.upgrade() else {
-                        return;
-                    };
-                    // During admission logical_children exposes only mounted nodes.
-                    // Settle the authored list so lazy control flow can enqueue
-                    // its children. A parked conditional already has a grant
-                    // responsible for its first list.
-                    if node.attached.get() > 0 && context.startup.borrow().needs_child_list(&node) {
-                        node.children.read(|_| ());
-                    }
-                    let has_children = || {
-                        previous
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(ChildStructure::has_children)
-                    };
-                    let had_children = has_children();
-                    // A projected control has no render parent and never mounts.
-                    // Its authored children drive the receiver's slot even while
-                    // ordinary presentation walks can see only mounted children.
-                    let children = if node.attached.get() == 0
-                        && node.instance_node.borrow().base().flags().invisible_to_slot
-                        && node.render_parent_node().is_none()
-                    {
-                        node.children.get()
-                    } else {
-                        node.logical_children(&context)
-                    };
-                    if !node.child_structure_changed(&previous, &children) {
-                        return;
-                    }
-                    #[cfg(test)]
-                    node.structural_children_updates
-                        .set(node.structural_children_updates.get() + 1);
-                    if borrow!(node.instance_node).base().flags().is_component
-                        || borrow!(node.expanded_projected_children).is_some()
-                    {
-                        node.compute_flattened_projected_children();
-                    }
-                    // Projected if/for nodes are flattened out of the render
-                    // tree. Their structural changes must refresh the receiving
-                    // component's input list, even when it was previously empty.
-                    if borrow!(node.instance_node).base().flags().invisible_to_slot {
-                        let mut ancestor = node.template_parent.upgrade();
-                        while let Some(parent) = ancestor {
-                            if borrow!(parent.expanded_projected_children).is_some() {
-                                parent.compute_flattened_projected_children();
-                                break;
-                            }
-                            if !borrow!(parent.instance_node)
-                                .base()
-                                .flags()
-                                .invisible_to_slot
-                            {
-                                break;
-                            }
-                            ancestor = parent.template_parent.upgrade();
+        self.children_listener.replace_with_computed(
+            move || {
+                let Some(node) = weak_self.upgrade() else {
+                    return;
+                };
+                // During admission logical_children exposes only mounted nodes.
+                // Settle the authored list so lazy control flow can enqueue
+                // its children. A parked conditional already has a grant
+                // responsible for its first list.
+                if node.attached.get() > 0 && context.startup.borrow().needs_child_list(&node) {
+                    node.children.read(|_| ());
+                }
+                let has_children = || {
+                    previous
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(ChildStructure::has_children)
+                };
+                let had_children = has_children();
+                // A projected control has no render parent and never mounts.
+                // Its authored children drive the receiver's slot even while
+                // ordinary presentation walks can see only mounted children.
+                let children = if node.attached.get() == 0
+                    && node.instance_node.borrow().base().flags().invisible_to_slot
+                    && node.render_parent_node().is_none()
+                {
+                    node.children.get()
+                } else {
+                    node.logical_children(&context)
+                };
+                if !node.child_structure_changed(&previous, &children) {
+                    return;
+                }
+                #[cfg(test)]
+                node.structural_children_updates
+                    .set(node.structural_children_updates.get() + 1);
+                if borrow!(node.instance_node).base().flags().is_component
+                    || borrow!(node.expanded_projected_children).is_some()
+                {
+                    node.compute_flattened_projected_children();
+                }
+                // Projected if/for nodes are flattened out of the render
+                // tree. Their structural changes must refresh the receiving
+                // component's input list, even when it was previously empty.
+                if borrow!(node.instance_node).base().flags().invisible_to_slot {
+                    let mut ancestor = node.template_parent.upgrade();
+                    while let Some(parent) = ancestor {
+                        if borrow!(parent.expanded_projected_children).is_some() {
+                            parent.compute_flattened_projected_children();
+                            break;
                         }
-                    }
-                    // Mount registers visible occurrences. Detached controllers
-                    // and rebound leaves still notify their slots below. Empty
-                    // lists on both sides cannot change displayed membership.
-                    if node.attached.get() > 0 && (had_children || has_children()) {
-                        context.mark_occlusion_dirty_for_branch(node.id, &node);
-                    }
-
-                    let (is_slot, is_component) = {
-                        let instance = borrow!(node.instance_node);
-                        let flags = instance.base().flags();
-                        (flags.is_slot, flags.is_component)
-                    };
-                    if !is_slot {
-                        if is_component {
-                            node.slot_projection_changed.set(());
-                        } else if let Some(containing_component) =
-                            node.containing_component.upgrade()
+                        if !borrow!(parent.instance_node)
+                            .base()
+                            .flags()
+                            .invisible_to_slot
                         {
-                            containing_component.slot_projection_changed.set(());
+                            break;
                         }
+                        ancestor = parent.template_parent.upgrade();
                     }
-                },
-                &deps,
-                "children listener",
-            ));
+                }
+                // Mount registers visible occurrences. Detached controllers
+                // and rebound leaves still notify their slots below. Empty
+                // lists on both sides cannot change displayed membership.
+                if node.attached.get() > 0 && (had_children || has_children()) {
+                    context.mark_occlusion_dirty_for_branch(node.id, &node);
+                }
+
+                let (is_slot, is_component) = {
+                    let instance = borrow!(node.instance_node);
+                    let flags = instance.base().flags();
+                    (flags.is_slot, flags.is_component)
+                };
+                if !is_slot {
+                    if is_component {
+                        node.slot_projection_changed.set(());
+                    } else if let Some(containing_component) = node.containing_component.upgrade() {
+                        containing_component.slot_projection_changed.set(());
+                    }
+                }
+            },
+            &deps,
+            Some("children listener"),
+        );
         ctx.register_expanded_node_effect_property_named(
             self,
             &self.children_listener,
@@ -3506,29 +3492,27 @@ impl ExpandedNode {
         let weak_self = Rc::downgrade(self);
         let context = Rc::clone(ctx);
         let previous = RefCell::new(None);
-        self.subtree_layout_hull_listener
-            .replace_with(LocalProperty::computed_with_name(
-                move || {
-                    let Some(node) = weak_self.upgrade() else {
-                        return;
+        self.subtree_layout_hull_listener.replace_with_computed(
+            move || {
+                let Some(node) = weak_self.upgrade() else {
+                    return;
+                };
+                #[cfg(test)]
+                node.layout_hull_listener_evaluations
+                    .set(node.layout_hull_listener_evaluations.get() + 1);
+                let children = node.logical_children(&context);
+                if node.child_structure_changed(&previous, &children) {
+                    let measured = if borrow!(node.instance_node).layout_measurement_uses_bounds() {
+                        &[][..]
+                    } else {
+                        &children
                     };
-                    #[cfg(test)]
-                    node.layout_hull_listener_evaluations
-                        .set(node.layout_hull_listener_evaluations.get() + 1);
-                    let children = node.logical_children(&context);
-                    if node.child_structure_changed(&previous, &children) {
-                        let measured =
-                            if borrow!(node.instance_node).layout_measurement_uses_bounds() {
-                                &[][..]
-                            } else {
-                                &children
-                            };
-                        refresh(&node, measured);
-                    }
-                },
-                &deps,
-                "subtree layout hull listener",
-            ));
+                    refresh(&node, measured);
+                }
+            },
+            &deps,
+            Some("subtree layout hull listener"),
+        );
         ctx.register_expanded_node_effect_property_named(
             self,
             &self.subtree_layout_hull_listener,
@@ -3671,26 +3655,25 @@ impl ExpandedNode {
         deps.extend(projected_child_hulls.iter().map(LocalProperty::untyped));
 
         let property_name = format!("subtree layout hull (node id: {})", self.id.0);
-        self.subtree_layout_hull
-            .replace_with(LocalProperty::computed_with_cutoff_and_name(
-                move || {
-                    let mut hull = own_hull.get();
-                    let mut children_hull = LayoutHull::default();
-                    for projected_hull in &projected_child_hulls {
-                        children_hull = children_hull.union(projected_hull.get());
-                    }
-                    hull = hull.union(add_symmetric_padding_to_content_layout_hull(
-                        children_hull,
-                        padding_x.get(),
-                        padding_y.get(),
-                    ));
+        self.subtree_layout_hull.replace_with_computed_cutoff(
+            move || {
+                let mut hull = own_hull.get();
+                let mut children_hull = LayoutHull::default();
+                for projected_hull in &projected_child_hulls {
+                    children_hull = children_hull.union(projected_hull.get());
+                }
+                hull = hull.union(add_symmetric_padding_to_content_layout_hull(
+                    children_hull,
+                    padding_x.get(),
+                    padding_y.get(),
+                ));
 
-                    hull
-                },
-                &deps,
-                crate::layout_hulls_equivalent,
-                &property_name,
-            ));
+                hull
+            },
+            &deps,
+            crate::layout_hulls_equivalent,
+            &property_name,
+        );
     }
 
     pub(crate) fn transform_to_ancestor_content_space(
@@ -3729,14 +3712,15 @@ impl ExpandedNode {
         let self_suspended = borrow!(cp)._suspended.clone();
         let parent_suspended = node.suspended.clone();
         let deps = [parent_suspended.untyped(), self_suspended.untyped()];
-        self.suspended.replace_with(LocalProperty::computed(
+        self.suspended.replace_with_computed(
             move || {
                 self_suspended
                     .get()
                     .unwrap_or_else(|| parent_suspended.get())
             },
             &deps,
-        ));
+            None,
+        );
     }
 
     pub fn generate_children(
@@ -5062,7 +5046,7 @@ impl ExpandedNode {
             .filter(|p| self.render_source_owner.get() != Some(p.id))
         else {
             self.opaque_mesh_content_allowed
-                .replace_with(LocalProperty::new(true));
+                .replace_with_literal(true, None);
             return;
         };
         let instance = parent.instance_node.borrow().clone();
@@ -5078,18 +5062,18 @@ impl ExpandedNode {
             deps.push(inherited.untyped());
         }
         let parent = Rc::downgrade(&parent);
-        self.opaque_mesh_content_allowed.replace_with(
-            LocalProperty::computed_with_cutoff_and_name(
+        self.opaque_mesh_content_allowed
+            .replace_with_computed_cutoff(
                 move || {
                     parent.upgrade().is_none_or(|parent| {
-                        instance.permits_opaque_mesh_content(&parent) && (capture || inherited.get())
+                        instance.permits_opaque_mesh_content(&parent)
+                            && (capture || inherited.get())
                     })
                 },
                 &deps,
                 bool::eq,
                 "opaque mesh permission",
-            ),
-        );
+            );
     }
 
     fn clear_projected_membership_index(&self) {

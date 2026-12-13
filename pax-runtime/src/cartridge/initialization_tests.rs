@@ -415,6 +415,8 @@ fn fresh_common_defaults_preserve_slots_without_invalidating_unset_properties() 
     let (_engine, root) = fixture();
     let mut common = CommonProperties::default();
     let width_id = common.width.untyped().get_id();
+    let (id, id_reads) = watch(&common.id);
+    assert_eq!(id.get(), None);
     let (width, width_reads) = watch(&common.width);
     let (height, height_reads) = watch(&common.height);
     assert_eq!(width.get(), None);
@@ -435,6 +437,8 @@ fn fresh_common_defaults_preserve_slots_without_invalidating_unset_properties() 
     assert_eq!(width.get(), None);
     assert_eq!(height.get(), None);
     assert_eq!(common.width.untyped().get_id(), width_id);
+    assert_eq!(id.get(), None);
+    assert_eq!(id_reads.get(), 1, "an absent id keeps its default binding");
     assert_eq!(
         width_reads.get(),
         1,
@@ -452,7 +456,9 @@ fn fresh_common_defaults_preserve_slots_without_invalidating_unset_properties() 
 
 #[test]
 fn fresh_inline_common_scalars_keep_slots_without_retaining_base_properties() {
-    use pax_runtime_api::properties::property_table_total_properties_count as count;
+    use pax_runtime_api::properties::{
+        property_table_total_properties_count as count, DependencyEventQueue,
+    };
 
     let (_engine, root) = fixture();
     let mut common = CommonProperties::default();
@@ -469,14 +475,24 @@ fn fresh_inline_common_scalars_keep_slots_without_retaining_base_properties() {
             ValueDefinition::LiteralValue(PaxValue::Bool(false)),
         ),
     ]));
+    let literal_stack = root.stack.push(HashMap::new());
     let before = count();
     update_common_properties(
         &mut common,
         &columns,
-        &root.stack,
+        &literal_stack,
         None,
         CommonPropertiesBindMode::FreshDefaults,
     );
+    assert_eq!(
+        Rc::strong_count(&literal_stack),
+        1,
+        "neither anchor axis should capture the evaluation stack"
+    );
+    // A pending computation wakes a new subscriber before its first read.
+    let events = DependencyEventQueue::default();
+    let _watch = events.watch(&[x.untyped(), common.anchor_y.untyped()], 1);
+    assert!(events.is_empty(), "both axes should already be literals");
     assert_eq!(x.get(), Some(Size::Percent(25.into())));
     assert_eq!(common.anchor_y.get(), x.get());
     assert_eq!(width.get(), Some(Size::Pixels(120.into())));

@@ -2,7 +2,7 @@
 //! bindings use weak references and are retired with the node's property scope.
 use crate::{ExpandedNode, RuntimeContext};
 use kurbo::{Affine, BezPath};
-use pax_runtime_api::{Interpolatable, LocalProperty};
+use pax_runtime_api::Interpolatable;
 use std::{cell::Cell, rc::Rc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -152,9 +152,9 @@ impl ExpandedNode {
 
         if !instance.may_supply_clip() {
             self.local_clip_geometry
-                .replace_with(LocalProperty::default());
+                .replace_with_literal(Default::default(), None);
             self.world_clip_geometry
-                .replace_with(LocalProperty::default());
+                .replace_with_literal(Default::default(), None);
             return;
         }
 

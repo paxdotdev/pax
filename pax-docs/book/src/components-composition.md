@@ -834,6 +834,15 @@ route path, ignoring a trailing slash, query and fragment. Other paths keep
 the ordinary schedule. In-app navigation and embedded hosts without
 `documentRouting` skip route-specific preparation.
 
+During a `before_exit_ms` hold, Pax can spend up to 15 ms per mounting
+grant, limited by the remaining hold time. This can help a long list
+prepare more rows before the first scroll. Use a static ready state if
+you choose a long hold, since a larger batch can delay loader updates.
+The exit animation and interactive scrolling keep their usual budgets.
+On desktop Chrome with WebGPU, the exit animation gives newly admitted
+tiles a chance to draw before mounting more rows. This does not extend
+the exit animation or consume any configured post-exit preparation time.
+
 A title, its artwork, and its interactive link can become ready separately.
 Pointer events follow the displayed geometry. Later text measurements can move
 following content; reserving a known illustration height helps reduce those

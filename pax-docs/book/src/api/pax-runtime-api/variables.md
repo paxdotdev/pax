@@ -11,8 +11,8 @@ Runtime property adapter used by expression scopes.
 Scope construction and typed forwarding keep the original property handle.
 The cached `PaxValue` conversion graph is created on its first dynamic read;
 cloned variables share that cache, in the original graph and node scope.
-Calling `prepare()` initializes the value before lifecycle work. Common-property
-scope variables can do this without creating their conversion graph.
+Calling `prepare()` initializes the value before lifecycle work. Common
+properties, `bool` and `String` can do this without creating their conversion graph.
 
 #### Implementations
 ##### `get_as_pax_value`
@@ -35,7 +35,7 @@ Wraps a typed property and exposes it as a `PaxValue`.
 
 Initializes the current value before lifecycle work.
 
-Common-property scope variables evaluate their typed value without
+Common properties, `bool` and `String` evaluate their typed value without
 allocating a cached `PaxValue` adapter. Other variables use the normal
 conversion path, preserving custom conversions and nested observers.
 Repeated calls reuse clean values; subsequent writes remain reactive.

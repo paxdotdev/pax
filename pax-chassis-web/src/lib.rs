@@ -1966,6 +1966,12 @@ impl PaxChassisWeb {
         self.render_work.set_incoming_surface_selected(
             slice_ms >= 1.0 && !plan.updating && plan.has_incoming_first_draw,
         );
+        self.render_work.set_loader_repaint_enabled(
+            self.startup_hold_input
+                && self.surface_policy.browser.desktop_chrome_webgpu()
+                && !plan.updating
+                && slice_ms >= 1.0,
+        );
         drop(plan);
         let report = borrow_mut!(self.engine).service_render_work(
             self.render_context.as_mut(),

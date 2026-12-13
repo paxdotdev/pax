@@ -71,6 +71,11 @@ impl InstanceNode for ConditionalInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, _property_name: &str) -> bool {
+        // The child list already reports changes to the active branch.
+        false
+    }
+
     fn instantiate(args: InstantiationArgs) -> Rc<Self>
     where
         Self: Sized,

@@ -3,6 +3,7 @@ use std::ops::Mul;
 #[allow(unused)]
 use pax_runtime_api::math::Generic;
 use pax_runtime_api::math::{Point2, Space, TransformParts};
+use pax_runtime_api::properties::UntypedProperty;
 use pax_runtime_api::{Interpolatable, LocalProperty, Percent, Rotation, Window};
 
 use crate::api::math::{Transform2, Vector2};
@@ -16,31 +17,40 @@ pub fn compute_tab(
     extra_transform: LocalProperty<Option<Transform2D>>,
     container_transform_and_bounds: LocalProperty<TransformAndBounds<NodeLocal, Window>>,
 ) -> LocalProperty<TransformAndBounds<NodeLocal, Window>> {
-    // get the size of this node (calc'd or otherwise) and use
-    // it as the new accumulated bounds: both for this node's children (their parent container bounds)
-    // and for this node itself (e.g. for specifying the size of a Rectangle node)
+    let (evaluate, deps) = tab_binding(
+        layout_properties,
+        extra_transform,
+        container_transform_and_bounds,
+    );
+    LocalProperty::computed(evaluate, &deps)
+}
+
+// The engine installs this computation in its existing local placement slot.
+pub(crate) fn tab_binding(
+    layout_properties: LocalProperty<LayoutProperties>,
+    extra_transform: LocalProperty<Option<Transform2D>>,
+    container_transform_and_bounds: LocalProperty<TransformAndBounds<NodeLocal, Window>>,
+) -> (
+    impl Fn() -> TransformAndBounds<NodeLocal, Window>,
+    [UntypedProperty; 3],
+) {
     let deps = [
         layout_properties.untyped(),
         container_transform_and_bounds.untyped(),
         extra_transform.untyped(),
     ];
 
-    LocalProperty::computed(
-        move || {
-            let container_t_and_b = container_transform_and_bounds.get();
-            layout_properties.read(|layout_properties| {
-                let transform_and_bounds =
-                    calculate_transform_and_bounds(&layout_properties, container_t_and_b.clone());
-                let extra_transform = extra_transform.get();
-                if let Some(transform) = extra_transform {
-                    transform.apply(transform_and_bounds)
-                } else {
-                    transform_and_bounds
-                }
-            })
-        },
-        &deps,
-    )
+    let evaluate = move || {
+        let container = container_transform_and_bounds.get();
+        layout_properties.read(|layout| {
+            let tab = calculate_transform_and_bounds(layout, container);
+            match extra_transform.get() {
+                Some(transform) => transform.apply(tab),
+                None => tab,
+            }
+        })
+    };
+    (evaluate, deps)
 }
 
 /// Apply a container-assigned child frame on top of the parent geometry.

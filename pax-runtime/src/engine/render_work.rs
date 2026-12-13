@@ -281,7 +281,19 @@ impl PaxEngine {
         report: &mut RenderWorkReport,
         allow_repaint: bool,
     ) -> bool {
-        let mut cutoff = if deadline - now_ms() >= 0.5 && state.take_incoming_turn() {
+        let has_time = deadline - now_ms() >= 0.5;
+        // During loading, decoded images can already have been drawn into
+        // warm tiles but still need a submission. Let one finish per refresh
+        // before preparing more tiles. Preserve the incoming grant for later.
+        if has_time
+            && state.loader_repaint_enabled
+            && !state.loader_repainted
+            && rcs.submit_deferred_surface(false)
+        {
+            state.loader_repainted = true;
+            return true;
+        }
+        let mut cutoff = if has_time && state.take_incoming_turn() {
             INCOMING_FIRST_DRAW_RANK + 1
         } else {
             i32::MAX

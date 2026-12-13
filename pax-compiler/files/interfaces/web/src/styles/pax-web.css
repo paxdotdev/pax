@@ -94,6 +94,12 @@
     pointer-events: none;
 }
 
+/* A cursor change on the mount would otherwise invalidate inherited styles
+   across every shelf. Hover includes the pane's interactive descendants. */
+.pax-mount .inner-pane:not(:hover) {
+    cursor: auto;
+}
+
 .pax-mount .native-overlay {
     display: block;
     position: absolute;

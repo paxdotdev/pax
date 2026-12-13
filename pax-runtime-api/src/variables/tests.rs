@@ -269,6 +269,24 @@ fn unused_dynamic_adapters_allocate_nothing_and_clones_share_first_read() {
 }
 
 #[test]
+fn scope_snapshot_keeps_the_source_until_the_last_variable_is_dropped() {
+    use crate::properties::property_table_total_properties_count as count;
+    let before = count();
+    let snapshot = {
+        let source = LocalProperty::new(true);
+        let variable = Variable::new::<bool>(source.untyped());
+        variable.clone()
+    };
+    assert_eq!(count(), before + 1);
+    snapshot.prepare();
+    assert_eq!(snapshot.get_as_pax_value(), PaxValue::Bool(true));
+    snapshot.typed_property::<bool>().unwrap().set(false);
+    assert_eq!(snapshot.get_as_pax_value(), PaxValue::Bool(false));
+    drop(snapshot);
+    assert_eq!(count(), before);
+}
+
+#[test]
 fn prepare_common_scope_evaluates_values_without_allocating_conversion_adapters() {
     use crate::properties::property_table_total_properties_count as count;
     let before = count();
@@ -341,6 +359,73 @@ fn prepare_common_scope_evaluates_values_without_allocating_conversion_adapters(
         );
     }
     assert_eq!(count(), before);
+}
+
+#[test]
+fn prepare_bool_and_string_publishes_and_captures_reads_before_dynamic_conversion() {
+    use crate::properties::{
+        property_table_total_properties_count as count, PropertyGraph, PropertyReadScope,
+    };
+
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let enabled = LocalProperty::new(true);
+    let input = enabled.clone();
+    let text = Property::new(String::new());
+    text.replace_with(LocalProperty::computed(
+        move || input.get().to_string(),
+        &[enabled.untyped()],
+    ));
+    let flag = enabled.read(|_| Variable::new_from_typed_property(enabled.clone()));
+    let label = Variable::new_from_typed_property(text.clone());
+    let reader = label.clone();
+    let slots = count();
+    let capture = PropertyReadScope::enter(8);
+    label.prepare();
+    let reads = capture.finish().unwrap();
+    for expected in [text.untyped(), enabled.untyped()] {
+        assert!(reads.iter().any(|p| p.get_id() == expected.get_id()));
+    }
+    assert_eq!(text.get(), "true", "mount must see the published result");
+    flag.prepare();
+    reader.prepare();
+    assert_eq!(count(), slots, "preparation needs no conversion slots");
+
+    assert_eq!(reader.get_as_pax_value(), PaxValue::String("true".into()));
+    assert_eq!(count(), slots + 1);
+    enabled.set(false);
+    label.prepare();
+    assert_eq!(text.get(), "false");
+    assert_eq!(label.get_as_pax_value(), PaxValue::String("false".into()));
+    assert_eq!(reader.get_as_pax_value(), label.get_as_pax_value());
+    assert_eq!(count(), slots + 1, "clones share one dynamic cache");
+    assert_eq!(flag.get_as_pax_value(), PaxValue::Bool(false));
+    assert_eq!(count(), slots + 2);
+    graph.close();
+}
+
+#[test]
+fn prepare_bool_observes_shared_writes_on_graph_import() {
+    use crate::properties::PropertyGraph;
+
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let source = Property::new(false);
+    let variable = Variable::new_from_typed_property(source.clone());
+    source.set(true);
+    variable.prepare();
+    assert_eq!(variable.get_as_pax_value(), PaxValue::Bool(false));
+    graph.import();
+    variable.prepare();
+    assert_eq!(variable.get_as_pax_value(), PaxValue::Bool(true));
+    graph.close();
+}
+
+#[test]
+#[should_panic(expected = "variable storage type mismatch")]
+fn prepare_rejects_mismatched_erased_scalar_even_when_clean() {
+    let source = LocalProperty::new(String::new());
+    Variable::new::<bool>(source.untyped()).prepare();
 }
 
 #[test]

@@ -480,6 +480,100 @@ fn a_wrapped_frame_tracks_its_clip_in_the_owning_shelf() {
 }
 
 #[test]
+fn wrapped_cards_retain_placement_only_in_their_own_scroller_surface() {
+    const SCROLL_X: f64 = 13.;
+    let mut f = Fixture::with_wrapper(1, true, true);
+    let ctx = f.engine.runtime_context.clone();
+    let outer = f.engine.root_expanded_node.as_ref().unwrap().children.get()[0].clone();
+    let wrapper = f.scroller.children.get()[0].clone();
+    let frame = f.inner.clone();
+    let card = f.cards[0].clone();
+    let x = |node: &ExpandedNode| node.get_common_properties().borrow().x.clone();
+    f.scroller
+        .with_properties_unwrapped(|p: &mut ScrollerHost| {
+            p.scroll_width.set(Size::Pixels(960.into()));
+            p.scroll_pos_x.set(SCROLL_X);
+        });
+    // The fixture has no generated property scope to wake the host on scroll.
+    f.scroller.changed_listener.invalidate();
+    frame.with_properties_unwrapped(|p: &mut Frame| p.corner_radius.set(24.));
+    x(&frame).set(Some(Size::Pixels(27.into())));
+    x(&card).set(Some(Size::Pixels(3.into())));
+    for owns in [true, false, true] {
+        ctx.globals()
+            .browser_allows_nested_scroller_vector_layers
+            .set(owns);
+        ctx.mark_occlusion_dirty();
+        f.settle();
+        let host = if owns {
+            f.scroller.clone()
+        } else {
+            outer.clone()
+        };
+        assert_eq!(
+            ctx.get_layer_scroller_owner(card.occlusion.get().render_layer_id),
+            Some(host.id)
+        );
+        assert_eq!(
+            effective_presentation_scroll(&f.scroller, &ctx),
+            (SCROLL_X, 0.)
+        );
+        assert_eq!(frame.has_surface_local_canvas_placement(), owns);
+        assert_eq!(card.has_surface_local_canvas_placement(), owns);
+        let check = || {
+            let world = Affine::from(card.presentation_transform_and_bounds.get().transform);
+            let expected = Affine::from(host.presentation_transform_and_bounds.get().transform)
+                .inverse()
+                * world;
+            assert_eq!(
+                Affine::from(card.canvas_transform_and_bounds.get().transform),
+                expected
+            );
+            let geometry = ctx.canvas_geometry_for_node(&card);
+            assert_eq!(geometry.surface_transform, expected);
+            // The browser scrolls an owned surface. On the shared surface
+            // the inner scroll must already be included in the projected clip.
+            let local_clip = frame
+                .instance_node
+                .borrow()
+                .resolve_local_clip_path(&frame)
+                .unwrap();
+            let clip = ctx
+                .canvas_surface_projection_for_node(&frame)
+                .unwrap()
+                .project_path(&local_clip, None);
+            let draw = if owns {
+                geometry.surface_transform
+            } else {
+                Affine::translate((-SCROLL_X, 0.)) * geometry.surface_transform
+            };
+            assert!(!clip.contains(draw * kurbo::Point::new(1., 3.)));
+            assert!(clip.contains(draw * kurbo::Point::new(13., 3.)));
+            geometry
+        };
+        let before = check();
+        f.clear();
+        x(&f.scroller).set(Some(Size::Pixels(17.into())));
+        f.settle();
+        let moved = check();
+        assert_ne!(moved.world_transform, before.world_transform);
+        assert_eq!(moved.surface_transform == before.surface_transform, owns);
+        assert_eq!(f.any_dirty(), !owns);
+        if owns {
+            assert_eq!(moved.local_paint_revision, before.local_paint_revision);
+        }
+        f.clear();
+        x(&wrapper).set(Some(Size::Pixels(11.into())));
+        f.settle();
+        assert_ne!(check().surface_transform, moved.surface_transform);
+        assert!(f.any_dirty());
+        x(&wrapper).set(None);
+        x(&f.scroller).set(None);
+        f.settle();
+    }
+}
+
+#[test]
 fn frame_observes_canvas_fallback_only_while_its_shelf_lacks_a_surface() {
     let mut f = Fixture::with_wrapper(1, true, true);
     let ctx = f.engine.runtime_context.clone();
