@@ -18,7 +18,7 @@
                 <NativeImage x=50% y=50% width=100% height=100% rotate=180deg url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"} fit=ImageFit::Stretch
                     _raycastable=false/>
             </Group>
-            <MarqueeCarousel width=100% height=100% card_width_px={self.card_width_px} gap_px=24 hover_paused=bind:marquee_hovered
+            <MarqueeCarousel width=100% height=100% card_width_px={self.card_width_px} hover_paused=bind:marquee_hovered
                 touch_paused=bind:marquee_touch_active outer_scroll_y={self.outer_scroll_y} held={self.editing || self.reduced_motion}
                 @textbox_input=self.hold_for_edit @textbox_change=self.finish_edit>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active

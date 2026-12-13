@@ -6,8 +6,9 @@
     if !self.editable_art {
         <Link width=100% height=190px z={@gpu ? (self.art_hit_z)px : 0px} url={self.docs_url} target=Target::New/>
     }
+    // The 8px inset and 7px radius share the card's 15px corner centers.
     ///@reader.ignore
-    <Frame x=16px y=16px width={100% - 32px} height=174px>
+    <Frame x=8px y=8px width={100% - 16px} height=182px corner_radius=7>
         <Group x=50% y=50% width=288px height=140px anchor=50% scale={(self.art_scale * 100)%}>
             slot()
         </Group>
@@ -27,13 +28,13 @@
 
 @settings {
     .feature_card_surface {
-        fill: {paint: {SiteTheme::surface(self.light_mode)}, opacity: 85%, material: {Material::unlit()}}
+        fill: {paint: {SiteTheme::surface(self.light_mode)}, opacity: 80%, material: {Material::unlit()}}
         stroke: Stroke {
             material: {Material::unlit()}
             paint: {SiteTheme::rule(self.light_mode)}
             width: 1px
         }
-        corner_radius: 0.0
+        corner_radius: 15
     }
     .feature_media_surface {
         fill: {paint: {SiteTheme::raised(self.light_mode)}, material: {Material::unlit()}}
@@ -42,7 +43,7 @@
             paint: {SiteTheme::rule(self.light_mode)}
             width: 1px
         }
-        corner_radius: 0.0
+        corner_radius: 7
     }
     .feature_category {
         style: TextStyle {

@@ -59,6 +59,37 @@ async function takePositionSample(rail) {
     });
 }
 
+test('automatic motion keeps its pace without yielding to its own scroll updates', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1800, height: 1040}, deviceScaleFactor: 2});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        await page.mouse.move(5, 80);
+        const start = await rail.evaluate(e => e.scrollLeft);
+        await page.waitForFunction(({rail, start}) => rail.scrollLeft > start + 2, {rail, start});
+        const {speed, longestHold} = await rail.evaluate(async e => {
+            const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+            const begin = await frame();
+            const x = e.scrollLeft;
+            let lastX = x, longestHold = 0;
+            let now = begin, lastMove = begin;
+            while (now - begin < 5000) {
+                now = await frame();
+                if (e.scrollLeft !== lastX) {
+                    lastX = e.scrollLeft;
+                    lastMove = now;
+                }
+                longestHold = Math.max(longestHold, now - lastMove);
+            }
+            return {speed: (lastX - x) * 1000 / (now - begin), longestHold};
+        });
+        // Allow for frame scheduling and pixel rounding, but not the 600ms gesture timeout.
+        assert(longestHold < 400, `stationary for ${longestHold}ms without input`);
+        assert(Math.abs(speed - 34.5) < 2, `automatic speed: ${speed}px/s`);
+    } finally { await browser.close(); }
+});
+
 test('horizontal input owns the gallery gutter through momentum', async () => {
     const browser = await chromium.launch({channel: 'chrome'});
     try {
@@ -216,12 +247,12 @@ const scenes = [
     ['Local Docs & Examples', null, 'developer-workflow.html#read-docs-and-example-source-locally'],
 ];
 
-// Measure from the card title: the media frame's center is 132px above it,
+// Measure from the card title: the media frame's center is 136px above it,
 // irrespective of whether the illustration contains any native text.
 function artClip(heading) {
     const scale = Math.min(1, (heading.width + 40 - 48) / 288);
     return {x: Math.round(heading.x + heading.width / 2 - 120 * scale),
-        y: Math.round(heading.y - 132 - 64 * scale),
+        y: Math.round(heading.y - 136 - 64 * scale),
         width: Math.round(240 * scale), height: Math.round(120 * scale)};
 }
 
@@ -345,8 +376,8 @@ for (const [width, renderer, theme, motion] of [
                 const first = await capture();
                 if (process.env.PAX_GALLERY_PROOFS) {
                     // Capture the full media frame, excluding neighboring cards.
-                    await page.screenshot({clip: {x: Math.round(box.x - 4), y: Math.round(box.y - 219),
-                        width: Math.round(box.width + 8), height: 174},
+                    await page.screenshot({clip: {x: Math.round(box.x - 12), y: Math.round(box.y - 227),
+                        width: Math.round(box.width + 24), height: 182},
                         path: require('node:path').join(process.env.PAX_GALLERY_PROOFS, theme + '-' + title + '.png')});
                 }
                 let result;

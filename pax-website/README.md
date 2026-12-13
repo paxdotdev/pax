@@ -451,10 +451,11 @@ early by the extra distance the page would travel in 400 ms, capped at
 two viewport heights. It can skip ahead to within 20 percentage points
 of that target, then ease through the remaining strokes. The trailing
 wash and reverse motion keep the full timing. Reduced motion shows the finished
-artwork immediately. The card surfaces are 85% opaque and their
-illustration frames stay opaque in both themes. The native heading
-remains available for selection and reader text, and is visible on the
-CPU renderer.
+artwork immediately. Card backgrounds are 80% opaque in both themes.
+The 8px gap between cards matches the inset of each opaque illustration
+frame. Its 7px top corners share centers with the card’s 15px corners.
+The native heading remains available for selection and reader text, and
+is visible on the CPU renderer.
 
 The hero and footer each reserve 128 px for the tabs, padding and three
 command lines until the snippet reports its height. In a short window
@@ -482,9 +483,11 @@ far end of the loop, avoiding needless geometry churn on quick reversals.
 On web, a loop recenter changes the finite native pane's origin and scroll
 position together; the content-space viewport, cards, and painted tile coordinates
 stay put. This avoids replacing the whole visible band at a loop boundary.
-Wheel and touch input anywhere on the rail, including its gutters, pauses
-automatic motion. Native scrolling and momentum run without recentering; after
-the offset settles, the marquee resumes from the browser's position.
+The marquee advances at 34.5px/s, keeping fractional progress between frames
+even when the browser reports whole pixels. Wheel and touch input anywhere
+on the rail, including its gutters, pause automatic motion. Native scrolling
+and momentum run without recentering; after the offset settles, the marquee
+resumes from the browser's position.
 The internal `ScrollerHost` origin integration is web-only, not a public
 cross-platform infinite-scroller API. Resize and authored content changes remain
 real layout changes and may require repainting.

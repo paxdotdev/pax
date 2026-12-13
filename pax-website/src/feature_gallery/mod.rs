@@ -16,8 +16,8 @@ pub mod instruments;
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
 const DESKTOP_CARD_WIDTH_PX: f64 = 385.0;
 const COMPACT_CARD_WIDTH_PX: f64 = 314.6;
-const CARD_GAP_PX: f64 = 14.0;
-const MARQUEE_SPEED_PX_PER_SECOND: f64 = 30.0;
+const CARD_GAP_PX: f64 = 8.0;
+const MARQUEE_SPEED_PX_PER_SECOND: f64 = 34.5;
 const OVERSCAN_CARDS: i64 = 2;
 const SCROLLER_CHROME_PX: f64 = 12.0;
 const RAIL_INSET: f64 = 18.0;
@@ -138,6 +138,7 @@ pub struct MarqueeCarousel {
     pub _last_projected_child_count: Property<usize>,
     pub _last_viewport_width_px: Property<f64>,
     pub _last_stride_px: Property<f64>,
+    pub _previous_scroll_x: Property<f64>,
     pub _expected_scroll_x: Property<f64>,
     pub _touch_down: Property<bool>,
     pub _resume_after_millis: Property<f64>,
@@ -166,6 +167,7 @@ impl Default for MarqueeCarousel {
             _last_projected_child_count: Property::new(usize::MAX),
             _last_viewport_width_px: Property::new(-1.0),
             _last_stride_px: Property::new(-1.0),
+            _previous_scroll_x: Property::new(0.0),
             _expected_scroll_x: Property::new(0.0),
             _touch_down: Property::new(false),
             _resume_after_millis: Property::new(0.0),
@@ -224,39 +226,6 @@ impl MarqueeCarousel {
             return;
         }
 
-        let scroll_x = self._scroll_pos_x.get();
-        let expected_scroll_x = self._expected_scroll_x.get();
-        if (scroll_x - expected_scroll_x).abs() > 0.5 {
-            self._resume_after_millis
-                .set(now + NATIVE_SCROLL_SETTLE_MILLIS);
-            self._expected_scroll_x.set(scroll_x);
-        }
-
-        if self._touch_down.get() || now < self._resume_after_millis.get() {
-            // Even a visually equivalent loop rebase is a native scroll command
-            // and can interrupt inertia. Window the cards without moving the rail.
-            self.sync_window_for_scroll(scroll_x + self._content_origin_x.get());
-            self._last_frame_millis.set(now);
-            return;
-        }
-
-        let (normalized_scroll_x, origin) =
-            rebase_loop_scroll(scroll_x, self._content_origin_x.get(), content_width);
-        if (normalized_scroll_x - self._scroll_pos_x.get()).abs() > 0.01 {
-            // Native chassis retain the previous finite-loop behavior until the
-            // web-origin integration is explicitly ported to their scroll hosts.
-            self._content_origin_x.set(if cfg!(target_arch = "wasm32") {
-                origin
-            } else {
-                0.0
-            });
-            self._scroll_pos_x.set(normalized_scroll_x);
-            self._expected_scroll_x.set(normalized_scroll_x);
-        }
-        self.sync_window_for_scroll(normalized_scroll_x + self._content_origin_x.get());
-
-        let previous = self._last_frame_millis.get();
-        self._last_frame_millis.set(now);
         // Keep the lead card at the start until the rail actually enters view.
         let origin = ctx.local_point(Point2::new(0.0, 0.0));
         let height = ctx.bounds_self.get().1;
@@ -267,13 +236,39 @@ impl MarqueeCarousel {
             || outer_scroll_paused
             || self.hover_paused.get()
             || self.touch_paused.get();
-        if paused {
+        self.advance_marquee(now, paused, content_width);
+    }
+
+    fn advance_marquee(&mut self, now: f64, paused: bool, content_width: f64) {
+        let previous = self._last_frame_millis.get();
+        self._last_frame_millis.set(now);
+        let scroll_x = self._scroll_pos_x.get();
+        let expected = self._expected_scroll_x.get();
+        // A native sample can describe the last presented frame while its
+        // successor is still in flight. Neither echo is a new gesture.
+        if (scroll_x - expected).abs() > 0.5
+            && (scroll_x - self._previous_scroll_x.get()).abs() > 0.5
+        {
+            self._resume_after_millis
+                .set(now + NATIVE_SCROLL_SETTLE_MILLIS);
+        }
+        if self._touch_down.get() || now < self._resume_after_millis.get() {
+            // Even a visually equivalent loop rebase can interrupt native inertia.
+            self._previous_scroll_x.set_if_neq(scroll_x);
+            self._expected_scroll_x.set_if_neq(scroll_x);
+            self.sync_window_for_scroll(scroll_x + self._content_origin_x.get());
             return;
         }
 
-        let delta_seconds = ((now - previous).max(0.0).min(50.0)) / 1000.0;
-        let requested =
-            normalized_scroll_x + self.speed_px_per_second.get().max(0.0) * delta_seconds;
+        // The browser can echo a rounded scrollLeft. Integrate from the full
+        // precision position so each echo doesn't discard part of a frame.
+        let requested = if paused {
+            scroll_x
+        } else {
+            // Include ordinary missed frames, but don't catch up after suspension.
+            let seconds = (now - previous).clamp(0.0, 100.0) / 1000.0;
+            expected + self.speed_px_per_second.get().max(0.0) * seconds
+        };
         let (next_scroll_x, origin) =
             rebase_loop_scroll(requested, self._content_origin_x.get(), content_width);
         self._content_origin_x
@@ -283,6 +278,7 @@ impl MarqueeCarousel {
                 0.0
             });
         self._scroll_pos_x.set_if_neq(next_scroll_x);
+        self._previous_scroll_x.set_if_neq(expected);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
         self.sync_window_for_scroll(next_scroll_x + self._content_origin_x.get());
     }
@@ -346,6 +342,7 @@ impl MarqueeCarousel {
                 viewport_width
             });
         self._scroll_pos_x.set_if_neq(next_scroll_x);
+        self._previous_scroll_x.set_if_neq(next_scroll_x);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
         let base = if stride > 0.0 {
             (next_scroll_x / stride).floor() as i64
@@ -808,6 +805,48 @@ mod tests {
     }
 
     #[test]
+    fn marquee_keeps_its_pace_through_rounded_native_offsets() {
+        let mut rail = MarqueeCarousel::default();
+        rail._scroll_pos_x.set(PERIOD);
+        rail._expected_scroll_x.set(PERIOD);
+        for frame in 1..=240 {
+            let now = (frame as f64 * 1000.0 / 120.0).round();
+            rail.advance_marquee(now, false, PERIOD);
+            let target = rail._scroll_pos_x.get();
+            assert!((target - (PERIOD + 34.5 * now / 1000.0)).abs() < 1e-6);
+            rail._scroll_pos_x.set(target.round());
+        }
+        assert_eq!(rail._resume_after_millis.get(), 0.0);
+    }
+
+    #[test]
+    fn marquee_accepts_delayed_feedback_without_pausing_for_a_gesture() {
+        let mut rail = MarqueeCarousel::default();
+        rail._scroll_pos_x.set(PERIOD);
+        rail._expected_scroll_x.set(PERIOD);
+        rail.advance_marquee(33.0, false, PERIOD);
+        let first = rail._scroll_pos_x.get();
+        rail.advance_marquee(67.0, false, PERIOD);
+        rail._scroll_pos_x.set(first.round());
+        rail.advance_marquee(134.0, false, PERIOD);
+        assert_eq!(rail._resume_after_millis.get(), 0.0);
+        assert!((rail._scroll_pos_x.get() - (PERIOD + 34.5 * 0.134)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn marquee_resumes_from_the_end_of_momentum_without_catching_up() {
+        let mut rail = MarqueeCarousel::default();
+        rail._scroll_pos_x.set(PERIOD + 20.0);
+        rail.advance_marquee(100.0, false, PERIOD);
+        rail._scroll_pos_x.set(PERIOD + 45.0);
+        rail.advance_marquee(200.0, false, PERIOD);
+        rail.advance_marquee(790.0, false, PERIOD);
+        assert_eq!(rail._scroll_pos_x.get(), PERIOD + 45.0);
+        rail.advance_marquee(800.0, false, PERIOD);
+        assert!((rail._scroll_pos_x.get() - (PERIOD + 45.345)).abs() < 1e-6);
+    }
+
+    #[test]
     fn moving_the_visible_artboard_does_not_restart_its_clock() {
         let visible = Property::new(false);
         let last_ms = Property::new(0.0);
@@ -928,14 +967,15 @@ mod tests {
     #[test]
     fn gallery_starts_with_valid_card_geometry() {
         let gallery = FeatureGallery::default();
+        let gap = MarqueeCarousel::default().gap_px.get();
         assert_eq!(gallery.card_width_px.get(), DESKTOP_CARD_WIDTH_PX);
         assert_eq!(
-            ready_marquee_stride(DESKTOP_CARD_WIDTH_PX, 24.0, (1280.0, DESKTOP_RAIL_HEIGHT)),
-            Some(409.0)
+            ready_marquee_stride(DESKTOP_CARD_WIDTH_PX, gap, (1280.0, DESKTOP_RAIL_HEIGHT)),
+            Some(393.0)
         );
         assert_eq!(
-            ready_marquee_stride(COMPACT_CARD_WIDTH_PX, 24.0, (390.0, COMPACT_RAIL_HEIGHT)),
-            Some(338.6)
+            ready_marquee_stride(COMPACT_CARD_WIDTH_PX, gap, (390.0, COMPACT_RAIL_HEIGHT)),
+            Some(322.6)
         );
     }
 
