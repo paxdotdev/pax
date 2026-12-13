@@ -670,6 +670,7 @@ test('a failed mount under the loader rejects startup before advancing the frame
         failStartup: error => errors.push(error)});
     Object.assign(h.chassis, {
         begin_background_mounting: () => true, admission_can_continue: () => true,
+        begin_loader_preparation: () => 40,
         service_loader_mounts() { throw failure; },
     });
     h.controls.startDrain();

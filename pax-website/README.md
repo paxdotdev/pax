@@ -657,10 +657,12 @@ uses ordinary in-app navigation. Each new demo session starts with fresh state.
 The full-window demo also sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
 
-On a direct WebGPU load of `/paxflix/`, the loader allows up to 640 ms for
-nearby mounting before its fade. Larger mount batches run while the loader
-is opaque. The host enables input at the end of the fade with no additional
-hold. The `loader_prep_by_route` entry in `Cargo.toml` sets both limits.
+On a direct WebGPU load of `/paxflix/`, the `loader_prep_by_route` entry in
+`Cargo.toml` allows up to 640 ms for mounting before the loader starts to
+fade. While the loader is opaque, desktop Chrome can spend up to 40 ms per
+batch preparing the first columns of upcoming shelves. Other WebGPU browsers
+keep the 15 ms batch limit. Input opens at the end of the fade with no
+additional hold.
 Posters can still arrive late if scrolling outruns mounting or drawing.
 
 The captures use `NativeImage` and live in `assets/paxflix/`; their README records

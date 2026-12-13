@@ -553,14 +553,48 @@ impl OcclusionTopology {
 }
 
 impl OcclusionState {
+    pub(crate) fn clear_scene(&mut self) {
+        // Replacing the root retains the host capability, never its old IDs.
+        *self = Self {
+            stats: self.stats,
+            dom_affine_scrollers: self.dom_affine_scrollers.as_ref().map(|_| HashSet::new()),
+            ..Default::default()
+        };
+    }
+
     pub(crate) fn contains_node(&self, id: u32) -> bool {
         self.records.contains_key(&id)
     }
 
     fn retire_record(&mut self, id: u32) -> Option<OcclusionRecord> {
         let record = self.records.remove(&id)?;
+        if record.scrolls {
+            if let Some(affine) = &mut self.dom_affine_scrollers {
+                affine.remove(&id);
+            }
+        }
         self.topology.retired.push(id);
         Some(record)
+    }
+
+    fn remember_scroller_projection(&mut self, node: &ExpandedNode) {
+        if let Some(affine) = &mut self.dom_affine_scrollers {
+            if node.has_perspective_camera() {
+                affine.remove(&node.id.to_u32());
+            } else {
+                affine.insert(node.id.to_u32());
+            }
+        }
+    }
+
+    fn dom_tracks_scroll(&self, id: u32, ctx: &RuntimeContext) -> bool {
+        // Check both ends of a camera transition. In particular the first
+        // affine update must still clear an earlier projective matrix.
+        self.dom_affine_scrollers
+            .as_ref()
+            .is_some_and(|affine| affine.contains(&id))
+            && self.isolated_scrollers.contains_key(&id)
+            && ctx.scrolls_retained_surface(id)
     }
 }
 
@@ -586,6 +620,9 @@ pub(crate) struct OcclusionState {
     isolated_scrollers: HashMap<u32, usize>,
     // Presentation bounds still move with ancestor scrolling.
     scroll_containers: HashMap<u32, Vec<u32>>,
+    // Only hosts that measure the DOM can omit redundant scroll rectangles.
+    // Membership records the last reconciled projection for this mount.
+    dom_affine_scrollers: Option<HashSet<u32>>,
     // Their published clip rectangles include the viewport even when the
     // container's own geometry and every ancestor clip remain fixed.
     presentation_containers: HashSet<u32>,
@@ -613,6 +650,32 @@ impl OcclusionState {
     pub(crate) fn layer_has_escaped_content(&self, layer: usize) -> bool {
         self.unsafe_layers.contains(&layer)
     }
+
+    // A newly mounted branch can exit before its first reconciliation. Check
+    // its links now, while parent-first teardown still holds the ancestors.
+    // Only an explicitly invalidated old branch proves the edit is covered.
+    fn transient_removal_is_covered(&self, node: &ExpandedNode) -> bool {
+        let removed_parent = |n: &ExpandedNode| {
+            if n.attached.get() != 0
+                || n.mount_epoch.get() != 1
+                || self.records.contains_key(&n.id.to_u32())
+                || !n.template_parent.ptr_eq(&n.render_parent.borrow())
+            {
+                return None;
+            }
+            n.render_parent_node()
+        };
+        let mut parent = removed_parent(node);
+        while let Some(ancestor) = parent {
+            let id = ancestor.id.to_u32();
+            if self.topology.positions.contains_key(&id) {
+                return self.structural_nodes.contains(&id);
+            }
+            parent = removed_parent(&ancestor);
+        }
+        false
+    }
+
     pub(crate) fn remove(&mut self, node: &ExpandedNode) {
         let id = node.id.to_u32();
         // The live parent link disappears during unmount. Retain the old branch
@@ -625,6 +688,10 @@ impl OcclusionState {
             // An off-tree mask source has no visible branch to retire. Its owner
             // carries the coverage change. Drop any pending source mount/edit as
             // well, before its last live ancestry disappears.
+            self.structural_nodes.remove(&id);
+        } else if self.transient_removal_is_covered(node) {
+            // Keep the parent's invalidation, including any surviving siblings.
+            // This ID alone has neither a previous nor a current occurrence.
             self.structural_nodes.remove(&id);
         }
         if let Some(record) = self.retire_record(id) {
@@ -642,6 +709,13 @@ impl OcclusionState {
 }
 
 impl RuntimeContext {
+    // Opt in before mounting only when the browser measures nested scroller
+    // bounds and intervening clips directly from the displayed DOM.
+    #[doc(hidden)]
+    pub fn enable_dom_scroller_measurements(&self) {
+        self.occlusion_state.borrow_mut().dom_affine_scrollers = Some(HashSet::new());
+    }
+
     /// Whether a layer's content shares its scroller owner's clip domain.
     ///
     /// Surface admission must retain the ordinary plan for layers containing
@@ -774,6 +848,9 @@ pub(crate) fn update_node_occlusion_observed(
         state.stats.rebuild_node = node;
         state.culling_rebuild = true;
         state.records.clear();
+        if let Some(affine) = &mut state.dom_affine_scrollers {
+            affine.clear();
+        }
         let previous = std::mem::take(&mut state.topology);
         state.removed.clear();
         ctx.clear_occlusion_bounds();
@@ -945,7 +1022,13 @@ pub(crate) fn update_node_occlusion_observed(
     }
     for id in scrolled {
         containers.insert(id);
+        let measured = state.dom_tracks_scroll(id, ctx);
         for &child in state.scroll_containers.get(&id).into_iter().flatten() {
+            // Only omit the inherited scroll notification. Structural, clip,
+            // viewport and owner changes already queued above still publish.
+            if measured && state.dom_tracks_scroll(child, ctx) {
+                continue;
+            }
             containers.insert(child);
         }
     }
@@ -1984,7 +2067,7 @@ fn presented_container_geometry(
 fn update_container_presentation(
     id: u32,
     ctx: &RuntimeContext,
-    state: &OcclusionState,
+    state: &mut OcclusionState,
     presented: &mut HashMap<u32, PresentedContainerGeometry>,
 ) {
     let Some(record) = state.records.get(&id) else {
@@ -2048,6 +2131,7 @@ fn update_container_presentation(
     }
     if record.scrolls {
         node.browser_content_layer_id.set(content_layer);
+        state.remember_scroller_projection(&node);
         ctx.enqueue_native_message(pax_message::NativeMessage::ScrollerUpdate(ScrollerPatch {
             id,
             content_layer_id: if owner_changed || !globals.platform.is_web() {
@@ -3142,6 +3226,7 @@ fn update_node_occlusion_recursive(
 
     if scrolls_content {
         let content_layer_id = allow_scroller_vector_layers.then_some(descendant_layer_id as u32);
+        state.remember_scroller_projection(node);
         let presentation_hash =
             hash_node_presentation(node, ctx, Some(presented_bounds), presented_clip_bounds);
         let presentation_changed = node.presentation_cache_hash.get() != presentation_hash;

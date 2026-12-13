@@ -169,7 +169,7 @@ fn idle_page_lead_only_reorders_mounts_before_the_first_gesture() {
     r.delete(22);
     r.expect(21, Tier::NestedWarm);
     scene.loader = false;
-    scene.before_gesture = true;
+    scene.initial_mount_radius = INITIAL_MOUNT_RADIUS_VIEWPORTS;
     r.observe(scene.clone());
     r.expect(23, Tier::NestedVisible);
     r.entry(22, 3, 66., 35.);
@@ -180,7 +180,7 @@ fn idle_page_lead_only_reorders_mounts_before_the_first_gesture() {
         demand.priority(Some(1), [30., 278., 38., 286.]).0,
         Tier::Remote as u8
     );
-    scene.before_gesture = false;
+    scene.initial_mount_radius = 0.;
     r.observe(scene);
     r.expect(21, Tier::NestedWarm);
 }
@@ -189,7 +189,7 @@ fn idle_page_lead_only_reorders_mounts_before_the_first_gesture() {
 fn initial_page_movement_precedes_a_second_gesture_on_a_hidden_shelf() {
     let mut scene = base();
     scene.direction = [0, 0];
-    scene.before_gesture = true;
+    scene.initial_mount_radius = INITIAL_MOUNT_RADIUS_VIEWPORTS;
     scene.hosts.get_mut(&1).unwrap().offset[1] = 0.;
     scene
         .hosts
@@ -211,7 +211,34 @@ fn initial_page_movement_precedes_a_second_gesture_on_a_hidden_shelf() {
         demand.priority(Some(4), [30., 839., 38., 847.]).0,
         Tier::Remote as u8
     );
-    scene.before_gesture = false;
+    scene.initial_mount_radius = 0.;
+    r.observe(scene);
+    r.expect(21, Tier::NestedWarm);
+}
+
+#[test]
+fn longer_loader_lead_reorders_only_single_axis_mounts() {
+    let mut scene = base();
+    scene.direction = [0, 0];
+    scene.initial_mount_radius = INITIAL_MOUNT_RADIUS_VIEWPORTS;
+    scene.hosts.get_mut(&1).unwrap().offset[1] = 0.;
+    scene
+        .hosts
+        .insert(4, h(4, Some(1), rect([10., 2430., 90., 2470.]), 0, 100.));
+    let mut r = Rig::new(scene.clone());
+    r.entry(21, 2, 108., 139.); // A second gesture on an offscreen shelf.
+    r.entry(22, 4, 30., 2439.);
+    r.expect(21, Tier::NestedWarm);
+    scene.initial_mount_radius = EXTENDED_MOUNT_RADIUS_VIEWPORTS;
+    r.observe(scene.clone());
+    r.expect(22, Tier::NestedVisible);
+    assert_eq!(
+        ViewportDemand::new(scene.clone())
+            .priority(Some(4), [30., 2439., 38., 2447.])
+            .0,
+        Tier::Remote as u8
+    );
+    scene.initial_mount_radius = 0.;
     r.observe(scene);
     r.expect(21, Tier::NestedWarm);
 }

@@ -608,10 +608,7 @@ impl RuntimeContext {
     pub fn clear_root_expanded_node(&self) {
         *borrow_mut!(self.root_expanded_node) = Weak::new();
         self.presentation.borrow_mut().clear_overlay_order();
-        let mut state = self.occlusion_state.borrow_mut();
-        let stats = state.stats;
-        *state = Default::default();
-        state.stats = stats;
+        self.occlusion_state.borrow_mut().clear_scene();
     }
 
     /// Add a node to runtime lookup caches.
@@ -1368,7 +1365,7 @@ impl RuntimeContext {
         borrow!(self.layer_scroller_owners).get(&layer_id).copied()
     }
 
-    fn scrolls_retained_surface(&self, id: u32) -> bool {
+    pub(crate) fn scrolls_retained_surface(&self, id: u32) -> bool {
         let globals = self.shared_globals();
         if !globals.platform.is_web() || !globals.renderer_is_gpu {
             return false;

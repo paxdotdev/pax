@@ -60,17 +60,74 @@ pub(crate) struct Host {
 
 #[derive(Deserialize)]
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
-pub(crate) struct PreparationSnapshot {
+pub(crate) struct PreparationSnapshot<H = Host> {
     version: u32,
     now: f64,
     viewport: [f64; 4],
-    hosts: Vec<Host>,
+    hosts: Vec<H>,
     #[serde(default)]
     track_mount_exposure: bool,
     #[serde(default)]
     idle_before_scroll: bool,
     #[serde(default)]
     readiness: Vec<(String, f64)>,
+}
+
+impl PreparationSnapshot<String> {
+    // observeSurfaceHosts sends one geometry key per row. Only transport
+    // errors invalidate the entire observation. Keep invalid geometry intact
+    // so prepare_hosts can quarantine a single branch and recover next time.
+    pub(crate) fn with_rows(self, rows: &[f64]) -> Result<PreparationSnapshot, &'static str> {
+        fn id(value: f64) -> Result<u32, &'static str> {
+            let id = value as u32;
+            (f64::from(id) == value)
+                .then_some(id)
+                .ok_or("invalid preparation host id")
+        }
+        fn present(value: f64) -> Result<bool, &'static str> {
+            match value {
+                0. => Ok(false),
+                1. => Ok(true),
+                _ => Err("invalid preparation host presence flag"),
+            }
+        }
+
+        let rows = rows.chunks_exact(41);
+        if !rows.remainder().is_empty() || rows.len() != self.hosts.len() {
+            return Err("invalid preparation host row count");
+        }
+        let mut hosts = Vec::with_capacity(rows.len());
+        for (geometry, row) in self.hosts.into_iter().zip(rows) {
+            // Browser observations always use the measured presentation
+            // offset for both placement and motion, including fractional input.
+            let offset = [row[13], row[14]];
+            hosts.push(Host {
+                id: id(row[0])?,
+                parent: present(row[1])?.then_some(id(row[2])?),
+                bounds: row[3..7].try_into().unwrap(),
+                visible: None,
+                viewport: [row[7], row[8]],
+                content: Some([row[9], row[10]]),
+                content_origin: [row[11], row[12]],
+                offset,
+                observed: offset,
+                basis: row[15..19].try_into().unwrap(),
+                intermediate_clip: present(row[19])?.then(|| row[20..24].try_into().unwrap()),
+                projection: present(row[24])?.then(|| row[25..41].try_into().unwrap()),
+                active: true,
+                geometry,
+            });
+        }
+        Ok(PreparationSnapshot {
+            version: self.version,
+            now: self.now,
+            viewport: self.viewport,
+            hosts,
+            track_mount_exposure: self.track_mount_exposure,
+            idle_before_scroll: self.idle_before_scroll,
+            readiness: self.readiness,
+        })
+    }
 }
 
 impl PreparationSnapshot {
@@ -152,8 +209,13 @@ struct NestedReserve {
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct PreparedSummary {
     id: u32,
+    // The browser only needs the visible intersection. Keep exact nonzero
+    // content coordinates for tracing and for the layer plan cache key.
+    #[serde(skip_serializing_if = "no_intersection")]
     visible: [f64; 4],
+    #[serde(skip_serializing_if = "zero_rect")]
     required: [f64; 4],
+    #[serde(skip_serializing_if = "zero_rect")]
     prepared: [f64; 4],
     #[serde(skip_serializing_if = "Option::is_none")]
     return_region: Option<[f64; 4]>,
@@ -162,6 +224,14 @@ pub(crate) struct PreparedSummary {
     horizon_ms: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     unavailable_reason: Option<&'static str>,
+}
+
+fn no_intersection(edges: &[f64; 4]) -> bool {
+    !rect(*edges).has_area()
+}
+
+fn zero_rect(edges: &[f64; 4]) -> bool {
+    *edges == [0.; 4]
 }
 
 impl PreparedTransaction {
@@ -1083,6 +1153,103 @@ pub(crate) fn schedule(
         borrowed_other_pixels: result.borrowed_other_pixels,
         borrowing_limit: budget.borrowing_limit,
     })
+}
+
+#[cfg(test)]
+mod preparation_input_tests {
+    use super::*;
+
+    fn input() -> PreparationSnapshot<String> {
+        PreparationSnapshot {
+            version: 1,
+            now: 5.,
+            viewport: [0., 0., 100., 100.],
+            hosts: vec!["parent".into(), "child".into()],
+            track_mount_exposure: true,
+            idle_before_scroll: false,
+            readiness: vec![("tile".into(), 3.5)],
+        }
+    }
+
+    fn rows() -> [f64; 82] {
+        let mut rows = [0.; 82];
+        for row in rows.chunks_exact_mut(41) {
+            row[3..19].copy_from_slice(&[
+                0., 0., 100., 100., 100., 100., 100., 500., 0., 0., 0., 0., 1., 0., 0., 1.,
+            ]);
+        }
+        rows[41] = f64::from(u32::MAX);
+        rows[42] = 1.; // Parent ID zero is valid.
+        rows
+    }
+
+    #[test]
+    fn host_rows_preserve_precision_optional_fields_and_motion_samples() {
+        let mut data = rows();
+        let x = 1. + f64::EPSILON;
+        let projection: [f64; 16] = std::array::from_fn(|i| i as f64 + 0.25);
+        let row = &mut data[41..];
+        row[3..25].copy_from_slice(&[
+            -2., 4., 101., 102., 103., 104., 105., 106., -3., -4., x, -0., 2., 3., 4., 5., 1., 8.,
+            9., 10., 11., 1.,
+        ]);
+        row[25..].copy_from_slice(&projection);
+        let observation = input().with_rows(&data).unwrap();
+        let parent = &observation.hosts[0];
+        assert_eq!(parent.parent, None);
+        assert_eq!(parent.intermediate_clip, None);
+        assert_eq!(parent.projection, None);
+        let child = &observation.hosts[1];
+        assert_eq!(child.id, u32::MAX);
+        assert_eq!(child.parent, Some(0));
+        assert_eq!(child.geometry, "child");
+        assert_eq!(child.bounds, [-2., 4., 101., 102.]);
+        assert_eq!(child.viewport, [103., 104.]);
+        assert_eq!(child.content, Some([105., 106.]));
+        assert_eq!(child.content_origin, [-3., -4.]);
+        assert_eq!(child.offset, [x, -0.]);
+        assert!(child.observed[1].is_sign_negative());
+        assert_eq!(observation.mount_inputs().1[1], (u32::MAX, child.offset));
+        assert_eq!(child.basis, [2., 3., 4., 5.]);
+        assert_eq!(child.intermediate_clip, Some([8., 9., 10., 11.]));
+        assert_eq!(child.projection, Some(projection));
+        assert!(observation.track_mount_exposure);
+        assert_eq!(observation.readiness, input().readiness);
+    }
+
+    #[test]
+    fn malformed_rows_reject_the_snapshot_but_bad_geometry_only_rejects_its_branch() {
+        for count in [0, 41, 81] {
+            assert!(input().with_rows(&rows()[..count]).is_err());
+        }
+        for (field, value) in [
+            (0, -1.),
+            (0, 4294967296.),
+            (2, 0.5),
+            (1, 2.),
+            (19, f64::NAN),
+            (24, -1.),
+        ] {
+            let mut data = rows();
+            data[41 + field] = value;
+            assert!(input().with_rows(&data).is_err());
+        }
+        let mut data = rows();
+        data[41 + 13] = f64::NAN;
+        let prepared = prepare(
+            input().with_rows(&data).unwrap(),
+            &mut Default::default(),
+            &mut Default::default(),
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(prepared.plans[&0].unavailable_reason, None);
+        assert_eq!(
+            prepared.plans[&u32::MAX].unavailable_reason,
+            Some("non-finite surface observation")
+        );
+    }
 }
 
 #[cfg(test)]

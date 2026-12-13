@@ -465,6 +465,47 @@ function geometryHarness() {
     return {...h, state, preparations, reads: () => reads};
 }
 
+test('host rows preserve fractional offsets and optional clips and projections', () => {
+    const h = geometryHarness();
+    const x = 1 + Number.EPSILON;
+    const projection = Array.from({length: 16}, (_, i) => i + 0.25);
+    h.pool.scrollerHosts.set(99, {}); // No measurement state yet.
+    h.pool.getParentScrollerId = () => 0;
+    h.pool.preparationBounds = () => ({left: -2, top: 4, right: 101, bottom: 102});
+    h.pool.getIntermediateScrollerClip = () => ({left: 8, top: 9, right: 10, bottom: 11});
+    Object.assign(h.state, {viewportWidth: 103, viewportHeight: 104, contentWidth: 105, contentHeight: 106,
+        contentOriginX: -3, contentOriginY: -4, lastMeasuredPresentationScrollX: x,
+        lastMeasuredPresentationScrollY: -0, transform: [2,3,4,5,6,7], presentationProjection: projection});
+    h.pool.syncRenderSurfaceLayouts();
+    const {hosts, rows} = h.preparations[0];
+    assert.deepEqual(Array.from(hosts), ['0:103:104:105:106:2:3:4:5:6:7']);
+    assert.deepEqual(Array.from(rows), [
+        1,1,0, -2,4,101,102, 103,104, 105,106, -3,-4, x,-0, 1,0,0,1, 1,8,9,10,11, 1,...projection,
+    ]);
+    delete h.state.presentationProjection;
+    h.state.lastMeasuredPresentationScrollX = NaN;
+    h.pool.getIntermediateScrollerClip = () => undefined;
+    h.pool.syncRenderSurfaceLayouts();
+    const updated = h.preparations[1].rows;
+    assert.deepEqual(Array.from(updated.slice(13, 20)), [NaN, -0, 2,3,4,5, 0]);
+    assert.equal(updated[24], 0);
+});
+
+test('omitted zero coverage clears a previous plan even on reused geometry', () => {
+    const h = geometryHarness();
+    const sample = () => h.pool.buildWarmScrollerCandidates(12, true).candidates.get(1);
+    assert.equal(sample().intent, 'active');
+    h.pool.chassis.prepare_surface_hosts = () => [{id: 1, horizonMs: 250}];
+    const cold = sample();
+    assert.equal(cold.intent, 'cold');
+    assert.deepEqual(Object.values(cold.visibleBounds), [0, 0, 0, 0]);
+    assert.equal(cold.coverageKey, '|0,0,0,0');
+    h.pool.chassis.prepare_surface_hosts = () => [{id: 1, horizonMs: 250, returnRegion: [-1,0,9,10]}];
+    assert.equal(sample().intent, 'prewarm');
+    assert.equal(cold.coverageKey, '|0,0,0,0|-1,0,9,10');
+    assert.equal(h.reads(), 1);
+});
+
 test('continuations reuse geometry but still observe time and new submissions', () => {
     const h = geometryHarness();
     h.pool.syncRenderSurfaceLayouts();
@@ -476,6 +517,7 @@ test('continuations reuse geometry but still observe time and new submissions', 
     h.pool.syncRenderSurfaceLayouts(true);
     assert.equal(h.reads(), 1);
     assert.deepEqual(h.preparations.map(p => p.now), [10,11,12]);
+    assert.equal(h.preparations[0].rows, h.preparations[2].rows);
     assert.equal(h.preparations[2].readiness[0][0], 'ready:3:2');
     h.pool.surfaceCapacityAvailable();
     h.pool.syncRenderSurfaceLayouts(true);
@@ -509,7 +551,7 @@ test('continuation reversal observation refreshes planning without publishing in
             scrollX: 0, scrollY: y, presentationScrollX: 0, presentationScrollY: y});
         h.pool.observeFrameInputs();
         h.pool.syncRenderSurfaceLayouts(true);
-        assert.equal(h.preparations.at(-1).hosts[0].offset[1], y);
+        assert.equal(h.preparations.at(-1).rows[14], y);
     }
     assert.equal(h.reads(), 4, 'even movement below event tolerance invalidates observations');
 });
@@ -535,10 +577,10 @@ test('continuations report nested exposure and local scrolling in the same obser
             presentationScrollX: state === child ? inner : 0,
             presentationScrollY: state === h.state ? outer : 0});
         h.pool.observeFrameInputs(); h.pool.syncRenderSurfaceLayouts(true);
-        const host = h.preparations.at(-1).hosts.find(host => host.id === 2);
-        assert.equal(host.parent, 1);
-        assert.equal(host.bounds[1], 150 - outer);
-        assert.equal(host.observed[0], inner);
+        const childRow = h.preparations.at(-1).rows.subarray(41);
+        assert.deepEqual(Array.from(childRow.slice(0, 3)), [2, 1, 1]);
+        assert.equal(childRow[4], 150 - outer);
+        assert.equal(childRow[13], inner);
     }
 });
 

@@ -80,13 +80,18 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
         // Before input, spend spare mounts on a single page movement before
         // predicting a second gesture on a still-hidden nested scroller. Keep
         // exposed children in contention and leave tile residency unchanged.
-        if active && !moving && s.before_gesture && h.parent.is_none() && lead_viewports > 0. {
+        if active
+            && !moving
+            && s.initial_mount_radius > 0.
+            && h.parent.is_none()
+            && lead_viewports > 0.
+        {
             let outer = crate::engine::surface_preparation::stationary_reach(
                 h.offset[i],
                 h.origin[i],
                 h.content[i],
                 h.viewport[i],
-                radius.max(INITIAL_MOUNT_RADIUS_VIEWPORTS) * h.viewport[i],
+                radius.max(s.initial_mount_radius) * h.viewport[i],
             );
             for step in outer {
                 let mut local = [0.; 2];

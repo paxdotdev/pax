@@ -631,9 +631,11 @@ Before the first scroll gesture, Pax can start mounting cards farther down
 the page while the loader exits. It favors the columns you would see by
 scrolling straight down over columns that also require a sideways scroll
 on a hidden shelf. Cards just outside a visible shelf still get priority.
-This ordering resumes after input opens. The extra preparation time after
-the loader exits remains limited to nearby work, and the tile budget stays
-the same.
+This ordering resumes after input opens. On desktop Chrome with WebGPU,
+a [preparation hold before the loader exits](components-composition.md#loading-context-components-experimental)
+lets Pax look farther along the page for cards to mount. The first wheel
+or touch gesture ends that extra reach. Any hold after the exit still
+covers only nearby work, and the tile budget stays the same.
 
 During background mounting, a vertical scroll through horizontal shelves
 favors the columns each shelf can expose at its current offset. Scrolling
