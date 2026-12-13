@@ -42,9 +42,9 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
         let position = (h.offset[i] - h.origin[i]).clamp(0., range);
         let width = (stationary_width * h.viewport[i]).min(range);
         let low = (position - width / 2.).clamp(0., range - width);
-        if active && heading == [0, 0] && scene.before_gesture && h.parent.is_none() {
-            let extra = (stationary_width.max(2. * INITIAL_MOUNT_RADIUS_VIEWPORTS) * h.viewport[i])
-                .min(range);
+        if active && heading == [0, 0] && scene.initial_mount_radius > 0. && h.parent.is_none() {
+            let extra =
+                (stationary_width.max(2. * scene.initial_mount_radius) * h.viewport[i]).min(range);
             let start = (position - extra / 2.).clamp(0., range - extra);
             for end in [start, start + extra] {
                 let mut d = [0.; 2];

@@ -455,6 +455,9 @@ impl PaxChassisWeb {
         engine
             .runtime_context
             .edit_globals(|globals| globals.renderer_is_gpu = renderer.is_gpu());
+        if surface_policy.browser.desktop_chrome_webgpu() {
+            engine.runtime_context.enable_dom_scroller_measurements();
+        }
         *engine.runtime_context.clipboard.borrow_mut() = clipboard::adapter();
         if hold {
             engine.hold_presentation();
@@ -551,6 +554,9 @@ impl PaxChassisWeb {
         engine
             .runtime_context
             .edit_globals(|globals| globals.renderer_is_gpu = renderer.is_gpu());
+        if surface_policy.browser.desktop_chrome_webgpu() {
+            engine.runtime_context.enable_dom_scroller_measurements();
+        }
         *engine.runtime_context.clipboard.borrow_mut() = clipboard::adapter();
         if hold {
             engine.hold_presentation();
@@ -2119,6 +2125,18 @@ impl PaxChassisWeb {
             .service_background_mounts(budget_ms, || start.elapsed().as_secs_f64() * 1000.0)
     }
 
+    // Called on the first eligible grant of an explicit before-exit hold.
+    // Return the per-grant limit in milliseconds. The host owns the deadline.
+    #[doc(hidden)]
+    pub fn begin_loader_preparation(&self) -> f64 {
+        if self.surface_policy.browser.desktop_chrome_webgpu() {
+            self.engine.borrow().extend_loader_mount_lead();
+            40.
+        } else {
+            15.
+        }
+    }
+
     pub fn service_loader_mounts(&mut self, budget_ms: f64, nearby_only: bool) -> bool {
         let start = Instant::now();
         self.engine
@@ -2382,8 +2400,15 @@ impl PaxChassisWeb {
     }
 
     pub fn prepare_surface_hosts(&self, value: JsValue) -> Result<JsValue, JsValue> {
-        let snapshot: surface_scheduling::PreparationSnapshot = serde_wasm_bindgen::from_value(value)
-            .map_err(|e| JsValue::from_str(&format!("invalid preparation snapshot: {e}")))?;
+        let rows = Reflect::get(&value, &JsValue::from_str("rows"))?
+            .dyn_into::<js_sys::Float64Array>()
+            .map_err(|_| JsValue::from_str("expected Float64Array preparation host rows"))?;
+        let snapshot: surface_scheduling::PreparationSnapshot<String> =
+            serde_wasm_bindgen::from_value(value)
+                .map_err(|e| JsValue::from_str(&format!("invalid preparation snapshot: {e}")))?;
+        let snapshot = snapshot
+            .with_rows(&rows.to_vec())
+            .map_err(JsValue::from_str)?;
         let mount_inputs = self
             .engine
             .borrow()

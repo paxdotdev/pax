@@ -77,6 +77,7 @@ pub(in crate::engine) struct Mounts {
     activity: Activity,
     gestures: Vec<Gesture>,
     last_input_at: Option<f64>,
+    initial_mount_radius: f64,
     remote_wait_since: Option<f64>,
     epoch_clock: Instant,
     base_time: f64,
@@ -115,6 +116,7 @@ impl Mounts {
             activity: Default::default(),
             gestures: Vec::new(),
             last_input_at: None,
+            initial_mount_radius: INITIAL_MOUNT_RADIUS_VIEWPORTS,
             remote_wait_since: None,
             epoch_clock: Instant::now(),
             base_time: at,
@@ -290,9 +292,13 @@ impl Mounts {
         let now = self.now();
         // Time alone can expire momentum between two identical host observations.
         // A longer speculative lead must not extend a nearby-only input hold.
-        let before_gesture = scope != MountScope::Viewport && self.last_input_at.is_none();
+        let radius = if scope != MountScope::Viewport && self.last_input_at.is_none() {
+            self.initial_mount_radius
+        } else {
+            0.
+        };
         if self.new_scene
-            || self.index.scene.before_gesture != before_gesture
+            || self.index.scene.initial_mount_radius != radius
             || self.index.scene.active != self.activity.active_at(now)
             || self.index.scene.direction != [0, 0]
             || self
@@ -309,8 +315,8 @@ impl Mounts {
             if scope != MountScope::Background && next.direction != [0, 0] {
                 next.to_mut().loader = true;
             }
-            if before_gesture {
-                next.to_mut().before_gesture = true;
+            if radius > 0. {
+                next.to_mut().initial_mount_radius = radius;
             }
             if self.index.scene != *next {
                 self.index.observe(next.into_owned());
@@ -756,6 +762,21 @@ impl crate::PaxEngine {
         }
         state.live_mounts = Some(Mounts::new(at));
     }
+    // Longer batches behind an opaque loader can exhaust the usual page
+    // lead and start filling hidden columns. Only expand the mount frontier.
+    #[doc(hidden)]
+    pub fn extend_loader_mount_lead(&self) {
+        if let Some(live) = self
+            .runtime_context
+            .startup
+            .borrow_mut()
+            .live_mounts
+            .as_mut()
+        {
+            live.initial_mount_radius = EXTENDED_MOUNT_RADIUS_VIEWPORTS;
+        }
+    }
+
     pub fn mount_scroll_intent(&self, host: Option<u32>, dx: f64, dy: f64) {
         let mut state = self.runtime_context.startup.borrow_mut();
         let mounting = state.accepts_mount_input();
@@ -851,17 +872,23 @@ mod tests {
     #[test]
     fn initial_mount_lead_excludes_nearby_only_grants_and_expires_at_first_input() {
         let mut live = Mounts::new(0.);
+        live.begin_grant(MountScope::Loader);
+        assert_eq!(
+            live.index.scene.initial_mount_radius,
+            INITIAL_MOUNT_RADIUS_VIEWPORTS
+        );
+        live.initial_mount_radius = EXTENDED_MOUNT_RADIUS_VIEWPORTS;
         for (scope, expected) in [
-            (MountScope::Loader, true),
-            (MountScope::Viewport, false),
-            (MountScope::Background, true),
+            (MountScope::Loader, EXTENDED_MOUNT_RADIUS_VIEWPORTS),
+            (MountScope::Viewport, 0.),
+            (MountScope::Background, EXTENDED_MOUNT_RADIUS_VIEWPORTS),
         ] {
             live.begin_grant(scope);
-            assert_eq!(live.index.scene.before_gesture, expected);
+            assert_eq!(live.index.scene.initial_mount_radius, expected);
         }
         live.last_input_at = Some(0.);
         live.begin_grant(MountScope::Background);
-        assert!(!live.index.scene.before_gesture);
+        assert_eq!(live.index.scene.initial_mount_radius, 0.);
     }
 
     fn deferred(live: &mut Mounts, scope: MountScope, now: f64) -> bool {

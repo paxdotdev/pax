@@ -105,6 +105,7 @@ export class PaxChassisWeb {
   prepare_background_mounting(at: number): void;
   begin_background_mounting(): boolean;
   service_background_mounts(budget_ms: number): boolean;
+  begin_loader_preparation(): number;
   service_loader_mounts(budget_ms: number, nearby_only: boolean): boolean;
   admission_can_continue(): boolean;
   background_counts(): number[];
@@ -172,7 +173,9 @@ export class PaxChassisWeb {
   get_layer_canvas_plan(layer: number): any;
   get_layer_canvas_plan_for_transform(layer: number, a: number, b: number, c: number, d: number, now: number): any;
   schedule_surfaces(snapshot: any): any;
-  prepare_surface_hosts(snapshot: any): {id: number; visible: number[]; required: [number, number, number, number]; prepared: number[]; returnRegion?: number[]; disjointScroll?: boolean; horizonMs: number; unavailableReason?: string}[];
+  prepare_surface_hosts(snapshot: {version: 1; now: number; viewport: number[]; hosts: string[]; rows: Float64Array;
+    readiness: [string, number][]; trackMountExposure: boolean; idleBeforeScroll: boolean}):
+    {id: number; visible?: number[]; required?: [number, number, number, number]; prepared?: number[]; returnRegion?: number[]; disjointScroll?: boolean; horizonMs: number; unavailableReason?: string}[];
 /**
 * @param {number} layer
 * @param {number} request_id

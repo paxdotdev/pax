@@ -148,12 +148,12 @@ impl Indexed {
             self.scene.active,
             self.scene.direction,
             self.scene.loader,
-            self.scene.before_gesture,
+            self.scene.initial_mount_radius,
         ) != (
             next.active,
             next.direction,
             next.loader,
-            next.before_gesture,
+            next.initial_mount_radius,
         ) {
             hosts.extend(self.scene.active);
             hosts.extend(next.active);

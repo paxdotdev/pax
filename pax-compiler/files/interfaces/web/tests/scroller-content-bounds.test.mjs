@@ -131,7 +131,7 @@ test('planning measures a shared clip once per pass, never reuses it across pass
     left = 20;
     pool.buildWarmScrollerCandidates(16);
     assert.equal(reads, 2, 'browser-only geometry changes are read next time');
-    assert.equal(observations[1].hosts[0].intermediateClip[0], 20);
+    assert.deepEqual(Array.from(observations[1].rows.slice(19, 24)), [1,20,0,500,500]);
 });
 
 function harness(delegated = false, Pool = NativeElementPool) {

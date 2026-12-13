@@ -8,6 +8,8 @@ execFileSync('cargo', ['build', '--quiet', '-p', 'pax-chassis-web', '--example',
     {cwd: root, env: {...process.env, CARGO_NET_OFFLINE: 'true'}, stdio: 'pipe'});
 const executable = `${root}target/debug/examples/surface_schedule_fixture`;
 export function sharedSurfaceDecisions(snapshots) {
-    return JSON.parse(execFileSync(executable, {input: JSON.stringify(snapshots), encoding: 'utf8'}));
+    const input = JSON.stringify(snapshots, (key, value) =>
+        key === 'rows' && ArrayBuffer.isView(value) ? Array.from(value) : value);
+    return JSON.parse(execFileSync(executable, {input, encoding: 'utf8'}));
 }
 export const sharedSurfaceDecision = snapshot => sharedSurfaceDecisions([snapshot])[0];

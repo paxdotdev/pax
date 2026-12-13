@@ -23,8 +23,18 @@ fn main() {
                     .get("mounted")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                // DOM tests send the browser's packed rows through the same
+                // decoder. Policy-only tests supply the decoded snapshot.
+                let observation = if let Some(rows) = snapshot.get("rows") {
+                    let rows: Vec<f64> = serde_json::from_value(rows.clone()).unwrap();
+                    let input: surface_scheduling::PreparationSnapshot<String> =
+                        serde_json::from_value(snapshot).unwrap();
+                    input.with_rows(&rows).unwrap()
+                } else {
+                    serde_json::from_value(snapshot).unwrap()
+                };
                 let mut next = surface_scheduling::prepare(
-                    serde_json::from_value(snapshot).unwrap(),
+                    observation,
                     &mut activity,
                     &mut latency,
                     prepared.as_ref(),

@@ -27,6 +27,7 @@ const MOUNT_LEAD_VIEWPORTS: f64 = 1.0;
 // Before the first gesture, reserve a single-axis lead for mounts only.
 // At a scroll limit the unused half transfers to the other direction.
 const INITIAL_MOUNT_RADIUS_VIEWPORTS: f64 = 10.0;
+const EXTENDED_MOUNT_RADIUS_VIEWPORTS: f64 = 16.0;
 
 /// Spatial demand for one observed viewport and its nested scroll hosts.
 /// Surface residency and publication still validate their individual leases.
@@ -93,7 +94,7 @@ struct Scene {
     active: Domain,
     direction: [i8; 2],
     loader: bool,
-    before_gesture: bool,
+    initial_mount_radius: f64,
     hosts: BTreeMap<Id, Host>,
     safety: f64,
     reverse: f64,
@@ -106,7 +107,7 @@ impl Scene {
             active: None,
             direction: [0, 0],
             loader: false,
-            before_gesture: false,
+            initial_mount_radius: 0.,
             hosts: BTreeMap::new(),
             safety: policy.safety_viewports,
             reverse: policy.reversal_viewports,

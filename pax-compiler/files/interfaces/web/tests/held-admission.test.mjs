@@ -226,9 +226,9 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
     assert.deepEqual(grants, [[2, false], [0.8, true]]);
 });
 
-test('ready grants run only on eligible frames and stop at the exit deadline or explicit release', () => {
+for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
     const module = {exports: {}}, grants = [], shared = [];
-    let now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;
+    let starts = 0, now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;
     const document = {hidden: false};
     const sharedWorkBudget = {remaining: 0, run(n, work) { shared.push(n); return work(n); }};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
@@ -239,23 +239,25 @@ test('ready grants run only on eligible frames and stop at the exit deadline or 
     const admission = new module.exports.BackgroundAdmission({
         prepare_background_mounting() {}, begin_background_mounting: () => true,
         admission_can_continue: () => legal, can_prepare_incoming_surface: () => incoming,
+        begin_loader_preparation() { starts++; return limit; },
         service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };
-    assert.equal(admission.prepareLoaderExit(20), false);
+    assert.equal(admission.prepareLoaderExit(50), false);
     admission.begin();
-    assert.equal(admission.prepareLoaderExit(20), true);
+    assert.equal(admission.prepareLoaderExit(50), true);
     assert.deepEqual(grants, [], 'arming the deadline does no synchronous mount work');
     document.hidden = true; prepare(1); document.hidden = false;
     pendingInput = true; prepare(2); pendingInput = false;
     legal = false; prepare(3); legal = true;
+    assert.equal(starts, 0, 'ineligible frames leave the ordinary mount lead in place');
     prepare(4);
-    now = 18.5; prepare(5);
-    now = 20; prepare(6);
-    assert.deepEqual(grants, [[15, false], [1.5, false]]);
+    now = 48.5; prepare(5);
+    now = 50; prepare(6);
+    assert.deepEqual(grants, [[limit, false], [1.5, false]]);
     assert.deepEqual(shared, []);
-    assert.equal(admission.prepareLoaderExit(20), false);
-    assert.equal(admission.prepareLoaderExit(40), true);
+    assert.equal(admission.prepareLoaderExit(50), false);
+    assert.equal(admission.prepareLoaderExit(80), true);
     assert.equal(admission.prepareLoaderExit(0), false);
     sharedWorkBudget.remaining = 0.8;
     prepare(7);
@@ -269,7 +271,8 @@ test('ready grants run only on eligible frames and stop at the exit deadline or 
     nearby = false;
     prepare(9);
     assert.deepEqual(grants.at(-1), [0.8, true], 'explicit post-exit headroom still serves nearby mounts');
-    assert.equal(admission.prepareLoaderExit(40), false, 'nearby work is complete');
+    assert.equal(admission.prepareLoaderExit(80), false, 'nearby work is complete');
     admission.enableInput(); prepare(10);
+    assert.equal(starts, 1, 'the host selects the preparation policy only once');
     assert.equal(grants.length, 4);
 });

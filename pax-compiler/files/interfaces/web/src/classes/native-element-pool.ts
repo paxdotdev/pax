@@ -76,6 +76,9 @@ const SCREENSHOT_FONT_STYLE_ATTRIBUTE = 'data-pax-screenshot-font-style';
 const SCROLLER_CHROME_STYLE_ATTRIBUTE = 'data-pax-scroller-chrome-style';
 const SCREENSHOT_OVERLAY_BLACK = '#000000';
 const SCREENSHOT_OVERLAY_WHITE = '#ffffff';
+const HOST_ROW_WIDTH = 41;
+// Missing rectangles encode zero coverage, including on a reused observation.
+const EMPTY_COVERAGE: [number, number, number, number] = [0, 0, 0, 0];
 
 function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
     return node.style.width.endsWith('px') && node.style.height.endsWith('px')
@@ -105,7 +108,8 @@ export class NativeElementPool {
     private batchScrollCommands = new Map<number, {x?: number; y?: number; beforeLayout?: ScrollerMeasurement}>();
     private surfaceHostObservation?: {
         candidates: Map<number, ScrollerWarmCandidate>;
-        observations: any[];
+        geometry: string[];
+        rows: Float64Array;
         viewport: number[];
         viewportKey: string;
     };
@@ -1876,7 +1880,8 @@ export class NativeElementPool {
             return rect;
         };
         const candidates = new Map<number, ScrollerWarmCandidate>();
-        const observations: any[] = [];
+        const geometry: string[] = [];
+        const rows = new Float64Array(this.scrollerHosts.size * HOST_ROW_WIDTH);
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
         const sample = this.preparationViewport();
         const viewport = edges(sample.bounds);
@@ -1894,22 +1899,33 @@ export class NativeElementPool {
                 clip = {left:clip.left+p.scrollX, right:clip.right+p.scrollX,
                     top:clip.top+p.scrollY, bottom:clip.bottom+p.scrollY};
             }
-            observations.push({id,parent:parentId ?? null,bounds:edges(bounds),
-                viewport:[width,height],
-                content:[state.contentWidth ?? width,state.contentHeight ?? height],
-                contentOrigin:[state.contentOriginX ?? 0,state.contentOriginY ?? 0],
-                offset:[state.lastMeasuredPresentationScrollX,state.lastMeasuredPresentationScrollY],
-                observed:[state.lastMeasuredPresentationScrollX,state.lastMeasuredPresentationScrollY],
-                projection: state.presentationProjection ?? null,
-                basis: state.presentationProjection ? [1,0,0,1] : state.transform?.slice(0,4) ?? [rectWidth(bounds)/Math.max(1,width),0,0,rectHeight(bounds)/Math.max(1,height)],
-                intermediateClip:clip ? edges(clip) : null, active:true,
-                // A view change invalidates motion history; only observed local scroll deltas predict scrolling.
-                geometry:[parentId,width,height,state.contentWidth,state.contentHeight,...(state.transform ?? [])].join(':')});
+            // PreparationSnapshot::with_rows reads the whole observation in one
+            // copy. Presence flags keep zero IDs, empty clips and NaNs distinct.
+            const row = geometry.length * HOST_ROW_WIDTH;
+            const projection = state.presentationProjection;
+            const basis = projection ? [1,0,0,1] : state.transform ??
+                [rectWidth(bounds)/Math.max(1,width),0,0,rectHeight(bounds)/Math.max(1,height)];
+            if (basis.length < 4 || (projection && projection.length !== 16)) {
+                throw new Error("invalid preparation host transform");
+            }
+            rows.set([id, Number(parentId != null), parentId ?? 0,
+                bounds.left, bounds.top, bounds.right, bounds.bottom, width, height,
+                state.contentWidth ?? width, state.contentHeight ?? height,
+                state.contentOriginX ?? 0, state.contentOriginY ?? 0,
+                state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY,
+                basis[0], basis[1], basis[2], basis[3], Number(!!clip)], row);
+            if (clip) rows.set(edges(clip), row + 20);
+            if (projection) {
+                rows[row + 24] = 1;
+                rows.set(projection, row + 25);
+            }
+            // A view change invalidates motion history. Only observed local scroll deltas predict scrolling.
+            geometry.push([parentId,width,height,state.contentWidth,state.contentHeight,...(state.transform ?? [])].join(':'));
             candidates.set(id,{id,hosts,state,parentId,intent:'cold',
                 visibleBounds:{left:0,top:0,right:0,bottom:0},distance:0,
                 mandatory:state.isRootScroller || state.delegatesToPageScroll});
         }
-        return {candidates, observations, viewport, viewportKey};
+        return {candidates, geometry, rows: rows.subarray(0, geometry.length * HOST_ROW_WIDTH), viewport, viewportKey};
     }
 
     private buildWarmScrollerCandidates(now: number, continuation = false) {
@@ -1919,7 +1935,7 @@ export class NativeElementPool {
         const observation = reused ? this.surfaceHostObservation!
             : this.observeSurfaceHosts(viewportKey);
         this.surfaceHostObservation = observation;
-        const {candidates, observations, viewport} = observation;
+        const {candidates, geometry, rows, viewport} = observation;
         if (this.surfaceTrace) {
             this.recordSurfaceFramePhase(reused ? "surface.geometry_reused" : "surface.geometry",
                 performance.now() - start);
@@ -1939,7 +1955,7 @@ export class NativeElementPool {
                 Math.max(0, now - Number(d.surfacePreparedAt))]);
             sampled.push(canvas);
         });
-        const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:observations,readiness,
+        const prepared = this.chassis!.prepare_surface_hosts({version:1,now,viewport,hosts:geometry,rows,readiness,
             trackMountExposure: this.onAdmissionScroll !== undefined,
             idleBeforeScroll: this.idleBeforeScroll?.() === true});
         // A successful observation consumes the sample. A new assignment or
@@ -1965,9 +1981,9 @@ export class NativeElementPool {
                 delete c.hosts.canvasHost.dataset.preparationRejection;
                 this.surfaceTrace?.record('preparation-branch-recovered', {id: p.id});
             }
-            const [left,top,right,bottom] = p.visible;
+            const [left,top,right,bottom] = p.visible ?? EMPTY_COVERAGE;
             c.visibleBounds = {left,top,right,bottom};
-            const hasPreparedArea = p.prepared[2] > p.prepared[0] && p.prepared[3] > p.prepared[1];
+            const hasPreparedArea = p.prepared && p.prepared[2] > p.prepared[0] && p.prepared[3] > p.prepared[1];
             c.intent = right > left && bottom > top ? 'active'
                 : hasPreparedArea || p.returnRegion !== undefined ? 'prewarm' : 'cold';
             // An offscreen carousel can initialize or recenter itself while the
@@ -1977,7 +1993,7 @@ export class NativeElementPool {
                 c.state.admissionScrollPending = false;
                 this.onAdmissionScroll?.(c.id, p.disjointScroll === true);
             }
-            c.coverageKey = `${p.unavailableReason ?? ''}|${p.prepared.join(',')}`;
+            c.coverageKey = `${p.unavailableReason ?? ''}|${p.prepared?.join(',') ?? '0,0,0,0'}`;
             if (p.returnRegion) c.coverageKey += `|${p.returnRegion.join(',')}`;
         }
         if (this.surfaceTrace) this.recordSurfaceFramePhase("surface.prepare",
@@ -2216,7 +2232,7 @@ export class NativeElementPool {
             this.surfaceTrace.observeDemand(candidates, decision.denied);
             if (this.surfaceTrace.capturing) this.surfaceTrace.captureCoverage(candidates, decision.denied, this.canvases,
                 // Tile descriptors and required coverage share the owner's content coordinates.
-                new Map(prepared.map(host => [host.id, host.required])),
+                new Map(prepared.map(host => [host.id, host.required ?? EMPTY_COVERAGE])),
                 [0,0,window.innerWidth,window.innerHeight]);
             this.surfaceTrace.recordAdmission(decision.admitted, decision.denied, {
                 pendingCount, pendingLayers: [...pendingLayers], resources,

@@ -3,9 +3,6 @@ import {sharedWorkBudget} from './shared-work-budget';
 
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
-// Only a route that explicitly holds the loader before its exit can use
-// a longer batch. That hold has its own deadline and no interactive input.
-const beforeExitAllowance = 15;
 const pageSettleMs = 120;
 const minimumSlack = 0.25;
 
@@ -23,6 +20,7 @@ export class BackgroundAdmission {
     private inLoaderHeadroom = false;
     // Undefined until the route opts in. Zero marks release into the exit animation.
     private beforeExitDeadline?: number;
+    private beforeExitAllowance?: number;
     private hasScrollInput = false;
     private pageMotionUntil?: number;
     private previouslyServed = -1;
@@ -145,8 +143,10 @@ export class BackgroundAdmission {
     prepareLoaderFrame() {
         if (!this.preparingLoader) return;
         if (this.beforeExitDeadline) {
-            const remaining = Math.min(beforeExitAllowance, this.beforeExitDeadline - performance.now());
-            if (remaining <= minimumSlack || !this.chassis.admission_can_continue()) return;
+            if (this.beforeExitDeadline - performance.now() <= minimumSlack || !this.chassis.admission_can_continue()) return;
+            this.beforeExitAllowance ??= this.chassis.begin_loader_preparation();
+            const remaining = Math.min(this.beforeExitAllowance, this.beforeExitDeadline - performance.now());
+            if (remaining <= minimumSlack) return;
             // The opted-in loader still covers this document. Keep the normal
             // render allowance available for settling and drawing each batch.
             this.nearbyMountsPending = this.chassis.service_loader_mounts(remaining, false);

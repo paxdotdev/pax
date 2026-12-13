@@ -1541,6 +1541,142 @@ fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() 
 }
 
 #[test]
+fn dom_scroll_measurement_omits_only_inherited_affine_geometry() {
+    use pax_message::NativeMessage;
+    for (platform, gpu, opt_in) in [
+        (Platform::Web, true, true),
+        (Platform::Web, true, false),
+        (Platform::Web, false, true),
+        (Platform::Native, true, true),
+    ] {
+        let (ctx, root) = mount(vec![probe(
+            Kind::Scroller,
+            vec![probe(
+                Kind::Aperture,
+                vec![probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])])],
+            )],
+        )]);
+        let outer = root.children.get()[0].children.get()[0].clone();
+        let clip = outer.children.get()[0].clone();
+        let inner = clip.children.get()[0].clone();
+        inner
+            .get_common_properties()
+            .borrow()
+            .width
+            .set(Some(Size::Pixels(120.into())));
+        let id = inner.id.to_u32();
+        ctx.edit_globals(|g| {
+            g.platform = platform;
+            g.renderer_is_gpu = gpu;
+        });
+        if opt_in {
+            ctx.enable_dom_scroller_measurements();
+        }
+        ctx.occlusion_state.borrow_mut().records.clear();
+        inner.browser_content_layer_id.set(None);
+        scroll_surface(&ctx, &outer, 0.);
+        scroll_surface(&ctx, &inner, 0.);
+        settle(&root, &ctx);
+        let geometry = || {
+            ctx.take_native_messages()
+                .into_iter()
+                .find_map(|m| match m {
+                    NativeMessage::ScrollerUpdate(p)
+                        if p.id == id && p.presented_bounds.is_some() =>
+                    {
+                        Some(p)
+                    }
+                    _ => None,
+                })
+        };
+        assert_eq!(geometry().unwrap().content_layer_id, Some(2));
+        let measured = platform.is_web() && gpu && opt_in;
+        assert_eq!(
+            ctx.occlusion_state.borrow().dom_tracks_scroll(id, &ctx),
+            measured
+        );
+        for y in [23.25, 8.5] {
+            scroll_surface(&ctx, &outer, y);
+            settle(&root, &ctx);
+            assert_eq!(geometry().is_none(), measured);
+            assert_eq!(OcclusionBox::for_node(&inner, &ctx).y1, -y);
+        }
+        // Narrow the intervening clip without resizing the scroller. The
+        // inherited scroll must not suppress a clip-dependent update.
+        clip.get_common_properties()
+            .borrow()
+            .width
+            .set(Some(Size::Pixels(48.into())));
+        scroll_surface(&ctx, &outer, 8.75);
+        settle(&root, &ctx);
+        let patch = geometry().unwrap();
+        assert_eq!(patch.presented_bounds.unwrap()[..3], [0., -8.75, 120.]);
+        assert_eq!(patch.presented_clip_bounds.unwrap()[..3], [0., 0., 48.]);
+        // A simultaneous move still needs the ordinary placement and clip.
+        inner
+            .get_common_properties()
+            .borrow()
+            .x
+            .set(Some(Size::Pixels(12.into())));
+        scroll_surface(&ctx, &outer, 9.);
+        settle(&root, &ctx);
+        let patch = geometry().unwrap();
+        assert_eq!(patch.presented_bounds.unwrap()[..2], [12., -9.]);
+        assert_eq!(patch.presented_clip_bounds.unwrap()[..2], [12., 0.]);
+        // A missing layer assignment cannot be inferred from the DOM.
+        inner.browser_content_layer_id.set(None);
+        scroll_surface(&ctx, &outer, 11.);
+        settle(&root, &ctx);
+        assert_eq!(geometry().unwrap().content_layer_id, Some(2));
+        assert_full_rebuild_matches(&root, &ctx);
+        ctx.clear_root_expanded_node();
+        let state = ctx.occlusion_state.borrow();
+        assert_eq!(
+            state.dom_affine_scrollers.as_ref().map(HashSet::len),
+            opt_in.then_some(0)
+        );
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn dom_scroll_measurement_keeps_projection_and_its_clear_on_transfer() {
+    use pax_message::NativeMessage;
+    let (mut engine, _, handle, target, _) =
+        crate::node_query::tests::flight_fixture_with_content_and_camera(
+            probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])]),
+            Some(perspective_camera()),
+        );
+    let ctx = engine.runtime_context.clone();
+    let moved = handle.resolve().unwrap().0;
+    let host = moved.children.get()[0].clone();
+    let outer = moved.render_parent_node().unwrap();
+    ctx.enable_dom_scroller_measurements();
+    let id = host.id.to_u32();
+    let measured = || ctx.occlusion_state.borrow().dom_tracks_scroll(id, &ctx);
+    for (y, projected) in [(23., true), (17., false), (13., true)] {
+        if !projected {
+            handle.move_to_append_child(&target).unwrap();
+            // The current pose is already affine, but the browser still
+            // holds a projection until it receives the clearing patch.
+            assert!(ctx.scrolls_retained_surface(id));
+            assert!(!measured());
+        } else if !host.has_perspective_camera() {
+            handle.move_to_home().unwrap();
+            assert!(!measured());
+        }
+        scroll_surface(&ctx, &outer, y);
+        let messages = engine.tick();
+        assert_eq!(host.has_perspective_camera(), projected);
+        assert_eq!(measured(), !projected);
+        assert!(messages.iter().any(|m| matches!(m,
+            NativeMessage::ScrollerUpdate(p) if p.id == host.id.to_u32()
+                && p.presentation_projection.as_ref().map(Vec::len)
+                    == Some(if projected { 16 } else { 0 }))));
+    }
+}
+
+#[test]
 fn shared_scroll_motion_preserves_masks_without_evaluating_them() {
     let (ctx, root) = mount(vec![probe(
         Kind::Clip,
@@ -3890,6 +4026,44 @@ fn retiring_mask_sources_invalidates_the_owner_and_reuses_unrelated_branches() {
     let after = ctx.occlusion_stats();
     assert_eq!(before.rebuilds, after.rebuilds);
     assert!(after.topology_nodes_reused - before.topology_nodes_reused >= 32);
+    assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
+fn unmount_before_first_reconciliation_keeps_the_admitted_parents_local_edit() {
+    let (ctx, root) = mount(vec![
+        probe(Kind::Group, vec![probe(Kind::Native, vec![])]),
+        probe(Kind::Group, vec![]),
+        probe(
+            Kind::Group,
+            (0..32).map(|_| probe(Kind::Canvas, vec![])).collect(),
+        ),
+    ]);
+    let groups = root.children.get()[0].children.get();
+    let parent = &groups[0];
+    let original = parent.children.get();
+    let before = ctx.occlusion_stats();
+    let temporary = add(parent, Kind::Group, &ctx);
+    parent.finish_pending_child(&temporary, &ctx);
+    let child = add(&temporary, Kind::Native, &ctx);
+    temporary.finish_pending_child(&child, &ctx);
+    // The next branch wins before the admitted output acquired coverage.
+    attach(parent, original, &ctx);
+    let replacement = add(parent, Kind::Canvas, &ctx);
+    let sibling = add(&groups[1], Kind::Native, &ctx);
+    {
+        let state = ctx.occlusion_state.borrow();
+        assert!(state.structural_nodes.contains(&parent.id.to_u32()));
+        assert!(!state.structural_nodes.contains(&temporary.id.to_u32()));
+        assert!(!state.structural_nodes.contains(&child.id.to_u32()));
+    }
+    settle(&root, &ctx);
+    let after = ctx.occlusion_stats();
+    assert_eq!(after.rebuilds, before.rebuilds);
+    assert!(after.topology_nodes_reused - before.topology_nodes_reused >= 32);
+    for node in [&replacement, &sibling] {
+        assert!(ctx.occlusion_state.borrow().contains_node(node.id.to_u32()));
+    }
     assert_full_rebuild_matches(&root, &ctx);
 }
 
