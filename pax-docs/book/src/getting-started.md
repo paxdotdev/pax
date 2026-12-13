@@ -330,7 +330,9 @@ timeline maps that clock to `logo_progress`, light position, and brightness.
 Dragging the slider pauses and scrubs the reveal and light together. The scene
 controls this state while `AnimatedPaxLogo` draws the standard-library animation.
 
-If you change the Rust handler, stop and rerun the app, then refresh the browser.
+If you change the Rust handler, the managed server rebuilds the app and
+refreshes each connected browser tab. With `--fg`, rerun the app and refresh
+the browser yourself.
 Direct `cargo run` also requires rebuilding after template edits because it does
 not start a reload server. See [Hot reloading](developer-workflow.md#hot-reloading).
 

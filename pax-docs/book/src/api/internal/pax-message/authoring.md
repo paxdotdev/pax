@@ -57,6 +57,13 @@ Remove the inline assignment and inherit the next applicable setting.
 ##### `Wrap` { `effect`: `String` }
 Wrap the selected source range with a declared effect component.
 
+##### `Transform` { `settings`: `BTreeMap`<`String`, `String`>, `duplicate`: `bool` }
+Apply one gesture to x, y, width, height or rotate using Pax literals.
+With duplicate set, edit a new sibling above the original. An empty
+set of settings then makes an in-place copy of the complete subtree.
+Wait for the revision in the returned selection to mount before
+selecting the edited instance or its copy.
+
 ## Functions
 ### `credential_file`
 <pre><code class="api-signature language-rust ignore">pub fn credential_file(dev_registry: &amp;<a href="../../../api/pax-std/drawing/path.md#path">Path</a>, port: u16) -&gt; PathBuf</code></pre>

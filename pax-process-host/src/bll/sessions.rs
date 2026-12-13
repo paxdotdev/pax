@@ -584,6 +584,16 @@ impl Sessions {
             }
         });
         if let Some(server) = server {
+            if let Some(ms) = server.activity_ms {
+                self.database.record_activity(run, ms)?;
+            } else if self
+                .observations
+                .get(&p.operation)
+                .is_some_and(|old| server.advanced_since(old))
+            {
+                self.database
+                    .record_activity(run, super::database::unix_ms(std::time::SystemTime::now()))?;
+            }
             self.observations
                 .insert(p.operation.clone(), server.clone());
             if !p.external {

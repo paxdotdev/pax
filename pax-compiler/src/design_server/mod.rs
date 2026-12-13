@@ -33,12 +33,14 @@ use pax_manifest::PaxManifest;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use websocket::PrivilegedAgentWebSocket;
 
 mod build_cache;
+mod dependencies;
 mod defaults;
 #[allow(unused)]
 mod llm;
@@ -188,6 +190,13 @@ pub struct ActiveWebsocketClient {
     pub addr: Addr<PrivilegedAgentWebSocket>,
 }
 
+// A runtime can stay connected across a rebuild that makes it ineligible
+// for template updates. Its socket must still receive the Web reload.
+struct ProjectPeer {
+    instance: dev_session::RuntimeInstance,
+    addr: Addr<PrivilegedAgentWebSocket>,
+}
+
 #[derive(Clone)]
 pub struct NativeLogicReloadConfig {
     pub session_dir: PathBuf,
@@ -219,6 +228,7 @@ struct WatcherState {
 }
 
 pub struct AppState {
+    activity_ms: AtomicU64,
     default_authoring: Mutex<defaults::Authoring>,
     authoring: Mutex<authoring::Authoring>,
     managed: Option<project::Managed>,
@@ -228,7 +238,7 @@ pub struct AppState {
     template_previews: Mutex<HashMap<usize, Addr<PrivilegedAgentWebSocket>>>,
     websocket_client_counter: Mutex<usize>,
     request_id_counter: Mutex<usize>,
-    peers: Mutex<HashMap<usize, dev_session::RuntimeInstance>>,
+    peers: Mutex<HashMap<usize, ProjectPeer>>,
     revisions: Mutex<DebugRevisionCoordinator>,
     watcher_state: Mutex<WatcherState>,
     dev_session: Mutex<Option<DevSession>>,
@@ -245,6 +255,7 @@ pub struct AppState {
 impl AppState {
     pub fn new_empty() -> Self {
         Self {
+            activity_ms: AtomicU64::new(dev_session::now_ms() as u64),
             default_authoring: Mutex::default(),
             authoring: Mutex::default(),
             managed: None,
@@ -303,6 +314,7 @@ impl AppState {
         let startup_recovery_rebuild =
             restored_snapshot && hot_reload.reloads_logic() && logic_reload.is_some();
         let state = AppState {
+            activity_ms: AtomicU64::new(dev_session::now_ms() as u64),
             default_authoring: Mutex::default(),
             authoring: Mutex::default(),
             managed: None,
@@ -472,7 +484,7 @@ impl AppState {
             .lock()
             .unwrap()
             .get(&connection_id)
-            .is_some_and(|p| matches!(p.target.as_str(), "web" | "linux" | "windows"))
+            .is_some_and(|p| matches!(p.instance.target.as_str(), "web" | "linux" | "windows"))
         {
             return true;
         }
@@ -747,6 +759,11 @@ impl AppState {
         }
     }
 
+    fn record_activity(&self) {
+        self.activity_ms
+            .fetch_max(dev_session::now_ms() as u64, Ordering::Relaxed);
+    }
+
     fn install_live_revision_mutation<F>(&self, action: &str, mutation: F) -> Result<(), String>
     where
         F: FnOnce(&mut DebugRevisionCoordinator) -> Result<(), String>,
@@ -761,6 +778,9 @@ impl AppState {
             next_revisions.active_snapshot()?
         };
         let persistence = self.persist_active_restart_snapshot_locked(&next_revisions, action);
+        if next_revisions.active_stamp() != revisions.active_stamp() {
+            self.record_activity();
+        }
         *revisions = next_revisions;
         if let Some(response) = snapshot {
             for addr in previews.values() {
@@ -814,6 +834,9 @@ impl AppState {
         let committed = prepare(&mut next_revisions)?;
         let persistence =
             self.persist_active_restart_snapshot_locked(&next_revisions, "Pax template update");
+        if next_revisions.active_stamp() != revisions.active_stamp() {
+            self.record_activity();
+        }
         *revisions = next_revisions;
         if let Err(err) = persistence {
             self.invalidate_restart_snapshot_after_live_install("Pax template update", &err);
@@ -1372,13 +1395,18 @@ fn wait_for_native_logic_reload(
 #[get("/_pax/instances")]
 async fn project_instances(state: Data<AppState>) -> HttpResponse {
     let peers = state.peers.lock().unwrap();
-    HttpResponse::Ok().json(peers.values().collect::<Vec<_>>())
+    HttpResponse::Ok().json(peers.values().map(|peer| &peer.instance).collect::<Vec<_>>())
 }
 
 #[get("/_pax/server-id")]
 async fn project_server_id(state: web::Data<AppState>) -> HttpResponse {
     match state.dev_session.lock().unwrap().as_ref() {
-        Some(session) => HttpResponse::Ok().body(session.session_id.clone()),
+        Some(session) => HttpResponse::Ok()
+            .insert_header((
+                dev_session::ACTIVITY_HEADER,
+                state.activity_ms.load(Ordering::Relaxed).to_string(),
+            ))
+            .body(session.session_id.clone()),
         None => HttpResponse::NotFound().finish(),
     }
 }
@@ -1579,6 +1607,7 @@ fn serve(
                 state.revisions.lock().unwrap().active_manifest_clone(),
             ) {
                 let descriptor = dev_session::ProjectServer {
+                    activity_ms: None,
                     id: session.session_id.clone(),
                     project_root: root.canonicalize()?,
                     port,
@@ -1648,6 +1677,10 @@ fn serve(
                     web::post().to(defaults::handle),
                 )
                 .route(pax_message::authoring::ENDPOINT, web::post().to(authoring::handle))
+                .route(
+                    pax_message::authoring::CHECK_PREVIEW_ENDPOINT,
+                    web::post().to(project::check_preview),
+                )
                 .service(project_instances)
                 .service(project_server_id)
                 .service(web_socket)
@@ -1901,6 +1934,7 @@ struct AiMessage {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::Ordering;
     use super::revision::DebugRevisionCoordinator;
     use super::{
         decode_restart_manifest, handle_watcher_file_changed, request_logic_reload,
@@ -2243,6 +2277,7 @@ mod tests {
         assert!(state.active_websocket_client.lock().unwrap().is_none());
         let initial_stamp = state.revisions.lock().unwrap().active_stamp().unwrap();
 
+        state.activity_ms.store(0, Ordering::Relaxed);
         handle_watcher_file_changed(
             state.clone(),
             WatcherFileChanged {
@@ -2252,6 +2287,7 @@ mod tests {
         );
 
         let revisions = state.revisions.lock().unwrap();
+        assert!(state.activity_ms.load(Ordering::Relaxed) > 0);
         let updated_stamp = revisions.active_stamp().unwrap();
         assert_eq!(
             updated_stamp.logic_revision_id,

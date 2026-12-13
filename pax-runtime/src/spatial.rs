@@ -6,7 +6,7 @@ use pax_runtime_api::{Interpolatable, Window};
 use crate::{node_interface::NodeLocal, TransformAndBounds};
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum RetainedTransform {

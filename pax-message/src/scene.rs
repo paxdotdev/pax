@@ -32,6 +32,15 @@ pub struct SceneQuery {
     pub effect_anchor: Option<SceneNode>,
     /// Request the typed inspector rows as well as the current outlines.
     pub properties: bool,
+    /// Include the active component's mounted template hierarchy and snap candidates.
+    #[serde(default)]
+    pub hierarchy: bool,
+    /// Resolve candidate outlines only at the beginning of a gesture.
+    #[serde(default)]
+    pub snap_candidates: bool,
+    /// Temporary layout for one pointer gesture. Omit on the next query to restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transform_preview: Option<TransformPreview>,
     /// Transient numeric feedback for a literal on this occurrence. Disk edits use the design server.
     #[serde(default)]
     pub preview: Option<NumericPreview>,
@@ -74,6 +83,45 @@ pub struct SceneProperty {
 
 pub type Outline = Vec<[[f64; 2]; 2]>;
 
+/// Viewport corners in local top-left, top-right, bottom-right, bottom-left order.
+pub type SceneQuad = [[f64; 2]; 4];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TransformPreview {
+    pub occurrence: u32,
+    pub revision: usize,
+    /// The same length and angle literals that will be sent to the design server.
+    pub settings: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SceneRow {
+    pub node: SceneNode,
+    pub depth: usize,
+    pub quad: Option<SceneQuad>,
+}
+
+/// Geometry for editing the selected occurrence in its parent's layout space.
+/// Lengths carry both components as [pixels, percent] with 100 meaning 100%.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneGeometry {
+    pub quad: SceneQuad,
+    /// Parent after ancestor scrolling, padding and any container-assigned frame.
+    pub parent_quad: SceneQuad,
+    pub bounds: [f64; 2],
+    pub parent_bounds: [f64; 2],
+    pub x: Option<[f64; 2]>,
+    pub y: Option<[f64; 2]>,
+    pub width: Option<[f64; 2]>,
+    pub height: Option<[f64; 2]>,
+    pub anchor_x: Option<[f64; 2]>,
+    pub anchor_y: Option<[f64; 2]>,
+    /// Preserve the units of zero-valued x, y, width and height.
+    pub percent: [bool; 4],
+    pub rotate: f64,
+    pub rotate_unit: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SceneSnapshot {
     pub revision: usize,
@@ -87,4 +135,8 @@ pub struct SceneSnapshot {
     pub selection_outline: Outline,
     pub effects: Vec<SceneNode>,
     pub properties: Vec<SceneProperty>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hierarchy: Option<Vec<SceneRow>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geometry: Option<SceneGeometry>,
 }

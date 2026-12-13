@@ -32,6 +32,13 @@ Choose **Log** on the project row for the compiler output. After correcting
 the cause, choose **Retry Web** to rebuild on the same server. **Stop** ends
 the managed session and **Resume** starts it again.
 
+**Projects** lists sessions by their most recent run, successful build, or live
+template edit. Older dev servers report live edits through connected previews.
+Opening a browser tab or reading the log keeps the order stable.
+A managed `pax-cli run --bg` appears here automatically. **Find servers** can
+attach a separately launched Pax dev server. A static HTTP server serving a
+release build has no Pax development session to discover.
+
 Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
 can take a small frame from a visible Mac preview in **Play**, or from a visible
 Web preview built with thumbnail support. Opening a preview or applying an
@@ -41,8 +48,18 @@ after you stop the server or reopen Portal. A project with no capture shows
 its initial. Browsing these images reads the local cache.
 
 Choose **Design** in the project tab. Source editing uses the project's
-designtime build and design server. When opening an older framework worktree,
-update its Pax dependencies and CLI to a revision that supports `@defaults`.
+designtime build and design server. If **Layers** shows **Preview update
+needed**, Portal asks the managed server to check the project's dependencies.
+An older runtime may still provide selection outlines and properties.
+If it lacks support for Layers and transform handles, update the project's
+Pax dependencies. Portal uses the versions the project selects. If the server
+itself predates these checks, update its CLI and restart that session once.
+
+You can keep working in the last successful Mac preview during a rebuild.
+Choose **Show build output** to follow it. On success, the guest app starts
+with fresh state in the same tab. Portal keeps **Play** or **Design** active
+and tries to restore the component and selection from the template.
+
 The breadcrumb shows the active component. With nothing selected, **Component
 defaults** edits that component’s top-level `@defaults`. Double-click a component
 to enter its definition. In a property cell, enter a literal such as `0.40` or
@@ -55,6 +72,54 @@ tag. **Reset** removes the assignment so the instance inherits its value again.
 Both editors support **Undo**. A saved file-backed Pax template reloads in
 connected development previews. Changes to an inline template or a primitive’s
 Rust property declaration take effect after a rebuild.
+
+**Moving and resizing in Design mode**
+
+Click an element on the canvas or in **Layers**. The tree shows mounted
+elements in the active component. Expand a parent to reach an element hidden
+behind another. Double-click a component to enter it, or use **Back** to return.
+Toggle **Layers** to make more room for the canvas.
+
+In the GPU preview of Increment Cube, click the cube once in **Play** and
+switch to **Design**. Double-click the cube to enter `IncrementCube`. Clicking
+the number selects the face's `Text` element. Choose `#cube` in **Layers** to
+resize the whole cuboid. When the cube faces away from you, dragging its
+right handle still keeps the left edge in place. This example also embeds
+`increment.pax` in Rust for the website's source viewer, so saving an edit
+triggers a [rebuild](#hot-reloading) and can reset the counter.
+
+| Gesture | Result |
+| --- | --- |
+| Drag an element | Move it. Hold Shift to lock the dominant axis. |
+| Drag a square handle | Resize an edge or corner. Hold Shift to keep the aspect ratio. |
+| Drag the round handle | Rotate around the Pax anchor. Hold Shift for 45° steps. |
+| Option-drag an element | Leave the original in place and preview a copy as an outline. |
+| Option-drag a resize handle | Resize around the element’s anchor. |
+| Command-click an element | Duplicate the element and its children. |
+| Hold Command while dragging | Temporarily disable alignment snapping. |
+| Press Escape during a drag | Cancel without writing to disk. |
+
+Guides show alignments with nearby edges and centers. Releasing the pointer
+saves one edit in the containing template. **Undo** reverses the whole gesture.
+For example, dragging a rectangle with `x=50%` and `y=20px` keeps the
+horizontal position in percent and the vertical position in pixels. An
+omitted position usually becomes a percentage. A full-size child without an
+explicit anchor uses pixels so it can move.
+
+Command-click normally offsets the copy slightly. If a formula controls
+either position, Portal keeps the binding and the copy can cover the
+original. Use **Layers** to select between them.
+
+This edits one template element at a time. Use the property cell to change a
+formula. A drag leaves the binding intact. If the file changes during a drag,
+Portal cancels the gesture so you can retry against the updated preview.
+Moving within a Stacker keeps the element in its current cell. Use the
+inspector for elements with an additional `transform` chain or perspective.
+
+A repeated element shares its authored settings with every occurrence.
+After a reload, if Portal cannot identify the occurrence you entered, it
+returns to the containing component. Double-click the row in **Layers**
+to enter it again.
 
 The local design server accepts JSON `POST` requests at
 `/_pax/authoring/defaults`. A local client reads the server's grant from
@@ -84,9 +149,16 @@ definitions after rebuilding.
 Development `pax-cli run` sessions reload `.pax` templates by default. Rust
 changes, including inline templates in `.rs` files, require a rebuild.
 
-Pax Process Host watches Rust saves and rebuilds active Web and native
-previews on supported workstations. With `--fg`, rebuild and restart the
-native app yourself, or refresh the browser after rebuilding a Web app.
+Open the same managed Web preview in two tabs. Save a compatible layout
+edit in a `.pax` file and both tabs update in place, each keeping its own
+runtime state. If you add a handler that needs compilation, the tabs keep
+showing the last successful build until the new Web build succeeds. Each
+connected tab then reloads the page, starts with fresh runtime state and
+resumes receiving template edits.
+
+Pax Process Host also rebuilds active native previews after Rust saves.
+With `--fg`, rebuild and restart the native app yourself, or refresh the
+browser after rebuilding a Web app.
 Direct native `cargo run` does not start the template-reload server.
 
 | Mode | Saved `.pax` changes |
@@ -335,8 +407,13 @@ Managed previews use the optimized development profile. You can also select
 code while retaining development checks, template reload and inspection.
 Output goes under `.pax/build/optimized-dev/`. Use `--release` for a shipping build with a baked program.
 
-The managed server rebuilds after Rust saves. Failed builds leave the last
-good preview available. Compatible template saves reach connected runtimes
+The managed server rebuilds after Rust saves, including changes in local
+Cargo path dependencies. It also watches package and workspace manifests
+and lockfiles. For example, if a project uses a local `pax-kit`, updating
+that checkout's `pax-runtime` sources can refresh the running previews even
+when the crate version stays the same. Updating the CLI itself still requires
+restarting the server. Failed builds leave the last good preview available.
+Compatible template saves reach connected runtimes
 without a Rust rebuild and preserve each runtime's state within the
 [reload boundaries](#target-support-and-restart-boundaries).
 A native preview launched separately with `--fg` needs relaunching after a

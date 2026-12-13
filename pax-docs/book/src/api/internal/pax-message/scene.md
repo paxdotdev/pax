@@ -7,6 +7,56 @@ Coordinates are logical points relative to the guest viewport. Occurrence IDs
 belong to this mounted runtime. Authored identities belong to its manifest.
 
 ## Structs
+### `SceneGeometry`
+Geometry for editing the selected occurrence in its parent's layout space.
+Lengths carry both components as [pixels, percent] with 100 meaning 100%.
+
+#### Properties
+##### `quad`
+Type: [`SceneQuad`](../../../api/internal/pax-message/scene.md#scenequad)
+
+##### `parent_quad`
+Type: [`SceneQuad`](../../../api/internal/pax-message/scene.md#scenequad)
+
+Parent after ancestor scrolling, padding and any container-assigned frame.
+
+##### `bounds`
+Type: [`f64`; 2]
+
+##### `parent_bounds`
+Type: [`f64`; 2]
+
+##### `x`
+Type: `Option`<[`f64`; 2]>
+
+##### `y`
+Type: `Option`<[`f64`; 2]>
+
+##### `width`
+Type: `Option`<[`f64`; 2]>
+
+##### `height`
+Type: `Option`<[`f64`; 2]>
+
+##### `anchor_x`
+Type: `Option`<[`f64`; 2]>
+
+##### `anchor_y`
+Type: `Option`<[`f64`; 2]>
+
+##### `percent`
+Type: [`bool`; 4]
+
+Preserve the units of zero-valued x, y, width and height.
+
+##### `rotate`
+Type: `f64`
+
+##### `rotate_unit`
+Type: `String`
+
+---
+
 ### `SceneNode`
 #### Properties
 ##### `component`
@@ -54,7 +104,35 @@ Type: `bool`
 
 Request the typed inspector rows as well as the current outlines.
 
+##### `hierarchy`
+Type: `bool`
+
+Include the active component's mounted template hierarchy and snap candidates.
+
+##### `snap_candidates`
+Type: `bool`
+
+Resolve candidate outlines only at the beginning of a gesture.
+
+##### `transform_preview`
+Type: `Option`<[`TransformPreview`](../../../api/internal/pax-message/scene.md#transformpreview)>
+
+Temporary layout for one pointer gesture. Omit on the next query to restore.
+
 ##### `preview`
 Type: `Option`<`NumericPreview`>
 
 Transient numeric feedback for a literal on this occurrence. Disk edits use the design server.
+
+---
+
+### `TransformPreview`
+#### Properties
+##### `settings`
+Type: `Vec`<(`String`, `String`)>
+
+The same length and angle literals that will be sent to the design server.
+
+## Type Aliases
+### `SceneQuad`
+Viewport corners in local top-left, top-right, bottom-right, bottom-left order.

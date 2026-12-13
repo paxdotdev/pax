@@ -384,6 +384,11 @@ pub fn apply_designtime_userland_reload(
     // A chassis may poll the design transport between ticks. Rebinding a
     // retained root and its shared properties needs its owning graph here.
     let _graph = engine.runtime_context.property_graph.enter();
+    // A partial reload can leave the dragged occurrence mounted. Restore its
+    // pre-gesture layout before any replacement bindings take ownership.
+    if let Some(preview) = engine.runtime_context.design_preview.borrow_mut().take() {
+        preview.restore();
+    }
     let reload_queue = designtime_manager.borrow_mut().take_reload_queue();
     for reload_type in reload_queue {
         match reload_type {

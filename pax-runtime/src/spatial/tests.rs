@@ -188,7 +188,7 @@ impl InstanceNode for Surface {
     }
 }
 
-fn fixture() -> (
+pub(crate) fn fixture() -> (
     PaxEngine,
     Rc<ExpandedNode>,
     Rc<ExpandedNode>,

@@ -1,4 +1,6 @@
-use crate::design_server::{resume_deferred_logic_reload, schedule_logic_reload, AppState};
+use crate::design_server::{
+    resume_deferred_logic_reload, schedule_logic_reload, AppState, ProjectPeer,
+};
 use crate::dev_session::{
     self, session_request_dir, session_response_dir, write_registered_session, DevCapture,
     DevInspectTreeResponse, DevLogsRequest, DevLogsResponse, DevLookRequest, DevLookResponse,
@@ -229,7 +231,7 @@ impl PrivilegedAgentWebSocket {
         // A reconnect retains the runtime identity. An old socket can no longer
         // consume its mailbox or remove the replacement's registration on close.
         peers.retain(|id, p| {
-            if p.id == instance.id && *id != connection {
+            if p.instance.id == instance.id && *id != connection {
                 subscribers.remove(id);
                 false
             } else {
@@ -237,8 +239,9 @@ impl PrivilegedAgentWebSocket {
             }
         });
         if let Some(old) = peers.get(&connection) {
-            instance.applied = old.applied.clone();
+            instance.applied = old.instance.applied.clone();
         }
+        let addr = ctx.address();
         if instance.rejection.is_none() {
             let response = match current {
                 Some(stamp) if Some(&stamp) == mounted.as_ref() => {
@@ -248,10 +251,12 @@ impl PrivilegedAgentWebSocket {
             };
             if let Some(message) = response {
                 send_agent_message_in_context(ctx, message);
-                subscribers.insert(connection, ctx.address());
+                subscribers.insert(connection, addr.clone());
             }
+        } else {
+            subscribers.remove(&connection);
         }
-        peers.insert(connection, instance);
+        peers.insert(connection, ProjectPeer { instance, addr });
         drop(subscribers);
         drop(peers);
         drop(revisions);
@@ -740,9 +745,9 @@ impl StreamHandler<Result<ws::Message, ws::ProtocolError>> for PrivilegedAgentWe
                         .get_mut(&self.connection_id.unwrap())
                     {
                         if error.is_none() {
-                            p.applied = Some(revision.clone());
+                            p.instance.applied = Some(revision.clone());
                         }
-                        p.rejection = error.clone();
+                        p.instance.rejection = error.clone();
                     }
                     return;
                 }
@@ -1844,7 +1849,7 @@ mod tests {
     use futures_util::{SinkExt, StreamExt};
     use pax_designtime::messages::{
         ActivateAppRevision, AgentMessage, DebugArtifact, DebugLogicExecutionMode,
-        LoadManifestRequest, PrepareAppRevision,
+        LoadManifestRequest, PrepareAppRevision, RevisionStamp, UpdateTemplateRequest,
     };
     use pax_manifest::{
         ComponentDefinition, ComponentTemplate, PaxManifest, SettingsBlockElement, TypeId,
@@ -1857,17 +1862,13 @@ mod tests {
     };
     use tempfile::tempdir;
 
-    #[actix_web::test]
-    async fn preview_joins_current_template_without_replacing_browser() {
-        let manifest = basic_manifest("Example");
-        let component = manifest.main_component_type_id.clone();
-        let dir = tempdir().unwrap();
+    fn preview_state(dir: &Path, manifest: PaxManifest, session_id: &str) -> Data<AppState> {
         let session = crate::dev_session::DevSession {
-            session_id: "preview-test".into(),
+            session_id: session_id.into(),
             platform: "web".into(),
             designtime: true,
             project_root: None,
-            session_dir: Some(dir.path().into()),
+            session_dir: Some(dir.into()),
             app_pid: None,
             design_server_addr: None,
             control_kind: "filesystem".into(),
@@ -1875,7 +1876,7 @@ mod tests {
             started_at_ms: 0,
             last_seen_ms: 0,
         };
-        let state = Data::new(
+        Data::new(
             AppState::new(
                 PathBuf::new(),
                 PathBuf::new(),
@@ -1887,7 +1888,55 @@ mod tests {
                 None,
             )
             .unwrap(),
-        );
+        )
+    }
+
+    fn commit_preview_edit(
+        state: &AppState,
+        component: &TypeId,
+        stamp: &RevisionStamp,
+    ) -> RevisionStamp {
+        state
+            .commit_template_update_and_route(
+                stamp,
+                None,
+                UpdateTemplateRequest {
+                    revision: stamp.clone(),
+                    defaults: Vec::new(),
+                    type_id: component.clone(),
+                    new_template: ComponentTemplate::new(component.clone(), None),
+                    settings_block: vec![],
+                    timelines: vec![],
+                    camera: None,
+                },
+            )
+            .unwrap()
+            .revision
+    }
+
+    fn binary(message: AgentMessage) -> awc::ws::Message {
+        awc::ws::Message::Binary(rmp_serde::to_vec(&message).unwrap().into())
+    }
+
+    fn preview_hello() -> awc::ws::Message {
+        binary(AgentMessage::LoadManifestRequest(LoadManifestRequest {
+            active_revision: None,
+        }))
+    }
+
+    fn preview_message<E>(frame: Option<Result<awc::ws::Frame, E>>) -> AgentMessage {
+        match frame {
+            Some(Ok(awc::ws::Frame::Binary(data))) => from_slice(&data).unwrap(),
+            _ => panic!("expected a binary Pax message"),
+        }
+    }
+
+    #[actix_web::test]
+    async fn preview_joins_current_template_without_replacing_browser() {
+        let manifest = basic_manifest("Example");
+        let component = manifest.main_component_type_id.clone();
+        let dir = tempdir().unwrap();
+        let state = preview_state(dir.path(), manifest, "preview-test");
         let copy = state.clone();
         let srv = actix_test::start(move || App::new().app_data(copy.clone()).service(web_socket));
         let client = awc::Client::new();
@@ -1897,66 +1946,31 @@ mod tests {
             .await
             .is_err());
         let (_, mut browser) = client.ws(srv.url("/ws")).connect().await.unwrap();
-        let hello = || {
-            awc::ws::Message::Binary(
-                rmp_serde::to_vec(&AgentMessage::LoadManifestRequest(LoadManifestRequest {
-                    active_revision: None,
-                }))
-                .unwrap()
-                .into(),
-            )
-        };
-        browser.send(hello()).await.unwrap();
-        let next = |frame| match frame {
-            Some(Ok(awc::ws::Frame::Binary(data))) => from_slice::<AgentMessage>(&data).unwrap(),
-            _ => panic!("expected a binary Pax message"),
-        };
-        let AgentMessage::LoadManifestResponse(initial) = next(browser.next().await) else {
+        browser.send(preview_hello()).await.unwrap();
+        let AgentMessage::LoadManifestResponse(initial) = preview_message(browser.next().await)
+        else {
             panic!("missing browser snapshot")
         };
-        let commit = |stamp: &pax_designtime::messages::RevisionStamp| {
-            state
-                .commit_template_update_and_route(
-                    stamp,
-                    None,
-                    pax_designtime::messages::UpdateTemplateRequest {
-                        revision: stamp.clone(),
-                        defaults: Vec::new(),
-                        type_id: component.clone(),
-                        new_template: ComponentTemplate::new(component.clone(), None),
-                        settings_block: vec![],
-                        timelines: vec![],
-                        camera: None,
-                    },
-                )
-                .unwrap()
-                .revision
-        };
+        let commit = |stamp: &RevisionStamp| commit_preview_edit(&state, &component, stamp);
         let first = commit(&initial.revision);
         assert!(
-            matches!(next(browser.next().await), AgentMessage::UpdateTemplateRequest(update) if update.revision == first)
+            matches!(preview_message(browser.next().await), AgentMessage::UpdateTemplateRequest(update) if update.revision == first)
         );
         let (_, mut native) = client
             .ws(srv.url("/ws?preview=preview-test"))
             .connect()
             .await
             .unwrap();
-        native.send(hello()).await.unwrap();
+        native.send(preview_hello()).await.unwrap();
         assert!(
-            matches!(next(native.next().await), AgentMessage::LoadManifestResponse(snapshot) if snapshot.revision == first)
+            matches!(preview_message(native.next().await), AgentMessage::LoadManifestResponse(snapshot) if snapshot.revision == first)
         );
         let (_, mut second_tab) = client.ws(srv.url("/ws")).connect().await.unwrap();
-        let mounted = |stamp| {
-            awc::ws::Message::Binary(
-                rmp_serde::to_vec(&AgentMessage::MountedTemplateRevision(stamp))
-                    .unwrap()
-                    .into(),
-            )
-        };
+        let mounted = |stamp| binary(AgentMessage::MountedTemplateRevision(stamp));
         second_tab.send(mounted(first.clone())).await.unwrap();
-        second_tab.send(hello()).await.unwrap();
+        second_tab.send(preview_hello()).await.unwrap();
         assert!(
-            matches!(next(second_tab.next().await), AgentMessage::TemplateRevisionConfirmed(s) if s == first)
+            matches!(preview_message(second_tab.next().await), AgentMessage::TemplateRevisionConfirmed(s) if s == first)
         );
         let second = commit(&first);
         for frame in [
@@ -1965,22 +1979,102 @@ mod tests {
             native.next().await,
         ] {
             assert!(
-                matches!(next(frame), AgentMessage::UpdateTemplateRequest(update) if update.revision == second)
+                matches!(preview_message(frame), AgentMessage::UpdateTemplateRequest(update) if update.revision == second)
             );
         }
         browser.close().await.unwrap();
         let third = commit(&second);
         for frame in [second_tab.next().await, native.next().await] {
             assert!(
-                matches!(next(frame), AgentMessage::UpdateTemplateRequest(update) if update.revision == third)
+                matches!(preview_message(frame), AgentMessage::UpdateTemplateRequest(update) if update.revision == third)
             );
         }
         let (_, mut late) = client.ws(srv.url("/ws")).connect().await.unwrap();
         late.send(mounted(first)).await.unwrap();
-        late.send(hello()).await.unwrap();
+        late.send(preview_hello()).await.unwrap();
         assert!(
-            matches!(next(late.next().await), AgentMessage::LoadManifestResponse(s) if s.revision == third)
+            matches!(preview_message(late.next().await), AgentMessage::LoadManifestResponse(s) if s.revision == third)
         );
+    }
+
+    #[actix_web::test]
+    async fn web_tabs_resume_template_updates_after_abi_changing_rebuild() {
+        use crate::design_server::revision::DebugRevisionCoordinator;
+        use crate::dev_session::cartridge_abi;
+        use tokio::time::{timeout, Duration};
+
+        let dir = tempdir().unwrap();
+        let manifest = basic_manifest("Example");
+        let component = manifest.main_component_type_id.clone();
+        let initial_abi = cartridge_abi(&manifest).unwrap();
+        let state = preview_state(dir.path(), manifest.clone(), "web-rebuild-test");
+        let copy = state.clone();
+        let srv = actix_test::start(move || App::new().app_data(copy.clone()).service(web_socket));
+        let client = awc::Client::new();
+        let (_, mut native) = client
+            .ws(srv.url("/ws?preview=web-rebuild-test"))
+            .connect()
+            .await
+            .unwrap();
+        native.send(preview_hello()).await.unwrap();
+        assert!(matches!(
+            preview_message(native.next().await),
+            AgentMessage::LoadManifestResponse(_)
+        ));
+
+        let mut rebuilt = manifest;
+        for (id, mut extra) in basic_manifest("Extra").components {
+            extra.is_main_component = false;
+            rebuilt.components.insert(id, extra);
+        }
+        let new_abi = cartridge_abi(&rebuilt).unwrap();
+        assert_ne!(initial_abi, new_abi);
+        for (generation, abi) in [(1, &initial_abi), (2, &new_abi)] {
+            let stamp = state.revisions.lock().unwrap().active_stamp().unwrap();
+            let mut tabs = Vec::new();
+            for index in 0..2 {
+                let (_, mut tab) = client.ws(srv.url("/ws")).connect().await.unwrap();
+                tab.send(binary(AgentMessage::RuntimeHello {
+                    runtime: format!("{generation:016x}{index:016x}"),
+                    cartridge_abi: abi.clone(),
+                    capabilities: vec!["template_reload".into()],
+                }))
+                .await
+                .unwrap();
+                tab.send(preview_hello()).await.unwrap();
+                assert!(matches!(preview_message(tab.next().await),
+                    AgentMessage::LoadManifestResponse(s) if s.revision == stamp));
+                tabs.push(tab);
+            }
+            let edited = commit_preview_edit(&state, &component, &stamp);
+            for tab in &mut tabs {
+                assert!(matches!(preview_message(tab.next().await),
+                    AgentMessage::UpdateTemplateRequest(u) if u.revision == edited));
+            }
+            if generation == 1 {
+                assert!(matches!(preview_message(native.next().await),
+                    AgentMessage::UpdateTemplateRequest(u) if u.revision == edited));
+                // A native build can advance the project while Web is still retrying.
+                state.replace_project_revision(
+                    DebugRevisionCoordinator::new("rebuilt".into(), rebuilt.clone()),
+                    Some(&new_abi),
+                );
+                assert!(state.template_previews.lock().unwrap().is_empty());
+                state.reload_web_clients();
+                for tab in &mut tabs {
+                    let frame = timeout(Duration::from_secs(2), tab.next())
+                        .await
+                        .expect("incompatible Web tab missed ReloadPage");
+                    assert!(matches!(preview_message(frame), AgentMessage::ReloadPage));
+                }
+            }
+            for mut tab in tabs {
+                tab.close().await.unwrap();
+            }
+        }
+        assert!(timeout(Duration::from_millis(100), native.next())
+            .await
+            .is_err());
     }
 
     #[actix_web::test]

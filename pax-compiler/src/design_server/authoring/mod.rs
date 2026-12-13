@@ -1,4 +1,4 @@
-//! Revision-checked edits of a single authored setting or wrapping element.
+//! Revision-checked transactions on an authored template instance.
 mod source;
 #[cfg(test)]
 mod tests;
@@ -6,7 +6,7 @@ use super::{websocket, AppState};
 use actix_web::{web, HttpRequest, HttpResponse};
 use pax_manifest::{ComponentTemplate, PaxManifest, TemplateNodeId, ValueDefinition};
 use pax_message::authoring::{self, Change, ComponentHints, Reply, Request, Target};
-use source::{fingerprint, Edit};
+use source::{fingerprint, Patch};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fs,
@@ -24,7 +24,7 @@ struct Record {
     id: String,
     request_hash: String,
     reply: Reply,
-    inverse: Option<(PathBuf, String, Edit)>,
+    inverse: Option<(PathBuf, String, Patch)>,
 }
 
 impl Authoring {
@@ -192,6 +192,44 @@ fn document<'a>(
     })
 }
 
+// A write can reach disk before the watcher updates the preview. Even the same
+// tag at the same offset may now be a sibling with a different subtree.
+fn checked_template(
+    project: &Path,
+    manifest: &PaxManifest,
+    doc: &Document<'_>,
+) -> Result<ComponentTemplate, String> {
+    let path = doc.path.to_str().ok_or("Unsupported source path")?;
+    let update = websocket::parse_pax_source_update(manifest, path, &doc.text, project)?;
+    let normalized = |component: &pax_manifest::ComponentDefinition| {
+        let mut template = pax_manifest::program_ir::ProgramComponent::from(component)
+            .template
+            .ok_or("Missing component template")?;
+        // Program IR strips token positions but retains the tag locations.
+        // Formatting alone can shift those, so edit using the fresh parse.
+        for node in template.get_nodes_mut() {
+            node.selector_info.source_location = None;
+        }
+        serde_json::to_value(template).map_err(|e| e.to_string())
+    };
+    let mounted = &manifest.components[doc.owner];
+    let mut disk = mounted.clone();
+    disk.template = Some(update.new_template);
+    if normalized(mounted)? != normalized(&disk)? {
+        return Err(
+            "The file changed before the preview reloaded. Select the instance again.".into(),
+        );
+    }
+    Ok(disk.template.unwrap())
+}
+
+fn parse_value(value: &str) -> Result<ValueDefinition, String> {
+    std::panic::catch_unwind(|| pax_manifest::utils::parse_value(value))
+        .map_err(|_| "Invalid Pax value")?
+        .map_err(|_| "Enter a valid Pax literal or start a formula with =.")?
+        .ok_or_else(|| "Empty value".into())
+}
+
 pub(super) fn entry(
     raw: &str,
     ty: &str,
@@ -234,10 +272,7 @@ pub(super) fn entry(
     } else {
         raw.to_string()
     };
-    let parsed = std::panic::catch_unwind(|| pax_manifest::utils::parse_value(&value))
-        .map_err(|_| "Invalid Pax value")?
-        .map_err(|_| "Enter a valid Pax literal or start a formula with =.")?
-        .ok_or("Empty value")?;
+    let parsed = parse_value(&value)?;
     if raw.starts_with('=') {
         if !matches!(
             parsed,
@@ -282,6 +317,88 @@ pub(super) fn entry(
         }
     }
     Ok(value)
+}
+
+fn transform(
+    tag: &source::Tag,
+    settings: &BTreeMap<String, String>,
+    duplicate: bool,
+    config: &ComponentHints,
+) -> Result<Patch, String> {
+    use pax_manifest::pax_runtime_api::{PaxValue, Rotation, Size};
+    use ValueDefinition::LiteralValue;
+    if settings.is_empty() && !duplicate {
+        return Err("A transform needs at least one setting.".into());
+    }
+    let inline = tag.settings();
+    let mut edits = Vec::new();
+    for (name, value) in settings {
+        if !matches!(name.as_str(), "x" | "y" | "width" | "height" | "rotate") {
+            return Err(format!("A transform cannot change {name}."));
+        }
+        let hint = config.properties.get(name);
+        if hint.is_some_and(|h| h.hidden) {
+            return Err("The author has hidden this property.".into());
+        }
+        if inline
+            .get(name)
+            .is_some_and(|v| !matches!(parse_value(v), Ok(LiteralValue(_))))
+        {
+            return Err(format!(
+                "{name} is bound to a formula. Edit it in the inspector."
+            ));
+        }
+        let value = value.trim();
+        let number = match parse_value(value)? {
+            LiteralValue(PaxValue::Percent(n)) => n.0,
+            LiteralValue(PaxValue::Size(Size::Pixels(n))) if name != "rotate" => n,
+            LiteralValue(PaxValue::Rotation(Rotation::Degrees(n) | Rotation::Radians(n)))
+                if name == "rotate" =>
+            {
+                n
+            }
+            _ => return Err(format!("Invalid transform literal for {name}.")),
+        }
+        .to_float();
+        if !number.is_finite()
+            || hint.is_some_and(|h| {
+                h.min.is_some_and(|min| number < min)
+                    || h.max.is_some_and(|max| number > max)
+                    || !h.choices.is_empty() && !h.choices.iter().any(|c| c == value)
+            })
+        {
+            return Err(format!(
+                "The value for {name} is outside the declared range."
+            ));
+        }
+        edits.push(tag.setting(name, value.to_owned())?);
+    }
+    tag.transform(edits, duplicate)
+}
+
+// Use the new parser's node identity. Template IDs are local to one template
+// and the source may contain several indistinguishable siblings.
+fn selection_at(
+    template: &ComponentTemplate,
+    text: &str,
+    offset: usize,
+) -> Result<(usize, String), String> {
+    let (line, column) = pax_language::Span::new(text, offset, offset)
+        .ok_or("Invalid selection position.")?
+        .start_pos()
+        .line_col();
+    template
+        .get_ids()
+        .into_iter()
+        .find_map(|id| {
+            let node = template.get_node(id)?;
+            let location = node.selector_info.source_location.as_ref()?;
+            if location.start_line_col != (line - 1, column - 1) {
+                return None;
+            }
+            Some((id.as_usize(), node.type_id.get_pascal_identifier()?))
+        })
+        .ok_or_else(|| "The transformed instance has no source position.".into())
 }
 
 fn check_formula_scope(
@@ -380,7 +497,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
         .unwrap()
         .active_manifest_snapshot()
         .ok_or("The project manifest is not ready.")?;
-    let (path, text, edit) = match &request {
+    let (path, text, patch) = match &request {
         Request::Describe { target } | Request::Commit { target, .. } => {
             if stamp.logic_revision_id != target.stamp.logic
                 || stamp.template_version != target.stamp.version
@@ -388,10 +505,19 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                 return Err("The project has a newer revision. Select the instance again.".into());
             }
             let doc = document(&root, &manifest, target)?;
-            let node = doc
-                .template
+            let version = fingerprint(&doc.text);
+            if let Request::Commit { source_version, .. } = &request {
+                if *source_version != version {
+                    return Err(
+                        "The file changed since this edit began. Your draft has not been saved."
+                            .into(),
+                    );
+                }
+            }
+            let template = checked_template(&root, &manifest, &doc)?;
+            let node = template
                 .get_node(&TemplateNodeId::build(target.node))
-                .unwrap();
+                .ok_or("The selected instance has changed.")?;
             let location = node
                 .selector_info
                 .source_location
@@ -419,14 +545,9 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                 .cloned()
                 .collect();
             let config = hints.remove(&target.kind).unwrap_or_default();
-            let Request::Commit {
-                source_version,
-                change,
-                ..
-            } = &request
-            else {
+            let Request::Commit { change, .. } = &request else {
                 return Ok(Reply::Described {
-                    source_version: fingerprint(&doc.text),
+                    source_version: version,
                     inline_settings: tag.settings(),
                     body_property: node.body_property.clone(),
                     hints: config.properties,
@@ -434,12 +555,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                     effects,
                 });
             };
-            if &fingerprint(&doc.text) != source_version {
-                return Err(
-                    "The file changed since this edit began. Your draft has not been saved.".into(),
-                );
-            }
-            let edit = match change {
+            let patch = match change {
                 Change::Set { property, .. } | Change::Remove { property } => {
                     let prop = manifest
                         .get_all_component_property_definitions(doc.kind)
@@ -475,9 +591,9 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                                 &prop.type_id,
                             )?;
                         }
-                        tag.setting(property, value)?
+                        Patch::single(tag.setting(property, value)?)
                     } else {
-                        tag.remove(property, &doc.text)?
+                        Patch::single(tag.remove(property, &doc.text)?)
                     }
                 }
                 Change::Wrap { effect } => {
@@ -487,10 +603,14 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                             target.kind
                         ));
                     }
-                    tag.wrap(&doc.text, effect)
+                    Patch::single(tag.wrap(&doc.text, effect))
                 }
+                Change::Transform {
+                    settings,
+                    duplicate,
+                } => transform(&tag, settings, *duplicate, &config)?,
             };
-            (doc.path, doc.text, edit)
+            (doc.path, doc.text, patch)
         }
         Request::Undo { edit: previous, .. } => {
             let (path, version, inverse) = ledger
@@ -505,23 +625,20 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                     "The file changed after this edit. Undo would overwrite those changes.".into(),
                 );
             }
-            (
-                path.clone(),
-                text,
-                Edit {
-                    range: inverse.range.clone(),
-                    replacement: inverse.replacement.clone(),
-                },
-            )
+            (path.clone(), text, inverse.clone())
         }
     };
-    let mut next = text.clone();
-    next.replace_range(edit.range.clone(), &edit.replacement);
+    let (next, reverse) = patch.apply(&text)?;
     let id = id.expect("mutation has an operation id");
     let changed = next != text;
+    let mut selection = None;
     let inverse = if changed {
         let path_str = path.to_str().ok_or("Unsupported source path")?;
         let update = websocket::parse_pax_source_update(&manifest, path_str, &next, &root)?;
+        let selected = reverse
+            .selection
+            .map(|offset| selection_at(&update.new_template, &next, offset))
+            .transpose()?;
         let mut staged =
             NamedTempFile::new_in(path.parent().unwrap()).map_err(|e| e.to_string())?;
         staged
@@ -536,7 +653,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
             .write_all(next.as_bytes())
             .and_then(|_| staged.as_file().sync_all())
             .map_err(|e| e.to_string())?;
-        state.commit_template_transaction(|revisions| {
+        let committed = state.commit_template_transaction(|revisions| {
             let generation = revisions.record_pax_source(path_str.to_owned(), next.clone());
             let committed =
                 revisions.commit_template_update(&stamp, Some((path_str, generation)), update)?;
@@ -550,15 +667,25 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
             }
             Ok(committed)
         })?;
-        Some((
-            path,
-            fingerprint(&next),
-            Edit {
-                range: edit.range.start..edit.range.start + edit.replacement.len(),
-                replacement: text[edit.range].to_string(),
+        selection = selected.map(|(node, kind)| Target {
+            owner: committed.type_id.to_string(),
+            node,
+            kind,
+            stamp: authoring::SourceStamp {
+                logic: committed.revision.logic_revision_id,
+                version: committed.revision.template_version,
             },
-        ))
+        });
+        Some((path, fingerprint(&next), reverse))
     } else {
+        if let Request::Commit {
+            target,
+            change: Change::Transform { .. },
+            ..
+        } = &request
+        {
+            selection = Some(target.clone());
+        }
         None
     };
     if let Request::Undo { edit, .. } = &request {
@@ -569,6 +696,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
     let can_undo = changed && matches!(request, Request::Commit { .. });
     let reply = Reply::Saved {
         edit: can_undo.then(|| id.clone()),
+        selection,
     };
     if ledger.history.len() >= 128 {
         ledger.history.pop_front();

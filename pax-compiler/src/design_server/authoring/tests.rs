@@ -28,7 +28,10 @@ fn fixture(root: &Path, original: &str) -> (web::Data<AppState>, PathBuf) {
     let update =
         websocket::parse_pax_source_update(&manifest, file.to_str().unwrap(), original, root)
             .unwrap();
-    manifest.components.get_mut(&owner).unwrap().template = Some(update.new_template);
+    let component = manifest.components.get_mut(&owner).unwrap();
+    component.template = Some(update.new_template);
+    component.settings = Some(update.settings_block);
+    component.timelines = update.timelines;
     let state = AppState::new(
         PathBuf::new(),
         root.to_owned(),
@@ -64,7 +67,17 @@ fn target(state: &AppState) -> Target {
     }
 }
 fn commit(state: &web::Data<AppState>, id: &str, raw: &str) -> Request {
-    let target = target(state);
+    change(
+        state,
+        id,
+        target(state),
+        Change::Set {
+            property: "density".into(),
+            entry: raw.into(),
+        },
+    )
+}
+fn change(state: &web::Data<AppState>, id: &str, target: Target, change: Change) -> Request {
     let Reply::Described { source_version, .. } = transact(
         state,
         Request::Describe {
@@ -78,12 +91,302 @@ fn commit(state: &web::Data<AppState>, id: &str, raw: &str) -> Request {
         id: id.to_owned(),
         target,
         source_version,
-        change: Change::Set {
-            property: "density".into(),
-            entry: raw.into(),
-        },
+        change,
     }
 }
+
+fn gesture(settings: &[(&str, &str)], duplicate: bool) -> Change {
+    Change::Transform {
+        settings: settings
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+        duplicate,
+    }
+}
+
+fn saved_selection(state: &web::Data<AppState>, request: Request) -> Target {
+    let Reply::Saved {
+        selection: Some(selected),
+        ..
+    } = transact(state, request).unwrap()
+    else {
+        panic!("missing gesture selection")
+    };
+    assert_eq!(selected.stamp, target(state).stamp);
+    selected
+}
+
+#[test]
+fn a_sibling_swap_before_describe_cannot_retarget_an_edit() {
+    for (first, second) in [
+        ("<Group id=one/>", "<Group id=two/>"),
+        ("<Group x=10px/>", "<Group x=20px/>"),
+        (
+            "<Group><Group x=10px/></Group>",
+            "<Group><Group x=20px/></Group>",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, path) = fixture(dir.path(), &format!("{first}\n{second}\n"));
+        let selected = target(&state);
+        let swapped = format!("{second}\n{first}\n");
+        fs::write(&path, &swapped).unwrap();
+        for request in [
+            Request::Describe {
+                target: selected.clone(),
+            },
+            Request::Commit {
+                id: "swap".into(),
+                target: selected.clone(),
+                source_version: fingerprint(&swapped),
+                change: gesture(&[("x", "42px")], false),
+            },
+        ] {
+            assert!(transact(&state, request)
+                .unwrap_err()
+                .contains("file changed"));
+        }
+        assert_eq!(fs::read_to_string(path).unwrap(), swapped);
+        assert_eq!(target(&state), selected);
+    }
+}
+
+#[test]
+fn formatting_before_describe_uses_fresh_tag_locations() {
+    let dir = tempfile::tempdir().unwrap();
+    let (state, path) = fixture(dir.path(), "<Group id=one x=10px/>\n<Group id=two/>\n");
+    let formatted = "\n  <Group id=one\n    x = 10px />\n  <Group id=two/>\n";
+    fs::write(&path, formatted).unwrap();
+    let request = change(
+        &state,
+        "move",
+        target(&state),
+        gesture(&[("x", "42px")], false),
+    );
+    saved_selection(&state, request);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        formatted.replace("10px", "42px")
+    );
+}
+
+#[test]
+fn transform_commits_one_revision_and_undo_preserves_source_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = "<Group id=panel x = 25%\n    height=72px density={self.outer_amp} >\n    <!-- É -->\n    <Group x=25%/>\n</Group>\n<Group/>\n";
+    let (state, path) = fixture(dir.path(), original);
+    let unchanged = change(
+        &state,
+        "same",
+        target(&state),
+        gesture(&[("x", "25%")], false),
+    );
+    assert!(matches!(transact(&state, unchanged).unwrap(),
+        Reply::Saved { edit: None, selection: Some(selected) } if selected == target(&state)));
+    assert_eq!(target(&state).stamp.version, 0);
+    let request = change(
+        &state,
+        "gesture",
+        target(&state),
+        gesture(
+            &[
+                ("x", "35%"),
+                ("y", "-8px"),
+                ("width", "129.5px"),
+                ("height", "50%"),
+                ("rotate", "-22.5deg"),
+            ],
+            false,
+        ),
+    );
+    let stale = change(
+        &state,
+        "stale",
+        target(&state),
+        gesture(&[("x", "45%")], true),
+    );
+    let selection = saved_selection(&state, request.clone());
+    assert_eq!(selection, target(&state));
+    assert_eq!(selection.stamp.version, 1);
+    assert_eq!(saved_selection(&state, request), selection);
+    assert!(transact(&state, stale)
+        .unwrap_err()
+        .contains("newer revision"));
+    let edited = fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        edited,
+        original
+            .replace("x = 25%", "x = 35%")
+            .replace("height=72px", "height=50%")
+            .replace("} >", "} rotate=-22.5deg width=129.5px y=-8px >")
+    );
+    let restored = saved_selection(
+        &state,
+        Request::Undo {
+            id: "undo".into(),
+            edit: "gesture".into(),
+        },
+    );
+    assert_eq!(restored, target(&state));
+    assert_eq!(restored.stamp.version, 2);
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn gestures_protect_bindings_and_reject_invalid_settings_before_writing() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = "<Group y={100% - 24px} width=bind:outer_amp x=20px />\n";
+    let (state, path) = fixture(dir.path(), original);
+    for (name, value) in [
+        ("y", "10px"),
+        ("width", "99px"),
+        ("rotate", "2px"),
+        ("height", "2deg"),
+        ("height", "=outer_amp"),
+        ("height", "1px density=1.2"),
+        ("id", "new_id"),
+    ] {
+        let request = change(
+            &state,
+            name,
+            target(&state),
+            gesture(&[("x", "30px"), (name, value)], true),
+        );
+        let reason = transact(&state, request).unwrap_err();
+        if matches!(name, "y" | "width") {
+            assert!(reason.contains("formula"), "{reason}");
+        }
+    }
+    assert_eq!(target(&state).stamp.version, 0);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    let request = change(
+        &state,
+        "rotate",
+        target(&state),
+        gesture(&[("rotate", "0.5rad")], false),
+    );
+    saved_selection(&state, request);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        original.replace("20px", "20px rotate=0.5rad")
+    );
+    let duplicate = change(&state, "copy", target(&state), gesture(&[], true));
+    fs::write(&path, "/* external */\n<Group/>").unwrap();
+    assert!(transact(&state, duplicate)
+        .unwrap_err()
+        .contains("file changed"));
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "/* external */\n<Group/>"
+    );
+}
+
+#[test]
+fn duplicate_renames_the_subtree_and_copies_local_selectors_in_their_original_scopes() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = r#"@settings {
+    #panel { height: 40px }
+    #panel_copy2 { height: 90px }
+    if self.outer_amp > 1 {
+        #label { width: 120px }
+    }
+    .shared { width: 80% }
+}
+<Group id=panel x=12px class="shared">
+    <!-- É #panel -->
+    <Group id=label density={self.outer_amp}/>
+    <Group id="item-name"/>
+</Group>
+<Group id=panel_copy/>
+@timeline {
+    duration: 120,
+    #label { rotate: { 0%: 0deg, 100%: 45deg } }
+}
+"#;
+    let (state, path) = fixture(dir.path(), original);
+    let request = change(
+        &state,
+        "copy",
+        target(&state),
+        gesture(&[("x", "32px"), ("y", "16px")], true),
+    );
+    let selected = saved_selection(&state, request.clone());
+    assert_eq!(selected, target(&state));
+    assert_eq!(saved_selection(&state, request), selected);
+    assert_eq!(selected.stamp.version, 1);
+    let Reply::Described {
+        inline_settings, ..
+    } = transact(&state, Request::Describe { target: selected }).unwrap()
+    else {
+        panic!("the copy must be editable")
+    };
+    assert_eq!(inline_settings["id"], "panel_copy3");
+    let edited = fs::read_to_string(&path).unwrap();
+    assert!(
+        edited.contains(
+            r#"<Group id=panel_copy3 x=32px class="shared" y=16px>
+    <!-- É #panel -->
+    <Group id=label_copy density={self.outer_amp}/>
+    <Group id="item-name_copy"/>
+</Group>
+<Group id=panel x=12px class="shared">"#
+        ),
+        "{edited}"
+    );
+    assert!(edited.contains("#panel_copy3 { height: 40px }\n    #panel { height: 40px }"));
+    assert!(edited.contains("#label_copy { width: 120px }\n        #label { width: 120px }"));
+    assert!(edited.contains("#label_copy { rotate: { 0%: 0deg, 100%: 45deg } }"));
+    assert_eq!(edited.matches(".shared {").count(), 1);
+    let restored = saved_selection(
+        &state,
+        Request::Undo {
+            id: "undo".into(),
+            edit: "copy".into(),
+        },
+    );
+    assert_eq!(restored, target(&state));
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+}
+
+#[test]
+fn duplicate_declines_ambiguous_or_bound_ids_without_mutating_the_original() {
+    for original in [
+        "<Group id=title><Group id=title/></Group>",
+        "<Group><Group id={self.label}/></Group>",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, path) = fixture(dir.path(), original);
+        let request = change(&state, "copy", target(&state), gesture(&[], true));
+        assert!(transact(&state, request).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), original);
+        assert_eq!(target(&state).stamp.version, 0);
+    }
+}
+
+#[test]
+fn duplicate_without_movement_targets_the_new_nested_sibling() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = "<Group>\r\n    <Group/>\r\n    <Group/>\r\n</Group>\r\n";
+    let (state, path) = fixture(dir.path(), original);
+    let mut child = target(&state);
+    child.node = 2;
+    let duplicate = change(&state, "copy", child.clone(), gesture(&[], true));
+    let selected = saved_selection(&state, duplicate);
+    assert_eq!(selected.node, child.node);
+    let drag = change(
+        &state,
+        "move",
+        selected,
+        gesture(&[("x", "16px"), ("y", "20px")], false),
+    );
+    saved_selection(&state, drag);
+    assert_eq!(
+        fs::read_to_string(path).unwrap(),
+        "<Group>\r\n    <Group/>\r\n    <Group x=16px y=20px/>\r\n    <Group/>\r\n</Group>\r\n"
+    );
+}
+
 #[test]
 fn setting_retries_formula_undo_and_concurrent_source_edits() {
     let dir = tempfile::tempdir().unwrap();

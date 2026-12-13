@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 pub const ENDPOINT: &str = "/_pax/authoring";
+pub const CHECK_PREVIEW_ENDPOINT: &str = "/_pax/preview/check";
 /// Local authoring grants live in the workstation registry, outside served project files.
 pub fn credential_file(dev_registry: &std::path::Path, port: u16) -> std::path::PathBuf {
     dev_registry
@@ -63,6 +64,15 @@ pub enum Change {
     Remove { property: String },
     /// Wrap the selected source range with a declared effect component.
     Wrap { effect: String },
+    /// Apply one gesture to x, y, width, height or rotate using Pax literals.
+    /// With duplicate set, edit a new sibling above the original. An empty
+    /// set of settings then makes an in-place copy of the complete subtree.
+    /// Wait for the revision in the returned selection to mount before
+    /// selecting the edited instance or its copy.
+    Transform {
+        settings: BTreeMap<String, String>,
+        duplicate: bool,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -103,8 +113,30 @@ pub enum Reply {
     },
     Saved {
         edit: Option<String>,
+        /// Select the edited instance or its copy once this source revision is live.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selection: Option<Target>,
     },
     Failed {
         message: String,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_without_a_selection_preserves_the_original_wire_format() {
+        let value = serde_json::json!({"result":"saved","edit":"first"});
+        let reply: Reply = serde_json::from_value(value.clone()).unwrap();
+        assert!(matches!(
+            reply,
+            Reply::Saved {
+                selection: None,
+                ..
+            }
+        ));
+        assert_eq!(serde_json::to_value(reply).unwrap(), value);
+    }
 }

@@ -10,6 +10,7 @@ pub(crate) struct Database(Connection);
 pub(crate) struct Run {
     pub project: Project,
     pub tools: Toolchain,
+    pub activity_ms: u64,
     pub preferred_port: Option<u16>,
     pub attempts: u32,
     pub standalone: bool,
@@ -17,7 +18,7 @@ pub(crate) struct Run {
 
 const SELECT: &str = "SELECT p.id,p.root,r.id,r.phase,r.external,r.server,r.port,
     r.detail,r.tools,p.preferred_port,r.attempts,p.targets,p.standalone,r.durable,
-    (SELECT count(*) FROM cli_requests c WHERE c.run=r.id AND c.active AND NOT c.background) FROM projects p JOIN runs r ON r.id=p.current_run";
+    (SELECT count(*) FROM cli_requests c WHERE c.run=r.id AND c.active AND NOT c.background), p.activity_ms FROM projects p JOIN runs r ON r.id=p.current_run";
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self> {
@@ -32,7 +33,7 @@ impl Database {
                     port INTEGER, detail TEXT, tools TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
                 PRAGMA user_version=1;
                 COMMIT;")?,
-            1..=4 => {}
+            1..=5 => {}
             version => bail!("Unsupported Pax Process Host database version {version}"),
         }
         if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? == 1 {
@@ -56,6 +57,32 @@ impl Database {
                 CREATE TABLE cli_previews(run TEXT NOT NULL REFERENCES runs(id), preview TEXT NOT NULL,
                     PRIMARY KEY(run,preview));
                 PRAGMA user_version=4; COMMIT;")?;
+        }
+        if conn.query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))? == 4 {
+            let tx = conn.unchecked_transaction()?;
+            tx.execute_batch(
+                "ALTER TABLE projects ADD COLUMN activity_ms INTEGER NOT NULL DEFAULT 0;",
+            )?;
+            // Older runs have no activity history. A managed log is created at launch,
+            // but its modification time can advance on ordinary HTTP requests.
+            if let Some(home) = path.parent() {
+                let mut stmt =
+                    tx.prepare("SELECT current_run FROM projects WHERE current_run IS NOT NULL")?;
+                for op in stmt.query_map([], |r| r.get::<_, String>(0))? {
+                    let op = op?;
+                    if let Ok(created) =
+                        std::fs::metadata(home.join("logs").join(format!("{op}.log")))
+                            .and_then(|m| m.created())
+                    {
+                        tx.execute(
+                            "UPDATE projects SET activity_ms=?1 WHERE current_run=?2",
+                            params![unix_ms(created), op],
+                        )?;
+                    }
+                }
+            }
+            tx.pragma_update(None, "user_version", 5)?;
+            tx.commit()?;
         }
         Ok(Self(conn))
     }
@@ -82,7 +109,9 @@ impl Database {
     }
 
     pub fn all(&self) -> Result<Vec<Run>> {
-        let mut stmt = self.0.prepare(&format!("{SELECT} ORDER BY p.root"))?;
+        let mut stmt = self.0.prepare(&format!(
+            "{SELECT} ORDER BY p.activity_ms DESC, r.rowid DESC"
+        ))?;
         let result = stmt
             .query_map([], read_run)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -129,8 +158,8 @@ impl Database {
             params![op,id, if external.is_some() { "ready" } else { "starting" },external.is_some(),
                 external.map(|x| x.0),external.map(|x| x.1),serde_json::to_string(tools)?])?;
         tx.execute(
-            "UPDATE projects SET current_run=?1 WHERE id=?2",
-            params![op, id],
+            "UPDATE projects SET current_run=?1, activity_ms=?3 WHERE id=?2",
+            params![op, id, unix_ms(std::time::SystemTime::now())],
         )?;
         if let Some(request) = request {
             tx.execute(
@@ -198,6 +227,10 @@ impl Database {
             )?;
         }
         Self::select_on(&tx, &run.project.id, target, standalone, false)?;
+        tx.execute(
+            "UPDATE projects SET activity_ms=MAX(activity_ms,?1) WHERE current_run=?2",
+            params![unix_ms(std::time::SystemTime::now()), run.project.operation],
+        )?;
         tx.commit()?;
         self.get(&run.project.id)
     }
@@ -375,6 +408,16 @@ impl Database {
         Ok(())
     }
 
+    pub fn record_activity(&self, run: &Run, ms: u64) -> Result<()> {
+        if ms > run.activity_ms {
+            self.0.execute(
+                "UPDATE projects SET activity_ms=?1 WHERE current_run=?2 AND activity_ms<?1",
+                params![ms, run.project.operation],
+            )?;
+        }
+        Ok(())
+    }
+
     pub fn log_exists(&self, operation: &str) -> Result<bool> {
         Ok(self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND external=0)",
@@ -382,6 +425,12 @@ impl Database {
             |r| r.get(0),
         )?)
     }
+}
+
+pub(super) fn unix_ms(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
 }
 
 fn path_text(root: &Path) -> Result<&str> {
@@ -417,6 +466,7 @@ fn read_run(row: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
             mobile: Vec::new(),
         },
         tools: serde_json::from_str(&tools).map_err(decode)?,
+        activity_ms: row.get(15)?,
         preferred_port: row.get(9)?,
         attempts: row.get(10)?,
         standalone: row.get(12)?,
@@ -440,6 +490,44 @@ mod tests {
             port: None,
             background,
         }
+    }
+
+    #[test]
+    fn projects_follow_run_and_edit_order_across_restarts() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("sessions.sqlite");
+        let mut db = Database::open(&path)?;
+        let tools = request(temp.path(), Target::Web, true).tools;
+        let a = db.begin(
+            &temp.path().join("a"),
+            &tools,
+            None,
+            Target::Web,
+            false,
+            None,
+        )?;
+        let z = db.begin(
+            &temp.path().join("z"),
+            &tools,
+            None,
+            Target::Web,
+            false,
+            None,
+        )?;
+        assert_eq!(db.all()?[0].project.id, z.project.id);
+        // Give the two launches deterministic historical times before replaying edits.
+        db.0.execute("UPDATE projects SET activity_ms=10", [])?;
+        let a = db.get(&a.project.id)?;
+        db.record_activity(&a, 30)?;
+        db.record_activity(&a, 20)?;
+        drop(db);
+        let mut db = Database::open(&path)?;
+        let first = &db.all()?[0];
+        assert_eq!(first.project.id, a.project.id);
+        assert_eq!(first.activity_ms, 30);
+        db.select(&z, Target::Web, false, None)?;
+        assert_eq!(db.all()?[0].project.id, z.project.id);
+        Ok(())
     }
 
     #[test]
@@ -521,7 +609,7 @@ mod tests {
         };
         let mut db = Database::open(&path)?;
         let run = db.begin(directory.path(), &tools, None, Target::Web, false, None)?;
-        db.0.execute_batch("DROP TABLE cli_previews; DROP TABLE cli_requests; ALTER TABLE runs DROP COLUMN durable; DROP TABLE mobile_launches; PRAGMA user_version=2;")?;
+        db.0.execute_batch("ALTER TABLE projects DROP COLUMN activity_ms; DROP TABLE cli_previews; DROP TABLE cli_requests; ALTER TABLE runs DROP COLUMN durable; DROP TABLE mobile_launches; PRAGMA user_version=2;")?;
         drop(db);
         let db = Database::open(&path)?;
         let iphone = AppleDevice {

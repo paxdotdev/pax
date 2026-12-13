@@ -7,6 +7,8 @@ use kurbo::{BezPath, Line, ParamCurve, ParamCurveNearest, Rect, Shape};
 use pax_manifest::{PaxManifest, SettingElement, TypeId, ValueDefinition};
 use pax_message::scene::{Outline, SceneNode, SceneProperty, SceneQuery, SceneSnapshot};
 use std::rc::Rc;
+mod transform;
+pub(crate) use transform::PreviewState;
 
 fn label(id: &TypeId) -> String {
     id.get_pascal_identifier().unwrap_or_else(|| id.to_string())
@@ -340,6 +342,12 @@ pub fn inspect_scene(
         .and_then(|n| in_scope(n, &scope, manifest))
         .filter(|n| query.selected_anchor.as_ref().is_none_or(|a| same(n, a)))
         .or_else(|| recover(query.selected_anchor.as_ref()?, &scope));
+    transform::preview(
+        ctx,
+        selected.as_ref(),
+        revision,
+        query.transform_preview.as_ref(),
+    )?;
     let hit = query.point.and_then(|[x, y]| {
         ctx.get_elements_beneath_ray(
             Some(scope.clone()),
@@ -395,6 +403,10 @@ pub fn inspect_scene(
     }
     Ok(SceneSnapshot {
         revision,
+        hierarchy: query
+            .hierarchy
+            .then(|| transform::hierarchy(ctx, &scope, manifest, query.snap_candidates)),
+        geometry: selected.as_ref().and_then(|n| transform::geometry(ctx, n)),
         source_stamp: None,
         scope: identity(&scope, manifest),
         properties: if query.properties {

@@ -36,6 +36,8 @@ pub(crate) struct Registration {
     pub port: u16,
     pub template_reload: bool,
     #[serde(default)]
+    pub activity_ms: Option<u64>,
+    #[serde(default)]
     pub mobile_previews: bool,
     pub launch_id: Option<String>,
     #[serde(default)]
@@ -49,6 +51,19 @@ pub(crate) fn preview_url(port: u16) -> String {
 }
 
 impl Registration {
+    // Older servers only expose per-client revisions and per-target builds. Compare
+    // continuing identities so a fresh browser tab does not count as an edit.
+    pub fn advanced_since(&self, previous: &Self) -> bool {
+        self.id == previous.id && (self.builds.iter().any(|(target, build)| {
+            build.generation > previous.builds.get(target).map_or(0, |b| b.generation)
+        }) || self.instances.iter().any(|client| {
+            let before = previous.instances.iter().find(|c| c.id == client.id)
+                .and_then(|c| c.applied.as_ref());
+            matches!((before, client.applied.as_ref()), (Some(a), Some(b))
+                if a.logic_revision_id == b.logic_revision_id && a.template_version < b.template_version)
+        }))
+    }
+
     pub fn advertised(self, external: bool) -> AdvertisedServer {
         AdvertisedServer {
             id: self.id,
@@ -736,12 +751,46 @@ mod tests {
     }
 
     #[test]
+    fn older_servers_promote_edits_and_builds_but_ignore_browser_churn() {
+        let mut before: Registration = serde_json::from_value(serde_json::json!({
+            "id": "server", "project_root": "/project", "port": 1234, "template_reload": true,
+            "instances": [{"id":"tab", "target":"web", "capabilities":[],
+                "applied":{"logic_revision_id":"logic","template_version":2}}]
+        }))
+        .unwrap();
+        let mut after = before.clone();
+        after.instances[0].id = "fresh-tab".into();
+        assert!(!after.advanced_since(&before));
+        after.instances.clear();
+        assert!(!after.advanced_since(&before));
+        after = before.clone();
+        after.instances[0]
+            .applied
+            .as_mut()
+            .unwrap()
+            .template_version += 1;
+        assert!(after.advanced_since(&before));
+        before = after.clone();
+        assert!(!after.advanced_since(&before));
+        after.builds.insert(
+            Target::Web,
+            Build {
+                generation: 1,
+                building: false,
+                error: None,
+            },
+        );
+        assert!(after.advanced_since(&before));
+    }
+
+    #[test]
     fn multiple_candidates_require_a_live_compatible_selection() {
         let server = |name: &str, reload| Registration {
             id: name.into(),
             project_root: "/project".into(),
             port: 1234,
             template_reload: reload,
+            activity_ms: None,
             mobile_previews: false,
             launch_id: None,
             builds: Default::default(),

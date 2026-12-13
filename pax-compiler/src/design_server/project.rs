@@ -1,4 +1,6 @@
-use super::{websocket::SendAgentMessage, AppState, DebugRevisionCoordinator};
+use super::{
+    dependencies::DependencyWatch, websocket::SendAgentMessage, AppState, DebugRevisionCoordinator,
+};
 use crate::dev_session::{self, ProjectServer, ProjectServerRegistration, TargetBuild};
 use crate::{perform_build, RunContext, RunTarget};
 use actix_web::web::Data;
@@ -8,7 +10,7 @@ use pax_manifest::PaxManifest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -19,6 +21,7 @@ struct Builds {
     preview_key: String,
     first: String,
     source_generation: AtomicU64,
+    check_dependencies: Arc<AtomicBool>,
     targets: Mutex<BTreeMap<String, TargetBuild>>,
     compiled_templates: Mutex<BTreeMap<String, BTreeSet<PathBuf>>>,
     // Keep the current and previous artifacts through a handover. Web requests
@@ -118,6 +121,22 @@ impl WebStartup {
 #[derive(Clone)]
 pub(super) struct Managed(Arc<Builds>);
 
+// Recheck bytes on the project coordinator, never on the render or HTTP thread.
+// An editor with newer capabilities cannot force a rebuild of unchanged code.
+pub(super) async fn check_preview(
+    req: actix_web::HttpRequest,
+    state: Data<AppState>,
+) -> actix_web::HttpResponse {
+    if !super::authoring::authorized(&req, &state) {
+        return actix_web::HttpResponse::Forbidden().finish();
+    }
+    let Some(managed) = &state.managed else {
+        return actix_web::HttpResponse::NotFound().finish();
+    };
+    managed.0.check_dependencies.store(true, Ordering::Release);
+    actix_web::HttpResponse::Accepted().json(())
+}
+
 struct Product {
     manifest: PaxManifest,
     artifact: PathBuf,
@@ -156,7 +175,7 @@ impl Managed {
 
     pub fn reject_template(&self, state: &AppState, error: &str) {
         for peer in state.peers.lock().unwrap().values_mut() {
-            peer.rejection = Some(error.to_owned());
+            peer.instance.rejection = Some(error.to_owned());
         }
     }
 
@@ -482,6 +501,10 @@ impl Managed {
 
     pub fn start(&self, state: Data<AppState>, mut descriptor: ProjectServer) {
         let managed = self.clone();
+        let mut dependencies = DependencyWatch::start(
+            &self.0.context.project_path,
+            self.0.check_dependencies.clone(),
+        );
         let mut attempted: BTreeMap<_, _> = self
             .builds()
             .into_keys()
@@ -491,7 +514,12 @@ impl Managed {
         std::thread::spawn(move || {
             while let Some(server) = state.upgrade() {
                 std::thread::sleep(Duration::from_millis(250));
-                let result = managed.tick(&Data::from(server), &mut descriptor, &mut attempted);
+                let result = managed.tick(
+                    &Data::from(server),
+                    &mut descriptor,
+                    &mut attempted,
+                    &mut dependencies,
+                );
                 if let Err(err) = result {
                     eprintln!("Project build coordinator: {err:#}");
                 }
@@ -504,7 +532,12 @@ impl Managed {
         state: &Data<AppState>,
         descriptor: &mut ProjectServer,
         attempted: &mut BTreeMap<String, (u64, u64)>,
+        dependencies: &mut DependencyWatch,
     ) -> Result<()> {
+        if dependencies.changed() {
+            println!("Local Cargo inputs changed. Updating development previews.");
+            self.invalidate();
+        }
         let generation = self.0.source_generation.load(Ordering::Acquire);
         let retries: BTreeMap<String, u64> = match self
             .0
@@ -564,6 +597,9 @@ impl Managed {
         }
         // A save during compilation queues a fresh batch. A stale completion
         // never replaces a working preview.
+        if dependencies.changed() {
+            self.invalidate();
+        }
         if self.0.source_generation.load(Ordering::Acquire) != generation {
             return Ok(());
         }
@@ -600,19 +636,13 @@ impl Managed {
             return self.publish(descriptor);
         }
         if rebuild {
-            let _source = state.source_update_lock.lock().unwrap();
-            *state.revisions.lock().unwrap() = DebugRevisionCoordinator::new(
-                format!("{}-{generation}", descriptor.id),
-                products[0].1.manifest.clone(),
+            state.replace_project_revision(
+                DebugRevisionCoordinator::new(
+                    format!("{}-{generation}", descriptor.id),
+                    products[0].1.manifest.clone(),
+                ),
+                (descriptor.cartridge_abi != abi).then_some(abi.as_str()),
             );
-            if descriptor.cartridge_abi != abi {
-                let peers = state.peers.lock().unwrap();
-                state
-                    .template_previews
-                    .lock()
-                    .unwrap()
-                    .retain(|id, _| peers.get(id).is_some_and(|p| p.cartridge_abi == abi));
-            }
             descriptor.cartridge_abi = abi;
         }
         // A sibling target may already have published this source generation
@@ -628,23 +658,46 @@ impl Managed {
         if rebuild {
             state.reconcile_restored_pax_sources();
             for peer in state.peers.lock().unwrap().values_mut() {
-                if peer.target != "web" {
-                    peer.rejection = Some("New build available. Relaunch this preview.".into());
+                if peer.instance.target != "web" {
+                    peer.instance.rejection = Some("New build available. Relaunch this preview.".into());
                 }
             }
         }
+        state.record_activity();
         self.publish(descriptor)?;
         if web_replaced {
-            let peers = state.peers.lock().unwrap();
-            for (id, subscriber) in state.template_previews.lock().unwrap().iter() {
-                if peers.get(id).is_some_and(|p| p.target == "web") {
-                    subscriber.do_send(SendAgentMessage {
-                        message: AgentMessage::ReloadPage,
-                    });
-                }
-            }
+            state.reload_web_clients();
         }
         Ok(())
+    }
+}
+
+impl AppState {
+    pub(super) fn replace_project_revision(
+        &self,
+        revision: DebugRevisionCoordinator,
+        changed_abi: Option<&str>,
+    ) {
+        let _source = self.source_update_lock.lock().unwrap();
+        let mut revisions = self.revisions.lock().unwrap();
+        *revisions = revision;
+        if let Some(abi) = changed_abi {
+            let peers = self.peers.lock().unwrap();
+            self.template_previews
+                .lock()
+                .unwrap()
+                .retain(|id, _| peers.get(id).is_some_and(|p| p.instance.cartridge_abi == abi));
+        }
+    }
+
+    pub(super) fn reload_web_clients(&self) {
+        for peer in self.peers.lock().unwrap().values() {
+            if peer.instance.target == "web" {
+                peer.addr.do_send(SendAgentMessage {
+                    message: AgentMessage::ReloadPage,
+                });
+            }
+        }
     }
 }
 
@@ -706,6 +759,7 @@ pub fn serve_project(mut ctx: RunContext, targets_file: Option<PathBuf>) -> Resu
         targets_file,
         directory: tempfile::tempdir_in(staged)?,
         source_generation: AtomicU64::new(1),
+        check_dependencies: Arc::default(),
         targets: Mutex::new(BTreeMap::new()),
         compiled_templates: Mutex::default(),
         artifacts: Mutex::new(BTreeMap::new()),

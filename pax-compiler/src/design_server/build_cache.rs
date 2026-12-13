@@ -540,69 +540,15 @@ pub(super) fn inputs(ctx: &RunContext, variant: &str) -> Result<Inputs> {
     let mut templates = BTreeMap::new();
     let discover =
         matches!(variant, "macos" | "web") && crate::development_reload_mode(ctx)?.reloads_pax();
-    let mut pending = vec![root.canonicalize()?, layout.cartridge_dir.canonicalize()?];
-    let mut packages: BTreeMap<PathBuf, Package> = BTreeMap::new();
-    let mut roots = BTreeSet::new();
-    let mut configs = BTreeSet::new();
-    while let Some(dir) = pending.pop() {
-        if !roots.insert(dir.clone()) {
-            continue;
-        }
-        if !packages.contains_key(&dir) {
-            let meta = MetadataCommand::new()
-                .manifest_path(dir.join("Cargo.toml"))
-                .no_deps()
-                .exec()?;
-            configs.insert(meta.workspace_root.as_std_path().join("Cargo.toml"));
-            configs.insert(meta.workspace_root.as_std_path().join("Cargo.lock"));
-            for pkg in meta.packages {
-                let p = pkg
-                    .manifest_path
-                    .as_std_path()
-                    .parent()
-                    .unwrap()
-                    .canonicalize()?;
-                packages.insert(p, pkg);
-            }
-        }
-        let pkg = packages
-            .get(&dir)
-            .ok_or_else(|| eyre!("Unresolved local package"))?;
-        let framework = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
-        if pkg
-            .targets
-            .iter()
-            .flat_map(|t| &t.kind)
-            .any(|kind| match kind.as_str() {
-                "custom-build" => dir != framework.join("pax-host"),
-                "proc-macro" => dir != framework.join("pax-macro"),
-                _ => false,
-            })
-        {
-            return Err(eyre!(
-                "{} has a local build script or procedural macro with additional possible inputs",
-                pkg.name
-            ));
-        }
-        for dep in &pkg.dependencies {
-            if let Some(p) = dep
-                .path
-                .as_ref()
-                .filter(|_| dep.kind != DependencyKind::Development)
-            {
-                pending.push(p.as_std_path().canonicalize()?);
-            }
-        }
-        for a in dir.ancestors() {
-            for name in [
-                ".cargo/config.toml",
-                ".cargo/config",
-                "rust-toolchain",
-                "rust-toolchain.toml",
-            ] {
-                configs.insert(a.join(name));
-            }
-        }
+    let LocalPackages {
+        mut roots,
+        mut configs,
+        cache_blocker,
+    } = local_packages(root, &layout.cartridge_dir)?;
+    if let Some(package) = cache_blocker {
+        return Err(eyre!(
+            "{package} has a local build script or procedural macro with additional possible inputs"
+        ));
     }
     // The CLI's local Web interface and Apple host templates can be used even
     // when the project itself resolves its Pax crates through a package registry.
@@ -645,6 +591,84 @@ pub(super) fn inputs(ctx: &RunContext, variant: &str) -> Result<Inputs> {
         roots,
         compiled: format!("{:x}", hash.finalize()),
         templates,
+    })
+}
+
+pub(super) struct LocalPackages {
+    pub roots: BTreeSet<PathBuf>,
+    pub configs: BTreeSet<PathBuf>,
+    cache_blocker: Option<String>,
+}
+
+// A build script can prevent reuse without preventing observation of the
+// package's Rust sources. Both paths follow the same local dependency graph.
+pub(super) fn local_packages(root: &Path, cartridge: &Path) -> Result<LocalPackages> {
+    let mut pending = vec![root.canonicalize()?, cartridge.canonicalize()?];
+    let mut packages: BTreeMap<PathBuf, Package> = BTreeMap::new();
+    let mut roots = BTreeSet::new();
+    let mut configs = BTreeSet::new();
+    let mut cache_blocker = None;
+    while let Some(dir) = pending.pop() {
+        if !roots.insert(dir.clone()) {
+            continue;
+        }
+        if !packages.contains_key(&dir) {
+            let meta = MetadataCommand::new()
+                .manifest_path(dir.join("Cargo.toml"))
+                .no_deps()
+                .exec()?;
+            configs.insert(meta.workspace_root.as_std_path().join("Cargo.toml"));
+            configs.insert(meta.workspace_root.as_std_path().join("Cargo.lock"));
+            for pkg in meta.packages {
+                let p = pkg
+                    .manifest_path
+                    .as_std_path()
+                    .parent()
+                    .unwrap()
+                    .canonicalize()?;
+                packages.insert(p, pkg);
+            }
+        }
+        let pkg = packages
+            .get(&dir)
+            .ok_or_else(|| eyre!("Unresolved local package"))?;
+        let framework = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        if pkg
+            .targets
+            .iter()
+            .flat_map(|t| &t.kind)
+            .any(|kind| match kind.as_str() {
+                "custom-build" => dir != framework.join("pax-host"),
+                "proc-macro" => dir != framework.join("pax-macro"),
+                _ => false,
+            })
+        {
+            cache_blocker.get_or_insert_with(|| pkg.name.clone());
+        }
+        for dep in &pkg.dependencies {
+            if let Some(p) = dep
+                .path
+                .as_ref()
+                .filter(|_| dep.kind != DependencyKind::Development)
+            {
+                pending.push(p.as_std_path().canonicalize()?);
+            }
+        }
+        for a in dir.ancestors() {
+            for name in [
+                ".cargo/config.toml",
+                ".cargo/config",
+                "rust-toolchain",
+                "rust-toolchain.toml",
+            ] {
+                configs.insert(a.join(name));
+            }
+        }
+    }
+    Ok(LocalPackages {
+        roots,
+        configs,
+        cache_blocker,
     })
 }
 
