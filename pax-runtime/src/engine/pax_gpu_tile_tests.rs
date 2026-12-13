@@ -268,6 +268,14 @@ fn borrowed_scratch_preserves_a_submitted_tile_and_its_deferred_edit() {
         assert!(tile.renderer.surface_scratch_bytes() > 0);
         (tile.last_scratch_use.unwrap(), tile.publication_revision())
     });
+    // A selected tile can reuse its output without issuing a new render pass.
+    renderer.mark_render_surfaces_dirty(0, [0]);
+    renderer.flush(0, Rc::clone(&dirty));
+    with_target(renderer, |t| {
+        let tile = &t.renderers[0];
+        assert_eq!(tile.publication_revision(), revision);
+        assert_eq!(tile.last_scratch_use, Some(last));
+    });
     renderer.trim_idle_surface_scratch(0, last + std::time::Duration::from_secs(1));
     with_target(renderer, |t| {
         assert!(t.renderers[0].renderer.surface_scratch_bytes() > 0);
@@ -695,6 +703,8 @@ fn lighting_invalidates_only_recipient_tiles_across_layers() {
         renderer.end_node(layer, id);
     }
     let mut lighting = SceneLighting::with_default_ambient(vec![SceneLight {
+        position: pax_runtime_api::Vector3::new(48., 16., 4.),
+        radius: 48.,
         enabled: true,
         ..Default::default()
     }]);
@@ -742,14 +752,35 @@ fn lighting_invalidates_only_recipient_tiles_across_layers() {
         }
     });
     lit_tile_priority.set(1);
+    // The light leaves the second tile (x=32..64) while it is warm. Further
+    // motion over the first tile must preserve the one pending erasure.
+    let before = with_target(&mut renderer, |t| t.renderers[1].publication_revision());
+    let update = |renderer: &mut PaxGpuRenderer, lighting: &SceneLighting| {
+        assert!(!renderer.update_scene_lighting(
+            0,
+            lighting,
+            Affine::IDENTITY,
+            [0., 0., 1., 0.],
+            true,
+        ));
+    };
+    for x in [-20., -24.] {
+        lighting.lights[0].position.x = x;
+        update(&mut renderer, &lighting);
+    }
+    assert!(renderer.visible_submissions_drained());
+    lit_tile_priority.set(0);
+    assert!(renderer.submit_deferred_surface(true));
+    with_target(&mut renderer, |t| {
+        assert_eq!(t.renderers[1].publication_revision(), before + 1);
+    });
+    lighting.lights[0].position.x = -28.;
+    update(&mut renderer, &lighting);
+    assert!(!renderer.submit_deferred_surface(false));
+
+    lit_tile_priority.set(1);
     lighting.lights.clear();
-    assert!(!renderer.update_scene_lighting(
-        0,
-        &lighting,
-        Affine::IDENTITY,
-        [0., 0., 1., 0.],
-        true,
-    ));
+    update(&mut renderer, &lighting);
     assert!(renderer.visible_submissions_drained());
     lit_tile_priority.set(0);
     assert!(renderer.submit_deferred_surface(true));

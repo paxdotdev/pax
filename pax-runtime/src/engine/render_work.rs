@@ -279,6 +279,7 @@ impl PaxEngine {
         now_ms: &impl Fn() -> f64,
         deadline: f64,
         report: &mut RenderWorkReport,
+        allow_repaint: bool,
     ) -> bool {
         let mut cutoff = if deadline - now_ms() >= 0.5 && state.take_incoming_turn() {
             INCOMING_FIRST_DRAW_RANK + 1
@@ -286,6 +287,11 @@ impl PaxEngine {
             i32::MAX
         };
         loop {
+            // A selected first draw gets one chance before an optional repaint.
+            // If it cannot advance, retain the usual ordering for the rest.
+            if cutoff == i32::MAX && allow_repaint && rcs.submit_deferred_surface(false) {
+                return true;
+            }
             let next = self.present_surfaces(rcs, budget, now_ms, cutoff, &state.preparation, true);
             let advanced = next.initializations + next.submitted > 0;
             report.preparation.accumulate(next.clone());
@@ -392,7 +398,13 @@ impl PaxEngine {
                 // this at a service boundary: cheap visible layers can still
                 // share a slice. Reselect current demand, not a saved job.
                 prepared = self.service_preparation_turn(
-                    rcs, state, budget, &now_ms, start + slice_ms, &mut report,
+                    rcs,
+                    state,
+                    budget,
+                    &now_ms,
+                    start + slice_ms,
+                    &mut report,
+                    false,
                 );
                 if prepared {
                     state.prefer_preparation = false;
@@ -437,10 +449,16 @@ impl PaxEngine {
                     state.urgent_complete = false;
                 } else if !visible && !state.urgent_complete {
                     state.urgent_complete = true;
-                    // A previous slice already returned to the host. With no
-                    // urgent work in this call, don't schedule another input/
-                    // layout synchronization merely to discover idle work.
-                    if publish || report.units > 0 || state.yield_after_visible_draw {
+                    // A preferred offscreen initialization submits no pixels.
+                    // Once visible demand has been rechecked, let a ready tile
+                    // use the rest of the same slice and preparation allowance.
+                    let only_optional_init = report.units == 1
+                        && report.preparation.initializations == 1
+                        && report.preparation.urgent_units == 0;
+                    if publish
+                        || state.yield_after_visible_draw
+                        || (report.units > 0 && !only_optional_init)
+                    {
                         state.yield_after_visible_draw = false;
                         report.pending = true;
                         break;
@@ -510,14 +528,18 @@ impl PaxEngine {
                     report.units += 1;
                     report.ordinary_ms += now_ms() - ordinary_start;
                     state.prefer_preparation = true;
-                } else if rcs.submit_deferred_surface(false) {
-                    report.units += 1;
                 } else {
                     let prepared = if tried_preparation {
-                        false
+                        rcs.submit_deferred_surface(false)
                     } else {
                         self.service_preparation_turn(
-                            rcs, state, budget, &now_ms, start + slice_ms, &mut report,
+                            rcs,
+                            state,
+                            budget,
+                            &now_ms,
+                            start + slice_ms,
+                            &mut report,
+                            true,
                         )
                     };
                     if !prepared {

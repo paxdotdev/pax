@@ -1,5 +1,13 @@
 #![allow(unused_imports)]
 
+#[cfg(all(
+    feature = "app",
+    target_arch = "wasm32",
+    target_os = "unknown",
+    not(target_feature = "atomics")
+))]
+mod web_heap;
+
 #[cfg(feature = "app")]
 use pax_kit::math::Point2;
 use pax_kit::*;

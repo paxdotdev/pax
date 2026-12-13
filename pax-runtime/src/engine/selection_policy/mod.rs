@@ -24,6 +24,9 @@ type Resource = u8;
 
 // Detached mounts prepare the incoming branch before its canvas surfaces need pixels.
 const MOUNT_LEAD_VIEWPORTS: f64 = 1.0;
+// Before the first gesture, reserve a single-axis lead for mounts only.
+// At a scroll limit the unused half transfers to the other direction.
+const INITIAL_MOUNT_RADIUS_VIEWPORTS: f64 = 10.0;
 
 /// Spatial demand for one observed viewport and its nested scroll hosts.
 /// Surface residency and publication still validate their individual leases.

@@ -42,7 +42,7 @@ function harness(ios, devicePixelRatio = 1) {
         mount: {dataset: {}}, scrollerHosts: new Map([...candidates].map(([id, c]) => [id, c.hosts])),
         scrollerMeasurementStates: new Map(),
         devicePixelRatio,
-        buildWarmScrollerCandidates: () => ({candidates, viewport: [0, 0, 1000, 900]}),
+        buildWarmScrollerCandidates: () => ({candidates, viewport: [0, 0, 1000, 900], prepared: []}),
         estimateWarmLayerCanvasCount: () => 1,
         surfacePlanPending: false,
         canvases: new Map(), layerCanvasPlanCache: new Map(),
@@ -167,6 +167,21 @@ test('excess density is replanned before an overloaded plan reaches the DOM', ()
     assert.equal(planReads, 2);
     assert.equal(h.cost(), 1);
     assert.equal(h.pool.mount.dataset.surfaceBudgetState, 'within-budget');
+});
+
+test('only a complete admission may postpone allocation until after publication', () => {
+    for (const cause of ['complete', 'missing', 'overloaded', 'rejected']) {
+        const {pool} = harness(false);
+        const observe = pool.buildWarmScrollerCandidates;
+        const schedule = pool.chassis.schedule_surfaces;
+        if (cause === 'missing') pool.chassis.get_layer_canvas_plan_for_transform = () => null;
+        if (cause === 'overloaded') pool.chassis.schedule_surfaces = s => ({...schedule(s), overloaded: true});
+        if (cause === 'rejected') pool.buildWarmScrollerCandidates = () => ({
+            ...observe(), prepared: [{id: 1, unavailableReason: 'invalid geometry'}],
+        });
+        pool.syncWarmScrollerHosts();
+        assert.equal(pool.surfaceAdmissionComplete, cause === 'complete', cause);
+    }
 });
 
 test('visible nested shelves outrank closer warm-only candidates', () => {

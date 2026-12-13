@@ -5,7 +5,8 @@ import type {WebInitOptions, MountedApp, Glue, ApplicationOptions, ApplicationSu
 type HostFactory = () => {initApplication(options: ApplicationOptions): Promise<ApplicationSurface>};
 
 /** One loading experience owns two application lifetimes and their publication gate. */
-export async function startLoadingApplication(options: WebInitOptions, glue: Glue, createHost: HostFactory): Promise<MountedApp> {
+export async function startLoadingApplication(options: WebInitOptions & {loaderPrepBeforeExitMs?: number},
+    glue: Glue, createHost: HostFactory): Promise<MountedApp> {
     const container = document.createElement('div');
     container.className = 'pax-loading-host';
     options.element.appendChild(container);
@@ -109,6 +110,17 @@ export async function startLoadingApplication(options: WebInitOptions, glue: Glu
                 if (options.loaderExit !== 'first_viewport') await abortable(main.mounted, attempt.signal);
                 update('ready');
                 await waitFrame(attempt.signal);
+                const beforeExit = options.loaderPrepBeforeExitMs ?? 0;
+                if (options.loaderExit === 'first_viewport' && beforeExit > 0) {
+                    const deadline = performance.now() + beforeExit;
+                    try {
+                        while (!document.hidden && performance.now() < deadline && main.prepareLoaderExit(deadline)) {
+                            await waitFrame(attempt.signal, deadline);
+                        }
+                    } finally {
+                        main.prepareLoaderExit(0);
+                    }
+                }
                 update('revealing');
                 loaderExiting = true;
                 loader.chassis!.begin_presentation_exit();

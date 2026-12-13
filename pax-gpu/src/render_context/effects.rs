@@ -572,6 +572,8 @@ impl WgpuRenderer<'_> {
             lighting::LightingDependencies {
                 direct: lighting.light_mask,
                 lit: true,
+                unbounded: true,
+                ..Default::default()
             }
             .signature(&self.scene_lighting)
             .hash(&mut hash);

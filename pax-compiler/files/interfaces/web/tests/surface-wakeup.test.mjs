@@ -30,6 +30,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
             }
         }
         invalidateSurfaceHostObservation() {}
+        canDeferSurfaceCapacity() { return false; }
         syncRenderSurfaceLayouts() { calls.layout++; }
         beginTraceFrame() {}
         recordSurfaceCompletionRequest() {}
@@ -45,6 +46,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
     const document = new EventTarget();
     document.hidden = false;
     const globals = {URLSearchParams, location, AbortController, performance: {now: () => time}, queueMicrotask: fn => microtasks.push(fn), MessageChannel: Channel, requestAnimationFrame: fn => {frames.push(fn); return frames.length;},
+        scheduler: {postTask: fn => tasks.push(fn)},
         window: {location, addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {}},
         navigator: {}, document};
     function load(path, suffix = '') {
@@ -77,10 +79,11 @@ function harness(search = "", webGpu = false, sessionOptions) {
     const host = load('index', `
         export function testAttach(chassis, mount, options) {
             currentChassis = chassis; currentMount = mount; initializedChassis = true;
-            if (options) liveSession = {options};
+            if (options) liveSession = {options, failStartup: options.failStartup};
             attachChassis(chassis, mount);
             return {frame: () => runFrame(chassis, mount),
                 startDrain: () => { options.holdPresentation = false; admission.begin(); },
+                prepareExit: ms => admission.prepareLoaderExit(performance.now() + ms),
                 enableInput: () => admission.enableInput(),
                 refresh: (yieldMount = true) => {
                     startupPresented = true;
@@ -102,6 +105,7 @@ function harness(search = "", webGpu = false, sessionOptions) {
         configure_projected_heights(enabled) { admissionSetup.push(['heights', enabled]); },
         web_submission_fence: () => webGpu ? 1n : undefined,
         web_submission_complete: () => gpuReady,
+        can_prepare_incoming_surface: () => false,
         wakes: [],
         wake_on_web_submission(serial, callback) {
             this.wakes.push({serial, callback});
@@ -259,6 +263,203 @@ test('a ready foreground draw reaches the display before the next animation tick
     h.controls.frame();
     assert.equal(h.calls.tick, 2);
     assert.equal(h.publications(), 3);
+});
+
+test('incoming work can use one remaining grant after immediate publication without ticking', () => {
+    const h = harness('', true);
+    let incoming = true;
+    h.chassis.can_prepare_incoming_surface = () => incoming;
+    const grants = [];
+    const draw = h.chassis.service_render_work;
+    h.chassis.service_render_work = ms => { grants.push(ms); return draw(); };
+    h.controls.refresh();
+    assert.equal(h.publications(), 2);
+    h.spend(1.75);
+    for (let i = 0; i < 2; i++) {
+        h.pool.capacity();
+        h.drain();
+    }
+    assert.deepEqual(grants, [4, 2.25]);
+    assert.equal(h.calls.tick, 1);
+    assert.equal(h.publications(), 2);
+    h.nextFrame();
+    h.controls.refresh();
+    h.pool.capacity();
+    incoming = false; // Demand changed before the queued task ran.
+    h.drain();
+    assert.deepEqual(grants, [4, 2.25, 4]);
+    h.nextFrame();
+    h.controls.refresh();
+    assert.equal(grants.at(-1), 3, 'ordinary work leaves time for other preparation');
+});
+
+test('the loader can finish a decoded repaint after sealing the viewport, once per refresh', () => {
+    for (const scenario of ['ready', 'waiting', 'overrun', 'dirty', 'unsettled', 'interactive']) {
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+        const grants = [];
+        const draw = h.chassis.service_render_work;
+        Object.assign(h.chassis, {
+            ready_visible_groups: () => [], hidden_native_group_members: () => [],
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            service_loader_mounts: () => true, service_background_mounts: () => true,
+            service_render_work(ms) { grants.push(ms); return draw(); },
+        });
+        h.controls.startDrain();
+        assert.equal(h.pool.idleBeforeScroll(), true, 'discover idle tiles while the loader owns input');
+        h.controls.refresh(); // Bootstrap the displayed input view.
+        h.nextFrame();
+        grants.length = 0;
+        if (scenario === 'interactive') h.controls.enableInput();
+        h.warm(true);
+        h.gpuReady(scenario !== 'waiting');
+        h.renderCost(scenario === 'overrun' ? 3.2 : 1.5);
+        h.duringRender(() => {
+            if (scenario === 'dirty') h.pending(true);
+            if (scenario === 'unsettled') h.settled(false);
+        });
+        const ticks = h.calls.tick, publications = h.publications();
+        h.controls.refresh();
+        const prepare = scenario === 'ready' || scenario === 'waiting';
+        assert.deepEqual(grants, prepare ? [3, 2.5] : [3], scenario);
+        if (prepare) {
+            h.pool.capacity();
+            h.drain();
+            assert.equal(grants.length, 2, 'a capacity wake cannot spend the same turn twice');
+            assert.equal(h.calls.tick, ticks + 1);
+            assert.equal(h.publications(), publications + Number(scenario === 'ready'));
+        }
+    }
+});
+
+test('successive loader mounts cannot keep every frame on the visible-only retention path', () => {
+    for (const interactive of [false, true]) {
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+        const events = [];
+        const draw = h.chassis.service_render_work;
+        Object.assign(h.chassis, {
+            ready_visible_groups: () => [], hidden_native_group_members: () => [],
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            service_loader_mounts: () => true, service_background_mounts: () => true,
+            settle_render_feedback() { h.pending(false); return []; },
+            retain_visible_frame() { events.push('retain'); return true; },
+            submit_retained_frame() { events.push('submit'); return true; },
+            service_render_work() { events.push('draw'); return draw(); },
+        });
+        h.controls.startDrain();
+        h.controls.refresh();
+        if (interactive) h.controls.enableInput();
+        h.nextFrame();
+        h.exhausted(true);
+        h.controls.refresh();
+        events.length = 0;
+        h.exhausted(false);
+        h.nextFrame();
+        h.pending(true);
+        h.controls.refresh();
+        assert.deepEqual(events, ['retain'], 'an interrupted visible frame still gets a snapshot');
+        h.nextFrame();
+        h.pending(true);
+        h.controls.refresh();
+        assert.deepEqual(events, ['retain', 'submit', interactive ? 'retain' : 'draw']);
+    }
+});
+
+test('an incoming first draw preserves the mounting share during a cold scroll', () => {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+    const draws = [];
+    const draw = h.chassis.service_render_work;
+    Object.assign(h.chassis, {
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        service_background_mounts: () => true,
+        can_prepare_incoming_surface: () => true,
+        service_render_work(ms) { draws.push(ms); return draw(); },
+    });
+    h.controls.startDrain();
+    h.controls.enableInput();
+    h.pool.onAdmissionScroll(7, true);
+    h.controls.refresh();
+    assert.deepEqual(draws, [3]);
+});
+
+test('a continued incoming draw registers its fence after serving the cold mount grant', () => {
+    for (const changed of [false, true]) {
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+        const grants = [], draws = [];
+        const draw = h.chassis.service_render_work;
+        Object.assign(h.chassis, {
+            ready_visible_groups: () => [], hidden_native_group_members: () => [],
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            can_prepare_incoming_surface: () => true,
+            service_background_mounts(ms) { grants.push(ms); h.elapse(ms); return true; },
+            service_render_work(ms) { draws.push(ms); return draw(); },
+        });
+        const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+        h.controls.startDrain();
+        h.controls.enableInput();
+        h.pool.onAdmissionScroll(7, true);
+        refresh();
+        h.gpuReady(false);
+        h.exhausted(true);
+        refresh();
+        h.exhausted(false);
+        h.renderCost(1.5);
+        refresh(); // Continue the same tick. Only afterSubmission can grant mounts here.
+        assert.equal(h.calls.tick, 2);
+        assert.deepEqual(grants, [2, 2, 2]);
+        assert.deepEqual(draws, [2, 2, 3]);
+        assert.equal(h.chassis.wakes.length, 1, 'register before the next refresh');
+        h.renderCost(0);
+        h.gpuReady(true);
+        h.chassis.wakes[0].callback();
+        if (changed) h.pool.presentationCoverage = () => ({signature: 'replacement', required: new Set()});
+        h.drain();
+        assert.equal(h.publications(), changed ? 1 : 2, 'only matching coverage can publish');
+        assert.deepEqual(grants, [2, 2, 2], 'the retry cannot replenish the grant');
+        assert.deepEqual(draws, changed ? [2, 2, 3] : [2, 2, 3, 0.5]);
+    }
+});
+
+test('an unchanged incoming frame can publish before the capacity retry on the same turn', () => {
+    for (const moved of [false, true]) {
+        const h = harness('', true);
+        h.chassis.can_prepare_incoming_surface = () => true;
+        h.gpuReady(false);
+        h.controls.refresh();
+        const calls = [];
+        h.pool.canDeferSurfaceCapacity = () => h.scrollState().observedScroll === 0;
+        h.pool.syncRenderSurfaceLayouts = () => calls.push('layout');
+        h.chassis.publish_displayed_input = () => calls.push('publish');
+        h.chassis.tick = () => { calls.push('tick'); return []; };
+        if (moved) h.scroll(-0.05);
+        h.gpuReady(true);
+        h.chassis.wakes[0].callback();
+        h.drain();
+        assert.deepEqual(calls, moved ? ['layout', 'publish', 'tick', 'layout'] : ['publish', 'tick', 'layout']);
+    }
+});
+
+test('a ready unpublished fence goes before incoming work, including on reversal', () => {
+    const h = harness('', true);
+    h.chassis.can_prepare_incoming_surface = () => true;
+    h.gpuReady(false);
+    h.scroll(380);
+    h.controls.refresh();
+    assert.equal(h.chassis.wakes.length, 1, 'registration needs no second refresh');
+    const before = {...h.calls};
+    h.gpuReady(true);
+    h.pool.capacity();
+    h.drain();
+    assert.deepEqual(h.calls, before, 'a ready pose gets the next opportunity');
+    h.scroll(120);
+    h.chassis.wakes[0].callback();
+    assert.equal(h.publications(), 1, 'completion only queues a task');
+    h.drain();
+    assert.equal(h.publications(), 2);
+    assert.equal(h.scrollState().publishedScroll, 120);
+    assert.equal(h.calls.tick, 2);
+    h.controls.refresh();
+    assert.equal(h.publications(), 2, 'the next pose must allow a paint');
 });
 
 test('one capacity wake can prepare the next batch while a submitted frame waits for its fence', () => {
@@ -461,6 +662,21 @@ test('a late fence revalidates coverage before publishing native input or sampli
     assert.equal(h.publications(), 2, 'the ordinary draw repaired and published the pose');
     h.controls.refresh();
     assert.equal(h.scrollState().publishedScroll, 460);
+});
+
+test('a failed mount under the loader rejects startup before advancing the frame', () => {
+    const errors = [], failure = new Error('attachment failed');
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport',
+        failStartup: error => errors.push(error)});
+    Object.assign(h.chassis, {
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        service_loader_mounts() { throw failure; },
+    });
+    h.controls.startDrain();
+    assert.equal(h.controls.prepareExit(100), true);
+    h.controls.refresh();
+    assert.deepEqual(errors, [failure]);
+    assert.equal(h.calls.tick, 0);
 });
 
 test('a late fence during first-viewport mounting preserves the held grant and shares the refresh allowance', () => {

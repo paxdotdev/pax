@@ -616,11 +616,18 @@ refreshes those bounds for the next scheduling decision. Paging across the
 exposed part of a shelf gives new content the foreground mount allowance,
 up to 2 ms per grant.
 
-After the loader releases input and before the first scroll gesture, Pax
-can mount cards farther down a stationary page before it prepares distant
-columns on shelves that are still offscreen. Cards just outside a visible
-shelf still get priority. This changes mount order within the existing
-allowance and leaves the tile budget unchanged.
+When a new nested scroller can use its own WebGPU layer without moving
+existing layers, adding the empty host leaves the page's painted tiles in
+place. Its artwork still needs a first draw. Changes to a drawing or its
+inherited clip still trigger the corresponding updates.
+
+Before the first scroll gesture, Pax can start mounting cards farther down
+the page while the loader exits. It favors the columns you would see by
+scrolling straight down over columns that also require a sideways scroll
+on a hidden shelf. Cards just outside a visible shelf still get priority.
+This ordering resumes after input opens. The extra preparation time after
+the loader exits remains limited to nearby work, and the tile budget stays
+the same.
 
 During background mounting, a vertical scroll through horizontal shelves
 favors the columns each shelf can expose at its current offset. Scrolling
@@ -638,9 +645,11 @@ Repeated observations at the same offset between two movements do not
 shorten the interval used to estimate speed. At rest, mounting splits that
 extra viewport between the available directions. During a pause,
 nearby artwork can draw once admitted, including before the first scroll while
-the current viewport animates. While WebGPU first-viewport startup continues
-after the loader, browsers with spare capacity and speculation enabled can prepare one more tile
+the current viewport animates. During WebGPU first-viewport startup,
+browsers with spare capacity and speculation enabled can prepare one more tile
 below the viewport. Nearby tiles must already have displayed their content.
+While the loader owns input, the renderer can use remaining time after
+submitting the visible frame to repaint nearby tiles as their images decode.
 An offscreen cell with a compatible displayed bitmap can yield its first-draw
 turn to a blank cell while its replacement remains scheduled.
 Before the first scroll, the renderer can look one additional viewport down
@@ -678,12 +687,17 @@ Moving a planar scroller on its own WebGPU surface can reuse its artwork
 while inherited lighting follows the new position.
 
 During sustained scrolling, the set of visible tiles can change while a
-frame is waiting for the GPU. After repeated changes on desktop Chrome
-with WebGPU, Pax checks whether the previous submission has finished.
-If it has, Pax gives the current view a chance to appear before drawing
-more offscreen tiles. The visible tiles, native elements and hit geometry
-still have to agree. A tile that has not finished drawing can still appear
-late.
+frame is waiting for the GPU. On desktop Chrome with WebGPU, Pax can
+recheck the view as soon as the GPU finishes when a new tile needs its
+first draw. Once background mounting finishes, an incoming tile can also
+use the rest of the current frame’s preparation budget for its first draw.
+If capacity becomes available while a complete view is waiting for the GPU,
+Pax can show that view before allocating more tiles on the same turn.
+Changes to the scroll position, coverage or backing density still require
+a layout check first. After repeated changes, a completed submission gives the
+current view a chance to appear before more offscreen drawing. The visible
+tiles, native elements and hit geometry still have to agree. A tile that
+has not finished drawing can still appear late.
 
 WebGPU allocates multisample color storage on the first color write and
 depth/stencil storage on the first pass that needs it. A tile can release
@@ -752,6 +766,9 @@ native updates, and hit geometry together, then gives the browser a chance to
 paint that frame before replacing it. Once all visible tiles have pixels, Pax
 can redraw smaller layers first to finish more work in one turn. This leaves
 first-paint priority, stacking order, and hit testing unchanged.
+
+An offscreen tile can use the time left in a rendering slice after it
+initializes, provided visible work has been checked first.
 
 The former `pax_render_yield` query switch is no longer read. Initial mounting
 has a separate `yield_mount` setting; see

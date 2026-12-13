@@ -77,15 +77,16 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
             }
             add(tier, local);
         }
-        // After handoff give one more page move the same opportunity as
-        // a turn into a visible child, before speculating on both moves.
+        // Before input, spend spare mounts on a single page movement before
+        // predicting a second gesture on a still-hidden nested scroller. Keep
+        // exposed children in contention and leave tile residency unchanged.
         if active && !moving && s.before_gesture && h.parent.is_none() && lead_viewports > 0. {
             let outer = crate::engine::surface_preparation::stationary_reach(
                 h.offset[i],
                 h.origin[i],
                 h.content[i],
                 h.viewport[i],
-                (radius + s.safety) * h.viewport[i],
+                radius.max(INITIAL_MOUNT_RADIUS_VIEWPORTS) * h.viewport[i],
             );
             for step in outer {
                 let mut local = [0.; 2];
@@ -251,9 +252,12 @@ impl Plan {
                         } else {
                             Tier::NestedWarm
                         };
+                        // The extended initial lead is for one movement only.
+                        // The ordinary near band still admits a second turn.
+                        let initial_lead = m.tier == Tier::NestedVisible && s.active == Some(h.id);
                         next.push(Zone {
                             tier,
-                            steps: z.steps + 1,
+                            steps: if initial_lead { 2 } else { z.steps + 1 },
                             poly: poly.swept(m.vector),
                         });
                     }

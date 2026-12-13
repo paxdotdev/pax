@@ -10,11 +10,12 @@ const source = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8
     .replace("import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href)", 'getSplit()');
 const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepHeadroomMs, nearby = false} = {}) {
+function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false} = {}) {
     const jobs = new Map(), phases = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
-    let now = 0;
+    let now = 0, hidden = false;
+    const exitDeadlines = [];
     const timers = new Map();
     const controller = new AbortController();
     const exitedLoaders = new Set();
@@ -32,7 +33,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     const module = {exports: {}};
     vm.runInNewContext(transformSync(abortSource + '\n' + source, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, AbortController, WebAssembly, URL,
-        document: {baseURI: 'https://example.test/', createElement: () => {
+        document: {get hidden() { return hidden; }, baseURI: 'https://example.test/', createElement: () => {
             const element = {style: {}, dataset: {}, hidden: false, appendChild() {}, remove() {}};
             elements.push(element); return element;
         }},
@@ -47,7 +48,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         }}),
     });
     const pending = module.exports.startLoadingApplication({element: {appendChild() {}}, cartridgeUrl: '/app', signal: controller.signal,
-        startupData: new Uint8Array([7]), loaderExit, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
+        startupData: new Uint8Array([7]), loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
         if (options.loader) {
             assert.equal(elements[2].hidden, false, 'loader preparation needs a slot that participates in layout');
             loaders++; return makeLoader();
@@ -59,6 +60,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             data: [...options.startupData],
             close() { this.isClosed = true; acknowledge(); },
             reveal() { this.reveals++; return ready && !this.isClosed; },
+            prepareLoaderExit(deadline) { exitDeadlines.push(deadline); return nearby && deadline > now; },
             prepareLoaderHandoff: () => nearby,
             enableInput() {
                 assert.equal(elements[2].hidden, true, 'input waits for the loader to retire');
@@ -74,6 +76,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     }}));
     return {pending, controller, phases, applications, exitedLoaders, request(value) { action = value; },
         loaderHidden: () => elements[2].hidden,
+        exitDeadlines, setHidden(value) { hidden = value; },
         setNearby(value) { nearby = value; },
         async advance(ms) {
             now += ms;
@@ -281,6 +284,52 @@ test('closing a view during async installation never mounts it when the shared i
     mounted.close(); await mounted.closed;
 });
 
+test('preparation starts after the ready frame and keeps one deadline before the authored exit', async () => {
+    const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, loaderPrepHeadroomMs: 10, nearby: true});
+    await flush(); await h.frame(); await h.advance(25);
+    assert.equal(h.phases.at(-1), 'ready');
+    assert.deepEqual(h.exitDeadlines, []);
+    await h.frame(); await h.advance(200); await h.frame(); await h.advance(399);
+    assert.equal(h.phases.at(-1), 'ready');
+    assert.equal(h.exits(), 0);
+    await h.advance(1);
+    assert.deepEqual(h.exitDeadlines, [625, 625, 0]);
+    assert.equal(h.phases.at(-1), 'revealing');
+    assert.equal(h.exits(), 1);
+    await h.frame();
+    assert.equal(h.applications[0].inputEnabled, false, 'post-exit headroom has its own deadline');
+    await h.advance(10); await h.pending;
+    assert.equal(h.applications[0].inputEnabled, true);
+});
+
+test('finishing nearby work or hiding the document ends preparation before the deadline', async () => {
+    for (const hidden of [false, true]) {
+        const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, nearby: true});
+        await flush(); await h.frame(); await h.frame();
+        if (hidden) h.setHidden(true); else h.setNearby(false);
+        await h.frame();
+        assert.equal(h.exits(), 1);
+        assert.equal(h.exitDeadlines[0], 600);
+        assert.equal(h.exitDeadlines.at(-1), 0);
+        await h.frame(); await h.pending;
+    }
+});
+
+test('a failure or cancellation during preparation clears the deadline and keeps the active loader', async () => {
+    for (const phase of ['failed', 'cancelled']) {
+        const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, nearby: true, mounting: true});
+        await flush(); await h.frame(); await h.frame();
+        if (phase === 'failed') { h.applications[0].fail(new Error('mount failed')); await flush(); }
+        else { h.request('cancel'); await h.frame(); }
+        assert.equal(h.phases.at(-1), phase);
+        assert.deepEqual(h.exitDeadlines, [600, 0]);
+        assert.equal(h.exits(), 0);
+        assert.equal(h.loaders(), 1);
+        assert.equal(h.applications[0].inputEnabled, false);
+        h.controller.abort(); await assert.rejects(h.pending, {name: 'AbortError'});
+    }
+});
+
 test('loader headroom starts at authored exit completion and expires without another refresh', async () => {
     const h = harness({loaderExit: 'first_viewport', loaderPrepHeadroomMs: 200, nearby: true, exitComplete: false});
     await flush(); await h.frame(); await h.frame();
@@ -302,11 +351,13 @@ test('finishing nearby mounts releases input early while distant mounts remain',
 });
 
 test('no extra refresh is required with no nearby work, a zero cap, or full_mount', async () => {
-    for (const [loaderExit, loaderPrepHeadroomMs, nearby] of [
-        ['first_viewport', 200, false], ['first_viewport', 0, true], ['full_mount', 200, true],
+    for (const [loaderExit, loaderPrepHeadroomMs, nearby, loaderPrepBeforeExitMs] of [
+        ['first_viewport', 200, false], ['first_viewport', 0, true], ['first_viewport', 0, true, 0],
+        ['full_mount', 200, true, 600],
     ]) {
-        const h = harness({loaderExit, loaderPrepHeadroomMs, nearby});
+        const h = harness({loaderExit, loaderPrepHeadroomMs, nearby, loaderPrepBeforeExitMs});
         await flush(); await h.frame(); await h.frame(); await h.frame();
+        assert.deepEqual(h.exitDeadlines, []);
         assert.equal(h.applications[0].inputEnabled, true);
         await h.pending;
     }

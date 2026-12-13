@@ -43,7 +43,8 @@ fn raw_moves(scene: &Scene, h: &Host) -> Vec<RawMove> {
         let width = (stationary_width * h.viewport[i]).min(range);
         let low = (position - width / 2.).clamp(0., range - width);
         if active && heading == [0, 0] && scene.before_gesture && h.parent.is_none() {
-            let extra = ((stationary_width + 2. * scene.safety) * h.viewport[i]).min(range);
+            let extra = (stationary_width.max(2. * INITIAL_MOUNT_RADIUS_VIEWPORTS) * h.viewport[i])
+                .min(range);
             let start = (position - extra / 2.).clamp(0., range - extra);
             for end in [start, start + extra] {
                 let mut d = [0.; 2];
@@ -274,7 +275,9 @@ impl DomainRoutes {
             for (i, ms) in moves.iter().enumerate() {
                 for m in ms {
                     routes.extend(Route::new(scene, &chain, &[(i, 0, m.vector)], m.tier));
-                    if !m.tier.near() {
+                    if !m.tier.near()
+                        || (m.tier == Tier::NestedVisible && scene.active == Some(chain[i].id))
+                    {
                         continue;
                     }
                     for (j, ns) in moves.iter().enumerate().skip(i + 1) {

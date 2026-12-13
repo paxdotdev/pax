@@ -1325,8 +1325,17 @@ impl<'w> WgpuRenderer<'w> {
         let base = self.transform_stack.first().copied().unwrap_or_default();
         let gpu_lighting = lighting::to_gpu_tile_lighting(lighting, base);
         let dependencies = self.lighting_dependencies();
-        let changed =
-            dependencies.signature(&self.scene_lighting) != dependencies.signature(&gpu_lighting);
+        // A detached source can illuminate a mask or an effect inside the tile
+        // from outside its bounds. Its capture keeps the full dependencies.
+        let out_of_range = self.source_nodes.is_empty()
+            && dependencies.outside_point_lights(
+                &self.scene_lighting,
+                &gpu_lighting,
+                self.viewport_bounds(),
+            );
+        let changed = !out_of_range
+            && dependencies.signature(&self.scene_lighting)
+                != dependencies.signature(&gpu_lighting);
         if changed && self.work_observer.is_some() {
             self.observe_lighting_change(&gpu_lighting);
         }

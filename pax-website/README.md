@@ -356,8 +356,16 @@ across mounts and optional tiles, including the measurements needed to place a
 visible section. Existing preview links can drop `pax_mount_policy` and
 `pax_early_height`. Other renderers hold the prepared
 hero pose until mounting completes. On WebGPU, nearby mounts can use up to 200 ms beyond the fade before input
-becomes available. The website inherits this default from the Web loader.
+becomes available. The homepage inherits this default from the Web loader.
 See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
+
+The single-threaded Web build of the full site grows its Wasm heap in
+1 MiB increments. This reduces repeated memory growth while the loader and
+application create their initial trees. If an allocation fails, the allocator
+retries with 64 KiB increments and keeps that smaller setting. The heap grows
+on demand and retains its high-water mark for the life of the instance.
+Native builds and embedded components built without the `app` feature keep
+their usual allocators.
 
 Resize and native measurement feedback temporarily pause background mounting
 to settle and present the current viewport, then resume the remaining queue.
@@ -605,6 +613,12 @@ uses ordinary in-app navigation. Each new demo session starts with fresh state.
 The full-window demo also sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
 
+On a direct WebGPU load of `/paxflix/`, the loader allows up to 640 ms for
+nearby mounting before its fade. Larger mount batches run while the loader
+is opaque. The host enables input at the end of the fade with no additional
+hold. The `loader_prep_by_route` entry in `Cargo.toml` sets both limits.
+Posters can still arrive late if scrolling outruns mounting or drawing.
+
 The captures use `NativeImage` and live in `assets/paxflix/`; their README records
 their native/browser origins and regeneration commands. Device switching is not
 implemented in this version.
@@ -620,7 +634,7 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.
 
 The benchmark launches a fresh hardware Google Chrome session at 1280 × 760 with device scale factor 2. Once at least fourteen shelf hosts exist, it films a fast vertical wheel sweep and an immediate return to an earlier shelf. A narrow ruler identifies the scroll position in Chrome’s sampled compositor frames. The recorder hides the fixed surface-inspector control so its label cannot obscure the artwork. Programmatic tile tracing stays active.
 
-New recordings require a **120 Hz compositor clock** by default. On macOS, the runner opens a separate Chrome instance in the background on the display, with a temporary profile and without activating its window. Other platforms use headless Chrome and must pass the same clock check. To reproduce an older headless baseline at the browser’s native cadence, pass `--cadence native`.
+New recordings require a **120 Hz compositor clock** by default. On macOS, the runner requests a background window in a separate Chrome instance with a temporary profile. Chrome can briefly take focus. Use `--cadence native` for windowless diagnostics and record a matching headless reference set. Check the assigned compositor interval before comparing results. Other platforms use headless Chrome and must pass the same clock check when requesting 120 Hz.
 
 The recorder traces Chrome’s renderer compositor between the first wheel dispatch and the final scroll position. In `run.json`, `cadence.intervalUs` counts the periods Chrome assigned, `beginFrames` counts distinct frame times, and `maxObservationGapMs` gives the longest unsampled interval. Qualification requires at least two frame times, all assigned periods within 8.25–8.42 ms, and no observation gap over 150 ms. A failed clock check saves the film and timing data and exits before scoring. A qualified clock establishes the frame opportunities available to the renderer. The delivered screencast frames are a separate sample of the artwork.
 
@@ -675,11 +689,28 @@ for a first look at poster visibility without surface tracing.
 uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-full-01 --gesture sustained-full --visual-only --card-entrances off
 ```
 
+For any sustained gesture, add `--pointer card` to move the mouse once
+and scroll where posters pass under it. Use `--pointer gutter` to
+activate the pointer light away from the cards. Each phase uses the same
+point, recorded in `run.json` and `report.json` under `pointer`. At 1280 × 760
+these points are (805, 380) and (28, 380) in CSS pixels. Both modes require
+`--references` from a run with the default `--pointer none`, which scrolls at
+(28, 380) without moving the mouse. This keeps lighting and hover effects
+out of the settled reference crops. Match pointer modes when comparing builds.
+
 In a sustained report, `coverage.badShelfSamples` counts filmed shelf appearances
 with at least one mismatched poster. A shelf counts once for each sample in
 which all plausible ruler positions agree on all four crop scores. Ambiguous
 samples are listed separately. Each visit uses its first sampled crop, which
-may be later than the first displayed frame. A return in `priorCorrectReturn`
+may be later than the first displayed frame. A scored visit's `entryTravelPx`
+gives the minimum and maximum CSS pixels traveled along the route from the
+first scoreable crop to that sample. For example, `[120, 122]` leaves at
+least 120 pixels of motion unchecked, even if the sample matches. This
+excludes the clipped edge before enough artwork is visible to score.
+Unscored entries have a null range. `coverage.maxEntryTravelPx` reports the
+largest upper bound separately for first entries and revisits.
+
+A return in `priorCorrectReturn`
 requires an earlier four-poster match and a filmed full exit. Check the
 unscored entries, `reversals` and `maxMotionSampleGapMs` even when no samples
 failed. A `diagnostic` report can miss an exact turn. It requires both route
@@ -708,7 +739,7 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.
 Use the checkout that produced the served site. Reuse checks the local Paxflix source and thumbnail fingerprints, measured layout, capture settings, Chrome mode and version, and GPU. Collect a fresh set when the intended appearance changes, including changes to rendering outside the fingerprinted files. Each run keeps its own copy for offline analysis. The scorer aligns settled shelf crops with the ruler position at each sampled pose. Older runs with per-position reference images still support `--rescore`.
 
 To test the first scroll while shelves are still mounting, add `--start reveal`
-to either compound or sustained gesture. First collect a complete 84-shelf reference
+to a compound or sustained gesture. First collect a complete 84-shelf reference
 set with the default `--start shelves` and inspect the settled artwork.
 Saved 42-shelf films still support `--rescore`. New recordings require fresh
 references for the larger catalog.
@@ -717,16 +748,39 @@ references for the larger catalog.
 uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-reveal-01 --gesture sustained-full --start reveal --visual-only --card-entrances off --references /tmp/paxflix-full-01/references
 ```
 
-The recorder waits for the loader overlay to hide, then prepares the screencast.
-In `report.json`, `coverage.reveal.firstWheelAfterRevealMs` measures the delay from
-that observed change to dispatch of the first wheel, including recording setup.
-`mountedShelves` counts the shelf hosts measured just before dispatch. Compare runs
-with similar delays and mount counts. This timing does not measure presentation.
+Use `--gesture sustained-eager` to start scrolling quickly without the slow
+lead-in. Chrome sends three bursts down, two up and two down. Each burst
+steps from 6,000 to 3,000 to 1,000 CSS pixels per second in the standard
+640-pixel viewport. This synthetic route covers the first 10,368 pixels.
+With `--start reveal`, this gesture can begin as soon as Chrome is delivering
+frames and the loader has handed off input. Other reveal gestures keep
+their 140 ms screencast warmup, which can overlap the loader exit.
+Compare the same route with `--start drained` to isolate mounting delays.
+Keep the full route for very fast motion and reversals across the catalog.
+
+```sh
+uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.0.1:8080 --output /tmp/paxflix-eager-01 --gesture sustained-eager --start reveal --visual-only --card-entrances off --references /tmp/paxflix-full-01/references
+```
+
+With `--start reveal`, the recorder sets up the screencast as the loader
+begins its exit. If the overlay has already hidden, setup starts immediately.
+The recorder waits for the overlay to hide before moving the optional pointer,
+measuring the live shelves and dispatching the first wheel. It samples the wall
+clock and page clock together at gesture start and discards frames timestamped
+before the handoff. `run.json` records that count in `reveal.beforeOverlayFrames`.
+A frame captured under the loader cannot establish the initial scroll position.
+
+In `report.json`, `coverage.reveal.firstWheelAfterRevealMs` measures the delay
+from observing the hidden overlay to dispatching the first wheel, including
+any remaining setup. `mountedShelves` counts the shelf hosts measured just
+before dispatch. Compare runs with similar delays and mount counts. This
+timing does not measure presentation.
 
 The recorder plans the route from the cached layout and checks the live shelves
 against it. It requires a partial set of at least two shelves including the initial
-viewport. After filming it verifies all 84 positions and checks that each initial
-owner stayed at its original shelf. Missing or changed geometry invalidates the run.
+viewport. After filming it allows up to 60 seconds to verify all 84 positions
+and check that each initial owner stayed at its original shelf. Missing or
+changed geometry invalidates the run.
 `run.json` retains the measurements in `reveal` for offline verification.
 
 The default `--start shelves` can still overlap card mounting. To isolate

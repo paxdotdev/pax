@@ -8,6 +8,7 @@ use std::cell::Cell;
 mod store_tests;
 
 thread_local! {
+    static DEFAULTS: Cell<usize> = const { Cell::new(0) };
     static CREATES: Cell<usize> = const { Cell::new(0) };
     static BINDS: Cell<usize> = const { Cell::new(0) };
     static SCOPES: Cell<usize> = const { Cell::new(0) };
@@ -20,6 +21,7 @@ struct Probe {
 }
 impl Default for Probe {
     fn default() -> Self {
+        DEFAULTS.with(|c| c.set(c.get() + 1));
         Self {
             value: LocalProperty::new(7.0),
             untouched: LocalProperty::new(19.0),
@@ -38,9 +40,14 @@ static SCOPE: [PropertyScopeDescriptor<Probe>; 2] = [
 ];
 static FIELDS: [ComponentPropertyDescriptor<Probe>; 2] = [
     ComponentPropertyDescriptor::new("value", |p, entries, stack, node| {
-        let mut layered = LocalProperty::new(Probe::default().value.get());
-        let mut alias = None;
-        for entry in entries {
+        let (mut layered, remaining) = initial_component_property(
+            "value",
+            entries,
+            stack,
+            || Probe::default().value.get(),
+            |_, _| unreachable!(),
+        );
+        for entry in remaining {
             let source = entry.source_stack.as_ref().unwrap_or(stack);
             let base_stack = stack_with_base(source, layered.clone());
             let timeline_stack = if matches!(&entry.value, ValueDefinition::Timeline(track) if track.use_local_property_scope)
@@ -61,13 +68,6 @@ static FIELDS: [ComponentPropertyDescriptor<Probe>; 2] = [
                 timeline_stack,
                 |_, _| unreachable!(),
             );
-            alias = if entry.condition.is_none()
-                && matches!(entry.value, ValueDefinition::DoubleBinding(_))
-            {
-                Some(candidate.clone())
-            } else {
-                None
-            };
             layered = apply_runtime_settings_condition(
                 "value",
                 entry.condition.as_ref(),
@@ -76,9 +76,11 @@ static FIELDS: [ComponentPropertyDescriptor<Probe>; 2] = [
                 candidate,
             );
         }
-        if let Some(alias) = alias {
+        if entries.last().is_some_and(|entry| {
+            entry.condition.is_none() && matches!(entry.value, ValueDefinition::DoubleBinding(_))
+        }) {
             clear_settings_motion(node, "value");
-            p.value = alias;
+            p.value = layered;
         } else {
             crate::bind_settings_property(&p.value, layered, "value", entries, stack, node);
         }
@@ -259,6 +261,97 @@ fn values(node: &Rc<ExpandedNode>) -> (f64, f64) {
 }
 
 #[test]
+fn independent_component_values_skip_rust_defaults_and_preserve_the_next_base() {
+    let (_engine, root) = fixture();
+    let mut p = Probe::default();
+    let apply = FIELDS[0].apply_entries;
+    let entry = |value| {
+        runtime_property_entry(
+            RuntimeSettingsSource::Inline,
+            None,
+            None,
+            None,
+            value,
+            None,
+            None,
+        )
+    };
+    let source = LocalProperty::new(12.0_f64);
+    let provider = root.stack.push(HashMap::from([(
+        "theme".into(),
+        Variable::new_from_typed_property(source.clone()),
+    )]));
+    let mut first = entry(expression("theme"));
+    first.source_stack = Some(provider);
+    DEFAULTS.with(|c| c.set(0));
+    apply(&mut p, &[entry(literal(2.0))], &root.stack, None);
+    assert_eq!(p.value.get(), 2.0);
+    apply(
+        &mut p,
+        &[first, entry(expression("@base + 1"))],
+        &root.stack,
+        None,
+    );
+    assert_eq!(p.value.get(), 13.0);
+    source.set(15.0);
+    assert_eq!(p.value.get(), 16.0);
+    assert_eq!(DEFAULTS.with(Cell::get), 0);
+
+    apply(&mut p, &[entry(expression("@base + 3"))], &root.stack, None);
+    assert_eq!(p.value.get(), 10.0);
+    let mut conditional = entry(literal(29.0));
+    Rc::make_mut(&mut conditional.definition).condition = Some(RuntimeSettingsCondition {
+        positive: vec![ExpressionInfo::new(
+            pax_language::parse_pax_expression("false").unwrap(),
+        )],
+        negative: vec![],
+    });
+    apply(&mut p, &[conditional], &root.stack, None);
+    assert_eq!(p.value.get(), 7.0);
+    p.value.set(42.0);
+    apply(&mut p, &[], &root.stack, None);
+    assert_eq!(p.value.get(), 7.0);
+    assert_eq!(DEFAULTS.with(Cell::get), 3);
+}
+
+#[test]
+fn component_field_scopes_preserve_explicit_and_implicit_base_reads() {
+    let block =
+        |value| ValueDefinition::Block(LiteralBlockDefinition::new(vec![setting("x", value)]));
+    assert!(!component_value_needs_base(&block(expression(
+        "movie.title"
+    ))));
+    assert!(!component_value_needs_base(&block(literal(1.0))));
+    assert!(component_value_needs_base(&block(expression(
+        "items[@base]"
+    ))));
+    assert!(component_value_needs_base(&block(expression(
+        "enabled ? @base : 2"
+    ))));
+    assert!(component_value_needs_base(&ValueDefinition::Timeline(
+        Default::default()
+    )));
+    assert!(component_value_needs_base(&ValueDefinition::Transition(
+        Default::default()
+    )));
+
+    let ValueDefinition::Expression(mut info) = expression("@base") else {
+        unreachable!()
+    };
+    info.dependencies.clear();
+    assert!(component_value_needs_base(&ValueDefinition::Expression(
+        info
+    )));
+    let ValueDefinition::Expression(mut info) = expression("source") else {
+        unreachable!()
+    };
+    info.dependencies.push(BASE_SYMBOL.into());
+    assert!(component_value_needs_base(&ValueDefinition::Expression(
+        info
+    )));
+}
+
+#[test]
 fn supplied_root_keeps_its_allocation_and_local_bindings_without_defaulting() {
     let (mut engine, _) = fixture();
     let source = LocalProperty::new(41.0);
@@ -355,6 +448,96 @@ fn fresh_common_defaults_preserve_slots_without_invalidating_unset_properties() 
     common.width.set(Some(Size::Pixels(40.into())));
     assert_eq!(width.get(), Some(Size::Pixels(40.into())));
     assert_eq!(width_reads.get(), 2, "the original handle remains reactive");
+}
+
+#[test]
+fn fresh_inline_common_scalars_keep_slots_without_retaining_base_properties() {
+    use pax_runtime_api::properties::property_table_total_properties_count as count;
+
+    let (_engine, root) = fixture();
+    let mut common = CommonProperties::default();
+    let x = common.anchor_x.clone();
+    let width = common.width.clone();
+    let columns = property_columns_from_defined_properties(&BTreeMap::from([
+        (
+            "anchor".into(),
+            ValueDefinition::LiteralValue(PaxValue::Percent(pax_runtime_api::Percent(25.into()))),
+        ),
+        ("width".into(), literal(120.0)),
+        (
+            "_raycastable".into(),
+            ValueDefinition::LiteralValue(PaxValue::Bool(false)),
+        ),
+    ]));
+    let before = count();
+    update_common_properties(
+        &mut common,
+        &columns,
+        &root.stack,
+        None,
+        CommonPropertiesBindMode::FreshDefaults,
+    );
+    assert_eq!(x.get(), Some(Size::Percent(25.into())));
+    assert_eq!(common.anchor_y.get(), x.get());
+    assert_eq!(width.get(), Some(Size::Pixels(120.into())));
+    assert_eq!(common._raycastable.get(), Some(false));
+    assert_eq!(
+        count(),
+        before,
+        "a scalar anchor needs no retained @base graph"
+    );
+
+    let offset = LocalProperty::new(Size::Pixels(12.into()));
+    let stack = root.stack.push(HashMap::from([(
+        "offset".into(),
+        Variable::new_from_typed_property(offset.clone()),
+    )]));
+    let patch = property_columns_from_defined_properties(&BTreeMap::from([(
+        "anchor_x".into(),
+        expression("offset"),
+    )]));
+    update_common_properties(
+        &mut common,
+        &patch,
+        &stack,
+        None,
+        CommonPropertiesBindMode::Patch,
+    );
+    assert_eq!(x.get(), Some(offset.get()));
+    offset.set(Size::Pixels(35.into()));
+    assert_eq!(x.get(), Some(offset.get()));
+    assert_eq!(common.anchor_y.get(), Some(Size::Percent(25.into())));
+}
+
+#[test]
+fn fresh_inline_common_scalars_preserve_group_validation_and_layered_overrides() {
+    let (_engine, root) = fixture();
+    let mut common = CommonProperties::default();
+    let columns = property_columns_from_defined_properties(&BTreeMap::from([
+        ("position".into(), literal(40.0)),
+        (
+            "scale".into(),
+            ValueDefinition::LiteralValue(PaxValue::Size(Size::Percent(20.into()))),
+        ),
+        ("scale_y".into(), expression("@base + 5")),
+        (
+            "width".into(),
+            ValueDefinition::LiteralValue(PaxValue::Bool(false)),
+        ),
+    ]));
+    update_common_properties(
+        &mut common,
+        &columns,
+        &root.stack,
+        None,
+        CommonPropertiesBindMode::FreshDefaults,
+    );
+    assert_eq!(common.x.get(), None, "position requires a pair or triple");
+    assert_eq!(common.y.get(), None);
+    assert_eq!(common.z.get(), None);
+    assert_eq!(common.width.get(), None);
+    assert_eq!(common.scale_x.get(), Some(Size::Percent(20.into())));
+    assert_eq!(common.scale_y.get(), Some(Size::Percent(25.into())));
 }
 
 #[test]
@@ -2250,8 +2433,10 @@ fn imported_motion_survives_rebinding_and_removal_for_common_and_component_prope
             ],
         ));
     let plan = plan(vec![], None, None);
+    let before = DEFAULTS.with(Cell::get);
     let node = child(&root, context, template(&plan), HashMap::new());
     assert_eq!(values(&node).0, 0.0);
+    assert_eq!(DEFAULTS.with(Cell::get), before + 1, "only the receiver");
     let common = node.common_properties.borrow().clone();
     let x = common.as_ref().borrow().x.clone();
     let value_id = node.with_properties_unwrapped(|p: &mut Probe| p.value.untyped().get_id());
@@ -2270,6 +2455,11 @@ fn imported_motion_survives_rebinding_and_removal_for_common_and_component_prope
     context.globals().elapsed_millis.set(90);
     assert_eq!(values(&node).0, 12.0);
     assert_eq!(x.get().unwrap().get_pixels(100.0), 12.0);
+    assert_eq!(
+        DEFAULTS.with(Cell::get),
+        before + 1,
+        "retarget without defaults"
+    );
     root.imported_settings_layers.borrow_mut().clear();
     node.reset_removed_runtime_properties.set(true);
     node.instance_node.borrow().base().bind_properties(&node);
@@ -2279,6 +2469,7 @@ fn imported_motion_survives_rebinding_and_removal_for_common_and_component_prope
     assert_eq!(x.get().unwrap().get_pixels(100.0), 6.0); // Unset x resolves to zero.
     context.globals().elapsed_millis.set(190);
     assert_eq!(values(&node).0, 7.0);
+    assert_eq!(DEFAULTS.with(Cell::get), before + 2, "restore the default");
     assert!(x.get().is_none());
 }
 

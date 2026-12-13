@@ -206,10 +206,11 @@ no longer read. A configured loading screen always uses incremental mounting.
 With a [loading screen](components-composition.md#loading-context-components-experimental),
 the loader and main application have separate clocks and reactive graphs.
 By default, the main clock stays paused until mounting completes.
-`loader_exit = "first_viewport"` starts the loader's exit once the initial
-viewport is ready. On WebGPU, the main application can then advance while
-remaining content mounts. Input is released after the exit and any optional
-nearby mount preparation, capped by `loader_prep_headroom_ms` (default 200 ms).
+`loader_exit = "first_viewport"` lets the main WebGPU application advance
+once the initial viewport is ready. The loader normally starts its exit at
+that point. Nearby mounting can continue for up to `loader_prep_headroom_ms`
+(default 200 ms) after the exit before input opens. A document can
+[choose preparation time before and after the exit by route](components-composition.md#loading-context-components-experimental).
 Before the first scroll, the scheduler uses the revealed viewport to
 [prioritize nearby content](scrolling-viewports.md#large-collections-and-practical-checks) that a single gesture
 could expose. An on-time frame can lend spare time to mounting. A late

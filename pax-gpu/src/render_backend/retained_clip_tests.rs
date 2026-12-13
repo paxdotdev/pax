@@ -8026,7 +8026,7 @@ fn spatial_lighting_uses_world_depth_and_normal_without_retessellation() {
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(renderer.take_screenshot_capture(4).is_some());
     // Opacity capture changes raster origin, not the world-space lighting frame.
-    let point_light = SceneLighting {
+    let mut point_light = SceneLighting {
         active: true,
         ambient_intensity: 0.,
         lights: vec![SceneLight {
@@ -8040,7 +8040,7 @@ fn spatial_lighting_uses_world_depth_and_normal_without_retessellation() {
         }],
         ..Default::default()
     };
-    renderer.set_scene_lighting(point_light);
+    renderer.set_scene_lighting(point_light.clone());
     renderer.begin_node(1, 1, 1);
     renderer.set_node_lighting_surface(
         1,
@@ -8074,6 +8074,30 @@ fn spatial_lighting_uses_world_depth_and_normal_without_retessellation() {
         (pixel[0] as i32 - 32).abs() <= 2,
         "captured lighting: {pixel:?}"
     );
+
+    // The light always misses the tile at the origin. Only the explicit
+    // world frame can establish these crossings without recording new paint.
+    point_light.lights[0].position[0] += 500.;
+    assert!(renderer.set_scene_lighting(point_light.clone()));
+    renderer.request_screenshot_capture(6);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let dark = renderer.take_screenshot_capture(6).unwrap();
+    assert_pixel(&dark, 16, 16, [0, 0, 0, pixel[3]]);
+
+    let revision = renderer.output_revision();
+    point_light.lights[0].position[0] += 100.;
+    assert!(!renderer.set_scene_lighting(point_light.clone()));
+    renderer.flush();
+    assert_eq!(renderer.output_revision(), revision);
+
+    point_light.lights[0].position[0] = 1016.5;
+    assert!(renderer.set_scene_lighting(point_light));
+    renderer.request_screenshot_capture(7);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let restored = renderer.take_screenshot_capture(7).unwrap();
+    assert_eq!(restored.rgba, capture.rgba);
 }
 
 #[test]
@@ -8195,14 +8219,27 @@ fn planar_lighting_shares_a_world_frame_across_canvas_draws() {
     );
     renderer.end_node(1);
     let mut reference = Vec::new();
-    for frame in 0..3 {
+    for frame in 0..5 {
         if frame == 1 {
             // A quarter-turn and translation of the owning canvas and lamp preserve
             // their relative pose. This also exercises the opacity capture's cache.
             lighting.surface_to_world = [0., 1., -1., 0., 1000., 2000.];
             lighting.lights[0].position = [983.5, 2016.5, 50.];
-        } else if frame == 2 {
+        } else if frame == 2 || frame == 4 {
             lighting.surface_to_world[4] += 500.;
+        } else if frame == 3 {
+            // A screenshot would force a redraw. Move farther out of range
+            // without a capture, then return to the original lit pose.
+            let revision = renderer.output_revision();
+            lighting.surface_to_world[4] += 100.;
+            assert!(!renderer.set_scene_lighting(lighting.clone()));
+            renderer.flush();
+            assert_eq!(renderer.output_revision(), revision);
+            assert_eq!(
+                renderer.take_resource_churn_stats().opacity_group_renders,
+                0
+            );
+            lighting.surface_to_world[4] = 1000.;
         }
         assert!(renderer.set_scene_lighting(lighting.clone()));
         renderer.request_screenshot_capture(frame);
@@ -8213,7 +8250,7 @@ fn planar_lighting_shares_a_world_frame_across_canvas_draws() {
         if frame == 0 {
             assert!(center[0] > 20, "fixture must be lit: {center:?}");
             reference = capture.rgba;
-        } else if frame == 1 {
+        } else if frame == 1 || frame == 3 {
             assert!(capture
                 .rgba
                 .iter()
@@ -8224,6 +8261,11 @@ fn planar_lighting_shares_a_world_frame_across_canvas_draws() {
                 center[0] < 2,
                 "moving only the canvas must invalidate lighting: {center:?}"
             );
+            assert!(capture
+                .rgba
+                .chunks_exact(4)
+                .zip(reference.chunks_exact(4))
+                .all(|(dark, lit)| dark[..3].iter().all(|&c| c < 2) && dark[3] == lit[3]));
         }
         let stats = renderer.take_resource_churn_stats();
         if frame > 0 {

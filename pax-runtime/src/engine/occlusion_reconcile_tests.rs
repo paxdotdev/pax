@@ -58,11 +58,7 @@ fn retained_probe(kind: Kind, children: Vec<Rc<dyn InstanceNode>>) -> Rc<dyn Ins
     make_probe(kind, children, true)
 }
 
-fn make_probe(
-    kind: Kind,
-    children: Vec<Rc<dyn InstanceNode>>,
-    retained: bool,
-) -> Rc<Probe> {
+fn make_probe(kind: Kind, children: Vec<Rc<dyn InstanceNode>>, retained: bool) -> Rc<Probe> {
     Rc::new(Probe {
         kind,
         retained,
@@ -306,7 +302,7 @@ fn fallback_paint_tracks_the_assigned_surface_when_world_geometry_stays_fixed() 
     let assign = |layer| {
         let mut order = leaf.occlusion.get();
         order.render_layer_id = layer;
-        assign_occlusion(leaf, order, Layer::Canvas, &ctx, false);
+        assign_occlusion(leaf, order, Layer::Canvas, &ctx, CanvasAssignment::Ordinary);
     };
     let check = |owner: Option<&ExpandedNode>| {
         let projected = leaf.presentation_transform_and_bounds.get();
@@ -1094,7 +1090,9 @@ fn occlusion_reads_mounted_branches_while_a_responsive_switch_is_pending() {
             // the pending switch as soon as the caller asks for the new tree.
             let logical = group.logical_children(&ctx);
             assert!(!logical.iter().any(|node| node.id == old.id));
-            assert!(logical.iter().any(|node| node.id == branch.children.get()[0].id));
+            assert!(logical
+                .iter()
+                .any(|node| node.id == branch.children.get()[0].id));
         }
         settle_occlusion_effects(&root, &ctx);
         let new = branch.children.get()[0].clone();
@@ -1112,8 +1110,18 @@ fn occlusion_reads_mounted_branches_while_a_responsive_switch_is_pending() {
     }
 }
 
-pub(in crate::engine) fn assert_full_rebuild_matches(root: &Rc<ExpandedNode>, ctx: &RuntimeContext) {
+pub(in crate::engine) fn assert_full_rebuild_matches(
+    root: &Rc<ExpandedNode>,
+    ctx: &RuntimeContext,
+) {
     let membership = |state: &OcclusionState| {
+        assert_eq!(
+            state.topology.positions.len(),
+            state.topology.branches.len()
+        );
+        for (position, branch) in state.topology.branches.iter().enumerate() {
+            assert_eq!(state.topology.positions[&branch.id], position);
+        }
         let pairs = |map: &HashMap<u32, Vec<u32>>| {
             let mut pairs: Vec<_> = map
                 .iter()
@@ -1495,9 +1503,19 @@ fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() 
             .x
             .set(Some(Size::Pixels(x.into())));
         if full {
+            // mount() populated the index before this test selected Web.
+            // A structural dirty bit alone can reuse that earlier index.
+            ctx.occlusion_state.borrow_mut().records.clear();
             ctx.mark_occlusion_dirty();
         }
         settle(&root, &ctx);
+        {
+            let state = ctx.occlusion_state.borrow();
+            assert!(!state.presentation_containers.contains(&clip.id.to_u32()));
+            assert!(state
+                .presentation_containers
+                .contains(&scroller.id.to_u32()));
+        }
         let messages = ctx.take_native_messages();
         assert!(!messages
             .iter()
@@ -2452,7 +2470,10 @@ fn staged_prefixes_leave_room_for_a_visibility_branch() {
             topology.end(index, 1);
         }
         topology.assign_z_indices(previous);
-        assert!(topology.order.windows(2).all(|pair| pair[0].1.z_index < pair[1].1.z_index));
+        assert!(topology
+            .order
+            .windows(2)
+            .all(|pair| pair[0].1.z_index < pair[1].1.z_index));
         topology
     }
     let mut ids = Vec::new();
@@ -2470,10 +2491,16 @@ fn staged_prefixes_leave_room_for_a_visibility_branch() {
 
 #[test]
 fn insertion_keeps_native_and_canvas_orders_and_rebalances_exhausted_gaps() {
-    let (ctx, root) = mount(vec![probe(Kind::Canvas, vec![]), probe(Kind::Native, vec![])]);
+    let (ctx, root) = mount(vec![
+        probe(Kind::Canvas, vec![]),
+        probe(Kind::Native, vec![]),
+    ]);
     let group = root.children.get()[0].clone();
     let siblings = group.children.get();
-    let original = siblings.iter().map(|n| n.occlusion.get()).collect::<Vec<_>>();
+    let original = siblings
+        .iter()
+        .map(|n| n.occlusion.get())
+        .collect::<Vec<_>>();
     for i in 0..40 {
         let new = add(&group, Kind::Canvas, &ctx);
         let mut nodes = group.children.get();
@@ -2481,8 +2508,9 @@ fn insertion_keeps_native_and_canvas_orders_and_rebalances_exhausted_gaps() {
         nodes.insert(1, new);
         attach(&group, nodes.clone(), &ctx);
         settle(&root, &ctx);
-        assert!(nodes.windows(2).all(|pair|
-            pair[0].occlusion.get().z_index > pair[1].occlusion.get().z_index));
+        assert!(nodes
+            .windows(2)
+            .all(|pair| pair[0].occlusion.get().z_index > pair[1].occlusion.get().z_index));
         if i == 0 {
             assert_eq!(siblings[0].occlusion.get(), original[0]);
             assert_eq!(siblings[1].occlusion.get(), original[1]);
@@ -2656,6 +2684,60 @@ fn web_startup_defaults_to_traversal_order_without_host_opt_in() {
     ctx.startup.replace(prior);
     assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
     assert_eq!(inserted.browser_content_layer_id.get(), Some(1));
+}
+
+#[test]
+fn web_startup_native_insertion_keeps_existing_canvas_layers_clean() {
+    for kind in [Kind::Scroller, Kind::Native, Kind::Clip] {
+        let (ctx, root) = mount(vec![
+            retained_probe(Kind::Canvas, vec![]),
+            retained_probe(Kind::Scroller, vec![retained_probe(Kind::Canvas, vec![])]),
+        ]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|g| g.platform = Platform::Web);
+        let page = root.children.get()[0].children.get()[1].clone();
+        settle_occlusion_effects(&root, &ctx);
+        let page_layer = page.browser_content_layer_id.get().unwrap() as usize;
+        let before = ctx.occlusion_stats();
+        clear(&ctx);
+        ctx.take_canvas_node_removals();
+
+        let added = add(&page, kind, &ctx);
+        reconcile_web_startup_grant(&root, &ctx);
+        assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+        assert_eq!(added.occlusion.get().render_layer_id, page_layer);
+        assert_eq!(added.occlusion.get().parent_frame, Some(page.id.to_u32()));
+        if matches!(kind, Kind::Clip) {
+            let state = ctx.occlusion_state.borrow();
+            assert!(!state.leaf_scroll_regions.contains(&page.id.to_u32()));
+            assert!(!state.presentation_containers.contains(&added.id.to_u32()));
+            assert!(!state
+                .scroll_containers
+                .get(&page.id.to_u32())
+                .is_some_and(|ids| ids.contains(&added.id.to_u32())));
+        }
+        if matches!(kind, Kind::Scroller) {
+            let child_layer = added.browser_content_layer_id.get().unwrap() as usize;
+            assert_eq!(ctx.get_layer_scroller_owner(child_layer), Some(added.id));
+            ctx.resize_canvas_layers_to(ctx.layer_count.get());
+            assert!(ctx.is_canvas_dirty(&child_layer));
+        }
+        assert!(!ctx.has_dirty_canvas_nodes());
+        assert!(!ctx.has_canvas_node_removals());
+        assert!(
+            !ctx.is_canvas_dirty(&0),
+            "placeholder layer was never painted"
+        );
+        assert!(
+            !ctx.is_canvas_dirty(&page_layer),
+            "a native insertion cleared the page"
+        );
+
+        let drawing = add(&page, Kind::Canvas, &ctx);
+        reconcile_web_startup_grant(&root, &ctx);
+        assert!(ctx.is_canvas_dirty(&page_layer));
+        assert!(ctx.dirty_canvas_node_ids().contains(&drawing.id));
+    }
 }
 
 #[test]
@@ -3859,6 +3941,73 @@ fn successive_local_edits_keep_retained_ranges_and_native_before_children_order_
     let after = ctx.occlusion_stats();
     assert_eq!(after.rebuilds, before.rebuilds);
     assert!(after.topology_nodes_reused > before.topology_nodes_reused);
+    assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
+fn swapping_decorations_preserves_the_positions_of_every_retained_branch() {
+    let (ctx, root) = mount(
+        (0..8)
+            .map(|_| probe(Kind::Group, vec![probe(Kind::Native, vec![])]))
+            .collect(),
+    );
+    let groups = root.children.get()[0].children.get();
+    let original: Vec<_> = groups.iter().map(|group| group.children.get()).collect();
+    let mut previous: Option<usize> = None;
+    let before = ctx.occlusion_stats();
+    for index in [0, 7, 2, 6, 1, 5, 0] {
+        if let Some(old) = previous {
+            attach(&groups[old], original[old].clone(), &ctx);
+        }
+        let group = &groups[index];
+        let badge = probe(
+            Kind::Group,
+            vec![probe(Kind::Native, vec![]), probe(Kind::Canvas, vec![])],
+        );
+        let mut children = group.create_children_detached(
+            [badge, probe(Kind::Canvas, vec![])]
+                .into_iter()
+                .map(|node| (node, group.stack.clone())),
+            &ctx,
+            &Rc::downgrade(group),
+        );
+        children.extend(original[index].iter().cloned());
+        attach(group, children, &ctx);
+        settle(&root, &ctx);
+        let state = ctx.occlusion_state.borrow();
+        let topology = &state.topology;
+        assert!(topology.retired.is_empty());
+        assert_eq!(topology.positions.len(), topology.branches.len());
+        assert_eq!(topology.positions.len(), state.records.len());
+        for (position, branch) in topology.branches.iter().enumerate() {
+            assert_eq!(topology.positions[&branch.id], position);
+            assert!(state.contains_node(branch.id));
+        }
+        previous = Some(index);
+    }
+    let after = ctx.occlusion_stats();
+    assert_eq!(after.rebuilds, before.rebuilds);
+    assert!(after.topology_nodes_reused > before.topology_nodes_reused);
+    assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
+fn a_retired_descendant_prevents_wholesale_reuse_of_its_branch() {
+    let (ctx, root) = mount(vec![
+        probe(Kind::Group, vec![]),
+        probe(Kind::Group, vec![probe(Kind::Canvas, vec![])]),
+    ]);
+    settle_occlusion_effects(&root, &ctx);
+    let groups = root.children.get()[0].children.get();
+    let id = groups[1].children.get()[0].id.to_u32();
+    // A rebuild can drop a detached record while preserving its traversal
+    // entry. An edit elsewhere must still reject that incomplete subtree.
+    assert!(ctx.occlusion_state.borrow_mut().retire_record(id).is_some());
+    let before = ctx.occlusion_stats();
+    add(&groups[0], Kind::Canvas, &ctx);
+    settle(&root, &ctx);
+    assert!(ctx.occlusion_stats().rebuilds > before.rebuilds);
+    assert!(ctx.occlusion_state.borrow().contains_node(id));
     assert_full_rebuild_matches(&root, &ctx);
 }
 

@@ -48,3 +48,18 @@ test('loader preparation defaults to 200 ms, honors zero, and validates host ove
         assert.throws(() => options(undefined, invalid), /loaderPrepHeadroomMs/);
     }
 });
+
+test('document preparation requires an exact path and two valid durations', () => {
+    const read = (entry, path, exit) => host({
+        loader_exit: 'first_viewport', loader_prep_headroom_ms: 45,
+        loader_prep_by_route: {'/a%2Fb': entry},
+    }).readLoaderOptions(exit, undefined, path);
+    const valid = {before_exit_ms: 310, after_exit_ms: 0};
+    assert.equal(read(valid, '/a%2Fb/').loaderPrepBeforeExitMs, 310);
+    for (const opts of [read(valid, '/a/b'), read(valid, '/a%2Fb/more'),
+            read(valid, '/a%2Fb', 'full_mount'), read({...valid, after_exit_ms: -1}, '/a%2Fb'),
+            read({after_exit_ms: 0}, '/a%2Fb')]) {
+        assert.equal(opts.loaderPrepBeforeExitMs, 0);
+        assert.equal(opts.loaderPrepHeadroomMs, 45);
+    }
+});

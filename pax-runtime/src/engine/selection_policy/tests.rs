@@ -157,7 +157,7 @@ fn loader_grants_stop_at_the_nearby_frontier_without_retiring_distant_work() {
 }
 
 #[test]
-fn idle_page_lead_only_reorders_background_mounts_after_handoff() {
+fn idle_page_lead_only_reorders_mounts_before_the_first_gesture() {
     let mut scene = base();
     scene.direction = [0, 0];
     scene.loader = true;
@@ -178,6 +178,37 @@ fn idle_page_lead_only_reorders_background_mounts_after_handoff() {
     let demand = ViewportDemand::new(scene.clone());
     assert_eq!(
         demand.priority(Some(1), [30., 278., 38., 286.]).0,
+        Tier::Remote as u8
+    );
+    scene.before_gesture = false;
+    r.observe(scene);
+    r.expect(21, Tier::NestedWarm);
+}
+
+#[test]
+fn initial_page_movement_precedes_a_second_gesture_on_a_hidden_shelf() {
+    let mut scene = base();
+    scene.direction = [0, 0];
+    scene.before_gesture = true;
+    scene.hosts.get_mut(&1).unwrap().offset[1] = 0.;
+    scene
+        .hosts
+        .insert(4, h(4, Some(1), rect([10., 830., 90., 870.]), 0, 100.));
+    let mut r = Rig::new(scene.clone());
+    r.entry(21, 2, 108., 139.); // down a little, then sideways
+    r.entry(22, 3, 66., 35.); // sideways in the visible shelf
+    r.entry(23, 4, 30., 839.); // straight down
+    r.expect(22, Tier::NestedVisible);
+    r.delete(22);
+    r.expect(23, Tier::NestedVisible);
+    r.delete(23);
+    r.delete(21);
+    r.entry(24, 4, 108., 839.); // a second turn eight screens down
+    r.expect(24, Tier::Remote);
+    r.entry(21, 2, 108., 139.);
+    let demand = ViewportDemand::new(scene.clone());
+    assert_eq!(
+        demand.priority(Some(4), [30., 839., 38., 847.]).0,
         Tier::Remote as u8
     );
     scene.before_gesture = false;

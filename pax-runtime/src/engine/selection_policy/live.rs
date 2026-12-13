@@ -289,7 +289,8 @@ impl Mounts {
         self.counts.grant_count += 1;
         let now = self.now();
         // Time alone can expire momentum between two identical host observations.
-        let before_gesture = scope == MountScope::Background && self.last_input_at.is_none();
+        // A longer speculative lead must not extend a nearby-only input hold.
+        let before_gesture = scope != MountScope::Viewport && self.last_input_at.is_none();
         if self.new_scene
             || self.index.scene.before_gesture != before_gesture
             || self.index.scene.active != self.activity.active_at(now)
@@ -846,6 +847,22 @@ impl crate::PaxEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_mount_lead_excludes_nearby_only_grants_and_expires_at_first_input() {
+        let mut live = Mounts::new(0.);
+        for (scope, expected) in [
+            (MountScope::Loader, true),
+            (MountScope::Viewport, false),
+            (MountScope::Background, true),
+        ] {
+            live.begin_grant(scope);
+            assert_eq!(live.index.scene.before_gesture, expected);
+        }
+        live.last_input_at = Some(0.);
+        live.begin_grant(MountScope::Background);
+        assert!(!live.index.scene.before_gesture);
+    }
 
     fn deferred(live: &mut Mounts, scope: MountScope, now: f64) -> bool {
         live.grant(scope, now)

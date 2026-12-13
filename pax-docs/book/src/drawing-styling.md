@@ -711,6 +711,13 @@ keeps its unlit appearance.
 
 Light positions and properties update reactively as they animate or their
 containers scroll. Offscreen lights can still illuminate visible surfaces.
+For flat vector artwork, WGPU can reuse a tile while every eligible point
+light stays beyond the entire tile’s bounds. Crossing the edge of a light’s
+radius redraws the tile, including when a highlight disappears. This
+optimization leaves the material’s ambient shading intact. Projected draws,
+detached mask sources and shader effects use the full lighting dependencies.
+When a conditional shape reappears, it picks up the lights in its current
+scope, even if it disappeared and returned between draws.
 
 WGPU supports up to eight active direct lights per canvas layer, shared across
 its LightFrames. Vello CPU draws the base fills and strokes without the material

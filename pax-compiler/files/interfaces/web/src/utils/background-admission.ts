@@ -3,6 +3,7 @@ import {sharedWorkBudget} from './shared-work-budget';
 
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
+const beforeExitAllowance = 6;
 const pageSettleMs = 120;
 const minimumSlack = 0.25;
 
@@ -18,6 +19,7 @@ export class BackgroundAdmission {
     private input = false;
     private nearbyMountsPending = true;
     private inLoaderHeadroom = false;
+    private beforeExitDeadline = 0;
     private hasScrollInput = false;
     private pageMotionUntil?: number;
     private previouslyServed = -1;
@@ -82,6 +84,12 @@ export class BackgroundAdmission {
         this.phase = 'draining';
         return true;
     }
+    get mounting() {
+        return this.phase === 'draining' || this.phase === 'settling';
+    }
+    get preparingLoader() {
+        return !this.input && this.phase === 'draining' && !document.hidden && !inputPending();
+    }
     get idleBeforeScroll() {
         return this.input && this.phase === 'draining' && !this.hasScrollInput && this.gestureAt === -Infinity;
     }
@@ -119,13 +127,29 @@ export class BackgroundAdmission {
         const delay = this.hasScrollInput ? Math.max(0, performance.now() - timestamp) : 0;
         this.deadline = timestamp + (1 + Math.floor(delay / framePeriod)) * framePeriod;
     }
+    // Only a routed document can opt into extra work before its loader exits.
+    // Never spend it during the exit animation or once input is enabled.
+    prepareLoaderExit(deadline: number) {
+        this.beforeExitDeadline = deadline;
+        return !this.input && this.phase === 'draining' && this.nearbyMountsPending
+            && deadline > performance.now();
+    }
     // Once the authored exit ends, only nearby work can justify holding input.
     prepareLoaderHandoff() {
         this.inLoaderHeadroom = true;
         return !this.input && this.phase === 'draining' && this.nearbyMountsPending;
     }
     prepareLoaderFrame() {
-        if (this.input || this.phase !== 'draining' || document.hidden || inputPending()) return;
+        if (!this.preparingLoader) return;
+        if (this.beforeExitDeadline > 0) {
+            const remaining = Math.min(beforeExitAllowance, this.beforeExitDeadline - performance.now());
+            if (remaining <= minimumSlack || !this.chassis.admission_can_continue()) return;
+            // The opted-in loader still covers this document. Keep the normal
+            // render allowance available for settling and drawing each batch.
+            this.nearbyMountsPending = this.chassis.service_loader_mounts(remaining, false);
+            this.previouslyServed = this.epoch;
+            return;
+        }
         const allowance = Math.min(mountAllowance, sharedWorkBudget.remaining);
         if (allowance <= minimumSlack || !this.chassis.admission_can_continue()) return;
         // The loader and main app share this refresh. Give the normal foreground

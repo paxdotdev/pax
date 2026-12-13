@@ -18,10 +18,13 @@ const source = entry.slice(entry.indexOf('type CartridgeLoad'), entry.indexOf('c
     .replace('import(key)', 'importGlue(key)');
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => {resolve = a; reject = b;}); return {promise, resolve, reject}; };
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({importGate, installGate, loader = false, config = {}} = {}) {
+function harness({importGate, installGate, loader = false, config = {}, href = 'https://example.test/'} = {}) {
     const document = {baseURI: 'https://example.test/', querySelector: () => element,
         getElementById: () => ({textContent: JSON.stringify(config)})};
     const {readLoaderOptions} = moduleFrom(readFileSync(new URL('../src/utils/startup-options.ts', import.meta.url), 'utf8'), {document});
+    const window = {location: new URL(href)};
+    const {browserRouteLocation} = moduleFrom(readFileSync(new URL('../src/utils/route-location.ts', import.meta.url), 'utf8'), {URL, window});
+    const {normalizePath} = moduleFrom(readFileSync(new URL('../src/utils/navigation.ts', import.meta.url), 'utf8'), {require: () => ({})});
     class HTMLElement { constructor() { this.ownerDocument = document; } }
     const element = new HTMLElement(), requests = [], mounts = [], loadingCalls = [];
     let imports = 0, installations = 0;
@@ -29,7 +32,7 @@ function harness({importGate, installGate, loader = false, config = {}} = {}) {
         pax_set_shutdown_waker() {}, ...(loader ? {init_loading_screen() {}} : {})};
     const api = moduleFrom(source, {
         URL, URLSearchParams, Uint8Array, AbortController, abortable, HTMLElement, document, readLoaderOptions,
-        window: {location: {search: ''}}, hosts: new Set(), queueMicrotask,
+        window, browserRouteLocation, normalizePath, hosts: new Set(), queueMicrotask,
         async importGlue() { imports++; await importGate?.promise; return glue; },
         fetch(_url, {signal}) { const result = deferred(); requests.push({...result, signal}); return result.promise; },
         createApplicationHost: () => ({initApplication: async options => { mounts.push(options); return options; }}),
@@ -70,6 +73,22 @@ test('loader exit policy is resolved and snapshotted before asynchronous bootstr
     assert.equal((await pending).loaderExit, 'first_viewport');
     assert.equal((await pending).loaderPrepHeadroomMs, 87);
     assert.equal((await h.api.init_web({element: h.element, cartridgeUrl: '/app', loaderExit: 'full_mount'})).loaderExit, 'full_mount');
+});
+
+test('only the initial document route can opt into pre-exit preparation', async () => {
+    const route = {before_exit_ms: 540, after_exit_ms: 0};
+    const config = {loader_exit: 'first_viewport', loader_prep_by_route: {'/films': route}};
+    const h = harness({loader: true, config, href: 'https://example.test/demo/?pax_route=/%2566ilms/%3Fq=1%23new'});
+    const init = options => h.api.init_web({element: h.element, cartridgeUrl: '/app', ...options});
+    const pending = init({documentRouting: true});
+    route.before_exit_ms = 10;
+    await flush(); h.requests[0].resolve({ok: true});
+    assert.equal((await pending).loaderPrepBeforeExitMs, 540);
+    assert.equal((await pending).loaderPrepHeadroomMs, 0);
+    assert.equal((await init({})).loaderPrepBeforeExitMs, 0);
+    const override = await init({documentRouting: true, loaderPrepHeadroomMs: 40});
+    assert.equal(override.loaderPrepBeforeExitMs, 0);
+    assert.equal(override.loaderPrepHeadroomMs, 40);
 });
 
 test('abort while importing detaches immediately and never starts the fetch', async () => {

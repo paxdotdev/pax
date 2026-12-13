@@ -631,7 +631,10 @@ impl RuntimeContext {
 
     /// Remove a node from runtime lookup caches.
     pub fn remove_from_cache(&self, node: &Rc<ExpandedNode>) {
-        self.mark_occlusion_dirty_for_node(node.id.to_u32());
+        let id = node.id.to_u32();
+        self.invalidate_input_branch(id);
+        let membership_only = self.forget_light_recipient(node);
+        self.mark_occlusion_dirty_with_origin(Some(id), membership_only);
         if let Some(owner) = node.render_source_owner() {
             self.mark_node_clip_dirty(owner.to_u32());
         }
@@ -1704,7 +1707,7 @@ impl RuntimeContext {
     }
 
     // Child-list and admission changes preserve existing light ancestry.
-    // Reparent, replacement and removal separately invalidate the full index.
+    // Reparenting, replacement and changes to scopes invalidate the full index.
     #[track_caller]
     pub(crate) fn mark_presentation_membership_dirty(&self, id: u32) {
         self.invalidate_input_topology(Some(id));
@@ -1723,19 +1726,15 @@ impl RuntimeContext {
         if self.is_undisplayed_parked_node(branch) {
             return;
         }
+        self.invalidate_input_branch(origin.to_u32());
+        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()), true);
+    }
+
+    fn invalidate_input_branch(&self, id: u32) {
         if let Some(changes) = self.input_capture_changes.borrow_mut().as_mut() {
-            if self
-                .startup
-                .try_borrow()
-                .is_ok_and(|startup| startup.is_active())
-            {
-                changes.branch_changed(origin.to_u32());
-            } else {
-                changes.structure_changed(Some(origin.to_u32()));
-            }
+            changes.branch_changed(id);
         }
         self.scene_geometry.borrow_mut().input.topology_dirty = true;
-        self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()), true);
     }
 
     pub(crate) fn is_undisplayed_parked_node(&self, node: &ExpandedNode) -> bool {
@@ -1808,6 +1807,48 @@ impl RuntimeContext {
                 edits.entry(node.id).or_insert(old_layer);
             }
         }
+    }
+
+    // An ordinary subtree unmount visits each recipient. Keep unrelated light
+    // ancestry when a decoration leaves, even if its first placement is pending.
+    // A scope, scroll owner or changed presentation can affect other recipients.
+    fn forget_light_recipient(&self, node: &ExpandedNode) -> bool {
+        let mut edits = self.light_recipient_edits.borrow_mut();
+        let instance = borrow!(node.instance_node);
+        if instance.base().flags().layer == crate::api::Layer::Canvas {
+            let mut layers = self.layer_light_recipients.borrow_mut();
+            let mut layer = edits
+                .as_mut()
+                .and_then(|edits| edits.remove(&node.id))
+                .flatten()
+                .unwrap_or_else(|| node.occlusion.get().render_layer_id);
+            // A full invalidation can forget the source of an in-flight move.
+            // Don't let a remount inherit the old ancestry after losing its mask.
+            if edits.is_none()
+                && self.canvas_node_light_masks.borrow().contains_key(&node.id)
+                && !layers
+                    .get(&layer)
+                    .is_some_and(|r| r.ancestry.contains_key(&node.id))
+            {
+                if let Some((&old, _)) = layers
+                    .iter()
+                    .find(|(_, r)| r.ancestry.contains_key(&node.id))
+                {
+                    layer = old;
+                }
+            }
+            if let Some(recipients) = layers.get_mut(&layer) {
+                recipients.ancestry.remove(&node.id);
+                recipients.pending.remove(&node.id);
+                if recipients.ancestry.is_empty() {
+                    layers.remove(&layer);
+                }
+            }
+        }
+        edits.is_some()
+            && !instance.establishes_light_frame()
+            && !instance.scrolls_content(node)
+            && self.presentation.borrow().uses_authored_order()
     }
 
     pub(crate) fn mark_lighting_topology_dirty(&self) {
@@ -2125,7 +2166,7 @@ impl RuntimeContext {
             for node in cache.eid_to_node.values() {
                 visit(node, None);
             }
-            // Only a full invalidation can remove or replace a recipient.
+            // A full invalidation can change membership even without an unmount.
             borrow_mut!(self.canvas_node_light_masks).retain(|id, _| {
                 cache.eid_to_node.get(id).is_some_and(|node| {
                     next.get(&node.occlusion.get().render_layer_id)
@@ -4615,6 +4656,10 @@ mod light_scope_tests {
         let ctx = &fixture.context;
         ctx.collect_scene_lighting_for_layer(0);
         let visits = ctx.lighting_mask_node_visits.get();
+        let sibling = || {
+            borrow!(ctx.layer_light_recipients)[&0].ancestry[&fixture.sibling_surface.id].clone()
+        };
+        let retained = sibling();
 
         fixture.nested_surface.clone().recurse_unmount(ctx);
         clear_dirty_canvas_nodes(ctx);
@@ -4623,17 +4668,33 @@ mod light_scope_tests {
         assert_eq!(ctx.canvas_node_light_mask(fixture.nested_surface.id), 0);
         assert!(ctx.dirty_canvas_node_ids().is_empty());
 
-        let sibling = || {
-            borrow!(ctx.layer_light_recipients)[&0].ancestry[&fixture.sibling_surface.id].clone()
-        };
-        let retained = sibling();
-        fixture.nested_surface.clone().recurse_mount(ctx);
+        assert!(Rc::ptr_eq(&retained, &sibling()));
+        assert!(!borrow!(ctx.layer_light_recipients)[&0]
+            .ancestry
+            .contains_key(&fixture.nested_surface.id));
+        fixture.nested_surface.recurse_mount(ctx);
         clear_dirty_canvas_nodes(ctx);
         ctx.collect_scene_lighting_for_layer(0);
         assert!(Rc::ptr_eq(&retained, &sibling()));
         assert_eq!(ctx.lighting_mask_node_visits.get(), visits + 1);
         assert_eq!(ctx.canvas_node_light_mask(fixture.nested_surface.id), 0b111);
         assert_eq!(ctx.dirty_canvas_node_ids(), vec![fixture.nested_surface.id]);
+        assert_light_masks_match_full_recompute(ctx);
+    }
+
+    #[test]
+    fn recipient_remounted_during_a_full_rebuild_restores_its_mask() {
+        let fixture = scoped_lighting_fixture();
+        let ctx = &fixture.context;
+        let surface = &fixture.nested_surface;
+        ctx.collect_scene_lighting_for_layer(0);
+        assert_eq!(ctx.canvas_node_light_mask(surface.id), 0b111);
+        ctx.mark_occlusion_dirty();
+        surface.clone().recurse_unmount(ctx);
+        assert_eq!(ctx.canvas_node_light_mask(surface.id), 0);
+        surface.recurse_mount(ctx);
+        ctx.collect_scene_lighting_for_layer(0);
+        assert_eq!(ctx.canvas_node_light_mask(surface.id), 0b111);
         assert_light_masks_match_full_recompute(ctx);
     }
 
@@ -4689,6 +4750,31 @@ mod light_scope_tests {
         local.set_enabled(false);
         ctx.collect_scene_lighting_for_layer(3);
         assert_eq!(ctx.canvas_node_light_mask(node.id), 0b01);
+        assert_light_masks_match_full_recompute(&ctx);
+
+        // Unmount before either move is collected, then reuse the same ID.
+        append(Scroller);
+        append(Scroller);
+        assert_eq!(node.occlusion.get().render_layer_id, 5);
+        node.clone().recurse_unmount(&ctx);
+        assert!(!borrow!(ctx.light_recipient_edits)
+            .as_ref()
+            .unwrap()
+            .contains_key(&node.id));
+        assert!(borrow!(ctx.layer_light_recipients)
+            .values()
+            .all(
+                |layer| !layer.ancestry.contains_key(&node.id) && !layer.pending.contains(&node.id)
+            ));
+        assert_eq!(ctx.canvas_node_light_mask(node.id), 0);
+        node.recurse_mount(&ctx);
+        ctx.drain_node_effects();
+        crate::engine::occlusion::update_node_occlusion(&root, &ctx);
+        ctx.collect_scene_lighting_for_layer(5);
+        assert_eq!(ctx.canvas_node_light_mask(node.id), 0b01);
+        assert!(borrow!(ctx.layer_light_recipients)[&5]
+            .ancestry
+            .contains_key(&node.id));
         assert_light_masks_match_full_recompute(&ctx);
     }
 

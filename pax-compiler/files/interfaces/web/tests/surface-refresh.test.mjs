@@ -207,6 +207,34 @@ test('configuration acknowledgement belongs to one assignment, not a recycled ca
     assert.deepEqual(h.refreshes, []);
 });
 
+test('a released lease can wait for the next layout only while the complete viewport is unchanged', () => {
+    for (const change of [
+        pool => pool.invalidateSurfaceHostObservation(),
+        pool => pool.surfaceHostObservation.viewportKey = 'moved',
+        pool => pool.surfacePlanPending = true,
+        pool => pool.surfaceAdmissionComplete = false,
+        pool => pool.lastLayerCanvasPlanGeneration++,
+        pool => pool.lastSurfacePolicyRevision++,
+        pool => pool.devicePixelRatio = 2,
+        pool => pool.lastLayerCanvasPlanDevicePixelRatio = 2,
+        pool => pool.layerCanvasPlanCache.set(1, {densityPending: true}),
+        pool => pool.canvases.get('tile').dataset.expectedBackingWidth = '200',
+    ]) {
+        const tile = canvas(1);
+        tile.width = tile.height = 100;
+        Object.assign(tile.dataset, {expectedBackingWidth: '100', expectedBackingHeight: '100'});
+        const {pool} = harness([['tile', tile]]);
+        pool.surfaceHostObservation = {viewportKey: pool.surfaceHostViewportKey()};
+        pool.surfaceAdmissionComplete = true;
+        assert.equal(pool.canDeferSurfaceCapacity(), false);
+        pool.surfaceCapacityAvailable();
+        assert.equal(pool.canDeferSurfaceCapacity(), true);
+        assert.equal(pool.surfaceCapacityPending, true, 'eligibility leaves the retry pending');
+        change(pool);
+        assert.equal(pool.canDeferSurfaceCapacity(), false, String(change));
+    }
+});
+
 test('capacity availability wakes surface work, without lifecycle ticks or forced survivor refresh', () => {
     const h = harness([['tile', canvas(7)]]);
     let wakes = 0, layouts = 0;
@@ -308,7 +336,7 @@ function settlingPlanHarness(change) {
         canvases: new Map([['tile', tile]]), layerCanvasPlanCache: new Map(),
         surfacePlanPending: false,
         devicePixelRatio: 1,
-        buildWarmScrollerCandidates: () => ({candidates: new Map(),
+        buildWarmScrollerCandidates: () => ({candidates: new Map(), prepared: [],
             viewport: [0, 0, viewport.innerWidth, viewport.innerHeight]}),
         layers: {layerIds: () => [0], updateMaskPixelRatio() {}, syncLayerCanvasLayouts(provider) {
             const s = provider(0).surfaces[0];

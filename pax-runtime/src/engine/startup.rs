@@ -2864,13 +2864,112 @@ mod tests {
             "one enclosing package and two independent mixed items"
         );
     }
+    struct UpdatingChild {
+        output: Rc<Output<false>>,
+        updates: std::cell::Cell<usize>,
+        active: std::cell::Cell<bool>,
+        overlay: bool,
+    }
+    impl InstanceNode for UpdatingChild {
+        fn instantiate(args: InstantiationArgs) -> Rc<Self> {
+            Rc::new(Self {
+                output: Output::instantiate(args),
+                updates: Default::default(),
+                active: std::cell::Cell::new(true),
+                overlay: false,
+            })
+        }
+        fn base(&self) -> &crate::BaseInstance {
+            self.output.base()
+        }
+        fn resolve_debug(
+            &self,
+            f: &mut std::fmt::Formatter,
+            _: Option<&ExpandedNode>,
+        ) -> std::fmt::Result {
+            f.write_str("UpdatingChild")
+        }
+        fn requires_non_reactive_update(&self, _: &ExpandedNode) -> bool {
+            self.active.get()
+        }
+        fn is_overlay(&self) -> bool {
+            self.overlay
+        }
+        fn update(self: Rc<Self>, _: &Rc<ExpandedNode>, _: &Rc<RuntimeContext>) {
+            self.updates.set(self.updates.get() + 1);
+        }
+    }
+
+    #[test]
+    fn detached_sidecar_allows_idle_updates_until_mounted_as_a_source() {
+        let mut engine = new_engine();
+        let root = engine.mount_root_component(component(vec![]));
+        finish(&mut engine);
+        let ctx = &engine.runtime_context;
+        let probe = UpdatingChild::instantiate(output_args());
+        let child: Rc<dyn InstanceNode> = probe.clone();
+        let sidecar = root.create_children_detached(
+            std::iter::once((child, root.stack.clone())),
+            ctx,
+            &Rc::downgrade(&root),
+        );
+        let source = root.attach_sidecar_children(sidecar, ctx, &root.parent_frame);
+        assert!(!root.recurse_update_mounted(ctx));
+        assert!(!root.recurse_update_mounted(ctx));
+        assert_eq!(probe.updates.get(), 0);
+        source[0].mount_as_render_source(&root, ctx);
+        assert!(root.recurse_update_mounted(ctx));
+        assert!(root.recurse_update_mounted(ctx));
+        assert_eq!(probe.updates.get(), 2);
+        probe.active.set(false);
+        assert!(!root.recurse_update_mounted(ctx));
+        source[0].clone().recurse_unmount(ctx);
+        probe.active.set(true);
+        source[0].mount_as_render_source(&root, ctx);
+        assert!(root.recurse_update_mounted(ctx));
+        assert_eq!(probe.updates.get(), 3);
+    }
+
+    #[test]
+    fn deferred_overlay_wakes_authored_path_for_its_child() {
+        let mut engine = new_engine();
+        engine.hold_presentation();
+        let probe = UpdatingChild::instantiate(output_args());
+        let mut args = output_args();
+        args.children = Some(RefCell::new(vec![probe.clone()]));
+        let mut overlay = UpdatingChild::instantiate(args);
+        Rc::get_mut(&mut overlay).unwrap().overlay = true;
+        overlay.active.set(false);
+        let root = engine.mount_root_component(component(vec![
+            box_at(0., vec![]),
+            box_at(500., vec![overlay]),
+        ]));
+        assert!(reach_checkpoint(&mut engine).pending);
+        assert!(engine.accept_startup_measurements());
+        assert!(engine.begin_background_mounting());
+        engine.publish_presentation();
+        engine.tick();
+        assert!(!root.recurse_update_mounted(&engine.runtime_context));
+        for _ in 0..20 {
+            if !engine.service_background_mounts(0., || 0.) {
+                break;
+            }
+            engine.tick();
+        }
+        let overlay = root.children.get()[1].children.get()[0].clone();
+        assert!(overlay.render_parent_node().is_none());
+        assert_eq!(overlay.children.get()[0].attached.get(), 1);
+        assert!(probe.updates.get() > 0);
+    }
+
     #[test]
     fn foreground_ticks_while_initial_mounts_are_parked_then_admitted() {
         let mut engine = new_engine();
         engine.hold_presentation();
+        let probe = UpdatingChild::instantiate(output_args());
         let root = engine.mount_root_component(component(vec![
             box_at(0., vec![]),
-            box_at(500., vec![component(vec![])]),
+            box_at(500., vec![probe.clone()]),
         ]));
         assert!(reach_checkpoint(&mut engine).pending);
         assert!(engine.accept_startup_measurements());
@@ -2880,6 +2979,7 @@ mod tests {
         for frame in 1..=3 {
             engine.tick();
             assert_eq!(parked.attached.get(), 0);
+            assert!(!root.recurse_update_mounted(&engine.runtime_context));
             assert_eq!(engine.runtime_context.globals().elapsed_frames.get(), frame);
         }
         assert!(engine.service_background_mounts(0., || 0.));
@@ -2893,6 +2993,7 @@ mod tests {
         }
         assert!(!engine.startup_pending());
         assert_eq!(parked.children.get()[0].attached.get(), 1);
+        assert!(probe.updates.get() > 0);
         CALLS.with_borrow(|calls| {
             assert_eq!(
                 calls

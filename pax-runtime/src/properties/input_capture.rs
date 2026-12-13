@@ -177,6 +177,9 @@ pub struct CapturedInputView {
     // unrelated geometry and routing indices. Only render children are traversed by hit tests.
     children: imbl::HashMap<usize, Rc<Vec<usize>>>,
     subtree_escapes: imbl::OrdSet<usize>,
+    // A route outside the render tree can keep a removed ancestor reachable.
+    // Local edits only introduce direct descendants, so this stays shared.
+    nonlocal_routes: Rc<HashSet<usize>>,
 
     scroll_indices: imbl::OrdSet<usize>,
     #[cfg(test)]
@@ -1165,6 +1168,7 @@ impl RuntimeContext {
         let mut nodes = front.map(|v| v.nodes.clone()).unwrap_or_default();
         let mut children = front.map(|v| v.children.clone()).unwrap_or_default();
         let mut scroll_indices = imbl::OrdSet::new();
+        let mut nonlocal_routes = HashSet::new();
         // The presentation walk supplies hit order. Route-only ancestors supply
         // event context, but must never acquire hittable child edges.
         struct Visit {
@@ -1214,6 +1218,11 @@ impl RuntimeContext {
                 .map(|i: usize| order[i].key)
                 .or_else(|| route_parent.as_ref().map(|p| p.id.to_u32() as usize));
             let template_key = template_parent.as_ref().map(|p| p.id.to_u32() as usize);
+            if route_only || parent_key != template_key {
+                nonlocal_routes.extend(parent_key);
+                nonlocal_routes.extend(template_key);
+                nonlocal_routes.insert(node.id.to_u32() as usize);
+            }
             // Keep unresolved lexical and presentation parents alive until their
             // records exist. Published views retain only their IDs and weak mounts.
             routes.extend(
@@ -1339,6 +1348,7 @@ impl RuntimeContext {
             nodes,
             root: (count > 0).then(|| order[0].key),
             children,
+            nonlocal_routes: Rc::new(nonlocal_routes),
             subtree_escapes: order
                 .into_iter()
                 .filter_map(|visit| visit.escapes_clip.then_some(visit.key))
@@ -1616,23 +1626,21 @@ struct InputWatches {
     other_subscription: DependencyEventSubscription,
 }
 
-// During incremental mounting, the only changed edges may be newly attached
-// children of already presented parents. Prove that against the old snapshot
-// before replacing any watches. Removals, moved children and new lexical routes
-// need the full presentation walk.
-struct InputInsertions {
+// Prove that only entire ordinary subtrees entered or left the presentation.
+// Moves, reorderings and changes to lexical routes need the full walk.
+struct InputBranchEdit {
     children: Vec<(usize, Vec<usize>)>,
     added: Vec<(usize, Rc<ExpandedNode>)>,
+    removed: HashSet<usize>,
 }
 
-impl InputInsertions {
+impl InputBranchEdit {
     fn plan(
         ctx: &RuntimeContext,
         front: &CapturedInputView,
         branches: &HashSet<u32>,
     ) -> Option<Self> {
-        if !ctx.startup.borrow().is_active()
-            || !ctx.presentation.borrow().uses_authored_order()
+        if !ctx.presentation.borrow().uses_authored_order()
             || matches!(
                 ctx.application.context().phase(),
                 pax_runtime_api::AppPhase::Closing | pax_runtime_api::AppPhase::Closed
@@ -1647,12 +1655,28 @@ impl InputInsertions {
             return None;
         }
         let mut todo = Vec::new();
+        let mut removed = HashSet::new();
         for &id in branches {
             let key = id as usize;
             let Some(old) = front.nodes.get(key) else {
                 continue;
             };
-            let node = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id))?;
+            let Some(node) = ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) else {
+                let parent = old.parent?;
+                if old.template_parent != Some(parent)
+                    || old.retained_exit
+                    || old.exit
+                    || old.flattened_slot_controller
+                    || old.scroll.is_some()
+                    || front.subtree_escapes.contains(&key)
+                    || front.nonlocal_routes.contains(&key)
+                    || !branches.contains(&(parent as u32))
+                {
+                    return None;
+                }
+                removed.insert(key);
+                continue;
+            };
             if old.mounted.as_ptr() != Rc::as_ptr(&node)
                 || old.identity.mount_epoch != node.mount_epoch.get()
                 || old.retained_exit
@@ -1667,6 +1691,17 @@ impl InputInsertions {
                 return None;
             }
             todo.push(node);
+        }
+        // Every old child must have gone too. A survivor may have moved to
+        // another parent or still be needed for an event route.
+        for key in &removed {
+            if front
+                .children
+                .get(key)
+                .is_some_and(|ids| ids.iter().any(|id| !removed.contains(id)))
+            {
+                return None;
+            }
         }
         let mut children = Vec::new();
         let mut added = Vec::new();
@@ -1687,7 +1722,8 @@ impl InputInsertions {
                 .children
                 .get(&key)
                 .into_iter()
-                .flat_map(|ids| ids.iter());
+                .flat_map(|ids| ids.iter())
+                .filter(|id| !removed.contains(*id));
             let current = node.presentation_children(ctx);
             let mut ids = Vec::with_capacity(current.len());
             for child in current {
@@ -1717,18 +1753,22 @@ impl InputInsertions {
             if existing.next().is_some() {
                 return None;
             }
-            if !ids.is_empty() {
+            if !ids.is_empty() || front.children.contains_key(&key) {
                 children.push((key, ids));
             }
         }
-        if added.is_empty()
+        if (added.is_empty() && removed.is_empty())
             || !branches
                 .iter()
                 .all(|id| fresh.contains(id) || front.nodes.get(*id as usize).is_some())
         {
             return None;
         }
-        Some(Self { children, added })
+        Some(Self {
+            children,
+            added,
+            removed,
+        })
     }
 }
 
@@ -1739,13 +1779,13 @@ pub struct InputPublisher {
     changes: DependencyEventQueue,
     watches: HashMap<u32, InputWatches>,
     #[cfg(test)]
-    insertion_captures: usize,
+    branch_captures: usize,
 }
 
 impl InputPublisher {
     #[cfg(test)]
-    pub(crate) fn insertion_captures(&self) -> usize {
-        self.insertion_captures
+    pub(crate) fn branch_captures(&self) -> usize {
+        self.branch_captures
     }
 
     fn record(
@@ -1842,17 +1882,17 @@ impl InputPublisher {
         // Membership and lexical routes can change far from the notifying node
         // (slots, overlays, retained exits). Rediscover edges from the live tree;
         // only invalidated or newly related bodies need new property reads.
-        let insertions = if topology == TopologyChange::Branches {
+        let edit = if topology == TopologyChange::Branches {
             self.latest
                 .as_ref()
-                .and_then(|front| InputInsertions::plan(ctx, front, &branches))
+                .and_then(|front| InputBranchEdit::plan(ctx, front, &branches))
         } else {
             None
         };
         if matches!(
             topology,
             TopologyChange::KnownOrigins | TopologyChange::Branches
-        ) && insertions.is_none()
+        ) && edit.is_none()
         {
             let geometry = geometry.into_iter().collect();
             return self.capture_topology(ctx, limits, Some((&dirty, &geometry)));
@@ -1860,12 +1900,14 @@ impl InputPublisher {
         if let Some(previous) = self
             .latest
             .clone()
-            .filter(|_| topology == TopologyChange::None || insertions.is_some())
+            .filter(|_| topology == TopologyChange::None || edit.is_some())
         {
-            if insertions.is_some() {
-                // We drained the attachment notifications. Any error below
+            if let Some(edit) = &edit {
+                // We drained the membership notifications. Any error below
                 // must force the retry to rediscover the full topology.
                 self.latest = None;
+                geometry.retain(|id| !edit.removed.contains(&(*id as usize)));
+                dirty.retain(|id| !edit.removed.contains(&(*id as usize)));
             }
             // Only a record in the displayed view can receive a replacement.
             // Parked nodes can still signal a pose.
@@ -1902,7 +1944,7 @@ impl InputPublisher {
             let viewport = ctx.shared_globals().viewport.get().bounds;
             if dirty.is_empty()
                 && poses.is_empty()
-                && insertions.is_none()
+                && edit.is_none()
                 && viewport == (previous.viewport.width, previous.viewport.height)
             {
                 return Ok(previous);
@@ -1911,6 +1953,15 @@ impl InputPublisher {
             next.view = NEXT_VIEW
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| InputCaptureError::IdentityExhausted)?;
+            if let Some(edit) = &edit {
+                // Charge only surviving paths against the new view's capacity.
+                for &key in &edit.removed {
+                    let old = next.nodes.0.remove(&key).expect("verified input branch");
+                    next.payload_bytes -= old.payload_bytes() + std::mem::size_of::<(u32, usize)>();
+                    next.children.remove(&key);
+                    self.watches.remove(&(key as u32));
+                }
+            }
             for (id, record) in poses {
                 next.nodes.0.insert(id as usize, record);
             }
@@ -1933,20 +1984,20 @@ impl InputPublisher {
                     return self.capture_topology(ctx, limits, None);
                 }
                 next.payload_bytes = next.payload_bytes - old.path_bytes() + record.path_bytes();
-                if next.payload_bytes > limits.payload_bytes {
-                    return Err(InputCaptureError::Capacity);
-                }
                 record.parent = old.parent;
                 record.template_parent = old.template_parent;
                 record.retained_exit = old.retained_exit;
                 record.exit |= old.retained_exit;
                 next.nodes.0.insert(id as usize, Rc::new(record));
             }
-            if let Some(insertions) = insertions {
-                if next.nodes.len() + insertions.added.len() > limits.nodes {
+            if next.payload_bytes > limits.payload_bytes {
+                return Err(InputCaptureError::Capacity);
+            }
+            if let Some(edit) = edit {
+                if next.nodes.len() + edit.added.len() > limits.nodes {
                     return Err(InputCaptureError::Capacity);
                 }
-                for (parent, child) in insertions.added {
+                for (parent, child) in edit.added {
                     let mut record = self.record(ctx, &child)?.node;
                     if record.unclippable || record.exit || record.flattened_slot_controller {
                         return self.capture_topology(ctx, limits, None);
@@ -1967,15 +2018,19 @@ impl InputPublisher {
                     }
                     next.nodes.0.insert(key, Rc::new(record));
                 }
-                for (parent, children) in insertions.children {
-                    next.children.insert(parent, Rc::new(children));
+                for (parent, children) in edit.children {
+                    if children.is_empty() {
+                        next.children.remove(&parent);
+                    } else {
+                        next.children.insert(parent, Rc::new(children));
+                    }
                 }
                 if let Some(reason) = ctx.settled_surface_blocker() {
                     return Err(InputCaptureError::Unsettled(reason));
                 }
                 #[cfg(test)]
                 {
-                    self.insertion_captures += 1;
+                    self.branch_captures += 1;
                 }
             }
             next.viewport = pax_runtime_api::Viewport::new(viewport.0, viewport.1);

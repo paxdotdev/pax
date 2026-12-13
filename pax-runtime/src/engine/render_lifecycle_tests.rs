@@ -463,7 +463,10 @@ fn node_inspection_resolves_baked_identity_without_preparing_geometry() {
     assert!(node.attached > 0);
     assert!(node.has_occlusion_record);
     assert_eq!(ctx.occlusion_stats().passes, before.passes);
-    assert_eq!(ctx.occlusion_stats().clip_geometry_preparations, before.clip_geometry_preparations);
+    assert_eq!(
+        ctx.occlusion_stats().clip_geometry_preparations,
+        before.clip_geometry_preparations
+    );
     assert!(ctx.inspect_node(u32::MAX).is_none());
 }
 
@@ -658,7 +661,9 @@ fn shader_capture_uses_only_presented_startup_children() {
     assert!(child.attached.get() > 0);
     engine.tick();
     // This direct capture call stands in for a caller with an active clip.
-    renderer.clip_depths.insert(child.occlusion.get().render_layer_id, 1);
+    renderer
+        .clip_depths
+        .insert(child.occlusion.get().render_layer_id, 1);
     assert!(effect.render_shader_effect(&ctx, &mut renderer));
     assert_eq!(
         renderer.shader_children.last().unwrap(),
@@ -1054,6 +1059,61 @@ fn repairing_an_already_drawn_viewport_yields_before_new_offscreen_work() {
         engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.);
         assert_eq!(renderer.events, [("submit", 2), ("submit", 1)]);
     }
+}
+
+#[test]
+fn a_selected_first_draw_gets_one_turn_ahead_of_deferred_offscreen_repaints() {
+    for (selected, available, first) in [(true, true, 1), (false, true, 2), (true, false, 2)] {
+        let mut engine = engine();
+        engine.tick();
+        engine.runtime_context.layer_count.set(3);
+        let mut renderer = RecordingRenderer::default();
+        engine.render(&mut renderer);
+        renderer.events.clear();
+        renderer.cached = true;
+        renderer
+            .priorities
+            .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+        renderer.priorities.insert(2, 4);
+        if available {
+            renderer.jobs.push(replay_job(1));
+        }
+        renderer.retained_submissions = vec![2, 0];
+        let mut state = surface_work::RenderWorkState::default();
+        state.begin(1);
+        state.set_incoming_surface_selected(selected);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let visible = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        assert!(!visible.visible_pending);
+        assert_eq!(renderer.events, [("submit", 0)]);
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        assert_eq!(renderer.events[1], ("submit", first));
+        assert!(renderer.events.contains(&("submit", 2)));
+    }
+}
+
+#[test]
+fn preferred_optional_initialization_can_use_the_remaining_slice_for_first_draw() {
+    let mut engine = engine();
+    engine.tick();
+    engine.runtime_context.layer_count.set(2);
+    let mut renderer = RecordingRenderer::default();
+    engine.render(&mut renderer);
+    renderer.events.clear();
+    renderer.cached = true;
+    renderer
+        .priorities
+        .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+    renderer.initializations.push(1);
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    state.prefer_preparation = true;
+    state.set_incoming_surface_selected(true);
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    let report = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert_eq!(renderer.events, [("initialize", 1), ("submit", 1)]);
+    assert_eq!(report.units, 2);
+    assert!(!report.visible_pending);
 }
 
 #[test]
@@ -2085,7 +2145,7 @@ fn unfiltered_capture_waits_until_unrelated_dirty_work_has_finished() {
             children: None,
             component_template: Some(RefCell::new(Vec::new())),
             component_settings: None,
-        component_camera: None,
+            component_camera: None,
             template_node_identifier: None,
             template_node_type_id: None,
             template_node_selector_info: None,
@@ -2124,16 +2184,24 @@ fn held_render_feedback_delivers_native_work_without_advancing_time() {
     let frame = globals.elapsed_frames.get();
     let millis = globals.elapsed_millis.get();
     let target = ctx.clone();
-    let effect = Property::computed(move || {
-        target.enqueue_native_message(NativeMessage::ShrinkLayersTo(3));
-    }, &[]);
+    let effect = Property::computed(
+        move || {
+            target.enqueue_native_message(NativeMessage::ShrinkLayersTo(3));
+        },
+        &[],
+    );
     pax_runtime_api::properties::register_effect_property(&effect);
     assert!(!ctx.can_present_settled_surfaces());
     let messages = engine.settle_render_feedback();
-    assert!(messages.iter().any(|m| matches!(m, NativeMessage::ShrinkLayersTo(3))));
+    assert!(messages
+        .iter()
+        .any(|m| matches!(m, NativeMessage::ShrinkLayersTo(3))));
     assert!(ctx.can_present_settled_surfaces());
     assert!(engine.settle_render_feedback().is_empty());
-    assert_eq!((globals.elapsed_frames.get(), globals.elapsed_millis.get()), (frame, millis));
+    assert_eq!(
+        (globals.elapsed_frames.get(), globals.elapsed_millis.get()),
+        (frame, millis)
+    );
 }
 
 #[test]

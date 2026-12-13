@@ -626,6 +626,34 @@ test('changing the required viewport starts repair before its old fence and reta
     assert.deepEqual(log.slice(1), ['ButtonCreate', 'ButtonUpdate', 'draw replacement', 'input']);
 });
 
+test('a capacity retry cannot publish a stale or unfinished submission, or consume the pending repair', async () => {
+    const {owner, state, canvas, log} = harness();
+    let resolve;
+    const capture = new Promise(done => {resolve = done;});
+    owner.receive([{TextUpdate: {id: 7}}]);
+    canvas.submit('incoming', capture);
+    assert.ok(owner.settled());
+    assert.equal(owner.tryPublishSubmitted(), false);
+    state.complete = state.fence;
+    assert.equal(owner.tryPublishSubmitted(), false, 'bitmap pending');
+    resolve();
+    await capture;
+    await Promise.resolve();
+    for (const key of ['surfaceGeneration', 'surfaceContentRevision']) {
+        canvas.dataset[key] = '2';
+        assert.equal(owner.tryPublishSubmitted(), false);
+        canvas.dataset[key] = '1';
+    }
+    state.coverage = 'other';
+    assert.equal(owner.tryPublishSubmitted(), false);
+    assert.equal(owner.pendingFence, state.fence);
+    assert.deepEqual(log, []);
+    state.coverage = 'A';
+    assert.ok(owner.tryPublishSubmitted());
+    assert.deepEqual(log, ['TextUpdate', 'draw incoming', 'input']);
+    assert.equal(owner.hasPendingFrame, false);
+});
+
 test('a newly required tile invalidates coverage even if a prepared lease is still current', () => {
     const {canvas, owner, state, log} = harness();
     canvas.submit('keep');
@@ -771,6 +799,24 @@ function shelf(beforeRetire = () => {}) {
     const next = install(new canvas.constructor(), 3);
     return {owner, state, log, host, front, next, install};
 }
+
+test('publication before a capacity retry respects the last funded placement of a retired bitmap', () => {
+    for (const scenario of ['funded', 'evicted', 'moved']) {
+        const {owner, state, host, front, next} = shelf();
+        next.remove();
+        owner.selectDisplayedCells(scenario === 'evicted' ? new Map() : new Map([[front, next.id]]));
+        if (scenario === 'moved') host.dataset.scrollerId = '13';
+        state.fence = 2n;
+        state.required = new Set();
+        owner.settled();
+        assert.equal(owner.tryPublishSubmitted(), false);
+        assert.equal(front.isConnected, true);
+        state.complete = 2n;
+        assert.ok(owner.tryPublishSubmitted());
+        assert.equal(front.isConnected, scenario === 'funded');
+        owner.dispose();
+    }
+});
 
 test('a funded scroller cell survives offscreen without a lease until return, clear, or eviction', async () => {
     for (const outcome of ['replace', 'clear', 'evict', 'recycle']) {
