@@ -813,6 +813,27 @@ distant content after handoff. Images can still be downloading or waiting for
 their first draw when scrolling begins. A synchronous callback already running
 when the deadline expires can also delay input handoff.
 
+For a page where readers may scroll immediately, you can give the scheduler
+more time to mount the next screenfuls **before** the loader starts its exit.
+Use this with a static, opaque loading screen. The application clock can
+already advance underneath it, and larger mounting batches can slow animations.
+
+```toml
+[package.metadata.pax.web]
+loader_exit = "first_viewport"
+
+[package.metadata.pax.web.loader_prep_by_route]
+"/films" = { before_exit_ms = 450, after_exit_ms = 0 }
+```
+
+Here the loader can stay in its ready state for up to 450 ms. It starts its
+exit sooner if nearby mounting finishes. Input opens as soon as the authored
+exit ends. Both durations are required, in whole nonnegative milliseconds.
+They apply to the initial WebGPU document load. The key matches the exact
+route path, ignoring a trailing slash, query and fragment. Other paths keep
+the ordinary schedule. In-app navigation and embedded hosts without
+`documentRouting` skip route-specific preparation.
+
 A title, its artwork, and its interactive link can become ready separately.
 Pointer events follow the displayed geometry. Later text measurements can move
 following content; reserving a known illustration height helps reduce those
@@ -822,7 +843,8 @@ animation clock.
 Rebuild after changing metadata. A custom JavaScript host can override it with
 `loaderExit` and `loaderPrepHeadroomMs` when calling `init_web`, for example
 `init_web({ element, cartridgeUrl, loaderExit: "first_viewport", loaderPrepHeadroomMs: 100 })`. The
-`init_web` promise resolves after full mounting and input handoff under either
+`loaderPrepHeadroomMs` option replaces both route durations with a single
+post-exit budget. The `init_web` promise resolves after full mounting and input handoff under either
 policy; it does not wait for every offscreen asset or application async task.
 A failure during mounting closes the partial app and shows the loader's error
 and available retry controls.

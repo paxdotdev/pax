@@ -1858,7 +1858,6 @@ impl ExpandedNode {
         // and exiting lists. Only its eligibility for presentation changes here.
         context.authored_order_changed(self);
         child.trigger_bound_enter_transitions_for_mounted_sources_recursive(context);
-        self.mark_non_reactive_update_subtree_dirty();
         context.mark_occlusion_dirty_for_branch(self.id, child);
     }
 
@@ -1932,7 +1931,19 @@ impl ExpandedNode {
         if self.subtree_requires_non_reactive_update.replace(true) {
             return;
         }
-        if let Some(parent) = borrow!(self.render_parent).upgrade() {
+        self.wake_update_parent();
+    }
+
+    fn wake_update_parent(&self) {
+        // Updates traverse authored children even when an overlay escapes
+        // its parent's geometry. Sidecars have only a render parent.
+        let parent = self
+            .authored_attachment
+            .borrow()
+            .as_ref()
+            .and_then(|attachment| attachment.parent.upgrade())
+            .or_else(|| self.render_parent_node());
+        if let Some(parent) = parent {
             parent.mark_non_reactive_update_subtree_dirty();
         }
     }
@@ -3802,9 +3813,12 @@ impl ExpandedNode {
         context.drain_node_effects_with_observer(&mut completed);
     }
 
-    pub(crate) fn recurse_update_mounted(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
+    // Return whether the mounted branch needs another pass. A deferred child
+    // keeps its own first-update flag, but cannot keep its ancestors awake.
+    // Some sidecars, such as imported settings, never mount at all.
+    pub(crate) fn recurse_update_mounted(self: &Rc<Self>, context: &Rc<RuntimeContext>) -> bool {
         if self.attached.get() == 0 || !self.subtree_requires_non_reactive_update.get() {
-            return;
+            return false;
         }
         let _graph = context.property_graph.enter();
         let _scope = self.property_binding_scope.borrow().enter();
@@ -3818,18 +3832,15 @@ impl ExpandedNode {
             && Rc::clone(&*borrow!(self.instance_node)).requires_non_reactive_update(self);
         let children = borrow!(self.mounted_children).clone();
         for child in children.iter() {
-            child.recurse_update_mounted(context);
-            subtree_requires_non_reactive_update |=
-                child.subtree_requires_non_reactive_update.get();
+            subtree_requires_non_reactive_update |= child.recurse_update_mounted(context);
         }
         let sidecar_children = borrow!(self.sidecar_children).clone();
         for child in sidecar_children.iter() {
-            child.recurse_update_mounted(context);
-            subtree_requires_non_reactive_update |=
-                child.subtree_requires_non_reactive_update.get();
+            subtree_requires_non_reactive_update |= child.recurse_update_mounted(context);
         }
         self.subtree_requires_non_reactive_update
             .set(subtree_requires_non_reactive_update);
+        subtree_requires_non_reactive_update
     }
 
     fn rebind_imported_settings(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
@@ -3971,6 +3982,7 @@ impl ExpandedNode {
             let lifecycle_phase = context.startup_phase("mount.lifecycle");
             self.mount_epoch.set(self.mount_epoch.get().wrapping_add(1));
             self.attached.set(self.attached.get() + 1);
+            self.subtree_requires_non_reactive_update.set(true);
             if self.instance_node.borrow().is_overlay() {
                 context.set_overlay_membership(self, true);
             }
@@ -3995,6 +4007,9 @@ impl ExpandedNode {
             );
             context.outside_clicks.borrow_mut().register(self);
             context.register_viewport_proximity(self);
+            // A deferred node or sidecar can start its lifetime after
+            // the parent has already gone idle. Wake the path on mount.
+            self.wake_update_parent();
             if let Some(parent) = self.render_parent_node() {
                 context.logical_children_changed(&parent);
             }

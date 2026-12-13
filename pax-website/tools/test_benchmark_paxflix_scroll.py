@@ -1,6 +1,6 @@
 import asyncio
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import numpy as np
 from copy import deepcopy
@@ -10,6 +10,7 @@ from benchmark_paxflix_scroll import (
     compound_report, crops, gesture_steps, label_steps, validate_cadence, validate_start,
     align_sustained, consensus, dispatch_sustained, measure_sustained, reference_poses, ruler_pattern,
     ruler_table, sustained_inputs, sustained_path, sustained_report, sustained_turns, sustained_visits,
+    BEFORE_FIRST_WHEEL, mark_wheel_start, position_pointer, revealed_frames, sample_reveal,
     verified_reveal_geometry, verify_drained,
 )
 
@@ -21,7 +22,7 @@ class DrainedStartTests(unittest.TestCase):
                              mounts=dict(ready=snapshot, beforeWheel=dict(deepcopy(snapshot), at=8399)))
 
     def test_requires_full_route_and_stable_counts(self):
-        for gesture in ("compound", "compound-coverage", "sustained", "sustained-full"):
+        for gesture in ("compound", "compound-coverage", "sustained", "sustained-full", "sustained-eager"):
             verify_drained(dict(self.run_data, gesture=gesture))
         with self.assertRaisesRegex(ValueError, "--gesture"):
             verify_drained(dict(self.run_data, gesture="sweep"))
@@ -34,6 +35,19 @@ class DrainedStartTests(unittest.TestCase):
             data["mounts"]["beforeWheel"].update(at=at, counts=[count, 1, 0, 0, 0, 0])
             with self.subTest(at=at, count=count), self.assertRaisesRegex(ValueError, "start window"):
                 verify_drained(data)
+
+    def test_wheel_and_film_share_live_offset_after_wall_clock_shift(self):
+        # A 6 ms backward adjustment after navigation would place the
+        # dispatch at 8394 ms, before the final page sample at 8399 ms.
+        page = AsyncMock()
+        page.evaluate.return_value = [18394, 8400]
+        origin = asyncio.run(mark_wheel_start(page))
+        with patch("time.time_ns", side_effect=[18394000000, 18414000000]):
+            wheels = asyncio.run(dispatch_sustained(AsyncMock(), [(12, 0, "forward")], origin))
+        verify_drained(dict(self.run_data, wheels=wheels))
+        self.assertEqual(wheels[0]["at"], 8400)
+        self.assertEqual(wheels[0]["completed"], 8420)
+        self.assertAlmostEqual(18.402 * 1000 - origin - wheels[0]["at"], 8)
 
     def test_missing_evidence_and_pending_queues_are_not_drained(self):
         for name in ("ready", "beforeWheel"):
@@ -62,13 +76,49 @@ class RevealStartTests(unittest.TestCase):
                        "setup":measured(range(7)), "live":measured([*range(7), 9]), "final":measured(range(84))}
 
     def test_only_compound_recordings_with_cached_references_can_start_at_reveal(self):
-        for gesture in ("compound", "compound-coverage", "sustained", "sustained-full"):
+        for gesture in ("compound", "compound-coverage", "sustained", "sustained-full", "sustained-eager"):
             validate_start("reveal", gesture, "references")
             with self.assertRaisesRegex(ValueError, "--references"):
                 validate_start("reveal", gesture, None)
         with self.assertRaisesRegex(ValueError, "--gesture"):
             validate_start("reveal", "sweep", "references")
         validate_start("shelves", "sweep", None)
+
+    def test_reveal_without_pointer_samples_in_one_call_even_if_already_hidden(self):
+        page = AsyncMock()
+        page.evaluate.return_value = self.reveal
+        reveal, target = asyncio.run(sample_reveal(page, "none", self.reference))
+        self.assertIsNone(target)
+        self.assertEqual(reveal, self.reveal)
+        page.evaluate.assert_awaited_once_with(BEFORE_FIRST_WHEEL)
+        page.mouse.move.assert_not_awaited()
+
+    def test_reveal_pointer_moves_after_handoff_before_measuring_live_shelves(self):
+        page = AsyncMock()
+        page.evaluate.side_effect = [None, self.reveal]
+        _, target = asyncio.run(sample_reveal(page, "card", self.reference))
+        self.assertEqual(target, dict(mode="card", x=805, y=380))
+        self.assertEqual(page.method_calls, [
+            call.evaluate("() => window.scrollBenchmarkReveal.wait()"),
+            call.mouse.move(805, 380),
+            call.evaluate(BEFORE_FIRST_WHEEL),
+        ])
+
+    def test_missing_handoff_prevents_pointer_input(self):
+        page = AsyncMock()
+        page.evaluate.side_effect = TimeoutError
+        with self.assertRaisesRegex(ValueError, "loader handoff"):
+            asyncio.run(sample_reveal(page, "gutter", self.reference))
+        page.mouse.move.assert_not_awaited()
+
+    def test_prearmed_frames_use_capture_time_even_when_delivered_late(self):
+        frames = [(12.508, "moving"), (12.499, "overlay"), (12.5, "initial")]
+        self.assertEqual(revealed_frames(frames, 10000, self.reveal), [frames[0], frames[2]])
+        self.assertEqual(self.reveal["beforeOverlayFrames"], 1)
+        self.assertEqual(revealed_frames(frames[2:], 10000, self.reveal), frames[2:])
+        self.assertEqual(self.reveal["beforeOverlayFrames"], 0)
+        with self.assertRaisesRegex(ValueError, "No screencast frames"):
+            revealed_frames(frames[1:2], 10000, self.reveal)
 
     def test_preserves_atlas_coordinates_and_uses_live_owners_even_with_gaps(self):
         self.reveal["final"]["rails"][0]["top"] += .00024
@@ -147,6 +197,7 @@ class CoverageGestureTests(unittest.TestCase):
             method, args = call.args
             self.assertEqual(method, "Input.synthesizeScrollGesture")
             self.assertEqual(args["gestureSourceType"], "mouse")
+            self.assertEqual((args["x"], args["y"]), (28, 380))
             self.assertTrue(args["preventFling"])
             self.assertEqual((args["yDistance"], args["speed"]), (-row["delta"], row["speed"]))
         self.assertEqual(wheels[3]["speed"], 16000)
@@ -158,6 +209,69 @@ class CoverageGestureTests(unittest.TestCase):
         wheels[3]["speed"] += 1
         with self.assertRaisesRegex(ValueError, "Unexpected sustained input"):
             sustained_path(run)
+
+    def test_pointer_moves_once_and_keeps_all_phases_at_the_same_point(self):
+        steps = gesture_steps("sustained-full", self.geo)
+        for mode, x in (("none", 28), ("gutter", 28), ("card", 805)):
+            page, cdp = AsyncMock(), AsyncMock()
+            target = asyncio.run(position_pointer(page, mode, self.geo))
+            wheels = asyncio.run(dispatch_sustained(cdp, steps, 0, target))
+            if mode == "none":
+                page.mouse.move.assert_not_awaited()
+                self.assertIsNone(target)
+            else:
+                page.mouse.move.assert_awaited_once_with(x, 380)
+                self.assertEqual(target, dict(mode=mode, x=x, y=380))
+            self.assertEqual(len(wheels), 16)
+            for call, plan in zip(cdp.send.await_args_list, sustained_inputs(steps), strict=True):
+                args = call.args[1]
+                self.assertEqual((args["x"], args["y"]), (x, 380))
+                self.assertEqual((args["yDistance"], args["speed"]), (-plan["delta"], plan["speed"]))
+
+    def test_pointer_respects_gutter_and_card_interior_at_other_sizes(self):
+        page = AsyncMock()
+        # At this width the proportional target falls in the 16 px card gap.
+        with patch("benchmark_paxflix_scroll.VIEW", (1040, 640)):
+            target = asyncio.run(position_pointer(page, "card", self.geo))
+            self.assertTrue(356 + .15 * 292 <= target["x"] <= 356 + .85 * 292)
+            self.assertEqual(target["y"], 320)
+        with patch("benchmark_paxflix_scroll.VIEW", (480, 640)):
+            target = asyncio.run(position_pointer(page, "gutter", {"rails":[dict(x=20, width=236)]}))
+            self.assertTrue(0 < target["x"] < 20)
+
+    def test_pointer_light_requires_sustained_input_and_neutral_references(self):
+        for mode in ("gutter", "card"):
+            for gesture in ("sustained", "sustained-full", "sustained-eager"):
+                validate_start("drained", gesture, "references", pointer=mode)
+                validate_start("reveal", gesture, "references", visual_only=True, pointer=mode)
+                with self.assertRaisesRegex(ValueError, "--references"):
+                    validate_start("shelves", gesture, None, pointer=mode)
+            for gesture in ("sweep", "compound", "compound-coverage"):
+                with self.assertRaisesRegex(ValueError, "--gesture"):
+                    validate_start("shelves", gesture, "references", pointer=mode)
+        validate_start("shelves", "sweep", None, pointer="none")
+
+    def test_eager_starts_at_speed_and_distinguishes_repeated_entries(self):
+        gesture = "sustained-eager"
+        steps = gesture_steps(gesture, self.geo)
+        wheels = [dict(w, at=i*2, completed=i*2+1) for i, w in enumerate(sustained_inputs(steps))]
+        self.assertEqual([w["speed"] for w in wheels], [6000, 3000, 1000] * 7)
+        run = dict(geometry=self.geo, wheels=wheels, gesture=gesture, visualOnly=True, cardEntrances="off")
+        turns, phases = sustained_path(run)
+        self.assertEqual([p for _, p in turns], [0, 10368, 3456, 10368])
+        self.assertEqual(len(phases), len(wheels))
+        film = []
+        for i, (pose, _, phase) in enumerate([(0, 0, "initial"), *steps]):
+            scores = {s:[s != 18 or not phase.startswith("down-")]*4 for s, _ in crops(self.geo, pose)}
+            film.append(dict(frame=i, at=36*i, pose=pose, poses=[pose], shelves=scores, uncertain=[]))
+        report = sustained_report(run, {"traceDisabled":True}, film)
+        visits = [v for v in report["visits"] if v["shelf"] == 18]
+        self.assertEqual([(v["leg"], v["first"], all(v["onEntry"])) for v in visits],
+                         [(0, True, False), (1, False, True), (2, False, True)])
+        self.assertFalse(visits[1]["priorCorrectReturn"])
+        self.assertTrue(visits[2]["priorCorrectReturn"])
+        with self.assertRaisesRegex(ValueError, "scroll range"):
+            gesture_steps(gesture, dict(self.geo, maxScroll=10368))
 
     def test_full_catalog_extends_only_very_fast_motion_and_scores_the_last_shelf(self):
         steps = gesture_steps("sustained-full", self.geo)
@@ -179,6 +293,8 @@ class CoverageGestureTests(unittest.TestCase):
         report = sustained_report(run, {"traceDisabled":True}, film)
         self.assertEqual((report["gesture"], report["status"]), ("sustained-full", "visual-only"))
         self.assertEqual(report["coverage"]["first"], dict(total=84, scored=84, misses=1))
+        self.assertGreater(report["coverage"]["maxEntryTravelPx"]["first"], 0)
+        self.assertGreater(report["coverage"]["maxEntryTravelPx"]["revisit"], 0)
         self.assertEqual(report["coverage"]["revisit"], dict(total=308, scored=308, misses=0))
         self.assertTrue(all(turn["covered"] for turn in report["coverage"]["reversals"]))
         with self.assertRaisesRegex(ValueError, "Unexpected sustained input"):
@@ -363,7 +479,7 @@ class SustainedFilmTests(unittest.TestCase):
         for gesture in (None, "sweep", "compound", "compound-coverage"):
             with self.assertRaisesRegex(ValueError, "--visual-only"):
                 validate_start("drained", gesture, None, visual_only=True)
-        for gesture in ("sustained", "sustained-full"):
+        for gesture in ("sustained", "sustained-full", "sustained-eager"):
             validate_start("drained", gesture, None, visual_only=True)
         with self.assertRaisesRegex(ValueError, "--references"):
             validate_start("reveal", "sustained", None, visual_only=True)
@@ -456,9 +572,18 @@ class SustainedFilmTests(unittest.TestCase):
         self.assertEqual((back["priorCorrectFrame"], back["exitFrame"]), (3, 5))
         self.assertTrue(back["priorCorrectReturn"])
 
+    def test_entry_travel_is_distance_from_first_scoreable_crop_in_both_directions(self):
+        (first, back), _ = self.scenario([0, [150, 152], 400, 200, 0])
+        self.assertEqual(first["entryTravelPx"], [26, 28])
+        self.assertEqual(back["entryTravelPx"], [22, 22])
+        # One crop might be just before the apex or just after it.
+        (visit,), _ = self.scenario([0, 150, 0], turn=200)
+        self.assertEqual(visit["entryTravelPx"], [26, 126])
+
     def test_planned_visits_survive_missing_samples(self):
         visits, _ = self.scenario([0, 400, 0])
         self.assertEqual([v["reason"] for v in visits], ["no sample"] * 2)
+        self.assertEqual([v["entryTravelPx"] for v in visits], [None, None])
         self.assertFalse(visits[1]["first"])
 
     def test_no_later_substitute_for_uncertain_or_unreadable_entry(self):
@@ -467,6 +592,7 @@ class SustainedFilmTests(unittest.TestCase):
                                   ([0, None, 180, 400, 0], ())):
             (first, _), _ = self.scenario(positions, uncertain=unsure)
             self.assertIsNone(first["onEntry"])
+            self.assertIsNone(first["entryTravelPx"])
             self.assertEqual(first["firstComplete"], 2)
 
     def test_return_requires_prior_correctness_and_filmed_full_exit(self):

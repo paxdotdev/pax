@@ -193,10 +193,16 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
                         previous.1 = new_owner;
                         return;
                     }
-                    // Sample before cancelling the old clock or touching its endpoints.
-                    let current = frozen(output.get())
-                        .map(|(value, _)| value)
-                        .unwrap_or_else(|_| next.clone());
+                    // Keep the read for shared outputs and sample interruptions before
+                    // cancelling the clock. First appearance snaps to the target, so
+                    // its unused start needs no second snapshot of the receiver.
+                    let sampled = output.get();
+                    let current = if previous.2 {
+                        next.clone()
+                    } else {
+                        T::try_coerce(sampled.to_pax_value_in_graph())
+                            .unwrap_or_else(|_| next.clone())
+                    };
                     progress.cancel_transitions();
                     let config = config.filter(|config| {
                         let duration = match config.duration {
@@ -352,6 +358,47 @@ mod tests {
 
     fn settle() {
         drain_effects(100);
+    }
+
+    #[test]
+    fn first_appearance_snapshots_the_receiver_only_once() {
+        thread_local! {
+            static SNAPSHOTS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+        }
+        #[derive(Clone, Default)]
+        struct Probe(f64);
+        impl Interpolatable for Probe {}
+        impl ToPaxValue for Probe {
+            fn to_pax_value(self) -> PaxValue {
+                SNAPSHOTS.with(|values| values.borrow_mut().push(self.0));
+                self.0.to_pax_value()
+            }
+        }
+        impl CoercionRules for Probe {
+            fn try_coerce(value: PaxValue) -> Result<Self, String> {
+                f64::try_coerce(value).map(Self)
+            }
+        }
+
+        let millis = clock();
+        let output = LocalProperty::new(Probe(2.0));
+        let source = LocalProperty::new(Probe(10.0));
+        let _motion = SettingsMotion::new(
+            &output,
+            source.clone(),
+            owner(),
+            false,
+            Rc::new(|from, to, t| Probe(from.0.interpolate(&to.0, t))),
+        )
+        .unwrap();
+        assert_eq!(output.get().0, 10.0);
+        assert_eq!(SNAPSHOTS.with(RefCell::take), [2.0, 10.0]);
+
+        source.set(Probe(20.0));
+        settle();
+        millis.set(50);
+        assert_eq!(output.get().0, 15.0);
+        assert_eq!(SNAPSHOTS.with(RefCell::take), [20.0, 10.0]);
     }
 
     #[test]

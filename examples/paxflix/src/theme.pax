@@ -207,7 +207,7 @@
         }
     }
     .card_hover {
-        fill: {self.is_dark ? rgba(255, 255, 255, 12) : rgba(0, 0, 0, 8)}
+        fill: {self.is_dark ? rgba(0, 0, 0, 0) : rgba(0, 0, 0, 8)}
         stroke: {
             paint: {self.is_dark ? rgb(242, 98, 77) : rgb(174, 49, 34)}
             width: 2px
@@ -221,8 +221,8 @@
     }
     .artwork_glaze {
         fill: {
-            paint: rgba(232, 241, 252, 32)
-            material: {ambient: 0.0, diffuse: 0.4, specular: 0.18, roughness: 0.17}
+            paint: rgba(0, 0, 0, 32)
+            material: {Material::frosted(0.8)}
         }
     }
     if self.is_dark {

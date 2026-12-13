@@ -4,6 +4,7 @@ use color_eyre::eyre;
 use eyre::{eyre, WrapErr};
 use image::imageops::FilterType;
 use serde_json::json;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use toml_edit::{Document, Item, Table};
@@ -53,6 +54,7 @@ struct WebMetadata {
     yield_mount: Option<bool>,
     loader_exit: Option<String>,
     loader_prep_headroom_ms: Option<u32>,
+    loader_prep_by_route: BTreeMap<String, LoaderPrep>,
     wheel_events: Option<String>,
     background_color: Option<String>,
     title: Option<String>,
@@ -63,6 +65,12 @@ struct WebMetadata {
     social_image: Option<String>,
     social_image_alt: Option<String>,
     server_owned_prefixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+struct LoaderPrep {
+    before_exit_ms: u32,
+    after_exit_ms: u32,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -453,10 +461,11 @@ fn parse_web_metadata(table: &Table, path: &str) -> Result<WebMetadata, eyre::Re
     let metadata = WebMetadata {
         wheel_events,
         loader_exit,
-        loader_prep_headroom_ms: table.get("loader_prep_headroom_ms").map(|value| {
-            value.as_integer().and_then(|ms| u32::try_from(ms).ok())
-                .ok_or_else(|| eyre!("`{path}.loader_prep_headroom_ms` must be a nonnegative 32-bit integer in milliseconds"))
-        }).transpose()?,
+        loader_prep_headroom_ms: table
+            .get("loader_prep_headroom_ms")
+            .map(|value| loader_ms(value, &format!("{path}.loader_prep_headroom_ms")))
+            .transpose()?,
+        loader_prep_by_route: parse_loader_prep_by_route(table, path)?,
         yield_mount: table
             .get("yield_mount")
             .map(|value| {
@@ -492,6 +501,58 @@ fn parse_web_metadata(table: &Table, path: &str) -> Result<WebMetadata, eyre::Re
     Ok(metadata)
 }
 
+fn loader_ms(value: &Item, path: &str) -> eyre::Result<u32> {
+    value
+        .as_integer()
+        .and_then(|ms| u32::try_from(ms).ok())
+        .ok_or_else(|| eyre!("`{path}` must be a nonnegative 32-bit integer in milliseconds"))
+}
+
+fn parse_loader_prep_by_route(
+    table: &Table,
+    path: &str,
+) -> eyre::Result<BTreeMap<String, LoaderPrep>> {
+    let mut routes = BTreeMap::new();
+    let Some(item) = table.get("loader_prep_by_route") else {
+        return Ok(routes);
+    };
+    let field = format!("{path}.loader_prep_by_route");
+    let entries = item
+        .as_table_like()
+        .ok_or_else(|| eyre!("`{field}` must be a TOML table"))?;
+    for (route, item) in entries.iter() {
+        let key = parse_document_path(route, &field)?;
+        if key.split('/').any(|segment| segment.starts_with(':')) {
+            return Err(eyre!(
+                "`{field}` requires exact paths without route parameters: `{route}`"
+            ));
+        }
+        let entry = format!("{field}.{route:?}");
+        let settings = item
+            .as_table_like()
+            .ok_or_else(|| eyre!("`{entry}` must be a TOML table"))?;
+        for (name, _) in settings.iter() {
+            if !matches!(name, "before_exit_ms" | "after_exit_ms") {
+                return Err(eyre!("Unknown field `{entry}.{name}`"));
+            }
+        }
+        let duration = |name: &str| {
+            let value = settings
+                .get(name)
+                .ok_or_else(|| eyre!("Missing `{entry}.{name}`"))?;
+            loader_ms(value, &format!("{entry}.{name}"))
+        };
+        let prep = LoaderPrep {
+            before_exit_ms: duration("before_exit_ms")?,
+            after_exit_ms: duration("after_exit_ms")?,
+        };
+        if routes.insert(key, prep).is_some() {
+            return Err(eyre!("Duplicate normalized path `{route}` in `{field}`"));
+        }
+    }
+    Ok(routes)
+}
+
 fn parse_web_background_color(table: &Table, path: &str) -> Result<Option<String>, eyre::Report> {
     let Some(color) = string_field(
         table,
@@ -523,48 +584,51 @@ fn parse_server_owned_prefixes(table: &Table, path: &str) -> Result<Vec<String>,
         let value = value
             .as_str()
             .ok_or_else(|| eyre!("`{field}` entries must be strings"))?;
-        let invalid = || {
-            eyre!("Invalid `{field}` entry `{value}`: expected a root-relative path without wildcards, query, fragment, backslashes, whitespace, empty segments, or dot segments")
-        };
-        if !value.starts_with('/')
-            || value.contains("//")
-            || value
-                .chars()
-                .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\' | '*'))
-        {
-            return Err(invalid());
-        }
-        let normalized = normalize_url_path(value);
-        if normalized
-            .split('/')
-            .any(|segment| matches!(segment, "." | ".."))
-        {
-            return Err(invalid());
-        }
-        // Require well-formed escapes; keep reserved characters encoded so an
-        // encoded slash does not become a path-segment boundary.
-        let bytes = value.as_bytes();
-        for (i, byte) in bytes.iter().enumerate() {
-            if *byte == b'%'
-                && (i + 2 >= bytes.len()
-                    || !bytes[i + 1].is_ascii_hexdigit()
-                    || !bytes[i + 2].is_ascii_hexdigit())
-            {
-                return Err(invalid());
-            }
-        }
-        let url = reqwest::Url::parse(&format!("https://pax.invalid{normalized}"))?;
-        let prefix = normalize_url_path(url.path());
-        let prefix = if prefix == "/" {
-            prefix
-        } else {
-            prefix.trim_end_matches('/').to_string()
-        };
+        let prefix = parse_document_path(value, &field)?;
         if !prefixes.contains(&prefix) {
             prefixes.push(prefix);
         }
     }
     Ok(prefixes)
+}
+
+fn parse_document_path(value: &str, field: &str) -> eyre::Result<String> {
+    let invalid = || {
+        eyre!("Invalid `{field}` entry `{value}`: expected a root-relative path without wildcards, query, fragment, backslashes, whitespace, empty segments, or dot segments")
+    };
+    if !value.starts_with('/')
+        || value.contains("//")
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '?' | '#' | '\\' | '*'))
+    {
+        return Err(invalid());
+    }
+    let normalized = normalize_url_path(value);
+    if normalized
+        .split('/')
+        .any(|segment| matches!(segment, "." | ".."))
+    {
+        return Err(invalid());
+    }
+    // Require well-formed escapes; keep reserved characters encoded so an
+    // encoded slash does not become a path-segment boundary.
+    let bytes = value.as_bytes();
+    for (i, byte) in bytes.iter().enumerate() {
+        if *byte == b'%'
+            && (i + 2 >= bytes.len()
+                || !bytes[i + 1].is_ascii_hexdigit()
+                || !bytes[i + 2].is_ascii_hexdigit())
+        {
+            return Err(invalid());
+        }
+    }
+    let url = reqwest::Url::parse(&format!("https://pax.invalid{normalized}"))?;
+    let mut path = normalize_url_path(url.path());
+    if path.len() > 1 && path.ends_with('/') {
+        path.pop();
+    }
+    Ok(path)
 }
 
 // Match URL spellings consistently with the web chassis: decode unreserved
@@ -670,6 +734,9 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
     });
     if let Some(ms) = metadata.web.loader_prep_headroom_ms {
         config["loader_prep_headroom_ms"] = json!(ms);
+    }
+    if !metadata.web.loader_prep_by_route.is_empty() {
+        config["loader_prep_by_route"] = json!(metadata.web.loader_prep_by_route);
     }
     html = set_web_config(&html, &config)?;
     fs::write(
@@ -1214,6 +1281,67 @@ mod tests {
         for invalid in ["-1", "1.5", "4294967296", "\"200\"", "true"] {
             let source = format!("[package.metadata.pax.web]\nloader_prep_headroom_ms = {invalid}");
             assert!(load_project_metadata_from_toml(dir.path(), &source).is_err());
+        }
+    }
+
+    #[test]
+    fn loader_prep_by_route_normalizes_exact_paths_and_clears_on_rebuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let interface = dir.path().join(INTERFACE_DIR_NAME).join("web");
+        fs::create_dir_all(&interface).unwrap();
+        fs::write(interface.join("index.html"), "<html><head></head></html>").unwrap();
+        let source = r#"[package.metadata.pax.web.loader_prep_by_route]
+            "/%63atalog/" = { before_exit_ms = 600, after_exit_ms = 0 }
+            "/" = { before_exit_ms = 0, after_exit_ms = 4294967295 }
+            "/a%2fb" = { before_exit_ms = 1, after_exit_ms = 2 }"#;
+        let expected = json!({
+            "/catalog": {"before_exit_ms": 600, "after_exit_ms": 0},
+            "/": {"before_exit_ms": 0, "after_exit_ms": u32::MAX},
+            "/a%2Fb": {"before_exit_ms": 1, "after_exit_ms": 2},
+        });
+        for (input, routes) in [
+            (source, Some(&expected)),
+            ("[package.metadata.pax.web.loader_prep_by_route]", None),
+            ("[package]", None),
+        ] {
+            apply_web_metadata(dir.path(), &load(input)).unwrap();
+            let config = fs::read_to_string(interface.join("pax-web-config.json")).unwrap();
+            let html = fs::read_to_string(interface.join("index.html")).unwrap();
+            assert!(html.contains(&config));
+            let parsed: serde_json::Value = serde_json::from_str(&config).unwrap();
+            assert_eq!(parsed.get("loader_prep_by_route"), routes);
+        }
+    }
+
+    #[test]
+    fn loader_prep_by_route_rejects_ambiguous_paths_and_invalid_durations() {
+        let reject = |input: &str| {
+            let source = format!("[package.metadata.pax.web]\n{input}");
+            let error = load_project_metadata_from_toml(Path::new("."), &source).unwrap_err();
+            assert!(
+                error.to_string().contains("loader_prep_by_route"),
+                "{error}"
+            );
+        };
+        reject("loader_prep_by_route = false");
+        let field = "[package.metadata.pax.web.loader_prep_by_route]";
+        let valid = "{ before_exit_ms = 600, after_exit_ms = 0 }";
+        for path in [
+            "a", "//a", "/a/b?c", "/a#b", "/a/*", "/:id", "/a/%2e", "/a%xx",
+        ] {
+            reject(&format!("{field}\n{path:?} = {valid}"));
+        }
+        reject(&format!("{field}\n\"/a/\" = {valid}\n\"/%61\" = {valid}"));
+        for settings in [
+            "600",
+            "{ before_exit_ms = 100 }",
+            "{ before_exit_ms = -1, after_exit_ms = 0 }",
+            "{ before_exit_ms = 0, after_exit_ms = 4294967296 }",
+            "{ before_exit_ms = 1.5, after_exit_ms = 0 }",
+            "{ before_exit_ms = 1, after_exit_ms = true }",
+            "{ before_exit_ms = 1, after_exit_ms = 2, extra = 3 }",
+        ] {
+            reject(&format!("{field}\n\"/a\" = {settings}"));
         }
     }
 

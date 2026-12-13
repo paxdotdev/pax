@@ -220,6 +220,47 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
     sharedWorkBudget.remaining = 0.1; prepare(5);
     sharedWorkBudget.remaining = 0.8; nearby = false; prepare(6);
     assert.equal(admission.prepareLoaderHandoff(), false);
+    assert.equal(admission.preparingLoader, true);
     admission.enableInput(); prepare(7);
+    assert.equal(admission.preparingLoader, false);
     assert.deepEqual(grants, [[2, false], [0.8, true]]);
+});
+
+test('ready grants run only on eligible frames and stop at the exit deadline or explicit release', () => {
+    const module = {exports: {}}, grants = [], shared = [];
+    let now = 0, pendingInput = false, legal = true, nearby = true;
+    const document = {hidden: false};
+    const sharedWorkBudget = {remaining: 0, run(n, work) { shared.push(n); return work(n); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pendingInput}}, AbortController,
+    });
+    const admission = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        admission_can_continue: () => legal,
+        service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
+    }, new EventTarget(), () => {});
+    const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };
+    assert.equal(admission.prepareLoaderExit(20), false);
+    admission.begin();
+    assert.equal(admission.prepareLoaderExit(20), true);
+    assert.deepEqual(grants, [], 'arming the deadline does no synchronous mount work');
+    document.hidden = true; prepare(1); document.hidden = false;
+    pendingInput = true; prepare(2); pendingInput = false;
+    legal = false; prepare(3); legal = true;
+    prepare(4);
+    now = 18.5; prepare(5);
+    now = 20; prepare(6);
+    assert.deepEqual(grants, [[6, false], [1.5, false]]);
+    assert.deepEqual(shared, []);
+    assert.equal(admission.prepareLoaderExit(20), false);
+    assert.equal(admission.prepareLoaderExit(40), true);
+    assert.equal(admission.prepareLoaderExit(0), false);
+    sharedWorkBudget.remaining = 0.8; nearby = false; prepare(7);
+    assert.deepEqual(shared, [0.8]);
+    assert.deepEqual(grants.at(-1), [0.8, false]);
+    assert.equal(admission.prepareLoaderExit(40), false, 'nearby work is complete');
+    admission.enableInput(); prepare(8);
+    assert.equal(grants.length, 3);
 });

@@ -455,6 +455,8 @@ export class WebPresentation {
     get hasRetainedFrame() { return this.sealed?.retained ?? false; }
     get awaitingFence() { return this.pendingFence !== undefined; }
     get pendingFence() { return this.sealed?.fence ?? this.publishedFence; }
+    get canRetryBeforePaint() { return !this.publishedInTurn && this.sealed?.fence !== undefined; }
+    get awaitingPaint() { return this.publishedFence !== undefined; }
     get tracksGroups() { return !!this.groups; }
 
     finishTurn() { this.publishedInTurn = false; }
@@ -525,7 +527,14 @@ export class WebPresentation {
         return this.publishReady(submitRetained);
     }
 
-    private publishReady(submitRetained?: () => boolean) {
+    // A failed probe leaves the sealed revision intact for normal layout and
+    // repair. Never start a retained submission on this path.
+    tryPublishSubmitted() {
+        return this.publishedFence === undefined && this.sealed?.fence !== undefined
+            && !this.sealed.retained && this.publishReady(undefined, false);
+    }
+
+    private publishReady(submitRetained?: () => boolean, allowRepair = true) {
         const sealed = this.sealed;
         if (!sealed) return false;
         if (sealed.fence === undefined && this.coverage()?.signature === sealed.coverage.signature) {
@@ -537,6 +546,7 @@ export class WebPresentation {
         const required = sealed.coverage.required;
         if (sealed.fence === undefined || this.coverage()?.signature !== sealed.coverage.signature
             || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
+            if (!allowRepair) return false;
             // Repeated repairs can keep extending an already completed fence
             // with offscreen work. Give the next visible check a chance to
             // seal first. Every assignment and input check still runs again.

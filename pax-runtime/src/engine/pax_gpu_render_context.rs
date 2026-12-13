@@ -1831,8 +1831,12 @@ impl PaxGpuRenderer {
                     let preparation_timing = super::preparation_diagnostics::Span::new(
                         super::preparation_diagnostics::Stage::Present,
                     );
+                    let previous_revision = renderer.renderer.output_revision();
                     renderer.renderer.present_deferred_frame();
-                    renderer.last_scratch_use = presented_at;
+                    // Reusing an unchanged output does not touch the working textures.
+                    if renderer.renderer.output_revision() != previous_revision {
+                        renderer.last_scratch_use = presented_at;
+                    }
                     drop(preparation_timing);
                     renderer.presentation_ready = true;
                     self.note_pending_scratch(layer, renderer);

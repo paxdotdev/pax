@@ -1,7 +1,7 @@
 import { browserRouteLocation, pushRouteHistoryState } from "./route-location";
 import { updateDocumentRouteMetadata } from "./route-metadata";
 
-function normalizePath(path: string): string {
+export function normalizePath(path: string): string {
     return path.replace(/%[0-9a-f]{2}/gi, escape => {
         const character = String.fromCharCode(parseInt(escape.slice(1), 16));
         return /^[A-Za-z0-9._~-]$/.test(character) ? character : escape.toUpperCase();

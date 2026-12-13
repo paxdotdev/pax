@@ -27,26 +27,38 @@ FILM = (640, 380)
 SWEEP = [513, 1026, 1539, 2052, 2564, 3077, 3590, 4103, 4310, 2564]
 OFFSETS_MS = [0, 48, 96, 144, 192, 240, 288, 336, 384, 450]
 COMPOUND_INTERVAL_MS = 36
-SUSTAINED_GESTURES = ("sustained", "sustained-full")
+SUSTAINED_GESTURES = ("sustained", "sustained-full", "sustained-eager")
 COMPOUND_GESTURES = ("compound", "compound-coverage", *SUSTAINED_GESTURES)
 COMPOUND_SHELVES = 84
 
-# The loader enables input when it hides the overlay. Waiting for the app
-# promise would also wait for shelves well outside the first viewport.
+# Prepare the recorder during the loader exit. Input waits for the actual
+# handoff, even if the exit had already finished by the time setup ran.
 OBSERVE_REVEAL = """{
+    const reveal = window.scrollBenchmarkReveal = {};
+    let finish;
+    const done = new Promise(resolve => { finish = resolve; });
+    reveal.wait = async () => {
+        await done;
+        if (reveal.error) throw Error(reveal.error);
+    };
     const observer = new MutationObserver(records => {
         for (const {target} of records) {
             if (target.matches('.pax-loading-host > .pax-loading-overlay') && target.hidden === true) {
-                window.scrollBenchmarkReveal = {overlay:target, hiddenAt:performance.now()};
-                observer.disconnect();
-                break;
-            }
+                reveal.overlay = target;
+                reveal.hiddenAt = performance.now();
+            } else if (target.matches('.pax-loading-host') && ['failed','cancelled'].includes(target.dataset.paxLoading)) {
+                reveal.error = 'Paxflix loader ' + target.dataset.paxLoading;
+            } else continue;
+            observer.disconnect();
+            finish();
+            break;
         }
     });
-    observer.observe(document, {subtree:true, attributes:true, attributeFilter:['hidden']});
+    observer.observe(document, {subtree:true, attributes:true, attributeFilter:['hidden','data-pax-loading']});
 }"""
 
-BEFORE_FIRST_WHEEL = """() => {
+BEFORE_FIRST_WHEEL = """async () => {
+    await window.scrollBenchmarkReveal.wait();
     const {overlay, hiddenAt} = window.scrollBenchmarkReveal;
     const {outer, measure} = window.scrollBenchmark;
     if (!overlay.isConnected || overlay.parentElement !== outer.closest('.pax-loading-host')
@@ -74,6 +86,9 @@ DRAINED = """() => {
 # The ruler scrolls on Chrome's compositor. Reading scrollTop on the main thread
 # alone cannot tell us which shelf appears in a captured frame.
 SETUP = """({minimumShelves, visualOnly}) => {
+    const reveal = window.scrollBenchmarkReveal;
+    if (reveal?.error) throw Error(reveal.error);
+    if (reveal && !reveal.overlay && !document.querySelector('.pax-loading-host[data-pax-loading=revealing]')) return false;
     const outer = [...document.querySelectorAll('.scroller-container')]
         .find(e => e.scrollHeight - e.clientHeight >= 4310);
     if (!outer || outer.scrollTop !== 0) return false;
@@ -266,17 +281,18 @@ def coverage_steps(geometry, steps, unit):
     return adjusted
 
 
-def gesture_steps(gesture, geometry):
-    if gesture == "sweep":
-        return [(p, t, "forward" if i < len(SWEEP) - 1 else "return")
-                for i, (p, t) in enumerate(zip(SWEEP, OFFSETS_MS))]
-    height = geometry["bottom"] - geometry["top"]
-    unit = max(1, floor(height * .02))
+def gesture_phases(gesture):
+    if gesture == "sustained-eager":
+        # Start at speed, before the usual ramp can hide cold mounting work.
+        # Keep phase names unique so a rescore can check each burst separately.
+        return [(f"{leg}-{burst}-{phase}", [sign * stride] * count)
+                for leg, sign, repeats in (("down", 1, 3), ("back", -1, 2), ("forward", 1, 2))
+                for burst in range(1, repeats + 1)
+                for phase, stride, count in (("fast", 18, 10), ("ease", 9, 10), ("glide", 3, 6))]
+
     # Keep the original route for comparisons. On the full route, split the
     # additional travel evenly around each glide so the upper turn stays put.
     extra = 13 if gesture == "sustained-full" else 0
-    steps = []
-    pose = 0
     phases = [("slow", [1] * 20), ("medium", [3] * 9), ("fast", [10] * 5),
               ("very-fast", [48] * (22 + 2 * extra))]
     glide = [36, 24, 12, 6, 3, 2, 2, 3, 6, 12, 24, 36]
@@ -286,7 +302,18 @@ def gesture_steps(gesture, geometry):
             phases.extend([(f"{leg}-vfast-in", [48 * sign] * (8 + extra)),
                            (f"{leg}-glide", [d * sign for d in glide]),
                            (f"{leg}-vfast-out", [48 * sign] * (9 + extra))])
-    for phase, strides in phases:
+    return phases
+
+
+def gesture_steps(gesture, geometry):
+    if gesture == "sweep":
+        return [(p, t, "forward" if i < len(SWEEP) - 1 else "return")
+                for i, (p, t) in enumerate(zip(SWEEP, OFFSETS_MS))]
+    height = geometry["bottom"] - geometry["top"]
+    unit = max(1, floor(height * .02))
+    steps = []
+    pose = 0
+    for phase, strides in gesture_phases(gesture):
         for stride in strides:
             pose += stride * unit
             steps.append((pose, len(steps) * COMPOUND_INTERVAL_MS, phase))
@@ -313,20 +340,77 @@ def sustained_inputs(steps):
         previous = pose
 
 
-async def dispatch_sustained(cdp, steps, origin):
+async def mark_wheel_start(page):
+    # Python dispatches and CDP screencast frames use wall time. Resample its
+    # offset from the page clock together with the gesture mark, since the
+    # wall clock can shift after navigation while performance.now() advances.
+    wall, started = await page.evaluate(
+        "() => [Date.now(), performance.mark('paxflix-wheel-start').startTime]")
+    return wall - started
+
+
+async def position_pointer(page, mode, geometry):
+    if mode == "none":
+        return None
+    rail = geometry["rails"][0]
+    if mode == "card":
+        # Keep the original probe at (805, 380) and stay within a poster
+        # interior if a different viewport puts that fraction over a gap.
+        x = round(VIEW[0] * 805 / 1280)
+        width = rail["width"]
+        offset = (x - rail["x"]) % (width + 16)
+        x = round(x - offset + min(.85 * width, max(.15 * width, offset)))
+    else:
+        x = 28 if rail["x"] > 28 else round(rail["x"] / 2)
+    y = VIEW[1] // 2
+    await page.mouse.move(x, y)
+    return dict(mode=mode, x=x, y=y)
+
+
+async def sample_reveal(page, pointer, geometry):
+    try:
+        async with asyncio.timeout(8):
+            # The application is inert until the overlay hides. Moving earlier
+            # would send the hover and lighting probe to the loader.
+            if pointer != "none":
+                await page.evaluate("() => window.scrollBenchmarkReveal.wait()")
+            target = await position_pointer(page, pointer, geometry)
+            reveal = await page.evaluate(BEFORE_FIRST_WHEEL)
+    except TimeoutError as exc:
+        raise ValueError("Timed out waiting for the Paxflix loader handoff") from exc
+    reveal_owners(geometry, reveal["live"])
+    return reveal, target
+
+
+def revealed_frames(frames, origin, reveal):
+    # CDP delivers frames asynchronously. Compare the sample timestamp, not
+    # its arrival order, using the same page clock as the wheel dispatch.
+    visible = [(stamp, data) for stamp, data in frames if stamp * 1000 - origin >= reveal["loaderHiddenAt"]]
+    reveal["beforeOverlayFrames"] = len(frames) - len(visible)
+    if not visible:
+        raise ValueError("No screencast frames after the Paxflix loader handoff")
+    return visible
+
+
+async def dispatch_sustained(cdp, steps, origin, pointer=None):
+    x, y = (pointer["x"], pointer["y"]) if pointer else (28, 380)
     wheels = list(sustained_inputs(steps))
     for w in wheels:
         w["at"] = time.time_ns() / 1e6 - origin
         await asyncio.wait_for(cdp.send("Input.synthesizeScrollGesture", {
-            "x":28, "y":380, "yDistance":-w["delta"], "speed":w["speed"],
+            "x":x, "y":y, "yDistance":-w["delta"], "speed":w["speed"],
             "gestureSourceType":"mouse", "preventFling":True}), timeout=10)
         w["completed"] = time.time_ns() / 1e6 - origin
     return wheels
 
 
-def validate_start(start, gesture, references, visual_only=False):
+def validate_start(start, gesture, references, visual_only=False, pointer="none"):
+    # Mouse movement leaves the pointer light active, including while
+    # gathering settled crops after the gesture. Keep the atlas neutral.
+    if pointer != "none" and (gesture not in SUSTAINED_GESTURES or not references):
+        raise ValueError("--pointer gutter or card requires a sustained --gesture and --references")
     if visual_only and gesture not in SUSTAINED_GESTURES:
-        raise ValueError("--visual-only requires --gesture sustained or sustained-full")
+        raise ValueError("--visual-only requires a sustained --gesture")
     if start == "reveal" and (gesture not in COMPOUND_GESTURES or not references):
         raise ValueError("--start reveal requires a compound or sustained --gesture and --references")
     if start == "drained" and gesture not in COMPOUND_GESTURES:
@@ -358,8 +442,8 @@ def validate_cadence(run):
 
 
 async def record(url, out, entrances, references, gesture="sweep", cadence="120", start="shelves",
-                 visual_only=False):
-    validate_start(start, gesture, references, visual_only)
+                 visual_only=False, pointer="none"):
+    validate_start(start, gesture, references, visual_only, pointer)
     require_120 = cadence == "120"
     frames = []
     inputs = reference_inputs()
@@ -392,7 +476,6 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
             if start == "reveal":
                 await page.add_init_script(OBSERVE_REVEAL)
                 await page.goto(url, wait_until="domcontentloaded")
-                await page.wait_for_function("() => !!window.scrollBenchmarkReveal", timeout=60000)
                 minimum_shelves = 2
             else:
                 await page.goto(url)
@@ -423,9 +506,14 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
             if references and saved["settings"] != settings:
                 raise ValueError("Reference settings or shelf inputs changed. Record a fresh reference set.")
             cdp = await page.context.new_cdp_session(page)
+            first_sample = asyncio.Event()
+            if start != "reveal":
+                target = await position_pointer(page, pointer, geometry)
 
             async def on_frame(event):
                 frames.append((event["metadata"]["timestamp"], event["data"]))
+                if len(frames) == 1:
+                    first_sample.set()
                 await cdp.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
 
             cdp.on("Page.screencastFrame", on_frame)
@@ -438,22 +526,23 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
             await clock.start()
             await cdp.send("Page.startScreencast", {"format":"jpeg", "quality":94, "maxWidth":FILM[0],
                                                     "maxHeight":FILM[1], "everyNthFrame":1})
-            await asyncio.sleep(.14)
-            origin = await page.evaluate("performance.timeOrigin")
+            if gesture == "sustained-eager" and start == "reveal":
+                # A frame under the loader proves only that capture is running.
+                # The scorer still requires a post-handoff sample at pose zero.
+                await asyncio.wait_for(first_sample.wait(), timeout=5)
+            else:
+                await asyncio.sleep(.14)
             loop = asyncio.get_running_loop()
             if start == "reveal":
-                # Mounting continues during screencast setup. Count live shelves
-                # again next to the first input, before starting the gesture clock.
-                reveal = await page.evaluate(BEFORE_FIRST_WHEEL)
+                reveal, target = await sample_reveal(page, pointer, geometry)
                 reveal["setup"] = setup
-                reveal_owners(geometry, reveal["live"])
             if start == "drained":
                 mounts["beforeWheel"] = await page.evaluate(DRAINED)
                 if not mounts["beforeWheel"]:
                     raise ValueError("Mount queues refilled before input")
-            await page.evaluate("performance.mark('paxflix-wheel-start')")
+            origin = await mark_wheel_start(page)
             if gesture in SUSTAINED_GESTURES:
-                wheels = await dispatch_sustained(cdp, steps, origin)
+                wheels = await dispatch_sustained(cdp, steps, origin, target)
                 prev = wheels[-1]["pose"]
             else:
                 started = loop.time()
@@ -478,8 +567,9 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
             capture = {"traceDisabled":True} if visual_only else await page.evaluate("scrollBenchmark.capture.stop()")
             cadence_result = await clock.stop()
             if start == "reveal":
+                frames = revealed_frames(frames, origin, reveal)
                 final = await page.wait_for_function("n => scrollBenchmark.measure(n)",
-                                                     arg=COMPOUND_SHELVES, timeout=30000)
+                                                     arg=COMPOUND_SHELVES, polling=100, timeout=60000)
                 reveal["final"] = await final.json_value()
                 reveal["verifiedAt"] = await page.evaluate("performance.now()")
                 geometry = verified_reveal_geometry(geometry, reveal, wheels[0]["at"])
@@ -492,6 +582,8 @@ async def record(url, out, entrances, references, gesture="sweep", cadence="120"
                    "chromeMode":mode, "browserPid":browser_pid, "requestedCadence":cadence, "cadence":cadence_result,
                    "gpu":gpu, "geometry":geometry, "tracePanelsAtStart":panels,
                    "wheels":wheels, "frameTimes":times, "initialSurfaces":initial}
+            if target:
+                run["pointer"] = target
             if visual_only:
                 run["visualOnly"] = True
             if start == "reveal":
@@ -918,7 +1010,7 @@ def measure_sustained(geo, film, visits):
         samples = [f for f in possible if min(f["distances"]) >= start
                    and max(f["distances"]) <= end and shelf in f["shelves"]]
         complete = [f["frame"] for f in samples if all(f["shelves"][shelf])]
-        visit.update(first=previous is None, entryFrame=None, onEntry=None, gapMs=None,
+        visit.update(first=previous is None, entryFrame=None, onEntry=None, gapMs=None, entryTravelPx=None,
                      samples=len(samples), badSamples=len(samples) - len(complete),
                      firstComplete=complete[0] if complete else None, exitFrame=None,
                      priorCorrectFrame=None, priorCorrectReturn=False)
@@ -954,6 +1046,9 @@ def measure_sustained(geo, film, visits):
             visit["reason"] = "no unambiguous predecessor"
         else:
             visit["onEntry"] = entry["shelves"][shelf]
+            # Travel along the route stays monotone even if the first sample
+            # could be on either side of a turn. Keep the full uncertainty.
+            visit["entryTravelPx"] = [min(entry["distances"]) - start, max(entry["distances"]) - start]
 
 
 def sustained_turns(film, turns):
@@ -1000,6 +1095,10 @@ def sustained_report(run, capture, film):
         scored = [v for v in group if v["onEntry"] is not None]
         return dict(total=len(group), scored=len(scored), misses=sum(not all(v["onEntry"]) for v in scored))
 
+    def max_entry_travel(first):
+        return max((v["entryTravelPx"][1] for v in visits
+                    if v["first"] == first and v["entryTravelPx"] is not None), default=None)
+
     # A missing or truncated trace must never downgrade a traced run to a
     # visual control. Require independent opt-in in both recording files.
     visual_only = run.get("visualOnly") is True
@@ -1014,6 +1113,7 @@ def sustained_report(run, capture, film):
                     badShelfSamples=sum(not all(bits) for f in film for bits in f["shelves"].values()),
                     sampledFramesWithMismatch=sum(any(not all(v) for v in f["shelves"].values()) for f in film),
                     maxMotionSampleGapMs=round(max(gaps), 3) if gaps else None,
+                    maxEntryTravelPx=dict(first=max_entry_travel(True), revisit=max_entry_travel(False)),
                     reversals=sustained_turns(film, turns), plannedVisits=len(visits),
                     first=entries([v for v in visits if v["first"]]),
                     revisit=entries([v for v in visits if not v["first"]]),
@@ -1029,6 +1129,8 @@ def sustained_report(run, capture, film):
 
 
 def save_compound_report(out, run, film, report):
+    if "pointer" in run:
+        report["pointer"] = run["pointer"]
     if run.get("start") == "drained":
         report["start"] = "drained"
         report["coverage"]["mounts"] = run["mounts"]
@@ -1178,7 +1280,11 @@ async def main():
     parser.add_argument("--rescore", type=Path, help="Recompute film.json and report.json in a saved run")
     parser.add_argument("--references", type=Path, help="Reuse a compatible run's references directory")
     parser.add_argument("--gesture", choices=("sweep", *COMPOUND_GESTURES),
-                        help="Scroll gesture (default: sweep). Use sustained-full to reach all 84 shelves.")
+                        help="Scroll gesture (default: sweep). Use sustained-full for all 84 shelves "
+                             "or sustained-eager to start at speed without a slow lead-in.")
+    parser.add_argument("--pointer", choices=("none", "gutter", "card"),
+                        help="Move the mouse once, then scroll at that point. Gutter and card "
+                             "require a sustained gesture and --references. Default: no move.")
     parser.add_argument("--visual-only", action="store_true",
                         help="Film sustained motion without Pax surface tracing or tile receipts")
     parser.add_argument("--start", choices=("shelves", "reveal", "drained"),
@@ -1188,14 +1294,14 @@ async def main():
     args = parser.parse_args()
     if args.rescore:
         if (args.site or args.output or args.card_entrances or args.references or args.gesture
-                or args.cadence or args.start or args.visual_only):
+                or args.cadence or args.start or args.visual_only or args.pointer):
             parser.error("--rescore takes only the saved run directory")
         analyze(args.rescore)
         return
     if not args.site or not args.output:
         parser.error("recording requires a site URL and --output")
     try:
-        validate_start(args.start, args.gesture, args.references, args.visual_only)
+        validate_start(args.start, args.gesture, args.references, args.visual_only, args.pointer or "none")
     except ValueError as exc:
         parser.error(str(exc))
     if args.references and not (args.references / "atlas.json").is_file():
@@ -1206,7 +1312,7 @@ async def main():
     route = "paxflix/" if args.visual_only else "paxflix/?pax_surface_trace=1"
     await record(urljoin(args.site.rstrip("/")+"/", route),
                  args.output, args.card_entrances or "unknown", args.references, args.gesture or "sweep",
-                 args.cadence or "120", args.start or "shelves", args.visual_only)
+                 args.cadence or "120", args.start or "shelves", args.visual_only, args.pointer or "none")
     analyze(args.output)
 
 

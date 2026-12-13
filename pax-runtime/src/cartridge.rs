@@ -2712,11 +2712,18 @@ where
     for entry in entries {
         let previous_property = layered_property.clone();
         let source_stack = entry.source_stack.as_ref().unwrap_or(stack);
-        let stack_with_base = stack_with_optional_base_or(
-            source_stack,
-            previous_property.clone(),
-            common_property_base_fallback(name),
-        );
+        // Literal values never read @base. In particular, a grouped literal
+        // retains its evaluation scope for each axis, so creating a fallback
+        // here would keep two otherwise unused properties alive per axis.
+        let stack_with_base = if matches!(entry.value, ValueDefinition::LiteralValue(_)) {
+            Rc::clone(source_stack)
+        } else {
+            stack_with_optional_base_or(
+                source_stack,
+                previous_property.clone(),
+                common_property_base_fallback(name),
+            )
+        };
         let candidate_property = if let Some(axis_index) = entry.axis_index {
             build_common_property_axis_component_value(
                 name,
@@ -3793,6 +3800,80 @@ fn transition_with_base_starting_value(transition: &TransitionDefinition) -> Tra
         }
     }
     transition
+}
+
+/// Whether a generated property or literal field needs the preceding layer's scope.
+#[doc(hidden)]
+pub fn component_value_needs_base(value: &ValueDefinition) -> bool {
+    // Explicit dependencies can differ from the expression in hand-built
+    // manifests. Preserve both symbol resolution and dependency tracking.
+    // Keep special symbols and unfamiliar forms on the full binding path.
+    fn needs_scope(expr: &pax_language::interpreter::PaxExpression) -> bool {
+        use pax_language::interpreter::{PaxAccessor, PaxExpression, PaxPrimary};
+        match expr {
+            PaxExpression::Primary(primary) => match primary.as_ref() {
+                PaxPrimary::Literal(_) => false,
+                PaxPrimary::Grouped(inner, _) => needs_scope(inner),
+                PaxPrimary::Identifier(id, accessors) => {
+                    id.name.contains('@')
+                        || accessors.iter().any(|a| matches!(a, PaxAccessor::List(_)))
+                }
+                PaxPrimary::FunctionOrEnum(_, _, args) => args.iter().any(needs_scope),
+                _ => true,
+            },
+            PaxExpression::Infix(op) => needs_scope(op.lhs()) || needs_scope(op.rhs()),
+            PaxExpression::Ternary(op) => {
+                needs_scope(op.condition())
+                    || needs_scope(op.then_branch())
+                    || needs_scope(op.else_branch())
+            }
+            _ => true,
+        }
+    }
+
+    match value {
+        ValueDefinition::LiteralValue(_) => false,
+        ValueDefinition::Identifier(id) | ValueDefinition::DoubleBinding(id) => id.name.contains('@'),
+        ValueDefinition::Expression(info) => {
+            info.dependencies.iter().any(|name| name.contains('@')) || needs_scope(&info.expression)
+        }
+        ValueDefinition::Block(block) => block.elements.iter().any(|element| {
+            matches!(element, SettingElement::Setting(_, field) if component_value_needs_base(field))
+        }),
+        // Timelines and transitions can implicitly start at @base.
+        _ => true,
+    }
+}
+
+/// Seed a generated property column and return the layers still to apply.
+#[doc(hidden)]
+pub fn initial_component_property<'a, T: CoercionRules + PropertyValue + ToPaxValue>(
+    name: &str,
+    entries: &'a [RuntimeResolvedPropertyEntry],
+    stack: &Rc<RuntimePropertiesStackFrame>,
+    rust_default: fn() -> T,
+    build_block: fn(&LiteralBlockDefinition, Rc<RuntimePropertiesStackFrame>) -> LocalProperty<T>,
+) -> (LocalProperty<T>, &'a [RuntimeResolvedPropertyEntry]) {
+    if let Some((first, rest)) = entries.split_first() {
+        if matches!(first.source, RuntimeSettingsSource::ComponentDefault) {
+            // Component defaults have their own scope and cannot read @base.
+            return (LocalProperty::default(), entries);
+        }
+        // Constructing one Rust default can allocate every property of the
+        // component. An unconditional replacement supplies the next layer's
+        // reactive base directly, even if that next layer is conditional.
+        // Imported transition timing starts from the receiving property.
+        // A transition in the value itself still needs the preceding layer.
+        if first.condition.is_none() && !component_value_needs_base(&first.value) {
+            let source = first.source_stack.as_ref().unwrap_or(stack);
+            return (
+                build_component_property(name, &first.value, source, source.clone(), build_block),
+                rest,
+            );
+        }
+    }
+    // An empty patch column restores the Rust default after a settings removal.
+    (LocalProperty::new(rust_default()), entries)
 }
 
 /// Builds a typed component property from a single value definition. Callers

@@ -98,10 +98,10 @@ controls and rounded clips are authored in Pax; none is baked into the stills.
 The navigation logo is a transparent PNG with the same peach lettering in both
 modes.
 
-On GPU, moving the pointer or touching the catalog lights the caption gradient
-and adds a fainter reflection to the artwork glaze. Away from the pointer
-light the tabs match the black or ivory page. An embedded catalog can inherit
-its host’s pointer light. CPU rendering uses an unlit fade.
+Dark captions fade to black and stay black as the pointer light moves or
+turns off. On GPU, moving the pointer or touching the catalog lights the
+artwork glaze and, in light mode, the ivory caption gradient. An embedded
+catalog can inherit its host’s pointer light. CPU rendering uses an unlit fade.
 
 On its first sampled overlap with the viewport, a mounted card fades from
 transparent to opaque over 320 ms with `OutQuad`. The thumbnail, scrim and

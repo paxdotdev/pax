@@ -160,6 +160,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dark_captions_fade_to_black_with_or_without_pointer_lighting() {
+        for gpu in [false, true] {
+            let fill = CinemaTheme::caption_glass(true, gpu);
+            assert!(matches!(fill.material.get(), Material::Unlit));
+            let Paint::LinearGradient(fade) = fill.paint.get() else {
+                panic!("expected a caption fade");
+            };
+            assert_eq!(fade.stops.len(), 4);
+            for (stop, alpha) in fade.stops.iter().zip([0, 130, 255, 255]) {
+                assert_eq!(
+                    stop.color,
+                    Color::rgba(0.into(), 0.into(), 0.into(), alpha.into())
+                );
+            }
+        }
+    }
+
+    #[test]
     fn quiet_cards_have_no_proximity_handlers_and_keep_the_final_caption_state() {
         let card = include_str!("movie_card.pax");
         assert!(!card.contains("@viewport_proximity"));

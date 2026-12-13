@@ -804,6 +804,13 @@ mod tests {
         ));
     }
 
+    fn assert_opacity_base(value: Option<&ValueDefinition>, expected: f64) {
+        let Some(ValueDefinition::LiteralValue(PaxValue::Numeric(n))) = value else {
+            panic!("expected a literal opacity, got {value:?}");
+        };
+        assert_eq!(n.to_float(), expected);
+    }
+
     #[test]
     fn test_element_transition_named_timeline_can_target_sibling() {
         let component_type_id = TypeId::build_singleton("Example", Some("Example"));
@@ -814,7 +821,7 @@ mod tests {
         template_map.insert("Text".to_string(), text_type_id);
 
         let pax = r#"
-            <Group id=panel @in=enter />
+            <Group id=panel opacity=0.75 @in=enter />
             <Text id=caption opacity=0.5 />
 
             @timeline enter {
@@ -828,7 +835,7 @@ mod tests {
                 #caption {
                     opacity: {
                         0: 0,
-                        10: 1,
+                        10: {@base},
                     },
                 },
             }
@@ -870,10 +877,13 @@ mod tests {
             panel_common.get("opacity"),
             Some(ValueDefinition::Transition(transition)) if transition.enter.is_some()
         ));
-        assert!(matches!(
-            caption_common.get("opacity"),
-            Some(ValueDefinition::Transition(transition)) if transition.enter.is_some()
-        ));
+        let Some(ValueDefinition::Transition(opacity)) = caption_common.get("opacity") else {
+            panic!("expected the panel's timeline to target the caption");
+        };
+        // The transition and its track both read the target's authored opacity.
+        assert_opacity_base(opacity.starting_value.as_deref(), 0.5);
+        let enter = opacity.enter.as_ref().unwrap();
+        assert_opacity_base(enter.starting_value.as_deref(), 0.5);
 
         let panel_config =
             manifest.get_template_node_transition_config(&component_type_id, &panel_id);
@@ -882,6 +892,10 @@ mod tests {
         assert!(panel_config.has_enter);
         assert!(caption_config.has_enter);
         assert_eq!(panel_config.enter_sources, caption_config.enter_sources);
+        assert_eq!(
+            caption_config.enter_sources[0].get_template_node_id(),
+            panel_id
+        );
     }
 
     #[test]
@@ -892,6 +906,7 @@ mod tests {
         template_map.insert("Group".to_string(), group_type_id);
 
         let pax = r#"
+            <Group id=idle opacity=0.25 />
             <Group
                 id=panel
                 opacity=0.5
@@ -900,8 +915,12 @@ mod tests {
                     interruption: Restart,
                     opacity: {
                         0: 0,
-                        10: 1,
+                        10: {@base},
                     },
+                }
+                @out=@timeline {
+                    duration: 6,
+                    opacity: { 0: {@base}, 6: 0, },
                 }
             />
         "#;
@@ -927,20 +946,35 @@ mod tests {
         };
 
         let component = manifest.components.get(&component_type_id).unwrap();
+        assert!(component.timelines.is_empty());
         let template = component.template.as_ref().unwrap();
         let panel_id = template_node_id_by_id(template, "panel");
         let panel = template.get_node(&panel_id).unwrap();
-        let common = manifest.get_inline_common_properties(&component_type_id, &panel_id, panel);
-
-        assert!(matches!(
-            common.get("opacity"),
-            Some(ValueDefinition::Transition(transition))
-                if transition.enter.as_ref().map(|track| track.interruption)
-                    == Some(InOutInterruption::Restart)
-        ));
         let config = manifest.get_template_node_transition_config(&component_type_id, &panel_id);
-        assert!(config.has_enter);
-        assert_eq!(config.enter_frame_count, 10);
+        assert!(config.has_enter && config.has_exit);
+        assert_eq!((config.enter_frame_count, config.exit_frame_count), (10, 6));
+        assert_eq!(config.enter_sources[0].get_template_node_id(), panel_id);
+        assert_eq!(config.exit_sources, config.enter_sources);
+
+        let common = manifest.get_inline_common_properties(&component_type_id, &panel_id, panel);
+        let Some(ValueDefinition::Transition(opacity)) = common.get("opacity") else {
+            panic!("expected inline opacity transition");
+        };
+        let enter = opacity.enter.as_ref().unwrap();
+        let exit = opacity.exit.as_ref().unwrap();
+        assert_eq!(enter.interruption, InOutInterruption::Restart);
+        // The second merge must still read the original value under both tracks.
+        assert_opacity_base(enter.starting_value.as_deref(), 0.5);
+        assert_opacity_base(exit.starting_value.as_deref(), 0.5);
+        assert_opacity_base(opacity.starting_value.as_deref(), 0.5);
+
+        let idle_id = template_node_id_by_id(template, "idle");
+        let idle = template.get_node(&idle_id).unwrap();
+        let config = manifest.get_template_node_transition_config(&component_type_id, &idle_id);
+        assert!(!config.has_enter && !config.has_exit);
+        assert!(config.enter_sources.is_empty() && config.exit_sources.is_empty());
+        let props = manifest.get_inline_properties(&component_type_id, &idle_id, idle);
+        assert_opacity_base(props.get("opacity"), 0.25);
     }
 
     #[test]

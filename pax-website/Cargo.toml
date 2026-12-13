@@ -23,10 +23,13 @@ site_url = "https://pax.dev"
 social_image = "assets/branding/pax-logo.png"
 social_image_alt = "Pax logo"
 
+[package.metadata.pax.web.loader_prep_by_route]
+"/paxflix" = { before_exit_ms = 640, after_exit_ms = 0 }
+
 [features]
 default = ["app"]
 # Embedded headers share the component source without demo cartridges or filters.
-app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:glass-bricks", "pax-kit/shaders", "pax-kit/3d"]
+app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:glass-bricks", "dep:dlmalloc", "pax-kit/shaders", "pax-kit/3d"]
 standalone = ["app", "pax-kit/host"]
 
 [dependencies]
@@ -43,6 +46,9 @@ watercolor = { version = "0.39.2", path = "../examples/fixtures/watercolor", def
 web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event"] }
 js-sys = "0.3"
 wasm-bindgen = "0.2"
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown", not(target_feature = "atomics")))'.dependencies]
+dlmalloc = { version = "=0.2.14", optional = true }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 # backtrace 0.3.76 needs dyld bindings removed from iOS in libc 0.2.190.

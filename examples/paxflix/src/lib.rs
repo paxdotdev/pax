@@ -211,12 +211,9 @@ pub struct CinemaTheme {
 #[helpers]
 impl CinemaTheme {
     pub fn caption_glass(dark: bool, gpu: bool) -> Fill {
-        let (r, g, b) = match (dark, gpu) {
-            (true, true) => (76, 86, 100),
-            (true, false) => (0, 0, 0),
-            (false, _) => (248, 246, 242),
-        };
-        // Keep the artwork fade and the reflecting tab in one paint layer.
+        // Without an active pointer light the GPU displays the raw paint. Keep
+        // dark captions black across light changes and light the artwork above.
+        let (r, g, b) = if dark { (0, 0, 0) } else { (248, 246, 242) };
         let paint = Paint::LinearGradient(LinearGradient {
             start: (Size::Percent(0.into()), Size::Percent(0.into())),
             end: (Size::Percent(0.into()), Size::Percent(100.into())),
@@ -228,19 +225,15 @@ impl CinemaTheme {
                 })
                 .collect(),
         });
-        let material = if gpu {
+        let material = if gpu && !dark {
             Material::custom(MaterialParams {
                 ambient: Property::new(0.0),
-                diffuse: Property::new(if dark { 0.62 } else { 0.048 }),
-                specular: Property::new(if dark { 0.32 } else { 0.07 }),
+                diffuse: Property::new(0.048),
+                specular: Property::new(0.07),
                 roughness: Property::new(0.17),
                 // On ivory the unlit floor matches the page regardless of host ambient.
-                emissive: Property::new(if dark {
-                    Color::BLACK
-                } else {
-                    Color::rgb(r.into(), g.into(), b.into())
-                }),
-                emissive_intensity: Property::new(if dark { 0.0 } else { 1.0 }),
+                emissive: Property::new(Color::rgb(r.into(), g.into(), b.into())),
+                emissive_intensity: Property::new(1.0),
                 ..Default::default()
             })
         } else {

@@ -113,6 +113,7 @@ export class NativeElementPool {
     // coordinator compares installed assignments to notify only changed layers.
     private surfacePlanPending = false;
     private surfaceCapacityPending = false;
+    private surfaceAdmissionComplete = false;
     private canvasOwners?: (number | null)[];
     private lastLayerCanvasPlanGeneration?: number;
     private lastLayerCanvasPlanDevicePixelRatio?: number;
@@ -273,6 +274,20 @@ export class NativeElementPool {
         this.surfaceWorkWake?.();
     }
 
+    // Called after sampling the browser offsets. A released lease only adds
+    // capacity. If the last plan covered the view, its retry can run after
+    // publication, during this turn's normal post-tick layout.
+    canDeferSurfaceCapacity() {
+        if (!this.surfaceCapacityPending || !this.surfaceAdmissionComplete || this.surfacePlanPending
+            || !this.surfaceHostObservation || this.surfaceHostObservation.viewportKey !== this.surfaceHostViewportKey()
+            || this.devicePixelRatio !== (window.devicePixelRatio ?? 1)
+            || this.lastLayerCanvasPlanDevicePixelRatio !== this.devicePixelRatio
+            || this.lastLayerCanvasPlanGeneration !== this.chassis?.layer_canvas_plan_generation()
+            || this.lastSurfacePolicyRevision !== (this.chassis?.surface_policy_revision?.() ?? 0)) return false;
+        for (const plan of this.layerCanvasPlanCache.values()) if (plan?.densityPending) return false;
+        return this.surfaceCoordinator?.collectBackingMismatchLayers().size === 0;
+    }
+
     dispose() {
         this.layers.disposeMaskImages();
         this.wheelRegions?.dispose();
@@ -333,6 +348,7 @@ export class NativeElementPool {
         this.invalidateSurfaceHostObservation();
         this.surfacePlanPending = false;
         this.surfaceCapacityPending = false;
+        this.surfaceAdmissionComplete = false;
         this.canvasOwners = undefined;
         this.lastLayerCanvasPlanGeneration = undefined;
         this.lastLayerCanvasPlanDevicePixelRatio = undefined;
@@ -2186,6 +2202,8 @@ export class NativeElementPool {
             return this.syncWarmScrollerHosts(continuation, true, now);
         }
         const decision = materializeSurfaceSchedule(candidates, shared);
+        this.surfaceAdmissionComplete = !decision.overloaded && !pendingLayers.size
+            && !prepared.some(host => host.unavailableReason);
         if (this.presentation) {
             const cells = new Map<HTMLCanvasElement, string>();
             for (const c of decision.admitted) if (c.displayedCell) cells.set(c.displayedCell, c.surface.id);

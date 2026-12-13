@@ -292,7 +292,7 @@ impl PaxManifest {
         let component = self.components.get(&containing_component_type_id).unwrap();
         let settings = Self::merge_inline_settings_with_settings_block(tnd, &component.settings);
         let mut map = BTreeMap::new();
-        if let Some(settings) = &settings {
+        if let Some(settings) = settings {
             for setting in settings {
                 if let SettingElement::Setting(key, value) = setting {
                     if Self::is_transition_setting_key(&key.token_value) {
@@ -308,7 +308,7 @@ impl PaxManifest {
                         | ValueDefinition::Expression(_)
                         | ValueDefinition::Identifier(_)
                         | ValueDefinition::DoubleBinding(_) => {
-                            map.insert(key.token_value.clone(), value.clone());
+                            map.insert(key.token_value, value);
                         }
                         ValueDefinition::EventBindingTarget(_) | ValueDefinition::Undefined => {}
                     }
@@ -943,6 +943,26 @@ impl PaxManifest {
         }
     }
 
+    // Only a named timeline can target another element. Most templates have
+    // none, so visiting every sibling for each target would do quadratic work.
+    fn transition_sources<'a>(
+        template: &'a crate::ComponentTemplate,
+        timelines: &[TimelineDefinition],
+        target: &TemplateNodeId,
+    ) -> impl Iterator<Item = (&'a TemplateNodeId, ElementTransitionBindingInfo)> {
+        let (own, all) = if timelines.is_empty() {
+            (template.nodes.get_key_value(target), None)
+        } else {
+            (None, Some(&template.nodes))
+        };
+        own.into_iter()
+            .chain(all.into_iter().flatten())
+            .filter_map(|(id, node)| {
+                let bindings = Self::transition_bindings_from_inline_settings(&node.settings);
+                (bindings.enter.is_some() || bindings.exit.is_some()).then_some((id, bindings))
+            })
+    }
+
     pub fn get_template_node_transition_config(
         &self,
         containing_component_type_id: &TypeId,
@@ -962,15 +982,13 @@ impl PaxManifest {
             return config;
         };
 
-        for source_node_id in template.get_ids() {
-            let Some(source_node) = template.get_node(source_node_id) else {
-                continue;
-            };
+        for (source_node_id, bindings) in
+            Self::transition_sources(template, &component.timelines, target_node_id)
+        {
             let source = UniqueTemplateNodeIdentifier::build(
                 containing_component_type_id.clone(),
                 source_node_id.clone(),
             );
-            let bindings = Self::transition_bindings_from_inline_settings(&source_node.settings);
             for transition_kind in [TRANSITION_PHASE_ENTER, TRANSITION_PHASE_EXIT] {
                 let Some(binding) = Self::transition_binding_for_kind(&bindings, transition_kind)
                 else {
@@ -1158,12 +1176,15 @@ impl PaxManifest {
         timelines: &[TimelineDefinition],
         component_settings: &Option<Vec<SettingsBlockElement>>,
     ) {
-        let base_map = map.clone();
-        let transition_bindings = Self::transition_bindings_from_settings(component_settings);
         let ids = Self::pull_matched_identifiers_from_inline(inline_settings, "id".to_string());
         if ids.len() > 1 {
             panic!("Specified more than one id inline!");
         }
+        if timelines.is_empty() {
+            return;
+        }
+        let base_map = map.clone();
+        let transition_bindings = Self::transition_bindings_from_settings(component_settings);
 
         for (timeline_ordinal, timeline_definition) in timelines.iter().enumerate() {
             for timeline_value in timeline_definition.elements.iter() {
@@ -1388,12 +1409,12 @@ impl PaxManifest {
             return;
         };
 
-        let base_map = map.clone();
-        for source_node_id in template.get_ids() {
-            let Some(source_node) = template.get_node(source_node_id) else {
-                continue;
-            };
-            let bindings = Self::transition_bindings_from_inline_settings(&source_node.settings);
+        // Every transition reads the same unmodified base. Take the snapshot
+        // just before the first merge to avoid cloning unrelated properties.
+        let mut base_map = None;
+        for (source_node_id, bindings) in
+            Self::transition_sources(template, &component.timelines, target_node_id)
+        {
             for transition_kind in [TRANSITION_PHASE_ENTER, TRANSITION_PHASE_EXIT] {
                 let Some(binding) = Self::transition_binding_for_kind(&bindings, transition_kind)
                 else {
@@ -1406,9 +1427,10 @@ impl PaxManifest {
                         else {
                             continue;
                         };
+                        let base = base_map.get_or_insert_with(|| map.clone());
                         Self::merge_element_transition_timeline_for_target(
                             map,
-                            &base_map,
+                            base,
                             timeline_definition,
                             timeline_ordinal,
                             source_node_id,
@@ -1426,9 +1448,10 @@ impl PaxManifest {
                         else {
                             continue;
                         };
+                        let base = base_map.get_or_insert_with(|| map.clone());
                         Self::merge_element_transition_timeline_for_target(
                             map,
-                            &base_map,
+                            base,
                             &timeline_definition,
                             component.timelines.len(),
                             source_node_id,
@@ -1450,6 +1473,9 @@ impl PaxManifest {
         let Some(component) = self.components.get(component_type_id) else {
             return;
         };
+        if component.timelines.is_empty() {
+            return;
+        }
 
         let base_map = map.clone();
         let transition_bindings = Self::transition_bindings_from_settings(&component.settings);
@@ -1531,13 +1557,13 @@ impl PaxManifest {
         }
 
         let mut merged = Vec::new();
-        if let Some(inline) = inline_settings.clone() {
-            for e in inline.iter() {
-                if let SettingElement::Setting(key, _) = e.clone() {
+        if let Some(inline) = inline_settings {
+            for e in inline {
+                if let SettingElement::Setting(key, _) = e {
                     map.remove(&key.token_value);
                 }
             }
-            merged.extend(inline);
+            merged.extend_from_slice(inline);
         }
         merged.extend(map.into_values());
 

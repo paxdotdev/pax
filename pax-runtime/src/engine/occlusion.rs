@@ -20,10 +20,10 @@ mod plan;
 #[cfg(test)]
 #[path = "occlusion_reconcile_tests.rs"]
 mod reconcile_tests;
-#[cfg(test)]
-pub(super) use reconcile_tests::assert_full_rebuild_matches;
 use plan::{Contribution, Mapping, PathInput};
 pub(crate) use plan::{MaskOutput, MaskPlan, MaskPlans};
+#[cfg(test)]
+pub(super) use reconcile_tests::assert_full_rebuild_matches;
 
 // This pass still carries the historical "occlusion" name, but it no longer builds an
 // alternating stack of vector/native compositing layers. It assigns z-order, computes native
@@ -347,6 +347,12 @@ impl From<&PreparedCanvasGeometry> for CoveragePlacement {
 }
 
 impl OcclusionRecord {
+    // Web only consumes presentation rectangles for scrollers. Frames still
+    // contribute clips through the container chain and affect leaf status.
+    fn needs_container_presentation(&self, web: bool) -> bool {
+        self.scrolls || (!web && self.clip.is_some())
+    }
+
     fn participates_in_coverage(&self) -> bool {
         self.layer != Layer::DontCare || self.clip.is_some() || self.scrolls
     }
@@ -392,6 +398,9 @@ struct OcclusionTopology {
     branches: Vec<TopologyBranch>,
     positions: HashMap<u32, usize>,
     order: Vec<(u32, Occlusion)>,
+    // An unmount can retire coverage before the old traversal is replaced.
+    // No branch copied wholesale may contain one of these records.
+    retired: Vec<u32>,
     // A Web startup insertion assigned a physical slot out of traversal order.
     // Keep that distinction until a full rebuild recreates canonical slots.
     appended_slots: bool,
@@ -403,27 +412,35 @@ impl OcclusionTopology {
         std::iter::successors(parent(&id), parent)
     }
 
-    fn previous_order(&self, id: u32) -> Option<Occlusion> {
+    fn previous_order_index(&self, id: u32) -> Option<usize> {
         let branch = &self.branches[*self.positions.get(&id)?];
-        let range = &self.order[branch.order_start..branch.order_end];
+        let range = branch.order_start..branch.order_end;
         // A drawable sorts immediately before or after its own descendants.
-        [range.first(), range.last()]
+        [range.clone().next(), range.last()]
             .into_iter()
             .flatten()
-            .find_map(|&(candidate, order)| (candidate == id).then_some(order))
+            .find(|&i| self.order[i].0 == id)
+    }
+
+    #[cfg(test)]
+    fn previous_order(&self, id: u32) -> Option<Occlusion> {
+        self.previous_order_index(id).map(|i| self.order[i].1)
     }
 
     // Most edits insert a few entries into an otherwise unchanged order.
     // Read matching runs sequentially. A move, removal or new drawable can
     // always use its own traversal range instead.
     fn ordered_lookup(&self) -> impl FnMut(u32) -> Option<Occlusion> + '_ {
-        let mut next = self.order.iter().peekable();
+        let mut next = 0;
         move |id| {
-            if let Some(&(_, order)) = next.next_if(|(candidate, _)| *candidate == id) {
-                Some(order)
+            let index = if self.order.get(next).is_some_and(|entry| entry.0 == id) {
+                next
             } else {
-                self.previous_order(id)
-            }
+                self.previous_order_index(id)?
+            };
+            // Resume sequentially after a deletion as well as an insertion.
+            next = index + 1;
+            Some(self.order[index].1)
         }
     }
 
@@ -509,6 +526,12 @@ impl OcclusionState {
     pub(crate) fn contains_node(&self, id: u32) -> bool {
         self.records.contains_key(&id)
     }
+
+    fn retire_record(&mut self, id: u32) -> Option<OcclusionRecord> {
+        let record = self.records.remove(&id)?;
+        self.topology.retired.push(id);
+        Some(record)
+    }
 }
 
 #[derive(Default)]
@@ -574,7 +597,7 @@ impl OcclusionState {
             // well, before its last live ancestry disappears.
             self.structural_nodes.remove(&id);
         }
-        if let Some(record) = self.records.remove(&id) {
+        if let Some(record) = self.retire_record(id) {
             self.removed.push(record);
         }
         self.clip_dependents.remove(&id);
@@ -740,7 +763,7 @@ pub(crate) fn update_node_occlusion_observed(
         let mut canvas_mappings = HashMap::new();
         for id in ids {
             let Some(node) = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id)) else {
-                state.records.remove(&id);
+                state.retire_record(id);
                 continue;
             };
             let record = state.records.get_mut(&id).unwrap();
@@ -924,6 +947,7 @@ pub(crate) fn update_node_occlusion_observed(
 // A transferred clip/container must follow its new presentation ancestry on
 // subsequent scrolls, and its old ancestors must stop updating it.
 fn refresh_container_membership(ctx: &RuntimeContext, state: &mut OcclusionState) {
+    let web = ctx.shared_globals().platform.is_web();
     state.clip_dependents.clear();
     state.scroll_containers.clear();
     state.presentation_containers.clear();
@@ -940,7 +964,8 @@ fn refresh_container_membership(ctx: &RuntimeContext, state: &mut OcclusionState
             state.unsafe_layers.insert(record.render_layer_id);
         }
         let is_container = record.scrolls || record.clip.is_some();
-        if is_container {
+        let needs_presentation = record.needs_container_presentation(web);
+        if needs_presentation {
             state.presentation_containers.insert(id);
         }
         if is_container || record.unclippable {
@@ -948,12 +973,12 @@ fn refresh_container_membership(ctx: &RuntimeContext, state: &mut OcclusionState
         }
         let unsafe_branch = record.unclippable
             || (record.scrolls && (!record.clips_content || !state.owned_layers.contains_key(&id)));
-        if !is_container && !unsafe_branch {
+        if !needs_presentation && !unsafe_branch {
             continue;
         }
         for ancestor in state.topology.ancestors(id) {
             if state.owned_layers.contains_key(&ancestor) {
-                if is_container {
+                if needs_presentation {
                     state
                         .scroll_containers
                         .entry(ancestor)
@@ -1010,6 +1035,9 @@ fn try_reconcile_structure(
     struct Walk {
         added: HashMap<u32, OcclusionRecord>,
         migrated: HashMap<u32, (usize, Vec<u32>)>,
+        // Inspected nodes populate topology.positions. Unchanged branches
+        // already have unique traversal indices, independent of node IDs.
+        copied: Vec<Option<usize>>,
         topology: OcclusionTopology,
         next_layer: usize,
         inserted_layers: usize,
@@ -1103,13 +1131,11 @@ fn try_reconcile_structure(
                             old + slot_shift
                         }
                     };
-                    for old in &state.topology.branches[index..branch.end] {
-                        // The replacement index is also the uniqueness check across
-                        // copied branches and individually inspected nodes.
-                        let position = walk.topology.branches.len();
-                        if walk.topology.positions.insert(old.id, position).is_some()
-                            || !state.records.contains_key(&old.id)
-                        {
+                    for (old, destination) in state.topology.branches[index..branch.end]
+                        .iter()
+                        .zip(&mut walk.copied[index..branch.end])
+                    {
+                        if destination.replace(walk.topology.branches.len()).is_some() {
                             return false;
                         }
                         let mut retained = old.clone();
@@ -1162,13 +1188,17 @@ fn try_reconcile_structure(
         };
         let scrolls = instance.scrolls_content(node);
         let owns_layer = scrolls
-            && ctx.shared_globals().browser_allows_scroller_vector_layers.get()
+            && ctx
+                .shared_globals()
+                .browser_allows_scroller_vector_layers
+                .get()
             && (ctx
                 .shared_globals()
                 .browser_allows_nested_scroller_vector_layers
                 .get()
                 || container.is_none());
-        if state.records.contains_key(&id) && owns_layer != state.owned_layers.contains_key(&id) {
+        let old = state.records.get(&id);
+        if old.is_some() && owns_layer != state.owned_layers.contains_key(&id) {
             return false;
         }
         let before = native && instance.materializes_native_surface_before_children(node);
@@ -1178,7 +1208,6 @@ fn try_reconcile_structure(
             .unclippable
             .get()
             .unwrap_or(false);
-        let old = state.records.get(&id);
         let has_clip = if let Some(old) = old {
             if old.layer != layer
                 || old.scrolls != scrolls
@@ -1390,11 +1419,17 @@ fn try_reconcile_structure(
     let mut walk = Walk {
         added: HashMap::new(),
         migrated: HashMap::new(),
+        copied: if local {
+            vec![None; state.topology.branches.len()]
+        } else {
+            Vec::new()
+        },
         topology: OcclusionTopology {
             appended_slots: state.topology.appended_slots,
             branches: Vec::with_capacity(capacity),
-            positions: HashMap::with_capacity(capacity),
+            positions: HashMap::with_capacity(if local { origins } else { capacity }),
             order: Vec::with_capacity(state.topology.order.len() + origins),
+            retired: Vec::new(),
         },
         next_layer: 1,
         inserted_layers: 0,
@@ -1419,12 +1454,32 @@ fn try_reconcile_structure(
     {
         return false;
     }
+    // Reject a copied branch that overlaps an inspected node or contains a
+    // detached record. Validate the exceptions instead of hashing every leaf.
+    let copied = |id: &u32| {
+        state
+            .topology
+            .positions
+            .get(id)
+            .and_then(|&index| walk.copied.get(index))
+            .is_some_and(Option::is_some)
+    };
+    if walk.reused != 0
+        && (state.topology.positions.len() != state.topology.branches.len()
+            || state.topology.positions.len() != state.records.len() + state.topology.retired.len()
+            || walk.topology.positions.keys().any(copied)
+            || state.topology.retired.iter().any(copied))
+    {
+        return false;
+    }
+    let visited =
+        |id: &u32| walk.topology.positions.contains_key(id) || (walk.reused != 0 && copied(id));
     // Each visited ID is unique and belongs either to records or to added.
     // Only a shortfall can mean a previously live record disappeared.
     let mut missing = Vec::new();
-    if walk.topology.positions.len() != state.records.len() + walk.added.len() {
+    if walk.topology.branches.len() != state.records.len() + walk.added.len() {
         for (&id, record) in &state.records {
-            if !walk.topology.positions.contains_key(&id) {
+            if !visited(&id) {
                 if complex(record) {
                     return false;
                 }
@@ -1460,28 +1515,23 @@ fn try_reconcile_structure(
     // real moves, repair overlaps only in the changed surviving order interval.
     // A rebuild can drop a detached record while keeping its traversal entry.
     let complete = missing.is_empty() && state.topology.positions.len() == state.records.len();
-    let mut previous = state
-        .topology
-        .order
-        .iter()
-        .map(|&(id, _)| id)
-        .filter(|id| {
-            complete || (walk.topology.positions.contains_key(id) && state.records.contains_key(id))
-        })
-        .peekable();
+    let is_survivor = |id: &u32| complete || (visited(id) && state.records.contains_key(id));
+    let mut previous = state.topology.order.iter().map(|&(id, _)| id).peekable();
     let mut changed_range = None;
     for (i, &(id, _)) in walk.topology.order.iter().enumerate() {
-        if previous.peek() != Some(&id) && walk.added.contains_key(&id) {
+        // A matching pair can be consumed together, including a same-slot
+        // remount. Only a mismatch needs to look up deleted records.
+        if previous.next_if_eq(&id).is_some() || walk.added.contains_key(&id) {
             continue;
         }
-        let Some(old) = previous.next() else {
+        let Some(old) = previous.find(is_survivor) else {
             return false;
         };
         if old != id {
             changed_range.get_or_insert(i..i).end = i + 1;
         }
     }
-    if previous.next().is_some() {
+    if previous.any(|id| is_survivor(&id)) {
         return false;
     }
     let reordered: Vec<_> = walk.topology.order[changed_range.unwrap_or_default()]
@@ -1583,25 +1633,59 @@ fn try_reconcile_structure(
         containers.insert(id);
     }
     walk.topology.assign_z_indices(&state.topology);
+    // Fresh IDs have no old order. Only a transfer or a same-ID remount
+    // can require reassignment even when the numerical order is unchanged.
+    let may_reassign = migrated
+        || state
+            .topology
+            .retired
+            .iter()
+            .any(|id| added_ids.contains(id));
     let mut lookup = state.topology.ordered_lookup();
     for &(id, order) in &walk.topology.order {
         let old = lookup(id);
-        let retained = !walk.migrated.contains_key(&id) && !added_ids.contains(&id);
-        if retained && old == Some(order) {
+        let retained = || !walk.migrated.contains_key(&id) && !added_ids.contains(&id);
+        if old == Some(order) && (!may_reassign || retained()) {
             continue;
         }
         let Some(node) = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(id)) else {
             continue;
         };
-        let same_surface = retained
-            && old.is_some_and(|old| {
-                renumbered.get(&old.render_layer_id) == Some(&order.render_layer_id)
-            });
-        if assign_occlusion(&node, order, state.records[&id].layer, ctx, same_surface) {
+        let same_surface = old.is_some_and(|old| {
+            renumbered.get(&old.render_layer_id) == Some(&order.render_layer_id)
+        }) && retained();
+        let layer = state.records[&id].layer;
+        let assignment = if same_surface {
+            CanvasAssignment::Renumbered
+        } else if append && added_ids.contains(&id) {
+            CanvasAssignment::Appended
+        } else {
+            CanvasAssignment::Ordinary
+        };
+        if assign_occlusion(&node, order, layer, ctx, assignment) {
             state.stats.orders_updated += 1;
         }
     }
     drop(lookup);
+    if walk.reused != 0 {
+        // Commit only after validation and all old order lookups. Reuse
+        // the old index in place instead of reinserting every copied ID.
+        let mut positions = std::mem::take(&mut state.topology.positions);
+        positions.retain(|id, index| {
+            if let Some(next) = walk.copied[*index].or_else(|| walk.topology.positions.remove(id)) {
+                *index = next;
+                true
+            } else {
+                false
+            }
+        });
+        positions.extend(walk.topology.positions);
+        if positions.capacity() / 4 > positions.len() {
+            positions.shrink_to_fit();
+        }
+        debug_assert_eq!(positions.len(), walk.topology.branches.len());
+        walk.topology.positions = positions;
+    }
     for (id, (layer, clips)) in walk.migrated {
         let record = state.records.get_mut(&id).unwrap();
         // Keep the old geometry/coverage until the ordinary dirty-record path
@@ -1627,13 +1711,19 @@ fn try_reconcile_structure(
                 state.clip_dependents.entry(clip).or_default().push(id);
             }
             if record.scrolls || record.clip.is_some() {
-                state.presentation_containers.insert(id);
                 if let Some(owner) = ctx.get_layer_scroller_owner(record.render_layer_id) {
                     state.leaf_scroll_regions.remove(&owner.to_u32());
                 }
+            }
+            if record.needs_container_presentation(globals.platform.is_web()) {
+                state.presentation_containers.insert(id);
                 for ancestor in state.topology.ancestors(id) {
                     if state.owned_layers.contains_key(&ancestor) {
-                        state.scroll_containers.entry(ancestor).or_default().push(id);
+                        state
+                            .scroll_containers
+                            .entry(ancestor)
+                            .or_default()
+                            .push(id);
                     }
                 }
             }
@@ -1660,6 +1750,12 @@ fn include_old_overlaps(
     }
 }
 
+enum CanvasAssignment {
+    Ordinary,
+    Renumbered,
+    Appended,
+}
+
 // Returns true for order-only changes. Native property subscribers still receive
 // the new z value; only canvas content/geometry invalidation is avoided.
 fn assign_occlusion(
@@ -1667,7 +1763,7 @@ fn assign_occlusion(
     new: Occlusion,
     layer: Layer,
     ctx: &RuntimeContext,
-    renumbered_surface: bool,
+    assignment: CanvasAssignment,
 ) -> bool {
     let owner_changed = node.canvas_owner.set_if_neq(
         ctx.get_layer_scroller_owner(new.render_layer_id)
@@ -1688,8 +1784,9 @@ fn assign_occlusion(
             ctx.queue_canvas_node_order(new.render_layer_id, node.id.to_u32(), new.z_index);
         }
     } else {
-        let retain_geometry =
-            renumbered_surface && !owner_changed && new.parent_frame == old.parent_frame;
+        let retain_geometry = matches!(assignment, CanvasAssignment::Renumbered)
+            && !owner_changed
+            && new.parent_frame == old.parent_frame;
         if !retain_geometry {
             ctx.invalidate_scene_geometry(node.id.to_u32());
         }
@@ -1704,8 +1801,18 @@ fn assign_occlusion(
                 ctx.mark_canvas_node_dirty(node.id);
             }
         }
-        ctx.set_canvas_dirty(old.render_layer_id);
-        ctx.set_canvas_dirty(new.render_layer_id);
+        // Appending an island preserves the existing Web canvases. A new
+        // native child has no pixels on its provisional layer or its parent.
+        // Drawings and inherited clip changes still carry their own damage.
+        let added_without_paint =
+            matches!(assignment, CanvasAssignment::Appended) && layer != Layer::Canvas && {
+                let instance = borrow!(node.instance_node);
+                !instance.has_canvas_drawing() && !instance.has_scene_lighting()
+            };
+        if !added_without_paint {
+            ctx.set_canvas_dirty(old.render_layer_id);
+            ctx.set_canvas_dirty(new.render_layer_id);
+        }
     }
     if new != old {
         if old.render_layer_id != new.render_layer_id {
@@ -2789,7 +2896,7 @@ fn rebuild_node_occlusion(
     state.topology.assign_z_indices(previous);
     for (node, &(id, order)) in ordered_nodes.into_iter().zip(&state.topology.order) {
         let record = state.records.get_mut(&id).unwrap();
-        if assign_occlusion(&node, order, record.layer, ctx, false) {
+        if assign_occlusion(&node, order, record.layer, ctx, CanvasAssignment::Ordinary) {
             state.stats.orders_updated += 1;
         }
         if record.layer == Layer::Canvas {
@@ -2856,7 +2963,8 @@ fn update_node_occlusion_recursive(
     };
     let globals = ctx.shared_globals();
     let allow_scroller_vector_layers = globals.browser_allows_scroller_vector_layers.get()
-        && (globals.browser_allows_nested_scroller_vector_layers.get() || active_container.is_none());
+        && (globals.browser_allows_nested_scroller_vector_layers.get()
+            || active_container.is_none());
     let materializes_native_surface = instance_node.materializes_native_surface(node);
     let materializes_native_surface_before_children = materializes_native_surface
         && instance_node.materializes_native_surface_before_children(node);

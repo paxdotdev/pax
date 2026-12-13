@@ -1922,6 +1922,16 @@ impl PaxChassisWeb {
         }
     }
 
+    // The host can use spare time on an admitted first draw. The installed
+    // plan, rather than a lease saved by a previous callback, owns demand.
+    #[doc(hidden)]
+    pub fn can_prepare_incoming_surface(&self) -> bool {
+        let plan = self.installed_surfaces.borrow();
+        self.surface_policy.browser.desktop_chrome_webgpu()
+            && !plan.updating
+            && plan.has_incoming_first_draw
+    }
+
     /// Replenish a display allowance without restarting a held startup scene.
     pub fn continue_render_work(&mut self, epoch: u32) {
         self.render_work.continue_epoch(epoch);
@@ -2050,9 +2060,9 @@ impl PaxChassisWeb {
         self.engine.borrow().startup_pending()
     }
 
-    /// Release queued and live application input independently of the animation
-    /// clock. A loading host calls this after its loader exits, even if mounting
-    /// continues; `publish_application` still waits for the complete mount.
+    /// Release queued and live application input after the loader exits.
+    /// With WebGPU first-viewport startup, `publish_application` can already
+    /// have started the animation clock while mounting continues.
     pub fn finish_startup_presentation(&mut self) {
         self.startup_hold_input = false;
     }

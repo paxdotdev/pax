@@ -26,6 +26,7 @@ function harness(synchronized = false) {
         const presentation = synchronized ? {settled() {return true;}} : undefined;
         const surfaceTraceEnabled = false;
         const chassis = {
+            can_prepare_incoming_surface: () => false,
             has_pending_properties: () => state.pendingProperties,
             render_work_is_settled: () => state.settled,
             service_render_work: () => {state.calls.push('render'); return state.report;},

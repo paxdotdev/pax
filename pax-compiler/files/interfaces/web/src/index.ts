@@ -53,6 +53,7 @@ import { NativeMaskUpdatePatch } from "./classes/messages/native-mask-update-pat
 import { isIOSWebKitBrowser } from "./classes/surface-host-policy";
 import { HIDDEN_TAB_FRAME_FALLBACK_MS } from "./utils/helpers";
 import { browserRouteLocation, replaceCurrentRouteHistoryState, serializeRouteLocation } from "./utils/route-location";
+import {normalizePath} from "./utils/navigation";
 import { updateDocumentRouteMetadata } from "./utils/route-metadata";
 
 import { StartupScheduler, StartupWork } from "./utils/startup-scheduler";
@@ -80,7 +81,7 @@ export interface WebInitOptions {
     yieldMount?: boolean;
     /** When a configured loading screen begins its exit; defaults to web metadata, then full_mount. */
     loaderExit?: LoaderExit;
-    /** Maximum extra milliseconds for nearby WebGPU mounts after a first_viewport loader exit. Defaults to web metadata, then 200. */
+    /** Maximum extra milliseconds for nearby WebGPU mounts after a first_viewport exit. Overrides both stages of per-route preparation. Defaults to web metadata, then 200. */
     loaderPrepHeadroomMs?: number;
     /** Wheel delivery defaults to passive. Cancellable delivery can delay native scrolling. */
     wheelEvents?: WheelEvents;
@@ -100,6 +101,7 @@ export interface ApplicationSurface extends MountedApp {
     readonly region: HTMLDivElement;
     readonly chassis: PaxChassisWeb | null;
     reveal(): boolean;
+    prepareLoaderExit(deadline: number): boolean;
     prepareLoaderHandoff(): boolean;
     enableInput(): boolean;
     finishLoaderExit(): void;
@@ -178,7 +180,8 @@ export async function init_web(options: WebInitOptions): Promise<MountedApp> {
     }
     // Retain this snapshot through bootstrap, loader preparation and retries.
     options = {...options, startupData: options.startupData?.slice(),
-        ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs),
+        ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs,
+            options.documentRouting ? normalizePath(browserRouteLocation().pathname) : undefined),
         cartridgeUrl: new URL(options.cartridgeUrl, document.baseURI).href};
     const glue = await loadCartridge(options.cartridgeUrl, options.signal);
     options.signal?.throwIfAborted();
@@ -356,6 +359,9 @@ class MountSession implements MountedApp {
             startupScheduler?.dispose(); startupScheduler = undefined; startupWork = undefined;
         }
         return true;
+    }
+    prepareLoaderExit(deadline: number) {
+        return admission?.prepareLoaderExit(deadline) ?? false;
     }
     prepareLoaderHandoff() {
         return admission?.prepareLoaderHandoff() ?? false;
@@ -565,7 +571,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 frameInProgress = true;
                 try { job(); } finally { finishEngineTurn(chassis, mount); }
             });
-            nativePool.idleBeforeScroll = () => admission?.idleBeforeScroll === true;
+            nativePool.idleBeforeScroll = () => admission?.idleBeforeScroll === true || admission?.preparingLoader === true;
             groups = new AdmissionGroups(chassis, nativePool);
             nativePool.onPageMotion = () => admission?.observePageMotion();
             nativePool.onAdmissionScroll = (id, foreground) => {
@@ -638,7 +644,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
     {
         let preparedBehindEpoch = -1;
         const pump = new CooperativeRenderScheduler(fromFrame => {
-            const start = surfaceTraceEnabled ? performance.now() : 0;
+            let start = surfaceTraceEnabled ? performance.now() : 0;
             const recordService = surfaceTraceEnabled ? (report: object) => nativePool.recordRenderWork(
                 {...report, host:{fromFrame, epoch:renderEpoch, remainingMs:sharedWorkBudget.remaining}},
                 performance.now()-start) : undefined;
@@ -647,15 +653,19 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             if (!fromFrame) frameInProgress = true;
             try {
                 if (presentation?.hasPendingFrame) {
-                    // Spend a capacity wake on preparation only while the GPU
-                    // is busy. A ready frame gets the next display opportunity.
-                    const tileBudget = 1;
+                    // A ready, unpublished frame still goes first. Once its
+                    // pixels are on display, a capacity wake can also prepare
+                    // an incoming tile while the host waits for paint.
                     const fence = presentation.pendingFence;
                     if (!fromFrame && fence !== undefined && preparedBehindEpoch !== renderEpoch
-                        && sharedWorkBudget.remaining >= tileBudget && !chassis.web_submission_complete(fence)
+                        && sharedWorkBudget.remaining >= 1
                         && !chassis.has_pending_properties() && chassis.render_work_is_settled()) {
+                        const incoming = !admission?.idleBeforeScroll && chassis.can_prepare_incoming_surface();
+                        if (!(incoming && presentation.awaitingPaint) && chassis.web_submission_complete(fence)) {
+                            return {pending: false, blocked: true};
+                        }
                         preparedBehindEpoch = renderEpoch;
-                        const report = sharedWorkBudget.run(tileBudget, budget => chassis.service_render_work(budget));
+                        const report = sharedWorkBudget.run(incoming ? 3 : 1, budget => chassis.service_render_work(budget));
                         recordService?.({...report, preparing_behind_submission: true});
                     }
                     return {pending: false, blocked: true};
@@ -684,7 +694,11 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     }
                     nativePool.syncRenderSurfaceLayouts(true);
                 }
-                const report = sharedWorkBudget.run(3, budget => chassis.service_render_work(budget));
+                // Leave room for cold mounts. Once the tree is ready, an
+                // admitted first draw may use the rest of this refresh's grant.
+                const drawLimit = !admission?.mounting && sharedWorkBudget.remaining > 3
+                    && chassis.can_prepare_incoming_surface() ? sharedWorkBudget.remaining : 3;
+                const report = sharedWorkBudget.run(drawLimit, budget => chassis.service_render_work(budget));
                 ordinaryRenderPending = report.visible_pending && (!report.blocked || !!presentation);
                 if (ordinaryRenderPending && presentation && !report.blocker && !retainOnInterruption) {
                     // If this settled draw is dirty on re-entry, it changed between host turns.
@@ -692,15 +706,37 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 }
                 if (presentation && !report.visible_pending && !report.blocker) {
                     ordinaryRenderPending = !presentation.settled(!paintPending);
+                    // A continuation can seal before this refresh's mount grant.
+                    // Serving it may make the fence retry eligible immediately.
+                    if (!ordinaryRenderPending) {
+                        admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
+                    }
+                    // A fast scroll can replace the required leases before the
+                    // next refresh. Recheck this submission on completion while
+                    // it can still publish against the current browser view.
+                    if (!ordinaryRenderPending && !paintPending && presentation.canRetryBeforePaint
+                        && !admission?.idleBeforeScroll && chassis.can_prepare_incoming_surface()) {
+                        retryAfterFence(chassis, mount);
+                    }
                 } else if (presentation && report.preparation?.visible_wait) {
                     // The engine still owns first paint. Let the lease monitor
                     // attribute a persistent wait even before the next seal.
                     nativePool.startupSurfacesReady(report.preparation.visible_wait);
                 }
-                if (admission && presentation && !ordinaryRenderPending && !report.visible_pending && !report.blocker) {
-                    admission.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
-                }
                 recordService?.(report);
+                // A new loader tick can replace the continuation before an
+                // offscreen image gets its first repaint after decoding. Once
+                // the visible batch owns its snapshots and fence, use the same
+                // epoch's remaining allowance for its successor.
+                if (admission?.preparingLoader && !ordinaryRenderPending && presentation?.pendingFence !== undefined
+                    && report.pending && !report.blocked && !report.blocker && !report.allowance_exhausted
+                    && preparedBehindEpoch !== renderEpoch && sharedWorkBudget.remaining >= 1
+                    && !chassis.has_pending_properties() && chassis.render_work_is_settled()) {
+                    preparedBehindEpoch = renderEpoch;
+                    if (recordService) start = performance.now();
+                    const next = sharedWorkBudget.run(3, budget => chassis.service_render_work(budget));
+                    recordService?.({...next, preparing_behind_submission: true});
+                }
                 return report;
             } finally {
                 if (!fromFrame) finishEngineTurn(chassis, mount);
@@ -1054,7 +1090,16 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
     const protectPaint = refresh && paintPending;
     frameInProgress = true;
     try {
-        if (refresh) admission?.prepareLoaderFrame();
+        if (refresh && admission) {
+            // Detached work still belongs to the pending mount. Reject that
+            // promise on a synchronous failure so the loader can offer retry.
+            try { admission.prepareLoaderFrame(); }
+            catch (error) {
+                if (!liveSession) throw error;
+                liveSession.failStartup(error);
+                return;
+            }
+        }
         // Preserve the published pose through paint. A sealed successor can
         // lend its detached grant. An unfinished one can use this refresh's
         // drawing allowance while settled() still guards publication.
@@ -1074,9 +1119,12 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
         if (presentation?.hasPendingFrame) {
             const retained = presentation.hasRetainedFrame;
             nativePool.observeFrameInputs();
-            nativePool.syncRenderSurfaceLayouts(true);
             const fence = presentation.pendingFence;
-            if (!presentation.publish(() => sharedWorkBudget.remaining > 0 &&
+            const published = fromFence && !ordinaryRenderPending && !pendingViewportResize && !admission?.mounting
+                && chassis.can_prepare_incoming_surface() && nativePool.canDeferSurfaceCapacity()
+                && presentation.tryPublishSubmitted();
+            if (!published) nativePool.syncRenderSurfaceLayouts(true);
+            if (!published && !presentation.publish(() => sharedWorkBudget.remaining > 0 &&
                 sharedWorkBudget.run(3, budget => chassis.submit_retained_frame(budget)))) {
                 if (presentation.hasPendingFrame) {
                     if (presentation.awaitingFence) {
@@ -1099,9 +1147,11 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 publishedFence = fence;
                 fenceRetry = undefined;
                 if (fromFence) paintPending = true;
-                // Input that arrived during submission already superseded this
-                // pose. Capture its successor at the next tick's first draw.
-                retainNextPose = retained && !chassis.render_work_is_settled();
+                // New input can already supersede this pose. While the loader
+                // owns input, attachments alone can interrupt every submission.
+                // Let the next tick serve ordinary work after publishing this
+                // snapshot so nearby decoded images can reach their tiles.
+                retainNextPose = retained && !admission?.preparingLoader && !chassis.render_work_is_settled();
                 // A continuously animating scene can already have another fence
                 // by the next frame entry. Observe completion at publication.
                 finishBackgroundMount();

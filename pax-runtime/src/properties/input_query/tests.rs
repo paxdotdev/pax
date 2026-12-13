@@ -1142,6 +1142,7 @@ fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
         let ctx = &engine.runtime_context;
         let displayed = publisher.capture(ctx).unwrap();
         let fresh = InputPublisher::default().capture(ctx).unwrap();
+        assert_eq!(displayed.payload_bytes(), fresh.payload_bytes());
         // Include the structural record itself, which ordinary pointer queries skip.
         for point in [
             (x + 15., 65.),
@@ -1185,6 +1186,100 @@ fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
             assert!(outside.iter().all(|hit| hit.identity.id != child));
         }
     }
+    assert_eq!(publisher.branch_captures(), 2, "hide and show stay local");
+}
+
+#[test]
+fn displayed_hover_branch_switch_retires_old_paths_and_keeps_the_previous_view() {
+    use crate::conditional::{ConditionalInstance, ConditionalProperties};
+    use crate::properties::input_capture::{InputCaptureError, InputCaptureLimits, InputPublisher};
+    use pax_runtime_api::pax_value::ToFromPaxAny;
+
+    let badge = |shown: LocalProperty<bool>| {
+        let dot = HitNode::new(vec![], true, false, None, Default::default());
+        let group = HitNode::new(vec![dot], true, false, None, Default::default());
+        let mut args = args(vec![group]);
+        args.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, node| {
+            node.is_none().then(|| {
+                Rc::new(RefCell::new(
+                    ConditionalProperties {
+                        boolean_expression: shown.clone(),
+                        conditional_branches: vec![],
+                    }
+                    .to_pax_any(),
+                ))
+            })
+        }));
+        ConditionalInstance::instantiate(args)
+    };
+    let a = LocalProperty::new(false);
+    let b = LocalProperty::new(false);
+    let (mut engine, root) = fixture(vec![badge(a.clone()), badge(b.clone())]);
+    let cards = root.children.get();
+    let ctx = engine.runtime_context.clone();
+    let mut publisher = InputPublisher::default();
+    let hits = |view: &crate::properties::input_capture::CapturedInputView, x| {
+        view.hit_targets((x, 35.).into(), &HashMap::new(), false)
+            .unwrap()
+            .into_iter()
+            .map(|target| target.identity.id)
+            .collect::<Vec<_>>()
+    };
+    let lay_out = || {
+        for (index, card) in cards.iter().enumerate() {
+            place(card, 20. + index as f64 * 100., 20., 60., 60.);
+            for group in card.children.get().iter() {
+                place(group, 0., 0., 60., 60.);
+                place(&group.children.get()[0], 0., 0., 40., 40.);
+            }
+        }
+    };
+    lay_out();
+    engine.tick();
+    let empty = InputPublisher::default().capture(&ctx).unwrap();
+    a.set(true);
+    engine.tick();
+    lay_out();
+    engine.tick();
+    let old = publisher.capture(&ctx).unwrap();
+    let before = hits(&old, 35.);
+    let dot = cards[0].children.get()[0].children.get()[0].id.to_u32();
+    assert!(before.contains(&dot));
+    a.set(false);
+    b.set(true);
+    engine.tick();
+    lay_out();
+    engine.tick();
+    let next = publisher.capture(&ctx).unwrap();
+    assert_eq!(publisher.branch_captures(), 1);
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    assert_eq!(next.node_count(), fresh.node_count());
+    assert_eq!(next.payload_bytes(), fresh.payload_bytes());
+    assert!(!hits(&next, 35.).contains(&dot));
+    for x in [35., 135.] {
+        assert_eq!(hits(&next, x), hits(&fresh, x));
+    }
+    assert_eq!(hits(&old, 35.), before);
+    b.set(false);
+    engine.tick();
+    let limit = InputCaptureLimits {
+        nodes: empty.node_count(),
+        payload_bytes: empty.payload_bytes(),
+    };
+    let trimmed = publisher.capture_with_limits(&ctx, limit).unwrap();
+    assert_eq!(publisher.branch_captures(), 2);
+    assert_eq!(trimmed.payload_bytes(), empty.payload_bytes());
+    assert_eq!(hits(&trimmed, 135.), hits(&empty, 135.));
+    a.set(true);
+    engine.tick();
+    assert!(matches!(
+        publisher.capture_with_limits(&ctx, limit),
+        Err(InputCaptureError::Capacity)
+    ));
+    let recovered = publisher.capture(&ctx).unwrap();
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    assert_eq!(recovered.node_count(), fresh.node_count());
+    assert_eq!(hits(&recovered, 35.), hits(&fresh, 35.));
 }
 
 #[test]
@@ -1551,7 +1646,7 @@ fn check_displayed_startup_insertions(retry: bool) {
         }
         let staged = publisher.capture(&ctx).unwrap();
         assert_eq!(
-            publisher.insertion_captures(),
+            publisher.branch_captures(),
             insertions.saturating_sub(usize::from(retry))
         );
         let fresh = InputPublisher::default().capture(&ctx).unwrap();
