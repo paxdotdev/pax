@@ -72,7 +72,8 @@ function harness(onApply = () => {}, groups, arm = true, text) {
     const applied = [];
     const owner = new module.exports.WebPresentation(root, chassis,
         messages => messages.forEach(msg => { applied.push(msg); log.push(Object.keys(msg)[0]); onApply(msg); }),
-        () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups, text);
+        () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups, text,
+        () => state.scrollingAfterMount);
     if (arm) owner.settled();
     log.length = 0;
     return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
@@ -666,10 +667,63 @@ test('a newly required tile invalidates coverage even if a prepared lease is sti
     assert.deepEqual(log, ['close keep']);
 });
 
+test('repeated GPU copy repairs can reserve a boundary before completion without displaying a stale frame', async () => {
+    const {canvas, owner, chassis, state, log} = harness();
+    let requests = 0;
+    chassis.request_publication_boundary = gpuCopy => { assert.equal(gpuCopy, true); requests++; };
+    owner.capture = {capture: source => source.snapshot, dispose() {}};
+    owner.receive([{ButtonCreate: {id: 8}}]);
+    const next = canvas.submitGpu('return');
+    await Promise.resolve();
+    const change = coverage => {
+        assert.ok(owner.settled());
+        state.coverage = coverage;
+        assert.equal(owner.publish(), false);
+        assert.equal(canvas.front, undefined);
+        assert.deepEqual(log, []);
+        state.fence++;
+    };
+    state.scrollingAfterMount = true;
+    change('A+B');
+    assert.equal(requests, 0);
+    state.scrollingAfterMount = false;
+    change('B');
+    assert.equal(requests, 0);
+    state.scrollingAfterMount = true;
+    change('A');
+    assert.equal(requests, 1);
+    assert.ok(owner.settled());
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(canvas.front, next);
+    assert.deepEqual(log, ['ButtonCreate', 'input']);
+    owner.dispose();
+});
+
+test('GPU copy support alone does not reserve a pending boundary for bitmap fallback or a clear', () => {
+    for (const clear of [false, true]) {
+        const {canvas, owner, chassis, state} = harness();
+        owner.capture = {capture: () => undefined, dispose() {}};
+        chassis.request_publication_boundary = () => assert.fail('unexpected boundary');
+        state.scrollingAfterMount = true;
+        if (clear) canvas.submitClear();
+        else canvas.submit('bitmap');
+        for (const coverage of ['B', 'A', 'C']) {
+            assert.ok(owner.settled());
+            if (coverage === 'C') state.complete = state.fence;
+            state.coverage = coverage;
+            assert.equal(owner.publish(), false);
+        }
+        owner.dispose();
+    }
+});
+
 test('only repeated invalidation of a completed submission asks for a publication boundary', () => {
     const {canvas, owner, chassis, state, log} = harness();
     let requests = 0;
-    chassis.request_publication_boundary = () => requests++;
+    chassis.request_publication_boundary = gpuCopy => { assert.equal(gpuCopy, false); requests++; };
     owner.receive([{ButtonCreate: {id: 8}}]);
     canvas.submit('held');
     const invalidate = (coverage, completed = true) => {

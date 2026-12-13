@@ -137,6 +137,80 @@ test('a resting viewport prepares once per published refresh within its remainin
     assert.deepEqual(grants, [1, 0.6, 2, 2], 'scroll retains the full interactive allowance');
 });
 
+test('drawing needs recent intent and motion on the same revealed desktop scroller', () => {
+    let now = 0;
+    const module = {exports: {}}, document = new EventTarget();
+    const root = Object.assign(new EventTarget(), {ownerDocument: document});
+    class Scroller {
+        classList = {contains: name => name === 'scroller-container'};
+        dataset = {};
+        scrollHeight = 900; clientHeight = 200;
+        scrollWidth = 100; clientWidth = 100;
+        closest() { return this; }
+        constructor(id) { this.id = id; }
+        getAttribute() { return this.id; }
+    }
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({}), HTMLElement: Scroller,
+        performance: {now: () => now}, document, navigator: {}, window: new EventTarget(), AbortController,
+    });
+    const scroller = new Scroller('17');
+    const wheel = (deltaX, deltaY, path = [scroller], ctrlKey = false) => {
+        root.dispatchEvent(Object.assign(new Event('wheel'), {deltaX, deltaY, ctrlKey, composedPath: () => path}));
+    };
+    const make = (supported, deferred) => new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, mount_scroll_intent() {},
+        supports_scroll_work_extension: () => supported, begin_background_mounting: () => deferred,
+        admission_can_continue: () => false, background_counts: () => [0,0,0,0], service_background_mounts: () => false,
+    }, root, () => {}, true);
+    const host = make(true, true);
+    const move = (id = 17) => host.observeScrollMotion(id, 0, 40);
+    host.begin();
+    wheel(0, 80);
+    move();
+    assert.equal(host.scrollingAfterMount, false);
+    host.enableInput();
+    wheel(0, 80);
+    move(19);
+    assert.equal(host.activeScroll, false);
+    move();
+    assert.equal(host.activeScroll, true);
+    assert.equal(host.observedScroll(17, false), true);
+    assert.equal(host.scrollingAfterMount, false);
+    host.afterTick(1);
+    assert.equal(host.scrollingAfterMount, false);
+    assert.ok(host.finishIf(() => true));
+    assert.equal(host.scrollingAfterMount, true);
+    assert.equal(host.canPrepareAfterSnapshot, true);
+    now = 100;
+    wheel(0, 80, []); move();
+    wheel(80, 0); move();
+    assert.equal(host.activeScroll, false, 'orthogonal movement cannot renew a clamped gesture');
+    wheel(0, 80); host.observeScrollMotion(17, 20, 0);
+    assert.equal(host.activeScroll, false, 'a horizontal autoplay step cannot renew a vertical gesture');
+    wheel(0, 80, [scroller], true); move();
+    assert.equal(host.scrollingAfterMount, false);
+    assert.equal(host.canPrepareAfterSnapshot, false);
+    wheel(0, -80); move();
+    assert.equal(host.scrollingAfterMount, true);
+    document.hidden = true;
+    document.dispatchEvent(new Event('visibilitychange'));
+    wheel(0, 80); move();
+    document.hidden = false;
+    assert.equal(host.scrollingAfterMount, false);
+    wheel(0, 80); move();
+    host.dispose();
+    assert.equal(host.scrollingAfterMount, false);
+    for (const supported of [true, false]) {
+        const empty = make(supported, false);
+        empty.begin();
+        empty.enableInput();
+        wheel(0, 80); empty.observeScrollMotion?.(17, 0, 40);
+        assert.equal(empty.scrollingAfterMount, supported);
+        empty.dispose();
+    }
+});
+
 test('a nested gesture preserves its target and can wake a consuming ancestor', () => {
     const module = {exports: {}}, root = new EventTarget(), intents = [];
     const document = {scrollingElement: {scrollTop: 900, scrollHeight: 3000, clientHeight: 600}};

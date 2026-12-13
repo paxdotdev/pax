@@ -143,7 +143,8 @@ export class PaxChassisWeb {
   web_submission_fence(): bigint | undefined;
   web_submission_complete(serial: bigint): boolean;
   wake_on_web_submission(serial: bigint, callback: () => void): boolean;
-  request_publication_boundary(): void;
+  request_publication_boundary(gpu_copy: boolean): void;
+  supports_scroll_work_extension(): boolean;
   can_prepare_incoming_surface(): boolean;
   continue_render_work(epoch: number): void;
   render_work_is_settled(): boolean;

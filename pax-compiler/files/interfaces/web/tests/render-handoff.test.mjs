@@ -179,6 +179,7 @@ test('parked text joins the next capture through ordinary or held scene settleme
                 finishTextFrame(phase = 'all') {calls.push(phase); if (phase === 'parked') return new Set([17]);},
             };
             const cooperativeRender = {beginFrame() {calls.push('capture');}};
+            const sharedWorkBudget = {remaining: 4, run: (cap, work) => work(cap)};
             function withProfileMeasure(_, f) {return f();}
             function initializeChassis() {}
             function finishEngineTurn() {frameInProgress = false;}

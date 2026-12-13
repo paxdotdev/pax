@@ -146,6 +146,15 @@ fn independent_mixed_cells_retain_their_native_content_until_their_ancestors_ope
 
 #[test]
 fn web_startup_group_transfer_keeps_native_parent_clip_and_observed_hits() {
+    assert_web_startup_group_transfer(false);
+}
+
+#[test]
+fn web_startup_group_transfer_with_dom_measurements_keeps_clip_and_observed_hits() {
+    assert_web_startup_group_transfer(true);
+}
+
+fn assert_web_startup_group_transfer(dom_measurements: bool) {
     use pax_runtime::properties::input_capture::InputPublisher;
     use pax_runtime::PaxEngine;
     use std::collections::HashMap;
@@ -188,6 +197,10 @@ fn web_startup_group_transfer_keeps_native_parent_clip_and_observed_hits() {
         Platform::Web,
         OS::Mac,
     ));
+    assert!(ctx.globals().renderer_is_gpu);
+    if dom_measurements {
+        ctx.enable_dom_scroller_measurements();
+    }
     let mut engine = PaxEngine {
         runtime_context: ctx.clone(),
         root_expanded_node: None,
@@ -271,6 +284,16 @@ fn web_startup_group_transfer_keeps_native_parent_clip_and_observed_hits() {
     for point in [(1., 21.), (95., 79.)] {
         assert_eq!(first(point, &both), back.id.to_u32());
     }
+
+    // The transfer above must publish the new parent and clip in either mode.
+    // Only the subsequent inherited scroll can rely on the DOM alone.
+    ctx.update_scroller_surface_scroll(outer.id.to_u32(), 0., 20., 0., 20.);
+    let inherited_clip = engine.tick().into_iter().find_map(|message| match message {
+        NativeMessage::ScrollerUpdate(p) if p.id == inner.id.to_u32() => p.presented_clip_bounds,
+        _ => None,
+    });
+    let expected_clip = (!dom_measurements).then_some([0., 20., 96., 80.]);
+    assert_eq!(inherited_clip, expected_clip);
 }
 
 struct Fixture {

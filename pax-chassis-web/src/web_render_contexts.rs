@@ -523,7 +523,7 @@ fn get_gpu_render_context(
                 unowned_installed_canvas(&priority_document, s)
             })
     });
-    if surface_policy.desktop_chrome_webgpu() {
+    if surface_policy.reclaim_scroller_scratch() {
         renderer.with_early_scratch_release(|host| host.starts_with("scroller:"))
     } else {
         renderer

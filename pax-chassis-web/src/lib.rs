@@ -455,7 +455,7 @@ impl PaxChassisWeb {
         engine
             .runtime_context
             .edit_globals(|globals| globals.renderer_is_gpu = renderer.is_gpu());
-        if surface_policy.browser.desktop_chrome_webgpu() {
+        if surface_policy.browser.local_scroller_layers() {
             engine.runtime_context.enable_dom_scroller_measurements();
         }
         *engine.runtime_context.clipboard.borrow_mut() = clipboard::adapter();
@@ -468,7 +468,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if surface_policy.browser.desktop_chrome_webgpu() {
+            if surface_policy.browser.local_scroller_layers() {
                 engine.retain_startup_scroller_layers();
             }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
@@ -554,7 +554,7 @@ impl PaxChassisWeb {
         engine
             .runtime_context
             .edit_globals(|globals| globals.renderer_is_gpu = renderer.is_gpu());
-        if surface_policy.browser.desktop_chrome_webgpu() {
+        if surface_policy.browser.local_scroller_layers() {
             engine.runtime_context.enable_dom_scroller_measurements();
         }
         *engine.runtime_context.clipboard.borrow_mut() = clipboard::adapter();
@@ -567,7 +567,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if surface_policy.browser.desktop_chrome_webgpu() {
+            if surface_policy.browser.local_scroller_layers() {
                 engine.retain_startup_scroller_layers();
             }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
@@ -1922,8 +1922,13 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
-    pub fn request_publication_boundary(&mut self) {
-        if self.surface_policy.browser.desktop_chrome_webgpu() {
+    pub fn supports_scroll_work_extension(&self) -> bool {
+        self.surface_policy.browser.desktop_scroll_webgpu()
+    }
+
+    #[doc(hidden)]
+    pub fn request_publication_boundary(&mut self, gpu_copy: bool) {
+        if self.surface_policy.browser.allow_publication_boundary(gpu_copy) {
             self.render_work.request_publication_boundary();
         }
     }

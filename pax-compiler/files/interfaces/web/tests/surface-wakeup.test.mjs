@@ -7,7 +7,7 @@ import {transformSync} from 'esbuild';
 // Run the real host attachment and frame paths, with fake chassis/DOM endpoints.
 // The schedulers are real: this catches accidentally routing surface completions
 // through requestFrameFlush even when each scheduler's unit tests pass.
-function harness(search = "", webGpu = false, sessionOptions) {
+function harness(search = "", webGpu = false, sessionOptions, view) {
     let gpuReady = true, publications = 0;
     const admissionSetup = [];
     const tasks = [], microtasks = [], frames = [], calls = {tick: 0, layout: 0, render: 0};
@@ -43,12 +43,17 @@ function harness(search = "", webGpu = false, sessionOptions) {
         port2 = {postMessage: () => tasks.push(() => this.port1.onmessage())};
     }
     const location = {search};
+    class Scroller {
+        classList = {contains: token => token === 'scroller-container'};
+        closest() { return this; }
+        getAttribute() { return '7'; }
+    }
     const document = new EventTarget();
     document.hidden = false;
     const globals = {URLSearchParams, location, AbortController, performance: {now: () => time}, queueMicrotask: fn => microtasks.push(fn), MessageChannel: Channel, requestAnimationFrame: fn => {frames.push(fn); return frames.length;},
         scheduler: {postTask: fn => tasks.push(fn)},
         window: {location, addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {}},
-        navigator: {}, document};
+        navigator: {}, document, HTMLElement: Scroller, GPUCanvasContext: view?.GPUCanvasContext};
     function load(path, suffix = '') {
         const module = {exports: {}};
         let source = readFileSync(new URL(`../src/${path}.ts`, import.meta.url), 'utf8');
@@ -102,6 +107,8 @@ function harness(search = "", webGpu = false, sessionOptions) {
         pending: exhausted || warm, visible_pending: exhausted, allowance_exhausted: exhausted}; };
     const chassis = {set_property_waker() {},
         prepare_background_mounting() { admissionSetup.push('prepared'); },
+        supports_scroll_work_extension: () => webGpu,
+        mount_scroll_intent() {},
         configure_projected_heights(enabled) { admissionSetup.push(['heights', enabled]); },
         web_submission_fence: () => webGpu ? 1n : undefined,
         web_submission_complete: () => gpuReady,
@@ -118,7 +125,10 @@ function harness(search = "", webGpu = false, sessionOptions) {
         has_pending_properties: () => pending, render_work_is_settled: () => settled && !pending,
         tick: () => { calls.tick++; pending = false; return []; },
         begin_render_work() {}, continue_render_work() {}, service_render_work: draw, present_ready_surfaces: draw, render: draw};
-    const mount = {setAttribute() {}, removeAttribute() {}, addEventListener() {}, removeEventListener() {}};
+    const attributes = new Map();
+    const mount = Object.assign(new EventTarget(), {ownerDocument: Object.assign(document, {defaultView: view}),
+        setAttribute: (key, value) => attributes.set(key, value), removeAttribute: key => attributes.delete(key)});
+    const target = new Scroller();
     const controls = host.testAttach(chassis, mount, sessionOptions);
     if (!sessionOptions?.holdPresentation) controls.frame();
     Object.assign(calls, {tick: 0, layout: 0, render: 0});
@@ -128,7 +138,11 @@ function harness(search = "", webGpu = false, sessionOptions) {
             (microtasks.shift() ?? tasks.shift())();
         }
     }
-    return {pool, chassis, calls, controls, drain, tasks, microtasks, admissionSetup,
+    return {pool, chassis, calls, controls, drain, tasks, microtasks, admissionSetup, attributes,
+        wheel(deltaY) {
+            mount.dispatchEvent(Object.assign(new Event('wheel'), {deltaX: 0, deltaY, composedPath: () => [target]}));
+            pool.onScrollMotion(7, 0, deltaY);
+        },
         spend: ms => budget.sharedWorkBudget.run(ms, granted => {time += granted;}),
         elapse: ms => {time += ms;},
         hidden(value) { document.hidden = value; document.dispatchEvent(new Event('visibilitychange')); },
@@ -331,9 +345,140 @@ test('the loader can finish a decoded repaint after sealing the viewport, once p
     }
 });
 
-test('successive loader mounts cannot keep every frame on the visible-only retention path', () => {
-    for (const interactive of [false, true]) {
-        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+const desktopFirefox = {navigator: {userAgent: 'Gecko Firefox/161.0'},
+    GPUCanvasContext: class { getConfiguration() {} }};
+
+function copyHost(view, scroll = true) {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
+    const grants = [], draws = [], draw = h.chassis.service_render_work;
+    Object.assign(h.chassis, {
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        service_background_mounts(ms) { grants.push(ms); h.elapse(ms); return true; },
+        service_render_work(ms) { draws.push(ms); return draw(); },
+    });
+    h.controls.startDrain();
+    h.controls.enableInput();
+    h.controls.refresh(); // Bootstrap the displayed input view before scrolling.
+    h.nextFrame();
+    draws.length = 0;
+    if (scroll) h.pool.onAdmissionScroll(7, true);
+    return {...h, grants, draws};
+}
+
+test('Firefox GPU copies share eight milliseconds of mounting across a held submission', () => {
+    for (const [view, copies] of [
+        [desktopFirefox, true],
+        [{...desktopFirefox, GPUCanvasContext: class {}}, false],
+        [{...desktopFirefox, navigator: {userAgent: 'Chrome/145.0'}}, false],
+    ]) {
+        const h = copyHost(view);
+        assert.equal(h.pool.presentation.supportsGpuTileCopies, copies);
+        assert.equal(h.attributes.get('data-pax-private-tiles'), copies ? 'gpu-copy' : '');
+        h.gpuReady(false);
+        h.controls.refresh();
+        const before = h.publications(), ticks = h.calls.tick;
+        assert.deepEqual(h.grants, [2]);
+        h.grants.length = 0;
+
+        const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+        h.nextFrame();
+        h.spend(3.5); // A second host left only half a millisecond.
+        h.controls.refresh();
+        assert.deepEqual(h.grants, [0.5]);
+        refresh();
+        h.controls.frame(); // A second poll in the same epoch cannot borrow another slice.
+        assert.deepEqual(h.grants, [0.5, copies ? 2 : 1.5]);
+        for (let i = 0; i < 4; i++) refresh();
+        const held = copies ? [0.5, 2, 2, 2, 1.5] : [0.5, 1.5];
+        assert.deepEqual(h.grants, held);
+        assert.equal(h.publications(), before);
+        assert.equal(h.calls.tick, ticks);
+
+        h.gpuReady(true);
+        refresh();
+        assert.equal(h.publications(), before + 1, 'the successor must allow a paint');
+        assert.equal(h.calls.tick, ticks + 1);
+        h.gpuReady(false);
+        refresh();
+        assert.deepEqual(h.grants, [...held, 2, 2], 'the new tick releases the held limit');
+    }
+});
+
+test('a fresh Firefox copy fence charges its first mount grant to the held submission', () => {
+    for (const copies of [false, true]) {
+        const h = copyHost(copies ? desktopFirefox : undefined);
+        const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+        h.gpuReady(false);
+        h.exhausted(true);
+        h.controls.refresh();
+        const ticks = h.calls.tick, before = h.publications();
+        assert.deepEqual(h.grants, [2]);
+        h.grants.length = 0;
+
+        h.exhausted(false);
+        h.renderCost(0.5); // Leave room for both the grant and an ordinary continuation.
+        refresh(); // Continue the same tick, sealing its first submission in a new epoch.
+        assert.equal(h.pool.presentation.awaitingFence, true);
+        assert.equal(h.pool.presentation.hasRetainedFrame, false);
+        assert.deepEqual(h.grants, [2]);
+        assert.equal(h.tasks.length, copies ? 0 : 1);
+        h.drain();
+        assert.deepEqual(h.grants, copies ? [2] : [2, 0.75]);
+        if (!copies) continue;
+
+        for (let i = 0; i < 3; i++) refresh();
+        assert.deepEqual(h.grants, [2, 2, 2, 2]);
+        refresh();
+        assert.deepEqual(h.grants, [2, 2, 2, 2], 'the first grant counts toward the 8 ms limit');
+        assert.equal(h.calls.tick, ticks);
+        assert.equal(h.publications(), before);
+        h.gpuReady(true);
+        refresh();
+        assert.equal(h.publications(), before + 1);
+        assert.equal(h.calls.tick, ticks + 1);
+        assert.deepEqual(h.grants, [2, 2, 2, 2, 2], 'ordinary service resumes with the next tick');
+    }
+});
+
+test('Firefox GPU copies can prepare one optional draw synchronously after sealing during scroll', () => {
+    const ordinary = harness('', true, undefined, desktopFirefox);
+    ordinary.warm(true);
+    ordinary.gpuReady(false);
+    ordinary.controls.refresh();
+    assert.equal(ordinary.calls.render, 1, 'without a draining first viewport, preparation stays queued');
+
+    for (const scenario of ['waiting', 'ready', 'no copy support', 'idle', 'low budget', 'dirty']) {
+        const view = scenario === 'no copy support' ? {navigator: desktopFirefox.navigator} : desktopFirefox;
+        const h = copyHost(view, scenario !== 'idle');
+        h.warm(true);
+        h.gpuReady(scenario === 'ready');
+        h.renderCost(scenario === 'low budget' ? 1.5 : 0.5);
+        if (scenario === 'dirty') h.duringRender(() => h.pending(true));
+        const before = h.publications(), ticks = h.calls.tick;
+        h.controls.refresh();
+        const prepare = scenario === 'waiting' || scenario === 'ready';
+        const expected = prepare ? [2, 1.5] : scenario === 'idle' ? [3] : [2];
+        assert.deepEqual(h.draws, expected, scenario);
+        if (prepare) {
+            h.pool.capacity();
+            h.drain();
+            assert.deepEqual(h.draws, expected, 'a capacity wake shares the preparation slot');
+            assert.equal(h.calls.tick, ticks + 1);
+            assert.equal(h.publications(), before + Number(scenario === 'ready'));
+        }
+    }
+});
+
+test('ordinary draws resume after a retained snapshot during loader and Firefox scroll preparation', () => {
+    for (const [view, interactive, scroll, expected] of [
+        [undefined, false, false, 'draw'],
+        [undefined, true, false, 'retain'],
+        [undefined, true, true, 'retain'],
+        [desktopFirefox, true, false, 'retain'],
+        [desktopFirefox, true, true, 'draw'],
+    ]) {
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
         const events = [];
         const draw = h.chassis.service_render_work;
         Object.assign(h.chassis, {
@@ -348,6 +493,7 @@ test('successive loader mounts cannot keep every frame on the visible-only reten
         h.controls.startDrain();
         h.controls.refresh();
         if (interactive) h.controls.enableInput();
+        if (scroll) h.pool.onAdmissionScroll(7, true);
         h.nextFrame();
         h.exhausted(true);
         h.controls.refresh();
@@ -360,7 +506,7 @@ test('successive loader mounts cannot keep every frame on the visible-only reten
         h.nextFrame();
         h.pending(true);
         h.controls.refresh();
-        assert.deepEqual(events, ['retain', 'submit', interactive ? 'retain' : 'draw']);
+        assert.deepEqual(events, ['retain', 'submit', expected]);
     }
 });
 
@@ -380,6 +526,44 @@ test('an incoming first draw preserves the mounting share during a cold scroll',
     h.pool.onAdmissionScroll(7, true);
     h.controls.refresh();
     assert.deepEqual(draws, [3]);
+});
+
+for (const view of [undefined, desktopFirefox]) test(
+    `a moving ${view ? 'Firefox copy' : 'Chrome incoming'} draw shares the refresh with mounting`, () => {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
+    const grants = [], draw = h.chassis.service_render_work;
+    Object.assign(h.chassis, {
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        can_prepare_incoming_surface: () => !view,
+        service_background_mounts(ms) { grants.push(['mount', ms]); h.elapse(ms); return true; },
+        service_render_work(ms) { grants.push(['draw', ms]); return draw(); },
+    });
+    h.controls.startDrain();
+    h.controls.enableInput();
+    h.pool.onAdmissionScroll(7, true);
+    h.wheel(80);
+    h.controls.refresh();
+    assert.deepEqual(grants, [['mount', 2], ['draw', view ? 2 : 4]]);
+    h.nextFrame();
+    h.elapse(101);
+    h.controls.refresh();
+    assert.deepEqual(grants.slice(2), [['mount', 2], ['draw', 2]]);
+});
+
+test('a moving Firefox copy host can extend drawing once no mounts remain', () => {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, desktopFirefox);
+    const draws = [], draw = h.chassis.service_render_work;
+    Object.assign(h.chassis, {
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_background_mounting: () => false,
+        service_render_work(ms) { draws.push(ms); return draw(); },
+    });
+    h.controls.startDrain();
+    h.controls.enableInput();
+    h.wheel(-80);
+    h.controls.refresh();
+    assert.deepEqual(draws, [6]);
 });
 
 test('a continued incoming draw registers its fence after serving the cold mount grant', () => {

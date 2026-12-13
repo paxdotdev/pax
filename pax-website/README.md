@@ -656,6 +656,10 @@ Browser Back can restore or reload the homepage; the demo's Back to Pax link
 uses ordinary in-app navigation. Each new demo session starts with fresh state.
 The full-window demo also sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
+Like the tablet, this embed leaves pointer lighting to its host with
+`inherit_pointer_light=true`. The full-window route supplies no pointer light,
+so passing under a stationary pointer can trigger card hover without relighting
+the surrounding artwork.
 
 On a direct WebGPU load of `/paxflix/`, the `loader_prep_by_route` entry in
 `Cargo.toml` allows up to 640 ms for mounting before the loader starts to
@@ -737,11 +741,11 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.
 
 For any sustained gesture, add `--pointer card` to move the mouse once
 and scroll where posters pass under it. Use `--pointer gutter` to
-activate the pointer light away from the cards. Each phase uses the same
+move the mouse without hovering over a card. Each phase uses the same
 point, recorded in `run.json` and `report.json` under `pointer`. At 1280 × 760
 these points are (805, 380) and (28, 380) in CSS pixels. Both modes require
 `--references` from a run with the default `--pointer none`, which scrolls at
-(28, 380) without moving the mouse. This keeps lighting and hover effects
+(28, 380) without moving the mouse. This keeps hover effects
 out of the settled reference crops. Match pointer modes when comparing builds.
 
 In a sustained report, `coverage.badShelfSamples` counts filmed shelf appearances

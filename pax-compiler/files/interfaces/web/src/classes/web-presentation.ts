@@ -11,6 +11,7 @@ type Tile = {
     canvas: HTMLCanvasElement;
     // undefined awaits capture. null acknowledges a submitted transparent clear.
     image?: TileImage | null;
+    gpuCopy?: boolean;
     error?: Error;
     discarded?: boolean;
     id: string;
@@ -322,12 +323,16 @@ export class WebPresentation {
     constructor(private root: Element, private chassis: PaxChassisWeb,
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
-        private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>) {
+        private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>,
+        private scrollingAfterMount?: () => boolean) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument);
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         chassis.set_displayed_scroll_reader(readScroll);
     }
+
+    // An individual canvas can still fall back to a bitmap snapshot.
+    get supportsGpuTileCopies() { return this.capture !== undefined; }
 
     private submitted = (event: Event) => {
         if (this.disposed) return;
@@ -354,8 +359,10 @@ export class WebPresentation {
         };
         try {
             const submission = event as CustomEvent<OffscreenCanvas> & {paxTransparentClear?: boolean};
-            const snapshot = submission.paxTransparentClear === true
-                ? Promise.resolve(null) : this.capture?.capture(submission.detail) ?? createImageBitmap(submission.detail);
+            const clear = submission.paxTransparentClear === true;
+            const copy = clear ? undefined : this.capture?.capture(submission.detail);
+            tile.gpuCopy = copy !== undefined;
+            const snapshot = clear ? Promise.resolve(null) : copy ?? createImageBitmap(submission.detail);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
                 tile.image = image;
@@ -547,12 +554,15 @@ export class WebPresentation {
         if (sealed.fence === undefined || this.coverage()?.signature !== sealed.coverage.signature
             || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
             if (!allowRepair) return false;
-            // Repeated repairs can keep extending an already completed fence
-            // with offscreen work. Give the next visible check a chance to
-            // seal first. Every assignment and input check still runs again.
-            if (this.repairingSubmission && !sealed.retained && sealed.fence !== undefined
-                && this.chassis.web_submission_complete(sealed.fence)) {
-                this.chassis.request_publication_boundary();
+            // A pan can invalidate coverage faster than Firefox completes GPU
+            // copies. Seal the next visible set before adding more offscreen
+            // work to the queue. The new fence and all tile checks still apply.
+            if (this.repairingSubmission && !sealed.retained && sealed.fence !== undefined) {
+                const copies = this.capture && this.scrollingAfterMount?.() &&
+                    [...sealed.batch.tiles.values()].some(tile => tile.gpuCopy && current(tile));
+                if (copies || (!this.capture && this.chassis.web_submission_complete(sealed.fence))) {
+                    this.chassis.request_publication_boundary(!!copies);
+                }
             }
             this.repairingSubmission = !sealed.retained;
             const later = this.working;

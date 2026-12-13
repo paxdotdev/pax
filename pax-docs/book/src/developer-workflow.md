@@ -288,7 +288,8 @@ with `--start reveal` and a saved reference set from the same layout. Each burst
 starts at 6,000 CSS pixels per second in the standard benchmark viewport and
 slows to a glide. With saved references, add `--pointer card` to keep the
 pointer over the artwork as shelves pass under it. Compare with
-`--pointer gutter` to activate the pointer light away from the cards.
+`--pointer gutter` to move the mouse without hovering over a card.
+The full-window route keeps hover controls active without a pointer light.
 By default the benchmark sends no pointer move. Repeat the same gesture with
 `--visual-only` to check whether surface tracing affects poster
 visibility. This keeps Chrome's clock check and the filmed poster comparison

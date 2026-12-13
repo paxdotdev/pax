@@ -80,6 +80,7 @@ pub(crate) struct BrowserSurfacePolicy {
     ios_webkit: bool,
     phone_webkit: bool,
     desktop_chrome: bool,
+    desktop_firefox: bool,
 }
 
 impl BrowserSurfacePolicy {
@@ -118,6 +119,11 @@ impl BrowserSurfacePolicy {
                 && !["Android", "Mobile", "Edg/", "OPR/"]
                     .iter()
                     .any(|ua| user_agent.contains(ua)),
+            desktop_firefox: !isi_os
+                && user_agent.contains("Firefox/")
+                && !["Android", "Mobile", "Tablet"]
+                    .iter()
+                    .any(|ua| user_agent.contains(ua)),
         }
     }
 
@@ -141,12 +147,31 @@ impl BrowserSurfacePolicy {
         } else if self.ios_webkit && !self.phone_webkit {
             Some(512 * 1024 * 1024)
         } else {
-            self.desktop_chrome.then_some(256 * 1024 * 1024)
+            self.reclaim_scroller_scratch().then_some(256 * 1024 * 1024)
         }
+    }
+
+    pub(crate) fn reclaim_scroller_scratch(self) -> bool {
+        self.desktop_scroll_webgpu()
     }
 
     pub(crate) fn desktop_chrome_webgpu(self) -> bool {
         self.desktop_chrome && !self.use_cpu_fallback
+    }
+
+    pub(crate) fn desktop_scroll_webgpu(self) -> bool {
+        (self.desktop_chrome || self.desktop_firefox) && !self.use_cpu_fallback
+    }
+
+    pub(crate) fn allow_publication_boundary(self, gpu_copy: bool) -> bool {
+        !self.use_cpu_fallback && (self.desktop_chrome || (gpu_copy && self.desktop_firefox))
+    }
+
+    // The DOM tracks inherited affine scroll offsets and stacks isolated
+    // layers within each scroller. A newly mounted sibling can keep the
+    // other scrollers' first draws on their existing layers.
+    pub(crate) fn local_scroller_layers(self) -> bool {
+        self.desktop_scroll_webgpu()
     }
 
     pub(crate) fn limit_speculation(self) -> bool {
@@ -267,9 +292,11 @@ mod tests {
     }
 
     #[test]
-    fn desktop_chrome_reclaims_scroll_scratch_only_on_gpu() {
+    fn desktop_browsers_reclaim_scroll_scratch_only_on_gpu() {
         let chrome = BrowserSurfacePolicy::for_navigator(DESKTOP_USER_AGENT, 0, true);
         assert!(chrome.desktop_chrome_webgpu());
+        assert!(chrome.desktop_scroll_webgpu());
+        assert!(chrome.allow_publication_boundary(false));
         assert_eq!(
             chrome.idle_surface_scratch_budget(),
             Some(256 * 1024 * 1024)
@@ -278,11 +305,48 @@ mod tests {
             (DESKTOP_USER_AGENT.to_owned(), false),
             (format!("{DESKTOP_USER_AGENT} Edg/140"), true),
             (format!("{DESKTOP_USER_AGENT} Android"), true),
-            ("Firefox/130".to_owned(), true),
+            ("Firefox/130".to_owned(), false),
+            ("Mobile Firefox/130".to_owned(), true),
+            ("Macintosh AppleWebKit/605.1.15 Safari/605.1.15".to_owned(), true),
         ] {
             let other = BrowserSurfacePolicy::for_navigator(&ua, 0, gpu);
             assert!(!other.desktop_chrome_webgpu());
+            assert!(!other.desktop_scroll_webgpu());
+            assert!(!other.allow_publication_boundary(true));
             assert_eq!(other.idle_surface_scratch_budget(), None);
+        }
+        let firefox = BrowserSurfacePolicy::for_navigator("Firefox/130", 0, true);
+        assert!(!firefox.desktop_chrome_webgpu());
+        assert!(firefox.desktop_scroll_webgpu());
+        assert!(firefox.allow_publication_boundary(true));
+        assert!(!firefox.allow_publication_boundary(false));
+        assert_eq!(
+            firefox.idle_surface_scratch_budget(),
+            Some(256 * 1024 * 1024)
+        );
+    }
+
+    #[test]
+    fn startup_layer_reuse_requires_a_supported_desktop_gpu_host() {
+        for ua in [
+            DESKTOP_USER_AGENT,
+            "Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/161.0",
+        ] {
+            let mut policy = BrowserSurfacePolicy::for_navigator(ua, 0, true);
+            assert!(policy.local_scroller_layers());
+            policy.select_cpu(true);
+            assert!(!policy.local_scroller_layers());
+        }
+        for ua in [
+            "Android Firefox/130",
+            "Mobile Firefox/130",
+            "Tablet Firefox/130",
+            "iPhone FxiOS/130",
+            "iPad Firefox/130",
+            "AppleWebKit/605.1.15 Safari/605.1.15",
+            "Chrome/140 Edg/140",
+        ] {
+            assert!(!BrowserSurfacePolicy::for_navigator(ua, 0, true).local_scroller_layers());
         }
     }
 

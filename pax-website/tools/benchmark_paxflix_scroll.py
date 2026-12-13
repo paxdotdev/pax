@@ -371,7 +371,7 @@ async def sample_reveal(page, pointer, geometry):
     try:
         async with asyncio.timeout(8):
             # The application is inert until the overlay hides. Moving earlier
-            # would send the hover and lighting probe to the loader.
+            # would send the pointer probe to the loader.
             if pointer != "none":
                 await page.evaluate("() => window.scrollBenchmarkReveal.wait()")
             target = await position_pointer(page, pointer, geometry)
@@ -405,8 +405,8 @@ async def dispatch_sustained(cdp, steps, origin, pointer=None):
 
 
 def validate_start(start, gesture, references, visual_only=False, pointer="none"):
-    # Mouse movement leaves the pointer light active, including while
-    # gathering settled crops after the gesture. Keep the atlas neutral.
+    # A stationary pointer can still hover a card while gathering settled
+    # crops after the gesture. Keep the atlas neutral.
     if pointer != "none" and (gesture not in SUSTAINED_GESTURES or not references):
         raise ValueError("--pointer gutter or card requires a sustained --gesture and --references")
     if visual_only and gesture not in SUSTAINED_GESTURES:

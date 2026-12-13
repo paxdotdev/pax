@@ -78,9 +78,10 @@ scrolling. In animated mode, helper components own the mount subscriptions and
 proximity bindings for scheduled text entrances.
 
 The website mounts one live instance in a scaled tablet frame on desktop, with
-card entrances disabled. It sets `inherit_pointer_light=true` to use the site's
-pointer light instead of adding a second one. The full-window route and standalone
-app keep their own pointer light. The wing devices and all compact-layout devices use
+card entrances disabled. Both website embeds set `inherit_pointer_light=true`,
+leaving lighting to the host. The tablet reflects the homepage pointer light.
+The full-window demo has no pointer light and keeps the card hover controls.
+The standalone app supplies its own pointer light. The wing devices and all compact-layout devices use
 linked screenshots. The live instance stays mounted as the page scrolls; it does
 not defer application lifecycle work until viewport approach. This adds startup
 work and is not a runtime lazy-init implementation. See the
@@ -99,7 +100,7 @@ The navigation logo is a transparent PNG with the same peach lettering in both
 modes.
 
 Dark captions fade to black and stay black as the pointer light moves or
-turns off. On GPU, moving the pointer or touching the catalog lights the
+turns off. In the standalone GPU example, moving the pointer or touching the catalog lights the
 artwork glaze and, in light mode, the ivory caption gradient. An embedded
 catalog can inherit its host’s pointer light. CPU rendering uses an unlit fade.
 

@@ -677,11 +677,14 @@ distant position gives the destination first service. With spare capacity
 the renderer can retain compatible submitted tiles from a previous view for
 up to five seconds to help on an immediate return.
 
-On desktop Chrome with WebGPU, mounting a shelf earlier in the list can
-leave existing isolated scrollers on their current surfaces. When scrolling
-the parent moves a shelf out of view, spare capacity can keep its last
-exposed strip for up to 250 ms. This only preserves matching submitted
-tiles. New work for the current view takes priority.
+During startup on desktop Chrome and Firefox with WebGPU, mounting a
+shelf earlier in the list can leave existing isolated scrollers on their
+current surfaces. This lets a shelf keep a first draw already in progress.
+
+When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
+capacity can keep its last exposed strip for up to 250 ms. This only
+preserves matching submitted tiles. New work for the current view takes
+priority.
 
 While a page moves vertically through stationary horizontal shelves, Pax
 keeps one viewport of horizontal preparation on each side. At the end of
@@ -700,11 +703,22 @@ the existing backing budget and can be evicted as the view changes.
 Moving a planar scroller on its own WebGPU surface can reuse its artwork
 while inherited lighting follows the new position.
 
+On desktop Chrome and Firefox with WebGPU and `first_viewport` loading,
+a wheel or touch gesture can give drawing more time once a scroller under
+the pointer or touch moves on the gesture’s main axis. For up to 100 ms
+after that input, the app can use a 6 ms shared allowance per refresh
+instead of the usual 4 ms. Firefox’s GPU copy path waits for background
+mounting to finish before using the larger allowance.
+Work already done by other apps and background mounting
+counts toward that allowance. Reversing direction does not refill it.
+These are scheduling targets. An individual operation can take longer.
+
 During sustained scrolling, the set of visible tiles can change while a
 frame is waiting for the GPU. On desktop Chrome with WebGPU, Pax can
 recheck the view as soon as the GPU finishes when a new tile needs its
-first draw. Once background mounting finishes, an incoming tile can also
-use the rest of the current frame’s preparation budget for its first draw.
+first draw. During an active gesture or after background mounting finishes,
+an incoming tile can use the rest of the current frame’s preparation budget
+for its first draw.
 If capacity becomes available while a complete view is waiting for the GPU,
 Pax can show that view before allocating more tiles on the same turn.
 Changes to the scroll position, coverage or backing density still require
@@ -716,8 +730,8 @@ has not finished drawing can still appear late.
 WebGPU allocates multisample color storage on the first color write and
 depth/stencil storage on the first pass that needs it. A tile can release
 this working storage while keeping its displayed texture. Desktop Chrome
-uses a 256 MiB soft target for these attachments. Under pressure an idle
-scroller tile can release them once after 72 ms, then uses the usual
+and Firefox use a 256 MiB soft target for these attachments. Under pressure,
+an idle scroller tile can release them once after 72 ms, then uses the usual
 two-second idle threshold if it redraws. On iPad Safari the soft target
 is 512 MiB and the idle threshold is two seconds. These targets apply
 only to working storage. Total GPU memory can be higher.
@@ -729,7 +743,15 @@ and hit geometry.
 
 Desktop Firefox can copy a submitted WebGPU tile to a detached canvas on the
 GPU. The previous tile remains displayed until the new pixels, native placement,
-and hit geometry are ready to publish together.
+and hit geometry are ready to publish together. After scrolling starts,
+Pax can spend the remaining drawing time on another tile once the visible
+frame has its snapshots. This can continue during an active gesture after
+mounting finishes. If the visible area keeps changing while copies are
+pending, Pax can check the new view before queuing more offscreen drawing.
+The visible tiles still have to finish copying. On hosts that support these
+copies, Pax budgets up to 2 ms per refresh for mounting while a frame waits,
+with a total budget of 8 ms across those waits. An individual mounting
+operation can run past its grant.
 
 When a tile or a parked scroller leaves the plan, its pending first-paint
 notification retires so other visible scrollers can publish. A transparent

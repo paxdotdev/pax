@@ -267,13 +267,16 @@ test('page motion remains observable after first exposure without rearming galle
         h.sample();
         if (kind === 'viewport') h.pool.layoutViewport = {width: geometry.sizeX, height: geometry.sizeY};
         let offsets = 0;
+        const motion = [];
         h.pool.onPageMotion = () => offsets++;
+        h.pool.onScrollMotion = (id, dx, dy) => motion.push([id, dx, dy]);
         for (const y of [100, 100, 50]) {
             h.leaf().scrollTop = y;
             h.pool.activateScrollerMeasurement(1);
             h.observe();
         }
         assert.equal(offsets, kind === 'nested' ? 0 : 2, kind);
+        assert.deepEqual(motion, [[1, 0, 100], [1, 0, -50]], kind);
         assert.ok(!h.pool.scrollerMeasurementStates.get(1).admissionScrollPending);
     }
 });

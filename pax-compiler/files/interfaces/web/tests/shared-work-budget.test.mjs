@@ -23,6 +23,24 @@ test('a failed work item still consumes its elapsed time', () => {
     assert.equal(budget.remaining,1);
 });
 
+test('scrolling hosts share elapsed work without extending a resting host or refilling on a reversal', () => {
+    let time = 0;
+    const frames = [], events = [];
+    const budget = new SharedWorkBudget(4, () => time, job => frames.push(job));
+    budget.observe(event => events.push(event));
+    budget.run(3, grant => { time += grant; });
+    assert.equal(budget.scrolling.remaining, 3);
+    budget.scrolling.run(2, grant => { time += grant; });
+    assert.equal(events.at(-1).remainingMs, 1);
+    assert.equal(budget.remaining, 0);
+    budget.scrolling.run(6, grant => { assert.equal(grant, 1); time += 2; });
+    assert.equal(budget.scrolling.remaining, 0);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(budget.remaining, 4);
+    assert.equal(budget.scrolling.remaining, 6);
+});
+
 test('capture observes work and reset without changing frame admission or retaining stopped observers', () => {
     let time=0; const frames=[], events=[];
     const budget=new SharedWorkBudget(4,()=>time,fn=>frames.push(fn));

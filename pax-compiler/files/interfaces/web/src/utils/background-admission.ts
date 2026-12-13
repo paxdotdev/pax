@@ -4,6 +4,7 @@ import {sharedWorkBudget} from './shared-work-budget';
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
 const pageSettleMs = 120;
+const scrollWorkMs = 100;
 const minimumSlack = 0.25;
 
 function inputPending() {
@@ -36,11 +37,17 @@ export class BackgroundAdmission {
     private readonly listeners = new AbortController();
     private readonly gestureHosts = new Set<number>();
     private gestureAt = -Infinity;
+    private scrollWorkUntil = -Infinity;
+    readonly observeScrollMotion?: (id: number, dx: number, dy: number) => void;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
-        private runContinuation: (job: () => void) => void) {
+        private runContinuation: (job: () => void) => void,
+        private readonly gpuTileCopies = false) {
         chassis.prepare_background_mounting(performance.now());
+        const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
         const options = {capture: true, passive: true, signal: this.listeners.signal};
+        let scrollIntentUntil = -Infinity;
+        let horizontal = false;
         const intent = (event: Event, x: number, y: number) => {
             if (!x && !y) return;
             this.gestureHosts.clear();
@@ -51,7 +58,13 @@ export class BackgroundAdmission {
                 if (id == null) continue;
                 const host = Number(id);
                 target ??= host;
-                if (this.hasScrollInput) break;
+                if (this.hasScrollInput || this.phase !== 'draining') {
+                    if (!extendScrollWork) break;
+                    // The next measured offset identifies the consuming ancestor.
+                    // Avoid forcing layout on every subsequent wheel packet.
+                    this.gestureHosts.add(host);
+                    continue;
+                }
                 // Only a scroller on the gesture axis can wake interactive
                 // grants. An orthogonally autoplaying shelf can share this path.
                 const scroller = el.dataset.pageScrollDelegated === 'true'
@@ -63,9 +76,23 @@ export class BackgroundAdmission {
             // Native offsets can arrive after this event. The engine resolves
             // consumption along the target's ancestry from those samples.
             this.gestureAt = performance.now();
+            horizontal = Math.abs(x) > Math.abs(y);
+            scrollIntentUntil = extendScrollWork && this.input && !document.hidden && !(event as WheelEvent).ctrlKey
+                ? this.gestureAt + scrollWorkMs : -Infinity;
             chassis.mount_scroll_intent(target, x, y);
         };
         root.addEventListener('wheel', e => {const w = e as WheelEvent; intent(e, w.deltaX, w.deltaY);}, options);
+        if (extendScrollWork) {
+            // At a clamped page edge the shelf under the pointer might still
+            // autoplay. Require movement on the gesture path and its axis.
+            this.observeScrollMotion = (id, dx, dy) => {
+                if (scrollIntentUntil > this.scrollWorkUntil && Math.abs(horizontal ? dx : dy) > 0.1
+                    && this.gestureHosts.has(id)) this.scrollWorkUntil = scrollIntentUntil;
+            };
+            root.ownerDocument.addEventListener('visibilitychange', () => {
+                this.scrollWorkUntil = scrollIntentUntil = -Infinity;
+            }, options);
+        }
         let touch: [number, number] | undefined;
         root.addEventListener('touchstart', e => {
             const t = (e as TouchEvent).touches[0];
@@ -88,8 +115,20 @@ export class BackgroundAdmission {
     get mounting() {
         return this.phase === 'draining' || this.phase === 'settling';
     }
+    get activeScroll() {
+        return this.input && this.scrollWorkUntil > 0 && this.scrollWorkUntil > performance.now() && !document.hidden;
+    }
+    // Detached Firefox copies already overlap mounting. Extending their
+    // draw time too can grow the pending set before the next settlement.
+    get useScrollAllowance() { return this.activeScroll && !(this.gpuTileCopies && this.mounting); }
+    get scrollingAfterMount() { return !this.mounting && this.activeScroll; }
     get preparingLoader() {
         return !this.input && this.phase === 'draining' && !document.hidden && !inputPending();
+    }
+    get canPrepareAfterSnapshot() {
+        if (!this.input) return this.preparingLoader;
+        return this.gpuTileCopies && (this.phase === 'draining' && this.hasScrollInput || this.scrollingAfterMount)
+            && !document.hidden && !inputPending();
     }
     get idleBeforeScroll() {
         return this.input && this.phase === 'draining' && !this.hasScrollInput && this.gestureAt === -Infinity;
@@ -202,7 +241,11 @@ export class BackgroundAdmission {
         if (this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
             document.hidden || this.previouslyServed === this.epoch || inputPending() ||
             !this.chassis.admission_can_continue()) return;
-        const cap = Math.min(mountAllowance - this.heldPreparationMs, this.slack());
+        // Firefox's detached GPU copies can span several refreshes. Allow
+        // up to four refreshes' worth of preparation without renewing the
+        // allowance for every poll of the same scene.
+        const heldLimit = this.gpuTileCopies ? 4 * mountAllowance : mountAllowance;
+        const cap = Math.min(mountAllowance, heldLimit - this.heldPreparationMs, this.slack());
         if (cap <= minimumSlack) return;
         const start = performance.now();
         this.grant(cap);
@@ -228,9 +271,10 @@ export class BackgroundAdmission {
             }
             return;
         }
-        // Finishing a partial submission doesn't start a new scene. Spend
-        // only what remains until the next tick settles the attachments.
-        if (retained && this.hasScrollInput) {
+        // Finishing a partial submission doesn't start a new scene. On the
+        // GPU-copy path count the first grant here as well, so a continuation
+        // sealing a fresh frame cannot spend outside the held limit.
+        if (this.hasScrollInput && (retained || this.gpuTileCopies)) {
             this.waitingForSubmission();
             return;
         }
@@ -252,5 +296,5 @@ export class BackgroundAdmission {
         // Scroll intent still ranks optional tiles after the last mount.
         return true;
     }
-    dispose() { this.phase = 'finished'; this.listeners.abort(); }
+    dispose() { this.input = false; this.phase = 'finished'; this.listeners.abort(); }
 }

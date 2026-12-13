@@ -333,6 +333,7 @@ export class NativeElementPool {
 
         this.canvases.clear();
         this.presentation = undefined;
+        this.onScrollMotion = undefined;
         this.imageLoader?.dispose();
         this.imageLoader = undefined;
         this.surfaceCoordinator = undefined;
@@ -405,6 +406,7 @@ export class NativeElementPool {
 
     onAdmissionScroll?: (id: number, foreground: boolean) => void;
     onPageMotion?: () => void;
+    onScrollMotion?: (id: number, dx: number, dy: number) => void;
 
     nativeScrollerForTarget(target: EventTarget | null): number | undefined {
         const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
@@ -435,12 +437,14 @@ export class NativeElementPool {
                 || measurement.presentationScrollY !== state.lastMeasuredPresentationScrollY) {
                 this.invalidateSurfaceHostObservation();
             }
-            let moved =
+            const dx = measurement.presentationScrollX - state.lastMeasuredPresentationScrollX;
+            const dy = measurement.presentationScrollY - state.lastMeasuredPresentationScrollY;
+            const moved =
                 Math.abs(measurement.scrollX - state.lastMeasuredScrollX) > 0.1
                 || Math.abs(measurement.scrollY - state.lastMeasuredScrollY) > 0.1
-                || Math.abs(measurement.presentationScrollX - state.lastMeasuredPresentationScrollX) > 0.1
-                || Math.abs(measurement.presentationScrollY - state.lastMeasuredPresentationScrollY) > 0.1;
+                || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1;
 
+            if (moved) this.onScrollMotion?.(id, dx, dy);
             if (moved) this.surfaceTrace?.observeScroll(id, measurement.presentationScrollX, measurement.presentationScrollY,
                 [state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY]);
             if (moved && (this.onAdmissionScroll || this.onPageMotion)) {

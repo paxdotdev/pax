@@ -17,17 +17,32 @@ export class SharedWorkBudget {
         private now = () => performance.now(),
         private frame = requestPreparationFrame) {}
     get remaining() { return Math.max(0, this.allowance - this.used); }
+    // A scrolling host can spend two more milliseconds from the same clock.
+    // Switching hosts or reversing direction never replenishes work.
+    readonly scrolling = this.scrollAllowance();
+    private scrollAllowance() {
+        const budget = this;
+        return {
+            get remaining() { return Math.max(0, budget.allowance + 2 - budget.used); },
+            run<T>(maximum: number, operation: (budget: number) => T) {
+                return budget.spend(maximum, operation, this);
+            }
+        };
+    }
     /** Capture-only observation; does not request frames or replenish allowance. */
     observe(listener: (event: BudgetObservation) => void) {
         this.observers.add(listener);
         return () => { this.observers.delete(listener); };
     }
-    private report(event: BudgetObservation['event'], elapsedMs?:number, grantedMs?:number) {
+    private report(event: BudgetObservation['event'], elapsedMs?:number, grantedMs?:number, limit: {readonly remaining: number} = this) {
         if (!this.observers.size) return;
-        const sample = {at:this.now(), event, usedMs:this.used, remainingMs:this.remaining, elapsedMs, grantedMs};
+        const sample = {at:this.now(), event, usedMs:this.used, remainingMs:limit.remaining, elapsedMs, grantedMs};
         for (const listener of this.observers) listener(sample);
     }
     run<T>(maximum: number, operation: (budget: number) => T): T {
+        return this.spend(maximum, operation, this);
+    }
+    private spend<T>(maximum: number, operation: (budget: number) => T, limit: {readonly remaining: number}): T {
         if (!this.resetQueued) {
             this.resetQueued = true;
             this.frame(() => {
@@ -36,12 +51,12 @@ export class SharedWorkBudget {
             });
         }
         const start = this.now();
-        const granted = Math.min(maximum, this.remaining);
+        const granted = Math.min(maximum, limit.remaining);
         try { return operation(granted); }
         finally {
             const elapsed = Math.max(0, this.now() - start);
             this.used += elapsed;
-            this.report('shared-budget-work', elapsed, granted);
+            this.report('shared-budget-work', elapsed, granted, limit);
         }
     }
 }
