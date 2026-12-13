@@ -395,6 +395,11 @@ the cube to increment its count and roll toward the next face. A small sideways
 tilt gives the turn an arc. Pressing compresses the cube; releasing adds a
 brief expansion as it rolls.
 
+The hover and the roll run independently. In `src/lib.rs`, a four-second sine
+wave sets `lift`. Look for that property in `src/increment.pax`: it controls
+the cube's height and the shadow's scale and opacity. One value keeps all
+three changes in sync, even when you interrupt a roll.
+
 Each activation restarts a one-second deadline. Rust samples the current pose
 and eases toward the new face. Quick taps add spin in the current direction,
 with a cap on the remaining travel. The cube settles with the latest count
@@ -407,8 +412,9 @@ pax-cli run --path examples/increment-cube --target web
 
 The 3D roll and brushed-steel finish require WGPU and the `3d` and `shaders` features.
 CPU rendering supplies a flat silver counter with the same press/release feedback.
-The example has no keyboard activation control and does not read the operating
-system's reduced-motion preference. See [3D primitives](2d-and-3d.md#3d-primitives)
+Set `reduced_motion=true` on `IncrementCube` to disable the idle hover.
+The standalone example has no keyboard activation control and does not read the
+operating system's reduced-motion preference. See [3D primitives](2d-and-3d.md#3d-primitives)
 for the cube's spatial composition.
 
 <pax-example

@@ -21,7 +21,7 @@ pub struct CubeFace {
     pub label_opacity: f64,
 }
 
-/// A finite, click-driven roll: template bindings expose its pose and count.
+/// A floating counter with a click-driven roll.
 #[pax]
 #[file("increment.pax")]
 pub struct IncrementCube {
@@ -29,8 +29,11 @@ pub struct IncrementCube {
     pub count_font_size: Property<f64>,
     pub faces: Property<Vec<CubeFace>>,
     pub rolling: Property<bool>,
-    pub scale: Property<f64>,
+    pub stage_scale: Property<f64>,
     pub pulse: Property<f64>,
+    pub lift: Property<f64>,
+    pub visible: Property<bool>,
+    pub reduced_motion: Property<bool>,
     pub rotation_x: Property<f64>,
     pub rotation_y: Property<f64>,
     pub rotation_z: Property<f64>,
@@ -55,10 +58,10 @@ impl IncrementCube {
         self.publish_faces();
         let bounds = ctx.bounds_self.clone();
         let deps = [bounds.untyped()];
-        self.scale.replace_with(LocalProperty::computed(
+        self.stage_scale.replace_with(LocalProperty::computed(
             move || {
                 let (width, height) = bounds.get();
-                (width.min(height) / 400.0).min(1.25) * 100.0
+                (width / 400.0).min(height / 480.0).min(1.25)
             },
             &deps,
         ));
@@ -81,13 +84,20 @@ impl IncrementCube {
         self.tick(ctx);
     }
 
+    pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
+        self.visible.set_if_neq(event.current.is_in_viewport());
+    }
+
     pub fn tick(&mut self, ctx: &NodeContext) {
-        if !self.rolling.get() {
-            return;
-        }
         let now = ctx.elapsed_time_millis() as f64;
-        self.pose(self.motion.sample(now));
-        self.rolling.set(!self.motion.finished(now));
+        if self.visible.get() && !self.reduced_motion.get() {
+            // One four-second wave drives both the cube and its shadow.
+            self.lift.set((std::f64::consts::TAU * now / 4000.0).sin());
+        }
+        if self.rolling.get() {
+            self.pose(self.motion.sample(now));
+            self.rolling.set(!self.motion.finished(now));
+        }
     }
 
     fn pose(&mut self, angles: [f64; 3]) {
@@ -140,7 +150,7 @@ impl IncrementCube {
 
     pub fn up(&mut self, ctx: &NodeContext, event: Event<MouseUp>) {
         if matches!(event.mouse.button, MouseButton::Left) {
-            self.lift(ctx, None, event.mouse.x, event.mouse.y);
+            self.end_press(ctx, None, event.mouse.x, event.mouse.y);
         }
     }
 
@@ -168,7 +178,7 @@ impl IncrementCube {
     }
     pub fn touch_end(&mut self, ctx: &NodeContext, event: Event<TouchEnd>) {
         for touch in &event.touches {
-            if self.lift(ctx, Some(touch.identifier), touch.x, touch.y) {
+            if self.end_press(ctx, Some(touch.identifier), touch.x, touch.y) {
                 // A handled tap must not generate a second, compatibility mouse poke.
                 event.prevent_default();
             }
@@ -188,7 +198,7 @@ impl IncrementCube {
         }
     }
 
-    fn lift(&mut self, ctx: &NodeContext, id: Option<i64>, x: f64, y: f64) -> bool {
+    fn end_press(&mut self, ctx: &NodeContext, id: Option<i64>, x: f64, y: f64) -> bool {
         if !self.poke.owns(id) {
             return false;
         }
@@ -236,7 +246,11 @@ impl IncrementCube {
 pub fn sources() -> Vec<ExampleSource> {
     [
         ("increment.pax", "pax", include_str!("increment.pax")),
-        ("invitation_tag.pax", "pax", include_str!("invitation_tag.pax")),
+        (
+            "invitation_tag.pax",
+            "pax",
+            include_str!("invitation_tag.pax"),
+        ),
         ("lib.rs", "rust", include_str!("lib.rs")),
         ("motion.rs", "rust", include_str!("motion.rs")),
         ("input.rs", "rust", include_str!("input.rs")),

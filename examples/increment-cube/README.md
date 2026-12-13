@@ -33,12 +33,14 @@ pax-cli run --path examples/increment-cube --target web
 cargo run -p increment-cube  # native macOS
 ```
 
-`src/increment.pax` contains the GPU/CPU branches and six live face labels.
-Geometry, rotation/scale bindings, material and typography live in its local
-`@settings` block, including the component's `@tick: tick` binding. The Rust
-handler returns immediately at rest. `src/lib.rs` owns input and publishes
-the pose and labels; `src/motion.rs` contains face history and interrupted-roll
-math.
+`src/increment.pax` draws a room with two rectangles for walls and a path for
+the floor. The cube and its shadow share a stage that scales to fit the room.
+A single four-second sine wave, `lift`, moves the cube up and down. As the
+cube approaches the floor, the shadow contracts and its center darkens from
+30% to 50% opacity. The rim stays transparent.
+
+`src/lib.rs` owns input and publishes the lift, pose and labels.
+`src/motion.rs` contains face history and interrupted-roll math.
 
 With `3d` and `shaders` enabled on WGPU, each `CuboidFace` has an opaque
 `BrushedSteel` finish. The face loop sets `rectangular_coverage=true` on the
@@ -51,8 +53,9 @@ interrupt a captured poke. CPU rendering uses the same invitation, count, and
 press/release feedback on a flat silver face without the 3D roll or reflections.
 
 All authored source is available through `increment_cube::sources()`.
-Active rolls continue while mounted, including offscreen; the example does
-not read an operating-system motion preference. The bundled
+The idle hover stops updating offscreen or when the host sets
+`reduced_motion=true`. Active rolls still finish while mounted. The standalone
+example does not read an operating-system motion preference. The bundled
 Manrope font is licensed under the SIL Open Font License in
 `assets/fonts/OFL-Manrope.txt`.
 

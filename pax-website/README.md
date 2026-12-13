@@ -1171,15 +1171,16 @@ Selecting another file starts it at the beginning.
 The cube viewer shares the page's Solarized theme.
 
 `IncrementCube` mounts the canonical `examples/increment-cube` component.
-Clicking or tapping the cube accumulates
-randomized three-axis turns and settles one second after the latest activation.
+The cube floats in a paper-colored room. Its shadow narrows and darkens
+as it nears the floor. Reduced motion disables the idle hover.
+Quick clicks or taps wind up the roll, which settles one second after the latest activation.
 The cube starts with a pink “Click Me” tag hanging from its top edge. On mobile
 the larger “Tap Me” tag scales around the same punched hole. The first
 activation rolls to 1, the second to 2; from 7 onward the new number replaces
 the oldest. The cube remains centered across responsive remounts. Pressing
-compresses it and releasing briefly expands it. The six GPU faces each have
-a translucent surface with a refractive rim and a separate native label. The
-website's pointer light reveals the rim locally; the cube adds no fixed light to
+compresses it and releasing briefly expands it. Each GPU face has a
+brushed-steel finish and a separate native label. The website's pointer
+light reflects off the steel; the cube adds no fixed light to
 the page. CPU uses a flat counter with the same invitation and input behavior.
 
 ## Hero lettering
