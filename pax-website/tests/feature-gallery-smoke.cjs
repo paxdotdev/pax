@@ -4,9 +4,8 @@ const {test} = require('node:test');
 const {chromium} = require('playwright');
 
 const text = (page, value) => page.locator('.native-leaf').filter({hasText: value}).first();
-const button = (page, label) => page.getByRole('button', {name: label, exact: true}).first();
 async function enterGallery(page) {
-    const heading = text(page, /^Simple meets powerful$/);
+    const heading = text(page, /^Meet your Creative Toolkit$/);
     await page.mouse.move(8, 690);
     for (let i = 0; i < 65; i++) {
         const box = await heading.count() ? await heading.boundingBox() : null;
@@ -17,7 +16,8 @@ async function enterGallery(page) {
     const box = await heading.boundingBox();
     assert(box && Math.abs(box.y - 50) < 80, 'toolkit header is visible');
     await page.mouse.move(page.viewportSize().width / 2, 480);
-    return page.evaluateHandle(() => [...document.querySelectorAll('.scroller-container')]
+    // During a staged mount the native heading can appear before the scroller.
+    return page.waitForFunction(() => [...document.querySelectorAll('.scroller-container')]
         .find(e => e.clientHeight > 240 && e.scrollWidth > e.clientWidth * 10));
 }
 
@@ -207,6 +207,17 @@ async function artworkPixels([first, second]) {
     return {moved, colored, lit, pixels: a.length / 4, range: high - low};
 }
 
+// The native scroller can reach its target before the paint catches up.
+async function waitForWash(page, clip, painted, message) {
+    const deadline = Date.now() + 3000;
+    do {
+        const frame = await page.screenshot({clip});
+        const stats = await page.evaluate(artworkPixels, [frame.toString('base64')]);
+        if (painted(stats)) return;
+    } while (Date.now() < deadline);
+    assert.fail(message);
+}
+
 for (const [width, renderer, theme, motion] of [
     [1440, 'gpu', 'dark', 'no-preference'],
     [390, 'cpu', 'light', 'reduce'],
@@ -221,25 +232,50 @@ for (const [width, renderer, theme, motion] of [
             page.on('pageerror', error => errors.push(error.message));
             await context.route('https://docs.pax.dev/**', route => route.fulfill({body: 'Documentation'}));
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href, {waitUntil: 'domcontentloaded'});
-            await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+            // WebGPU accepts scrolling while the offscreen gallery is still mounting.
+            // Enter through the same first-viewport handoff as the Increment Cube.
+            await page.waitForFunction(renderer =>
+                document.querySelector('[data-pax-loading="active"]')
+                || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
+                renderer, {timeout: 120000});
             const rail = await enterGallery(page);
-            await button(page, 'Pause carousel').click();
+            assert.equal(await page.getByRole('button', {name: /^(Pause|Resume) carousel$/}).count(), 0);
+            const railHeight = await rail.evaluate(e => e.clientHeight);
+            // The scroll host includes 36px of insets and two 12px chrome allowances.
+            assert.equal(railHeight, Math.round((width < 760 ? 597.6 : 568.8) * 0.85 + 60));
+            if (renderer === 'gpu') {
+                const title = await text(page, /^Meet your Creative Toolkit$/).boundingBox();
+                // Sample the center of the finished wash, clear of the floating navigation and rail.
+                const clip = {x: width / 4, y: Math.round(title.y + title.height), width: width / 2, height: 80};
+                await waitForWash(page, clip, ({colored, pixels, range}) => colored > pixels * 0.5 && range > 180,
+                    'colored pigment and dark cutouts are both visible');
+            }
             if (theme === 'light') {
                 await page.waitForFunction(() => document.documentElement.dataset.paxTheme === 'light');
             }
             assert.equal(await text(page, /^Painterly rendering$/).count(), 0);
             assert.equal(await text(page, /^(?:MOUNT \/ UNMOUNT|ONE FORM \/ ONE PLANE)$/).count(), 0);
             const catalog = await (await page.request.get(new URL('/route-metadata.json', page.url()).href)).json();
+            assert.equal(catalog.documents['/'].match(/<h2>Meet your Creative Toolkit<\/h2>/g)?.length, 1,
+                'the calligraphic title has one readable heading');
             const summaries = await page.evaluate(html => Object.fromEntries(
                 [...new DOMParser().parseFromString(html, 'text/html').querySelectorAll('h3')]
                     .map(h => [h.textContent, h.nextElementSibling?.textContent])), catalog.documents['/']);
             for (const [title, retiredCaption, docs] of scenes) {
                 await showCard(page, rail, title);
+                // Hover the newly centered card to hold the rail while its illustration runs.
+                await page.mouse.move(width / 2, 480);
                 await page.waitForTimeout(300);
-                assert(summaries[title] && await page.getByText(summaries[title], {exact: true}).first().isVisible(),
+                // The page also has a text measurement surface. Check the rendered label.
+                const description = page.locator('.native-leaf').getByText(summaries[title], {exact: true}).first();
+                assert(summaries[title] && await description.isVisible(),
                     title + ': the visible description should match its reader text');
                 if (retiredCaption) assert.equal(await text(page, retiredCaption).count(), 0, title + ': no illustration caption');
                 const box = await text(page, new RegExp('^' + title + '$')).boundingBox();
+                const body = await description.boundingBox();
+                assert(body.y >= box.y + box.height + 8, title + ': title and description have room to wrap');
+                const railBottom = await rail.evaluate(e => e.getBoundingClientRect().bottom);
+                assert(body.y + body.height <= railBottom - 85, title + ': description clears the documentation link');
                 const editable = title === '3D-transformed forms';
                 const clip = artClip(box);
                 if (title === 'Subscriptions & Effects') {
@@ -318,6 +354,16 @@ for (const [width, renderer, theme, motion] of [
                 await doc.waitForURL('https://docs.pax.dev/' + docs);
                 await doc.close();
                 await page.bringToFront();
+            }
+            if (renderer === 'gpu') {
+                // Follow the paint past the bottom of the rail and into the section padding.
+                const bottom = await rail.evaluate(e => e.getBoundingClientRect().bottom);
+                await page.mouse.move(8, 100);
+                await page.mouse.wheel(0, Math.round(bottom - 500));
+                await page.waitForFunction(rail =>
+                    Math.abs(rail.getBoundingClientRect().bottom - 500) < 5, rail);
+                await waitForWash(page, {x: width / 4, y: 530, width: width / 2, height: 24},
+                    ({colored, pixels}) => colored > pixels * 0.7, 'the last wash reaches the lower edge of the gallery');
             }
             assert.match(catalog.documents['/'], /<h3>Reader and crawler text<\/h3>/);
             assert.doesNotMatch(catalog.documents['/'], /Painterly rendering|Static HTML extraction/);

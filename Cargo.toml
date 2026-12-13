@@ -268,12 +268,16 @@ opt-level = 0
 [profile.dev.package.extrusion]
 opt-level = 0
 
+[profile.dev.package.watercolor]
+opt-level = 0
+
 [profile.release]
 lto = true
 opt-level = "z" 
 codegen-units = 1  
 
 [dev-dependencies]
+watercolor = { path = "examples/fixtures/watercolor", default-features = false, features = ["demo"] }
 extrusion = { path = "examples/fixtures/extrusion", default-features = false }
 curtain-panel = { path = "examples/fixtures/curtain-panel", default-features = false }
 rim-refraction = { path = "examples/fixtures/rim-refraction", default-features = false }
@@ -594,3 +598,7 @@ path = "examples/fixtures/snakeskin.rs"
 [[example]]
 name = "pool-floor"
 path = "examples/fixtures/pool-floor.rs"
+
+[[example]]
+name = "watercolor"
+path = "examples/fixtures/watercolor.rs"

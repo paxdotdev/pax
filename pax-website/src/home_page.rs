@@ -12,6 +12,7 @@ pub struct HomePage {
     pub authoring_span: Property<f64>,
     pub runtime_span: Property<f64>,
     pub runtime_progress: Property<f64>,
+    pub gallery_offset: Property<f64>,
     pub hero_source_open: Property<bool>,
     pub source_overlay_open: Property<bool>,
     pub source_sheets_mounted: Property<usize>,
@@ -70,6 +71,7 @@ impl HomePage {
         let authoring_span = self.authoring_span.local();
         let runtime_span = self.runtime_span.local();
         let runtime_progress = self.runtime_progress.local();
+        let gallery_offset = self.gallery_offset.local();
         let update_story = move || {
             let story = crate::scroll_story::OpeningStory::sample(
                 scroll.get(),
@@ -82,6 +84,7 @@ impl HomePage {
             authoring_span.set_if_neq(story.authoring_span);
             runtime_span.set_if_neq(story.runtime_span);
             runtime_progress.set_if_neq(story.runtime_progress);
+            gallery_offset.set_if_neq(story.gallery_offset);
         };
         update_story();
         ctx.subscribe(&deps, update_story);
@@ -513,8 +516,24 @@ impl HomePage {
                 }
             };
         }
+        macro_rules! artwork_source {
+            ($file:literal, $language:literal) => {
+                ExampleSource {
+                    label: concat!("watercolor/", $file).into(),
+                    language: $language.into(),
+                    code: include_str!(concat!("../../examples/fixtures/watercolor/src/", $file))
+                        .into(),
+                }
+            };
+        }
         self.feature_gallery_sources.set(vec![
             gallery_source!("gallery.pax"),
+            artwork_source!("confluence.pax", "pax"),
+            artwork_source!("lib.rs", "rust"),
+            artwork_source!("wash.wgsl", "wgsl"),
+            artwork_source!("wash.rs", "rust"),
+            artwork_source!("lettering.rs", "rust"),
+            artwork_source!("lettering/strokes.rs", "rust"),
             gallery_source!("tide_harbor.pax"),
             gallery_source!("tide_boat.pax"),
             gallery_source!("tide_clock.pax"),

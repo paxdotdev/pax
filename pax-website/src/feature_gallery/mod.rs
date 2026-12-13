@@ -1,8 +1,11 @@
 #![allow(unused_imports)]
 
+use crate::scroll_story::follow_scroll;
+use crate::section_layout::SECTION_EDGE_PX;
 use crate::SiteTheme;
 use pax_kit::math::Point2;
 use pax_kit::*;
+use watercolor::{Confluence, Wash};
 
 pub mod paint_demo;
 use crate::feature_gallery::paint_demo::FeaturePaintDemo;
@@ -17,6 +20,10 @@ const CARD_GAP_PX: f64 = 14.0;
 const MARQUEE_SPEED_PX_PER_SECOND: f64 = 30.0;
 const OVERSCAN_CARDS: i64 = 2;
 const SCROLLER_CHROME_PX: f64 = 12.0;
+const RAIL_INSET: f64 = 18.0;
+const TITLE_GAP: f64 = 24.0;
+const DESKTOP_RAIL_HEIGHT: f64 = 483.48 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
+const COMPACT_RAIL_HEIGHT: f64 = 507.96 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
 const NATIVE_SCROLL_SETTLE_MILLIS: f64 = 600.0;
 const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
 
@@ -471,18 +478,30 @@ fn normalize_loop_scroll(scroll_x: f64, content_width: f64) -> f64 {
 
 pub(crate) const HEIGHT_SOURCE: &str = "gallery_content";
 
-/// The content-authored feature heap used on the Pax home page.
+/// The scroll-driven title and feature carousel on the Pax home page.
 #[pax]
+#[has_helpers]
 #[file("feature_gallery/gallery.pax")]
 #[custom(Default)]
 pub struct FeatureGallery {
     pub light_mode: Property<bool>,
+    pub scroll_offset: Property<f64>,
+    pub artwork: Property<bool>,
+    pub art_top: Property<f64>,
+    pub _vertical_padding: Property<f64>,
+    pub title_height: Property<f64>,
+    pub title_progress: Property<f64>,
+    pub rail_height: Property<f64>,
+    pub tail_height: Property<f64>,
+    pub tail_progress: Property<f64>,
+    pub reduced_motion: Property<bool>,
+    pub art_height: Property<f64>,
     pub content_height: Property<f64>,
     pub _height_bound: Property<bool>,
     pub outer_scroll_y: Property<f64>,
     pub compact: Property<bool>,
     pub card_width_px: Property<f64>,
-    pub held: Property<bool>,
+    pub editing: Property<bool>,
     pub marquee_hovered: Property<bool>,
     pub marquee_touch_active: Property<bool>,
 }
@@ -491,50 +510,190 @@ impl Default for FeatureGallery {
     fn default() -> Self {
         Self {
             light_mode: Property::new(false),
+            scroll_offset: Property::new(0.),
+            artwork: Property::new(false),
+            art_top: Property::new(0.),
+            _vertical_padding: Property::new(2. * SECTION_EDGE_PX),
+            title_height: Property::new(0.),
+            title_progress: Property::new(0.),
+            rail_height: Property::new(DESKTOP_RAIL_HEIGHT),
+            tail_height: Property::new(0.),
+            tail_progress: Property::new(0.),
+            reduced_motion: Property::new(false),
+            art_height: Property::new(540.),
             content_height: Property::new(0.0),
             _height_bound: Property::new(false),
             outer_scroll_y: Property::new(0.0),
             compact: Property::new(false),
             card_width_px: Property::new(DESKTOP_CARD_WIDTH_PX),
-            held: Property::new(false),
+            editing: Property::new(false),
             marquee_hovered: Property::new(false),
             marquee_touch_active: Property::new(false),
         }
     }
 }
 
+// Insets of the settled cyan body in the two Confluence artboards, excluding
+// stray droplets. Match the gap at the painted left edge, but never add
+// more than the usual section padding to compensate for ultrawide screens.
+fn wash_top(width: f64, height: f64, portrait: bool) -> f64 {
+    let (w, h, left, top) = if portrait {
+        (930., 1350., 47., 74.)
+    } else {
+        (1800., 900., 70., 98.)
+    };
+    let scale = (width / w).min(height / h);
+    let side = (width - w * scale) * 0.5;
+    let above = (height - h * scale) * 0.5;
+    (side - above + (left - top) * scale).min(SECTION_EDGE_PX)
+}
+
+fn wash_timing(offset: f64, viewport: f64, height: f64, top: f64, title: f64) -> (f64, f64, f64) {
+    let viewport = viewport.max(1.0);
+    let start = top + title;
+    let length = (height - start).max(0.0);
+    let lettering = (offset + viewport * 0.78 - top) / (viewport * 0.70);
+    // Catch the top of the rail as it enters view. The last pools reach the
+    // lower edge when the next section has risen into the lower third.
+    let tail = (offset + viewport * 0.82 - start) / (length + viewport * 0.20);
+    (length, lettering.clamp(0., 1.), tail.clamp(0., 1.))
+}
+
+#[helpers]
 impl FeatureGallery {
-    pub fn hold_for_edit(&mut self, _: &NodeContext, _: Event<TextboxInput>) {
-        self.held.set_if_neq(true);
+    pub fn cell_sizes(rail_height: f64) -> Vec<Option<Size>> {
+        vec![None, Some(Size::Pixels(rail_height.into()))]
     }
 
-    pub fn toggle_march(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.held.set(!self.held.get());
+    pub fn card_bottom(rail_height: f64) -> f64 {
+        // Local to the trailing sheet, whose origin is just above the rail.
+        TITLE_GAP + rail_height - SCROLLER_CHROME_PX - RAIL_INSET
     }
+}
+
+impl FeatureGallery {
+    pub fn hold_for_edit(&mut self, _: &NodeContext, _: Event<TextboxInput>) {
+        self.editing.set_if_neq(true);
+    }
+
+    pub fn finish_edit(&mut self, _: &NodeContext, _: Event<TextboxChange>) {
+        self.editing.set_if_neq(false);
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
         crate::section_layout::bind_compact(ctx, &self.compact, COMPACT_BREAKPOINT_PX);
+        if let Ok(reduced) =
+            ctx.with_store(|motion: &mut crate::site_theme::ReducedMotion| motion.0.clone())
+        {
+            let deps = [reduced.untyped()];
+            self.reduced_motion
+                .replace_with(LocalProperty::computed(move || reduced.get(), &deps));
+        }
+        let bounds = ctx.bounds_self.clone();
+        let viewport = ctx.viewport.clone();
         let compact = self.compact.local();
-        let deps = [compact.untyped()];
-        self.card_width_px.replace_with(LocalProperty::computed(
-            move || {
-                if compact.get() {
-                    COMPACT_CARD_WIDTH_PX
-                } else {
-                    DESKTOP_CARD_WIDTH_PX
-                }
-            },
-            &deps,
+        let artwork = self.artwork.local();
+        let deps = [
+            bounds.untyped(),
+            viewport.untyped(),
+            compact.untyped(),
+            artwork.untyped(),
+        ];
+        let top = self.art_top.local();
+        let padding = self._vertical_padding.local();
+        let art = self.art_height.local();
+        let title = self.title_height.local();
+        let rail = self.rail_height.local();
+        let width = self.card_width_px.local();
+        let layout = move || {
+            let narrow = compact.get();
+            let ratio = if narrow { 1350. / 930. } else { 0.5 };
+            let cap = (viewport.get().height * 0.9).clamp(380., 880.);
+            let available = bounds.get().0;
+            let height = (available * ratio).min(cap);
+            let origin = if artwork.get() {
+                wash_top(available, height, narrow)
+            } else {
+                SECTION_EDGE_PX
+            };
+            top.set_if_neq(origin);
+            padding.set_if_neq(SECTION_EDGE_PX + origin);
+            art.set_if_neq(height);
+            title.set_if_neq(height * if narrow { 0.78 } else { 0.63 });
+            rail.set_if_neq(if narrow {
+                COMPACT_RAIL_HEIGHT
+            } else {
+                DESKTOP_RAIL_HEIGHT
+            });
+            width.set_if_neq(if narrow {
+                COMPACT_CARD_WIDTH_PX
+            } else {
+                DESKTOP_CARD_WIDTH_PX
+            });
+        };
+        layout();
+        ctx.subscribe(&deps, layout);
+
+        let bounds = ctx.bounds_self.clone();
+        let viewport = ctx.viewport.clone();
+        let offset = self.scroll_offset.local();
+        let title = self.title_height.local();
+        let top = self.art_top.local();
+        let deps = [
+            offset.untyped(),
+            viewport.untyped(),
+            bounds.untyped(),
+            title.untyped(),
+            top.untyped(),
+        ];
+        let tail_height = self.tail_height.local();
+        let reduced = self.reduced_motion.local();
+        let artwork = self.artwork.local();
+        let animate = LocalProperty::computed_with_cutoff(
+            move || artwork.get() && !reduced.get(),
+            &[self.artwork.untyped(), self.reduced_motion.untyped()],
+            PartialEq::eq,
+        );
+        let title_target = LocalProperty::new(0.);
+        let tail_target = LocalProperty::new(0.);
+        self.title_progress.replace_with(follow_scroll(
+            ctx.elapsed_millis.clone(),
+            title_target.clone(),
+            animate.clone(),
+            "watercolor title",
         ));
+        self.tail_progress.replace_with(follow_scroll(
+            ctx.elapsed_millis.clone(),
+            tail_target.clone(),
+            animate,
+            "watercolor tail",
+        ));
+        let update = move || {
+            let (length, pen, tail) = wash_timing(
+                offset.get(),
+                viewport.get().height,
+                bounds.get().1,
+                top.get(),
+                title.get(),
+            );
+            tail_height.set_if_neq(length);
+            title_target.set_if_neq(pen);
+            tail_target.set_if_neq(tail);
+        };
+        update();
+        ctx.subscribe(&deps, update);
     }
 
     pub fn handle_pre_render(&mut self, ctx: &NodeContext) {
         if !self._height_bound.get() {
-            self._height_bound.set(crate::section_layout::bind_height(
-                ctx,
-                HEIGHT_SOURCE,
-                &self.content_height,
-            ));
+            self._height_bound
+                .set(crate::section_layout::bind_height_with_padding(
+                    ctx,
+                    HEIGHT_SOURCE,
+                    &self.content_height,
+                    &self._vertical_padding,
+                ));
         }
     }
 }
@@ -602,15 +761,49 @@ mod tests {
     }
 
     #[test]
+    fn watercolor_body_has_matching_top_and_left_gaps() {
+        for (width, height, portrait, left, upper) in [
+            (856., 428., false, 33., 47.),
+            (1800., 880., false, 89., 97.),
+            (1800., 868.5, false, 99., 94.5),
+            (1920., 880., false, 149., 96.),
+            (390., 390. * 1350. / 930., true, 20., 31.),
+        ] {
+            let inset = wash_top(width, height, portrait) + upper;
+            assert!((inset - left).abs() < 1.);
+        }
+        assert_eq!(wash_top(2560., 880., false), SECTION_EDGE_PX);
+    }
+
+    #[test]
+    fn wash_follows_the_rail_to_the_section_edge() {
+        for (top, title, rail, viewport) in [
+            (-22., 454., DESKTOP_RAIL_HEIGHT, 900.),
+            (-11., 442., COMPACT_RAIL_HEIGHT, 844.),
+        ] {
+            let height = top + title + rail + TITLE_GAP + SECTION_EDGE_PX;
+            let sample = |offset| wash_timing(offset, viewport, height, top, title);
+            let (length, pen, tail) = sample(top - 0.78 * viewport);
+            assert!((length - (rail + TITLE_GAP + SECTION_EDGE_PX)).abs() < 1e-6);
+            assert!(pen.abs() < 1e-6 && tail == 0.);
+            let mid = sample(top);
+            assert_eq!(mid.1, 1.);
+            assert!(mid.2 > 0. && mid.2 < sample(top + 200.).2);
+            assert_eq!(sample(height - viewport * 0.60).2, 1.);
+            assert_eq!(sample(top), mid);
+        }
+    }
+
+    #[test]
     fn gallery_starts_with_valid_card_geometry() {
         let gallery = FeatureGallery::default();
         assert_eq!(gallery.card_width_px.get(), DESKTOP_CARD_WIDTH_PX);
         assert_eq!(
-            ready_marquee_stride(DESKTOP_CARD_WIDTH_PX, 24.0, (1280.0, 616.8)),
+            ready_marquee_stride(DESKTOP_CARD_WIDTH_PX, 24.0, (1280.0, DESKTOP_RAIL_HEIGHT)),
             Some(409.0)
         );
         assert_eq!(
-            ready_marquee_stride(COMPACT_CARD_WIDTH_PX, 24.0, (390.0, 645.6)),
+            ready_marquee_stride(COMPACT_CARD_WIDTH_PX, 24.0, (390.0, COMPACT_RAIL_HEIGHT)),
             Some(338.6)
         );
     }

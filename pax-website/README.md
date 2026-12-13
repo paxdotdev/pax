@@ -386,6 +386,24 @@ CSS box clipping for rectangular Frames. No scrolling query switches are require
 policy. Native chassis retain their own scheduling; cross-platform integration
 qualification is separate from this website's web smoke tests.
 
+**Meet your Creative Toolkit** uses the [Confluence watercolor study](../examples/fixtures/watercolor/README.md).
+On WGPU, the heading follows the page scroll in both directions. Pigment
+travels from upper left to lower right and the first pen strokes start while
+the outer washes are still spreading. The lettering reveals the theme's
+background through the paint. The top gap matches the left edge of the
+main cyan wash, excluding scattered droplets. The gap stays small when
+the height limit leaves extra space at the sides. Below 760px the title
+wraps onto three lines and the washes stack vertically.
+
+A second wash follows the scroll behind the cards, brightens below them
+and runs to the section edge. Both the title and trailing wash use the
+book's scroll timing. A full sweep takes at least 400 ms in either
+direction, even on a sudden jump. Reduced motion shows the finished
+artwork immediately. The card surfaces are 85% opaque and their
+illustration frames stay opaque in both themes. The native heading
+remains available for selection and reader text, and is visible on the
+CPU renderer.
+
 The feature gallery uses its own native-scroller-backed marquee. Card geometry
 has a valid initial value and is published through the local property view before
 descendants mount. All 54 authored cards are projected at startup, with one keyed
@@ -464,8 +482,8 @@ offscreen drawing and surface preparation remain the renderer's responsibility.
 The gallery's automatic march pauses while the outer page's bound scroll
 position changes, including momentum, and resumes after 150 ms without a new
 position. Hover, touch, and manual-scroll pauses still apply independently.
-Pause/resume is available beside the introduction and leaves manual
-scrolling available.
+Editing the passenger tag holds the rail until the change is committed.
+Reduced motion disables the automatic march.
 Manual horizontal scrolling stays available while the page moves, and resuming
 the march does not catch up for time spent paused.
 
@@ -477,9 +495,10 @@ the shell's strip/pointer lights and removes the cards' local light emitters;
 it does not eliminate the rail's animation, layout, or compositing work.
 
 The full-bleed rail fades into the page ink over twice each content gutter (12% on
-desktop, 48px below 760px). Two non-interactive `NativeImage` overlays reuse
-`assets/branding/carousel-edge-fade.svg`, mirrored on the right, outside the
-horizontal scroll host. On web this preserves per-pixel alpha over both native
+desktop, 48px below 760px). Two non-interactive `NativeImage` overlays use
+`assets/branding/carousel-edge-fade.svg` or its light variant, mirrored on
+the right, outside the horizontal scroll host. Their vertical masks taper
+into the wash above and below the cards. On web this preserves per-pixel alpha over both native
 text and rendered scroller content; a canvas gradient's native coverage estimate
 would flatten that fade. The image follows `SiteTheme::ink(light_mode)` in both palettes; keep the
 asset aligned if the page background changes. These decorations do not change
@@ -613,7 +632,7 @@ implemented in this version.
 
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **Native to the metal**, followed directly by its example, Paxflix.
-**Simple meets powerful** and the feature carousel precede **Exquisitely steerable**, then the mission/acrostic section. **Get started** contains the
+**Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**, then the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
 buttons, then the oscilloscope and footer links. The section reserves 1.5
 viewports and grows when the content needs more room.

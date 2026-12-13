@@ -1,3 +1,6 @@
+use pax_kit::LocalProperty;
+use std::{cell::RefCell, collections::VecDeque};
+
 /// Stable chapter geometry and local clocks. Animated children never feed back
 /// into these extents; changing scroll direction simply samples an earlier pose.
 pub struct OpeningStory {
@@ -5,6 +8,7 @@ pub struct OpeningStory {
     pub authoring_span: f64,
     pub runtime_span: f64,
     pub runtime_progress: f64,
+    pub gallery_offset: f64,
 }
 
 impl OpeningStory {
@@ -35,6 +39,8 @@ impl OpeningStory {
             hero_span,
             authoring_span,
             runtime_span,
+            // Keep travelling past the title until the watercolor clears the rail.
+            gallery_offset: scroll - (hero_span + authoring_span + runtime_span),
             runtime_progress: section_progress(
                 scroll,
                 height,
@@ -54,9 +60,209 @@ pub fn section_progress(scroll: f64, viewport_height: f64, top: f64, height: f64
     ((scroll.max(0.0) - start) / (end - start)).clamp(0.0, 1.0) * 100.0
 }
 
+// Share the book and watercolor response to a normalized scroll target. Only
+// follow the clock while catching up, so a settled page stays idle.
+pub(crate) fn follow_scroll(
+    clock: LocalProperty<u64>,
+    target: LocalProperty<f64>,
+    animate: LocalProperty<bool>,
+    name: &str,
+) -> LocalProperty<f64> {
+    let smoother = RefCell::new(ScrollPlayhead::new(target.get()));
+    LocalProperty::computed_with_optional_inputs_and_cutoff(
+        &[target.untyped(), animate.untyped()],
+        [clock.untyped()],
+        move |[follow_clock]| {
+            let next = target.get();
+            let mut smoother = smoother.borrow_mut();
+            if !animate.get() {
+                follow_clock(false);
+                *smoother = ScrollPlayhead::new(1.);
+                return 1.;
+            }
+            if smoother.is_settled_at(next) {
+                follow_clock(false);
+                return next;
+            }
+            follow_clock(true);
+            let position = smoother.sample(clock.get(), next);
+            if smoother.is_settled_at(next) {
+                follow_clock(false);
+            }
+            position
+        },
+        PartialEq::eq,
+        name,
+    )
+}
+
+const SCROLL_EASE_MS: u64 = 90;
+const FULL_TRAVEL_MS: u64 = 400;
+const MAX_STEP_MS: u64 = 50;
+
+struct ScrollPlayhead {
+    sampled_at: Option<u64>,
+    target: f64,
+    // Each observed change finishes its own ease, even when newer input reverses direction.
+    changes: VecDeque<(u64, f64)>,
+}
+
+impl ScrollPlayhead {
+    fn new(target: f64) -> Self {
+        Self {
+            sampled_at: None,
+            target,
+            changes: VecDeque::new(),
+        }
+    }
+
+    fn is_settled_at(&self, requested: f64) -> bool {
+        self.target == requested && self.changes.is_empty()
+    }
+
+    fn sample(&mut self, now: u64, requested: f64) -> f64 {
+        // Start on input and discard excess elapsed time after a missed frame,
+        // so an idle clock or a stall cannot spend the whole animation in one tick.
+        let elapsed = now.saturating_sub(self.sampled_at.unwrap_or(now));
+        let step = elapsed.min(MAX_STEP_MS) as f64 / FULL_TRAVEL_MS as f64;
+        let target = requested.clamp(self.target - step, self.target + step);
+        let position = self.blend(now, target);
+        self.sampled_at = (!self.is_settled_at(requested)).then_some(now);
+        position
+    }
+
+    fn blend(&mut self, now: u64, target: f64) -> f64 {
+        while self
+            .changes
+            .front()
+            .is_some_and(|&(at, _)| now - at >= SCROLL_EASE_MS)
+        {
+            self.changes.pop_front();
+        }
+        let delta = target - self.target;
+        if delta != 0. {
+            if let Some((_, change)) = self.changes.back_mut().filter(|(at, _)| *at == now) {
+                *change += delta;
+            } else {
+                self.changes.push_back((now, delta));
+            }
+            self.target = target;
+        }
+        self.changes
+            .iter()
+            .fold(target, |position, &(at, delta)| {
+                let t = (now - at) as f64 / SCROLL_EASE_MS as f64;
+                // Uneased fraction. Both endpoint slopes are zero, and its integral
+                // of 1/3 preserves OutQuad's mean delay under constant-speed input.
+                position - delta * (1. - t).powi(4) * (1. + 4. * t)
+            })
+            .clamp(0., 1.)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_playback_wakes_on_a_jump_and_reduced_motion_finishes_immediately() {
+        let clock = LocalProperty::new(0_u64);
+        let target = LocalProperty::new(0.);
+        let animate = LocalProperty::new(true);
+        let position = follow_scroll(clock.clone(), target.clone(), animate.clone(), "test");
+        assert_eq!(position.get(), 0.);
+        for (start, end, time) in [(0., 1., 10_000), (1., 0., 20_000)] {
+            clock.set(time);
+            target.set(end);
+            assert_eq!(position.get(), start);
+            for elapsed in (25..400).step_by(25) {
+                clock.set(time + elapsed);
+                let travel = (position.get() - start).abs();
+                assert!(travel <= elapsed as f64 / 400. + 1e-12);
+                if elapsed == 200 {
+                    assert!(travel > 0.25);
+                }
+            }
+            clock.set(time + 400);
+            assert_ne!(position.get(), end);
+            clock.set(time + 490);
+            assert_eq!(position.get(), end);
+        }
+        animate.set(false);
+        assert_eq!(position.get(), 1.);
+    }
+
+    #[test]
+    fn scroll_reversal_preserves_position_and_velocity_then_settles() {
+        let mut playhead = ScrollPlayhead::new(0.2);
+        assert!((playhead.blend(0, 0.8) - 0.2).abs() < 1e-14);
+        let before = playhead.blend(29, 0.8);
+        let turn = playhead.blend(30, 0.8);
+        assert!((playhead.blend(30, 0.1) - turn).abs() < 1e-14);
+        let after = playhead.blend(31, 0.1);
+        let incoming = turn - before;
+        let outgoing = after - turn;
+        assert!(incoming > 0.01 && (incoming - outgoing).abs() < 0.0015);
+        assert!(playhead.blend(70, 0.1) < turn);
+        assert_eq!(playhead.blend(120, 0.1), 0.1);
+        assert!(playhead.changes.is_empty());
+    }
+
+    #[test]
+    fn scroll_filter_is_bounded_and_independent_of_tick_spacing() {
+        let mut dense = ScrollPlayhead::new(0.);
+        let mut sparse = ScrollPlayhead::new(0.);
+        let mut previous_time = 0;
+        let mut previous_target = 0.;
+        for (now, target) in [
+            (0, 1.),
+            (17, 0.),
+            (17, 0.75),
+            (43, 1.),
+            (110, 0.),
+            (540, 0.),
+        ] {
+            for t in previous_time..now {
+                assert!((0.0..=1.0).contains(&dense.blend(t, previous_target)));
+            }
+            assert_eq!(dense.blend(now, target), sparse.blend(now, target));
+            previous_time = now;
+            previous_target = target;
+        }
+        assert_eq!(sparse.blend(541, 0.), 0.);
+        assert!(sparse.changes.is_empty());
+    }
+
+    #[test]
+    fn fast_scroll_gives_full_travel_at_least_four_hundred_ms_in_either_direction() {
+        for (start, end) in [(0., 1.), (1., 0.)] {
+            let mut playhead = ScrollPlayhead::new(start);
+            for now in (0..400).step_by(10) {
+                let position = playhead.sample(now, end);
+                assert!((position - start).abs() <= now as f64 / 400. + 1e-12);
+                assert_ne!(position, end);
+            }
+            assert_ne!(playhead.sample(400, end), end);
+            assert_eq!(playhead.sample(490, end), end);
+            assert!(playhead.is_settled_at(end));
+        }
+    }
+
+    #[test]
+    fn a_stall_and_reversal_follow_the_latest_input_without_replaying_the_fling() {
+        let mut playhead = ScrollPlayhead::new(0.);
+        assert_eq!(playhead.sample(1000, 1.), 0.);
+        playhead.sample(2000, 1.);
+        assert_eq!(playhead.target, 0.125);
+        playhead.sample(2010, 0.);
+        assert!(playhead.target < 0.125);
+        for t in (2020..=2200).step_by(10) {
+            assert!(playhead.sample(t, 0.) <= 0.125);
+        }
+        assert!(playhead.is_settled_at(0.));
+        assert_eq!(playhead.sample(3000, 1.), 0.);
+        assert_eq!(playhead.target, 0.);
+    }
 
     #[test]
     fn scroll_never_changes_extents_and_reverse_sampling_is_deterministic() {
@@ -72,6 +278,17 @@ mod tests {
         assert_eq!(arrival.runtime_progress, 0.0);
         let arrival = OpeningStory::sample(1600.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
         assert!(arrival.runtime_progress > 0.0 && arrival.runtime_progress < 50.0);
+    }
+
+    #[test]
+    fn gallery_title_follows_the_measured_rows_in_both_directions() {
+        let sample = |scroll, authoring| {
+            OpeningStory::sample(scroll, (1280., 800.), 800., authoring, 1200.).gallery_offset
+        };
+        assert_eq!(sample(3000., 1000.), 0.);
+        assert_eq!(sample(3700., 1000.), 700.);
+        assert_eq!(sample(4000., 1300.), 700.);
+        assert_eq!(sample(2456., 1000.), -544.);
     }
 
     #[test]

@@ -1,0 +1,10 @@
+<Wash width=100% height=100% progress={self.progress} light={self.light_mode}
+    single={self.single} portrait={self.portrait}>
+    // Only the alpha of this vector drawing is sampled. Every stroke removes pigment.
+    <Path width=100% height=100% elements={self._strokes} _raycastable=false
+        fill={paint: WHITE, material: {Material::unlit()}}/>
+</Wash>
+
+@settings {
+    @mount: mount
+}

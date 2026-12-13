@@ -1,0 +1,52 @@
+if @gpu {
+    if self.playing {
+        <Group width=0px height=0px @mount=self.start @tick=self.advance/>
+    }
+    <Group x=50% y={100% - 26px} anchor_y=100% width={@viewport.width > 640 ? 584px : 92%} height=38px>
+        <Button id=play class="button" width=74px
+            label={self.playing ? "Pause" : (self.progress >= 1 ? "Replay" : "Play")}
+            @button_click=self.playback/>
+        <Group id=position x=94px y=50% width={100% - 188px} height=44px
+            @mouse_down=self.press @mouse_move=self.drag @mouse_up=self.release @mouse_cancel=self.cancel
+            @touch_start=self.touch @touch_move=self.slide @touch_end=self.lift @touch_cancel=self.interrupt>
+            <Rectangle x=50% width={100% + 16px} height=100% fill=TRANSPARENT/>
+            <Ellipse x={(self.progress * 100)%} y=50% anchor=50% width=14px height=14px
+                fill={self.light ? rgb(14,108,139) : rgb(72,217,230)}/>
+            if self.stage == 2 {
+                for cue in self.cues {
+                    <Rectangle x={(cue * 100)%} y=50% anchor=50% width=2px height=11px corner_radius=1
+                        fill={self.light ? rgb(66,74,79) : rgb(216,219,221)}/>
+                }
+            }
+            <Rectangle y=50% width={(self.progress * 100)%} height=4px corner_radius=2
+                fill={self.light ? rgb(14,108,139) : rgb(72,217,230)}/>
+            <Rectangle y=50% width=100% height=4px corner_radius=2
+                fill={self.light ? rgb(209,209,205) : rgb(69,72,77)}/>
+        </Group>
+        <Button id=theme x=100% class="button" width=74px label={self.light ? "Dark" : "Light"} @button_click=self.theme/>
+    </Group>
+    <Group x=50% y={100% - 76px} anchor_y=100% width={@viewport.width > 375 ? 324px : 92%} height=38px>
+        <Button id=bloom class="button" width=31% label="Bloom" @button_click=self.bloom
+            outline={paint: {self.stage == 0 ? rgb(17,169,195) : TRANSPARENT}, width: 1px}/>
+        <Button id=blend class="button" x=50% width=31% label="Wash" @button_click=self.blend
+            outline={paint: {self.stage == 1 ? rgb(17,169,195) : TRANSPARENT}, width: 1px}/>
+        <Button id=lettering class="button" x=100% width=31% label="Lettering" @button_click=self.lettering
+            outline={paint: {self.stage == 2 ? rgb(17,169,195) : TRANSPARENT}, width: 1px}/>
+    </Group>
+    <Confluence id=art width=100% height={100% - 126px} progress={self.progress} light_mode={self.light}
+        portrait={@viewport.width < 760} single={self.stage == 0} hide_lettering={self.stage == 1}/>
+} else {
+    <Text x=50% y=50% width=260px height=60px style={fill: WHITE, font_size: 15px}>This study requires a GPU renderer.</Text>
+}
+<Rectangle width=100% height=100% fill={self.light ? rgb(252,250,245) : BLACK}/>
+
+@settings {
+    @mount: mount
+    @key_down: step
+    .button {
+        height: 38px corner_radius: 19
+        color: {self.light ? rgb(232,230,224) : rgb(27,28,31)}
+        hover_color: {self.light ? rgb(219,218,211) : rgb(42,44,49)}
+        style: {font: "Arial", font_size: 13px, fill: {self.light ? BLACK : WHITE}, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center}
+    }
+}

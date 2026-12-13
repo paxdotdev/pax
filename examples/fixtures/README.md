@@ -62,6 +62,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [space-game](space-game) | Sprites, keyboard and touch controls teaching example |
 | [timeline-playground](timeline-playground) | Declarative timeline units and hierarchy study |
 | [transition-grid](transition-grid) | Transitions, exit handling and reflow teaching example |
+| [watercolor](watercolor) | Scrubbable watercolor blooms and hand-drawn lettering cut through a shader with animated Bézier paths |
 
 ## Architecture, platform and regression fixtures
 

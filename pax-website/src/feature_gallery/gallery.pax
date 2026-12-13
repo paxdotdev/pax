@@ -1,24 +1,17 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
     // Reserve the rail height, including 36px of card insets and 12px of scroller chrome.
-    <Stacker id=gallery_content y=50% anchor_y=50% width=100% autosize=true gutter=30px
-        sizes={self.compact ? [None, Some(645.6px)] : [None, Some(616.8px)]}>
-        <Stacker x=50% width={self.compact ? (100% - 48px) : 88%} autosize=true gutter=18px anchor_x=50%>
-            <Group width=100% autosize=true>
-                ///@reader.h2
-                <Text class="gallery_title" width={self.compact ? 100% : (100% - 150px)}>Simple meets powerful</Text>
-                if !self.compact {
-                    <Button class="gallery_playback" x=100% y=50% @button_click=self.toggle_march>{self.held ? "Resume carousel" : "Pause carousel"}</Button>
-                }
-            </Group>
-            <Text class="editorial_lead" width=100%>Designed for expressiveness, modularity, and creative control, Pax offers a broad and hackable toolkit for making the interface you imagine:</Text>
-            if self.compact {
-                <Button class="gallery_playback" @button_click=self.toggle_march>{self.held ? "Resume carousel" : "Pause carousel"}</Button>
-            }
-        </Stacker>
+    <Stacker id=gallery_content width=100% autosize=true gutter=24px
+        y={self.artwork ? (self.art_top)px : 50%} anchor_y={self.artwork ? 0% : 50%}
+        sizes={FeatureGallery::cell_sizes(self.rail_height)}>
+        <Group width=100% height={self.artwork ? (self.title_height)px : 168px}>
+            // Keep the native heading available to selection, screen readers and the static article.
+            ///@reader.h2
+            <Text class="gallery_title" x=50% y=48% anchor_y=50% width=88% selectable=true>Meet your Creative Toolkit</Text>
+        </Group>
         <Group width=100% height=100%>
-            // Native image alpha composites across both the scroll island and native text.
-            // Keep these outside the horizontal scroller and transparent to hit testing.
+            // The side fades taper into the wash at both ends. Keep them outside
+            // the scroller so they also composite over native card text.
             <NativeImage x=0px y=0px width={self.compact ? 48px : 12%} height=100% url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}
                 fit=ImageFit::Stretch _raycastable=false/>
             <Group x=100% y=0px width={self.compact ? 48px : 12%} height=100%>
@@ -26,7 +19,8 @@
                     _raycastable=false/>
             </Group>
             <MarqueeCarousel width=100% height=100% card_width_px={self.card_width_px} gap_px=24 hover_paused=bind:marquee_hovered
-                touch_paused=bind:marquee_touch_active outer_scroll_y={self.outer_scroll_y} held={self.held} @textbox_input=self.hold_for_edit>
+                touch_paused=bind:marquee_touch_active outer_scroll_y={self.outer_scroll_y} held={self.editing || self.reduced_motion}
+                @textbox_input=self.hold_for_edit @textbox_change=self.finish_edit>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered marquee_touch_active=bind:marquee_touch_active
                     category="COMPOSITION" title="Component stores"
                     summary="Share reactive state throughout a component subtree without passing it through every intermediate component."
@@ -384,21 +378,30 @@
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="metadata"/>
                 </FeatureCard>
             </MarqueeCarousel>
+            // Paint behind the rail. The wet edge may extend into the card gutters,
+            // while the measured cells and native scroll target remain fixed.
+            ///@reader.ignore
+            if self.artwork {
+                <Confluence width=100% height={(self.art_height)px} y={(-24 - self.title_height)px} anchor_y=0%
+                    portrait={self.compact} light_mode={self.light_mode}
+                    progress={self.title_progress}/>
+            }
         </Group>
     </Stacker>
+    // A second sheet keeps the pen's coordinates independent of rail height.
+    // Anchor its far edge to the section, including the space below the cards.
+    ///@reader.ignore
+    if self.artwork {
+        <Wash width=100% y=100% anchor_y=100% height={(self.tail_height)px}
+            light={self.light_mode} portrait={self.compact} clear_at={FeatureGallery::card_bottom(self.rail_height)}
+            progress={self.tail_progress}/>
+    }
     <Rectangle class="site_ink" width=100% height=100%/>
 </Group>
 
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
-    .gallery_playback {
-        width: 126px height: 34px corner_radius: 17.0
-        color: {SiteTheme::surface(self.light_mode)} hover_color: {SiteTheme::raised(self.light_mode)}
-        outline: {paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
-        style: {font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"} font_size: 12px fill: {SiteTheme::paper(self.light_mode)}
-            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
-    }
     .gallery_rule {
         fill: {paint: rgba(252, 249, 242, 32), material: {Material::unlit()}}
     }
@@ -416,10 +419,10 @@
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
             font_size: {self.compact ? 34px : 48px}
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
+            fill: {self.artwork ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Center
+            align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
         }
     }
     .poster {

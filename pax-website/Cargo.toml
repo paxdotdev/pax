@@ -26,7 +26,7 @@ social_image_alt = "Pax logo"
 [features]
 default = ["app"]
 # Embedded headers share the component source without demo cartridges or filters.
-app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:rand", "dep:percent-encoding", "pax-kit/shaders", "pax-kit/3d"]
+app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:percent-encoding", "pax-kit/shaders", "pax-kit/3d"]
 standalone = ["app", "pax-kit/host"]
 
 [dependencies]
@@ -37,6 +37,7 @@ led-oscilloscope = { version = "0.39.2", path = "../examples/led-oscilloscope", 
 pax-kit = { version = "0.39.2", path = "../pax-kit" }
 calculator = { version = "0.39.2", path = "../examples/calculator", default-features = false, optional = true }
 paxflix = { version = "0.39.2", path = "../examples/paxflix", default-features = false, optional = true }
+watercolor = { version = "0.39.2", path = "../examples/fixtures/watercolor", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Window", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event"] }

@@ -1,0 +1,33 @@
+[package]
+name = "watercolor"
+version = "0.39.2"
+edition = "2021"
+publish = false
+default-run = "watercolor"
+
+[package.metadata.pax]
+title = "Pax / Confluence"
+
+[package.metadata.pax.web]
+background_color = "#000000"
+
+[dependencies]
+kurbo = "0.11.1"
+pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["shaders"] }
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+naga = { version = "28.0.0", features = ["wgsl-in"] }
+
+[features]
+default = ["standalone", "designtime"]
+standalone = ["demo", "pax-kit/host"]
+demo = []
+designtime = ["pax-kit/designtime"]
+
+[[bin]]
+name = "watercolor"
+path = "src/main.rs"
+required-features = ["standalone"]
