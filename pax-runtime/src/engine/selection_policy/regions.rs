@@ -111,6 +111,9 @@ pub(super) fn motions(s: &Scene, h: &Host, lead_viewports: f64) -> Vec<Motion> {
     }
     out
 }
+
+const MIN_TWICE_AREA: f64 = 1e-7;
+
 #[derive(Clone, Debug, PartialEq)]
 struct Poly(Vec<Point>);
 fn cross(o: Point, a: Point, b: Point) -> f64 {
@@ -140,7 +143,7 @@ impl Poly {
                 .map(|i| cross(self.0[0], self.0[i], self.0[i + 1]))
                 .sum::<f64>()
                 .abs()
-                > 1e-7
+                > MIN_TWICE_AREA
     }
     fn shifted(&self, v: Vec2) -> Self {
         Self(self.0.iter().map(|p| *p + v).collect())
@@ -195,11 +198,57 @@ impl Poly {
         Self(v)
     }
 }
+
+// Clipping, translation and an axis-aligned sweep preserve rectangles. Once a
+// projected movement is diagonal, keep its exact hull through subsequent hosts.
+#[derive(Clone, Debug)]
+enum Region {
+    Rect(Rect),
+    Polygon(Poly),
+}
+impl Region {
+    fn clipped(&self, clip: Rect) -> Option<Self> {
+        if !clip.is_finite() || !area(clip) {
+            return None;
+        }
+        match self {
+            Self::Rect(r) => {
+                let b = r.intersect(clip);
+                // Poly::valid measures twice the area, in addition to the
+                // minimum width and height checked by Poly::clip.
+                (area(b) && 2. * b.width() * b.height() > MIN_TWICE_AREA).then_some(Self::Rect(b))
+            }
+            Self::Polygon(p) => {
+                let clipped = p.clip(clip);
+                clipped.valid().then_some(Self::Polygon(clipped))
+            }
+        }
+    }
+    fn swept(&self, v: Vec2) -> Self {
+        match self {
+            Self::Rect(r) if v.x == 0. || v.y == 0. => Self::Rect(r.union(*r + v)),
+            Self::Rect(r) => Self::Polygon(Poly::rectangle(*r).swept(v)),
+            Self::Polygon(p) => Self::Polygon(p.swept(v)),
+        }
+    }
+    fn shifted(&self, v: Vec2) -> Self {
+        match self {
+            Self::Rect(r) => Self::Rect(*r + v),
+            Self::Polygon(p) => Self::Polygon(p.shifted(v)),
+        }
+    }
+    fn bbox(&self) -> Rect {
+        match self {
+            Self::Rect(r) => *r,
+            Self::Polygon(p) => p.bbox(),
+        }
+    }
+}
 #[derive(Clone, Debug)]
 struct Zone {
     tier: Tier,
     steps: u8,
-    poly: Poly,
+    region: Region,
 }
 pub(super) struct Plan {
     zones: Vec<Zone>,
@@ -227,21 +276,23 @@ impl Plan {
         let Some(chain) = s.chain(domain) else {
             return plan;
         };
+        if !s.viewport.is_finite() || !area(s.viewport) {
+            return plan;
+        }
         plan.full_aperture = full_aperture_size(s.viewport, &chain);
         let mut zones = vec![Zone {
             tier: Tier::Visible,
             steps: 0,
-            poly: Poly::rectangle(s.viewport),
+            region: Region::Rect(s.viewport),
         }];
         for h in &chain {
             let aperture = h.clip.map_or(h.bounds, |clip| h.bounds.intersect(clip));
             let moves = motions(s, h, lead_viewports);
             let mut next = Vec::new();
             for z in zones {
-                let poly = z.poly.clip(aperture);
-                if !poly.valid() {
+                let Some(region) = z.region.clipped(aperture) else {
                     continue;
-                }
+                };
                 if z.steps < 2 && z.tier.near() {
                     for m in &moves {
                         if z.steps > 0 && !m.tier.near() {
@@ -258,11 +309,11 @@ impl Plan {
                         next.push(Zone {
                             tier,
                             steps: if initial_lead { 2 } else { z.steps + 1 },
-                            poly: poly.swept(m.vector),
+                            region: region.swept(m.vector),
                         });
                     }
                 }
-                next.push(Zone { poly, ..z });
+                next.push(Zone { region, ..z });
             }
             zones = next;
         }
@@ -303,8 +354,8 @@ impl Plan {
         }
         zones.sort_by_key(|z| z.tier);
         for mut z in zones {
-            z.poly = z.poly.shifted(bias);
-            let b = z.poly.bbox();
+            z.region = z.region.shifted(bias);
+            let b = z.region.bbox();
             if z.tier == Tier::Visible {
                 plan.origin = b;
                 plan.visible = Some(b);
@@ -370,7 +421,7 @@ impl Plan {
         let mut tier = self
             .zones
             .iter()
-            .find(|z| z.poly.clip(r).valid())
+            .find(|z| z.region.clipped(r).is_some())
             .map_or(Tier::Remote, |z| z.tier);
         if tier > Tier::Leading
             && self
@@ -381,5 +432,71 @@ impl Plan {
             tier = Tier::Leading
         }
         tier
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn axis_sweeps_through_nested_clips_match_polygon_intersections() {
+        let viewport = rect([0., 0., 100., 80.]);
+        let clip = rect([10., -24., 90., 100.]);
+        let bias = Vec2::new(0.25, -8.);
+        for dy in [-48., 48.] {
+            for dx in [-75., 75.] {
+                let v = Vec2::new(0., dy);
+                let h = Vec2::new(dx, 0.);
+                let region = Region::Rect(viewport)
+                    .swept(v)
+                    .clipped(clip)
+                    .unwrap()
+                    .swept(h)
+                    .shifted(bias);
+                let poly = Poly::rectangle(viewport)
+                    .swept(v)
+                    .clip(clip)
+                    .swept(h)
+                    .shifted(bias);
+                assert!(matches!(region, Region::Rect(_)));
+                assert_eq!(region.bbox(), poly.bbox());
+                for x in [-40., 10., 60., 90., 120.] {
+                    for y in [-32., -16., 0., 72., 96.] {
+                        let r = rect([x, y, x + 8., y + 8.]) + bias;
+                        assert_eq!(region.clipped(r).is_some(), poly.clip(r).valid());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rectangle_clipping_keeps_both_tolerances() {
+        let viewport = rect([0., 0., 10., 10.]);
+        let region = Region::Rect(viewport);
+        let poly = Poly::rectangle(viewport);
+        for r in [
+            rect([10., 0., 12., 1.]),
+            rect([0., 0., 1e-7, 10.]),
+            rect([0., 0., 1e-4, 1e-4]),
+            rect([0., 0., 1e-3, 1e-4]),
+            rect([f64::NAN, 0., 2., 2.]),
+        ] {
+            assert_eq!(region.clipped(r).is_some(), poly.clip(r).valid());
+        }
+    }
+
+    #[test]
+    fn diagonal_then_axis_sweep_keeps_the_missing_corner() {
+        let r = rect([0., 0., 10., 10.]);
+        let diagonal = Vec2::new(30., 15.);
+        let vertical = Vec2::new(0., 5.);
+        let region = Region::Rect(r).swept(diagonal).swept(vertical);
+        let poly = Poly::rectangle(r).swept(diagonal).swept(vertical);
+        assert!(matches!(region, Region::Polygon(_)));
+        for probe in [rect([37., 0., 39., 2.]), rect([37., 20., 39., 22.])] {
+            assert_eq!(region.clipped(probe).is_some(), poly.clip(probe).valid());
+        }
     }
 }

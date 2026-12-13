@@ -268,7 +268,7 @@ impl PropertyTable {
     }
 
     pub(crate) fn has_value_type<T: PropertyValue>(&self, id: PropertyId) -> bool {
-        self.with_property_data(id, |data| data.typed_data.is::<TypedPropertyData<T>>())
+        self.read_metadata(id, |data| data.typed_data.is::<TypedPropertyData<T>>())
     }
 
     // Main function to get access to a value inside of a property.
@@ -495,9 +495,19 @@ impl PropertyTable {
         return_value
     }
 
-    // Dirtiness and dependency notifications contain only IDs and weak queues.
-    // Keep their updates in the slot. Evaluators, typed values and their destructors
-    // must still run outside the table borrow.
+    // Inspect metadata in place. Release the table borrow before following
+    // edges, running evaluators or cloning and dropping user values.
+    fn read_metadata<R>(&self, id: PropertyId, read: impl FnOnce(&PropertyData) -> R) -> R {
+        let slots = self.property_map.borrow();
+        read(
+            slots[id]
+                .data
+                .as_ref()
+                .expect("property data should not have already been taken"),
+        )
+    }
+
+    // Dependency edges and invalidation notifications contain only IDs and weak queues.
     pub(super) fn with_invalidation_metadata<R>(
         &self,
         id: PropertyId,
@@ -678,7 +688,7 @@ impl PropertyTable {
     ) {
         let literal = matches!(binding, PropertyType::Literal);
         self.disconnect_inbound(id);
-        let was_cutoff = self.with_property_data_mut(id, |data| {
+        let (was_cutoff, publishes) = self.with_property_data_mut(id, |data| {
             let was_cutoff = data.cutoff_settler.is_some();
             data.inbound.clear();
             data.inbound.extend(dependencies.iter().map(|p| p.get_id()));
@@ -691,7 +701,7 @@ impl PropertyTable {
             let typed = data.typed_data::<T>();
             typed.value = value;
             typed.property_type = binding;
-            was_cutoff
+            (was_cutoff, typed.publisher.is_some())
         });
         self.reconnect_replacement::<T>(id, false, was_cutoff);
         #[cfg(debug_assertions)]
@@ -707,7 +717,7 @@ impl PropertyTable {
         if let Some(name) = name {
             self.set_diagnostic_name(id, name);
         }
-        if literal {
+        if literal && publishes {
             self.publish_stored::<T>(id);
         }
     }
@@ -853,21 +863,24 @@ impl PropertyTable {
                 if cutoff_evaluation != CutoffEvaluation::Suppressed {
                     typed_data.value = new_value;
                 }
+                // Local-only slots have no snapshot to publish. Check while the
+                // value is already borrowed, before traversing outbound edges.
+                typed_data.publisher.is_some()
             });
 
-            // Queued work holds an ID. Its evaluator or cutoff predicate can drop
-            // the last owner and reuse the slot before returning.
-            if committed.is_none() {
+            // Even an ID-only evaluation must not commit into a slot reused
+            // by its evaluator or cutoff predicate.
+            let Some(publishes) = committed else {
                 return if cutoff.is_some() {
                     CutoffEvaluation::Suppressed
                 } else {
                     CutoffEvaluation::NotCutoff
                 };
-            }
+            };
             if cutoff_evaluation == CutoffEvaluation::Propagated {
                 self.dirtify_outbound(id);
             }
-            if cutoff_evaluation != CutoffEvaluation::Suppressed {
+            if publishes && cutoff_evaluation != CutoffEvaluation::Suppressed {
                 self.publish_stored::<T>(id);
             }
             cutoff_evaluation
@@ -1029,7 +1042,7 @@ impl PropertyTable {
             if !self.is_registered_effect(id) {
                 continue;
             }
-            let dirty = self.with_property_data(id, |property_data| property_data.dirty);
+            let dirty = self.is_dirty(id);
             if !self.work_enabled(id) {
                 continue;
             }
@@ -1091,7 +1104,7 @@ impl PropertyTable {
             if !self.work_enabled(id) {
                 continue;
             }
-            let dirty = self.with_property_data(id, |property_data| property_data.dirty);
+            let dirty = self.is_dirty(id);
             if dirty {
                 let effect_name = self.debug_name_for_diagnostics(id);
                 self.update_value::<()>(id);
@@ -1207,7 +1220,7 @@ impl PropertyTable {
     }
 
     pub(crate) fn enqueue_cutoff(&self, id: PropertyId) {
-        let (owner, listener, presentation_only) = self.with_property_data(id, |data| {
+        let (owner, listener, presentation_only) = self.read_metadata(id, |data| {
             (
                 data.owner_graph.map(NonZeroU64::get),
                 data.presentation_listener,
@@ -1254,22 +1267,18 @@ impl PropertyTable {
     }
 
     pub(crate) fn is_cutoff(&self, id: PropertyId) -> bool {
-        self.with_property_data(id, |data| data.cutoff_settler.is_some())
+        self.read_metadata(id, |data| data.cutoff_settler.is_some())
     }
 
     fn is_dirty(&self, id: PropertyId) -> bool {
-        self.property_map.borrow()[id]
-            .data
-            .as_ref()
-            .expect("property data should not have already been taken")
-            .dirty
+        self.read_metadata(id, |data| data.dirty)
     }
 
     fn cutoff_settler(
         &self,
         id: PropertyId,
     ) -> Rc<dyn Fn(&PropertyTable, PropertyId) -> CutoffEvaluation> {
-        self.with_property_data(id, |data| {
+        self.read_metadata(id, |data| {
             data.cutoff_settler
                 .as_ref()
                 .expect("queued cutoff property must have a settler")

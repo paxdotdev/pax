@@ -448,7 +448,7 @@ impl OcclusionTopology {
         let mut lookup = previous.ordered_lookup();
         // Keep existing keys whenever the intervening run fits. After exhausting
         // a gap, spread that neighborhood out to accommodate future insertions.
-        const REBALANCE_SPACING: i64 = 256;
+        const RUN_SPACING: i64 = 128;
         let mut start = 0;
         let mut left = -1_i64;
         let len = self.order.len();
@@ -457,7 +457,7 @@ impl OcclusionTopology {
             len as u64 <= end as u64,
             "scene exceeds the paint order range"
         );
-        let mut rebalance = false;
+        let mut displaced = None;
         for i in 0..=len {
             let right = if i == len {
                 end
@@ -465,10 +465,10 @@ impl OcclusionTopology {
                 let key = i64::from(old.z_index);
                 let slots = (i - start + 1) as i64;
                 if key - left < slots || end - key < (len - i) as i64 {
-                    rebalance = true;
+                    displaced.get_or_insert(i);
                     continue;
                 }
-                if rebalance && key - left < slots * REBALANCE_SPACING {
+                if displaced.is_some() && key - left < slots * 4 * RUN_SPACING {
                     continue;
                 }
                 self.order[i].1.z_index = old.z_index;
@@ -476,16 +476,46 @@ impl OcclusionTopology {
             } else {
                 continue;
             };
-            // Keep ordinary scenes in a compact numerical range even when the
-            // right boundary is the end of the entire i32 domain.
-            let step = ((right - left) / (i - start + 1) as i64).min(4 * REBALANCE_SPACING);
-            for (_, order) in &mut self.order[start..i] {
-                left += step;
-                order.z_index = left as i32;
+            if start < i {
+                let slots = (i - start + 1) as i64;
+                let limit = if i < len {
+                    RUN_SPACING
+                } else {
+                    8 * RUN_SPACING
+                };
+                let step = ((right - left) / slots).min(limit);
+                let mut spare = right - left - slots * step;
+                if i == len {
+                    // There is no right anchor. Keep the range compact and
+                    // reserve at most one extra run if a gap was exhausted.
+                    spare = if displaced.is_some() {
+                        spare.min(slots * step)
+                    } else {
+                        0
+                    };
+                }
+                // Staged children normally prepend in paint order. A packed
+                // run on the left suggests they are appending instead. Leave
+                // the spare space on that growing edge, before any survivors
+                // displaced by the insertion. This only affects future churn.
+                let growing_right =
+                    start >= 2 && left - i64::from(self.order[start - 2].1.z_index) <= RUN_SPACING;
+                let gap = if growing_right {
+                    displaced.unwrap_or(i)
+                } else {
+                    start
+                };
+                for index in start..i {
+                    if index == gap {
+                        left += spare;
+                    }
+                    left += step;
+                    self.order[index].1.z_index = left as i32;
+                }
             }
             left = right;
             start = i + 1;
-            rebalance = false;
+            displaced = None;
         }
     }
 

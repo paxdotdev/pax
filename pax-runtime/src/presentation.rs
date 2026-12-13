@@ -26,7 +26,8 @@ pub(crate) fn bind_move_geometry(
     node: &Rc<ExpandedNode>,
     context: &Rc<RuntimeContext>,
     target: LocalProperty<MoveGeometry>,
-) -> LocalProperty<MoveGeometry> {
+    output: &LocalProperty<MoveGeometry>,
+) {
     let origin = node.move_origin.clone();
     let progress = node.move_progress.clone();
     let bounds = node.layout_bounds.clone();
@@ -38,7 +39,7 @@ pub(crate) fn bind_move_geometry(
     ];
     let weak_node = Rc::downgrade(node);
     let weak_context = Rc::downgrade(context);
-    LocalProperty::computed(
+    output.replace_with_computed(
         move || {
             let target = target.get();
             let Some(origin) = origin.get() else {
@@ -83,7 +84,8 @@ pub(crate) fn bind_move_geometry(
             })
         },
         &deps,
-    )
+        None,
+    );
 }
 
 fn node_is_flying(node: &Weak<ExpandedNode>) -> bool {
@@ -923,4 +925,54 @@ fn authored_ancestry_mounted(node: &Rc<ExpandedNode>) -> bool {
         );
     }
     true
+}
+
+#[test]
+fn geometry_handles_follow_parent_and_transform_changes_without_a_tick() {
+    use crate::api::{Size, Transform2D};
+    use pax_runtime_api::properties::property_has_direct_outbound;
+
+    let (_engine, _, source, destination, _) = crate::node_query::tests::flight_fixture();
+    let node = source.resolve().unwrap().0;
+    let parent = destination.resolve().unwrap().0;
+    let local = node.local_transform_and_bounds.clone();
+    let world = node.transform_and_bounds.clone();
+    let common = node.get_common_properties();
+    let extra = common.borrow().transform.clone();
+    common.borrow().width.set(Some(Size::Percent(50.into())));
+    let original = world.get();
+    #[cfg(feature = "3d")]
+    let inherits_from_destination = || {
+        property_has_direct_outbound(
+            &parent.opaque_mesh_content_allowed().untyped(),
+            &node.opaque_mesh_content_allowed().untyped(),
+        )
+    };
+
+    source.move_to_append_child(&destination).unwrap();
+    assert!(property_has_direct_outbound(
+        &extra.untyped(),
+        &local.untyped()
+    ));
+    #[cfg(feature = "3d")]
+    assert!(inherits_from_destination());
+    assert_eq!(world.get().bounds.0, 90.);
+    extra.set(Some(Transform2D::translate(
+        Size::Pixels(7.into()),
+        Size::ZERO(),
+    )));
+    assert_eq!(local.get().transform.coeffs()[4], 7.);
+    assert_eq!(world.get().transform.coeffs()[4], 7.);
+    parent
+        .get_common_properties()
+        .borrow()
+        .width
+        .set(Some(Size::Pixels(240.into())));
+    assert_eq!(world.get().bounds.0, 120.);
+
+    source.move_to_home().unwrap();
+    #[cfg(feature = "3d")]
+    assert!(!inherits_from_destination());
+    extra.set(None);
+    assert_eq!(world.get(), original);
 }

@@ -1093,6 +1093,53 @@ fn a_selected_first_draw_gets_one_turn_ahead_of_deferred_offscreen_repaints() {
 }
 
 #[test]
+fn loader_can_finish_one_repaint_without_consuming_the_incoming_turn() {
+    let mut engine = engine();
+    engine.tick();
+    engine.runtime_context.layer_count.set(4);
+    let mut renderer = RecordingRenderer::default();
+    engine.render(&mut renderer);
+    renderer.cached = true;
+    renderer
+        .priorities
+        .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+    renderer.priorities.insert(2, 4);
+    renderer.priorities.insert(3, 5);
+    let mut state = surface_work::RenderWorkState::default();
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    for (epoch, loading) in [(1, true), (2, true), (3, false)] {
+        state.begin(epoch);
+        state.set_incoming_surface_selected(true);
+        state.set_loader_repaint_enabled(loading);
+        renderer.events.clear();
+        renderer.jobs.push(replay_job(1));
+        renderer.retained_submissions = vec![2, 3];
+        if epoch == 2 {
+            // A dirty visible layer has the same precedence as a retained
+            // visible submission. Its repaint earns a preparation turn.
+            renderer.ordinary_priorities.insert(0, 0);
+            engine.runtime_context.set_canvas_dirty(0);
+        } else {
+            renderer.retained_submissions.push(0);
+        }
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        assert_eq!(renderer.events, [("submit", 0)]);
+        let optional =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        if epoch == 2 {
+            // The repaint used the preparation turn after a visible draw.
+            // Preserve its publication opportunity before extending the fence.
+            assert!(optional.pending && !optional.visible_pending);
+            assert_eq!(renderer.events, [("submit", 0), ("submit", 2)]);
+            state.begin(epoch);
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        }
+        let order = if loading { [0, 2, 1, 3] } else { [0, 1, 2, 3] };
+        assert_eq!(renderer.events, order.map(|layer| ("submit", layer)));
+    }
+}
+
+#[test]
 fn preferred_optional_initialization_can_use_the_remaining_slice_for_first_draw() {
     let mut engine = engine();
     engine.tick();

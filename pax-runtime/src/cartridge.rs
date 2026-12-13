@@ -449,19 +449,27 @@ fn collect_selector_layer_blocks(
 fn append_prepared_settings(
     columns: &mut RuntimeResolvedPropertyColumns,
     prepared: &RuntimeResolvedPropertyColumns,
-    source: &RuntimeSettingsSource,
-    source_stack: Option<&Rc<RuntimePropertiesStackFrame>>,
+    imported: Option<&RuntimeSettingsLayer>,
 ) {
     for (name, entries) in prepared {
-        columns
+        // Most columns have a single large entry. Allocate for the matches
+        // we know about and attach the provider only to matching selectors.
+        let column = columns
             .entry(name.clone())
-            .or_default()
-            .extend(entries.iter().map(|entry| {
-                let mut entry = entry.clone();
-                entry.source = source.clone();
-                entry.source_stack = source_stack.cloned();
-                entry
+            .or_insert_with(|| Vec::with_capacity(entries.len()));
+        if let Some(layer) = imported {
+            column.extend(entries.iter().map(|entry| RuntimeResolvedPropertyEntry {
+                transition: layer.transition.clone(),
+                source: RuntimeSettingsSource::ImportedLayer {
+                    provider_id: layer.provider_id,
+                    provider_type_id: layer.provider_type_id.clone(),
+                },
+                source_stack: Some(Rc::clone(&layer.provider_stack)),
+                definition: Rc::clone(&entry.definition),
             }));
+        } else {
+            column.extend_from_slice(entries);
+        }
     }
 }
 
@@ -470,8 +478,7 @@ fn append_selector_layer_entries(
     tnd: &TemplateNodeDefinition,
     classes: &[String],
     settings_block: Option<&PreparedRuntimeSettings>,
-    source: RuntimeSettingsSource,
-    source_stack: Option<Rc<RuntimePropertiesStackFrame>>,
+    imported: Option<&RuntimeSettingsLayer>,
 ) {
     let Some(settings_block) = settings_block else {
         return;
@@ -484,38 +491,23 @@ fn append_selector_layer_entries(
         if matches!(selector, pax_manifest::SelectorExpr::Type(_))
             && tnd.selector_info.matches(&tnd.type_id, selector)
         {
-            append_prepared_settings(
-                columns,
-                settings_value.columns(),
-                &source,
-                source_stack.as_ref(),
-            );
+            append_prepared_settings(columns, settings_value.columns(), imported);
         }
     }
 
     for class in classes {
-        let selector = pax_manifest::SelectorExpr::Class(class.clone());
         for settings_value in selector_blocks {
-            if settings_value.selector == selector {
-                append_prepared_settings(
-                    columns,
-                    settings_value.columns(),
-                    &source,
-                    source_stack.as_ref(),
-                );
+            if matches!(&settings_value.selector, pax_manifest::SelectorExpr::Class(name) if name == class)
+            {
+                append_prepared_settings(columns, settings_value.columns(), imported);
             }
         }
     }
     if let Some(id) = &tnd.selector_info.id {
-        let selector = pax_manifest::SelectorExpr::Id(id.token_value.clone());
         for settings_value in selector_blocks {
-            if settings_value.selector == selector {
-                append_prepared_settings(
-                    columns,
-                    settings_value.columns(),
-                    &source,
-                    source_stack.as_ref(),
-                );
+            if matches!(&settings_value.selector, pax_manifest::SelectorExpr::Id(name) if name == &id.token_value)
+            {
+                append_prepared_settings(columns, settings_value.columns(), imported);
             }
         }
     }
@@ -603,32 +595,20 @@ fn resolve_runtime_settings_with_prepared_inline(
         tnd,
         classes,
         containing_component_settings.as_ref(),
-        RuntimeSettingsSource::ComponentSettings,
         None,
     );
     for layer in imported_layers {
-        let mut imported_columns = BTreeMap::new();
         append_selector_layer_entries(
-            &mut imported_columns,
+            &mut columns,
             tnd,
             classes,
             Some(&layer.settings),
-            RuntimeSettingsSource::ImportedLayer {
-                provider_id: layer.provider_id,
-                provider_type_id: layer.provider_type_id.clone(),
-            },
-            Some(Rc::clone(&layer.provider_stack)),
+            Some(layer),
         );
-        for (name, mut entries) in imported_columns {
-            for entry in &mut entries {
-                entry.transition = layer.transition.clone();
-            }
-            columns.entry(name).or_default().extend(entries);
-        }
     }
     timelines.append(&mut columns, classes, transition_classes);
     if let Some(prepared) = prepared_inline {
-        append_prepared_settings(&mut columns, prepared, &RuntimeSettingsSource::Inline, None);
+        append_prepared_settings(&mut columns, prepared, None);
     } else {
         if let Some(inline_settings) = &tnd.settings {
             append_setting_elements(
@@ -2297,7 +2277,6 @@ where
                 }
             }
             let cloned_ast = info.expression.clone();
-            let expression_label = cloned_ast.to_string();
             let property_name = name.to_string();
             LocalProperty::computed_with_name(
                 move || {
@@ -2307,7 +2286,7 @@ where
                             .unwrap_or_else(|error| {
                                 log::warn!(
                                     "Failed to compute {property_name} expression {}: {}",
-                                    expression_label,
+                                    cloned_ast,
                                     error
                                 );
                                 Default::default()
@@ -2380,8 +2359,9 @@ where
 fn axis_component_value(
     value: PaxValue,
     axis_index: usize,
-    position: bool,
+    name: &str,
 ) -> Result<PaxValue, String> {
+    let position = matches!(name, "x" | "y" | "z");
     match value {
         PaxValue::Vec(values) => {
             if position {
@@ -2405,7 +2385,7 @@ fn axis_component_value(
             Ok(values[axis_index].clone())
         }
         PaxValue::Option(value) => match *value {
-            Some(value) => axis_component_value(value, axis_index, position),
+            Some(value) => axis_component_value(value, axis_index, name),
             None => Ok(PaxValue::Option(Box::new(None))),
         },
         _ if position => {
@@ -2423,7 +2403,7 @@ fn coerce_axis_component<T>(
 where
     T: CoercionRules + PropertyValue,
 {
-    axis_component_value(value, axis_index, matches!(name, "x" | "y" | "z"))
+    axis_component_value(value, axis_index, name)
         .and_then(Option::<T>::try_coerce)
         .map_err(|err| {
             let error = format!("failed to coerce axis {axis_index} for {name}: {err}");
@@ -2712,10 +2692,10 @@ where
     for entry in entries {
         let previous_property = layered_property.clone();
         let source_stack = entry.source_stack.as_ref().unwrap_or(stack);
-        // Literal values never read @base. In particular, a grouped literal
-        // retains its evaluation scope for each axis, so creating a fallback
-        // here would keep two otherwise unused properties alive per axis.
-        let stack_with_base = if matches!(entry.value, ValueDefinition::LiteralValue(_)) {
+        // A computed axis retains its evaluation scope. Avoid retaining a
+        // fallback property and its predecessor when the expression cannot
+        // read @base. Timelines can still use it as an implicit start.
+        let stack_with_base = if !component_value_needs_base(&entry.value) {
             Rc::clone(source_stack)
         } else {
             stack_with_optional_base_or(
@@ -3948,7 +3928,6 @@ where
             }
             let cloned_stack = stack.clone();
             let cloned_ast = info.expression.clone();
-            let expression_label = cloned_ast.to_string();
             let property_name = name.to_string();
             LocalProperty::computed_with_name(
                 move || {
@@ -3958,7 +3937,7 @@ where
                             .unwrap_or_else(|error| {
                                 log::warn!(
                                     "Failed to compute {property_name} expression {}: {}",
-                                    expression_label,
+                                    cloned_ast,
                                     error
                                 );
                                 Default::default()
@@ -5073,6 +5052,27 @@ mod base_symbol_tests {
     }
 
     #[test]
+    fn independent_common_expression_does_not_retain_a_fallback_graph() {
+        use pax_runtime_api::properties::property_table_total_properties_count as count;
+        let offset = LocalProperty::new(Size::Pixels(10.into()));
+        let stack = RuntimePropertiesStackFrame::new(HashMap::from([(
+            "offset".to_string(),
+            Variable::new_from_typed_property(offset.clone()),
+        )]));
+        let columns = columns_for("x", vec![entry(expression("offset + 5px"))]);
+        let before = count();
+        let x = super::resolve_property::<Size>("x", &columns, &stack);
+        assert_eq!(
+            count(),
+            before + 1,
+            "only the expression should be retained"
+        );
+        assert_eq!(x.get().unwrap().get_pixels(100.), 15.);
+        offset.set(Size::Pixels(20.into()));
+        assert_eq!(x.get().unwrap().get_pixels(100.), 25.);
+    }
+
+    #[test]
     fn base_symbol_tracks_reactive_previous_layers() {
         let offset = LocalProperty::new(Size::Pixels(Numeric::F64(10.0)));
         let stack = RuntimePropertiesStackFrame::new(HashMap::from([(
@@ -5647,6 +5647,41 @@ pub fn create_new_common_properties(
     )
 }
 
+// A single inline scalar has no previous layer, helper call or reactive inputs.
+// Keep failed coercions on the ordinary path for its diagnostics and timing.
+fn inline_common_scalar<T: CoercionRules + PropertyValue>(
+    name: &str,
+    entries: &[RuntimeResolvedPropertyEntry],
+) -> Option<T> {
+    let [entry] = entries else {
+        return None;
+    };
+    if !matches!(entry.source, RuntimeSettingsSource::Inline)
+        || entry.condition.is_some()
+        || entry.transition.is_some()
+    {
+        return None;
+    }
+    let ValueDefinition::LiteralValue(value) = &entry.value else {
+        return None;
+    };
+    if !matches!(
+        value,
+        PaxValue::Bool(_)
+            | PaxValue::Numeric(_)
+            | PaxValue::Size(_)
+            | PaxValue::Percent(_)
+            | PaxValue::Rotation(_)
+    ) {
+        return None;
+    }
+    let value = match entry.axis_index {
+        Some(axis) => axis_component_value(value.clone(), axis, name).ok()?,
+        None => value.clone(),
+    };
+    Option::<T>::try_coerce(value).ok().flatten()
+}
+
 fn bind_common_setting<T: CoercionRules + PropertyValue + ToPaxValue>(
     output: &LocalProperty<Option<T>>,
     name: &str,
@@ -5657,8 +5692,16 @@ fn bind_common_setting<T: CoercionRules + PropertyValue + ToPaxValue>(
 ) {
     // An absent column leaves a fresh slot at None. Empty columns are explicit
     // resets, and conditional definitions still need their reactive bindings.
-    if mode != CommonPropertiesBindMode::Existing && !columns.contains_key(name) {
+    let entries = columns.get(name);
+    if mode != CommonPropertiesBindMode::Existing && entries.is_none() {
         return;
+    }
+    let entries = entries.map(Vec::as_slice).unwrap_or_default();
+    if mode == CommonPropertiesBindMode::FreshDefaults {
+        if let Some(value) = inline_common_scalar(name, entries) {
+            output.replace_with_literal(Some(value), Some(name));
+            return;
+        }
     }
     let target = resolve_property(name, columns, stack);
     let fallback = common_property_base_fallback::<T>(name);
@@ -5683,7 +5726,7 @@ fn bind_common_setting<T: CoercionRules + PropertyValue + ToPaxValue>(
         output,
         target,
         &format!("common:{name}"),
-        columns.get(name).map(Vec::as_slice).unwrap_or_default(),
+        entries,
         stack,
         node,
         move |from, to, t| match (from, to) {
@@ -5713,7 +5756,7 @@ fn update_common_properties(
         "{}",
         pax_manifest::capabilities::REQUIRES_3D,
     );
-    if mode != CommonPropertiesBindMode::Patch || property_columns.contains_key("id") {
+    if mode == CommonPropertiesBindMode::Existing || property_columns.contains_key("id") {
         cp.id.replace_with(create_id_property(property_columns));
     }
     bind_common_setting(&cp.x, "x", property_columns, stack_frame, node, mode);

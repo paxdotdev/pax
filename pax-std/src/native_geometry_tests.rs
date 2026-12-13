@@ -925,6 +925,42 @@ fn image_placement_and_source_changes_redraw_without_reloading_for_motion() {
 }
 
 #[test]
+fn image_paint_changes_preserve_coverage_but_moving_the_image_changes_the_mask() {
+    use crate::media::image::{Image, ImageFit, ImageInstance, ImageSource};
+    let image = Image::default();
+    let mut group = args(Group::default(), CommonProperties::default());
+    group.children = Some(RefCell::new(vec![
+        ImageInstance::instantiate(args(image.clone(), child_common())),
+        TextInstance::instantiate(args(Text::default(), child_common())),
+    ]));
+    let fixture = Fixture::mount(GroupInstance::instantiate(group));
+    let canvas = fixture.node.children.get()[0].clone();
+    let native = fixture.node.children.get()[1].clone();
+    let hash = || {
+        fixture.context.drain_node_effects();
+        pax_runtime::engine::occlusion::update_node_occlusion(&fixture._root, &fixture.context);
+        native.native_mask_hash.get()
+    };
+    let original = hash();
+    assert_ne!(original, 0);
+    fixture.context.clear_canvas_node_dirty(&canvas.id);
+    image.source.set(ImageSource::Data(1, 1, vec![255; 4]));
+    assert_eq!(hash(), original);
+    assert!(fixture.context.is_canvas_node_dirty(&canvas.id));
+    fixture.context.clear_canvas_node_dirty(&canvas.id);
+    image.fit.set(ImageFit::Paint);
+    assert_eq!(hash(), original);
+    assert!(fixture.context.is_canvas_node_dirty(&canvas.id));
+    let x = canvas.get_common_properties().borrow().x.clone();
+    assert!(!pax_runtime::api::properties::property_has_direct_outbound(
+        &x.untyped(),
+        &canvas.occlusion_listener.untyped()
+    ));
+    x.set(Some(Size::Pixels(10.into())));
+    assert_ne!(hash(), original);
+}
+
+#[test]
 fn retained_rectangle_coverage_tracks_nested_radius_edits_and_replacement() {
     use crate::drawing::rectangle::CornerRadii;
     let radii = CornerRadii::radii(0.into(), 0.into(), 0.into(), 0.into());

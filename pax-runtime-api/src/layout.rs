@@ -290,6 +290,31 @@ pub struct CommonProperties {
     pub _suspended: LocalProperty<Option<bool>>,
 }
 
+// Scope construction and slot identity must agree even when a component
+// shadows a common name. Destructuring makes additions to the struct exhaustive.
+macro_rules! common_scope {
+    ($($(#[$attr:meta])* $field:ident,)*) => {
+        // Exposes common properties as PAXEL variables for generated scopes.
+        pub fn retrieve_property_scope(&self) -> HashMap<String, Variable> {
+            let Self { $($(#[$attr])* $field,)* } = self;
+            HashMap::from([$(
+                $(#[$attr])*
+                (stringify!($field).to_owned(), Variable::new_from_common_property($field.clone())),
+            )*])
+        }
+
+        /// Checks a merged scope entry without constructing another variable map.
+        #[doc(hidden)]
+        pub fn is_common_slot(&self, name: &str, variable: &Variable) -> bool {
+            let slot = match name {
+                $($(#[$attr])* stringify!($field) => self.$field.untyped(),)*
+                _ => return false,
+            };
+            slot.get_id() == variable.get_untyped_property().get_id()
+        }
+    };
+}
+
 impl CommonProperties {
     // Returns default Rust expressions for compiler-generated common-property initialization.
     pub fn get_default_properties_literal() -> Vec<(String, String)> {
@@ -328,138 +353,33 @@ impl CommonProperties {
             .collect()
     }
 
-    // Exposes common properties as PAXEL variables for generated scopes.
-    pub fn retrieve_property_scope(&self) -> HashMap<String, Variable> {
-        let CommonProperties {
-            id,
-            x,
-            y,
-            padding_x,
-            padding_y,
-            width,
-            height,
-            anchor_x,
-            anchor_y,
-            scale_x,
-            scale_y,
-            skew_x,
-            skew_y,
-            rotate,
-            #[cfg(feature = "3d")]
-            rotate_x,
-            #[cfg(feature = "3d")]
-            rotate_y,
-            z,
-            transform,
-            opacity,
-            layout_role,
-            wheel_events,
-            unclippable,
-            _raycastable,
-            _suspended,
-            // NOTE: remember to add an entry to the hashmap bellow as well
-        } = self;
-
-        HashMap::from([
-            (
-                "id".to_string(),
-                Variable::new_from_common_property(id.clone()),
-            ),
-            (
-                "x".to_string(),
-                Variable::new_from_common_property(x.clone()),
-            ),
-            (
-                "y".to_string(),
-                Variable::new_from_common_property(y.clone()),
-            ),
-            (
-                "padding_x".to_string(),
-                Variable::new_from_common_property(padding_x.clone()),
-            ),
-            (
-                "padding_y".to_string(),
-                Variable::new_from_common_property(padding_y.clone()),
-            ),
-            (
-                "scale_x".to_string(),
-                Variable::new_from_common_property(scale_x.clone()),
-            ),
-            (
-                "scale_y".to_string(),
-                Variable::new_from_common_property(scale_y.clone()),
-            ),
-            (
-                "skew_x".to_string(),
-                Variable::new_from_common_property(skew_x.clone()),
-            ),
-            (
-                "skew_y".to_string(),
-                Variable::new_from_common_property(skew_y.clone()),
-            ),
-            (
-                "rotate".to_string(),
-                Variable::new_from_common_property(rotate.clone()),
-            ),
-            #[cfg(feature = "3d")]
-            (
-                "rotate_x".to_string(),
-                Variable::new_from_common_property(rotate_x.clone()),
-            ),
-            #[cfg(feature = "3d")]
-            (
-                "rotate_y".to_string(),
-                Variable::new_from_common_property(rotate_y.clone()),
-            ),
-            (
-                "z".to_string(),
-                Variable::new_from_common_property(z.clone()),
-            ),
-            (
-                "anchor_x".to_string(),
-                Variable::new_from_common_property(anchor_x.clone()),
-            ),
-            (
-                "anchor_y".to_string(),
-                Variable::new_from_common_property(anchor_y.clone()),
-            ),
-            (
-                "transform".to_string(),
-                Variable::new_from_common_property(transform.clone()),
-            ),
-            (
-                "opacity".to_string(),
-                Variable::new_from_common_property(opacity.clone()),
-            ),
-            (
-                "layout_role".to_string(),
-                Variable::new_from_common_property(layout_role.clone()),
-            ),
-            (
-                "wheel_events".to_string(),
-                Variable::new_from_common_property(wheel_events.clone()),
-            ),
-            (
-                "width".to_string(),
-                Variable::new_from_common_property(width.clone()),
-            ),
-            (
-                "height".to_string(),
-                Variable::new_from_common_property(height.clone()),
-            ),
-            (
-                "unclippable".to_string(),
-                Variable::new_from_common_property(unclippable.clone()),
-            ),
-            (
-                "_raycastable".to_string(),
-                Variable::new_from_common_property(_raycastable.clone()),
-            ),
-            (
-                "_suspended".to_string(),
-                Variable::new_from_common_property(_suspended.clone()),
-            ),
-        ])
+    common_scope! {
+        id,
+        x,
+        y,
+        padding_x,
+        padding_y,
+        width,
+        height,
+        anchor_x,
+        anchor_y,
+        scale_x,
+        scale_y,
+        skew_x,
+        skew_y,
+        rotate,
+        #[cfg(feature = "3d")]
+        rotate_x,
+        #[cfg(feature = "3d")]
+        rotate_y,
+        z,
+        transform,
+        opacity,
+        layout_role,
+        wheel_events,
+        unclippable,
+        _raycastable,
+        _suspended,
     }
 }
 
@@ -534,6 +454,22 @@ mod tests {
             cfg!(feature = "3d"),
             std::mem::size_of::<CommonProperties>()
         );
+    }
+
+    #[test]
+    fn common_scope_tracks_slots_even_when_names_are_shadowed_or_rebound() {
+        let mut common = CommonProperties::default();
+        let scope = common.retrieve_property_scope();
+        for (name, variable) in &scope {
+            assert!(common.is_common_slot(name, variable), "{name}");
+        }
+        let alias = Variable::new_from_typed_property(common.x.clone());
+        assert!(common.is_common_slot("x", &alias));
+        assert!(!common.is_common_slot("other", &alias));
+        assert!(!common.is_common_slot("x", &scope["y"]));
+        common.x = common.y.clone();
+        assert!(!common.is_common_slot("x", &alias));
+        assert!(common.is_common_slot("x", &scope["y"]));
     }
 
     #[test]

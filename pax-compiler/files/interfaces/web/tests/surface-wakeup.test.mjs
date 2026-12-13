@@ -679,6 +679,86 @@ test('a failed mount under the loader rejects startup before advancing the frame
     assert.equal(h.calls.tick, 0);
 });
 
+test('a failed grant while submitting a retained frame rejects the pending mount after handoff', () => {
+    const errors = [], failure = new Error('partial attachment failed');
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport',
+        failStartup: error => errors.push(error)});
+    Object.assign(h.chassis, {
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        service_loader_mounts: () => true,
+        service_background_mounts() { throw failure; },
+        settle_render_feedback() { h.pending(false); return []; },
+        retain_visible_frame: () => true,
+        submit_retained_frame: () => false,
+    });
+    const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+    h.controls.startDrain();
+    h.controls.refresh();
+    h.controls.enableInput();
+    h.exhausted(true);
+    refresh();
+    h.exhausted(false);
+    h.pending(true);
+    refresh();
+    const before = h.publications(), ticks = h.calls.tick;
+    assert.deepEqual(errors, []);
+    h.pool.onAdmissionScroll(7, true);
+    refresh();
+    assert.deepEqual(errors, [failure]);
+    assert.equal(h.publications(), before);
+    assert.equal(h.calls.tick, ticks);
+});
+
+for (const partial of [false, true]) {
+    test(`retained submission shares its grant with the GPU wait (partial service ${partial})`, () => {
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
+        const grants = [], events = [];
+        let release = false;
+        Object.assign(h.chassis, {
+            ready_visible_groups: () => [], hidden_native_group_members: () => [],
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            service_loader_mounts: () => true,
+            service_background_mounts(ms) { grants.push(ms); h.elapse(ms); return true; },
+            settle_render_feedback() { h.pending(false); return []; },
+            retain_visible_frame() { events.push('retain'); return true; },
+            submit_retained_frame() { events.push('submit'); return release; },
+        });
+        const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+        h.controls.startDrain();
+        h.controls.refresh();
+        h.controls.enableInput();
+        h.exhausted(true);
+        refresh();
+        h.exhausted(false);
+        h.pending(true);
+        refresh();
+        assert.deepEqual(events, ['retain']);
+        assert.deepEqual(grants, [], 'no interactive work before scrolling');
+        const before = h.publications();
+        h.pool.onAdmissionScroll(7, true);
+        h.nextFrame();
+        h.spend(partial ? 3.25 : 3.875);
+        h.controls.refresh();
+        assert.deepEqual(grants, partial ? [0.75] : []);
+        h.nextFrame();
+        if (!partial) h.spend(3.875);
+        h.controls.refresh();
+        assert.deepEqual(grants, partial ? [0.75, 1.25] : []);
+        release = true;
+        h.gpuReady(false);
+        refresh();
+        refresh();
+        assert.deepEqual(events, ['retain', 'submit', 'submit', 'submit']);
+        assert.deepEqual(grants, partial ? [0.75, 1.25] : [2], 'getting a fence cannot renew the held allowance');
+        assert.equal(h.publications(), before);
+        h.gpuReady(true);
+        refresh();
+        assert.equal(h.publications(), before + 1);
+        assert.deepEqual(grants, partial ? [0.75, 1.25, 2] : [2, 2], 'the next tick can resume ordinary service');
+    });
+}
+
 test('a late fence during first-viewport mounting preserves the held grant and shares the refresh allowance', () => {
     const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'});
     const loader = [], grants = [], draws = [];

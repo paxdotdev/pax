@@ -44,7 +44,8 @@ impl ExpandedNode {
             .map(|p| p.affine_canvas_domain.clone())
             .unwrap_or_else(|| LocalProperty::new(true));
         let local = self.local_transform_and_bounds.clone();
-        let deps = vec![parent_domain.untyped(), local.untyped()];
+        let mut deps = Vec::with_capacity(6);
+        deps.extend([parent_domain.untyped(), local.untyped()]);
         #[cfg(feature = "3d")]
         let spatial = {
             let common = self.get_common_properties();
@@ -57,16 +58,12 @@ impl ExpandedNode {
             )
         };
         #[cfg(feature = "3d")]
-        let deps = {
-            let mut deps = deps;
-            deps.extend([
-                spatial.0.untyped(),
-                spatial.1.untyped(),
-                spatial.2.untyped(),
-                spatial.3.untyped(),
-            ]);
-            deps
-        };
+        deps.extend([
+            spatial.0.untyped(),
+            spatial.1.untyped(),
+            spatial.2.untyped(),
+            spatial.3.untyped(),
+        ]);
         self.affine_canvas_domain.replace_with_computed_cutoff(
             move || {
                 let transform = kurbo::Affine::from(local.get().transform);
@@ -86,6 +83,14 @@ impl ExpandedNode {
         );
 
         let parent_id = parent.as_ref().map(|p| p.id.to_u32());
+        // Occlusion skips non-clipping, non-drawing wrappers. Their native
+        // placement still composes the full chain back to the nearest Scroller.
+        let wrapper = parent
+            .as_ref()
+            .filter(|p| {
+                p.instance_node.borrow().base().flags().layer == crate::api::Layer::DontCare
+            })
+            .map(|p| p.native_local_placement.clone());
         let parent = parent
             .map(|p| p.canvas_local_placement.clone())
             .unwrap_or_default();
@@ -94,13 +99,15 @@ impl ExpandedNode {
         let local = self.local_transform_and_bounds.clone();
         let origin = self.move_origin.clone();
         let detached = self.is_render_source() || self.move_in_flight.get();
-        let deps = [
+        deps.clear();
+        deps.extend([
             parent.untyped(),
             owner.untyped(),
             domain.untyped(),
             local.untyped(),
             origin.untyped(),
-        ];
+        ]);
+        deps.extend(wrapper.iter().map(LocalProperty::untyped));
         self.canvas_local_placement.replace_with_computed_cutoff(
             move || {
                 let owner = owner.get();
@@ -115,13 +122,23 @@ impl ExpandedNode {
                     Some(local.cast_spaces())
                 } else {
                     let parent = parent.get();
-                    (parent.owner == owner)
-                        .then_some(parent.tab)
-                        .flatten()
-                        .map(|parent| TransformAndBounds {
-                            transform: parent.transform * local.transform,
-                            bounds: local.bounds,
-                        })
+                    let placement = if parent.owner == owner {
+                        parent.tab
+                    } else if parent.owner.is_none() {
+                        // A nested Scroller can share an outer canvas. Its
+                        // native coordinates would then omit the inner offset.
+                        wrapper
+                            .as_ref()
+                            .and_then(|p| p.get().retained())
+                            .filter(|(id, _)| Some(*id) == owner)
+                            .map(|(_, tab)| tab)
+                    } else {
+                        None
+                    };
+                    placement.map(|parent| TransformAndBounds {
+                        transform: parent.transform * local.transform,
+                        bounds: local.bounds,
+                    })
                 };
                 result
             },

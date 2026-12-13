@@ -429,6 +429,7 @@ fn local_coverage_recovers_after_rebuilding_while_a_group_is_tilted() {
     assert!(children.iter().all(|node| uses_local_coverage(node)));
 
     let leaf = &children[0];
+    assert!(leaf.has_surface_local_canvas_placement());
     let dependency = leaf.retained_placement_dependency(leaf.local_compositing.clone());
     let world = leaf.presentation_geometry.untyped();
     let bounds = leaf.layout_bounds.untyped();
@@ -447,6 +448,7 @@ fn local_coverage_recovers_after_rebuilding_while_a_group_is_tilted() {
     tilt.set(Some(pax_runtime_api::Rotation::Degrees(25.0.into())));
     settle_occlusion_effects(&root, &ctx);
     assert!(children.iter().all(|node| !uses_local_coverage(node)));
+    assert!(!leaf.has_surface_local_canvas_placement());
     assert!(!is_local());
     assert!(observes_fallback());
     assert_full_rebuild_matches(&root, &ctx);
@@ -454,6 +456,7 @@ fn local_coverage_recovers_after_rebuilding_while_a_group_is_tilted() {
     tilt.set(None);
     settle_occlusion_effects(&root, &ctx);
     assert!(children.iter().all(|node| uses_local_coverage(node)));
+    assert!(leaf.has_surface_local_canvas_placement());
     assert!(is_local());
     assert!(!observes_fallback());
     assert_full_rebuild_matches(&root, &ctx);
@@ -2461,7 +2464,7 @@ fn sequential_order_lookup_matches_ranges_across_insertions_moves_and_removals()
 }
 
 #[test]
-fn staged_prefixes_leave_room_for_a_visibility_branch() {
+fn staged_prefixes_preserve_existing_order_and_leave_room_for_a_visibility_branch() {
     fn layout(ids: &[u32], previous: &OcclusionTopology) -> OcclusionTopology {
         let mut topology = OcclusionTopology::default();
         for &id in ids {
@@ -2470,23 +2473,64 @@ fn staged_prefixes_leave_room_for_a_visibility_branch() {
             topology.end(index, 1);
         }
         topology.assign_z_indices(previous);
+        assert!(topology.order.iter().all(|(_, order)| order.z_index >= 0));
         assert!(topology
             .order
             .windows(2)
             .all(|pair| pair[0].1.z_index < pair[1].1.z_index));
         topology
     }
-    let mut ids = Vec::new();
-    let mut topology = OcclusionTopology::default();
-    for stage in 0..25 {
-        ids.splice(0..0, stage * 128..(stage + 1) * 128);
-        topology = layout(&ids, &topology);
+    // Staged content can grow immediately after a stable sibling. Every
+    // surviving key changed here also means work for an existing consumer.
+    for prefix in [0, 16] {
+        let mut ids = (5000..5000 + prefix as u32).collect::<Vec<_>>();
+        let mut topology = layout(&ids, &OcclusionTopology::default());
+        let mut changed = 0;
+        for stage in 0..25 {
+            ids.splice(prefix..prefix, stage * 128..(stage + 1) * 128);
+            let next = layout(&ids, &topology);
+            for &(id, order) in &topology.order {
+                changed += usize::from(next.previous_order(id) != Some(order));
+            }
+            topology = next;
+        }
+        assert!(
+            changed < ids.len(),
+            "{changed} survivor updates for {prefix} fixed siblings"
+        );
+        ids.splice(512..512, 4000..4015);
+        let next = layout(&ids, &topology);
+        for &(id, order) in &topology.order {
+            assert_eq!(next.previous_order(id), Some(order));
+        }
     }
-    ids.splice(512..512, 4000..4015);
-    let next = layout(&ids, &topology);
-    for &(id, order) in &topology.order {
-        assert_eq!(next.previous_order(id), Some(order));
+
+    // Reverse the growth direction. A fixed suffix should not be rewritten
+    // each time the preceding list appends a few more drawings.
+    let mut ids: Vec<_> = (2000..4048).collect();
+    let mut topology = layout(&ids, &OcclusionTopology::default());
+    let mut changed = 0;
+    for stage in 0..180 {
+        let at = ids.len() - 2048;
+        ids.splice(at..at, stage * 6..(stage + 1) * 6);
+        let next = layout(&ids, &topology);
+        for &(id, order) in &topology.order {
+            changed += usize::from(next.previous_order(id) != Some(order));
+        }
+        topology = next;
     }
+    assert!(
+        changed < 180 * 6,
+        "{changed} survivor updates before the suffix"
+    );
+
+    // A previous key at either limit cannot be kept if the run grows past it.
+    let mut full = layout(&[1, 2], &OcclusionTopology::default());
+    full.order[0].1.z_index = 0;
+    full.order[1].1.z_index = i32::MAX;
+    let inserted = layout(&[3, 1, 4, 2, 5], &full);
+    let reordered = layout(&[2, 1, 4, 3], &inserted);
+    layout(&[5, 2, 4, 1, 3], &reordered);
 }
 
 #[test]

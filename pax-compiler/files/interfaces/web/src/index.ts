@@ -561,6 +561,13 @@ async function startRenderLoop(extensionlessUrl: string, mount: Element, session
     session.checkOpen();
 }
 
+// A first-viewport handoff enables input before the mounted promise
+// settles. A failed grant must reject it even on a later host task.
+function failBackgroundMount(error: unknown) {
+    if (!liveSession || !admission?.mounting) throw error;
+    liveSession.failStartup(error);
+}
+
 function attachChassis(chassis: PaxChassisWeb, mount: Element) {
     if (!liveSession?.options.loader && chassis.web_submission_fence() !== undefined) {
         let groups: AdmissionGroups | undefined;
@@ -569,7 +576,9 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 if (frameInProgress || ordinaryRenderPending || frameScheduler.suspended || chassis !== currentChassis
                     || (presentation?.hasPendingFrame && !presentation.awaitingFence)) return;
                 frameInProgress = true;
-                try { job(); } finally { finishEngineTurn(chassis, mount); }
+                try { job(); }
+                catch (error) { failBackgroundMount(error); }
+                finally { finishEngineTurn(chassis, mount); }
             });
             nativePool.idleBeforeScroll = () => admission?.idleBeforeScroll === true || admission?.preparingLoader === true;
             groups = new AdmissionGroups(chassis, nativePool);
@@ -738,6 +747,10 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     recordService?.({...next, preparing_behind_submission: true});
                 }
                 return report;
+            } catch (error) {
+                if (fromFrame) throw error;
+                failBackgroundMount(error);
+                return {pending: false};
             } finally {
                 if (!fromFrame) finishEngineTurn(chassis, mount);
             }
@@ -1088,18 +1101,17 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
         return;
     }
     const protectPaint = refresh && paintPending;
+    // Once retained, the native batch, hits and tile scenes no longer need
+    // the live tree. Partial submissions can use the same bounded wait as
+    // a GPU fence. A repair or a frame still being drawn cannot.
+    const prepareBehindRetainedFrame = () => {
+        if (refresh && !ordinaryRenderPending && presentation?.hasRetainedFrame && !presentation.awaitingFence) {
+            admission?.waitingForSubmission();
+        }
+    };
     frameInProgress = true;
     try {
-        if (refresh && admission) {
-            // Detached work still belongs to the pending mount. Reject that
-            // promise on a synchronous failure so the loader can offer retry.
-            try { admission.prepareLoaderFrame(); }
-            catch (error) {
-                if (!liveSession) throw error;
-                liveSession.failStartup(error);
-                return;
-            }
-        }
+        if (refresh) admission?.prepareLoaderFrame();
         // Preserve the published pose through paint. A sealed successor can
         // lend its detached grant. An unfinished one can use this refresh's
         // drawing allowance while settled() still guards publication.
@@ -1107,7 +1119,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             if (presentation?.awaitingFence) {
                 admission?.waitingForSubmission();
                 retryAfterFence(chassis, mount);
-            }
+            } else prepareBehindRetainedFrame();
             return;
         }
         nativePool.beginTraceFrame(renderEpoch);
@@ -1128,10 +1140,10 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 sharedWorkBudget.run(3, budget => chassis.submit_retained_frame(budget)))) {
                 if (presentation.hasPendingFrame) {
                     if (presentation.awaitingFence) {
-                        if (fence === undefined) admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence);
+                        if (fence === undefined) admission?.afterSubmission(presentation.pendingFence, () => presentation?.pendingFence, retained);
                         else admission?.waitingForSubmission();
                         if (refresh) retryAfterFence(chassis, mount);
-                    }
+                    } else prepareBehindRetainedFrame();
                     return;
                 }
                 fenceRetry = undefined;
@@ -1183,6 +1195,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                     if (retainOnInterruption && retainVisibleFrame(presentation)) {
                         ordinaryRenderPending = false;
                         nativePool.finishTextFrame(textAfterDraw);
+                        prepareBehindRetainedFrame();
                         return;
                     }
                     retainOnInterruption = true;
@@ -1245,6 +1258,9 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             });
             nativePool.finishTextFrame(textAfterDraw);
         });
+        prepareBehindRetainedFrame();
+    } catch (error) {
+        failBackgroundMount(error);
     } finally {
         if (protectPaint) paintPending = false;
         finishEngineTurn(chassis, mount);

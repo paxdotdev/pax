@@ -105,13 +105,18 @@ impl<T: PropertyValue> Drop for SettingsMotion<T> {
     }
 }
 
-fn frozen<T: PropertyValue + CoercionRules + ToPaxValue>(
+fn snapshot_endpoint<T: PropertyValue + CoercionRules + ToPaxValue>(
     value: T,
-) -> Result<(T, PaxValue), String> {
+) -> (T, Option<PaxValue>) {
     // PaxValue conversion snapshots Property-wrapped leaves. Cloning T alone
     // would retain live provider handles in a transition's endpoints.
-    let snapshot = value.to_pax_value_in_graph();
-    T::try_coerce(snapshot.clone()).map(|value| (value, snapshot))
+    let snapshot = value.clone().to_pax_value_in_graph();
+    match T::try_coerce(snapshot.clone()) {
+        Ok(frozen) => (frozen, Some(snapshot)),
+        // Keep following a custom value even when its snapshot cannot
+        // represent a safe start or establish equality with a later target.
+        Err(_) => (value, None),
+    }
 }
 
 impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
@@ -121,8 +126,14 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
         owner: LocalProperty<Owner>,
         animate_initial_change: bool,
         interpolate: Rc<dyn Fn(&T, &T, f64) -> T>,
-    ) -> Option<Self> {
-        let (initial, initial_snapshot) = frozen(output.get()).ok()?;
+    ) -> Self {
+        // A new receiver has no displayed start. Only an already-visible
+        // receiver needs its old value frozen before replacing the binding.
+        let (initial, initial_snapshot) = if animate_initial_change {
+            snapshot_endpoint(output.get())
+        } else {
+            (output.get(), None)
+        };
         let progress = LocalProperty::new_with_name(1.0, "settings transition progress");
         let revision = LocalProperty::new(0_u64);
         let endpoints = Rc::new(RefCell::new(Endpoints {
@@ -130,11 +141,12 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
             to: initial,
             curve: "Linear",
         }));
-        let animation = {
+        output.cancel_transitions();
+        {
             let progress = progress.clone();
             let endpoints = endpoints.clone();
             let dependencies = [progress.untyped(), revision.untyped()];
-            LocalProperty::computed_with_name(
+            output.replace_with_computed(
                 move || {
                     let t = progress.get();
                     let endpoints = endpoints.borrow();
@@ -148,87 +160,61 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
                     }
                 },
                 &dependencies,
-                "animated settings value",
-            )
-        };
-        output.cancel_transitions();
-        output.replace_with(animation);
+                Some("animated settings value"),
+            );
+        }
         let listener = {
             let target = target.clone();
             let owner = owner.clone();
             let output = output.clone();
             let progress = progress.clone();
-            let previous =
-                RefCell::new((initial_snapshot, Owner::default(), !animate_initial_change));
+            let previous = RefCell::new((initial_snapshot, Owner::default()));
             let dependencies = [target.untyped(), owner.untyped()];
             LocalProperty::computed_with_name(
                 move || {
                     let new_owner = owner.get();
-                    let next = target.get();
-                    let snapshot = next.clone().to_pax_value_in_graph();
-                    let (next, can_interpolate) = match T::try_coerce(snapshot.clone()) {
-                        Ok(frozen) => (frozen, true),
-                        // Custom types without a lossless value roundtrip still follow
-                        // their target, but cannot retain a safe interpolation endpoint.
-                        Err(_) => (next, false),
-                    };
+                    let (next, snapshot) = snapshot_endpoint(target.get());
                     let mut previous = previous.borrow_mut();
                     let config = if new_owner.explicit {
                         None
                     } else if new_owner.imported {
-                        new_owner.config.clone()
+                        new_owner.config.as_ref()
                     } else if previous.1.imported {
-                        previous.1.config.clone()
+                        previous.1.config.as_ref()
                     } else {
                         None
-                    };
-                    let changed = snapshot != previous.0;
-                    let disabled = new_owner.explicit
-                        || (new_owner.imported
-                            && new_owner.config.as_ref().map_or(true, |config| {
-                                let duration = config.duration.raw_value();
-                                !duration.is_finite() || duration <= 0.0
-                            }));
-                    if !changed && !disabled && !previous.2 {
+                    }
+                    .filter(|config| {
+                        let duration = config.duration.raw_value();
+                        duration.is_finite() && duration > 0.0
+                    });
+                    let disabled = new_owner.explicit || (new_owner.imported && config.is_none());
+                    let comparable = previous.0.is_some() && snapshot.is_some();
+                    if comparable && previous.0 == snapshot && !disabled {
                         previous.1 = new_owner;
                         return;
                     }
-                    // Keep the read for shared outputs and sample interruptions before
-                    // cancelling the clock. First appearance snaps to the target, so
-                    // its unused start needs no second snapshot of the receiver.
+                    // Keep the read for shared outputs and sample interruptions
+                    // before cancelling the clock.
                     let sampled = output.get();
-                    let current = if previous.2 {
-                        next.clone()
-                    } else {
-                        T::try_coerce(sampled.to_pax_value_in_graph())
-                            .unwrap_or_else(|_| next.clone())
-                    };
+                    let current = config
+                        .filter(|_| comparable)
+                        .and_then(|_| T::try_coerce(sampled.to_pax_value_in_graph()).ok());
                     progress.cancel_transitions();
-                    let config = config.filter(|config| {
-                        let duration = match config.duration {
-                            Duration::Frames(v)
-                            | Duration::Milliseconds(v)
-                            | Duration::Seconds(v) => v.to_float(),
-                        };
-                        can_interpolate && duration.is_finite() && duration > 0.0
-                    });
+                    let config = config.filter(|_| current.is_some());
                     *endpoints.borrow_mut() = Endpoints {
-                        from: current,
+                        from: current.unwrap_or_else(|| next.clone()),
                         to: next,
-                        curve: config.as_ref().map_or("Linear", |config| config.curve),
+                        curve: config.map_or("Linear", |config| config.curve),
                     };
-                    if changed && !previous.2 {
-                        if let Some(config) = config {
-                            progress.set(0.0);
-                            progress.ease_to(1.0, config.duration, EasingCurve::Linear);
-                        } else {
-                            progress.set(1.0);
-                        }
+                    if let Some(config) = config {
+                        progress.set(0.0);
+                        progress.ease_to(1.0, config.duration, EasingCurve::Linear);
                     } else {
                         progress.set(1.0);
                     }
                     revision.set(revision.get().wrapping_add(1));
-                    *previous = (snapshot, new_owner, false);
+                    *previous = (snapshot, new_owner);
                 },
                 &dependencies,
                 "settings target listener",
@@ -237,12 +223,12 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
         register_effect_property(&listener);
         // Establish the baseline before the first render, even for an unobserved value.
         listener.get();
-        Some(Self {
+        Self {
             target,
             owner,
             progress,
             _listener: listener,
-        })
+        }
     }
 }
 
@@ -310,17 +296,14 @@ pub(crate) fn bind_settings_property_with<T: PropertyValue + CoercionRules + ToP
         return;
     }
     let owner = owner_property(entries, stack);
-    if let Some(motion) = SettingsMotion::new(
+    let motion = SettingsMotion::new(
         output,
-        target.clone(),
+        target,
         owner,
         current_frame() != node.settings_birth_frame,
         Rc::new(interpolate),
-    ) {
-        motions.insert(name.to_owned(), Box::new(motion));
-    } else {
-        output.replace_with(target);
-    }
+    );
+    motions.insert(name.to_owned(), Box::new(motion));
 }
 
 /// Releases automatic motion before a two-way binding takes direct ownership.
@@ -360,45 +343,108 @@ mod tests {
         drain_effects(100);
     }
 
-    #[test]
-    fn first_appearance_snapshots_the_receiver_only_once() {
-        thread_local! {
-            static SNAPSHOTS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
-        }
-        #[derive(Clone, Default)]
-        struct Probe(f64);
-        impl Interpolatable for Probe {}
-        impl ToPaxValue for Probe {
-            fn to_pax_value(self) -> PaxValue {
-                SNAPSHOTS.with(|values| values.borrow_mut().push(self.0));
-                self.0.to_pax_value()
-            }
-        }
-        impl CoercionRules for Probe {
-            fn try_coerce(value: PaxValue) -> Result<Self, String> {
-                f64::try_coerce(value).map(Self)
-            }
-        }
+    thread_local! {
+        static SNAPSHOTS: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    }
 
+    #[derive(Clone, Default)]
+    struct Probe(f64);
+    impl Interpolatable for Probe {
+        fn interpolate(&self, other: &Self, t: f64) -> Self {
+            Self(self.0.interpolate(&other.0, t))
+        }
+    }
+    impl ToPaxValue for Probe {
+        fn to_pax_value(self) -> PaxValue {
+            SNAPSHOTS.with(|values| values.borrow_mut().push(self.0));
+            self.0.to_pax_value()
+        }
+    }
+    impl CoercionRules for Probe {
+        fn try_coerce(value: PaxValue) -> Result<Self, String> {
+            let value = f64::try_coerce(value)?;
+            if value < 0.0 {
+                return Err("unsupported endpoint".into());
+            }
+            Ok(Self(value))
+        }
+    }
+
+    #[test]
+    fn first_appearance_snapshots_only_the_target_then_retargets_from_the_displayed_value() {
+        SNAPSHOTS.with(|values| values.borrow_mut().clear());
         let millis = clock();
-        let output = LocalProperty::new(Probe(2.0));
+        let output = LocalProperty::new(Probe(-1.0));
         let source = LocalProperty::new(Probe(10.0));
-        let _motion = SettingsMotion::new(
+        let motion = SettingsMotion::new(
             &output,
             source.clone(),
             owner(),
             false,
-            Rc::new(|from, to, t| Probe(from.0.interpolate(&to.0, t))),
-        )
-        .unwrap();
+            Rc::new(Probe::interpolate),
+        );
         assert_eq!(output.get().0, 10.0);
-        assert_eq!(SNAPSHOTS.with(RefCell::take), [2.0, 10.0]);
+        assert_eq!(SNAPSHOTS.with(RefCell::take), [10.0]);
 
         source.set(Probe(20.0));
         settle();
         millis.set(50);
         assert_eq!(output.get().0, 15.0);
         assert_eq!(SNAPSHOTS.with(RefCell::take), [20.0, 10.0]);
+
+        source.set(Probe(-2.0));
+        settle();
+        assert_eq!(output.get().0, -2.0);
+        source.set(Probe(30.0));
+        settle();
+        assert_eq!(output.get().0, 30.0);
+        assert_eq!(motion.progress.get(), 1.0);
+    }
+
+    #[test]
+    fn unsupported_targets_snap_even_when_numeric_snapshots_compare_equal() {
+        let millis = clock();
+        let output = LocalProperty::new(Probe(-1.0));
+        let source = LocalProperty::new(Probe(-1e-7));
+        let motion = SettingsMotion::new(
+            &output,
+            source.clone(),
+            owner(),
+            false,
+            Rc::new(Probe::interpolate),
+        );
+        assert_eq!(output.get().0, -1e-7);
+        // Numeric equality tolerates small differences across the coercion boundary.
+        for value in [0.0, -1e-7, -2e-7, 0.0] {
+            source.set(Probe(value));
+            settle();
+            assert_eq!(output.get().0, value);
+            assert_eq!(motion.progress.get(), 1.0);
+        }
+        source.set(Probe(10.0));
+        settle();
+        millis.set(50);
+        assert_eq!(output.get().0, 5.0);
+    }
+
+    #[test]
+    fn installing_on_an_unsupported_displayed_value_keeps_future_motion() {
+        let millis = clock();
+        let output = LocalProperty::new(Probe(-1.0));
+        let source = LocalProperty::new(Probe(10.0));
+        let motion = SettingsMotion::new(
+            &output,
+            source.clone(),
+            owner(),
+            true,
+            Rc::new(Probe::interpolate),
+        );
+        assert_eq!(output.get().0, 10.0);
+        assert_eq!(motion.progress.get(), 1.0);
+        source.set(Probe(20.0));
+        settle();
+        millis.set(50);
+        assert_eq!(output.get().0, 15.0);
     }
 
     #[test]
@@ -412,8 +458,7 @@ mod tests {
             owner(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         source.set(10.0);
         settle();
         millis.set(40);
@@ -449,8 +494,7 @@ mod tests {
             owner(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         assert_eq!(output.get(), 10.0);
         assert!(!property_has_direct_outbound(
             &millis.untyped(),
@@ -476,8 +520,7 @@ mod tests {
             owner(),
             true,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         assert_eq!(output.get(), 4.0);
         millis.set(50);
         target.set(4.0);
@@ -502,16 +545,14 @@ mod tests {
             owner(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         let _second = SettingsMotion::new(
             &b,
             b_target.clone(),
             owner(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         a_target.set(10.0);
         b_target.set(10.0);
         settle();
@@ -524,19 +565,19 @@ mod tests {
     }
 
     #[test]
-    fn disabling_snaps_and_detaches_clock() {
+    fn disabling_snaps_and_reenabling_waits_for_the_next_target() {
         let millis = clock();
         let output = LocalProperty::new(0.0);
         let target = LocalProperty::new(0.0);
         let policy = owner();
+        let enabled = policy.get();
         let motion = SettingsMotion::new(
             &output,
             target.clone(),
             policy.clone(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         target.set(10.0);
         settle();
         millis.set(40);
@@ -547,6 +588,20 @@ mod tests {
             &millis.untyped(),
             &motion.progress.untyped()
         ));
+        target.set(20.0);
+        settle();
+        assert_eq!(output.get(), 20.0);
+        policy.set(enabled);
+        settle();
+        assert_eq!(output.get(), 20.0);
+        assert!(!property_has_direct_outbound(
+            &millis.untyped(),
+            &motion.progress.untyped()
+        ));
+        target.set(30.0);
+        settle();
+        millis.set(90);
+        assert_eq!(output.get(), 25.0);
     }
 
     #[test]
@@ -562,8 +617,7 @@ mod tests {
             policy,
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         target.set(10.0);
         settle();
         millis.set(70);
@@ -600,8 +654,7 @@ mod tests {
             owner(),
             false,
             Rc::new(Stroke::interpolate),
-        )
-        .unwrap();
+        );
         width.set(Size::Pixels(20.into()));
         settle();
         millis.set(50);
@@ -625,8 +678,7 @@ mod tests {
             policy.clone(),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         source.set(10.0);
         settle();
         millis.set(40);
@@ -689,8 +741,7 @@ mod tests {
             owner_property(&entries, &stack),
             false,
             Rc::new(f64::interpolate),
-        )
-        .unwrap();
+        );
         base.set(2.0);
         imported.set(20.0);
         settle();

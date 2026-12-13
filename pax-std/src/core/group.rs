@@ -63,6 +63,11 @@ impl InstanceNode for GroupInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, _property_name: &str) -> bool {
+        // Autosizing changes the placement already observed by the listener.
+        false
+    }
+
     fn instantiate(args: InstantiationArgs) -> Rc<Self>
     where
         Self: Sized,

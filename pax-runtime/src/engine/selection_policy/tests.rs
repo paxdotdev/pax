@@ -796,6 +796,46 @@ fn many_transformed_and_clipped_routes_agree_owner_by_owner() {
     }
 }
 #[test]
+fn retiring_the_last_consumer_clears_current_and_pending_owner_ranks() {
+    for dirty in [false, true] {
+        let mut r = Rig::new(base());
+        r.entry(10, 1, 12., 20.);
+        r.entry(20, 1, 12., 150.);
+        r.expect(10, Tier::Visible);
+        if dirty {
+            r.owner(10, Some(1), Some(box_at(12., 560.)));
+        }
+        let before = r.fast.stats.classifications;
+        r.delete(10);
+        r.owners.remove(&10);
+        r.fast.remove_owner(10);
+        r.expect(20, Tier::Leading);
+        assert_eq!(r.fast.stats.classifications, before);
+
+        // Registration can precede the new geometry observation.
+        r.job(10, &[10], 0, Status::Runnable);
+        r.expect(20, Tier::Leading);
+        r.owner(10, Some(3), Some(box_at(15., 35.)));
+        r.expect(10, Tier::Visible);
+    }
+}
+
+#[test]
+fn removing_an_owner_with_live_consumers_repairs_shared_tickets() {
+    let mut r = Rig::new(base());
+    r.entry(10, 1, 12., 20.);
+    r.owner(11, Some(1), Some(box_at(12., 150.)));
+    r.job(12, &[10, 11], 0, Status::Runnable);
+    r.expect(10, Tier::Visible);
+    r.owners.remove(&10);
+    r.fast.remove_owner(10);
+    assert_eq!(r.fast.next(0, &r.meter), Next::Refresh);
+    r.expect(12, Tier::Leading);
+    r.owner(10, Some(3), Some(box_at(15., 35.)));
+    r.expect(10, Tier::Visible);
+}
+
+#[test]
 fn pending_remote_index_work_cannot_hold_an_already_proven_visible_winner() {
     let mut r = Rig::new(base());
     r.entry(1, 1, 2., 20.);

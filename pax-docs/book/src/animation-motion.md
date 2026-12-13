@@ -264,6 +264,11 @@ new values. Interrupting motion starts a fresh transition from the current
 appearance, using the full duration. An unchanged target does not restart it.
 Each receiving component animates independently.
 
+For a custom Rust property, Pax takes a snapshot of each endpoint by
+converting it to a `PaxValue` and back. If either endpoint cannot make
+that conversion, the change takes effect immediately. Later changes
+between two supported values can still animate.
+
 The winning import supplies the policy. Removing its setting uses that policy
 to return to the surviving local value or default. Switching to `None` applies
 the destination immediately; changing only a nonzero duration or curve affects

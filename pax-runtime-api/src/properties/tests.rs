@@ -997,6 +997,9 @@ fn adding_an_ordinary_observer_promotes_already_queued_paint() {
     let source = LocalProperty::new(0);
     let placement = LocalProperty::new(0);
     let paint = LocalProperty::new(());
+    // Without the paint edge an unobserved cutoff would stay off both queues.
+    paint.replace_with_presentation_effect(|| (), &[placement.untyped()], None);
+    register_effect_property(&paint);
     let cutoff = LocalProperty::computed_with_cutoff(
         {
             let source = source.clone();
@@ -1008,6 +1011,7 @@ fn adding_an_ordinary_observer_promotes_already_queued_paint() {
     placement.replace_with_paint_cutoff(cutoff, &paint, false);
     drain_effects(10);
     source.set(1);
+    assert_eq!(pending_effect_count(), 1);
     let regular = LocalProperty::computed(
         {
             let placement = placement.clone();
@@ -1033,6 +1037,13 @@ fn adding_an_ordinary_observer_promotes_already_queued_paint() {
     assert_eq!(drain_effects_with_report(1).cutoffs_evaluated, 1);
     assert_eq!(regular.get(), 2);
     drain_effects(10);
+
+    drop(regular);
+    source.set(3);
+    effect.invalidate();
+    let report = drain_effects_with_report(1);
+    assert_eq!((report.ran, report.remaining_cutoffs), (1, 1));
+    assert_eq!(drain_effects(10), 2);
 }
 
 #[test]
@@ -1132,8 +1143,15 @@ fn applications_ease_against_their_own_clock() {
 fn retired_cutoff_results_do_not_overwrite_reused_slots() {
     use slotmap::Key;
 
+    #[derive(Clone, Copy)]
+    enum Read {
+        Direct,
+        Queued,
+        Unowned,
+    }
+
     for retire_in_predicate in [false, true] {
-        for direct_read in [false, true] {
+        for read in [Read::Direct, Read::Queued, Read::Unowned] {
             let input = LocalProperty::new(false);
             let owner = Rc::new(RefCell::new(None::<LocalProperty<u32>>));
             let replacement = Rc::new(RefCell::new(None::<LocalProperty<u32>>));
@@ -1169,26 +1187,36 @@ fn retired_cutoff_results_do_not_overwrite_reused_slots() {
                 },
             );
             assert_eq!(cutoff.get(), 1);
-            let live_reader = direct_read.then(|| cutoff.clone());
+            let live_reader = matches!(read, Read::Direct).then(|| cutoff.clone());
             let original_id = cutoff.untyped.get_id();
             *owner.borrow_mut() = Some(cutoff);
 
             input.set(true);
             if let Some(reader) = live_reader {
                 assert_eq!(reader.get(), 42);
+            } else if matches!(read, Read::Unowned) {
+                // Exercise the generational guard directly. A queue drain
+                // takes an owning handle before it enters this same path.
+                PROPERTY_TABLE.with(|table| {
+                    assert_eq!(
+                        table.update_value::<u32>(original_id),
+                        properties_table::CutoffEvaluation::Suppressed
+                    );
+                });
             }
             drain_effects(8);
             assert!(owner.borrow().is_none());
+            assert!(!PROPERTY_TABLE.with(|table| table.has_live_entry(original_id)));
 
             let replacement = replacement.borrow();
             let replacement = replacement.as_ref().unwrap();
             let replacement_id = replacement.untyped.get_id();
             assert_ne!(replacement_id, original_id);
-            // The synchronous reader keeps the old slot alive through its read.
-            // Queued evaluation lets the replacement reuse its storage immediately.
+            // Direct reads and drained callbacks retain their slots until
+            // publication. Only the unowned evaluation reuses storage here.
             assert_eq!(
                 original_id.data().as_ffi() as u32 == replacement_id.data().as_ffi() as u32,
-                !direct_read
+                matches!(read, Read::Unowned)
             );
             assert_eq!(replacement.get(), 91);
             input.set(false);

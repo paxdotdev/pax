@@ -115,6 +115,11 @@ impl InstanceNode for FrameInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, name: &str) -> bool {
+        // Viewport observers need the same clip inputs. Autosizing is tracked by placement.
+        self.property_requires_clip_recompute(name)
+    }
+
     fn supports_alpha_source_render(&self) -> bool {
         true
     }

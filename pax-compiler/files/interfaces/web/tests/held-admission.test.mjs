@@ -228,7 +228,7 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
 
 test('ready grants run only on eligible frames and stop at the exit deadline or explicit release', () => {
     const module = {exports: {}}, grants = [], shared = [];
-    let now = 0, pendingInput = false, legal = true, nearby = true;
+    let now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;
     const document = {hidden: false};
     const sharedWorkBudget = {remaining: 0, run(n, work) { shared.push(n); return work(n); }};
     vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
@@ -238,7 +238,7 @@ test('ready grants run only on eligible frames and stop at the exit deadline or 
     });
     const admission = new module.exports.BackgroundAdmission({
         prepare_background_mounting() {}, begin_background_mounting: () => true,
-        admission_can_continue: () => legal,
+        admission_can_continue: () => legal, can_prepare_incoming_surface: () => incoming,
         service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };
@@ -252,15 +252,24 @@ test('ready grants run only on eligible frames and stop at the exit deadline or 
     prepare(4);
     now = 18.5; prepare(5);
     now = 20; prepare(6);
-    assert.deepEqual(grants, [[6, false], [1.5, false]]);
+    assert.deepEqual(grants, [[15, false], [1.5, false]]);
     assert.deepEqual(shared, []);
     assert.equal(admission.prepareLoaderExit(20), false);
     assert.equal(admission.prepareLoaderExit(40), true);
     assert.equal(admission.prepareLoaderExit(0), false);
-    sharedWorkBudget.remaining = 0.8; nearby = false; prepare(7);
+    sharedWorkBudget.remaining = 0.8;
+    prepare(7);
+    assert.deepEqual(shared, [], 'an incoming tile can finish during the exit animation');
+    incoming = false;
+    prepare(8);
     assert.deepEqual(shared, [0.8]);
     assert.deepEqual(grants.at(-1), [0.8, false]);
+    incoming = true;
+    assert.equal(admission.prepareLoaderHandoff(), true);
+    nearby = false;
+    prepare(9);
+    assert.deepEqual(grants.at(-1), [0.8, true], 'explicit post-exit headroom still serves nearby mounts');
     assert.equal(admission.prepareLoaderExit(40), false, 'nearby work is complete');
-    admission.enableInput(); prepare(8);
-    assert.equal(grants.length, 3);
+    admission.enableInput(); prepare(10);
+    assert.equal(grants.length, 4);
 });

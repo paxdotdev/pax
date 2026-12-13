@@ -43,7 +43,7 @@ impl PropertyTable {
     pub fn disconnect_outbound(&self, id: PropertyId) {
         self.with_property_data(id, |property_data| {
             for outbound_id in &property_data.outbound {
-                self.with_property_data_mut(*outbound_id, |property_dependent| {
+                self.with_invalidation_metadata(*outbound_id, |property_dependent| {
                     property_dependent.inbound.retain(|s| s != &id);
                 });
             }
@@ -61,7 +61,7 @@ impl PropertyTable {
     }
 
     fn disconnect_edge(&self, source: PropertyId, dependent: PropertyId) {
-        self.with_property_data_mut(source, |data| {
+        self.with_invalidation_metadata(source, |data| {
             // Remove one edge per inbound occurrence, preserving scheduling order.
             // Short-lived handler contexts usually own the last edge.
             if let Some(index) = data
@@ -75,7 +75,7 @@ impl PropertyTable {
     }
 
     fn connect_edge(&self, source: PropertyId, dependent: PropertyId) {
-        let queue_cutoff = self.with_property_data_mut(source, |data| {
+        let queue_cutoff = self.with_invalidation_metadata(source, |data| {
             data.outbound.push(dependent);
             data.dirty && data.cutoff_settler.is_some()
         });

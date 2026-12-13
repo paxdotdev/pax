@@ -28,31 +28,41 @@ mod tests;
 /// Scope construction and typed forwarding keep the original property handle.
 /// The cached `PaxValue` conversion graph is created on its first dynamic read;
 /// cloned variables share that cache, in the original graph and node scope.
-/// Calling `prepare()` initializes the value before lifecycle work. Common-property
-/// scope variables can do this without creating their conversion graph.
+/// Calling `prepare()` initializes the value before lifecycle work. Common
+/// properties, `bool` and `String` can do this without creating their conversion graph.
 #[derive(Clone)]
 pub struct Variable {
+    inner: Rc<VariableData<PaxValueAdapter>>,
+}
+
+// A scope snapshot clones every variable. Share the original graph handle
+// with the lazy adapter so taking a snapshot never edits the property table.
+struct VariableData<A: ?Sized> {
     untyped_property: UntypedProperty,
-    converted_to_pax_value: Rc<PaxValueAdapter>,
     rust_type: std::any::TypeId,
     prepare_value: Option<fn(&UntypedProperty)>,
     #[cfg(feature = "designtime")]
     save_binding: fn(&UntypedProperty) -> Rc<dyn Fn()>,
+    converted_to_pax_value: A,
 }
 
 impl Variable {
     /// Wraps an untyped property and exposes it as a `PaxValue`.
     pub fn new<T: PropertyValue + ToPaxValue>(untyped_property: UntypedProperty) -> Self {
-        Self::new_from_typed_property(LocalProperty::<T>::new_from_untyped(
-            untyped_property.clone(),
-        ))
+        Self::from_local(LocalProperty::<T>::new_from_untyped(untyped_property), None)
     }
 
     /// Wraps a typed property and exposes it as a `PaxValue`.
     pub fn new_from_typed_property<T: PropertyValue + ToPaxValue>(
         property: impl PropertyBinding<T>,
     ) -> Self {
-        let property = property.local();
+        Self::from_local(property.local(), None)
+    }
+
+    fn from_local<T: PropertyValue + ToPaxValue>(
+        property: LocalProperty<T>,
+        prepare: Option<fn(&UntypedProperty)>,
+    ) -> Self {
         let untyped_property = property.untyped();
         let initialize = crate::properties::owner_initializer(move || {
             let deps = [property.untyped()];
@@ -95,12 +105,26 @@ impl Variable {
                 &deps,
             )
         });
-        let converted_to_pax_value: Rc<PaxValueAdapter> = Rc::new(LazyCell::new(initialize));
-        Variable {
+        // These built-ins always convert directly. A custom type can have an
+        // exact roundtrip and still need conversion work or nested observers.
+        let rust_type = std::any::TypeId::of::<T>();
+        let plain = rust_type == std::any::TypeId::of::<bool>()
+            || rust_type == std::any::TypeId::of::<String>();
+        let prepare_value: Option<fn(&UntypedProperty)> = if plain {
+            Some(|slot| {
+                // Erased adapters can name the wrong type. Validate on read so
+                // constructing a variable while its source is borrowed stays lazy.
+                assert!(slot.has_value_type::<T>(), "variable storage type mismatch");
+                slot.prepare_value::<T>();
+            })
+        } else {
+            prepare
+        };
+        let inner = Rc::new(VariableData {
             untyped_property,
-            converted_to_pax_value,
-            rust_type: std::any::TypeId::of::<T>(),
-            prepare_value: None,
+            converted_to_pax_value: LazyCell::new(initialize),
+            rust_type,
+            prepare_value,
             #[cfg(feature = "designtime")]
             save_binding: |untyped| {
                 let slot = LocalProperty::<T>::new_from_untyped(untyped.clone());
@@ -108,7 +132,8 @@ impl Variable {
                 baseline.replace_with_lazy(slot.clone());
                 Rc::new(move || slot.replace_with(baseline.clone()))
             },
-        }
+        });
+        Variable { inner }
     }
 
     /// Capture the current evaluator and dependencies before installing a source
@@ -116,30 +141,27 @@ impl Variable {
     /// restores the original binding in the same property slot.
     #[cfg(feature = "designtime")]
     pub fn save_binding(&self) -> Rc<dyn Fn()> {
-        (self.save_binding)(&self.untyped_property)
+        (self.inner.save_binding)(&self.inner.untyped_property)
     }
 
-    // Only CommonProperties opts in: its known plain value types need neither
-    // custom conversion nor nested-property observers to prepare for mount.
+    // CommonProperties also opts in its known plain optional value types.
     pub(crate) fn new_from_common_property<T: CommonPropertyValue>(
         property: LocalProperty<T>,
     ) -> Self {
-        let mut variable = Self::new_from_typed_property(property);
-        variable.prepare_value = Some(UntypedProperty::prepare_value::<T>);
-        variable
+        Self::from_local(property, Some(UntypedProperty::prepare_value::<T>))
     }
 
     /// Initializes the current value before lifecycle work.
     ///
-    /// Common-property scope variables evaluate their typed value without
+    /// Common properties, `bool` and `String` evaluate their typed value without
     /// allocating a cached `PaxValue` adapter. Other variables use the normal
     /// conversion path, preserving custom conversions and nested observers.
     /// Repeated calls reuse clean values; subsequent writes remain reactive.
     pub fn prepare(&self) {
-        if let Some(prepare_value) = self.prepare_value {
-            prepare_value(&self.untyped_property);
+        if let Some(prepare_value) = self.inner.prepare_value {
+            prepare_value(&self.inner.untyped_property);
         } else {
-            self.converted_to_pax_value.prepare_value();
+            self.inner.converted_to_pax_value.prepare_value();
         }
     }
 
@@ -158,29 +180,30 @@ impl Variable {
         let source = self.typed_property::<T>()?;
         Some(LocalProperty::computed_with_name(
             move || source.get(),
-            &[self.untyped_property.clone()],
+            std::slice::from_ref(&self.inner.untyped_property),
             name,
         ))
     }
 
     /// Access the original graph-local property when its adapter and storage have the requested type.
     pub fn typed_property<T: PropertyValue>(&self) -> Option<LocalProperty<T>> {
-        (self.rust_type == std::any::TypeId::of::<T>() && self.untyped_property.has_value_type::<T>())
-            .then(|| LocalProperty::<T>::new_from_untyped(self.untyped_property.clone()))
+        (self.inner.rust_type == std::any::TypeId::of::<T>()
+            && self.inner.untyped_property.has_value_type::<T>())
+        .then(|| LocalProperty::<T>::new_from_untyped(self.inner.untyped_property.clone()))
     }
 
     // Returns the underlying untyped property for dependency graph wiring.
     pub fn get_untyped_property(&self) -> &UntypedProperty {
-        &self.untyped_property
+        &self.inner.untyped_property
     }
 
     /// Reads the current value as a `PaxValue`.
     pub fn get_as_pax_value(&self) -> PaxValue {
-        self.converted_to_pax_value.get()
+        self.inner.converted_to_pax_value.get()
     }
 
     /// Reads the current `PaxValue` by reference.
     pub fn read_pax_value_ref<V>(&self, f: impl FnOnce(&PaxValue) -> V) -> V {
-        self.converted_to_pax_value.read(f)
+        self.inner.converted_to_pax_value.read(f)
     }
 }

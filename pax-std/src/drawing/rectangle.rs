@@ -102,6 +102,10 @@ impl InstanceNode for RectangleInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, name: &str) -> bool {
+        matches!(name, "fill" | "stroke" | "corner_radius")
+    }
+
     fn supports_alpha_source_render(&self) -> bool {
         true
     }
@@ -151,18 +155,17 @@ impl InstanceNode for RectangleInstance {
         let cloned_expanded_node = expanded_node.clone();
         let cloned_context = context.clone();
 
-        expanded_node
-            .changed_listener
-            .replace_with(LocalProperty::computed(
-                move || {
-                    appearance.get();
-                    radii.get();
-                    cloned_context.mark_canvas_node_dirty(cloned_expanded_node.id);
-                    cloned_context
-                        .set_canvas_dirty(cloned_expanded_node.occlusion.get().render_layer_id)
-                },
-                &deps,
-            ));
+        expanded_node.changed_listener.replace_with_computed(
+            move || {
+                appearance.get();
+                radii.get();
+                cloned_context.mark_canvas_node_dirty(cloned_expanded_node.id);
+                cloned_context
+                    .set_canvas_dirty(cloned_expanded_node.occlusion.get().render_layer_id)
+            },
+            &deps,
+            None,
+        );
     }
 
     fn resolve_local_coverage_path(&self, expanded_node: &ExpandedNode) -> Option<kurbo::BezPath> {

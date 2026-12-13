@@ -225,7 +225,16 @@ impl Indexed {
     pub fn remove_owner(&mut self, id: Id) {
         if let Some(o) = self.owners.remove(&id) {
             self.drop_member(o.domain, id);
-            self.invalidate(id, Tier::Forward);
+            if self.consumers.contains_key(&id) {
+                self.invalidate(id, Tier::Forward);
+            } else {
+                // The last job already removed its tickets. A stale visible
+                // rank would otherwise block the next choice until settlement.
+                self.near_owner.remove(&id);
+                if let Some(bound) = self.dirty_band.remove(&id) {
+                    self.dirty.remove(&(bound, id));
+                }
+            }
             self.last.clear();
         }
     }

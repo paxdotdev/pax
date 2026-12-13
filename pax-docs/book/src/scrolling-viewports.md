@@ -621,6 +621,12 @@ existing layers, adding the empty host leaves the page's painted tiles in
 place. Its artwork still needs a first draw. Changes to a drawing or its
 inherited clip still trigger the corresponding updates.
 
+You can group the artwork inside a shelf without losing its placement
+relative to the shelf. For example, a `Group` around a row of cards can
+move with the shelf's own drawing surface. Pax includes the group's
+offset when positioning the artwork and its clips. If a nested scroller
+shares an ancestor's surface, Pax also accounts for the inner scroll offset.
+
 Before the first scroll gesture, Pax can start mounting cards farther down
 the page while the loader exits. It favors the columns you would see by
 scrolling straight down over columns that also require a sideways scroll
@@ -633,8 +639,11 @@ During background mounting, a vertical scroll through horizontal shelves
 favors the columns each shelf can expose at its current offset. Scrolling
 the shelf itself changes that priority. Recent wheel or touch input can
 defer distant mounts, with periodic turns for distant work even during
-continuous input. A fast fling immediately after the loader disappears can
-still reach a shelf before its cards have mounted.
+continuous input. Once Pax retains a complete snapshot of the visible scene,
+it can use spare time to mount more cards while submitting that scene. This
+shares the same allowance as waiting for the GPU. The new cards cannot
+change the snapshot's clips or hit targets. A fast fling immediately after
+the loader disappears can still reach a shelf before its cards have mounted.
 
 An exposed scroller prepares one local viewport on either side at rest. At
 a content edge the unused distance shifts to the other side. Mount and tile
@@ -650,6 +659,9 @@ browsers with spare capacity and speculation enabled can prepare one more tile
 below the viewport. Nearby tiles must already have displayed their content.
 While the loader owns input, the renderer can use remaining time after
 submitting the visible frame to repaint nearby tiles as their images decode.
+On desktop Chrome with WebGPU, one waiting repaint per refresh can go
+ahead of a new offscreen tile during loading. Once input opens, an incoming
+tile gets its usual first-draw priority.
 An offscreen cell with a compatible displayed bitmap can yield its first-draw
 turn to a blank cell while its replacement remains scheduled.
 Before the first scroll, the renderer can look one additional viewport down

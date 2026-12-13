@@ -181,6 +181,11 @@ impl InstanceNode for ImageInstance {
         false
     }
 
+    fn property_requires_occlusion_recompute(&self, _property_name: &str) -> bool {
+        // Coverage is the layout rectangle for every source and fit mode.
+        false
+    }
+
     fn instantiate(args: InstantiationArgs) -> Rc<Self>
     where
         Self: Sized,
@@ -267,16 +272,15 @@ impl InstanceNode for ImageInstance {
         let context = Rc::clone(context);
         let node_id = expanded_node.id;
         let occlusion = expanded_node.occlusion.clone();
-        expanded_node
-            .changed_listener
-            .replace_with(LocalProperty::computed(
-                move || {
-                    source_changed.get();
-                    context.mark_canvas_node_dirty(node_id);
-                    context.set_canvas_dirty(occlusion.get().render_layer_id);
-                },
-                &deps,
-            ))
+        expanded_node.changed_listener.replace_with_computed(
+            move || {
+                source_changed.get();
+                context.mark_canvas_node_dirty(node_id);
+                context.set_canvas_dirty(occlusion.get().render_layer_id);
+            },
+            &deps,
+            None,
+        )
     }
 
     fn handle_unmount(&self, expanded_node: &Rc<ExpandedNode>, _context: &Rc<RuntimeContext>) {
