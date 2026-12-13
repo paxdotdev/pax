@@ -1,12 +1,17 @@
 use crate::SiteTheme;
 use pax_kit::*;
 
-/// A CTA link with a slotted label above its water surface.
+/// A pooled surface for a link with a slotted label or a native button.
+/// The native button's click bubbles to the caller.
 #[pax]
 #[file("wave_action.pax")]
 pub struct WaveAction {
     pub url: Property<String>,
+    pub button_label: Property<String>,
+    pub button_style: Property<TextStyle>,
     pub dark_face: Property<bool>,
+    // While drawing a new button there is no interactive target yet.
+    pub face_only: Property<bool>,
     pub face_inset: Property<f64>,
     pub face_radius: Property<f64>,
     pub face_strokes: Property<Vec<Stroke>>,

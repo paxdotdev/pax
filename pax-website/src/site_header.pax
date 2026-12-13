@@ -57,7 +57,7 @@
     .nav_updates {
         color: TRANSPARENT
         hover_color: {SiteTheme::raised(self.light_mode)}
-        corner_radius: 18
+        corner_radius: 22
         outline: {width: 0px}
         style: {font: {Font::Web("Manrope", self.font_url, FontStyle::Normal, FontWeight::SemiBold)},
             font_size: 13px, fill: {SiteTheme::muted(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center,

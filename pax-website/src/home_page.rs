@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::SiteTheme;
+use crate::{PortalSection, SiteTheme};
 use pax_kit::*;
 
 #[pax]
@@ -36,6 +36,7 @@ pub struct HomePage {
     pub hero_height: Property<f64>,
     pub updates_open: Property<bool>,
     pub steerable_height: Property<f64>,
+    pub portal_stack_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
     pub open_source_height: Property<f64>,
@@ -669,6 +670,7 @@ mod content_tests {
             "<RuntimeSection",
             "<FeatureGallery",
             "<SteerableSection",
+            "<PortalSection",
             "<OpenSourceSection",
             "<ResourceSection",
         ];

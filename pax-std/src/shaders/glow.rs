@@ -1,3 +1,5 @@
+#[allow(unused_imports)] // Referenced by the NeonTube template.
+use crate::Path;
 use pax_engine::*;
 use pax_runtime::api::*;
 
@@ -18,6 +20,35 @@ impl Default for Glow {
         Self {
             radius: Property::new(8.0),
             strength: Property::new(1.0),
+        }
+    }
+}
+
+/// A luminous vector stroke with a white core and a colored glass edge.
+/// WGPU adds a diffuse halo with `Glow`. CPU renderers retain the layered strokes.
+/// Use a parent opacity for flicker, or animate `draw_end` to trace the path.
+#[pax]
+#[engine_import_path("pax_engine")]
+#[custom(Default)]
+#[file("shaders/neon_tube.pax")]
+pub struct NeonTube {
+    /// Centerline in local coordinates, using the same commands as `Path`.
+    pub elements: Property<Vec<PathElement>>,
+    /// Color of the glass and its halo. Defaults to hot pink.
+    pub color: Property<Color>,
+    /// Tube diameter in logical pixels, excluding the halo. Defaults to 5.
+    pub diameter: Property<f64>,
+    /// Fraction of the path to illuminate from its start, from 0 to 1. Defaults to 1.
+    pub draw_end: Property<UnitValue>,
+}
+
+impl Default for NeonTube {
+    fn default() -> Self {
+        Self {
+            elements: Property::new(Vec::new()),
+            color: Property::new(Color::from_hex("ff1680")),
+            diameter: Property::new(5.0),
+            draw_end: Property::new(UnitValue::Unitless(1.0.into())),
         }
     }
 }

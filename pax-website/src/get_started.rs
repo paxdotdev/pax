@@ -138,16 +138,6 @@ impl GetStarted {
                 .set("Couldn't copy. Select the text to copy it manually.".into());
         }
     }
-
-    pub fn open_codex(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
-        crate::analytics::action("open_in_codex", &self.placement.get());
-        ctx.navigate_to(
-            &crate::ai_prompt::codex_url(crate::ai_prompt::IDEAS[self._idea_index.get()]),
-            NavigationTarget::Current,
-        );
-        self.status
-            .set("Codex opens a draft to review. No app? Copy the prompt instead.".into());
-    }
 }
 
 #[cfg(test)]
@@ -163,7 +153,7 @@ mod tests {
     }
 
     #[test]
-    fn prompt_is_one_read_only_string_for_copy_and_handoff() {
+    fn copied_prompt_matches_the_selectable_text() {
         let cta = GetStarted::default();
         cta.ai.set(true);
         for index in 0..25 {

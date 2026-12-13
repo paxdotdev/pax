@@ -34,14 +34,10 @@ test('Default analytics, Pax actions and one pageview per host document', async 
         });
         await ctx.addInitScript(() => {
             // Exercise the real callback without touching the workstation clipboard.
-            Object.defineProperty(navigator, 'clipboard', {value: {writeText: async () => {
+            Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => {
                 if (window.failCopy) throw Error('Clipboard denied');
+                window.copied = text;
             }}});
-            const open = window.open;
-            window.open = function(url, ...args) {
-                if (String(url).startsWith('codex://')) return null;
-                return open.call(this, url, ...args);
-            };
         });
         const page = await ctx.newPage();
         const origin = 'https://www.pax.dev';
@@ -77,23 +73,32 @@ test('Default analytics, Pax actions and one pageview per host document', async 
             x[0] === 'event' && x[1] === n && x[2].placement === 'hero'), name);
         await action('copy_install');
         await button('With AI').evaluate(el => el.click());
-        await button('Open in Codex').waitFor({state:'attached'});
+        const idea = button('New Idea');
+        await idea.waitFor({state:'attached'});
+        const prompt = page.locator('.native-leaf').filter({hasText: /^Let's build an app with Pax/}).first();
+        const before = await prompt.textContent();
         await page.evaluate(() => { window.failCopy = true; });
         await button('Copy to Clipboard').evaluate(el => el.click());
         await page.getByText('Copy was blocked. Select the text to copy it manually.', {exact:true}).first().waitFor({state:'attached'});
+        await idea.evaluate(el => el.click());
+        await page.waitForFunction(old => {
+            const node = [...document.querySelectorAll('.native-leaf')]
+                .find(el => el.textContent.startsWith("Let's build an app with Pax"));
+            return node && node.textContent !== old;
+        }, before);
         await page.evaluate(() => { window.failCopy = false; });
         await button('Copy to Clipboard').evaluate(el => el.click());
         await action('copy_ai_prompt');
-        await button('Open in Codex').evaluate(el => el.click());
-        await action('open_in_codex');
+        const normalized = str => str.replace(/\s+/g, ' ').trim();
+        assert.equal(normalized(await page.evaluate(() => window.copied)), normalized(await prompt.innerText()));
         await button('VIEW SOURCE').evaluate(el => el.click());
         await action('view_source');
         await page.evaluate(() => {
             window.paxSiteAction('not_an_event', 'anything');
-            window.paxSiteAction('copy_ai_prompt', 'codex://threads/new?prompt=private');
+            window.paxSiteAction('copy_ai_prompt', 'https://example.com/?prompt=private');
         });
         assert.deepEqual(await page.evaluate(() => window.dataLayer.filter(x => x[0] === 'event').map(x=>x[1])),
-            ['copy_install', 'copy_ai_prompt', 'open_in_codex', 'view_source']);
+            ['copy_install', 'copy_ai_prompt', 'view_source']);
         for (const url of ['/paxflix/', '/blog/']) {
             await page.goto(origin + url);
             await page.waitForFunction(() => !!window.paxSiteAction);

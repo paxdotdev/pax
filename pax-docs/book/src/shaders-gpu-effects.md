@@ -464,6 +464,23 @@ backing on each face. Its invitation and number are siblings of the steel.
 </BrushedSteel>
 ```
 
+### Drawing neon tubing
+
+[NeonTube](api/pax-std/shaders/glow.md#neontube) follows a `Path` centerline with rounded
+ends, a narrow white core and a colored edge. Enable the `shaders` feature.
+WGPU adds a diffuse halo. CPU rendering keeps the strokes without the halo.
+
+```pax
+<NeonTube width=240px height=96px diameter=6 color=rgb(255,22,121)
+    elements=[PathElement::Point(24px,64px),
+        PathElement::Cubic(72px,12px,168px,12px),
+        PathElement::Point(216px,64px)]/>
+```
+
+`diameter` measures the glass in logical pixels. Leave room outside it for the
+halo when using a clipping ancestor. Animate `draw_end` from 0 to 1 to trace the
+path, or vary the parent group's opacity to light an entire run at once.
+
 ## Material examples
 
 ### Lighting a moving snakeskin panel

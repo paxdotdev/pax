@@ -19,14 +19,37 @@ test('the selected heading scrolls with the page independently of the canvas seq
         };
         // The layout before this section changes as the gallery mounts.
         const snippet = page.locator('.native-leaf').filter({hasText: /^Try it in Codex or Claude Code:$/}).first();
+        // Keep both the heading and the starter controls in view while the
+        // native selection run catches up with the reduced-motion layout.
         for (let i = 0; i < 30; i++) {
             const box = await snippet.boundingBox({timeout: 300}).catch(() => null);
-            if (box && box.y > 100 && box.y < 750) break;
-            await advance(box ? Math.max(-450, Math.min(450, box.y - 490)) : 450);
+            if (box && Math.abs(box.y - 620) < 3) break;
+            await advance(box ? Math.max(-450, Math.min(450, box.y - 620)) : 450);
         }
         // Reduced motion holds the finished scene at every scroll position.
         const picker = page.getByRole('button', {name: 'Choose color', exact: true}).first();
         await picker.waitFor();
+        const copy = page.locator('.native-leaf').filter({hasText: /^Pax has grown up alongside AI\.$/}).first();
+        const aim = page.locator('.native-leaf').filter({hasText: /^We aim to make Pax the best possible substrate for crafting pixels with AI\.$/}).first();
+        const [first, second, label, swatch] = await Promise.all(
+            [copy, aim, snippet, picker].map(node => node.boundingBox()));
+        // The native selection run includes the E’s 0.07em left side bearing.
+        const title = await page.waitForFunction(node => {
+            const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
+            const size = parseFloat(getComputedStyle(text.parentElement).fontSize);
+            if (Math.abs(size - 42 * 1.15 * 1.32) < 0.01) return {x: node.getBoundingClientRect().left, size};
+        }, await heading.elementHandle(), {timeout: 5000}).then(value => value.jsonValue());
+        assert.ok(Math.abs(title.x + 0.07 * title.size - label.x) < 1);
+        const paragraphGap = second.y - first.y - first.height;
+        assert.ok(swatch.y + swatch.height < first.y);
+        assert.ok(Math.abs(paragraphGap - 34) < 1);
+        assert.ok(Math.abs(label.y - second.y - second.height - 2 * paragraphGap) < 1);
+        const idea = page.getByRole('button', {name: 'New Idea', exact: true}).first();
+        const clipboard = page.getByRole('button', {name: 'Copy to Clipboard', exact: true});
+        const [refresh, buttons] = await Promise.all([idea.boundingBox(), clipboard.evaluateAll(nodes =>
+            nodes.map(node => node.getBoundingClientRect().toJSON()))]);
+        assert.ok(refresh.y > label.y + label.height && refresh.y + refresh.height < 820);
+        assert.ok(buttons.some(b => Math.abs(b.y - refresh.y) < 1 && Math.abs(b.x - refresh.x - refresh.width - 8) < 1));
         const sample = async () => ({
             top: (await heading.boundingBox()).y,
             scroll: await scroller.evaluate(el => el.scrollTop),

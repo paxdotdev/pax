@@ -17,7 +17,7 @@
     const ctas = ['hero', 'footer'];
     const ai = [...ctas, 'steerable'];
     const placements = new Map([
-        ['copy_install', ctas], ['copy_ai_prompt', ai], ['open_in_codex', ai],
+        ['copy_install', ctas], ['copy_ai_prompt', ai],
         ['view_source', [...ctas, 'paxflix', 'cube', 'steerable', 'toolkit', 'open_source', 'oscilloscope']],
     ]);
     window.paxSiteAction = (name, placement) => {

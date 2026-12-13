@@ -1,5 +1,5 @@
 <Group width=100% height=100%>
-    <Group x=5px y={self.side_prompt ? 8px : 68px} width={(self.box_width)px} height={(self.box_height)px}>
+    <Group width={(self.box_width)px} height={(self.box_height)px}>
         // A single native text run keeps a drag selection through every material swap.
         ///@reader.h2
         <Text x={(self.text_x)px} y={(self.text_y)px} z={self.mode == 4 ? (self.font_px)px : 0px} width={100% - 15px} height=100% clip=true wrap={self.compact} selectable=true style={
@@ -9,15 +9,6 @@
             align_vertical: TextAlignVertical::Center
         }>Exquisitely steerable</Text>
         ///@reader.ignore
-        <Group x={self.side_prompt ? (100% + 24px) : (Math::max(self.box_width, 244))px}
-            anchor_x={self.side_prompt ? 0% : 100%} y={self.side_prompt ? 50% : -12px}
-            anchor_y={self.side_prompt ? 50% : 100%} width=244px height=52px>
-            if self.prompt != "" {
-                <PromptBubble roll={self.roll} x={self.side_prompt ? 0px : (100% - 10px)} anchor_x={self.side_prompt ? 0% : 100%}
-                    y=2.6px width={(SteerableTitle::prompt_width(self.prompt))px} height=46.8px
-                    light_mode={self.light_mode} message={self.prompt}/>
-            }
-        </Group>
         if self.cursor {
             <Path x={self.count == 0 ? 5px : 100%} y={self.count == 0 ? 4px : 100%} anchor=0%
                 width=16px height=22px fill=WHITE stroke={paint: rgb(24,28,41), width: 1.5px}

@@ -1,15 +1,69 @@
-// Clip the vertical entrance while leaving room for the tail on the right.
-<Frame width={100% + 10px} height=100% _raycastable=false>
-    <Group width={100% - 10px} height=100% y={((1.0 - self.roll) * 100)%} anchor_y=0% _raycastable=false>
-        <Text x=15.6px width={100% - 31.2px} height=100% selectable=false style={
+<Group width=100% height=100% _raycastable=false>
+    // The same text travels with the blue fill as it peels away from the field.
+    if self.message != "" {
+        <Group x={100% - (6 * self.shrink)px} anchor_x=100% y={100% - (54 * self.lift)px} anchor_y=100%
+            width={(self.width_px)px} height={(44 + self.extra_height)px}
+            opacity={(self.bubble_opacity * 100)%}>
+            // Reveal a new line only once the field has grown to contain it.
+            <Frame x=14px y=50% width={(self.text_width)px} height={100% - (self.small ? 22px : 18px)}>
+                <Text class="command" width=100% @mount=self.measure_command>{self.display_text}</Text>
+            </Frame>
+            if self.send_time >= 0 {
+                <Group width=100% height=100% opacity={(Math::min(1, self.send_time / 85) * 100)%}>
+                    <Rectangle width=100% height=100% corner_radius={15 + 6 * self.shrink} fill=rgb(0,122,255)/>
+                    <Path x={100% - 19px} y={100% - 21px} anchor=0% width=25px height=21px fill=rgb(0,122,255)
+                        opacity={(self.shrink * 100)%}
+                        elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(74%,0%),
+                            PathElement::Cubic(74%,55%,80%,81%), PathElement::Point(100%,100%),
+                            PathElement::Cubic(52%,100%,20%,80%), PathElement::Point(0%,50%), PathElement::Close]/>
+                </Group>
+            }
+        </Group>
+    }
+    if !self.still {
+        <Group width=100% y=100% height={self.message == "" ? 44px : (44 + self.extra_height * (1 - self.shrink))px}>
+            if self.message == "" || self.send_time >= 0 {
+                <Group width=100% height=100% opacity={self.message == "" ? 100% : (self.shrink * 100)%}>
+                    <Rectangle x=14px y=50% width=2px height=22px corner_radius=1 fill=rgb(10,132,255)/>
+                    <Text x=19px width={100% - 60px} height=100% selectable=false _raycastable=false style={
+                        font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+                        font_size: 17px fill: {SiteTheme::muted(self.light_mode)}
+                        align_horizontal: TextAlignHorizontal::Left align_vertical: TextAlignVertical::Center
+                    }>Prompt</Text>
+                    <Group x={100% - 14px} anchor_x=100% y=50% width=20px height=20px>
+                        for i in 0..5 {
+                            <Rectangle x={(i * 4.5)px} y=50% width=2.2px height={i == 2 ? 19px : (i == 0 || i == 4 ? 6px : 12px)}
+                                corner_radius=1 fill={SiteTheme::muted(self.light_mode)}/>
+                        }
+                    </Group>
+                </Group>
+            } else {
+                <Group x={100% - 7px} y={100% - 7px} anchor=100% width=30px height=30px>
+                    <Path x=50% y=50% width=14px height=16px fill=TRANSPARENT stroke={paint: WHITE, width: 2.4px}
+                        elements=[PathElement::Point(0%,48%),PathElement::Line,PathElement::Point(50%,5%),
+                            PathElement::Line,PathElement::Point(100%,48%),PathElement::Empty,PathElement::Point(50%,5%),
+                            PathElement::Line,PathElement::Point(50%,100%)]/>
+                    <Ellipse width=100% height=100% fill=rgb(0,122,255)/>
+                </Group>
+            }
+            // Pax uses the lower of fill and stroke alpha to mask native labels during travel.
+            <Rectangle width=100% height=100% corner_radius=15 fill={SiteTheme::surface(self.light_mode)}
+                stroke={paint: {self.light_mode ? rgb(190,188,182) : rgb(75,75,75)}, width: 1px}/>
+        </Group>
+    }
+</Group>
+@settings {
+    @pre_render: sample
+    .command {
+        selectable: false
+        _raycastable: false
+        style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold)
-            font_size: 18.2px fill: {SiteTheme::ink(self.light_mode)}
-            align_horizontal: TextAlignHorizontal::Center align_multiline: TextAlignHorizontal::Center
+            font_size: {self.small ? 16px : 18.2px}
+            fill: {self.send_time >= 0 ? WHITE : SiteTheme::paper(self.light_mode)}
+            align_horizontal: TextAlignHorizontal::Left
+            align_multiline: TextAlignHorizontal::Left
             align_vertical: TextAlignVertical::Center
-        }>{self.message}</Text>
-        <Rectangle width=100% height=100% corner_radius=22.1 fill={SiteTheme::paper(self.light_mode)}/>
-        <Path x={100% - 15.6px} y={100% - 18.2px} anchor=0% width=24.7px height=18.2px fill={SiteTheme::paper(self.light_mode)}
-            elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,100%),
-                PathElement::Quadratic(30%,100%), PathElement::Point(0%,65%), PathElement::Close]/>
-    </Group>
-</Frame>
+        }
+    }
+}

@@ -1,0 +1,36 @@
+<Glow width=100% height=100% radius={self.diameter * 3.2} strength=1.0>
+    <Path class="tube" stroke=[
+        {
+            paint: WHITE
+            width: {(self.diameter * 0.35)px}
+            cap: StrokeCap::Round
+            join: StrokeJoin::Round
+            material: {Material::unlit()}
+        },
+        {
+            paint: {self.color}
+            width: {(self.diameter)px}
+            cap: StrokeCap::Round
+            join: StrokeJoin::Round
+            material: {Material::unlit()}
+        }
+    ]/>
+    // A wider, translucent color source keeps the halo saturated around a white core.
+    <Path class="tube" opacity=28% stroke={
+        paint: {self.color}
+        width: {(self.diameter * 2.15)px}
+        cap: StrokeCap::Round
+        join: StrokeJoin::Round
+        material: {Material::unlit()}
+    }/>
+</Glow>
+
+@settings {
+    .tube {
+        width: 100%
+        height: 100%
+        fill: []
+        elements: {self.elements}
+        draw_end: {self.draw_end}
+    }
+}

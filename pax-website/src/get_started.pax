@@ -30,7 +30,7 @@
     <Group width=100% autosize=true autosize_x=false autosize_y=true>
         // Actions float inside the card; the prompt reserves its own top row.
         ///@reader.ignore
-        <Group x={100% - 12px} y=12px anchor_x=100% width={self.ai ? 178px : 34px} height=32px
+        <Group x={100% - 12px} y=12px anchor_x=100% width={self.ai ? 148px : 34px} height=32px
             layout_role=LayoutRole::Breakout>
             if self.copy_tip {
                 <Group x=100% y=-8px anchor_y=100% width=148px height=30px layout_role=LayoutRole::Breakout _raycastable=false>
@@ -48,12 +48,17 @@
                 <NativeImage x=50% y=50% width=17px height=17px url={self.light_mode ? "assets/branding/clipboard-light.svg" : "assets/branding/clipboard.svg"}
                     fit=ImageFit::Fit _raycastable=false/>
                 <Button class="cta_action" width=100% height=100% label="Copy to Clipboard"
-                    style={fill: TRANSPARENT, font_size: 1px} @button_click=self.copy
+                    @button_click=self.copy
                     @mouse_over=self.show_copy_tip @mouse_out=self.hide_copy_tip
                     @touch_start=self.touch_copy_tip @touch_end=self.end_copy_touch/>
             </Group>
             if self.ai {
-                <Button class="cta_action" width=136px height=32px label="Open in Codex" @button_click=self.open_codex/>
+                <Group width=106px height=32px>
+                    <NativeImage x=14px y=50% width=16px height=16px url={self.light_mode ? "assets/branding/refresh-light.svg" : "assets/branding/refresh.svg"}
+                        fit=ImageFit::Fit _raycastable=false/>
+                    <Text class="cta_action_label" x=34px width=60px height=100% selectable=false wrap=false _raycastable=false>New Idea</Text>
+                    <Button class="cta_action" width=100% height=100% label="New Idea" @button_click=self.another_idea/>
+                </Group>
             }
         </Group>
         <Stacker width=100% autosize=true padding_x=18px padding_y=16px gutter=0px>
@@ -71,14 +76,6 @@ cd my-app && pax-cli run"}</Text>
             stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px, material: {Material::unlit()}}/>
     </Group>
     ///@reader.ignore
-    if self.ai {
-        <Stacker width=100% autosize=true gutter=4px>
-            <Button class="cta_tab" width=116px height=28px label="Another idea" color=TRANSPARENT
-                @button_click=self.another_idea/>
-            <Text class="cta_note" width=100% text={self.hide_tabs ? "Open in Codex requires the app." : "Paste into Codex, Claude Code, or another coding agent. Open in Codex requires the app."}/>
-        </Stacker>
-    }
-    ///@reader.ignore
     if self.status != "" {
         <Text class="cta_note" width=100% text={self.status}/>
     }
@@ -89,7 +86,7 @@ cd my-app && pax-cli run"}</Text>
     @pre_render: measure
     .cta_tab {
         hover_color: {self.light_mode ? SiteTheme::raised(true) : rgb(38, 38, 36)}
-        corner_radius: 5
+        corner_radius: 14
         outline: {width: 0px}
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold)
@@ -102,8 +99,11 @@ cd my-app && pax-cli run"}</Text>
     .cta_action {
         color: {self.light_mode ? SiteTheme::raised(true) : rgb(40, 40, 38)}
         hover_color: {self.light_mode ? SiteTheme::raised(true) : rgb(54, 54, 50)}
-        corner_radius: 6
+        corner_radius: 16
         outline: {paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
+        style: TextStyle {fill: TRANSPARENT, font_size: 1px}
+    }
+    .cta_action_label {
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold)
             font_size: 12px

@@ -1,5 +1,3 @@
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-
 pub const INTRO: &str = "Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started.";
 pub const OUTRO: &str =
     "Build it and run a local preview. Keep the first version small and polished.";
@@ -37,14 +35,6 @@ pub fn prompt(idea: &str) -> String {
     format!("{INTRO}\n\n{}\n\n{OUTRO}", idea.trim())
 }
 
-pub fn codex_url(idea: &str) -> String {
-    // Only draft text is handed off; no guessed workspace and no auto-submit.
-    format!(
-        "codex://threads/new?prompt={}",
-        utf8_percent_encode(&prompt(idea), NON_ALPHANUMERIC)
-    )
-}
-
 pub fn different_index(current: usize, draw: usize) -> usize {
     // Draw uniformly from 24 slots, then skip the current idea.
     (current + 1 + draw % (IDEAS.len() - 1)) % IDEAS.len()
@@ -53,7 +43,6 @@ pub fn different_index(current: usize, draw: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use percent_encoding::percent_decode_str;
     use std::collections::HashSet;
 
     #[test]
@@ -71,24 +60,6 @@ mod tests {
             let choices: HashSet<_> = (0..24).map(|draw| different_index(current, draw)).collect();
             assert_eq!(choices.len(), 24);
             assert!(!choices.contains(&current));
-        }
-    }
-
-    #[test]
-    fn handoff_round_trips_the_exact_copied_prompt() {
-        for idea in IDEAS
-            .iter()
-            .copied()
-            .chain(["  Make a café timer: ☕ + tea & biscuits?\nKeep 100% local.  "])
-        {
-            let url = codex_url(idea);
-            let encoded = url.strip_prefix("codex://threads/new?prompt=").unwrap();
-            assert!(!encoded.contains('&'));
-            assert!(!encoded.contains('#'));
-            assert_eq!(
-                percent_decode_str(encoded).decode_utf8().unwrap(),
-                prompt(idea)
-            );
         }
     }
 }

@@ -74,6 +74,6 @@ pub mod scale_surface;
 pub mod snakeskin;
 
 pub use brushed_steel::BrushedSteel;
-pub use glow::Glow;
+pub use glow::{Glow, NeonTube};
 pub use sateen::Sateen;
 pub use snakeskin::Snakeskin;

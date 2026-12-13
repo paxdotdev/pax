@@ -1,52 +1,84 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    <Stacker id=steerable_content x={self.section_width < 760 ? 24px : 6%} anchor_x=0% y=50% anchor_y=50%
-        width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=24px>
-        <Group width=100% height={self.section_width < 760 ? 201px : 110px} @viewport_proximity_change=self.visibility>
-            <SteerableTitle width=100% height=100% compact={self.section_width < 760} selected={self.title_selected}
-                prompt={self.title_prompt} roll={self.roll} count={self.count} cursor={self.cursor}
+    // Reserve the grown title even during typing. On compact layouts the
+    // composer sits above it, clear of the subtitle, swatch and paragraphs.
+    <Stacker id=steerable_content x={self.section_width < 760 ? 24px : 6%} anchor_x=0% y=80px
+        width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=68px
+        sizes={SteerableSection::row_sizes(self.grown_height, self.section_width < 760)}>
+        <Group width=100% y=100% height={(self.grown_height + 8)px} @viewport_proximity_change=self.visibility>
+            // Animated moves take the destination's stacking order. Keep every host
+            // ahead of the title, including its selectable text and raised 3D faces.
+            ///@reader.ignore
+            <Group width=100% height=100% z=100px _raycastable=false>
+                <Group class="title_origin" width={(self.title_width)px} height={(self.title_height)px}>
+                    // Above the title, keep the field inside the page gutters. Beside
+                    // it, leave 16px at the screen edge even at full enlargement.
+                    <Group x={self.section_width < 668 ? (Math::min(self.section_width - 34, Math::max(self.title_width, 258)))px : (100% + 24px)}
+                        y={self.section_width < 668 ? -62px :
+                            (Math::max(50, self.title_height * 0.5 + 6))px}
+                        anchor_x={self.section_width < 668 ? 100% : 0%} anchor_y=0% height=44px
+                        width={self.section_width < 760 ? 244px : (Math::min(244, self.section_width * 0.94 - self.grown_width - 26))px}>
+                        <Group id=steerable_composer width=100% height=100% opacity={(self.panel_opacity * 100)%} _raycastable=false>
+                            <PromptBubble width=100% height=100% message={self.message} light_mode={self.light_mode}
+                                still={self.reduced_motion} send_time={self.send_time} bubble_width={self.bubble_width}
+                                bubble_opacity={self.bubble_opacity}/>
+                        </Group>
+                    </Group>
+                </Group>
+                <Group class="subtitle_row" y={self.section_width < 760 ? -50px : 100% + 12px}>
+                    <Group id=skin_composer class="composer_host" x={100% - 8px} anchor_x=100%
+                        width={(SteerableSection::composer_width(self.section_width, 464))px}/>
+                    <Group id=subtitle_composer class="composer_host" width={(SteerableSection::composer_width(self.section_width, 354))px}/>
+                    <Group id=picker_composer class="composer_host" x={self.section_width < 760 ? (100% - 8px) : 372px}
+                        anchor_x={self.section_width < 760 ? 100% : 0%}
+                        width={(SteerableSection::composer_width(self.section_width, 382))px}/>
+                </Group>
+            </Group>
+            <SteerableTitle class="title_origin" width=100% height=100% compact={self.section_width < 760}
+                box_width=bind:self.title_width box_height=bind:self.title_height
+                grown_width=bind:self.grown_width grown_height=bind:self.grown_height
+                selected={self.title_selected} count={self.count} cursor={self.cursor}
                 enlargement={self.enlargement} mode={self.mode} time={self.material_time} sweep={self.sweep}
                 light_mode={self.light_mode}/>
-        </Group>
-        ///@reader.ignore
-        <Group x=14px width={100% - 14px} height={self.section_width < 700 ? 100px : 54px}>
-            if self.background_prompt != "" {
-                <PromptBubble roll={self.roll} class="canvas_prompt" x=0px y=0px light_mode={self.light_mode} message={self.background_prompt}/>
-            }
-            if self.subtitle_prompt != "" {
-                <PromptBubble roll={self.roll} class="canvas_prompt" x={self.section_width < 700 ? 0px : 192px} y=0px
-                    light_mode={self.light_mode} message={self.subtitle_prompt}/>
-            }
-            if self.subtitle {
-                <Group y={self.section_width < 700 ? 66px : 10px} width=172px height=34px>
-                    if self.subtitle_selected {
-                        <SelectionBox x=-4px y=-2px width={100% + 8px} height={100% + 4px} _raycastable=false/>
-                    }
-                    <Text class="editorial_lead" width=100% height=100%>思いどおりに。</Text>
-                </Group>
-            }
-        </Group>
-        <Text class="canvas_copy" x=14px width={self.section_width > 870 ? 720px : (100% - 14px)}>Pax was born and has grown up alongside AI. The language and dev-tooling are optimized for AI collaboration, to give you control over the finest creative details.</Text>
-        ///@reader.ignore
-        <Group x=14px width={100% - 14px} height={self.section_width < 700 ? 120px : 55px}>
-            if self.picker_prompt != "" {
-                <PromptBubble roll={self.roll} class="canvas_prompt" x={self.section_width < 700 ? 0px : 180px} y={self.section_width < 700 ? 58px : 0px}
-                    light_mode={self.light_mode} message={self.picker_prompt}/>
-            }
-            if self.picker {
-                if self.picker_selected {
-                    <SelectionBox x=-4px y=23px anchor_y=50% width=52px height=52px _raycastable=false/>
+            ///@reader.ignore
+            <Group class="subtitle_row">
+                if self.subtitle {
+                    <Group y=50% autosize=true autosize_y=false height=34px>
+                        if self.subtitle_selected {
+                            <SelectionBox x=-4px y=-2px width={100% + 8px} height={100% + 4px} layout_role=LayoutRole::Breakout _raycastable=false/>
+                        }
+                        <Text class="editorial_lead" wrap=false height=100%>こだわり</Text>
+                    </Group>
                 }
-                <ColorPickerSwatch y=23px anchor_y=50% width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
-                <Text class="editorial_note" x=56px y=23px anchor_y=50% width=120px height=24px>Snakeskin color</Text>
-            }
+                if self.picker {
+                    <Group x={self.section_width < 760 ? (100% - 6px) : 192px} anchor_x={self.section_width < 760 ? 100% : 0%}
+                        y=50% width={self.section_width < 390 ? 44px : 154px} height=44px>
+                        if self.picker_selected {
+                            <SelectionBox x=-4px y=-4px width=52px height=52px _raycastable=false/>
+                        }
+                        <ColorPickerSwatch width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
+                        if self.section_width >= 390 {
+                            <Text class="editorial_note" x=56px y=50% width=104px height=24px>Snakeskin color</Text>
+                        }
+                    </Group>
+                }
+            </Group>
         </Group>
-        <Text class="prompt_cta" width=100%>Try it in Codex or Claude Code:</Text>
-        // The reader gets a usable starter; the live card picks an idea on mount.
-        // Give staged mounting a visible box until the card reports its measured height.
-        <GetStarted light_mode={self.light_mode} width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
-            ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
-            prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
+        // Keep the closing phrase together when the full sentence needs two lines.
+        <Stacker autosize=true gutter=34px
+            width={self.section_width < 600 ? 100% : (self.section_width < 960 ? 536px : 820px)}>
+            <Text class="canvas_copy" width=100%>Pax has grown up alongside AI.</Text>
+            <Text class="canvas_copy" width=100%>We aim to make Pax the best possible substrate for crafting pixels with AI.</Text>
+        </Stacker>
+        <Stacker width=100% autosize=true gutter=24px>
+            ///@reader.ignore
+            <Text class="prompt_cta" width=100%>Try it in Codex or Claude Code:</Text>
+            // The reader gets a usable starter; the live card picks an idea on mount.
+            // Give staged mounting a visible box until the card reports its measured height.
+            <GetStarted light_mode={self.light_mode} width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}
+                ai=true hide_tabs=true placement="steerable" content_height=bind:self.prompt_height
+                prompt="Let's build an app with Pax. Read https://www.pax.dev/ai/ to get started. Make a tiny sketchbook with a choice of brush colors and sizes, an eraser, and a clear button. Build it and run a local preview."/>
+        </Stacker>
     </Stacker>
     ///@reader.ignore
     if self.canvas_selected {
@@ -81,23 +113,32 @@
     .canvas_copy {
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: {@viewport.width < 760 ? 22.4px : 25.2px}
+            font_size: {@viewport.width < 760 ? 21.28px : 23.94px}
             fill: {SiteTheme::muted(self.light_mode)}
             align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left
             align_vertical: TextAlignVertical::Top
         }
     }
-    .canvas_prompt {
-        anchor: 0%
-        width: 439.4px
-        height: 54.6px
+    .title_origin {
+        x: -14px
+        y: 8px
     }
-    if self.section_width < 498 {
-        .canvas_prompt {
-            width: {100% - 10px}
-            height: 62px
-        }
+    .subtitle_row {
+        y: {100% + 12px}
+        anchor_y: 0%
+        width: 100%
+        height: 44px
+    }
+    // Beside the first sentence, allow a second line for longer messages.
+    .composer_host {
+        x: {self.section_width < 760 ? 0px : 372px}
+        anchor: 0%
+        height: 44px
+        y: {self.section_width < 760 ? 0px : (self.section_width < 874 ? 80px : 56px)}
+    }
+    #skin_composer {
+        y: {self.section_width < 760 ? 0px : (self.section_width < 976 ? 80px : 56px)}
     }
     @mount: mount
     @pre_render: update

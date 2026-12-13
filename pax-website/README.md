@@ -102,8 +102,8 @@ The publisher does not change GA settings or publish the independently owned blo
 
 | Website event | When it fires | `placement` |
 | --- | --- | --- |
-| `copy_install` / `copy_ai_prompt` | Clipboard write **succeeded** | `hero` or `footer` |
-| `open_in_codex` | Visitor requested the handoff (not proof the app opened) | `hero` or `footer` |
+| `copy_install` | CLI commands copied successfully | `hero` or `footer` |
+| `copy_ai_prompt` | AI prompt copied successfully | `hero`, `steerable` or `footer` |
 | `view_source` | A source drawer or the compact cube source sheet opened | Section identifier |
 
 No clipboard contents, prompts, deep links, or per-frame/scroll events are passed
@@ -217,12 +217,8 @@ the CTA buttons to the top of the snippet box. The hero's `LightFrame` contains
 the cloth and the glass buttons.
 A neutral strip light follows the logo's reveal and idle sweep across the hero.
 The 900px strip sits 340px above the stage with a 2300px falloff radius so
-several cloth folds catch it at once. The View Source rim focuses its own response
-along the edge (`light_span=0.22`), showing about one cyan–magenta–yellow triplet
-per glint (`hue_cycles=1`) without narrowing the light cast on the curtain.
-The triplet rolls twice per button width of travel (`hue_travel=2`), so
-different colors take the lead as the glint moves. The pointer light has a 640px
-falloff radius; its motion shifts the bands even when the strip is still.
+several cloth folds catch it at once. The source tab uses a neutral pool surface
+in dark mode and a dark fill in light mode. Its refractive rim is disabled.
 The `.hero_sweep` settings bind the same artwork-space position and brightness
 to both components. The curtain maps that position onto its own width and height,
 while the logo uses it directly for its `Radiance` projection. The GPU cloth pass
@@ -234,27 +230,50 @@ The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
 for the scroll-open spread and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the canvas while the heading
-is in view. Eight handles select the target before each edit. The heading grows,
+is in view. Eight handles select the target before each edit. A simulated message
+field travels in front of the artwork. It sits beside the target on desktop
+and above the heading on phones, leaving the color picker accessible.
+The field grows upward as its text wraps, keeping the arrow at the bottom
+and the same line breaks as the blue bubble lifts away. The heading grows,
 takes on the hero’s Signac pigment and catches a gold foil reflection. Between heading
 edits the canvas gains a snakeskin background and a Japanese subtitle. GPU rendering
-also adds a wave of depth behind the letter faces. The heading grows from its
-upper-left ink corner and keeps that position through each material change. An overhead strip light shades the front
-faces and sidewalls of the gold letters. The subtitle and tint swatch acquire the
+also adds a wave of depth behind the letter faces. The heading’s visible left
+edge lines up with the starter label at both sizes. Its upper-left ink corner
+stays fixed through each material change. An overhead strip light shades the front
+faces and sidewalls of the gold letters. The subtitle and adjacent tint swatch acquire the
 same handles as soon as they appear. Opening the picker pauses the sequence while
 you edit the material. “Back to the original.” restores the ink, size, background
 and near-black tint and removes both added elements. The heading stays selectable through
-every material change. The paragraph below the Japanese subtitle stays in place throughout
-the sequence. The page scrolls freely.
+every material change. The layout reserves the enlarged heading and a double
+paragraph gap for the Japanese subtitle and picker, so the copy stays still.
+The same 68px gap sits above and below the starter block. The page scrolls freely.
 Software rendering uses solid background paint. Reduced motion shows the finished
-canvas with stationary foil and an operable picker. The shared GetStarted card supports copying, opening a Codex draft, and drawing another idea. The Portal announcement and the navigation’s Updates action open
+canvas with stationary foil, the sent picker command and an operable picker.
+
+The Portal announcement types its heading into an empty selection centered
+over the button. The heading stays centered as the selection expands and
+“Turn it neon” lights two hand-drawn runs of tubing and traces the underline.
+The paragraph and its selection grow from the same centerline. At the column
+width the selection grows downward and each wrapped line stays centered.
+The button draws from its upper-left corner
+and its label appears letter by letter. The layout reserves all three rows
+from the start. On GPU, “Add some glass bricks and lights.” reveals the
+[glass-bricks fixture](../examples/fixtures/glass-bricks/README.md) with dim
+roaming backlights. “Encourage engagement” fades away with the composer.
+Peeking eyes, a ringing bell and an orbiting comet keep cycling around the
+fixed, tappable button. The comet crosses its upper-left edge and passes
+behind its lower-right edge. The entrance runs once and motion pauses out
+of view or while the dialog is open. Reduced motion shows the completed
+scene with stationary lights and no composer or moving accents.
+
+GET NOTIFIED and the navigation’s Updates action open
 **Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
 “Native to the metal” and the Paxflix showcase share the page’s solid background
 in both light and dark mode.
 The links below the oscilloscope reuse the hero’s sateen curtain and idle strip
-light. The former glass wall and its roaming backlights are available in the
-[glass-bricks fixture](../examples/fixtures/glass-bricks/README.md).
+light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
@@ -273,8 +292,10 @@ center tablet on desktop and linked screenshots on compact layouts. The
 calculator retains its single-phone layout at every width; only compact layouts
 use the screenshot link. The oscilloscope occupies its own centered study.
 
-Hero, footer and navigation CTAs use opaque pool-floor faces without a refractive
-rim. Hovering or holding a touch raises wave amplitude on that button alone:
+The hero, footer, navigation and Pax Portal CTAs have pill-shaped pool-floor
+faces without a refractive rim. The centered GET NOTIFIED button keeps its
+white surface in both themes and opens Stay in the loop. Hovering or holding
+a touch raises wave amplitude on that button alone,
 from 1.0 to 2.2 on light faces, or from 0.18 to 0.4 on dark faces.
 The dark face blends its reflections halfway back into the ink at full hover;
 the light floor eases from `#EEEEEE` to `#BEBEBE` so white crests stand out.
@@ -554,23 +575,19 @@ and links to the raw `/ai.md` source. Keep commands and target caveats aligned
 with the version-matched CLI documentation; do not duplicate a separate guide
 in the website component.
 
-The hero and bottom Get started section use the same compact `GetStarted`
-component. Both default to the CLI commands; a secondary **With AI** tab shows
-one read-only, selectable prompt, with inset clipboard and Open in Codex actions.
-The clipboard control shows a tooltip on hover or while touched. Each instance
-draws one of 25 credential-free app ideas on mount; resizing, scrolling, and
-switching tabs preserve the choice. **Another idea** never repeats the current
-preset. `ai_prompt.rs` owns the briefs and exact prompt used by both actions.
-The bottom section also links to `/ai/` in the live page and reader article.
+The hero, Exquisitely steerable and bottom Get started sections share the
+`GetStarted` card. The hero and footer default to CLI commands and offer a
+**With AI** tab. Exquisitely steerable shows the AI prompt directly.
 
-Copy uses the shared `NodeContext::write_clipboard_text` API for either tab and only
-reports success after confirmation. Browser-denied writes leave the prompt
-selectable. Open in Codex uses the documented
-`codex://threads/new?prompt=…` deep link to prefill a draft, never auto-send it
-or select a local project directory. It requires the installed Codex app;
-Copy prompt is also usable with Claude Code and other agents. The handoff
-points to the production guide, so deploy `/ai/` and `/ai.md` with the website
-before using the new onboarding flow publicly.
+Each card draws one of 25 app ideas from `ai_prompt.rs` on mount. Resizing,
+scrolling and switching tabs preserve that choice. **New Idea** replaces the
+current idea with a different one. The adjacent clipboard button copies the
+full prompt for use in Codex, Claude Code or another coding agent. Both the
+prompt and the bottom section link to the production guide at `/ai/`.
+
+The clipboard button shows a tooltip on hover or touch. Both tabs use
+`NodeContext::write_clipboard_text` and report success only after confirmation.
+The text remains selectable if the browser blocks clipboard access.
 
 To check the separate blog locally, follow its setup instructions, start the
 website, and use the website's printed port:
@@ -736,8 +753,10 @@ With a local build running and Playwright available, run
 `PAX_SITE_URL=http://127.0.0.1:<port> node --test pax-website/tests/theme-smoke.cjs`
 from the repository root to exercise hero replay, the footer link, the drawer, Paxflix, and preference persistence.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
-way to check that the hero CTA has no chromatic rim and the View Source tab
-still responds to the pointer at both wide and narrow widths.
+way to check the hero CTA’s pill silhouette and the neutral edges of the
+CTA and View Source tab at both wide and narrow widths.
+Run `pax-website/tests/portal-smoke.cjs` to check the Portal prompts, spacing,
+reduced motion and native button on a phone-sized viewport.
 
 Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).
 Both the Solarized code palette and the source chrome follow the page. Other

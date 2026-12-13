@@ -51,6 +51,8 @@ mod logo_portal;
 #[cfg(feature = "app")]
 pub mod mobile_source_sheet;
 #[cfg(feature = "app")]
+pub mod portal_section;
+#[cfg(feature = "app")]
 pub mod steerable_section;
 pub mod nav_logo;
 #[cfg(feature = "app")]
@@ -112,6 +114,8 @@ pub use home_page::HomePage;
 pub use hero_curtain::HeroCurtain;
 #[cfg(feature = "app")]
 pub use mobile_source_sheet::MobileSourceSheet;
+#[cfg(feature = "app")]
+pub use portal_section::PortalSection;
 #[cfg(feature = "app")]
 pub use steerable_section::{PromptBubble, SelectionBox, SteerableSection, SteerableTitle};
 pub use nav_logo::NavLogo;

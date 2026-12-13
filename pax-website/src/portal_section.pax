@@ -1,0 +1,234 @@
+<Group width=100% height=100%>
+    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+    if self.selecting_wall {
+        <SelectionBox x=50% width={(@viewport.width)px} height=100% _raycastable=false/>
+    }
+    <Group y=50% width=100% height={(self.stack_height)px} @viewport_proximity_change=self.visibility>
+        ///@reader.ignore
+        if self.field_opacity > 0 {
+            <PromptBubble x={(self.field_x)px} y={(self.field_y)px} z=100px width={(self.field_width)px}
+                height=44px opacity={(self.field_opacity * 100)%} message={self.message} light_mode={self.light_mode} send_time={self.send_time}
+                bubble_width={self.bubble_width} bubble_opacity={self.bubble_opacity} _raycastable=false/>
+        }
+        // The unscaled tube paths and orbiting artwork extend beyond their rows.
+        // Reserve the displayed sizes so neither can change the paragraph gaps.
+        <Stacker id=portal_stack width=100% autosize=true gutter=38px
+            sizes={PortalSection::row_sizes(self.sign_height)}>
+            <Group width=100% height={(self.sign_height)px}>
+                ///@reader.ignore
+                if self.typing_title {
+                    <Group x=50% y={50% - (self.narrow ? 46px : (self.sign_width * 0.055)px)} anchor_y=0% autosize=true>
+                        <SelectionBox class="typing_handles"/>
+                        // Reserve the first glyph while native measurement catches up.
+                        <Group width={self.narrow ? 27px : (self.sign_width * 0.064)px} height={self.narrow ? 46px : (self.sign_width * 0.11)px}/>
+                        <Text class="portal_title" wrap=false selectable=false _raycastable=false>{self.draft}</Text>
+                    </Group>
+                }
+                if self.selecting_title {
+                    <SelectionBox x=50% y=50% width={(self.selection_width + 10)px}
+                        height={(self.selection_height + 10)px} _raycastable=false/>
+                }
+                ///@reader.h2
+                <Text class="portal_title" x=50% y=50% width={self.narrow ? 240px : (self.sign_width)px} height=100%
+                    selectable={!self.typing_title} opacity={self.typing_title ? 0% : 100%}>Coming soon: Pax Portal</Text>
+                if self.lit {
+                    <Group x=50% width={self.narrow ? 640px : 1200px} height={self.narrow ? 320px : 200px}
+                        scale={(self.sign_width * 100 / (self.narrow ? 640 : 1200))%} _raycastable=false>
+                        <NeonTube x={self.narrow ? 38px : 0px} y={self.narrow ? -39px : 0px} width=570px height=200px
+                            elements={self.lead} diameter=10 color={self.light_mode ? rgb(207,44,23) : rgb(255,67,35)} opacity={(self.coral * 100)%}/>
+                        <Group x={self.narrow ? 6px : 562px} y={self.narrow ? 129px : 0px} width=640px height=200px
+                            opacity={(self.pink * 100)%}>
+                            <NeonTube class="pink_tube" elements={self.script}/>
+                            if self.trace > 0 {
+                                <NeonTube class="pink_tube" elements={self.underline} draw_end={self.trace}/>
+                            }
+                        </Group>
+                    </Group>
+                }
+            </Group>
+            <Group width=100% autosize=true>
+                // Keep the final line breaks in the layout even while the canvas is blank.
+                ///@reader.ignore
+                if self.typing_body {
+                    <Group width=100% autosize=true layout_role=LayoutRole::Breakout>
+                        <SelectionBox class="typing_handles" x=50%
+                            width={(Math::min(Math::max(18, self.body_width), self.column_width) + 10)px}/>
+                        // The unwrapped run supplies the growing width. The visible run
+                        // supplies native line breaks and the autosized height.
+                        <Text class="portal_body" wrap=false opacity=0% selectable=false _raycastable=false
+                            layout_role=LayoutRole::Breakout @mount=self.measure_body>{self.body_probe}</Text>
+                        <Group width=10px height={@viewport.width < 760 ? 26px : 31px}/>
+                        <Text class="portal_body" width=100% selectable=false _raycastable=false>{self.body_text}</Text>
+                    </Group>
+                }
+                <Text class="portal_body" width=100% opacity={self.body_ready ? 100% : 0%}
+                    selectable={self.body_ready}>A visual, promptable, designable workspace for turning your imagination into pixels.</Text>
+            </Group>
+            <Group width=100% y=100% height=50.6px>
+                <Group x={50% - 88.55px} anchor_x=0% width={(177.1 * self.button_draw)px} height={(self.button_draw * 100)%}>
+                    ///@reader.ignore
+                    if self.typing_label {
+                        <Group x=50% y=50% autosize=true _raycastable=false>
+                            <SelectionBox class="typing_handles"/>
+                            <Group width=13px height=20px/>
+                            <Text wrap=false selectable=false _raycastable=false style={
+                                font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
+                                font_size: 14.95px fill: {SiteTheme::ink(false)}
+                                align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center
+                            }>{self.draft}</Text>
+                        </Group>
+                    }
+                    if self.selecting_button {
+                        if !self.button_ready {
+                            <Path x={100% + 5px} y={100% + 5px} anchor=0% _raycastable=false
+                                width=16px height=22px fill=WHITE stroke={paint: rgb(24,28,41), width: 1.5px}
+                                elements=[PathElement::Point(0%,0%),PathElement::Line,PathElement::Point(96%,54%),PathElement::Line,
+                                    PathElement::Point(56%,61%),PathElement::Line,PathElement::Point(36%,99%),PathElement::Close]/>
+                        }
+                        <SelectionBox x=-5px y=-5px width={100% + 10px} height={100% + 10px} _raycastable=false/>
+                    }
+                    <WaveAction width=100% height=100% face_radius={25.3 * self.button_draw} dark_face=false face_only={!self.button_ready}
+                        button_label="GET NOTIFIED" button_style={
+                            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
+                            font_size: 14.95px
+                            fill: {SiteTheme::ink(false)}
+                            align_horizontal: TextAlignHorizontal::Center
+                            align_vertical: TextAlignVertical::Center
+                        }>
+                        ///@reader.ignore
+                        if self.accent == 3 {
+                            <Mask x=50% y=50% width=260px height=130px _raycastable=false opacity={(self.reveal * 100)%}>
+                                <Group x=50% y=50% width=0px height=0px _raycastable=false>
+                                    <Path _raycastable=false x={(PortalSection::orbit_x(self.orbit))px} y={(PortalSection::orbit_y(self.orbit))px}
+                                        width=21px height=21px anchor=50% fill={SiteTheme::ink(self.light_mode)}
+                                        stroke={paint: rgb(255,83,167), width: 2.5px, join: StrokeJoin::Round}
+                                        elements=[PathElement::Point(50%,0%),PathElement::Line,PathElement::Point(64%,34%),
+                                            PathElement::Line,PathElement::Point(100%,38%),PathElement::Line,PathElement::Point(72%,62%),
+                                            PathElement::Line,PathElement::Point(80%,100%),PathElement::Line,PathElement::Point(50%,79%),
+                                            PathElement::Line,PathElement::Point(20%,100%),PathElement::Line,PathElement::Point(28%,62%),
+                                            PathElement::Line,PathElement::Point(0%,38%),PathElement::Line,PathElement::Point(36%,34%),PathElement::Close]/>
+                                    for i in 0..30 {
+                                        <Ellipse _raycastable=false x={(PortalSection::orbit_x(self.orbit - 0.05 * i))px} y={(PortalSection::orbit_y(self.orbit - 0.05 * i))px}
+                                            anchor=50% width={(6 - i * 0.15)px} height={(6 - i * 0.15)px}
+                                            opacity={(100 - i * 3)%} fill=rgb(255,83,167)/>
+                                    }
+                                </Group>
+                                // Cut the right half of the pill out of the orbit. Opposite winding
+                                // keeps the star and each trailing dot in front on the left.
+                                <Path x=50% y=50% width=177.1px height=50.6px fill=WHITE _raycastable=false
+                                    elements={[
+                                        PathElement::Point(-50%,-100%), PathElement::Line, PathElement::Point(150%,-100%),
+                                        PathElement::Line, PathElement::Point(150%,200%), PathElement::Line,
+                                        PathElement::Point(-50%,200%), PathElement::Close,
+                                        PathElement::Point(50%,0%), PathElement::Line, PathElement::Point(50%,100%),
+                                        PathElement::Line, PathElement::Point(100% - 25.3px,100%),
+                                        PathElement::Cubic(100% - 11.33px,100%,100%,100% - 11.33px), PathElement::Point(100%,50%),
+                                        PathElement::Cubic(100%,11.33px,100% - 11.33px,0%), PathElement::Point(100% - 25.3px,0%),
+                                        PathElement::Close
+                                    ]}/>
+                            </Mask>
+                        }
+                    </WaveAction>
+                    ///@reader.ignore
+                    <Group width=100% height=100% _raycastable=false opacity={(self.reveal * 100)%}>
+                        if self.accent == 1 {
+                            <Group x=50% y={(6 - 38 * self.reveal)px} width=52px height=42px>
+                                for i in 0..2 {
+                                    <Group x={(i * 30)px} y={i == 0 ? 3px : 0px} width=22px height=40px>
+                                        <Path y=-3px width=22px height=8px fill=[] stroke={paint: {SiteTheme::paper(self.light_mode)}, width: 2.2px, cap: StrokeCap::Round}
+                                            elements=[PathElement::Point(4px,6px), PathElement::Quadratic(10px,0px), PathElement::Point(17px,4px)]/>
+                                        <Group x=50% y=17px anchor_y=50% width=22px height=22px scale_y={(self.blink * 100)%}>
+                                            <Ellipse x={(11 + self.gaze)px} y=14px anchor=50% width=11px height=11px fill=BLACK/>
+                                            <Ellipse width=100% height=100% fill=WHITE stroke={paint: BLACK, width: 1.4px}/>
+                                        </Group>
+                                        <Rectangle x=50% y=25px width=1.5px height=16px fill={SiteTheme::paper(self.light_mode)}/>
+                                    </Group>
+                                }
+                                for i in 0..2 {
+                                    <Rectangle x={(61 + i * 7)px} y={(i * 5)px} width=4px height=12px corner_radius=2
+                                        rotate={(28 + i * 22)deg} fill=rgb(0,213,233)/>
+                                }
+                            </Group>
+                        }
+                        if self.accent == 2 {
+                            <Group x=148px anchor_x=50% y={(6 - 44 * self.reveal)px} width=34px height=38px>
+                                <Group x=50% width=100% height=100% rotate={(self.swing + 10)deg}>
+                                    <Ellipse class="chime" x=50% width=8px height=9px/>
+                                    <Path class="chime" width=100% height=100%
+                                        elements=[PathElement::Point(2px,29px), PathElement::Cubic(11px,21px,0px,7px), PathElement::Point(17px,6px),
+                                            PathElement::Cubic(34px,7px,23px,22px), PathElement::Point(32px,29px), PathElement::Close]/>
+                                    <Ellipse class="chime" x=50% y=24px width=11px height=11px/>
+                                </Group>
+                                for i in 0..2 {
+                                    <Group x={i == 0 ? -5px : 39px} y=18px anchor=50% width=14px height=22px scale_x={i == 0 ? -100% : 100%}>
+                                        for j in 0..3 {
+                                            <Path x={(j * 6)px} y=50% width=6px height={(9 + j * 5)px} fill=[]
+                                                opacity={(45 + 55 * Math::min(1, Math::max(self.swing, -1 * self.swing) / (1 + j * 6)))%}
+                                                stroke={paint: {self.light_mode ? rgb(160,95,0) : rgb(255,227,22)}, width: 2.1px, cap: StrokeCap::Round}
+                                                elements=[PathElement::Point(0%,0%), PathElement::Quadratic(100%,50%), PathElement::Point(0%,100%)]/>
+                                        }
+                                    </Group>
+                                }
+                            </Group>
+                        }
+                    </Group>
+                </Group>
+            </Group>
+        </Stacker>
+    </Group>
+    ///@reader.ignore
+    if self.glass > 0 {
+        <LightFrame x=50% width={(@viewport.width)px} height=100% _raycastable=false opacity={(self.glass * (self.light_mode ? 48 : 78))%}>
+            for (color, i) in self.colors {
+                <LightSource x={(self.lights[i].x_fraction * 100)%} y={(self.lights[i].y_fraction * 100)%}
+                    width=1px height=1px anchor=50% z=-52px radius={(@viewport.width * 0.89)px}
+                    intensity=0.48 color={color}/>
+            }
+            <Rectangle class="backdrop_edge_fade" y=50px/>
+            <Rectangle class="backdrop_edge_fade" y={100% - 50px} rotate=180deg/>
+            <GlassBricks width=100% height=100% pitch={Math::max(90, Math::min(175, @viewport.width / 4.0))}
+                thickness=0.70 roughness=0.31 inner_bezel=0.32 outer_bezel=0.52>
+                <Rectangle width=100% height=100% _raycastable=false fill={self.light_mode ? WHITE : rgb(19,23,24)}/>
+            </GlassBricks>
+        </LightFrame>
+    }
+</Group>
+@settings {
+    @mount: mount
+    @pre_render: update
+    .typing_handles {
+        layout_role: LayoutRole::Breakout
+        _raycastable: false
+        x: -5px y: -5px width: {100% + 10px} height: {100% + 10px}
+    }
+    .portal_title {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {self.narrow ? 34px : (self.sign_width * 0.08)px}
+            fill: {self.lit ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Center
+            align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
+        }
+    }
+    .portal_body {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {@viewport.width < 760 ? 19px : 23px}
+            fill: {SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top
+            align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
+        }
+    }
+    .pink_tube {
+        width: 100%
+        height: 100%
+        diameter: 10
+        color: {self.light_mode ? rgb(191,0,94) : rgb(255,13,130)}
+    }
+    .chime {
+        fill: {SiteTheme::ink(self.light_mode)}
+        stroke: {paint: {self.light_mode ? rgb(160,95,0) : rgb(255,227,22)}, width: 2.7px, join: StrokeJoin::Round}
+    }
+}
