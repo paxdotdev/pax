@@ -760,11 +760,17 @@ keep it stable during parameter animation. Too small a value clips output or
 creates tile seams; too large a value increases memory and work. Output textures
 are limited to 256 MiB per physical tile.
 
-Parameter-only changes can reuse source pixels. Changes to parameters or source paint outside a tile’s effect domain
-are retained. A source crossing a tile edge or a glow reaching its neighbor
-redraws the affected tiles with their current paint. Changes to descendants,
-clips, lighting, or nested effects may require new captures. Tiles with matching output format and cell evaluation mode can share compiled
-passes on the same GPU device. Each tile retains its own parameters and textures.
+Parameter-only changes can reuse source pixels. Pax retains changes to
+parameters and source paint outside a tile’s effect domain. When a source
+crosses a tile edge or a glow reaches its neighbor, the affected tiles redraw
+with their current paint. If a standalone effect falls entirely outside
+a tile’s sampling area, a moving light alone can skip that tile’s redraw.
+The effect uses the latest light when it comes back into view.
+
+Changes to descendants, clips, lighting, or nested effects may require new
+captures. Tiles with matching output format and cell evaluation mode can
+share compiled passes on the same GPU device. Each tile retains its own
+parameters and textures.
 Programs live in
 compiled Rust; public inputs use ordinary property serialization in both debug
 and baked release builds. See the [shader API](api/pax-runtime-api/shader_effect.md)

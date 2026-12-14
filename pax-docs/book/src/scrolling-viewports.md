@@ -603,6 +603,12 @@ between displays updates surface density independently of layout. Native
 vector masks retain at least one raster pixel per CSS pixel when browser
 zoom takes the device-pixel ratio below one.
 
+On mobile Safari, Pax can prepare a translated, fixed Scroller
+directly alongside the page Scroller using its applied position. This
+keeps a stationary toolbar in view even when a browser measurement lags
+behind the document scroll position. If the toolbar contains another
+Scroller, Pax measures both together so their clipping bounds agree.
+
 A wheel, touch, or scrollbar movement takes precedence over an older
 programmatic offset waiting to display on the same axis. The other axis can
 still accept its command.
@@ -697,7 +703,9 @@ below the viewport. Nearby tiles must already have displayed their content.
 While the loader owns input, the renderer can use remaining time after
 submitting the visible frame to repaint nearby tiles as their images decode.
 On desktop Chrome with WebGPU, one waiting repaint per refresh can go
-ahead of a new offscreen tile during loading. Once input opens, an incoming
+ahead of a new offscreen tile during loading. On Mac Safari with WebGPU,
+one repaint can take that turn when its entire layer is offscreen and the
+tile has the highest priority on that layer. Once input opens, an incoming
 tile gets its usual first-draw priority.
 An offscreen cell with a compatible displayed bitmap can yield its first-draw
 turn to a blank cell while its replacement remains scheduled.
@@ -712,10 +720,17 @@ distant position gives the destination first service. With spare capacity
 the renderer can retain compatible submitted tiles from a previous view for
 up to five seconds to help on an immediate return.
 
-On WebGPU in desktop Chrome, desktop Firefox and Safari on Mac and iPad,
-a new shelf can mount earlier in the list during startup without moving
-other isolated scrollers to new surfaces. This lets a shelf keep a first
+On WebGPU in desktop Chrome, desktop Firefox and Safari on Mac, iPad and
+iPhone, inserting a shelf earlier in the list during startup can leave other
+isolated scrollers on their current surfaces. This lets a shelf keep a first
 draw already in progress.
+
+On iPhone Safari with WebGPU, visible tiles come first. Within the
+existing offscreen budget, Pax can give one approaching tile space
+before reserving space for a reversal. During a pause, a ready return
+takes priority. Otherwise, Pax can keep a nearby tile it has already
+drawn before starting a new one behind the viewport. A rapid reversal
+can still expose a tile before it finishes drawing.
 
 When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
 capacity can keep its last exposed strip for up to 250 ms. This only
@@ -781,6 +796,11 @@ cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
 
+On iPhone Safari with WebGPU, a first draw can use up the remaining
+drawing time. If it completes the visible set, Pax can submit that frame
+for display before starting optional work. The browser still has to
+deliver the pixels and Pax still checks the current view.
+
 In Safari on Mac and iPad, Pax can snapshot a submitted WebGPU tile into
 a separate 2D canvas. This keeps the submitted image available while the
 renderer reuses the drawing surface. If the browser cannot make the 2D
@@ -789,7 +809,12 @@ placement and hit geometry before replacing the displayed tile.
 
 Desktop Firefox can copy a submitted WebGPU tile to a detached canvas on the
 GPU. The previous tile remains displayed until the new pixels, native placement
-and hit geometry are ready to publish together. If the browser cannot expose
+and hit geometry are ready to publish together. If the GPU reports completion
+before a required canvas copy arrives, delivery of that copy can trigger
+another check within the same refresh. During active scrolling while the
+page is still mounting, Pax can also wake Firefox's GPU queue once between
+refreshes. The copy still has to complete before the tile can appear.
+If the browser cannot expose
 the canvas configuration or the source texture doesn't support copying, Pax
 takes a bitmap snapshot.
 

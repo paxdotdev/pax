@@ -33,6 +33,7 @@ struct HitNode {
     base: BaseInstance,
     bounded: bool,
     clip: bool,
+    overlay: bool,
     scroll: bool,
     scroll_y: LocalProperty<f64>,
     tests: Rc<Cell<u64>>,
@@ -68,6 +69,7 @@ impl HitNode {
             ),
             bounded,
             clip,
+            overlay: false,
             scroll: false,
             scroll_y,
             tests,
@@ -91,6 +93,9 @@ impl InstanceNode for HitNode {
         _: Option<&ExpandedNode>,
     ) -> std::fmt::Result {
         f.debug_struct("HitNode").finish()
+    }
+    fn is_overlay(&self) -> bool {
+        self.overlay
     }
     fn clips_content(&self, _: &ExpandedNode) -> bool {
         self.clip
@@ -1093,15 +1098,13 @@ fn displayed_capture_reuses_equal_geometry_and_honors_other_changes_in_the_same_
     assert!(!query(ctx, None, (110., 110.), false).contains(&node.id));
 }
 
-#[test]
-fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
+fn conditional_hit_node(
+    condition: LocalProperty<bool>,
+    leaf: Rc<dyn InstanceNode>,
+) -> Rc<dyn InstanceNode> {
     use crate::conditional::{ConditionalInstance, ConditionalProperties};
-    use crate::properties::input_capture::InputPublisher;
     use pax_runtime_api::pax_value::ToFromPaxAny;
 
-    let shown = LocalProperty::new(true);
-    let condition = shown.clone();
-    let leaf = HitNode::new(vec![], true, false, None, Default::default());
     let mut arguments = args(vec![leaf]);
     arguments.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, node| {
         node.is_none().then(|| {
@@ -1114,8 +1117,17 @@ fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
             ))
         })
     }));
+    ConditionalInstance::instantiate(arguments)
+}
+
+#[test]
+fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let shown = LocalProperty::new(true);
+    let leaf = HitNode::new(vec![], true, false, None, Default::default());
     let host = HitNode::new(
-        vec![ConditionalInstance::instantiate(arguments)],
+        vec![conditional_hit_node(shown.clone(), leaf)],
         true,
         true,
         None,
@@ -1187,6 +1199,92 @@ fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
         }
     }
     assert_eq!(publisher.branch_captures(), 2, "hide and show stay local");
+}
+
+#[test]
+fn displayed_conditional_stays_local_only_with_stable_unrelated_overlays() {
+    use crate::properties::input_capture::{CapturedInputView, InputPublisher};
+
+    let leaf = |overlay| {
+        let mut node = HitNode::new(vec![], true, false, None, Default::default());
+        Rc::get_mut(&mut node).unwrap().overlay = overlay;
+        node
+    };
+    let shown = LocalProperty::new(true);
+    let extra = LocalProperty::new(false);
+    let owner = HitNode::new(
+        vec![leaf(true), conditional_hit_node(extra.clone(), leaf(true))],
+        true,
+        false,
+        None,
+        Default::default(),
+    );
+    let (mut engine, root) = fixture(vec![
+        conditional_hit_node(shown.clone(), leaf(false)),
+        owner,
+    ]);
+    let ctx = engine.runtime_context.clone();
+    let children = root.children.get();
+    let (ordinary, owner) = (&children[0], &children[1]);
+    let overlays = owner.children.get();
+    let (fixed, optional) = (&overlays[0], &overlays[1]);
+    let mut publisher = InputPublisher::default();
+    let hits = |view: &CapturedInputView| {
+        view.hit_targets((20., 20.).into(), &HashMap::new(), false)
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.identity.id, t.identity.mount_epoch))
+            .collect::<Vec<_>>()
+    };
+    for (visible, second, local_edits) in [
+        (true, false, 0),
+        (false, false, 1),
+        (true, true, 1),
+        (false, true, 2),
+        (true, false, 2),
+        (false, false, 3),
+    ] {
+        shown.set(visible);
+        extra.set(second);
+        engine.tick();
+        for node in [ordinary, owner, fixed, optional] {
+            place(node, 0., 0., 50., 50.);
+        }
+        for branch in [ordinary, optional] {
+            for node in branch.children.get().iter() {
+                place(node, 0., 0., 50., 50.);
+            }
+        }
+        engine.tick();
+        // Rewarm order even on membership changes before taking the snapshot.
+        assert_eq!(root.presentation_children(&ctx)[0].id, fixed.id);
+        let next = publisher.capture(&ctx).unwrap();
+        assert_eq!(publisher.branch_captures(), local_edits);
+        let fresh = InputPublisher::default().capture(&ctx).unwrap();
+        assert_eq!(next.payload_bytes(), fresh.payload_bytes());
+        assert_eq!(hits(&next), hits(&fresh));
+        let contains =
+            |node: &ExpandedNode| hits(&next).iter().any(|&(id, _)| id == node.id.to_u32());
+        assert!(contains(fixed));
+        for (branch, on) in [(ordinary, visible), (optional, second)] {
+            assert_eq!(branch.children.get().len(), usize::from(on));
+            if on {
+                assert!(contains(&branch.children.get()[0]));
+            }
+        }
+    }
+
+    let eligible = |node: &ExpandedNode| {
+        ctx.presentation
+            .borrow()
+            .branches_use_authored_order([node.id])
+    };
+    assert!(!eligible(&root));
+    assert!(!eligible(owner));
+    assert!(!eligible(fixed));
+    assert!(eligible(ordinary));
+    ctx.presentation.borrow_mut().clear_overlay_order();
+    assert!(!eligible(ordinary));
 }
 
 #[test]

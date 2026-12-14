@@ -75,7 +75,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
     const owner = new module.exports.WebPresentation(root, chassis,
         messages => messages.forEach(msg => { applied.push(msg); log.push(Object.keys(msg)[0]); onApply(msg); }),
         () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups, text,
-        () => state.scrollingAfterMount);
+        () => state.scrollingAfterMount ? 'mounted' : undefined);
     if (arm) owner.settled();
     log.length = 0;
     const canvas = new Canvas();
@@ -778,6 +778,67 @@ test('a capacity retry cannot publish a stale or unfinished submission, or consu
     assert.ok(owner.tryPublishSubmitted());
     assert.deepEqual(log, ['TextUpdate', 'draw incoming', 'input']);
     assert.equal(owner.hasPendingFrame, false);
+});
+
+test('a required Firefox copy arriving after the fence wakes a coverage recheck only', async () => {
+    for (const kind of ['current', 'optional', 'retired', 'stale', 'early', 'bitmap']) {
+        const {owner, state, canvas, log} = harness();
+        const copy = Promise.withResolvers();
+        let wakes = 0;
+        owner.retryAfterCopy = () => wakes++;
+        if (kind !== 'bitmap') owner.capture = {capture: source => source.snapshot, dispose() {}};
+        if (kind === 'optional') state.required.clear();
+        canvas.submit('incoming', copy.promise);
+        assert.ok(owner.settled());
+        if (kind !== 'early') state.complete = state.fence;
+        assert.equal(owner.tryPublishSubmitted(), kind === 'optional');
+        if (kind === 'retired') owner.dispose();
+        if (kind === 'stale') canvas.dataset.surfaceContentRevision = '2';
+        copy.resolve();
+        await copy.promise;
+        await Promise.resolve();
+        assert.equal(wakes, Number(kind === 'current'), kind);
+        if (kind === 'current') {
+            assert.deepEqual(log, []);
+            state.coverage = 'other';
+            assert.equal(owner.tryPublishSubmitted(), false);
+            assert.deepEqual(log, []);
+            state.coverage = 'A';
+            assert.ok(owner.tryPublishSubmitted());
+            assert.deepEqual(log, ['draw incoming', 'input']);
+        }
+    }
+});
+
+test('a wake coalesces required copies and rechecks earlier ones after out-of-order delivery', async () => {
+    for (const reversed of [false, true]) {
+        const {owner, state, canvas, log} = harness();
+        const second = new canvas.constructor();
+        second.id = 'tile2';
+        state.required.add(second.id);
+        const copies = [Promise.withResolvers(), Promise.withResolvers()];
+        let wakes = 0;
+        owner.retryAfterCopy = () => wakes++;
+        owner.capture = {capture: source => source.snapshot, dispose() {}};
+        canvas.submit('one', copies[0].promise);
+        second.submit('two', copies[1].promise);
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.equal(owner.tryPublishSubmitted(), false);
+        const resolve = async index => {
+            copies[index].resolve();
+            await copies[index].promise;
+            await Promise.resolve();
+        };
+        await resolve(reversed ? 1 : 0);
+        assert.equal(wakes, Number(reversed));
+        if (reversed) assert.equal(owner.tryPublishSubmitted(), false);
+        assert.deepEqual(log, []);
+        await resolve(reversed ? 0 : 1);
+        assert.equal(wakes, reversed ? 2 : 1);
+        assert.ok(owner.tryPublishSubmitted());
+        assert.deepEqual(log, ['draw one', 'draw two', 'input']);
+    }
 });
 
 test('a newly required tile invalidates coverage even if a prepared lease is still current', () => {

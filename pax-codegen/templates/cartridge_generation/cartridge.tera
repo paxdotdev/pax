@@ -51,6 +51,7 @@ pub(super) fn init_offline_definition_to_instance_traverser(manifest: pax_manife
     register_helper_functions();
     let manager = {{ engine_import_path }}::pax_designtime::DesigntimeManager::new_offline(manifest.clone());
     Box::new({{ definition_to_instance_traverser_struct_id }} {
+        plans: Default::default(),
         manifest: RefCell::new(manifest),
         designtime_manager: Some(std::rc::Rc::new(RefCell::new(manager))),
     })
@@ -86,6 +87,7 @@ pub fn register_helper_functions() {
 }
 
 pub struct {{ definition_to_instance_traverser_struct_id }} {
+    plans: {{ engine_import_path }}::pax_runtime::TemplatePlans,
     manifest: std::cell::RefCell<{{ engine_import_path }}::pax_manifest::PaxManifest>,
     {% if is_designtime %}
     designtime_manager: Option<std::rc::Rc<RefCell<{{ engine_import_path }}::pax_designtime::DesigntimeManager>>>,
@@ -93,6 +95,10 @@ pub struct {{ definition_to_instance_traverser_struct_id }} {
 }
 
 impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{ definition_to_instance_traverser_struct_id }} {
+
+    fn template_plans(&self) -> Option<&{{ engine_import_path }}::pax_runtime::TemplatePlans> {
+        Some(&self.plans)
+    }
 
     fn get_component_descriptor(&self, type_id: &{{ engine_import_path }}::pax_manifest::TypeId) -> Option<&'static {{ engine_import_path }}::pax_runtime::ErasedComponentDescriptor> {
         {{ engine_import_path }}::pax_runtime::resolve_component_descriptor(&ComponentDescriptorRegistry, type_id)
@@ -103,6 +109,7 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
         register_helper_functions();
         let designtime_manager = Some(std::rc::Rc::new(RefCell::new({{ engine_import_path }}::pax_designtime::DesigntimeManager::new(manifest.clone()))));
         Self {
+            plans: Default::default(),
             manifest: RefCell::new(manifest),
             designtime_manager,
         }
@@ -111,6 +118,7 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
     fn new(manifest: pax_manifest::PaxManifest) -> Self {
         register_helper_functions();
         Self {
+            plans: Default::default(),
             manifest: RefCell::new(manifest),
         }
     }

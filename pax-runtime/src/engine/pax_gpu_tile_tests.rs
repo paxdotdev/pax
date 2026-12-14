@@ -1120,6 +1120,23 @@ fn exercise_tile_lifecycle(incremental: bool, prepared: bool) {
         assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
         assert!(!renderer.submit_deferred_surface(false));
 
+        // A secondary cell can only take a loader repaint turn after a full
+        // offscreen reclassification and a new, unique leading rank.
+        renderer.mark_render_surfaces_dirty(0, [1]);
+        renderer.flush_visible_first(0, Rc::clone(&dirty));
+        let previous = std::mem::replace(&mut renderer.layer_outside_viewport, Box::new(|_| false));
+        layout.borrow_mut().surfaces[0].replay_priority = 11;
+        assert!(!renderer.submit_offscreen_lead_repaint());
+        renderer.layer_outside_viewport = Box::new(|layer| layer == 0);
+        layout.borrow_mut().surfaces[0].replay_priority = 7;
+        assert!(!renderer.submit_offscreen_lead_repaint());
+        layout.borrow_mut().surfaces[0].replay_priority = 11;
+        assert!(renderer.submit_offscreen_lead_repaint());
+        assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
+        assert!(!renderer.submit_offscreen_lead_repaint());
+        renderer.layer_outside_viewport = previous;
+        layout.borrow_mut().surfaces[0].replay_priority = -2;
+
         // Layout may change repeatedly while preparation is budget-blocked.
         // Retain the submitted backing until a complete replay is admitted.
         for width in [48, 56, 64] {

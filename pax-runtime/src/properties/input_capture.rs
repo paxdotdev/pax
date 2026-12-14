@@ -1640,16 +1640,16 @@ impl InputBranchEdit {
         front: &CapturedInputView,
         branches: &HashSet<u32>,
     ) -> Option<Self> {
-        if !ctx.presentation.borrow().uses_authored_order()
+        let root = ctx.get_root_expanded_node()?;
+        if !ctx
+            .presentation
+            .borrow()
+            .branches_use_authored_order(branches.iter().copied().map(ExpandedNodeIdentifier))
             || matches!(
                 ctx.application.context().phase(),
                 pax_runtime_api::AppPhase::Closing | pax_runtime_api::AppPhase::Closed
             )
-        {
-            return None;
-        }
-        let root = ctx.get_root_expanded_node()?;
-        if front.root != Some(root.id.to_u32() as usize)
+            || front.root != Some(root.id.to_u32() as usize)
             || front.nodes.get(front.root?)?.mounted.as_ptr() != Rc::as_ptr(&root)
         {
             return None;

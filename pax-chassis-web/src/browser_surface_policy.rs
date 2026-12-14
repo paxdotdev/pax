@@ -1,4 +1,5 @@
 use pax_runtime::engine::layer_tiling::ScrollerTilingPolicy;
+use pax_runtime::engine::surface_work::LoaderRepaint;
 use std::{cell::Cell, rc::Rc};
 use wasm_bindgen::JsValue;
 use web_sys::Window;
@@ -83,6 +84,7 @@ pub(crate) struct BrowserSurfacePolicy {
     desktop_firefox: bool,
     mac_safari: bool,
     ipad_safari: bool,
+    iphone_safari: bool,
 }
 
 impl BrowserSurfacePolicy {
@@ -126,6 +128,10 @@ impl BrowserSurfacePolicy {
                 && !["Android", "Mobile", "Tablet"]
                     .iter()
                     .any(|ua| user_agent.contains(ua)),
+            iphone_safari: ios_webkit
+                && user_agent.contains("iPhone")
+                && user_agent.contains("Version/")
+                && user_agent.contains("Safari/"),
             ipad_safari: ios_webkit && ipad && user_agent.contains("Safari/"),
             mac_safari: !isi_os
                 && ["Macintosh", "AppleWebKit/", "Version/", "Safari/"]
@@ -151,6 +157,16 @@ impl BrowserSurfacePolicy {
         !self.phone_webkit
     }
 
+    pub(crate) fn loader_repaint(self) -> LoaderRepaint {
+        if self.desktop_chrome_webgpu() {
+            LoaderRepaint::Any
+        } else if self.mac_safari && !self.use_cpu_fallback {
+            LoaderRepaint::OffscreenLead
+        } else {
+            LoaderRepaint::Disabled
+        }
+    }
+
     pub(crate) fn idle_surface_scratch_budget(self) -> Option<u64> {
         if self.use_cpu_fallback {
             None
@@ -171,6 +187,10 @@ impl BrowserSurfacePolicy {
 
     pub(crate) fn desktop_scroll_webgpu(self) -> bool {
         (self.desktop_chrome || self.desktop_firefox) && !self.use_cpu_fallback
+    }
+
+    pub(crate) fn prefer_hover_dwell(self) -> bool {
+        self.desktop_firefox && !self.use_cpu_fallback
     }
 
     pub(crate) fn defer_sideways_startup(self) -> bool {
@@ -194,14 +214,19 @@ impl BrowserSurfacePolicy {
         self.desktop_scroll_webgpu() || (self.mac_safari && !self.use_cpu_fallback)
     }
 
-    // iPad shares the isolated stacking contexts but keeps WebKit's
+    // Mobile Safari shares the isolated stacking contexts but keeps WebKit's
     // presentation measurements for projected and page-delegated scrollers.
     pub(crate) fn retain_startup_layers(self) -> bool {
-        self.local_scroller_layers() || (self.ipad_safari && !self.use_cpu_fallback)
+        self.local_scroller_layers()
+            || ((self.ipad_safari || self.iphone_safari) && !self.use_cpu_fallback)
     }
 
     pub(crate) fn prefer_canvas_snapshots(self) -> bool {
         !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari)
+    }
+
+    pub(crate) fn iphone_safari_webgpu(self) -> bool {
+        self.iphone_safari && self.limit_speculation()
     }
 
     pub(crate) fn limit_speculation(self) -> bool {
@@ -294,6 +319,42 @@ mod tests {
     }
 
     #[test]
+    fn hover_dwell_and_iphone_scheduling_use_the_selected_renderer() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, dwell, reserve) in [
+            (
+                "Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/161.0",
+                0,
+                true,
+                false,
+            ),
+            (
+                "Mozilla/5.0 (Android; Mobile) Firefox/161.0",
+                5,
+                false,
+                false,
+            ),
+            (DESKTOP_USER_AGENT, 0, false, false),
+            (safari, 0, false, false),
+            (safari, 5, false, false),
+            (IOS_SAFARI_USER_AGENT, 5, false, true),
+            (
+                "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148",
+                5,
+                false,
+                false,
+            ),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.prefer_hover_dwell(), dwell, "{ua}");
+            assert_eq!(browser.iphone_safari_webgpu(), reserve, "{ua}");
+            browser.select_cpu(true);
+            assert!(!browser.prefer_hover_dwell());
+            assert!(!browser.iphone_safari_webgpu());
+        }
+    }
+
+    #[test]
     fn prepared_tile_axes_follow_the_gpu_while_keeping_the_existing_pixel_budget() {
         for (ua, gpu, axis, pixels) in [
             (
@@ -341,6 +402,25 @@ mod tests {
         renderer.observe_backend_limit(2048);
         assert_eq!(policy.max_surface_dimension(1), 2048);
         assert_eq!(policy.revision(), 2);
+    }
+
+    #[test]
+    fn only_mac_safari_gpu_promotes_offscreen_leads_during_loading() {
+        use LoaderRepaint::*;
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, expected) in [
+            (safari, 0, OffscreenLead),
+            (safari, 5, Disabled),
+            (IOS_SAFARI_USER_AGENT, 5, Disabled),
+            (DESKTOP_USER_AGENT, 0, Any),
+            ("Firefox/130", 0, Disabled),
+            ("", 0, Disabled),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.loader_repaint(), expected);
+            browser.select_cpu(true);
+            assert_eq!(browser.loader_repaint(), Disabled);
+        }
     }
 
     #[test]
@@ -468,8 +548,10 @@ mod tests {
         assert!(!policy.allow_multisampling());
         assert_eq!(policy.idle_surface_scratch_budget(), None);
         assert!(policy.limit_speculation());
-        assert!(!policy.retain_startup_layers());
+        assert!(policy.retain_startup_layers());
+        assert!(!policy.local_scroller_layers());
         assert!(!policy.prefer_canvas_snapshots());
+        assert!(!policy.reuse_cached_image_drawings());
         assert_eq!(
             policy.effective_max_surface_dimension(1, u32::MAX),
             NESTED_SURFACE_DIMENSION_CAP
@@ -482,6 +564,7 @@ mod tests {
         ] {
             cpu.select_cpu(true);
             assert!(!cpu.limit_speculation());
+            assert!(!cpu.retain_startup_layers());
             assert!(cpu.defer_transient_root_host_surfaces(1));
             assert_eq!(
                 cpu.scroller_tiling_policy().max_surfaces_per_layer,
@@ -510,8 +593,11 @@ mod tests {
     }
 
     #[test]
-    fn embedded_and_third_party_ipad_browsers_keep_their_snapshot_and_layer_paths() {
+    fn embedded_and_third_party_ios_browsers_keep_their_snapshot_and_layer_paths() {
         for ua in [
+            "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148",
+            "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 FxiOS/162.0 Mobile/15E148 Safari/605",
+            "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 CriOS/158 Version/27.2 Mobile/15E148 Safari/605",
             "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 Mobile/15E148",
             "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 FxiOS/130 Mobile/15E148 Safari/605.1",
             "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 CriOS/130 Mobile/15E148 Safari/605.1",

@@ -275,12 +275,25 @@ impl WgpuRenderer<'_> {
     pub(super) fn lighting_dependencies(&mut self) -> LightingDependencies {
         *self.lighting_dependencies.get_or_insert_with(|| {
             let mut dependencies = LightingDependencies::default();
+            #[cfg(feature = "shaders")]
+            let culled_root = |n: &EffectNode| {
+                !n.visible
+                    && !self.scene_dirty
+                    && !self.effect_nodes.contains_key(&n.id)
+                    && !self.source_nodes.contains_key(&n.id)
+            };
             // Include detached capture sources: their pixels can affect a visible
             // mask even when the source itself is absent from the visible draw list.
-            for node in self.scene.values() {
+            for (_id, node) in &self.scene {
                 #[cfg(feature = "shaders")]
                 if let RetainedNode::Effect(n) = node {
                     dependencies.unbounded = true;
+                    // The last flush tested the complete sampling domain, including
+                    // child overflow and filter padding. A light alone cannot move
+                    // a culled root into view. Keep nested and detached dependencies.
+                    if culled_root(n) {
+                        continue;
+                    }
                     if let Some(lighting) = self
                         .effect_captures
                         .get(&n.id)
@@ -305,6 +318,18 @@ impl WgpuRenderer<'_> {
                     });
                 }
                 if let RetainedNode::Vector(node) = node {
+                    // A drawing shared with another effect or a mask can still
+                    // light visible pixels, regardless of its last owner's bounds.
+                    #[cfg(feature = "shaders")]
+                    if node.lighting_dependencies.lit
+                        && !self.source_nodes.contains_key(_id)
+                        && self.effect_nodes.get(_id).is_some_and(|id| {
+                            matches!(self.scene.get(id), Some(RetainedNode::Effect(n)) if culled_root(n))
+                                && self.effect_captures.get(id).is_some_and(|c| !c.shared_sources)
+                        })
+                    {
+                        continue;
+                    }
                     dependencies.include(node.lighting_dependencies);
                 }
             }

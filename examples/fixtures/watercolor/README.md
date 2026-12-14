@@ -19,7 +19,10 @@ see the three-line composition.
 [Confluence](src/confluence.pax) accepts a normalized `progress` value and
 owns no clock. The study plays it once. The homepage binds the same input
 to scrolling. Either caller can jump or reverse without replaying previous
-frames.
+frames. At zero progress, the shader draws a transparent 1 × 1 logical
+pixel area inside the full artboard. This keeps the pass available without
+reserving a full-size mask for blank paper. Any positive progress draws
+at the artboard’s full resolution.
 
 The [fragment shader](src/wash.wgsl) approximates absorption on a fixed
 field of paper grain. Each deposit has its own arrival time, center and

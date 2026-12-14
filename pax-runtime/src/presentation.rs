@@ -170,8 +170,21 @@ pub(crate) struct PresentationState {
 }
 
 impl PresentationState {
-    pub(crate) fn uses_authored_order(&self) -> bool {
-        self.placements.is_empty() && self.overlays.is_empty() && self.flights.is_empty()
+    pub(crate) fn branches_use_authored_order(
+        &self,
+        branches: impl IntoIterator<Item = ExpandedNodeIdentifier>,
+    ) -> bool {
+        if !self.placements.is_empty() || !self.flights.is_empty() {
+            return false;
+        }
+        // A complete order includes the receiving root, the overlays and
+        // each authored branch leading to one. Membership or order changes
+        // still invalidate the snapshot before another local edit.
+        self.overlays.is_empty()
+            || self
+                .overlay_order
+                .get()
+                .is_some_and(|order| branches.into_iter().all(|id| !order.branches.contains(&id)))
     }
 
     pub(crate) fn clear_overlay_order(&mut self) {
@@ -192,6 +205,7 @@ impl RuntimeContext {
             return Vec::new();
         };
         let mut order = AuthoredOverlayOrder::default();
+        order.branches.insert(root.id);
         for child in root.mounted_children.borrow().iter() {
             order.collect(child);
         }

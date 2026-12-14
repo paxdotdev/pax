@@ -11,7 +11,7 @@ pub(super) struct EffectCapture {
     layout: Box2D,
     local_bounds: kurbo::Rect,
     children: Vec<u32>,
-    shared_sources: bool,
+    pub(super) shared_sources: bool,
     pub(super) signature: u64,
 }
 impl EffectCapture {
@@ -142,11 +142,13 @@ impl WgpuRenderer<'_> {
             }
             _ => true,
         };
-        // A private, previously culled root can move together with its source.
-        // Decide damage after replay, when the new overflowing child bounds are known.
+        // A private, culled root can move with its source, or its children can
+        // animate beyond a fixed layout. Check the full sampling domain at the end.
         let check_damage_after_replay = !self.scene_dirty
             && old.is_some_and(|old| {
-                old.projection != projection && old.children == children && !old.shared_sources
+                (old.projection != projection || (!redraw && !old.sampled_children().is_empty()))
+                    && old.children == children
+                    && !old.shared_sources
             })
             && matches!(self.scene.get(&id), Some(RetainedNode::Effect(node)) if !node.visible)
             && self.effect_recordings.is_empty()
@@ -157,18 +159,27 @@ impl WgpuRenderer<'_> {
                     && !self.effect_captures.contains_key(child)
             });
         let mut shared_sources = old.is_some_and(|capture| capture.shared_sources);
-        self.effect_nodes.retain(|_, owner| *owner != id);
-        for child in children {
-            if let Some(other) = self
-                .effect_nodes
-                .insert(*child, id)
-                .filter(|other| *other != id)
-            {
-                // Both filters can sample this retained occurrence. Neither may
-                // use its own culling result to suppress updates to the other.
-                shared_sources = true;
-                if let Some(capture) = self.effect_captures.get_mut(&other) {
+        if old.is_none_or(|capture| capture.children != children)
+            || children
+                .iter()
+                .any(|child| self.effect_nodes.get(child) != Some(&id))
+        {
+            self.effect_nodes.retain(|_, owner| *owner != id);
+            for child in children {
+                self.effect_nodes.insert(*child, id);
+            }
+            // The inverse map loses a retired drawing's owner. A retained filter
+            // can still sample the reused ID. Check all consumers on membership
+            // changes, leaving steady-state replays independent of other filters.
+            for (&other, capture) in &mut self.effect_captures {
+                if other != id
+                    && capture
+                        .children
+                        .iter()
+                        .any(|child| self.effect_nodes.get(child) == Some(&id))
+                {
                     capture.shared_sources = true;
+                    shared_sources = true;
                 }
             }
         }
@@ -413,6 +424,9 @@ impl WgpuRenderer<'_> {
         for id in ids {
             self.render_effect(id, &mut visited, &mut active, &margins);
         }
+        // An overflowing child can expose a shader without changing its recipe.
+        // Recheck which effects consume the next light update after culling.
+        self.lighting_dependencies = None;
         active
     }
 

@@ -1983,11 +1983,14 @@ impl PaxChassisWeb {
         self.render_work.set_incoming_surface_selected(
             slice_ms >= 1.0 && !plan.updating && plan.has_incoming_first_draw,
         );
-        self.render_work.set_loader_repaint_enabled(
-            self.startup_hold_input
-                && self.surface_policy.browser.desktop_chrome_webgpu()
-                && !plan.updating
-                && slice_ms >= 1.0,
+        self.render_work
+            .set_yield_after_visible_replay(self.surface_policy.browser.iphone_safari_webgpu());
+        self.render_work.set_loader_repaint(
+            if self.startup_hold_input && !plan.updating && slice_ms >= 1.0 {
+                self.surface_policy.browser.loader_repaint()
+            } else {
+                Default::default()
+            },
         );
         drop(plan);
         let report = borrow_mut!(self.engine).service_render_work(
@@ -2312,6 +2315,7 @@ impl PaxChassisWeb {
             &mut self.surface_activity.borrow_mut(),
             self.surface_preparation.borrow().as_ref(),
             self.surface_policy.browser.limit_speculation(),
+            self.surface_policy.browser.iphone_safari_webgpu(),
         )
         .map_err(JsValue::from_str)?;
         // Near-plane magnification can be orders of magnitude larger than the

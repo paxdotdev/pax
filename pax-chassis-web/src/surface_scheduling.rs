@@ -890,6 +890,7 @@ pub(crate) fn schedule(
     activity: &mut ScrollActivityTracker,
     prepared: Option<&PreparedTransaction>,
     limit_speculation: bool,
+    reserve_incoming: bool,
 ) -> Result<Decision, &'static str> {
     if ![1, 2].contains(&snapshot.version) || !snapshot.now.is_finite() {
         return Err("invalid surface observation version/time");
@@ -1056,8 +1057,12 @@ pub(crate) fn schedule(
             candidates[i].coverage = Coverage::ReadyReturn;
         }
     }
-    let mut result =
-        shared::schedule_surfaces_with_demand(&candidates, budget, priorities.as_deref());
+    let mut result = shared::schedule_surfaces_with_reserve(
+        &candidates,
+        budget,
+        priorities.as_deref(),
+        reserve_incoming && limit_speculation && snapshot.resources.is_some(),
+    );
     let mut unready = result
         .admitted
         .iter()
@@ -1384,7 +1389,14 @@ mod overlap_return_tests {
     }
 
     fn decide(p: &PreparedTransaction, s: Snapshot) -> Decision {
-        schedule(s, &mut ScrollActivityTracker::default(), Some(p), false).unwrap()
+        schedule(
+            s,
+            &mut ScrollActivityTracker::default(),
+            Some(p),
+            false,
+            false,
+        )
+        .unwrap()
     }
 
     fn shelf_admission(
@@ -1397,7 +1409,7 @@ mod overlap_return_tests {
         let mut cell = tile(retained, retained, displayed);
         cell.rect = [left, 0., (left + 100.).min(300.), 40.];
         let snapshot = request(plan, cell);
-        let result = schedule(snapshot, &mut seq.activity, Some(plan), false).unwrap();
+        let result = schedule(snapshot, &mut seq.activity, Some(plan), false, false).unwrap();
         !result.admitted.is_empty()
     }
 
@@ -1451,7 +1463,7 @@ mod overlap_return_tests {
         let p = reserve_plan(&mut seq, 16.);
         assert_eq!(p.plans[&NEAR_SHELF].prepared, rect(TILE));
         assert!(!p.plans[&NEAR_SHELF].required.has_area());
-        let mut run = |s| schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+        let mut run = |s| schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
         let first = run(reserve_request(&p));
         assert_eq!(first.admitted, [2, 1]);
         assert_eq!(first.ranks[1].coverage, Coverage::FartherPreparation as u8);
@@ -1497,7 +1509,7 @@ mod overlap_return_tests {
                     ..tile(true, true, false)
                 }),
             }
-            let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+            let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
             assert_eq!(d.admitted[0], 2, "{case}");
             assert_eq!(d.admitted.contains(&1), case == "borrow", "{case}");
             if case == "borrow" {
@@ -1524,7 +1536,7 @@ mod overlap_return_tests {
             s.capacity = slots;
             s.resources.as_mut().unwrap().unreleased_pixels =
                 shared::ResidencyPolicy::default().backing_pixels - pixels;
-            let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+            let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
             assert_eq!(d.admitted.contains(&1), fits, "{slots} {pixels}");
             assert_eq!(d.backing_pixels, if fits { 14_000 } else { 10_000 });
             assert!(d.borrowed.is_empty());
@@ -1556,7 +1568,7 @@ mod overlap_return_tests {
         let mut s = reserve_request(&fast);
         s.candidates[0].retained = true;
         s.candidates[0].ready = true;
-        let d = schedule(s, &mut seq.activity, Some(&fast), false).unwrap();
+        let d = schedule(s, &mut seq.activity, Some(&fast), false, false).unwrap();
         assert_eq!(d.admitted, [2, 0]);
 
         let mut back = seq.step(Some(&fast), reserve_view(40., 150.));
@@ -1565,7 +1577,7 @@ mod overlap_return_tests {
         let mut s = reserve_request(&back);
         s.candidates[0].retained = true;
         s.candidates[0].ready = true;
-        let d = schedule(s, &mut seq.activity, Some(&back), false).unwrap();
+        let d = schedule(s, &mut seq.activity, Some(&back), false, false).unwrap();
         assert_eq!(d.admitted, [2]);
     }
 
@@ -1589,7 +1601,7 @@ mod overlap_return_tests {
             pixels: 10_000,
             ..tile(true, true, false)
         });
-        let d = schedule(s, &mut seq.activity, Some(&p), false).unwrap();
+        let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
         assert_eq!(d.ranks[3].coverage, Coverage::ReadyReturn as u8);
         assert_eq!(d.admitted, [2, 3]);
     }
@@ -1981,6 +1993,7 @@ mod overlap_return_tests {
             request(&far, tile(true, true, false)),
             &mut ScrollActivityTracker::default(),
             Some(&far),
+            true,
             true,
         )
         .unwrap();

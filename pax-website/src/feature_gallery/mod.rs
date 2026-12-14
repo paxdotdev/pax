@@ -548,6 +548,39 @@ fn wash_top(width: f64, height: f64, portrait: bool) -> f64 {
     (side - above + (left - top) * scale).min(SECTION_EDGE_PX)
 }
 
+struct GalleryLayout {
+    origin: f64,
+    art: f64,
+    title: f64,
+    rail: f64,
+}
+
+impl GalleryLayout {
+    fn new(width: f64, viewport_height: f64, narrow: bool, artwork: bool) -> Self {
+        let ratio = if narrow { 1350. / 930. } else { 0.5 };
+        let cap = (viewport_height * 0.9).clamp(380., 880.);
+        let art = (width * ratio).min(cap);
+        Self {
+            origin: if artwork {
+                wash_top(width, art, narrow)
+            } else {
+                SECTION_EDGE_PX
+            },
+            art,
+            title: if artwork {
+                art * if narrow { 0.78 } else { 0.63 }
+            } else {
+                168.
+            },
+            rail: if narrow {
+                COMPACT_RAIL_HEIGHT
+            } else {
+                DESKTOP_RAIL_HEIGHT
+            },
+        }
+    }
+}
+
 fn wash_timing(offset: f64, viewport: f64, height: f64, top: f64, title: f64) -> (f64, f64, f64) {
     let viewport = viewport.max(1.0);
     let start = top + title;
@@ -561,6 +594,19 @@ fn wash_timing(offset: f64, viewport: f64, height: f64, top: f64, title: f64) ->
 
 #[helpers]
 impl FeatureGallery {
+    pub fn section_height(width: f64, viewport: f64, artwork: bool, measured: f64) -> f64 {
+        // Reserve the full-width gallery before its stack mounts. Match the
+        // stack's rounding and padding, then defer to its actual measurement.
+        let height = if measured > 0. {
+            measured
+        } else {
+            let layout =
+                GalleryLayout::new(width, viewport, width < COMPACT_BREAKPOINT_PX, artwork);
+            (layout.title + TITLE_GAP + layout.rail).ceil() + (SECTION_EDGE_PX + layout.origin)
+        };
+        height.max(760.).max(viewport)
+    }
+
     pub fn cell_sizes(rail_height: f64) -> Vec<Option<Size>> {
         vec![None, Some(Size::Pixels(rail_height.into()))]
     }
@@ -608,24 +654,13 @@ impl FeatureGallery {
         let width = self.card_width_px.local();
         let layout = move || {
             let narrow = compact.get();
-            let ratio = if narrow { 1350. / 930. } else { 0.5 };
-            let cap = (viewport.get().height * 0.9).clamp(380., 880.);
-            let available = bounds.get().0;
-            let height = (available * ratio).min(cap);
-            let origin = if artwork.get() {
-                wash_top(available, height, narrow)
-            } else {
-                SECTION_EDGE_PX
-            };
-            top.set_if_neq(origin);
-            padding.set_if_neq(SECTION_EDGE_PX + origin);
-            art.set_if_neq(height);
-            title.set_if_neq(height * if narrow { 0.78 } else { 0.63 });
-            rail.set_if_neq(if narrow {
-                COMPACT_RAIL_HEIGHT
-            } else {
-                DESKTOP_RAIL_HEIGHT
-            });
+            let layout =
+                GalleryLayout::new(bounds.get().0, viewport.get().height, narrow, artwork.get());
+            top.set_if_neq(layout.origin);
+            padding.set_if_neq(SECTION_EDGE_PX + layout.origin);
+            art.set_if_neq(layout.art);
+            title.set_if_neq(layout.title);
+            rail.set_if_neq(layout.rail);
             width.set_if_neq(if narrow {
                 COMPACT_CARD_WIDTH_PX
             } else {
@@ -704,6 +739,19 @@ mod tests {
     use std::collections::HashSet;
 
     const PERIOD: f64 = 14_924.0;
+
+    #[test]
+    fn gallery_reserves_the_stack_until_measured() {
+        let height = FeatureGallery::section_height;
+        let desktop = height(1280., 760., true, 0.);
+        assert!((desktop - (959. + 80. - 28. * 1280. / 1800.)).abs() < 1e-6);
+        let phone = height(440., 796., true, 0.);
+        assert!((phone - (1079. + 80. - 27. * 440. / 930.)).abs() < 1e-6);
+        assert_eq!(height(1280., 760., false, 0.), 884.);
+        assert_eq!(height(1280., 760., true, 929.), 929.);
+        assert_eq!(height(1280., 1440., true, 929.), 1440.);
+        assert_eq!(height(440., 560., false, 700.), 760.);
+    }
 
     #[test]
     fn moving_the_visible_artboard_does_not_restart_its_clock() {

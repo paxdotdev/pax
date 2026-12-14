@@ -172,7 +172,7 @@ export class WebPresentation {
     private readonly canvasSnapshots: boolean;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
-        hidden?: Uint32Array; textFeedbackRevision?: number};
+        hidden?: Uint32Array; textFeedbackRevision?: number; waitingCopy?: Tile};
     private settledTextFeedbackRevision?: number;
     // A render continuation can publish before the next foreground turn.
     // Keep its fence until that turn accounts for admission and advances the clock.
@@ -381,8 +381,8 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>,
-        private scrollingAfterMount?: () => boolean) {
-        this.capture = FirefoxTileCapture.forDocument(root.ownerDocument);
+        private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
+        this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
@@ -429,6 +429,12 @@ export class WebPresentation {
                     image = detachedBitmap(canvas.ownerDocument, image);
                 }
                 tile.image = image;
+                // Firefox can deliver the render fence one task before its canvas copy.
+                // Only a blocked revision can request another normal coverage check.
+                if (this.sealed?.waitingCopy === tile && current(tile)) {
+                    this.sealed.waitingCopy = undefined;
+                    this.retryAfterCopy?.();
+                }
                 if (!this.armed) {
                     if (this.canvasSnapshots) checkSnapshot(tile);
                     if (tile.error) return;
@@ -623,7 +629,7 @@ export class WebPresentation {
             // copies. Seal the next visible set before adding more offscreen
             // work to the queue. The new fence and all tile checks still apply.
             if (this.repairingSubmission && !sealed.retained && sealed.fence !== undefined) {
-                const copies = this.capture && this.scrollingAfterMount?.() &&
+                const copies = this.capture && this.scrollPhase?.() === 'mounted' &&
                     [...sealed.batch.tiles.values()].some(tile => tile.gpuCopy && current(tile));
                 if (copies || (!this.capture && this.chassis.web_submission_complete(sealed.fence))) {
                     this.chassis.request_publication_boundary(!!copies);
@@ -645,9 +651,16 @@ export class WebPresentation {
             return false;
         }
         if (!this.chassis.web_submission_complete(sealed.fence)) return false;
+        let waiting: Tile | undefined;
         for (const tile of sealed.batch.tiles.values()) {
             if (this.canvasSnapshots) checkSnapshot(tile);
-            if (required.has(tile.id) && !captured(tile)) return false;
+            if (!required.has(tile.id) || captured(tile)) continue;
+            if (!tile.gpuCopy) return false;
+            waiting = tile;
+        }
+        if (waiting) {
+            sealed.waitingCopy = waiting;
+            return false;
         }
         flushObservations(sealed.batch);
         this.apply(sealed.batch.messages);

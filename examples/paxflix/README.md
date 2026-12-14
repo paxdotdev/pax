@@ -71,6 +71,11 @@ disable scrolling, hover, dialogs, or image preparation. The default is `false`,
 so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
+On desktop Firefox with WebGPU, the decorative badge and outline appear
+after the pointer stays on a card for 100 ms. Leaving the card cancels the
+highlight immediately. The cursor and click target respond from entry.
+Other renderers show the highlight immediately.
+
 Use `shelf_limit` to choose how many shelves to build when the component
 mounts. Each shelf mounts ten cards. The preview above mounts 210 cards
 and includes all 35 films. Movie details still use the complete catalog.

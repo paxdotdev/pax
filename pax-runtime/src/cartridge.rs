@@ -715,7 +715,7 @@ impl TemplatePropertyPlan {
     pub(crate) fn new(
         node: TemplateNodeDefinition,
         base_defined_properties: BTreeMap<String, ValueDefinition>,
-        component_settings: Option<Vec<SettingsBlockElement>>,
+        component_settings: Option<PreparedRuntimeSettings>,
         timelines: &[TimelineDefinition],
     ) -> Self {
         let requires_pre_node_binding = base_defined_properties
@@ -725,7 +725,6 @@ impl TemplatePropertyPlan {
                 matches!(setting,
                 SettingElement::Setting(_, value) if value_uses_local_property_scope(value))
             });
-        let component_settings = component_settings.map(PreparedRuntimeSettings::from);
         let timelines = TimelineSelectors::new(&node, timelines, component_settings.as_ref());
         Self {
             defaults: Vec::new(),
@@ -1429,7 +1428,59 @@ fn build_conditional_expression_property(
     )
 }
 
+/// Generated traversers share immutable template definitions only while walking
+/// one borrowed manifest. Every instance still binds its own runtime scope.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct TemplatePlans {
+    active: RefCell<Option<HashMap<TypeId, Rc<ComponentPlans>>>>,
+}
+
+#[derive(Default)]
+struct ComponentPlans {
+    settings: OnceCell<Option<PreparedRuntimeSettings>>,
+    nodes: RefCell<HashMap<pax_manifest::TemplateNodeId, Rc<TemplatePropertyPlan>>>,
+}
+
+struct TemplateScope<'a>(&'a TemplatePlans);
+
+impl Drop for TemplateScope<'_> {
+    fn drop(&mut self) {
+        drop(self.0.active.take());
+    }
+}
+
+impl TemplatePlans {
+    fn enter(&self) -> Option<TemplateScope<'_>> {
+        let mut active = self.active.borrow_mut();
+        if active.is_some() {
+            return None;
+        }
+        *active = Some(HashMap::new());
+        Some(TemplateScope(self))
+    }
+
+    fn component(&self, id: &TypeId) -> Option<Rc<ComponentPlans>> {
+        let mut active = self.active.borrow_mut();
+        let plans = active.as_mut()?;
+        if let Some(found) = plans.get(id) {
+            return Some(Rc::clone(found));
+        }
+        let created = Rc::new(ComponentPlans::default());
+        plans.insert(id.clone(), Rc::clone(&created));
+        Some(created)
+    }
+}
+
 pub trait DefinitionToInstanceTraverser {
+    /// Generated traversers opt in. Custom recursive builders stay uncached by default.
+    /// Opting in requires a private cache per traverser and a stable manifest
+    /// for the lifetime of each immutable borrow, including recursive calls.
+    #[doc(hidden)]
+    fn template_plans(&self) -> Option<&TemplatePlans> {
+        None
+    }
+
     fn new(manifest: pax_manifest::PaxManifest) -> Self
     where
         Self: Sized;
@@ -1518,6 +1569,8 @@ pub trait DefinitionToInstanceTraverser {
         apply_defaults: bool,
     ) -> crate::rendering::InstantiationArgs {
         let manifest: std::cell::Ref<pax_manifest::PaxManifest> = self.get_manifest();
+        // Drop the outer scope before the immutable manifest borrow ends, including on unwind.
+        let _scope = self.template_plans().and_then(TemplatePlans::enter);
         if let None = manifest.components.get(type_id) {
             panic!("Components with type_id {} not found in manifest", type_id);
         }
@@ -2039,8 +2092,6 @@ pub trait DefinitionToInstanceTraverser {
             .unwrap();
         let containing_template = containing_component.template.as_ref().unwrap();
         let node = containing_template.get_node(node_id).unwrap();
-        let node = node.clone();
-        let containing_component_settings = containing_component.settings.clone();
         let containing_component_descriptor = self
             .get_component_descriptor(containing_component_type_id)
             .unwrap();
@@ -2055,7 +2106,7 @@ pub trait DefinitionToInstanceTraverser {
             args.template_node_type_id = prior_node.template_node_type_id;
             args.template_node_selector_info = prior_node.template_node_selector_info;
         } else {
-            let handlers_from_tnd = manifest.get_inline_event_handlers(&node);
+            let handlers_from_tnd = manifest.get_inline_event_handlers(node);
             let updated_registry = if let Some(registry) = args.handler_registry {
                 add_inline_handlers_from_component_descriptor(
                     containing_component_descriptor,
@@ -2087,21 +2138,46 @@ pub trait DefinitionToInstanceTraverser {
             args.template_node_selector_info = Some(node.selector_info.clone());
         }
 
-        // update properties from tnd
-        let mut inline_properties =
-            manifest.get_inline_properties(containing_component_type_id, node_id, &node);
-        manifest
-            .merge_component_self_timelines_with_properties(&node.type_id, &mut inline_properties);
-        let defaults = &manifest.components[&node.type_id].defaults;
-        let plan = Rc::new(
-            TemplatePropertyPlan::new(
-                node,
-                inline_properties,
-                containing_component_settings,
-                &containing_component.timelines,
-            )
-            .with_defaults(defaults),
-        );
+        let plans = self
+            .template_plans()
+            .and_then(|cache| cache.component(containing_component_type_id));
+        let existing = plans
+            .as_ref()
+            .and_then(|plans| plans.nodes.borrow().get(node_id).cloned());
+        let plan = existing.unwrap_or_else(|| {
+            let prepare = || {
+                containing_component
+                    .settings
+                    .clone()
+                    .map(PreparedRuntimeSettings::from)
+            };
+            let settings = match &plans {
+                Some(plans) => plans.settings.get_or_init(prepare).clone(),
+                None => prepare(),
+            };
+            let mut inline_properties =
+                manifest.get_inline_properties(containing_component_type_id, node_id, node);
+            manifest.merge_component_self_timelines_with_properties(
+                &node.type_id,
+                &mut inline_properties,
+            );
+            let plan = Rc::new(
+                TemplatePropertyPlan::new(
+                    node.clone(),
+                    inline_properties,
+                    settings,
+                    &containing_component.timelines,
+                )
+                .with_defaults(&manifest.components[&node.type_id].defaults),
+            );
+            if let Some(plans) = &plans {
+                plans
+                    .nodes
+                    .borrow_mut()
+                    .insert(node_id.clone(), Rc::clone(&plan));
+            }
+            plan
+        });
         args.prototypical_properties = crate::PropertiesInit::Template {
             descriptor: node_component_descriptor,
             plan: Rc::clone(&plan),

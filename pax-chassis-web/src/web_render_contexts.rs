@@ -154,6 +154,16 @@ thread_local! {
     static RENDERER_FAMILY: std::rc::Rc<futures_util::lock::Mutex<std::rc::Weak<WebRendererFamily>>> = Default::default();
 }
 
+/// Whether decorative hover effects should wait for a steady pointer.
+/// This hint does not affect pointer events or cursor updates.
+pub fn prefer_hover_dwell() -> bool {
+    RENDERER_FAMILY.with(|slot| {
+        slot.try_lock()
+            .and_then(|family| family.upgrade())
+            .is_some_and(|family| family.policy.browser.prefer_hover_dwell())
+    })
+}
+
 /// Select WebGPU or Vello CPU for this session. Automatic selection falls back
 /// when adapter/device initialization fails. `?pax_renderer=cpu|gpu|auto` can
 /// override selection for testing; an explicitly requested GPU must initialize.

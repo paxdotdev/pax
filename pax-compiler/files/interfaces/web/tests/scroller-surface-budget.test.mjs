@@ -313,6 +313,69 @@ test('iOS keeps a nested shelf and its descendant in one preparation snapshot', 
     assert.equal(pool.observeSurfaceHosts('viewport').rows[stride + 4], 50);
 });
 
+test('a translated fixed sibling uses its applied viewport pose through page reversals', () => {
+    const {pool, prototype} = harness(true);
+    pool.activePageScrollScrollerId = 1;
+    pool.mount = {};
+    const fixed = {parentElement: {parentElement: pool.mount}, matches: () => true};
+    const state = {isRootScroller: true, viewportWidth: 232, viewportHeight: 48,
+        transform: [1, 0, 0, 1, 104, 8]};
+    const stale = {left: 104, top: -200, right: 336, bottom: -152};
+    const read = (y, patch = {}, leaf = fixed, measure = () => stale) => {
+        const sample = {ios: true, pageScroll: {scrollX: 12, scrollY: y},
+            bounds: {left: 15, top: y + 7, right: 445, bottom: y + 797}};
+        return JSON.parse(JSON.stringify(prototype.preparationBounds.call(
+            pool, 2, leaf, {...state, ...patch}, sample, measure)));
+    };
+    for (const y of [1347, 1555, 1347]) {
+        assert.deepEqual(read(y, {}, fixed, () => assert.fail('stale fixed DOM read')),
+            {left: 116, top: y + 8, right: 348, bottom: y + 56});
+    }
+    // Parking the toolbar offscreen is a real authored movement.
+    assert.equal(read(1555, {transform: [1, 0, 0, 1, 104, -48]}).bottom, 1555);
+    for (const patch of [
+        {isRootScroller: false}, {delegatesToPageScroll: true}, {viewportWidth: undefined},
+        {viewportHeight: 0}, {presentationProjection: [1]}, {transform: [2, 0, 0, 1, 104, 8]},
+    ]) assert.equal(read(1555, patch).top, 1355);
+    assert.equal(read(1555, {}, {...fixed, matches: () => false}).top, 1355);
+    assert.equal(read(1555, {}, {...fixed, parentElement: {parentElement: {}}}).top, 1355);
+});
+
+function checkFixedScrollerSample(ios) {
+    const {pool, prototype} = harness(ios);
+    const box = (top, bottom) => ({left: 0, top, right: 100, bottom});
+    // The parent is at 100..380 and the child at 340..380. WebKit reports
+    // both DOM rects and the intervening clip 64px below the applied pose.
+    const fixed = {parentElement: {parentElement: pool.mount}, matches: () => true,
+        getBoundingClientRect: () => box(164, 444)};
+    const child = {getBoundingClientRect: () => box(404, 444)};
+    const host = (id, leaf, parentId) => ({id, leaf, parentId, canvasHost: {dataset: {}}});
+    const state = (y, height) => ({viewportWidth: 100, viewportHeight: height,
+        transform: [1, 0, 0, 1, 0, y], lastMeasuredPresentationScrollX: 0, lastMeasuredPresentationScrollY: 0});
+    Object.assign(pool, {
+        activePageScrollScrollerId: 1,
+        readPageScrollPosition: () => ({scrollX: 0, scrollY: 1000}),
+        readVisiblePageViewport: () => ({width: 440, height: 796, offsetX: 0, offsetY: 0}),
+        scrollerHosts: new Map([[2, host(2, fixed)], [3, host(3, child, 2)]]),
+        scrollerMeasurementStates: new Map([[2, {...state(100, 280), isRootScroller: true}], [3, state(340, 40)]]),
+        getParentScrollerId: host => host.parentId,
+        getIntermediateScrollerClip: host => host.id === 3 ? box(412, 436) : undefined,
+        chassis: {prepare_surface_hosts: sharedSurfaceDecision},
+    });
+    const observe = () => prototype.buildWarmScrollerCandidates.call(pool, 10000).candidates;
+    const nested = observe().get(3);
+    assert.equal(nested.intent, 'active');
+    assert.deepEqual([nested.visibleBounds.top, nested.visibleBounds.bottom], [1412, 1436]);
+    pool.scrollerHosts.delete(3);
+    assert.equal(observe().get(2).visibleBounds.top, ios ? 1100 : 1164,
+        'only iOS uses the applied translation for a fixed leaf');
+}
+
+for (const ios of [false, true]) {
+    test(`a fixed ${ios ? 'iOS' : 'desktop'} scroller and its nested clip use the same page-scroll sample`,
+        () => checkFixedScrollerSample(ios));
+}
+
 test('a fixed Safari island stays visible after its sibling document has scrolled', () => {
     const h = harness(true);
     const content = {clientWidth: 440, clientHeight: 200}, fixed = {};

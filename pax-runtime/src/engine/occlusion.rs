@@ -1186,10 +1186,12 @@ fn try_reconcile_structure(
                     .and_then(|&i| state.topology.branches[i].parent);
             }
         }
+        let mut root_children = None;
         for &origin in dirty.iter() {
             // Previous membership proves a path to this root. New origins
             // still need their own proof: a current chain can be detached.
             let mut reaches_root = state.topology.positions.contains_key(&origin);
+            let mut in_flight = false;
             let mut node = ctx.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(origin));
             while let Some(current) = node {
                 reaches_root |= current.id == root.id;
@@ -1197,7 +1199,28 @@ fn try_reconcile_structure(
                 if traced && reaches_root {
                     break;
                 }
+                in_flight |= current.move_in_flight.get();
                 node = current.render_parent_node();
+                // An Overlay has no render parent. Follow its viewport edge only
+                // when this exact Overlay is a direct root child in both trees.
+                if node.is_none()
+                    && !reaches_root
+                    && !in_flight
+                    && current.instance_node.borrow().is_overlay()
+                    && state
+                        .topology
+                        .positions
+                        .get(&current.id.to_u32())
+                        .is_some_and(|&i| {
+                            state.topology.branches[i].parent == Some(root.id.to_u32())
+                        })
+                    && root_children
+                        .get_or_insert_with(|| root.mounted_presentation_children(ctx))
+                        .iter()
+                        .any(|child| Rc::ptr_eq(child, &current))
+                {
+                    node = Some(root.clone());
+                }
             }
             if !reaches_root {
                 local = false;

@@ -95,16 +95,26 @@ impl PaxEngine {
         layer: usize,
     ) -> Result<Option<FilteredRenderPlan>, &'static str> {
         let mut selected = Vec::new();
-        for id in self.runtime_context.dirty_canvas_node_ids() {
+        // Amortize creation of hints over successive plans. Untracked IDs
+        // always take the ordinary live path, even when the budget is spent.
+        let mut watches_left = 128;
+        for id in self.runtime_context.dirty_canvas_layer_candidates(layer) {
             let node = self
                 .runtime_context
                 .get_expanded_node_by_eid(id)
                 .ok_or("missing_dirty_node")?;
+            let current = node.occlusion.get().render_layer_id;
+            if current != layer {
+                if watches_left > 0 {
+                    self.runtime_context
+                        .watch_deferred_canvas_layer(&node, current);
+                    watches_left -= 1;
+                }
+                continue;
+            }
             // A parked drawable can still carry its provisional layer. Keep its
             // dirty bit for the first draw after the group opens.
-            if node.occlusion.get().render_layer_id == layer
-                && !self.runtime_context.is_undisplayed_parked_node(&node)
-            {
+            if !self.runtime_context.is_undisplayed_parked_node(&node) {
                 selected.push(id);
             }
         }
@@ -286,9 +296,12 @@ impl PaxEngine {
         // warm tiles but still need a submission. Let one finish per refresh
         // before preparing more tiles. Preserve the incoming grant for later.
         if has_time
-            && state.loader_repaint_enabled
             && !state.loader_repainted
-            && rcs.submit_deferred_surface(false)
+            && match state.loader_repaint {
+                LoaderRepaint::Disabled => false,
+                LoaderRepaint::Any => rcs.submit_deferred_surface(false),
+                LoaderRepaint::OffscreenLead => rcs.submit_offscreen_lead_repaint(),
+            }
         {
             state.loader_repainted = true;
             return true;
@@ -393,6 +406,11 @@ impl PaxEngine {
             // overrun is reported, never presented as a half-built replacement.
             let next = self.present_surfaces(rcs, budget, &now_ms, 1, &state.preparation, true);
             let visible_wait = next.visible_wait.is_some();
+            // Submitting a visible replay can exhaust this slice. Give a
+            // complete viewport the same boundary as an ordinary redraw,
+            // even if the next grant could also start an offscreen job.
+            state.yield_after_visible_draw |=
+                state.yield_after_visible_replay && next.submitted != 0;
             let mut prepared = next.initializations + next.submitted > 0;
             let visible_needs_draw = next.dirty_layers > 0 || next.unfiltered_layers > 0;
             report.preparation.accumulate(next.clone());

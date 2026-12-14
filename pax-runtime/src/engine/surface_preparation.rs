@@ -26,8 +26,9 @@ pub struct PreparationPolicy {
     /// Independent first-interaction coverage on currently exposed scroll axes.
     pub safety_viewports: f64,
     /// Cold-capable coverage opposite the last movement on exposed axes.
-    /// Admission reserves this before forward speculation; execution remains
-    /// visible-first, then predicted incoming work.
+    /// By default, admission reserves this before forward speculation.
+    /// A host can instead give one incoming tile priority for storage.
+    /// Execution remains visible-first, then predicted incoming work.
     pub reversal_viewports: f64,
     /// Base reach for keeping submitted assignments and discovering optional pre-scroll draws.
     pub retention_viewports: f64,
@@ -130,9 +131,9 @@ pub struct PreparedHost {
 }
 
 impl PreparedHost {
-    fn unavailable(reason: &'static str, horizon_ms: f64) -> Self {
+    fn empty(unavailable_reason: Option<&'static str>, horizon_ms: f64) -> Self {
         Self {
-            unavailable_reason: Some(reason),
+            unavailable_reason,
             visible: CoverageRect::default(),
             required: CoverageRect::default(),
             prepared: CoverageRect::default(),
@@ -237,12 +238,22 @@ impl PreparedHost {
 }
 
 fn intersection_start(trajectory: &[MovingClip], tile: CoverageRect) -> Option<f64> {
-    let mut clips = trajectory.to_vec();
-    clips.push(MovingClip {
+    let tile = MovingClip {
         rect: tile,
         delta: [0.0; 2],
-    });
-    feasible_interval(&clips).map(|(start, _)| start)
+    };
+    // Most paths have just one moving scroller and an optional fixed clip.
+    let interval = match trajectory {
+        [] => None,
+        [a] => feasible_interval(&[*a, tile]),
+        [a, b] => feasible_interval(&[*a, *b, tile]),
+        _ => {
+            let mut clips = trajectory.to_vec();
+            clips.push(tile);
+            feasible_interval(&clips)
+        }
+    };
+    interval.map(|(start, _)| start)
 }
 
 fn nearest_intersection(trajectories: &[Vec<MovingClip>], tile: CoverageRect) -> Option<f64> {
@@ -568,9 +579,39 @@ pub fn prepare_hosts(
     {
         return Err("invalid preparation time/viewport");
     }
-    let mut out = BTreeMap::new();
+    let mut out = BTreeMap::<u32, PreparedHost>::new();
     for (&id, host) in hosts {
         let plan = (|| -> Result<PreparedHost, &'static str> {
+            let content = CoverageRect {
+                left: host.content_origin[0],
+                top: host.content_origin[1],
+                right: host.content_origin[0] + host.content[0],
+                bottom: host.content_origin[1] + host.content[1],
+            };
+            // A stationary child adds a fixed clip to every parent trajectory.
+            // Its own safety paths apply only while exposed. If even retention
+            // cannot reach its bounds, all ordinary paths are empty. History
+            // and extended reserve still run against the resulting plan.
+            let g = &host.geometry;
+            if let Some(parent) = g.parent.and_then(|id| out.get(&id)) {
+                if parent.unavailable_reason.is_none()
+                    && activity.get(g.id, now).direction == [0.; 2]
+                    && parent.rank(g.bounds, true).0 == Coverage::OutsidePreparation
+                {
+                    validate_host(host)?;
+                    let mut visible = intersect(parent.visible, g.bounds);
+                    if let Some(clip) = host.intermediate_clip {
+                        visible = intersect(visible, clip);
+                    }
+                    let empty = intersect(CoverageRect::default(), content);
+                    return Ok(PreparedHost {
+                        visible,
+                        required: empty,
+                        prepared: empty,
+                        ..PreparedHost::empty(None, policy.horizon_ms)
+                    });
+                }
+            }
             let mut chain = Vec::new();
             let mut seen = HashSet::new();
             let mut node = Some(id);
@@ -672,12 +713,6 @@ pub fn prepare_hosts(
                 }
             }
             let visible = clips.iter().map(|c| c.rect).reduce(intersect).unwrap();
-            let content = CoverageRect {
-                left: host.content_origin[0],
-                top: host.content_origin[1],
-                right: host.content_origin[0] + host.content[0],
-                bottom: host.content_origin[1] + host.content[1],
-            };
             let required =
                 unproject(visible, &host.geometry, content).ok_or("singular surface transform")?;
             let coverage = safety
@@ -706,7 +741,7 @@ pub fn prepare_hosts(
         })();
         out.insert(
             id,
-            plan.unwrap_or_else(|reason| PreparedHost::unavailable(reason, policy.horizon_ms)),
+            plan.unwrap_or_else(|reason| PreparedHost::empty(Some(reason), policy.horizon_ms)),
         );
     }
     Ok(out)
@@ -946,6 +981,56 @@ mod tests {
                 prepare_hosts(&hosts, viewport, &activity, 60.0, Default::default()).unwrap();
             assert!(recovered.values().all(|p| p.unavailable_reason.is_none()));
             assert_eq!(recovered[&3].rank(viewport, false).0, Coverage::Visible);
+        }
+    }
+
+    #[test]
+    fn distant_shelves_match_full_planning_during_motion_pause_and_reversal() {
+        let viewport = r(0., 0., 100., 100.);
+        let plan = |id, y, direction, now| {
+            let mut parent = host(id, None, viewport, [100., 5000.]);
+            parent.geometry.offset[1] = 1200.;
+            let mut child = host(2, Some(id), r(0., y, 100., 30.), [800., 30.]);
+            child.content_origin = [-100., 10.];
+            child.intermediate_clip = Some(r(0., y, 80., 30.));
+            let mut activity = ScrollActivityTracker::default();
+            activity.observe(id, [0., 1200. - 20. * direction], 0., "p");
+            activity.observe(id, parent.geometry.offset, 10., "p");
+            prepare_hosts(
+                &BTreeMap::from([(id, parent), (2, child)]),
+                viewport,
+                &activity,
+                now,
+                Default::default(),
+            )
+            .unwrap()
+            .remove(&2)
+            .unwrap()
+        };
+        for (direction, now) in [(1., 10.), (1., 300.), (-1., 10.)] {
+            for y in [-1100., -590., -125., -10., 80., 215., 699., 700., 1050.] {
+                // A higher parent ID forces independent planning of the child.
+                let actual = plan(1, y, direction, now);
+                let full = plan(3, y, direction, now);
+                assert_eq!(actual.unavailable_reason, None);
+                assert_eq!(actual.visible, full.visible);
+                assert_eq!(actual.required, full.required);
+                assert_eq!(actual.prepared, full.prepared);
+                if y.abs() > 1000. {
+                    assert!(actual.clips.is_empty());
+                    assert!(!full.clips.is_empty());
+                }
+                for x in [0., 75., 125.] {
+                    let tile = r(x, y, 20., 30.);
+                    assert_eq!(actual.rank(tile, false), full.rank(tile, false));
+                    assert_eq!(actual.rank(tile, true), full.rank(tile, true));
+                    assert_eq!(actual.deadline(tile), full.deadline(tile));
+                    assert_eq!(
+                        actual.idle_outer_distance(tile),
+                        full.idle_outer_distance(tile)
+                    );
+                }
+            }
         }
     }
 
@@ -1341,6 +1426,49 @@ mod tests {
             reversed[&1].rank(r(0.0, -1500.0, 400.0, 100.0), false).0,
             Coverage::ForwardReserve
         );
+    }
+
+    #[test]
+    fn distant_shelf_still_validates_and_preserves_emerging_descendants() {
+        let viewport = r(0., 0., 120., 90.);
+        let mut parent = host(1, None, viewport, [120., 6000.]);
+        let mut shelf = host(2, Some(1), r(0., 950., 120., 40.), [800., 40.]);
+        let leaf = host(3, Some(2), r(0., 950., 60., 40.), [60., 40.]);
+        let mut activity = ScrollActivityTracker::default();
+        activity.observe(1, [0., 0.], 0., "page");
+        activity.observe(1, [0., 45.], 10., "page");
+        parent.geometry.offset[1] = 45.;
+        shelf.geometry.basis = [0.; 4];
+        let mut hosts = BTreeMap::from([(1, parent), (2, shelf), (3, leaf)]);
+        let plan = |hosts: &BTreeMap<u32, PreparationHost>| {
+            prepare_hosts(hosts, viewport, &activity, 10., Default::default()).unwrap()
+        };
+        let invalid = plan(&hosts);
+        for id in [2, 3] {
+            assert_eq!(
+                invalid[&id].unavailable_reason,
+                Some("singular surface transform")
+            );
+        }
+        hosts.get_mut(&2).unwrap().geometry.basis = [1., 0., 0., 1.];
+        let hidden = plan(&hosts);
+        for id in [2, 3] {
+            assert!(hidden[&id].unavailable_reason.is_none());
+            assert!(hidden[&id].clips.is_empty());
+            assert!(!hidden[&id].prepared.has_area());
+            assert_eq!(hidden[&id].deadline(viewport), None);
+        }
+        for id in [2, 3] {
+            hosts.get_mut(&id).unwrap().geometry.bounds = r(0., 450., 60., 40.);
+        }
+        let incoming = plan(&hosts);
+        for id in [2, 3] {
+            assert!(incoming[&id].prepared.has_area());
+            assert_eq!(
+                incoming[&id].rank(hosts[&id].geometry.bounds, false).0,
+                Coverage::MovingAhead
+            );
+        }
     }
 
     #[test]

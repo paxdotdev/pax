@@ -5024,6 +5024,165 @@ fn submit_changed_scene(renderer: &mut WgpuRenderer) {
 }
 
 #[cfg(feature = "shaders")]
+fn identity_filter() -> pax_runtime_api::ShaderEffect {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "identity",
+        passes: &[ShaderPass {
+            label: "identity",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    }
+}
+
+#[cfg(feature = "shaders")]
+fn directional_light(color: Color) -> crate::SceneLighting {
+    use crate::{LightShape, SceneLight, SceneLighting};
+    SceneLighting {
+        active: true,
+        ambient_intensity: 0.,
+        lights: vec![SceneLight {
+            shape: LightShape::Directional,
+            position: [0.; 3],
+            half_extent: [0.; 3],
+            direction: [0., 0., -1.],
+            color,
+            intensity: 1.,
+            radius: 64.,
+        }],
+        ..Default::default()
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_image_rebind_repaints_a_visible_draw_with_the_same_key() {
+    let effect = identity_filter();
+    let image = |renderer: &mut WgpuRenderer, id, x, version, rgba: [u8; 4]| {
+        renderer.begin_node(id, 0, 0);
+        renderer.draw_image(
+            "shared-key",
+            version,
+            &Image {
+                rgba: rgba.to_vec(),
+                pixel_width: 1,
+                pixel_height: 1,
+            },
+            Box2D::new(point(x, 0.), point(x + 8., 8.)),
+        );
+        renderer.end_node(id);
+    };
+    for queued in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(queued);
+        let red = [255, 0, 0, 255];
+        let blue = [0, 0, 255, 255];
+        image(&mut renderer, 1, 0., 1, red);
+        for (version, x, color) in [(1, 74., red), (2, 75., blue)] {
+            // Only the offscreen child rebinds the shared key. Both placements
+            // overflow the layout and stay outside the tile's sampling domain.
+            renderer.begin_shader_effect(
+                2,
+                1,
+                &effect,
+                Transform2D::translation(64., 0.),
+                (8., 8.),
+                &[],
+                &[3],
+            );
+            image(&mut renderer, 3, x, version, color);
+            renderer.end_shader_effect();
+            submit_changed_scene(&mut renderer);
+            renderer.request_screenshot_capture(1);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_pixel(&renderer.take_screenshot_capture(1).unwrap(), 4, 4, color);
+        }
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_image_replacement_releases_the_last_binding() {
+    let effect = identity_filter();
+    let red = [255, 0, 0, 255];
+    let blue = [0, 0, 255, 255];
+    let image = |renderer: &mut WgpuRenderer, key: &str, x, rgba: [u8; 4]| {
+        renderer.draw_image(
+            key,
+            1,
+            &Image {
+                rgba: rgba.to_vec(),
+                pixel_width: 1,
+                pixel_height: 1,
+            },
+            Box2D::new(point(x, 0.), point(x + 8., 8.)),
+        );
+    };
+    for queued in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(queued);
+        let context = renderer.shared_gpu_context();
+        renderer.begin_node(1, 0, 0);
+        image(&mut renderer, "visible", 0., blue);
+        renderer.end_node(1);
+        for (frame, (replacement, live)) in [
+            (Some(("private", red)), 2),
+            (Some(("visible", blue)), 1),
+            (Some(("private", red)), 2),
+            (None, 1),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            renderer.begin_shader_effect(
+                2,
+                1,
+                &effect,
+                Transform2D::translation(64., 0.),
+                (8., 8.),
+                &[],
+                &[3],
+            );
+            let x = 74. + frame as f32;
+            renderer.begin_node(3, 0, 0);
+            if let Some((key, rgba)) = replacement {
+                image(&mut renderer, key, x, rgba);
+            } else {
+                renderer.fill_path(
+                    rect(x, 0., 8., 8.),
+                    Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+                );
+            }
+            renderer.end_node(3);
+            renderer.end_shader_effect();
+            renderer.flush();
+            // Check before requesting a screenshot, which forces its own redraw.
+            assert_eq!(
+                context.image_textures.borrow().live_count(),
+                live,
+                "frame {frame}"
+            );
+            renderer.request_screenshot_capture(frame as u32);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(&pixels, 4, 4, blue);
+            assert_pixel(&pixels, 16, 4, [0; 4]);
+        }
+    }
+}
+
+#[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
@@ -5054,7 +5213,11 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
             (0., 30., true, true),  // An overflowing source crosses the seam.
             (0., 2., true, true),   // The previously painted neighbor must clear.
             (0., 1., false, false),
-            (2., 3., true, false),  // The effect and its source move together.
+            (0., 8., true, false), // Outside the fixed 8px effect, short of the neighbor's halo.
+            (0., 9., false, false), // Changing overflow can stay outside the sampling domain.
+            (0., 30., true, true), // The same child now crosses the seam.
+            (0., 8., false, true), // Clear its old pixels, even though it still overflows.
+            (2., 3., true, false), // The effect and its source move together.
             (3., 30., false, true), // Only the replayed source reaches the neighbor.
             (1., 2., true, true),
             (0., 1., false, false),
@@ -5237,6 +5400,51 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
         lighting: None,
         outset: 0.,
     };
+    // A retained consumer can still name a drawing after the ID is reused.
+    {
+        let (_layer, mut renderer, device) = retained_update_renderer(false);
+        renderer.begin_shader_effect(1, 0, &visible, Transform2D::identity(), (8., 8.), &[], &[3]);
+        renderer.begin_node(3, 0, 0);
+        renderer.fill_path(
+            rect(64., 0., 8., 8.),
+            Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+        );
+        renderer.end_node(3);
+        renderer.end_shader_effect();
+        renderer.flush();
+        assert!(renderer.remove_node(3));
+        for (frame, (x, color, pixel)) in [
+            (64., Color::rgba(1., 0., 0., 1.), [255, 0, 0, 255]),
+            (66., Color::rgba(0., 0., 1., 1.), [0, 0, 255, 255]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            renderer.begin_shader_effect(
+                2,
+                1,
+                &culled,
+                Transform2D::translation(64., 0.),
+                (8., 8.),
+                &[],
+                &[3],
+            );
+            renderer.begin_node(3, 0, 0);
+            renderer.fill_path(rect(x, 0., 8., 8.), Fill::Solid(color));
+            renderer.end_node(3);
+            renderer.end_shader_effect();
+            submit_changed_scene(&mut renderer);
+            renderer.request_screenshot_capture(frame as u32);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            assert_pixel(
+                &renderer.take_screenshot_capture(frame as u32).unwrap(),
+                4,
+                4,
+                pixel,
+            );
+        }
+    }
     for (frame, (color, pixel)) in [
         (Color::rgba(1., 0., 0., 1.), [255, 0, 0, 255]),
         (Color::rgba(0., 0., 1., 1.), [0, 0, 255, 255]),
@@ -5270,6 +5478,195 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
             pixel,
         );
     }
+
+    use crate::Material;
+    for reused in [false, true] {
+        renderer.remove_node(2);
+        renderer.begin_shader_effect(1, 0, &visible, Transform2D::identity(), (8., 8.), &[], &[3]);
+        renderer.end_shader_effect();
+        if reused {
+            // The visible filter still names this ID after the inverse mapping is removed.
+            assert!(renderer.remove_node(3));
+        }
+        renderer.set_scene_lighting(directional_light(Color::rgba(1., 0., 0., 1.)));
+        renderer.begin_shader_effect(
+            2,
+            1,
+            &culled,
+            Transform2D::translation(64., 0.),
+            (8., 8.),
+            &[],
+            &[3],
+        );
+        renderer.begin_node(3, 0, 1);
+        renderer.fill_path_with_material_and_opacity(
+            rect(64., 0., 8., 8.),
+            Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+            Material::custom(0., 1., 0., 0.5, Color::rgba(0., 0., 0., 1.), 0.),
+            1.,
+        );
+        renderer.end_node(3);
+        renderer.end_shader_effect();
+        submit_changed_scene(&mut renderer);
+        assert!(
+            renderer.set_scene_lighting(directional_light(Color::rgba(0., 0., 1., 1.))),
+            "visible receiver lost its light, reused={reused}"
+        );
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(2);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(2).unwrap(),
+            4,
+            4,
+            [0, 0, 255, 255],
+        );
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_effect_wakes_with_current_light_on_resize_and_child_overflow() {
+    use crate::Material;
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderLighting, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "lit overflow",
+        passes: &[ShaderPass {
+            label: "light.wgsl",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> {
+                return vec4<f32>(scene_incident_light(p, 0u).rgb, 1.0) * sample_input0(p).a;
+            }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    for queued in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(queued);
+        let effect = ShaderEffect {
+            program: &PROGRAM,
+            parameters: vec![vec![]],
+            lighting: Some(ShaderLighting {
+                light_mask: 1,
+                ..Default::default()
+            }),
+            outset: 0.,
+        };
+        let draw = |renderer: &mut WgpuRenderer, x| {
+            renderer.begin_shader_effect(
+                1,
+                0,
+                &effect,
+                Transform2D::translation(128., 0.),
+                (12., 12.),
+                &[],
+                &[2],
+            );
+            renderer.begin_node(2, 1, 0);
+            renderer.fill_path_with_material_and_opacity(
+                rect(x, 0., 12., 12.),
+                Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+                Material::unlit(),
+                1.,
+            );
+            renderer.end_node(2);
+            renderer.end_shader_effect();
+        };
+        let red = directional_light(Color::rgba(1., 0., 0., 1.));
+        let blue = directional_light(Color::rgba(0., 0., 1., 1.));
+        renderer.set_scene_lighting(red.clone());
+        draw(&mut renderer, 128.);
+        renderer.flush();
+        assert!(!renderer.set_scene_lighting(blue.clone()));
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+
+        // Resize can expose the same capture without replaying a single node.
+        renderer.set_viewport(160., 32., [0.2, 1.]);
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(0);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(0).unwrap(),
+            27,
+            6,
+            [0, 0, 255, 255],
+        );
+        assert!(renderer.set_scene_lighting(red.clone()));
+        submit_changed_scene(&mut renderer);
+        renderer.set_viewport(32., 32., [1., 1.]);
+        submit_changed_scene(&mut renderer);
+        assert!(!renderer.set_scene_lighting(blue));
+
+        draw(&mut renderer, 0.);
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(1);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(1).unwrap(),
+            6,
+            6,
+            [0, 0, 255, 255],
+        );
+        assert!(renderer.set_scene_lighting(red));
+        submit_changed_scene(&mut renderer);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_effect_relights_a_private_vector_only_on_reveal() {
+    use crate::Material;
+    let effect = identity_filter();
+    let red = directional_light(Color::rgba(1., 0., 0., 1.));
+    let blue = directional_light(Color::rgba(0., 0., 1., 1.));
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let draw = |renderer: &mut WgpuRenderer, x| {
+        renderer.begin_shader_effect(
+            1,
+            0,
+            &effect,
+            Transform2D::translation(64., 0.),
+            (8., 8.),
+            &[],
+            &[2],
+        );
+        renderer.begin_node(2, 1, 1);
+        renderer.fill_path_with_material_and_opacity(
+            rect(x, 0., 8., 8.),
+            Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+            Material::custom(0., 1., 0., 0.5, Color::rgba(0., 0., 0., 1.), 0.),
+            1.,
+        );
+        renderer.end_node(2);
+        renderer.end_shader_effect();
+    };
+    renderer.set_scene_lighting(red.clone());
+    draw(&mut renderer, 64.);
+    renderer.flush();
+    assert!(!renderer.set_scene_lighting(blue));
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+
+    // A child can reach the surface while the effect's layout stays off it.
+    draw(&mut renderer, 0.);
+    submit_changed_scene(&mut renderer);
+    renderer.request_screenshot_capture(1);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert_pixel(
+        &renderer.take_screenshot_capture(1).unwrap(),
+        4,
+        4,
+        [0, 0, 255, 255],
+    );
+    assert!(renderer.set_scene_lighting(red));
+    submit_changed_scene(&mut renderer);
 }
 
 #[cfg(feature = "shaders")]

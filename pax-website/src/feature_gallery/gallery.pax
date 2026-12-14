@@ -4,7 +4,7 @@
     <Stacker id=gallery_content width=100% autosize=true gutter=24px
         y={self.artwork ? (self.art_top)px : 50%} anchor_y={self.artwork ? 0% : 50%}
         sizes={FeatureGallery::cell_sizes(self.rail_height)}>
-        <Group width=100% height={self.artwork ? (self.title_height)px : 168px}>
+        <Group width=100% height={(self.title_height)px}>
             // Keep the native heading available to selection, screen readers and the static article.
             ///@reader.h2
             <Text class="gallery_title" x=50% y=48% anchor_y=50% width=88% selectable=true>Meet your Creative Toolkit</Text>
@@ -392,7 +392,10 @@
     // Anchor its far edge to the section, including the space below the cards.
     ///@reader.ignore
     if self.artwork {
-        <Wash width=100% y=100% anchor_y=100% height={(self.tail_height)px}
+        // Keep the first sample at the top of the sheet even before the dye arrives.
+        <Wash width={self.tail_progress > 0 ? 100% : 1px}
+            y={100% - (self.tail_height)px} anchor_y=0%
+            height={self.tail_progress > 0 ? (self.tail_height)px : 1px}
             light={self.light_mode} portrait={self.compact} clear_at={FeatureGallery::card_bottom(self.rail_height)}
             progress={self.tail_progress}/>
     }
