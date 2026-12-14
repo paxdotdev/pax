@@ -622,7 +622,8 @@ export class WebPresentation {
         // Browser scrolling can change demand while the GPU is busy. Start the
         // replacement with the original native prefix and keep the display intact.
         const required = sealed.coverage.required;
-        if (sealed.fence === undefined || this.coverage()?.signature !== sealed.coverage.signature
+        const live = sealed.fence === undefined ? undefined : this.coverage();
+        if (sealed.fence === undefined || live?.signature !== sealed.coverage.signature
             || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
             if (!allowRepair) return false;
             // A pan can invalidate coverage faster than Firefox completes GPU
@@ -632,7 +633,15 @@ export class WebPresentation {
                 const copies = this.capture && this.scrollPhase?.() === 'mounted' &&
                     [...sealed.batch.tiles.values()].some(tile => tile.gpuCopy && current(tile));
                 if (copies || (!this.capture && this.chassis.web_submission_complete(sealed.fence))) {
-                    this.chassis.request_publication_boundary(!!copies);
+                    // A complete bitmap can be stranded behind another optional
+                    // draw just as scrolling makes it mandatory. Coverage checks
+                    // configuration and submission. The revision also covers
+                    // changes of host, transform, placement and logical size.
+                    const promoted = !copies && !!live && [...sealed.batch.tiles.values()].some(tile =>
+                        !required.has(tile.id) && live.required.has(tile.id)
+                        && tile.image != null && !tile.discarded && !tile.error && !tile.gpuCopy
+                        && current(tile) && !this.working.tiles.has(tile.canvas));
+                    this.chassis.request_publication_boundary(!!copies, promoted);
                 }
             }
             this.repairingSubmission = !sealed.retained;

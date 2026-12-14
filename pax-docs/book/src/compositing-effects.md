@@ -453,10 +453,17 @@ ellipse updates that relationship; wrapping the composition in a Mask
 adds another visible boundary.
 
 Large or frequently changing native masks can be expensive. On Apple targets,
-native and rendered content update together. Safari and iOS WebKit apply simple
-opaque rectangular coverage synchronously; other shapes use prepared bitmaps.
-During rapid changes, that bitmap coverage can lag the scene while a replacement
-is prepared. Test animated overlaps on the browsers and devices you intend to use.
+native and rendered content update together. Safari and iOS WebKit apply
+simple opaque rectangular coverage immediately. When WebKit supports named
+CSS canvases, Pax can also paint a cropped mask in the same update as its
+moving shape. This keeps text, controls and nested scrollers covered as
+the shape moves.
+
+Large masks and scenes with many overlapping surfaces can exceed the canvas
+budget. Pax then prepares a bitmap and keeps the previous coverage until the
+replacement is ready. This fallback also applies when CSS canvases are
+unavailable. During rapid changes, bitmap coverage can lag the scene.
+Test animated overlaps on the browsers and devices you intend to use.
 
 On macOS, masked Text snapshots include the text's painted overflow when
 `clip=false`; entering an overlap does not itself crop the label to its layout

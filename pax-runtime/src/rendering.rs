@@ -426,9 +426,10 @@ impl std::fmt::Debug for dyn InstanceNode {
 /// An `InstanceNode` sits in between a `pax_compiler::TemplateNodeDefinition`, the
 /// compile-time `definition` analogue to this `instance`, and [`ExpandedNode`].
 ///
-/// There is a 1:1 relationship between `pax_compiler::TemplateNodeDefinition`s and `InstanceNode`s.
-/// There is a one-to-many relationship between one `InstanceNode` and possibly many variant [`ExpandedNode`]s,
-/// due to duplication via `for`.
+/// One template node can back many [`ExpandedNode`]s through a `for` loop
+/// or multiple calls to the same component. Generated programs can share
+/// the component's internal definitions across those calls. Keep mutable
+/// occurrence state on the expanded node or in its attached effects.
 ///
 /// `InstanceNode`s are architecturally "type-aware" — they can perform type-specific operations e.g. on the state stored in [`ExpandedNode`], while
 /// [`ExpandedNode`]s are "type-blind".  The latter store polymorphic data but cannot operate on it without the type-aware assistance of their linked `InstanceNode`.
@@ -711,8 +712,12 @@ pub trait InstanceNode {
         );
         expanded_node.children.set(new_children);
         #[cfg(feature = "shaders")]
-        if self.shader_effect(expanded_node).is_some() {
+        if let Some(_effect) = self.shader_effect(expanded_node) {
             crate::bind_shader_effect(expanded_node, context);
+            #[cfg(any(target_arch = "wasm32", test))]
+            if let Some(passes) = context.startup.borrow_mut().loader_passes.as_mut() {
+                passes.register(_effect.program.passes);
+            }
         }
     }
 

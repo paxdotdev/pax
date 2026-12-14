@@ -76,13 +76,13 @@ after the pointer stays on a card for 100 ms. Leaving the card cancels the
 highlight immediately. The cursor and click target respond from entry.
 Other renderers show the highlight immediately.
 
-Use `shelf_limit` to choose how many shelves to build when the component
-mounts. Each shelf mounts ten cards. The preview above mounts 210 cards
-and includes all 35 films. Movie details still use the complete catalog.
-The default of zero and values of 84 or more
+Paxflix reads `shelf_limit` at mount time. Each included shelf mounts all
+ten cards, even for rows the viewer never visits. The example above mounts
+the first 21 shelves and 210 cards, including all 35 films. Movie details
+still use the complete catalog. The default of `0` and values of 84 or more
 include all 84 shelves. The standalone example and its scrolling benchmark
-keep all 840 cards. In animated mode, helper components own mount subscriptions and
-proximity bindings for scheduled text entrances.
+keep all 840 cards. In animated mode, helper components own the mount
+subscriptions and proximity bindings for scheduled text entrances.
 
 The homepage mounts 21 live shelves in the desktop tablet with card
 entrances disabled. Full Window opens all 84 shelves. Both website embeds set `inherit_pointer_light=true`,

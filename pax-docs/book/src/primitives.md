@@ -138,8 +138,11 @@ capability needs.
 
 ### Implement behavior at the right level
 
-An `InstanceNode` is shared by repeated occurrences of a template node.
-Each occurrence has its own `ExpandedNode`(s), properties, geometry, and lifecycle. Broadly, there will be 0 or more `ExpandedNode`s per `InstanceNode` as a function of control flow -- zero `ExpandedNode`s if an element is disabled by an `if`-false branch, or multiple `ExpandedNode`s when repeated by a `for` loop.
+An `InstanceNode` can be shared by repeated occurrences of a template node.
+This includes repetitions in a `for` loop and separate calls to the same
+component. Each mounted occurrence has its own `ExpandedNode`, properties,
+geometry and lifecycle. An inactive `if` branch can have a definition
+without any mounted occurrences.
 
 Keep per-occurrence mutable state on the expanded node or in its attached
 effects so repeated items remain independent.

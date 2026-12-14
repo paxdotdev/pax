@@ -246,6 +246,8 @@ pub(crate) fn read_dev_console_entries_json(since_seq: Option<u64>, limit: usize
     get_dev_console_entries_json(since_seq, limit as u32)
 }
 
+const DEFAULT_LOADER_GRANT_MS: f64 = 15.;
+
 #[wasm_bindgen]
 pub struct PaxChassisWeb {
     render_context: Box<dyn RenderContext>,
@@ -469,6 +471,9 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
+            if hold && loading.is_none() && surface_policy.browser.mac_safari_webgpu() {
+                engine.runtime_context.collect_loader_pipelines(true);
+            }
             if surface_policy.browser.retain_startup_layers() {
                 engine.retain_startup_scroller_layers();
             }
@@ -568,6 +573,9 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
+            if hold && loading.is_none() && surface_policy.browser.mac_safari_webgpu() {
+                engine.runtime_context.collect_loader_pipelines(true);
+            }
             if surface_policy.browser.retain_startup_layers() {
                 engine.retain_startup_scroller_layers();
             }
@@ -1928,13 +1936,22 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn supports_early_scroll_mounts(&self) -> bool {
+        self.surface_policy.browser.mac_safari_webgpu()
+    }
+
+    #[doc(hidden)]
     pub fn prefer_canvas_snapshots(&self) -> bool {
         self.surface_policy.browser.prefer_canvas_snapshots()
     }
 
     #[doc(hidden)]
-    pub fn request_publication_boundary(&mut self, gpu_copy: bool) {
-        if self.surface_policy.browser.allow_publication_boundary(gpu_copy) {
+    pub fn request_publication_boundary(&mut self, gpu_copy: bool, promoted_bitmap: bool) {
+        if self
+            .surface_policy
+            .browser
+            .allow_publication_boundary(gpu_copy, promoted_bitmap)
+        {
             self.render_work.request_publication_boundary();
         }
     }
@@ -2090,6 +2107,12 @@ impl PaxChassisWeb {
     /// With WebGPU first-viewport startup, `publish_application` can already
     /// have started the animation clock while mounting continues.
     pub fn finish_startup_presentation(&mut self) {
+        if self.startup_hold_input && self.surface_policy.browser.mac_safari_webgpu() {
+            self.engine
+                .borrow()
+                .runtime_context
+                .collect_loader_pipelines(false);
+        }
         self.startup_hold_input = false;
     }
 
@@ -2147,15 +2170,37 @@ impl PaxChassisWeb {
             self.engine.borrow().extend_loader_mount_lead();
             40.
         } else {
-            15.
+            DEFAULT_LOADER_GRANT_MS
         }
     }
 
-    pub fn service_loader_mounts(&mut self, budget_ms: f64, nearby_only: bool) -> bool {
+    pub fn service_loader_mounts(
+        &mut self,
+        budget_ms: f64,
+        nearby_only: bool,
+        before_exit: bool,
+    ) -> bool {
         let start = Instant::now();
-        self.engine
-            .borrow_mut()
-            .service_loader_mounts(budget_ms, nearby_only, || start.elapsed().as_secs_f64() * 1000.0)
+        let engine = &mut *self.engine.borrow_mut();
+        let mut remaining = budget_ms;
+        // WebKit can wait on the first mapped buffer after a pipeline request.
+        // Validation is indivisible. Only start it in a full grant under the
+        // opted-in hold, leaving short grants and the exit animation to mounts.
+        if before_exit
+            && !nearby_only
+            && self.startup_hold_input
+            && budget_ms >= DEFAULT_LOADER_GRANT_MS
+            && self.surface_policy.browser.mac_safari_webgpu()
+        {
+            self._renderer_host.prepare_loader_pipeline(engine);
+            remaining -= start.elapsed().as_secs_f64() * 1000.;
+            if remaining <= 0. {
+                return true;
+            }
+        }
+        engine.service_loader_mounts(remaining, nearby_only, || {
+            start.elapsed().as_secs_f64() * 1000.
+        })
     }
 
     pub fn admission_can_continue(&self) -> bool {

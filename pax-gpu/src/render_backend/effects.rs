@@ -30,12 +30,16 @@ pub(super) fn storage_capacity(
     })
 }
 
-pub(super) struct Effects {
+pub(super) struct CompositionResources {
     composite_layout: BindGroupLayout,
     composite: RenderPipeline,
     sampler: wgpu::Sampler,
-    pipelines: HashMap<(PassKey, bool), Rc<CompiledPass>>,
     max_cell_dimension: u32,
+}
+
+pub(super) struct Effects {
+    resources: Rc<CompositionResources>,
+    pipelines: HashMap<(PassKey, bool), Rc<CompiledPass>>,
     cells: Option<CellTexture>,
     output_bytes: u64,
     outputs: HashMap<u32, Output>,
@@ -156,6 +160,43 @@ pub(super) struct PassPipelines {
     recent: RefCell<std::collections::VecDeque<Rc<CompiledPass>>>,
 }
 
+impl super::GpuContext {
+    /// Cell passes need the draw's projection, size and storage budget to select a layout.
+    #[doc(hidden)]
+    pub fn can_warm_shader_pass(recipe: &ShaderPass) -> bool {
+        recipe.parameters.len() <= 32
+            && matches!(recipe.downsample, 1 | 2 | 4 | 8 | 16)
+            && effect_cells::declaration(recipe).is_none()
+    }
+
+    /// Request a reusable pass for the probed format. Success indicates a host
+    /// pipeline handle, even when GPU compilation is still pending.
+    #[doc(hidden)]
+    pub fn warm_shader_pass(&self, recipe: &'static ShaderPass) -> bool {
+        if !Self::can_warm_shader_pass(recipe) {
+            return false;
+        }
+        // The WebGPU probe registers the actual surface format. Shade passes
+        // use one sample regardless of MSAA. Leave ambiguous targets to draw.
+        let format = {
+            let keys = self.stencil_pipelines.borrow();
+            let Some(key) = keys.keys().next() else {
+                return false;
+            };
+            if keys.keys().any(|other| other.format != key.format) {
+                return false;
+            }
+            key.format
+        };
+        // An offscreen recipe may never draw. Preserve its diagnostic for
+        // the normal draw path without aborting startup or caching a failure.
+        self.effect_passes
+            .get_or_init(|| PassPipelines::new(&self.device))
+            .try_get(&self.device, format, recipe, false, &mut Default::default())
+            .is_ok()
+    }
+}
+
 impl PassPipelines {
     fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -187,14 +228,14 @@ impl PassPipelines {
         }
     }
 
-    fn get(
+    fn try_get(
         &self,
         device: &wgpu::Device,
         format: TextureFormat,
         recipe: &'static ShaderPass,
         prepared: bool,
         stats: &mut crate::ResourceChurnStats,
-    ) -> Rc<CompiledPass> {
+    ) -> Result<Rc<CompiledPass>, String> {
         let key = (format, PassKey(recipe), prepared);
         if let Some(program) = self
             .programs
@@ -202,10 +243,9 @@ impl PassPipelines {
             .get(&key)
             .and_then(std::rc::Weak::upgrade)
         {
-            return program;
+            return Ok(program);
         }
-        let source = shader_source(recipe, prepared)
-            .unwrap_or_else(|error| panic!("shader effect: {error}"));
+        let source = shader_source(recipe, prepared)?;
         let module = shader_module(device, recipe.label, &source);
         let layouts = [&self.layout, &self.cell_layout];
         let prepare = prepared.then(|| {
@@ -243,7 +283,7 @@ impl PassPipelines {
         let mut programs = self.programs.borrow_mut();
         programs.retain(|_, program| program.strong_count() != 0);
         programs.insert(key, Rc::downgrade(&program));
-        program
+        Ok(program)
     }
 }
 
@@ -427,14 +467,13 @@ fn pipeline(
     })
 }
 
-impl Effects {
-    fn new(backend: &RenderBackend<'_>) -> Self {
-        let device = &backend.device;
+impl CompositionResources {
+    pub(super) fn new(context: &GpuContext, key: VectorPipelineKey) -> Self {
+        let device = &context.device;
         let composite_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Effect composition"),
             entries: &[uniform(0), uniform(1), texture(2), sampler(3)],
         });
-        let alpha = alpha_mask::sampling_layout(device);
         let module = shader_module(
             device,
             "Premultiplied effect composition",
@@ -445,9 +484,9 @@ impl Effects {
             &module,
             "fs_main",
             "Premultiplied effect composition",
-            &[&composite_layout, &alpha],
-            backend.surface_config.format,
-            backend.sample_count,
+            &[&composite_layout, &context.alpha_mask_layout],
+            key.format,
+            key.sample_count,
             true,
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
@@ -456,8 +495,7 @@ impl Effects {
             mag_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        let can_render_cells = backend
-            .context
+        let can_render_cells = context
             .adapter
             .get_texture_format_features(effect_cells::FORMAT)
             .allowed_usages
@@ -468,11 +506,24 @@ impl Effects {
             } else {
                 0
             },
-            cells: None,
-            output_bytes: 0,
             composite_layout,
             composite,
             sampler,
+        }
+    }
+}
+
+impl Effects {
+    fn new(backend: &RenderBackend<'_>) -> Self {
+        Self {
+            resources: backend
+                .context
+                .effect_composition_resources(VectorPipelineKey {
+                    format: backend.surface_config.format,
+                    sample_count: backend.sample_count,
+                }),
+            cells: None,
+            output_bytes: 0,
             pipelines: HashMap::new(),
             outputs: HashMap::new(),
         }
@@ -480,7 +531,7 @@ impl Effects {
 
     pub(super) fn draw(&self, id: u32, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(output) = self.outputs.get(&id) {
-            pass.set_pipeline(&self.composite);
+            pass.set_pipeline(&self.resources.composite);
             pass.set_bind_group(0, &output.composite, &[]);
             pass.draw(0..6, 0..1);
         }
@@ -704,7 +755,7 @@ impl RenderBackend<'_> {
                         },
                         wgpu::BindGroupEntry {
                             binding: 4,
-                            resource: wgpu::BindingResource::Sampler(&effects.sampler),
+                            resource: wgpu::BindingResource::Sampler(&effects.resources.sampler),
                         },
                         wgpu::BindGroupEntry {
                             binding: 5,
@@ -727,7 +778,7 @@ impl RenderBackend<'_> {
                 });
             let composite = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Effect output"),
-                layout: &effects.composite_layout,
+                layout: &effects.resources.composite_layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -743,7 +794,7 @@ impl RenderBackend<'_> {
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&effects.sampler),
+                        resource: wgpu::BindingResource::Sampler(&effects.resources.sampler),
                     },
                 ],
             });
@@ -801,7 +852,7 @@ impl RenderBackend<'_> {
                 recipe,
                 &effect.parameters[i],
                 &domain,
-                effects.max_cell_dimension,
+                effects.resources.max_cell_dimension,
             );
             let grid = grid.filter(|g| {
                 CellTexture::ensure(
@@ -818,13 +869,15 @@ impl RenderBackend<'_> {
                 .pipelines
                 .entry((PassKey(recipe), prepared))
                 .or_insert_with(|| {
-                    shared.get(
-                        &self.device,
-                        self.surface_config.format,
-                        recipe,
-                        prepared,
-                        stats,
-                    )
+                    shared
+                        .try_get(
+                            &self.device,
+                            self.surface_config.format,
+                            recipe,
+                            prepared,
+                            stats,
+                        )
+                        .unwrap_or_else(|error| panic!("shader effect: {error}"))
                 });
             let field = if let Some(grid) = grid {
                 let rect = [

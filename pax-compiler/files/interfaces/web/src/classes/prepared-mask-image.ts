@@ -1,6 +1,8 @@
 import type { NativeMaskEntry } from './messages/native-mask-update-patch';
 import { prepareNativeMaskRaster } from './native-mask-raster';
 import type { MaskBounds, MaskPreparation, MaskRasterRequest, PreparedMask } from './native-mask-raster';
+import { paintWebkitMask } from './webkit-mask-canvas';
+import type { WebkitMaskCanvas } from './webkit-mask-canvas';
 import { rectangularNativeMaskCoverage } from './rectangular-native-mask';
 
 // One displayed mask, at most one bitmap job, and the latest requested geometry.
@@ -11,6 +13,7 @@ export class PreparedMaskImage {
     private failedKey?: string;
     private retained?: MaskPreparation;
     private pending?: MaskPreparation;
+    private canvas?: WebkitMaskCanvas;
     private disposed = false;
 
     constructor(private element: HTMLElement, private createPreparation = prepareNativeMaskRaster,
@@ -23,13 +26,18 @@ export class PreparedMaskImage {
         this.desired = {entries: snapshot, width, height, scale,
             key: JSON.stringify([width, height, scale, snapshot])};
         const rectangle = rectangularNativeMaskCoverage(this.desired);
-        if (rectangle) {
-            // Simple opaque coverage must move in the same host update as its
-            // occluder, not wait behind encoding/decoding an older animation pose.
+        const live = rectangle ? undefined : paintWebkitMask(this.element, this.desired);
+        if (rectangle || live) {
+            // Move coverage with the occluder in this update. No completion
+            // for an earlier pose may subsequently overwrite it.
             const obsolete = this.pending;
             this.pending = undefined;
             obsolete?.dispose();
-            this.applyCoverage('linear-gradient(white, white)', rectangle, this.desired);
+            const image = rectangle ? 'linear-gradient(white, white)'
+                : live?.surface ? `-webkit-canvas(${live.surface.name})` : undefined;
+            this.applyCoverage(image, live?.bounds ?? rectangle, this.desired);
+            this.releaseCanvas();
+            this.canvas = live?.surface;
             this.applied = this.desired;
             this.failedKey = undefined;
             this.retained?.dispose();
@@ -44,6 +52,17 @@ export class PreparedMaskImage {
         if (request && request.scale !== scale) this.update(request.entries, request.width, request.height, scale);
     }
 
+    snapshotCanvas() {
+        const surface = this.canvas;
+        if (!surface) return;
+        try {
+            const url = surface.context.canvas.toDataURL('image/png');
+            if (url.startsWith('data:image/png;')) return ['-webkit-canvas(' + surface.name + ')', `url("${url}")`] as const;
+        } catch {
+            // A failed readback must not cancel capture of the rest of the overlay.
+        }
+    }
+
     dispose() {
         this.disposed = true;
         this.desired = this.applied = undefined;
@@ -51,6 +70,12 @@ export class PreparedMaskImage {
         this.pending?.dispose();
         this.retained?.dispose();
         this.pending = this.retained = undefined;
+        this.releaseCanvas();
+    }
+
+    private releaseCanvas() {
+        this.canvas?.release();
+        this.canvas = undefined;
     }
 
     private prepare() {
@@ -70,6 +95,7 @@ export class PreparedMaskImage {
             // job is pending. Do not replace it with that obsolete result.
             if (this.desired?.key !== this.applied?.key) {
                 this.apply(ready, request);
+                this.releaseCanvas();
                 this.applied = request;
                 this.retained?.dispose();
                 this.retained = job;

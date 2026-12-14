@@ -14,6 +14,8 @@ pub struct SiteHeader {
     pub compact: Property<bool>,
     pub show_logo: Property<bool>,
     pub controls_visible: Property<bool>,
+    /// Prepare the links while the shell parks its navigation clip offscreen.
+    pub prepare_links: Property<bool>,
     pub font_url: Property<String>,
 }
 

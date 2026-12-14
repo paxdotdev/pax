@@ -204,6 +204,29 @@ export class RenderLayerManager {
         this.maskRasterizer = undefined;
     }
 
+    // A named CSS canvas belongs to its source document. Freeze the pixels
+    // before the async clone can race a recycled name, then patch only the clone.
+    snapshotMasks(target: HTMLElement) {
+        const images = new Map<string, string>();
+        this.maskImages.forEach((mask, leaf) => {
+            if (!target.contains(leaf)) return;
+            const image = mask.snapshotCanvas();
+            if (image) images.set(...image);
+        });
+        return (clone: HTMLElement) => {
+            if (!images.size) return;
+            clone.querySelectorAll<HTMLElement>('.' + MASKED_NATIVE_LEAF_CLASS).forEach(leaf => {
+                const image = leaf.style.webkitMaskImage || leaf.style.maskImage;
+                if (!image) return;
+                for (const [name, png] of images) {
+                    if (!image.includes(name)) continue;
+                    leaf.style.webkitMaskImage = image.replace(name, png);
+                    break;
+                }
+            });
+        };
+    }
+
     updateMaskPixelRatio(scale: number) {
         if (this.maskPixelRatio === scale) return;
         this.maskPixelRatio = scale;

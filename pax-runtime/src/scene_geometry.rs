@@ -251,6 +251,8 @@ pub(crate) struct SceneGeometry {
     occlusion_bounds: HashMap<u32, (usize, CoverageBounds)>,
     #[cfg(feature = "3d")]
     spatial_nodes: HashSet<u32>,
+    #[cfg(all(feature = "3d", any(target_arch = "wasm32", test)))]
+    pub(crate) loader_solid: Option<bool>,
     pub stats: SceneGeometryStats,
 }
 
@@ -358,6 +360,10 @@ impl SceneGeometry {
         self.stats.preparations += 1;
         #[cfg(feature = "3d")]
         {
+            #[cfg(any(target_arch = "wasm32", test))]
+            if self.loader_solid == Some(false) && geometry.is_canvas && geometry.solid.is_some() {
+                self.loader_solid = Some(true);
+            }
             if geometry.solid.is_none()
                 && geometry
                     .spatial_geometry

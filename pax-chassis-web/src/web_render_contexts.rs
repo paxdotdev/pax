@@ -73,12 +73,24 @@ pub struct PreparedWebRenderer {
 
 // One device/resource service, with independent retained scene/layer state.
 pub(crate) struct WebRendererFamily {
+    solids_prepared: std::cell::Cell<bool>,
     window: Window,
     policy: WebSurfacePolicy,
     gpu: std::rc::Rc<futures_util::lock::Mutex<Option<pax_gpu::render_backend::SharedGpuContext>>>,
 }
 
 impl WebRendererFamily {
+    pub(crate) fn prepare_loader_pipeline(&self, engine: &pax_runtime::PaxEngine) {
+        let Some(gpu) = self.gpu.try_lock().and_then(|slot| slot.clone()) else {
+            return;
+        };
+        if !self.solids_prepared.get() && engine.runtime_context.saw_opaque_mesh() {
+            self.solids_prepared.set(gpu.warm_solid_pipelines());
+        } else {
+            engine.warm_loader_pass(&gpu);
+        }
+    }
+
     pub(crate) fn fenced_submission(&self) -> Option<u64> {
         self.gpu
             .try_lock()?
@@ -227,6 +239,7 @@ pub async fn prepare_renderer() -> Result<PreparedWebRenderer, JsValue> {
     let policy = WebSurfacePolicy::new(browser);
     policy.observe_backend_limit(limit);
     let family = std::rc::Rc::new(WebRendererFamily {
+        solids_prepared: std::cell::Cell::new(false),
         window,
         policy,
         gpu: std::rc::Rc::new(futures_util::lock::Mutex::new(shared)),

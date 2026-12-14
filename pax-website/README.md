@@ -180,12 +180,15 @@ includes the wrapper and canonical files in `pax-std/src/drawing/pax_logo/`.
 The navigation uses a fixed `Overlay` with an opaque vertical slide instead of
 group opacity. A centered, island-sized Scroller with no scroll range clips the
 slide at the island’s top edge and keeps the logo, pill-shaped Get Started action,
-and native links together. The page stays visible and interactive in the gutters.
+and links together. The page stays visible and interactive in the gutters.
 Only the top safe-area inset receives a separate native backplate for Safari’s status icons.
 Hero and nav each retain a separate `SiteLogo`, coordinated by
 one reversible 800ms portal clock (described below). The hidden clip is parked
-outside the viewport so it cannot intercept clicks; reversals continue from the current pose. Both logos
-stay mounted in their own rendering contexts, while fully hidden controls unmount.
+outside the viewport so it cannot intercept clicks. Reversals continue from the
+current pose. Both logos stay mounted in their own rendering contexts. The homepage
+includes the parked navigation in its initial mount so its links and Get Started
+action are ready for the first scroll. The native Updates button mounts only as the
+bar slides into view, keeping it out of the tab order while the bar is hidden.
 Only a full-screen source sheet hides the nav, including during its exit animation.
 With an inline drawer open, the nav still appears as the hero scrolls away.
 The homepage starts without a reserved nav gap;
@@ -271,8 +274,9 @@ GET NOTIFIED and the navigation’s Updates action open
 **Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
-“Native to the metal” and the Paxflix showcase share the page’s solid background
-in both light and dark mode.
+“Native to the metal” and the Paxflix showcase show the page shell’s solid
+background in both light and dark mode. Keep the section transparent so an
+empty area can clear without copying another full tile.
 The links below the oscilloscope reuse the hero’s sateen curtain and idle strip
 light.
 
@@ -417,7 +421,7 @@ yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
 the standalone Paxflix desktop route mounts the full 84-shelf catalogue.
-The homepage includes desktop Paxflix (a capture on compact layouts) and,
+The homepage includes a 21-shelf Paxflix preview (a capture on compact layouts) and,
 on first approach, a responsive live oscilloscope. Opening an example's route mounts a
 single example without the homepage. See
 [resumable startup](../pax-docs/book/src/how-pax-runs.md#resumable-startup-on-web).

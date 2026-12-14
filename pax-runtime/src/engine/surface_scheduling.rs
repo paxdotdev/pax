@@ -552,6 +552,8 @@ pub fn schedule_surfaces_with_demand(
 ///
 /// With `reserve_incoming` enabled, the first moving-ahead tile that fits
 /// the offscreen allowance follows visible coverage in admission order.
+/// If it uses at most one sixteenth of that allowance, a second incoming
+/// tile can share the reservation when both fit. They still draw in rank order.
 /// On a pause, prefer keeping a prepared neighbor to starting a cold return.
 /// Prepared returns still win at rest. Capacity limits, overload handling
 /// and execution order stay the same as in `schedule_surfaces_with_demand`.
@@ -655,9 +657,24 @@ pub fn schedule_surfaces_with_reserve(
     } else {
         None
     };
+    // A thin strip on a nested scroller can reach the viewport just before
+    // the page tile behind it. Give them one shared reservation.
+    let paired = incoming.and_then(|lead| {
+        let first = &candidates[lead];
+        if first.coverage != Coverage::MovingAhead
+            || first.backing_pixels > budget.optional_pixels / 16
+        {
+            return None;
+        }
+        ordered.iter().copied().find(|&i| {
+            i != lead
+                && candidates[i].coverage == Coverage::MovingAhead
+                && candidates[i].backing_pixels <= budget.optional_pixels - first.backing_pixels
+        })
+    });
     admission_order.sort_by_key(|&i| match candidates[i].coverage {
         Coverage::Visible => 0,
-        _ if Some(i) == incoming => 1,
+        _ if Some(i) == incoming || Some(i) == paired => 1,
         Coverage::ReversalNear => 2,
         _ => 3,
     });
@@ -967,6 +984,53 @@ mod tests {
             ..budget
         };
         assert_eq!(run(&tiles, visible).admitted, [0]);
+    }
+
+    #[test]
+    fn nested_strip_and_page_share_the_incoming_reservation_only_when_they_fit() {
+        let mut tiles = [
+            candidate("current", 1, Coverage::Visible),
+            candidate("tabs", 2, Coverage::MovingAhead),
+            candidate("page", 1, Coverage::MovingAhead),
+            candidate("previous", 1, Coverage::ReversalNear),
+        ];
+        tiles[1].backing_pixels = 103_680;
+        tiles[1].distance = 44.;
+        tiles[2].distance = 76.;
+        tiles[2].backing_pixels = 2_094_840;
+        tiles[3].backing_pixels = 2_094_840;
+        let budget = SurfaceBudget {
+            surfaces: 3,
+            backing_pixels: 10_000_000,
+            optional_pixels: 2_228_224,
+            borrowing_limit: None,
+        };
+        let run = |tiles: &[SurfaceCandidate], limit| {
+            schedule_surfaces_with_reserve(tiles, limit, None, true)
+        };
+        let pair = run(&tiles, budget);
+        assert_eq!(pair.admitted, [0, 1, 2]);
+        assert_eq!(pair.optional_pixels, 2_198_520);
+        assert!(pair.borrowed.is_empty());
+        assert_eq!(schedule_surfaces(&tiles, budget).admitted, [0, 1, 3]);
+        for limit in [
+            SurfaceBudget {
+                optional_pixels: 2_097_152,
+                ..budget
+            },
+            SurfaceBudget {
+                surfaces: 2,
+                ..budget
+            },
+            SurfaceBudget {
+                backing_pixels: 2_200_000,
+                ..budget
+            },
+        ] {
+            assert_eq!(run(&tiles, limit).admitted, [0, 1]);
+        }
+        tiles[2].coverage = Coverage::StationaryNear;
+        assert_eq!(run(&tiles, budget).admitted, [0, 1, 3]);
     }
 
     #[test]

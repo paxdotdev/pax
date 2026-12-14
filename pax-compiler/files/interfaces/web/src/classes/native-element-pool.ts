@@ -3983,6 +3983,7 @@ export class NativeElementPool {
                         (overlayRoot ?? mount) as HTMLElement,
                         mount,
                         scale,
+                        this.layers,
                     ).catch((err) => {
                         console.warn('Proceeding without native overlay capture', err);
                         return null;
@@ -4464,11 +4465,12 @@ async function captureTransparentNativeOverlay(
     target: HTMLElement,
     mount: HTMLElement,
     scale: number,
+    layers: RenderLayerManager,
 ) {
     const capture = async (background: string) => {
         // html2canvas's foreignObject renderer scales both its SVG viewport and
         // its context. Below 1x it clips the clone and both background plates.
-        const plate = await captureNativeOverlayAgainstBackground(target, mount, Math.max(scale, 1), background);
+        const plate = await captureNativeOverlayAgainstBackground(target, mount, Math.max(scale, 1), background, layers);
         if (scale >= 1) return plate;
         const small = document.createElement('canvas');
         small.width = Math.max(1, Math.round(plate.width * scale));
@@ -4488,8 +4490,10 @@ function captureNativeOverlayAgainstBackground(
     mount: HTMLElement,
     scale: number,
     backgroundColor: string,
+    layers: RenderLayerManager,
 ) {
     const scrollerPositions = collectScreenshotScrollerPositions(target);
+    const applyMasks = layers.snapshotMasks(target);
     return html2canvas(target, {
         backgroundColor,
         useCORS: true,
@@ -4501,6 +4505,7 @@ function captureNativeOverlayAgainstBackground(
         windowWidth: mount.clientWidth,
         windowHeight: mount.clientHeight,
         onclone: (async (clonedDocument: Document, clonedMount: HTMLElement) => {
+            applyMasks(clonedMount);
             await syncRegisteredFontsToDocument(clonedDocument);
             await injectRegisteredFontCssIntoElement(clonedDocument, clonedMount);
 

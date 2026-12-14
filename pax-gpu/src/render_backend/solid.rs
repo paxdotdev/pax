@@ -142,17 +142,14 @@ impl<T: Pod> Records<T> {
     }
 }
 
-pub(crate) struct Renderer {
+pub(super) struct PipelineResources {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     depth_layout: wgpu::BindGroupLayout,
-    geometry: HashMap<usize, Weak<Geometry>>,
-    page: Weak<InstancePage>,
-    next_slot: u32,
 }
 
-impl Renderer {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32) -> Self {
+impl PipelineResources {
+    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat, samples: u32) -> Self {
         let source = [
             include_str!("scene_lighting.wgsl"),
             include_str!("lighting.wgsl"),
@@ -221,6 +218,21 @@ impl Renderer {
             pipeline,
             layout,
             depth_layout,
+        }
+    }
+}
+
+pub(crate) struct Renderer {
+    resources: Rc<PipelineResources>,
+    geometry: HashMap<usize, Weak<Geometry>>,
+    page: Weak<InstancePage>,
+    next_slot: u32,
+}
+
+impl Renderer {
+    fn new(resources: Rc<PipelineResources>) -> Self {
+        Self {
+            resources,
             geometry: HashMap::new(),
             page: Weak::new(),
             next_slot: 0,
@@ -288,7 +300,7 @@ impl Renderer {
                 let gradients = Records::new(device, "solid section gradients");
                 let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("solid instances"),
-                    layout: &self.layout,
+                    layout: &self.resources.layout,
                     entries: &[
                         wgpu::BindGroupEntry {
                             binding: 0,
@@ -337,7 +349,7 @@ impl Renderer {
         alpha_mask: &'a wgpu::BindGroup,
         pass: &mut wgpu::RenderPass<'a>,
     ) {
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.resources.pipeline);
         pass.set_bind_group(0, &resource.page.bind_group, &[]);
         pass.set_bind_group(1, &resource.depth.bind_group, &[]);
         pass.set_vertex_buffer(0, resource.geometry.vertices.slice(..));
@@ -409,7 +421,13 @@ impl super::RenderBackend<'_> {
             return resource.depth.clone();
         }
         let renderer = self.solid_renderer.get_or_insert_with(|| {
-            Renderer::new(&self.device, self.surface_config.format, self.sample_count)
+            Renderer::new(
+                self.context
+                    .solid_pipeline_resources(super::VectorPipelineKey {
+                        format: self.surface_config.format,
+                        sample_count: self.sample_count,
+                    }),
+            )
         });
         // Encoded captures can still refer to a previous domain's mapping.
         // Each distinct range stays immutable for the draws that reference it.
@@ -422,7 +440,7 @@ impl super::RenderBackend<'_> {
             });
         let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("solid depth range"),
-            layout: &renderer.depth_layout,
+            layout: &renderer.resources.depth_layout,
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: buffer.as_entire_binding(),

@@ -72,7 +72,7 @@ struct CachedGroup {
     vertices: Buffer,
 }
 
-pub(super) struct RetainedSurfaces {
+pub(super) struct PipelineResources {
     pipeline: RenderPipeline,
     #[cfg(feature = "3d")]
     replacement_pipeline: RenderPipeline,
@@ -80,6 +80,10 @@ pub(super) struct RetainedSurfaces {
     additive_pipeline: RenderPipeline,
     layout: BindGroupLayout,
     sampler: wgpu::Sampler,
+}
+
+pub(super) struct RetainedSurfaces {
+    resources: Rc<PipelineResources>,
     groups: HashMap<CaptureKey, CachedGroup>,
     scratch: Vec<CaptureTarget>,
     stencils: Vec<((u32, u32), StencilRenderer)>,
@@ -160,7 +164,23 @@ impl RetainedSurfaces {
     }
 
     fn new(backend: &RenderBackend<'_>) -> Self {
-        let device = &backend.device;
+        Self {
+            resources: backend
+                .context
+                .capture_pipeline_resources(VectorPipelineKey {
+                    format: backend.surface_config.format,
+                    sample_count: backend.sample_count,
+                }),
+            groups: HashMap::new(),
+            scratch: Vec::new(),
+            stencils: Vec::new(),
+            stack: Vec::new(),
+        }
+    }
+}
+
+impl PipelineResources {
+    pub(super) fn new(device: &wgpu::Device, key: VectorPipelineKey) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Retained surface sampling"),
             entries: &[
@@ -205,13 +225,13 @@ impl RetainedSurfaces {
             fragment: Some(wgpu::FragmentState {
                 module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: backend.surface_config.format,
+                    format: key.format,
                     blend,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),
             primitive: wgpu::PrimitiveState::default(), depth_stencil: None,
-            multisample: wgpu::MultisampleState { count: backend.sample_count, ..Default::default() },
+            multisample: wgpu::MultisampleState { count: key.sample_count, ..Default::default() },
             multiview_mask: None, cache: None,
         })
         };
@@ -247,10 +267,6 @@ impl RetainedSurfaces {
             additive_pipeline,
             layout,
             sampler,
-            groups: HashMap::new(),
-            scratch: Vec::new(),
-            stencils: Vec::new(),
-            stack: Vec::new(),
         }
     }
 }
@@ -561,7 +577,7 @@ impl RenderBackend<'_> {
             let view = texture.create_view(&Default::default());
             let bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Retained subtree sampling"),
-                layout: &surfaces.layout,
+                layout: &surfaces.resources.layout,
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
@@ -569,7 +585,7 @@ impl RenderBackend<'_> {
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&surfaces.sampler),
+                        resource: wgpu::BindingResource::Sampler(&surfaces.resources.sampler),
                     },
                 ],
             });
@@ -714,11 +730,11 @@ impl RenderBackend<'_> {
                 multiview_mask: None,
             });
             let pipeline = match mode {
-                CaptureBlend::SourceOver => &surfaces.pipeline,
+                CaptureBlend::SourceOver => &surfaces.resources.pipeline,
                 #[cfg(feature = "3d")]
-                CaptureBlend::Replace => &surfaces.replacement_pipeline,
+                CaptureBlend::Replace => &surfaces.resources.replacement_pipeline,
                 #[cfg(feature = "3d")]
-                CaptureBlend::Add => &surfaces.additive_pipeline,
+                CaptureBlend::Add => &surfaces.resources.additive_pipeline,
             };
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &group.bind_group, &[]);

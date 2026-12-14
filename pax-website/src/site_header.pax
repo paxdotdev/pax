@@ -13,10 +13,14 @@
             slot()
         }
     </Group>
-    if self.controls_visible {
+    // Links can mount behind the parked clip. Create the native Updates
+    // button only when visible so it stays out of keyboard navigation.
+    if self.controls_visible || self.prepare_links {
         if self.compact {
-            <Button class="nav_updates" x={100% - 6px - 94px - 4px} anchor_x=100% y=50% width=54px height=44px
-                label="Updates" @button_click=self.updates/>
+            if self.controls_visible {
+                <Button class="nav_updates" x={100% - 6px - 94px - 4px} anchor_x=100% y=50% width=54px height=44px
+                    label="Updates" @button_click=self.updates/>
+            }
         } else {
             <Stacker x={100% - 6px - 112px - 22px} anchor_x=100% y=50% width=290px height=44px
                 direction=StackerDirection::Horizontal gutter=22px sizes=[Some(46px), Some(51px), Some(62px), None]>
@@ -29,7 +33,11 @@
                 <Link width=100% height=100% url="https://github.com/paxdotdev/pax" target=Target::New>
                     <Text class="nav_link" width=100% height=100% selectable=false>GitHub</Text>
                 </Link>
-                <Button class="nav_updates" width=100% height=100% label="Updates" @button_click=self.updates/>
+                <Group width=100% height=100%>
+                    if self.controls_visible {
+                        <Button class="nav_updates" width=100% height=100% label="Updates" @button_click=self.updates/>
+                    }
+                </Group>
             </Stacker>
         }
         <WaveAction x={100% - 6px} anchor_x=100% y=50% width={self.compact ? 94px : 112px} height=44px

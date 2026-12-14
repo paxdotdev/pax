@@ -51,7 +51,7 @@ pub(super) fn init_offline_definition_to_instance_traverser(manifest: pax_manife
     register_helper_functions();
     let manager = {{ engine_import_path }}::pax_designtime::DesigntimeManager::new_offline(manifest.clone());
     Box::new({{ definition_to_instance_traverser_struct_id }} {
-        plans: Default::default(),
+        plans: {{ engine_import_path }}::pax_runtime::TemplatePlans::for_generated_program(),
         manifest: RefCell::new(manifest),
         designtime_manager: Some(std::rc::Rc::new(RefCell::new(manager))),
     })
@@ -109,7 +109,7 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
         register_helper_functions();
         let designtime_manager = Some(std::rc::Rc::new(RefCell::new({{ engine_import_path }}::pax_designtime::DesigntimeManager::new(manifest.clone()))));
         Self {
-            plans: Default::default(),
+            plans: {{ engine_import_path }}::pax_runtime::TemplatePlans::for_generated_program(),
             manifest: RefCell::new(manifest),
             designtime_manager,
         }
@@ -118,7 +118,7 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
     fn new(manifest: pax_manifest::PaxManifest) -> Self {
         register_helper_functions();
         Self {
-            plans: Default::default(),
+            plans: {{ engine_import_path }}::pax_runtime::TemplatePlans::for_generated_program(),
             manifest: RefCell::new(manifest),
         }
     }

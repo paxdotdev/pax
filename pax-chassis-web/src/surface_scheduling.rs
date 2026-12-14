@@ -1034,10 +1034,15 @@ pub(crate) fn schedule(
                 // stencil, effect textures and a browser presentation buffer.
                 // Spend on visible work first; do not fill spare slots with
                 // speculative full-density tiles on constrained devices.
-                budget.optional_pixels = budget
-                    .optional_pixels
-                    .min(r.viewport_pixels)
-                    .min(2 * 1024 * 1024);
+                // Leave room for a narrow incoming strip alongside a full
+                // phone tile, without spending more than one viewport.
+                let tile = 2 * 1024 * 1024;
+                let limit = if reserve_incoming {
+                    tile + tile / 16
+                } else {
+                    tile
+                };
+                budget.optional_pixels = budget.optional_pixels.min(r.viewport_pixels).min(limit);
                 budget.borrowing_limit = None;
             }
             budget
@@ -1385,6 +1390,31 @@ mod overlap_return_tests {
                 unreleased_pixels: 0,
                 unavailable_surfaces: 0,
             }),
+        }
+    }
+
+    #[test]
+    fn phone_strip_allowance_is_opt_in_and_capped_at_the_viewport() {
+        let p = Sequence::default().step(None, view(0., 0.));
+        let tile_pixels = 2 * 1024 * 1024;
+        for (reserve, viewport_pixels, expected) in [
+            (false, 3_152_160, tile_pixels),
+            (true, 3_152_160, tile_pixels + 128 * 1024),
+            (true, 2_100_000, 2_100_000),
+            (true, 900_000, 900_000),
+        ] {
+            let mut snapshot = request(&p, tile(false, false, false));
+            snapshot.resources.as_mut().unwrap().viewport_pixels = viewport_pixels;
+            let decision = schedule(
+                snapshot,
+                &mut ScrollActivityTracker::default(),
+                Some(&p),
+                true,
+                reserve,
+            )
+            .unwrap();
+            assert_eq!(decision.optional_limit, expected);
+            assert!(decision.borrowed.is_empty());
         }
     }
 

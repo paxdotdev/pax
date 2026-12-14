@@ -29,6 +29,8 @@ export class BackgroundAdmission {
     private previouslyServed = -1;
     private ticks = 0;
     private lastGrantTick = 0;
+    private readonly allowEarlyMounts: boolean;
+    private missedScrollGrant = false;
     private foregroundLate = false;
     private lastSubmittedFence?: bigint;
     private immediatelyCompletedFence?: bigint;
@@ -46,6 +48,7 @@ export class BackgroundAdmission {
         private runContinuation: (job: () => void) => void,
         private readonly gpuTileCopies = false) {
         chassis.prepare_background_mounting(performance.now());
+        this.allowEarlyMounts = !gpuTileCopies && chassis.supports_early_scroll_mounts?.() === true;
         const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
         const options = {capture: true, passive: true, signal: this.listeners.signal};
         let scrollIntentUntil = -Infinity;
@@ -190,7 +193,7 @@ export class BackgroundAdmission {
             if (remaining <= minimumSlack) return;
             // The opted-in loader still covers this document. Keep the normal
             // render allowance available for settling and drawing each batch.
-            this.nearbyMountsPending = this.chassis.service_loader_mounts(remaining, false);
+            this.nearbyMountsPending = this.chassis.service_loader_mounts(remaining, false, true);
             this.previouslyServed = this.epoch;
             return;
         }
@@ -202,7 +205,8 @@ export class BackgroundAdmission {
         if (allowance <= minimumSlack || !this.chassis.admission_can_continue()) return;
         // The loader and main app share this refresh. Give the normal foreground
         // tick the resulting attachments to settle before it publishes anything.
-        this.nearbyMountsPending = sharedWorkBudget.run(allowance, b => this.chassis.service_loader_mounts(b, this.inLoaderHeadroom));
+        this.nearbyMountsPending = sharedWorkBudget.run(allowance,
+            b => this.chassis.service_loader_mounts(b, this.inLoaderHeadroom, false));
         this.previouslyServed = this.epoch;
     }
     private slack() { return Math.min(sharedWorkBudget.remaining, this.deadline - performance.now()); }
@@ -216,7 +220,10 @@ export class BackgroundAdmission {
     }
     beforeTick(publishedFence?: bigint) {
         this.ticks++;
+        this.missedScrollGrant = false;
         if (this.phase !== 'draining' || !this.input || this.previouslyServed === this.epoch || inputPending()) return;
+        // A repair can cross refreshes before this tick settles the early mounts.
+        if (this.allowEarlyMounts && this.heldPreparationMs > 0) return this.waitingForSubmission();
         // Once the previous pose is on screen, use a bounded slice to prepare
         // the resting viewport's neighbors before sampling the next animation.
         if (publishedFence !== undefined && publishedFence === this.immediatelyCompletedFence &&
@@ -226,7 +233,19 @@ export class BackgroundAdmission {
             return;
         }
         if (!this.hasScrollInput && this.ticks - this.lastGrantTick < 8) return;
-        if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) this.grant(this.hasScrollInput ? mountAllowance : 0.5);
+        if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) {
+            this.grant(this.hasScrollInput ? mountAllowance : 0.5);
+            // Applying native updates can exhaust the deadline before any mounts run.
+            this.missedScrollGrant = this.allowEarlyMounts && this.hasScrollInput && publishedFence !== undefined
+                && this.previouslyServed !== this.epoch && this.heldPreparationMs === 0 && !document.hidden
+                && sharedWorkBudget.remaining > minimumSlack && this.deadline - performance.now() <= minimumSlack;
+        }
+    }
+    beforeSealedPublication(fence: bigint) {
+        if (!this.missedScrollGrant) return;
+        this.missedScrollGrant = false;
+        // Give the next sealed pose one opportunity. An intervening grant already paid for this tick.
+        if (this.lastGrantTick !== this.ticks && this.lastSubmittedFence === fence) this.waitingForSubmission();
     }
     afterTick(duration: number) {
         this.foregroundLate = duration >= framePeriod;
@@ -278,7 +297,7 @@ export class BackgroundAdmission {
         // Finishing a partial submission doesn't start a new scene. On the
         // GPU-copy path count the first grant here as well, so a continuation
         // sealing a fresh frame cannot spend outside the held limit.
-        if (this.hasScrollInput && (retained || this.gpuTileCopies)) {
+        if (this.hasScrollInput && (retained || this.gpuTileCopies || (this.allowEarlyMounts && this.heldPreparationMs > 0))) {
             this.waitingForSubmission();
             return;
         }

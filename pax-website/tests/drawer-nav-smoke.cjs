@@ -37,8 +37,35 @@ test('hero and returning navigation links keep the pointer over their labels and
             await page.mouse.move(...await center.jsonValue());
             await pointer(true);
         };
+        const updates = page.getByRole('button', {name: 'Updates', exact: true, includeHidden: true});
+        const parked = async () => {
+            // The navigation artwork is mounted outside the viewport. Only
+            // the hero action can be reached, and there is no parked tab stop.
+            await updates.waitFor({state: 'detached'});
+            const target = await page.waitForFunction(() => {
+                for (const leaf of document.querySelectorAll('.native-leaf')) {
+                    if (leaf.textContent !== 'Get Started') continue;
+                    const bar = leaf.closest('.scroller-container');
+                    if (!bar || bar.getBoundingClientRect().bottom > 0) continue;
+                    const {x, width} = leaf.getBoundingClientRect();
+                    if (!width) continue;
+                    const focusable = bar.querySelector(
+                        'button, a[href], input, select, textarea, [contenteditable=true], [tabindex]:not([tabindex="-1"])');
+                    return {x: x + width / 2, focusable: focusable?.tagName ?? null};
+                }
+            });
+            const {x, focusable} = await target.jsonValue();
+            assert.equal(focusable, null);
+            await page.mouse.move(x, 40);
+            await pointer(false);
+        };
+        await parked();
         for (const label of ['Get Started', 'GitHub', 'icon']) await hover(label);
-        for (const scroll of [342, -342, 342]) await hover('Get Started', scroll);
+        for (const scroll of [342, -342, 342]) {
+            await hover('Get Started', scroll);
+            if (scroll > 0) await updates.waitFor({state: 'visible'});
+            else await parked();
+        }
     } finally {
         await browser.close();
     }
@@ -48,7 +75,10 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
     const browser = await chromium.launch({channel: 'chrome'});
     try {
         const page = await browser.newPage({viewport: {width: 1280, height: 850}});
-        await page.goto(new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL).href);
+        const url = new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL);
+        await page.route('**/*', route => new URL(route.request().url()).origin === url.origin
+            ? route.continue() : route.abort());
+        await page.goto(url.href);
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
         const heroTitle = page.locator('.native-leaf').filter({hasText: /^Build user interfaces$/});
         const waitForNav = visible => page.waitForFunction(expected => {

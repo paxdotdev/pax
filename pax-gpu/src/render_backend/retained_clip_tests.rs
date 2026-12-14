@@ -4775,13 +4775,22 @@ fn shader_effect_shares_live_programs_and_keeps_tile_outputs_private() {
             .take_resource_churn_stats()
             .effect_pipeline_compilations
     };
+    assert!(context.effect_compositions.borrow().is_empty());
     assert_eq!(draw(&mut a, &PROGRAMS[0], [255, 0, 0, 255], 1), 1);
     assert_eq!(draw(&mut b, &PROGRAMS[0], [0, 0, 255, 255], 1), 0);
+    let composition = {
+        let cache = context.effect_compositions.borrow();
+        assert_eq!(cache.len(), 1);
+        Rc::downgrade(cache.values().next().unwrap())
+    };
+    assert_eq!(composition.strong_count(), 3, "context and two tiles");
     drop(a);
     assert_eq!(draw(&mut b, &PROGRAMS[0], [0, 255, 0, 255], 2), 0);
     drop(b);
+    assert_eq!(composition.strong_count(), 1);
     let (mut fresh, _) = tile(&layer_a, Some(context.clone()));
     assert_eq!(draw(&mut fresh, &PROGRAMS[0], [255, 255, 0, 255], 1), 0);
+    assert_eq!(composition.strong_count(), 2);
     // Eviction releases only device ownership. Once the tile also retires, the
     // old program must compile again on this same device.
     for (i, program) in PROGRAMS[1..].iter().enumerate() {

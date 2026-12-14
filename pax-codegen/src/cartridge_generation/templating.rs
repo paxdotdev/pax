@@ -146,7 +146,9 @@ mod tests {
             let generated = press_template_codegen_cartridge_snippet(args);
             assert!(generated.contains("fn template_plans(&self)"));
             assert_eq!(
-                generated.matches("plans: Default::default()").count(),
+                generated
+                    .matches("TemplatePlans::for_generated_program()")
+                    .count(),
                 if is_designtime { 2 } else { 1 },
             );
             let parsed = syn::parse_file(&generated).expect("valid cartridge Rust");

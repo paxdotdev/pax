@@ -838,12 +838,25 @@ During a `before_exit_ms` hold, each mounting grant can use up to 40 ms
 on desktop Chrome with WebGPU and 15 ms on other WebGPU browsers.
 Pax limits each grant to the remaining hold time. On desktop Chrome,
 Pax can also mount more rows along the page's scroll axis before the first
-gesture. This leaves the tile budget unchanged. Use a static ready state
-because a larger batch can delay loader updates.
+gesture. This leaves the tile budget unchanged.
+
+On desktop Safari with WebGPU, a full grant can also prepare GPU pipelines
+for opaque 3D geometry and shader effects that have already mounted.
+This can reduce a pause when the content first scrolls into view. It draws
+no extra tiles. A shader that depends on the visible size of its cells
+waits for the actual draw. Pipeline preparation shares the mounting budget,
+so a page with many effects may mount fewer rows before the exit.
+
+Use a static ready state because a larger batch can delay loader updates.
 The exit animation and interactive scrolling keep their usual budgets.
 On desktop Chrome with WebGPU, the exit animation gives newly admitted
 tiles a chance to draw before mounting more rows. This does not extend
 the exit animation or consume any configured post-exit preparation time.
+
+After input opens, applying native updates on desktop Safari can leave
+no time to mount nearby content during a scroll. With WebGPU, Pax can
+move the next mounting slice ahead of those updates. It uses the same
+time allowance and rechecks the visible area before showing the frame.
 
 A title, its artwork, and its interactive link can become ready separately.
 Pointer events follow the displayed geometry. Later text measurements can move

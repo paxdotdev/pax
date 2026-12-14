@@ -3066,6 +3066,30 @@ impl RuntimeContext {
         })
     }
 
+    /// Collect bounded hints for a WebGPU loader, or release them at input handoff.
+    #[doc(hidden)]
+    pub fn collect_loader_pipelines(&self, _enabled: bool) {
+        #[cfg(all(feature = "3d", any(target_arch = "wasm32", test)))]
+        {
+            self.scene_geometry.borrow_mut().loader_solid = _enabled.then_some(false);
+        }
+        #[cfg(all(feature = "shaders", any(target_arch = "wasm32", test)))]
+        {
+            self.startup.borrow_mut().loader_passes = _enabled.then(Default::default);
+        }
+    }
+
+    /// Has geometry preparation encountered an opaque mesh during this loader?
+    #[doc(hidden)]
+    pub fn saw_opaque_mesh(&self) -> bool {
+        #[cfg(all(feature = "3d", any(target_arch = "wasm32", test)))]
+        {
+            self.scene_geometry.borrow().loader_solid == Some(true)
+        }
+        #[cfg(not(all(feature = "3d", any(target_arch = "wasm32", test))))]
+        false
+    }
+
     /// Work counters for geometry preparation and spatial queries.
     pub fn scene_geometry_stats(&self) -> crate::scene_geometry::SceneGeometryStats {
         borrow!(self.scene_geometry).stats

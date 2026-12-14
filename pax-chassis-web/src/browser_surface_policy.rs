@@ -160,7 +160,7 @@ impl BrowserSurfacePolicy {
     pub(crate) fn loader_repaint(self) -> LoaderRepaint {
         if self.desktop_chrome_webgpu() {
             LoaderRepaint::Any
-        } else if self.mac_safari && !self.use_cpu_fallback {
+        } else if self.mac_safari_webgpu() {
             LoaderRepaint::OffscreenLead
         } else {
             LoaderRepaint::Disabled
@@ -203,15 +203,18 @@ impl BrowserSurfacePolicy {
         self.ipad_safari && !self.use_cpu_fallback
     }
 
-    pub(crate) fn allow_publication_boundary(self, gpu_copy: bool) -> bool {
-        !self.use_cpu_fallback && (self.desktop_chrome || (gpu_copy && self.desktop_firefox))
+    pub(crate) fn allow_publication_boundary(self, gpu_copy: bool, promoted_bitmap: bool) -> bool {
+        !self.use_cpu_fallback
+            && (self.desktop_chrome
+                || (gpu_copy && self.desktop_firefox)
+                || (!gpu_copy && promoted_bitmap && self.iphone_safari))
     }
 
     // The DOM tracks inherited affine scroll offsets and stacks isolated
     // layers within each scroller. A newly mounted sibling can keep the
     // other scrollers' first draws on their existing layers.
     pub(crate) fn local_scroller_layers(self) -> bool {
-        self.desktop_scroll_webgpu() || (self.mac_safari && !self.use_cpu_fallback)
+        self.desktop_scroll_webgpu() || self.mac_safari_webgpu()
     }
 
     // Mobile Safari shares the isolated stacking contexts but keeps WebKit's
@@ -219,6 +222,10 @@ impl BrowserSurfacePolicy {
     pub(crate) fn retain_startup_layers(self) -> bool {
         self.local_scroller_layers()
             || ((self.ipad_safari || self.iphone_safari) && !self.use_cpu_fallback)
+    }
+
+    pub(crate) fn mac_safari_webgpu(self) -> bool {
+        self.mac_safari && !self.use_cpu_fallback
     }
 
     pub(crate) fn prefer_canvas_snapshots(self) -> bool {
@@ -348,9 +355,19 @@ mod tests {
             let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
             assert_eq!(browser.prefer_hover_dwell(), dwell, "{ua}");
             assert_eq!(browser.iphone_safari_webgpu(), reserve, "{ua}");
+            if touch > 0 {
+                assert_eq!(
+                    browser.allow_publication_boundary(false, true),
+                    reserve,
+                    "{ua}"
+                );
+                assert!(!browser.allow_publication_boundary(false, false));
+                assert!(!browser.allow_publication_boundary(true, true));
+            }
             browser.select_cpu(true);
             assert!(!browser.prefer_hover_dwell());
             assert!(!browser.iphone_safari_webgpu());
+            assert!(!browser.allow_publication_boundary(false, true));
         }
     }
 
@@ -418,8 +435,10 @@ mod tests {
         ] {
             let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
             assert_eq!(browser.loader_repaint(), expected);
+            assert_eq!(browser.mac_safari_webgpu(), expected == OffscreenLead);
             browser.select_cpu(true);
             assert_eq!(browser.loader_repaint(), Disabled);
+            assert!(!browser.mac_safari_webgpu());
         }
     }
 
@@ -428,7 +447,7 @@ mod tests {
         let chrome = BrowserSurfacePolicy::for_navigator(DESKTOP_USER_AGENT, 0, true);
         assert!(chrome.desktop_chrome_webgpu());
         assert!(chrome.desktop_scroll_webgpu());
-        assert!(chrome.allow_publication_boundary(false));
+        assert!(chrome.allow_publication_boundary(false, false));
         assert_eq!(
             chrome.idle_surface_scratch_budget(),
             Some(256 * 1024 * 1024)
@@ -447,14 +466,14 @@ mod tests {
             let other = BrowserSurfacePolicy::for_navigator(&ua, 0, gpu);
             assert!(!other.desktop_chrome_webgpu());
             assert!(!other.desktop_scroll_webgpu());
-            assert!(!other.allow_publication_boundary(true));
+            assert!(!other.allow_publication_boundary(true, false));
             assert_eq!(other.idle_surface_scratch_budget(), None);
         }
         let firefox = BrowserSurfacePolicy::for_navigator("Firefox/130", 0, true);
         assert!(!firefox.desktop_chrome_webgpu());
         assert!(firefox.desktop_scroll_webgpu());
-        assert!(firefox.allow_publication_boundary(true));
-        assert!(!firefox.allow_publication_boundary(false));
+        assert!(firefox.allow_publication_boundary(true, false));
+        assert!(!firefox.allow_publication_boundary(false, false));
         assert_eq!(
             firefox.idle_surface_scratch_budget(),
             Some(256 * 1024 * 1024)

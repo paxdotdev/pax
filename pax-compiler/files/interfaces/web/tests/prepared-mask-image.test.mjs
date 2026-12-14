@@ -10,10 +10,16 @@ function load(name, globals = {}) {
         {loader: 'ts', format: 'cjs'}).code, {module, exports: module.exports, require: () => ({}), ...globals});
     return module.exports;
 }
-const rasterModule = load('native-mask-raster');
+class MaskPath {constructor(path) {this.path = path;}}
+const rasterModule = load('native-mask-raster', {Path2D: MaskPath});
 const rectangleModule = load('rectangular-native-mask', {require: () => rasterModule});
-const {PreparedMaskImage} = load('prepared-mask-image', {require: name =>
-    name === './rectangular-native-mask' ? rectangleModule : rasterModule});
+const webkitModule = load('webkit-mask-canvas', {Path2D: MaskPath, require: () => rasterModule});
+function loadMasks(raster = rasterModule) {
+    const modules = {'./native-mask-raster': raster, './rectangular-native-mask': rectangleModule,
+        './webkit-mask-canvas': webkitModule};
+    return load('prepared-mask-image', {Path2D: MaskPath, require: name => modules[name]});
+}
+const {PreparedMaskImage} = loadMasks();
 const drain = async () => {for (let i = 0; i < 6; i++) await Promise.resolve();};
 const entries = (path = 'A') => [{path, opacity: 0.5, clips: []}];
 function preparations() {
@@ -30,10 +36,10 @@ function preparations() {
     };
     return {requests, prepareNativeMaskRaster};
 }
-function fixture() {
+function fixture(ownerDocument, scroller = false) {
     const {requests, prepareNativeMaskRaster} = preparations();
-    const element = {style: {webkitMaskImage: 'previous'}};
-    return {element, requests, handoff: new PreparedMaskImage(element, prepareNativeMaskRaster)};
+    const element = {ownerDocument, style: {webkitMaskImage: 'previous'}};
+    return {element, requests, handoff: new PreparedMaskImage(element, prepareNativeMaskRaster, scroller)};
 }
 function applied(element, path) {
     assert.equal(element.style.webkitMaskImage, `linear-gradient(white, white), url("blob:${path}")`);
@@ -133,8 +139,7 @@ function managerFixture(safari = true) {
         classList = {add() {}, remove() {}, contains: () => false};
         querySelectorAll() {return [];}
     }
-    const maskModule = load('prepared-mask-image', {require: name =>
-        name === './rectangular-native-mask' ? rectangleModule : {prepareNativeMaskRaster}});
+    const maskModule = loadMasks({prepareNativeMaskRaster});
     const {RenderLayerManager} = load('render-layer-context', {
         HTMLElement: Element,
         navigator: {userAgent: safari ? 'AppleWebKit Version/26 Safari/605' : 'AppleWebKit Chrome/140 Safari/537', platform: 'MacIntel'},
@@ -193,6 +198,200 @@ test('Chrome retains synchronous SVG fragment masks without bitmap work', () => 
 });
 
 const panel = (bottom = 80) => ({path: `M0,0L200,0L200,${bottom}L0,${bottom}Z`, clips: [], opacity: 1});
+
+function webkitDocument() {
+    const contexts = new Map();
+    return {
+        contexts,
+        defaultView: {Path2D: MaskPath, CSS: {supports: (property, value) =>
+            property === '-webkit-mask-image' && value === '-webkit-canvas(pax-mask)'}},
+        getCSSCanvasContext(kind, name, width, height) {
+            if (kind !== '2d') return null;
+            if (!contexts.has(name)) contexts.set(name, {
+                canvas: {}, save() {}, restore() {}, clearRect() {}, resetTransform() {},
+                setTransform(...values) {this.transform = values;},
+                clip(path) {this.clipped = path.path;},
+                fill(path) {this.paint = [path.path, this.globalAlpha, this.clipped, this.transform];},
+            });
+            const ctx = contexts.get(name);
+            Object.assign(ctx.canvas, {width, height});
+            return ctx;
+        },
+    };
+}
+
+const canvasName = element => element.style.webkitMaskImage.match(/-webkit-canvas\(([^)]+)\)/)?.[1];
+const coverage = entries('M0,0L2048,0L2048,2048L0,2048Z');
+const released = ({canvas}) => canvas.width === 0 && canvas.height === 0;
+
+test('foreground screenshot keeps the original mask pixels after a WebKit slot is reused', () => {
+    const {manager, element} = managerFixture();
+    const doc = element.ownerDocument = webkitDocument();
+    manager.updateElementMask(element, 1, coverage, 100, 100);
+    const ctx = doc.contexts.get(canvasName(element));
+    const live = {...element.style};
+    const clone = {style: {...live}};
+    const unrelated = {style: {webkitMaskImage: 'url(#other)'}};
+    const target = {contains: leaf => leaf === element};
+    let reads = 0;
+    ctx.canvas.toDataURL = () => { reads++; return 'data:image/png;base64,QQ=='; };
+    const apply = manager.snapshotMasks(target);
+    assert.deepEqual(element.style, live);
+    manager.removeElementMask(element, 1);
+    manager.updateElementMask(element, 1, coverage, 90, 90);
+    assert.equal(canvasName(element), canvasName(clone));
+    ctx.canvas.toDataURL = () => assert.fail('slot changed owners before cloning');
+    apply({querySelectorAll: () => [clone, unrelated]});
+    assert.equal(reads, 1);
+    assert.deepEqual(clone.style, {...live, webkitMaskImage: 'linear-gradient(white, white), url("data:image/png;base64,QQ==")'});
+    assert.equal(unrelated.style.webkitMaskImage, 'url(#other)');
+    assert.equal(element.style.webkitMaskImage, live.webkitMaskImage);
+    manager.disposeMaskImages();
+    assert.ok(released(ctx));
+});
+
+test('screen capture skips foreign leaves and tolerates unavailable mask readback', () => {
+    const {manager, element} = managerFixture();
+    const doc = element.ownerDocument = webkitDocument();
+    manager.updateElementMask(element, 1, coverage, 100, 100);
+    const ctx = doc.contexts.get(canvasName(element));
+    let reads = 0;
+    ctx.canvas.toDataURL = () => { reads++; throw Error('unavailable'); };
+    const clone = {querySelectorAll: () => assert.fail('no captured mask')};
+    manager.snapshotMasks({contains: () => false})(clone);
+    assert.equal(reads, 0);
+    manager.snapshotMasks({contains: () => true})(clone);
+    assert.equal(reads, 1);
+    assert.ok(canvasName(element));
+    manager.disposeMaskImages();
+});
+
+test('WebKit paints clipped leaf coverage immediately and releases it for a rectangle', () => {
+    const doc = webkitDocument();
+    const {element, handoff, requests} = fixture(doc);
+    const clip = 'M10,20L30,20L30,30L10,30Z';
+    handoff.update([{...coverage[0], clips: [clip]}], 2048, 2048, 2);
+    const ctx = doc.contexts.get(canvasName(element));
+    assert.ok(ctx);
+    assert.equal(element.style.webkitMaskImage, `linear-gradient(white, white), -webkit-canvas(${canvasName(element)})`);
+    assert.deepEqual(ctx.canvas, {width: 42, height: 22});
+    assert.deepEqual(ctx.paint, [coverage[0].path, 0.5, clip, [2, 0, 0, 2, -19, -39]]);
+    assert.equal(element.style.webkitMaskPosition, '0px 0px, 9.5px 19.5px');
+    assert.equal(element.style.webkitMaskSize, '2048px 2048px, 21px 11px');
+    assert.equal(element.style.webkitMaskComposite, 'source-out');
+    handoff.update([{...coverage[0], opacity: 0.25, clips: [clip]}], 2048, 2048, 2);
+    assert.ok(released(ctx));
+    const latest = doc.contexts.get(canvasName(element));
+    assert.equal(latest.paint[1], 0.25);
+    handoff.update([panel()], 200, 150, 2);
+    assert.equal(element.style.webkitMaskImage, 'linear-gradient(white, white), linear-gradient(white, white)');
+    assert.ok(released(latest));
+    assert.equal(requests.length, 0);
+});
+
+test('synchronous WebKit coverage cancels stale bitmaps and survives until its replacement is ready', async () => {
+    const doc = webkitDocument();
+    const {element, handoff, requests} = fixture(doc);
+    const update = width => handoff.update(coverage, width, 256, 2);
+    update(769); // One more column than the per-crop limit.
+    requests[0].resolve(); await drain();
+    applied(element, coverage[0].path);
+    update(770);
+    update(768);
+    const name = canvasName(element);
+    const ctx = doc.contexts.get(name);
+    assert.ok(ctx && requests.every(job => job.disposed));
+    requests[1].resolve(); await drain();
+    assert.equal(canvasName(element), name);
+    update(771);
+    assert.equal(canvasName(element), name);
+    assert.deepEqual(ctx.canvas, {width: 1536, height: 512});
+    requests[2].resolve(); await drain();
+    applied(element, coverage[0].path);
+    assert.ok(released(ctx));
+});
+
+test('WebKit uses the page offset only on the cropped scroller canvas', () => {
+    const {element, handoff, requests} = fixture(webkitDocument(), true);
+    handoff.update(coverage, 100, 100, 1);
+    assert.ok(canvasName(element));
+    assert.equal(element.style.webkitMaskPosition, '0px 0px, 0px calc(0px + var(--pax-page-y, 0px))');
+    assert.equal(requests.length, 0);
+    handoff.dispose();
+});
+
+test('an empty crop immediately clears the previous coverage and releases the slot', () => {
+    const doc = webkitDocument();
+    const {element, handoff, requests} = fixture(doc);
+    handoff.update(coverage, 100, 100, 1);
+    const previous = doc.contexts.get(canvasName(element));
+    handoff.update(entries('M150,0L200,0L200,100L150,100Z'), 100, 100, 1);
+    assert.equal(element.style.webkitMaskImage, 'linear-gradient(white, white)');
+    assert.equal(element.style.webkitMaskSize, '100px 100px');
+    assert.ok(released(previous));
+    assert.equal(requests.length, 0);
+});
+
+test('unavailable WebKit CSS canvases use bitmap preparation', () => {
+    for (const reason of ['CSS', 'missing', 'null']) {
+        const doc = webkitDocument();
+        if (reason === 'CSS') doc.defaultView.CSS.supports = () => false;
+        if (reason === 'missing') delete doc.getCSSCanvasContext;
+        if (reason === 'null') doc.getCSSCanvasContext = () => null;
+        const {requests, handoff} = fixture(doc);
+        handoff.update(coverage, 100, 100, 1);
+        assert.equal(requests.length, 1, reason);
+        assert.equal(doc.contexts.size, 0, reason);
+        handoff.dispose();
+    }
+});
+
+test('a lost WebKit context leaves the previous mask in place until bitmap handoff', async () => {
+    const doc = webkitDocument();
+    const {requests, element, handoff} = fixture(doc);
+    handoff.update(coverage, 100, 100, 1);
+    const current = canvasName(element);
+    assert.ok(current);
+    const create = doc.getCSSCanvasContext.bind(doc);
+    doc.getCSSCanvasContext = (...args) => Object.assign(create(...args), {isContextLost: () => true});
+    handoff.update(coverage, 120, 120, 1);
+    assert.equal(canvasName(element), current);
+    assert.equal(requests.length, 1);
+    assert.equal([...doc.contexts.values()].filter(released).length, 1);
+    requests[0].resolve();
+    await drain();
+    assert.equal(canvasName(element), undefined);
+    assert.ok([...doc.contexts.values()].every(released));
+    handoff.dispose();
+});
+
+test('WebKit canvas names and pixels are bounded per document and recover after failure and disposal', () => {
+    for (const [limit, width] of [[16, 10], [6, 512]]) {
+        const doc = webkitDocument();
+        const paint = (owner = doc, w = width) => {
+            const leaf = fixture(owner);
+            leaf.handoff.update(coverage, w, 256, 2);
+            return leaf;
+        };
+        const create = doc.getCSSCanvasContext;
+        doc.getCSSCanvasContext = (...args) => ({...create(...args), fill() {throw new Error('paint failed');}});
+        const failed = paint();
+        assert.equal(failed.requests.length, 1);
+        assert.ok([...doc.contexts.values()].every(released));
+        doc.getCSSCanvasContext = create;
+        const leaves = Array.from({length: limit}, () => paint());
+        const names = leaves.map(leaf => canvasName(leaf.element));
+        assert.ok(names.every(Boolean));
+        assert.equal(new Set(names).size, limit);
+        assert.equal(paint(doc, 1).requests.length, 1);
+        assert.ok(canvasName(paint(webkitDocument()).element));
+        leaves[0].handoff.dispose();
+        assert.ok(released(doc.contexts.get(names[0])));
+        const next = canvasName(paint().element);
+        assert.ok(next);
+        if (limit === 16) assert.equal(next, names[0]);
+    }
+});
 
 test('Safari scroller mask keeps both images bounded and offsets only the cropped occluder', () => {
     const element = {style:{}};

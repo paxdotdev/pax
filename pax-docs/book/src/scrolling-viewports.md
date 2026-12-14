@@ -725,9 +725,11 @@ iPhone, inserting a shelf earlier in the list during startup can leave other
 isolated scrollers on their current surfaces. This lets a shelf keep a first
 draw already in progress.
 
-On iPhone Safari with WebGPU, visible tiles come first. Within the
-existing offscreen budget, Pax can give one approaching tile space
-before reserving space for a reversal. During a pause, a ready return
+On iPhone Safari with WebGPU, visible tiles come first. Pax can reserve
+offscreen space for an approaching tile before preparing for a reversal.
+A narrow strip, such as a tab bar inside a nested scroller, can share
+that space with the approaching page tile. Both must fit the available
+surface and pixel budgets. During a pause, a ready return
 takes priority. Otherwise, Pax can keep a nearby tile it has already
 drawn before starting a new one behind the viewport. A rapid reversal
 can still expose a tile before it finishes drawing.
@@ -798,8 +800,12 @@ and hit geometry.
 
 On iPhone Safari with WebGPU, a first draw can use up the remaining
 drawing time. If it completes the visible set, Pax can submit that frame
-for display before starting optional work. The browser still has to
-deliver the pixels and Pax still checks the current view.
+for display before starting optional work. If scrolling repeatedly changes
+which tiles are visible, a finished offscreen bitmap may become necessary
+while its frame is waiting for display. Pax can then check the new visible
+set before starting another offscreen tile. The bitmap must still match
+its placement and content. The whole frame waits for visible pixels, GPU
+completion and matching hit geometry.
 
 In Safari on Mac and iPad, Pax can snapshot a submitted WebGPU tile into
 a separate 2D canvas. This keeps the submitted image available while the

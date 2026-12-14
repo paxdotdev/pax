@@ -102,10 +102,20 @@ static FIELDS: [ComponentPropertyDescriptor<Probe>; 2] = [
         }
     }),
 ];
-static TYPED: ComponentDescriptor<Probe> =
-    ComponentDescriptor::new("test::Probe", &SCOPE, &FIELDS, &[], |args| {
+static HANDLERS: [HandlerDescriptor; 1] = [HandlerDescriptor::new("count_mount", |props, _, _| {
+    let props = props.as_ref().borrow();
+    let count = &Probe::ref_from_pax_any(&props).unwrap().untouched;
+    count.set(count.get() + 1.);
+})];
+fn instantiate_probe(args: InstantiationArgs) -> Rc<dyn InstanceNode> {
+    if args.component_template.is_some() {
+        ComponentInstance::instantiate(args)
+    } else {
         Leaf::instantiate(args)
-    });
+    }
+}
+static TYPED: ComponentDescriptor<Probe> =
+    ComponentDescriptor::new("test::Probe", &SCOPE, &FIELDS, &HANDLERS, instantiate_probe);
 static ERASED: ErasedComponentDescriptor = ErasedComponentDescriptor::new(
     "test::Probe",
     &TYPED,
@@ -121,8 +131,8 @@ static ERASED: ErasedComponentDescriptor = ErasedComponentDescriptor::new(
         SCOPES.with(|c| c.set(c.get() + 1));
         erased_build_property_scope::<Probe>(descriptor, props)
     },
-    &[],
-    |args| Leaf::instantiate(args),
+    &HANDLERS,
+    instantiate_probe,
 );
 
 struct Leaf {
@@ -3145,11 +3155,241 @@ fn changed_import_preserves_unmodified_common_bindings_and_defaults() {
     root.recurse_unmount(ctx);
 }
 
+fn probe_manifest(
+    root: &TypeId,
+    definitions: impl IntoIterator<Item = (TypeId, Option<pax_manifest::ComponentTemplate>)>,
+) -> pax_manifest::PaxManifest {
+    let mut components = BTreeMap::new();
+    for (type_id, template) in definitions {
+        let component = pax_manifest::ComponentDefinition {
+            is_main_component: &type_id == root,
+            type_id: type_id.clone(),
+            template,
+            has_root_initializer: false,
+            defaults: Vec::new(),
+            default_source: None,
+            document: None,
+            is_primitive: false,
+            is_struct_only_component: false,
+            module_path: "test".into(),
+            primitive_instance_import_path: None,
+            settings: None,
+            camera: None,
+            timelines: vec![],
+            route_branch: None,
+        };
+        components.insert(type_id, component);
+    }
+    pax_manifest::PaxManifest {
+        components,
+        main_component_type_id: root.clone(),
+        type_table: HashMap::new(),
+        assets_dirs: vec![],
+        engine_import_path: "pax_engine".into(),
+    }
+}
+
+#[test]
+fn generated_calls_share_only_unprojected_template_bodies_within_one_build() {
+    use pax_manifest::ComponentTemplate;
+    let page = TypeId::build_singleton("test::Page", Some("Page"));
+    let panel = TypeId::build_singleton("test::Panel", Some("Panel"));
+    let host = TypeId::build_singleton("test::Host", Some("Host"));
+    let leaf = plan(vec![setting("value", expression("self.value"))], None, None);
+    let mut body = ComponentTemplate::new(panel.clone(), None);
+    body.add_root_node_back(leaf.node.clone());
+    let mut slotted = ComponentTemplate::new(host.clone(), None);
+    slotted.add_root_node_back(TemplateNodeDefinition {
+        type_id: TypeId::build_slot(),
+        control_flow_settings: Some(Default::default()),
+        ..Default::default()
+    });
+
+    let mut calls = ComponentTemplate::new(page.clone(), None);
+    for value in 1..=4 {
+        let mut settings = vec![setting("value", literal(f64::from(value)))];
+        if value == 1 {
+            settings.push(setting(
+                "mount",
+                ValueDefinition::EventBindingTarget(PaxIdentifier::new("self.count_mount")),
+            ));
+        }
+        let site = calls.add_root_node_back(TemplateNodeDefinition {
+            type_id: panel.clone(),
+            settings: Some(settings),
+            ..Default::default()
+        });
+        if value > 2 {
+            calls.add_child_back(site.get_template_node_id(), leaf.node.clone());
+        }
+    }
+    for _ in 0..2 {
+        calls.add_root_node_back(TemplateNodeDefinition {
+            type_id: host.clone(),
+            ..Default::default()
+        });
+    }
+    let rich = probe_manifest(
+        &page,
+        [
+            (page.clone(), Some(calls)),
+            (panel, Some(body)),
+            (host, Some(slotted)),
+            (leaf.node.type_id.clone(), None),
+        ],
+    );
+    let baked =
+        pax_manifest::binary::from_slice(&pax_manifest::binary::to_vec(&rich).unwrap()).unwrap();
+    for manifest in [rich, baked] {
+        let traverser = Traverser(
+            RefCell::new(manifest),
+            TemplatePlans::for_generated_program(),
+        );
+        let build = || {
+            let root = traverser.get_main_component("root");
+            let calls = root.get_template().unwrap().borrow().clone();
+            (root, calls)
+        };
+        let (root, calls) = build();
+        let interior = |site: &InstanceNodePtr| site.get_template().unwrap().borrow()[0].clone();
+        assert!(!Rc::ptr_eq(&calls[0], &calls[1]));
+        assert!(!Rc::ptr_eq(
+            calls[0].base().handler_registry.as_ref().unwrap(),
+            calls[1].base().handler_registry.as_ref().unwrap(),
+        ));
+        assert!(Rc::ptr_eq(&interior(&calls[0]), &interior(&calls[1])));
+        // Supplied children and empty calls to a slot host both require fresh roots.
+        assert!(!Rc::ptr_eq(&interior(&calls[2]), &interior(&calls[3])));
+        assert!(!Rc::ptr_eq(&interior(&calls[4]), &interior(&calls[5])));
+        let (_, rebuilt) = build();
+        assert!(!Rc::ptr_eq(&interior(&calls[0]), &interior(&rebuilt[0])));
+
+        let (mut engine, _) = fixture();
+        let root = engine.mount_root_component(root);
+        assert_eq!(values(&root).1, 20., "only the first call has @mount");
+        let panels = root.children.get();
+        let read = |index: usize| values(&panels[index].children.get()[0]).0;
+        assert_eq!((read(0), read(1)), (1., 2.));
+        panels[0].with_properties_unwrapped(|p: &mut Probe| p.value.set(42.));
+        assert_eq!((read(0), read(1)), (42., 2.));
+    }
+}
+
+#[test]
+fn shared_conditional_dispatches_to_each_owner_and_refreshes_on_reload() {
+    use pax_manifest::{ComponentTemplate, ControlFlowSettingsDefinition};
+    let page = TypeId::build_singleton("test::Page", Some("Page"));
+    let panel = TypeId::build_singleton("test::Panel", Some("Panel"));
+    let probe = TypeId::build_singleton("test::Probe", Some("Probe"));
+    let mut calls = ComponentTemplate::new(page.clone(), None);
+    for value in [1., 0.] {
+        calls.add_root_node_back(TemplateNodeDefinition {
+            type_id: panel.clone(),
+            settings: Some(vec![
+                setting("value", literal(value)),
+                setting("untouched", literal(0.)),
+            ]),
+            ..Default::default()
+        });
+    }
+    let mut body = ComponentTemplate::new(panel.clone(), None);
+    let branch = body.add_root_node_back(TemplateNodeDefinition {
+        type_id: TypeId::build_if(),
+        control_flow_settings: Some(ControlFlowSettingsDefinition {
+            condition_expression: Some(ExpressionInfo::new(
+                pax_language::parse_pax_expression("self.value > 0").unwrap(),
+            )),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    let leaf = |source| TemplateNodeDefinition {
+        type_id: probe.clone(),
+        settings: Some(vec![
+            setting("value", expression(source)),
+            setting(
+                "mount",
+                ValueDefinition::EventBindingTarget(PaxIdentifier::new("self.count_mount")),
+            ),
+        ]),
+        ..Default::default()
+    };
+    let id = body.add_child_back(branch.get_template_node_id(), leaf("self.value"));
+    let rich = probe_manifest(
+        &page,
+        [
+            (page.clone(), Some(calls)),
+            (panel.clone(), Some(body)),
+            (probe.clone(), None),
+        ],
+    );
+    #[cfg(feature = "designtime")]
+    let json = serde_json::from_slice(&serde_json::to_vec(&rich).unwrap()).unwrap();
+    let baked =
+        pax_manifest::binary::from_slice(&pax_manifest::binary::to_vec(&rich).unwrap()).unwrap();
+    for manifest in [
+        rich,
+        #[cfg(feature = "designtime")]
+        json,
+        baked,
+    ] {
+        let traverser = Traverser(
+            RefCell::new(manifest),
+            TemplatePlans::for_generated_program(),
+        );
+        let (mut engine, _) = fixture();
+        let root = engine.mount_root_component(traverser.get_main_component("root"));
+        let ctx = &engine.runtime_context;
+        ctx.drain_node_effects();
+        let panels = root.children.get();
+        let first = panels[0].children.get()[0].clone();
+        let second = panels[1].children.get()[0].clone();
+        assert!(Rc::ptr_eq(
+            &first.instance_node.borrow(),
+            &second.instance_node.borrow()
+        ));
+        assert_eq!(values(&first.children.get()[0]).0, 1.);
+        assert!(second.children.get().is_empty());
+
+        let set = |index: usize, value| {
+            panels[index].with_properties_unwrapped(|p: &mut Probe| p.value.set(value));
+            ctx.drain_node_effects();
+        };
+        set(1, 2.);
+        let sibling = second.children.get()[0].clone();
+        set(0, 0.);
+        assert!(first.children.get().is_empty());
+        set(0, 3.);
+        assert!(Rc::ptr_eq(&second.children.get()[0], &sibling));
+        assert_eq!(
+            (values(&first.children.get()[0]).0, values(&sibling).0),
+            (3., 2.)
+        );
+        assert_eq!((values(&panels[0]).1, values(&panels[1]).1), (2., 1.));
+
+        traverser
+            .0
+            .borrow_mut()
+            .components
+            .get_mut(&panel)
+            .unwrap()
+            .template
+            .as_mut()
+            .unwrap()
+            .set_node(id.get_template_node_id(), leaf("self.value * 10"));
+        let replacement = traverser.get_main_component("root");
+        assert_eq!(values(&sibling).0, 2.);
+        root.fully_recreate_with_new_data(replacement, ctx);
+        let reloaded = root.children.get()[0].children.get()[0].clone();
+        assert_eq!(values(&reloaded.children.get()[0]).0, 10.);
+    }
+}
+
 #[test]
 fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manifests() {
     use pax_manifest::{
-        ComponentDefinition, ComponentTemplate, ControlFlowRepeatPredicateDefinition,
-        ControlFlowSettingsDefinition as Flow, PaxManifest,
+        ComponentTemplate, ControlFlowRepeatPredicateDefinition,
+        ControlFlowSettingsDefinition as Flow,
     };
     let expr = |source| ExpressionInfo::new(pax_language::parse_pax_expression(source).unwrap());
     let root_type = TypeId::build_singleton("test::Root", Some("Root"));
@@ -3206,36 +3446,10 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
         }
         controls.push(id);
     }
-    let component = |type_id, template, is_main_component| ComponentDefinition {
-        has_root_initializer: false,
-        defaults: Vec::new(),
-        default_source: None,
-        document: None,
-        type_id,
-        template,
-        is_main_component,
-        is_primitive: false,
-        is_struct_only_component: false,
-        module_path: "test".into(),
-        primitive_instance_import_path: None,
-        settings: None,
-        camera: None,
-        timelines: vec![],
-        route_branch: None,
-    };
-    let rich = PaxManifest {
-        components: BTreeMap::from([
-            (
-                root_type.clone(),
-                component(root_type.clone(), Some(template), true),
-            ),
-            (leaf_type.clone(), component(leaf_type, None, false)),
-        ]),
-        main_component_type_id: root_type.clone(),
-        type_table: HashMap::new(),
-        assets_dirs: vec![],
-        engine_import_path: "pax_engine".into(),
-    };
+    let rich = probe_manifest(
+        &root_type,
+        [(root_type.clone(), Some(template)), (leaf_type, None)],
+    );
     let baked =
         pax_manifest::binary::from_slice(&pax_manifest::binary::to_vec(&rich).unwrap()).unwrap();
     for manifest in [rich, baked] {

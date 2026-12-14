@@ -252,6 +252,158 @@ fn shared_context_resources_survive_surface_resize_and_remain_device_local() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn shared_capture_pipelines_keep_tile_textures_private() {
+    let layer_a = MetalLayer::new();
+    let layer_b = MetalLayer::new();
+    let (mut a, context) = backend(&layer_a, None);
+    let (mut b, _) = backend(&layer_b, Some(context.clone()));
+    let key = VectorPipelineKey {
+        format: a.surface_config.format,
+        sample_count: a.sample_count,
+    };
+    assert!(context.capture_pipelines.borrow().is_empty());
+    let group = capture::CaptureKey::Opacity(1, 0);
+    for (tile, signature) in [(&mut a, 1), (&mut b, 2)] {
+        tile.begin_capture();
+        tile.end_capture_rect(group, signature, (0, 0, 16, 16));
+        tile.submit_pending_commands();
+    }
+    let shared = Rc::downgrade(&context.capture_pipelines.borrow()[&key]);
+    assert_eq!(shared.strong_count(), 3, "context and two tiles");
+    assert_ne!(
+        a.capture_texture_for_test(group),
+        b.capture_texture_for_test(group)
+    );
+    a.reset_captures();
+    assert!(b.capture_is_cached(group, 2));
+    b.reset_captures();
+    assert_eq!(shared.strong_count(), 1);
+    #[cfg(feature = "shaders")]
+    assert!(context.effect_compositions.borrow().is_empty());
+
+    let single = VectorPipelineKey {
+        sample_count: 1,
+        ..key
+    };
+    let resources = context.capture_pipeline_resources(single);
+    assert_eq!(
+        Rc::ptr_eq(&resources, &shared.upgrade().unwrap()),
+        key == single
+    );
+    let other = VectorPipelineKey {
+        format: match single.format {
+            TextureFormat::Bgra8Unorm => TextureFormat::Rgba8Unorm,
+            _ => TextureFormat::Bgra8Unorm,
+        },
+        ..single
+    };
+    assert!(!Rc::ptr_eq(
+        &resources,
+        &context.capture_pipeline_resources(other)
+    ));
+    context
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn shared_solid_pipelines_reuse_warmed_keys_but_keep_geometry_local() {
+    let layer_a = MetalLayer::new();
+    let layer_b = MetalLayer::new();
+    let (mut a, context) = backend(&layer_a, None);
+    let (mut b, _) = backend(&layer_b, Some(context.clone()));
+    let key = VectorPipelineKey {
+        format: a.surface_config.format,
+        sample_count: a.sample_count,
+    };
+    assert!(context.solid_pipelines.borrow().is_empty());
+    assert!(context.warm_solid_pipelines());
+    let warmed = Rc::downgrade(&context.solid_pipelines.borrow()[&key]);
+    assert!(context.warm_solid_pipelines());
+    assert_eq!(context.solid_pipelines.borrow().len(), 1);
+    assert!(a.solid_renderer.is_none() && b.solid_renderer.is_none());
+
+    let mesh = pax_runtime_api::mesh3::ConvexMesh::cube();
+    let depth_a = a.solid_depth_range(None, [0., 1., 1., 0.]);
+    let depth_b = b.solid_depth_range(None, [0., 1., 1., 0.]);
+    assert_eq!(warmed.strong_count(), 3, "context and both renderers");
+    let (_retained, uploaded) = a.create_solid(&mesh, &depth_a);
+    assert!(uploaded > 0);
+    assert_eq!(a.create_solid(&mesh, &depth_a).1, 0);
+    assert_eq!(b.create_solid(&mesh, &depth_b).1, uploaded);
+    drop(a);
+    drop(b);
+    assert_eq!(warmed.strong_count(), 1);
+
+    context.stencil_pipeline_resources(TextureFormat::Rgba8Unorm, 1);
+    context.stencil_pipeline_resources(TextureFormat::Bgra8Unorm, 1);
+    assert_eq!(context.solid_pipelines.borrow().len(), 1);
+    assert!(context.warm_solid_pipelines());
+    let solids = context.solid_pipelines.borrow();
+    let stencils = context.stencil_pipelines.borrow();
+    assert_eq!(solids.len(), stencils.len());
+    assert!(stencils.keys().all(|key| solids.contains_key(key)));
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn loader_shader_warmup_is_optional_and_reused_on_first_draw() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    const PASS: ShaderPass = ShaderPass {
+        label: "loader",
+        source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+        parameters: &[],
+        inputs: [ShaderInput::SolidColor([255, 0, 0, 255]); 2],
+        downsample: 1,
+    };
+    static INVALID: ShaderPass = ShaderPass {
+        source: "?",
+        ..PASS
+    };
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "loader",
+        passes: &[PASS],
+    };
+
+    let layer = MetalLayer::new();
+    let (backend, context) = backend(&layer, None);
+    let scope = context
+        .device
+        .push_error_scope(wgpu::ErrorFilter::Validation);
+    assert!(!context.warm_shader_pass(&INVALID));
+    context.stencil_pipeline_resources(backend.surface_config.format, 1);
+    assert!(context.warm_shader_pass(&PROGRAM.passes[0]));
+    assert!(context.effect_compositions.borrow().is_empty());
+    assert!(backend.effects.is_none() && backend.retained_surfaces.is_none());
+
+    let mut renderer = WgpuRenderer::new(backend);
+    let effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    renderer.begin_shader_effect(1, 0, &effect, Transform2D::identity(), (24., 24.), &[], &[]);
+    renderer.end_shader_effect();
+    assert_eq!(
+        pixel(&capture(&mut renderer, &context.device), 12),
+        &[255, 0, 0, 255]
+    );
+    let stats = renderer.take_resource_churn_stats();
+    assert_eq!(stats.effect_pipeline_compilations, 0);
+    assert!(pollster::block_on(scope.pop()).is_none());
+
+    context.stencil_pipeline_resources(TextureFormat::Bgra8Unorm, 1);
+    context.stencil_pipeline_resources(TextureFormat::Rgba8Unorm, 1);
+    assert!(!context.warm_shader_pass(&PROGRAM.passes[0]));
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn shared_image_textures_preserve_encoded_colors_across_target_formats() {
     check_shared_image_encodings(false);
 }

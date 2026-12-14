@@ -1433,11 +1433,13 @@ fn build_conditional_expression_property(
 #[doc(hidden)]
 #[derive(Default)]
 pub struct TemplatePlans {
+    share_templates: bool,
     active: RefCell<Option<HashMap<TypeId, Rc<ComponentPlans>>>>,
 }
 
 #[derive(Default)]
 struct ComponentPlans {
+    roots: OnceCell<Vec<Rc<dyn InstanceNode>>>,
     settings: OnceCell<Option<PreparedRuntimeSettings>>,
     nodes: RefCell<HashMap<pax_manifest::TemplateNodeId, Rc<TemplatePropertyPlan>>>,
 }
@@ -1451,6 +1453,15 @@ impl Drop for TemplateScope<'_> {
 }
 
 impl TemplatePlans {
+    /// Generated components have stateless template nodes. Custom traversers
+    /// using the default cache still build their own instances at each site.
+    pub fn for_generated_program() -> Self {
+        Self {
+            share_templates: true,
+            ..Self::default()
+        }
+    }
+
     fn enter(&self) -> Option<TemplateScope<'_>> {
         let mut active = self.active.borrow_mut();
         if active.is_some() {
@@ -1568,6 +1579,16 @@ pub trait DefinitionToInstanceTraverser {
         type_id: &TypeId,
         apply_defaults: bool,
     ) -> crate::rendering::InstantiationArgs {
+        self.build_component_invocation(type_id, apply_defaults, false)
+    }
+
+    #[doc(hidden)]
+    fn build_component_invocation(
+        &self,
+        type_id: &TypeId,
+        apply_defaults: bool,
+        share_template: bool,
+    ) -> crate::rendering::InstantiationArgs {
         let manifest: std::cell::Ref<pax_manifest::PaxManifest> = self.get_manifest();
         // Drop the outer scope before the immutable manifest borrow ends, including on unwind.
         let _scope = self.template_plans().and_then(TemplatePlans::enter);
@@ -1587,27 +1608,36 @@ pub trait DefinitionToInstanceTraverser {
             descriptor, handlers,
         ));
 
-        let mut component_template = None;
-        if let Some(template) = &component.template {
-            let root = template.get_root();
-            let mut instances = Vec::new();
-            for node_id in root {
-                let node = template.get_node(&node_id).unwrap();
-                match node.type_id.get_pax_type() {
-                    pax_manifest::PaxType::If
-                    | pax_manifest::PaxType::Router
-                    | pax_manifest::PaxType::Slot
-                    | pax_manifest::PaxType::Repeat => {
-                        instances.push(self.build_control_flow(type_id, &node_id, None));
-                    }
-                    pax_manifest::PaxType::Comment => continue,
-                    _ => {
-                        instances.push(self.build_template_node(type_id, &node_id, None));
+        let component_template = component.template.as_ref().map(|template| {
+            let build = || {
+                let root = template.get_root();
+                let mut instances = Vec::new();
+                for node_id in root {
+                    let node = template.get_node(&node_id).unwrap();
+                    match node.type_id.get_pax_type() {
+                        pax_manifest::PaxType::If
+                        | pax_manifest::PaxType::Router
+                        | pax_manifest::PaxType::Slot
+                        | pax_manifest::PaxType::Repeat => {
+                            instances.push(self.build_control_flow(type_id, &node_id, None));
+                        }
+                        pax_manifest::PaxType::Comment => continue,
+                        _ => {
+                            instances.push(self.build_template_node(type_id, &node_id, None));
+                        }
                     }
                 }
+                instances
+            };
+            // Share only the definition inside the component. Registries,
+            // defaults, projection and the root list belong to the caller.
+            if share_template && !template.contains_slots() {
+                if let Some(plans) = self.template_plans().and_then(|p| p.component(type_id)) {
+                    return RefCell::new(plans.roots.get_or_init(build).clone());
+                }
             }
-            component_template = Some(RefCell::new(instances));
-        }
+            RefCell::new(build())
+        });
 
         let mut component_self_timeline_properties = BTreeMap::new();
         manifest.merge_component_self_timelines_with_properties(
@@ -2096,7 +2126,21 @@ pub trait DefinitionToInstanceTraverser {
             .get_component_descriptor(containing_component_type_id)
             .unwrap();
 
-        let mut args = self.build_component_args(&node.type_id);
+        // A projected-height route distinguishes the caller, its slot
+        // bridges and the supplied content by definition identity. Keep
+        // every invocation on either side of that boundary independent.
+        let share_template = prior_node.is_none()
+            && self
+                .template_plans()
+                .is_some_and(|plans| plans.share_templates)
+            && containing_template
+                .get_children(node_id)
+                .is_none_or(|c| c.is_empty());
+        let mut args = if share_template {
+            self.build_component_invocation(&node.type_id, true, true)
+        } else {
+            self.build_component_args(&node.type_id)
+        };
         let node_component_descriptor = self.get_component_descriptor(&node.type_id).unwrap();
 
         if let Some(prior_node) = prior_node {

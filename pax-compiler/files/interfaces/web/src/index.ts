@@ -1138,6 +1138,12 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             const retained = presentation.hasRetainedFrame;
             nativePool.observeFrameInputs();
             const fence = presentation.pendingFence;
+            // Only detached, previously submitted work. Recheck live surface layouts
+            // and all publication conditions after any mounting hooks have run.
+            if (refresh && !fromFence && !ordinaryRenderPending && !pendingViewportResize
+                && !retained && !presentation.awaitingPaint && fence !== undefined) {
+                admission?.beforeSealedPublication(fence);
+            }
             const published = fromFence && !ordinaryRenderPending && !pendingViewportResize && !admission?.mounting
                 && chassis.can_prepare_incoming_surface() && nativePool.canDeferSurfaceCapacity()
                 && presentation.tryPublishSubmitted();

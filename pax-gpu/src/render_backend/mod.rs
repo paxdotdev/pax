@@ -249,6 +249,11 @@ pub struct GpuContext {
     texture_pipelines: RefCell<HashMap<VectorPipelineKey, TexturePipelineResources>>,
     image_textures: RefCell<ImageTextureCache>,
     stencil_pipelines: RefCell<HashMap<VectorPipelineKey, StencilPipelineResources>>,
+    capture_pipelines: RefCell<HashMap<VectorPipelineKey, Rc<capture::PipelineResources>>>,
+    #[cfg(feature = "shaders")]
+    effect_compositions: RefCell<HashMap<VectorPipelineKey, Rc<effects::CompositionResources>>>,
+    #[cfg(feature = "3d")]
+    solid_pipelines: RefCell<HashMap<VectorPipelineKey, Rc<solid::PipelineResources>>>,
     #[cfg(feature = "shaders")]
     effect_passes: std::cell::OnceCell<effects::PassPipelines>,
     alpha_mask_resources: Rc<alpha_mask::AlphaMaskResources>,
@@ -504,6 +509,11 @@ impl GpuContext {
             texture_pipelines: RefCell::new(HashMap::new()),
             image_textures: RefCell::new(image_textures),
             stencil_pipelines: RefCell::new(HashMap::new()),
+            capture_pipelines: RefCell::new(HashMap::new()),
+            #[cfg(feature = "shaders")]
+            effect_compositions: RefCell::new(HashMap::new()),
+            #[cfg(feature = "3d")]
+            solid_pipelines: RefCell::new(HashMap::new()),
             #[cfg(feature = "shaders")]
             effect_passes: Default::default(),
             alpha_mask_resources,
@@ -614,6 +624,67 @@ impl GpuContext {
             .borrow_mut()
             .insert(key, resources.clone());
         resources
+    }
+
+    fn capture_pipeline_resources(&self, key: VectorPipelineKey) -> Rc<capture::PipelineResources> {
+        if let Some(resources) = self.capture_pipelines.borrow().get(&key) {
+            return Rc::clone(resources);
+        }
+        let resources = Rc::new(capture::PipelineResources::new(&self.device, key));
+        self.capture_pipelines
+            .borrow_mut()
+            .insert(key, Rc::clone(&resources));
+        resources
+    }
+
+    #[cfg(feature = "shaders")]
+    fn effect_composition_resources(
+        &self,
+        key: VectorPipelineKey,
+    ) -> Rc<effects::CompositionResources> {
+        if let Some(resources) = self.effect_compositions.borrow().get(&key) {
+            return Rc::clone(resources);
+        }
+        let resources = Rc::new(effects::CompositionResources::new(self, key));
+        self.effect_compositions
+            .borrow_mut()
+            .insert(key, Rc::clone(&resources));
+        resources
+    }
+
+    #[cfg(feature = "3d")]
+    fn solid_pipeline_resources(&self, key: VectorPipelineKey) -> Rc<solid::PipelineResources> {
+        if let Some(resources) = self.solid_pipelines.borrow().get(&key) {
+            return Rc::clone(resources);
+        }
+        let resources = Rc::new(solid::PipelineResources::new(
+            &self.device,
+            key.format,
+            key.sample_count,
+        ));
+        self.solid_pipelines
+            .borrow_mut()
+            .insert(key, Rc::clone(&resources));
+        resources
+    }
+
+    /// Prime opaque solids for surface formats and sample counts already seen on this context.
+    /// True means at least one key has a host handle. GPU compilation can still be pending.
+    #[doc(hidden)]
+    pub fn warm_solid_pipelines(&self) -> bool {
+        #[cfg(feature = "3d")]
+        {
+            let keys: Vec<_> = self.stencil_pipelines.borrow().keys().copied().collect();
+            if keys.is_empty() {
+                return false;
+            }
+            for key in keys {
+                self.solid_pipeline_resources(key);
+            }
+            true
+        }
+        #[cfg(not(feature = "3d"))]
+        false
     }
 
     pub(crate) fn submit_command_buffers(&self, command_buffers: CommandBatch) {

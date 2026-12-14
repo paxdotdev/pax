@@ -137,6 +137,63 @@ test('a resting viewport prepares once per published refresh within its remainin
     assert.deepEqual(grants, [1, 0.6, 2, 2], 'scroll retains the full interactive allowance');
 });
 
+test('a missed scroll grant can run once before the next ordinary publication', () => {
+    const run = (mode, expected) => {
+        const grants = [], module = {exports: {}}, document = {hidden: false};
+        let now = 0, pending = false, legal = true;
+        const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+        vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+            module, exports: module.exports, require: () => ({sharedWorkBudget}),
+            performance: {now: () => now}, document, window: new EventTarget(), setTimeout() {},
+            navigator: {scheduling: {isInputPending: () => pending}}, AbortController,
+        });
+        const chassis = {
+            prepare_background_mounting() {}, begin_background_mounting: () => true,
+            supports_early_scroll_mounts: () => mode !== 'disabled',
+            web_submission_complete: fence => fence === 6n, has_pending_properties: () => false,
+            admission_can_continue: () => legal,
+            service_background_mounts(n) { grants.push(n); now += n; return true; },
+        };
+        const a = new module.exports.BackgroundAdmission(chassis, new EventTarget(), () => {}, mode === 'copy');
+        a.begin();
+        a.enableInput();
+        a.observedScroll(17, mode !== 'idle');
+        a.frame(1, now);
+        if (mode === 'spent') sharedWorkBudget.remaining = 0;
+        now = mode === 'served' ? 1 : 9;
+        a.beforeTick(mode === 'no publication' ? undefined : 5n);
+        a.afterTick(2);
+        a.afterSubmission(6n, () => 6n);
+        a.frame(2, now);
+        sharedWorkBudget.remaining = mode === 'limited' ? 0.75 : 4;
+        if (mode === 'intervening') {
+            a.waitingForSubmission();
+            a.frame(3, now);
+        }
+        if (mode === 'late') now += 9;
+        pending = mode === 'input';
+        legal = mode !== 'unsettled';
+        document.hidden = mode === 'hidden';
+        a.beforeSealedPublication(mode === 'other fence' ? 7n : 6n);
+        pending = document.hidden = false;
+        legal = true;
+        a.beforeSealedPublication(6n);
+        if (mode === 'eligible') a.beforeTick(6n);
+        if (mode === 'repair') {
+            // Coverage changed before the native updates could publish.
+            a.frame(3, now);
+            a.afterSubmission(7n, () => 7n);
+            a.frame(4, now);
+            a.beforeTick(7n);
+        }
+        assert.deepEqual(grants, expected, mode);
+    };
+    for (const mode of ['disabled', 'copy', 'idle', 'no publication', 'other fence',
+        'input', 'hidden', 'late', 'unsettled', 'spent']) run(mode, []);
+    for (const mode of ['eligible', 'served', 'intervening', 'repair']) run(mode, [2]);
+    run('limited', [0.75]);
+});
+
 test('drawing needs recent intent and motion on the same revealed desktop scroller', () => {
     let now = 0;
     const module = {exports: {}}, document = new EventTarget();
@@ -282,7 +339,7 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
     const admission = new module.exports.BackgroundAdmission({
         prepare_background_mounting() {}, begin_background_mounting: () => true,
         admission_can_continue: () => legal,
-        service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
+        service_loader_mounts(n, nearbyOnly, beforeExit) { grants.push([n, nearbyOnly, beforeExit]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, 0); admission.prepareLoaderFrame(); };
     prepare(0);
@@ -297,7 +354,7 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
     assert.equal(admission.preparingLoader, true);
     admission.enableInput(); prepare(7);
     assert.equal(admission.preparingLoader, false);
-    assert.deepEqual(grants, [[2, false], [0.8, true]]);
+    assert.deepEqual(grants, [[2, false, false], [0.8, true, false]]);
 });
 
 for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
@@ -314,7 +371,7 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
         prepare_background_mounting() {}, begin_background_mounting: () => true,
         admission_can_continue: () => legal, can_prepare_incoming_surface: () => incoming,
         begin_loader_preparation() { starts++; return limit; },
-        service_loader_mounts(n, nearbyOnly) { grants.push([n, nearbyOnly]); return nearby; },
+        service_loader_mounts(n, nearbyOnly, beforeExit) { grants.push([n, nearbyOnly, beforeExit]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };
     assert.equal(admission.prepareLoaderExit(50), false);
@@ -328,7 +385,7 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
     prepare(4);
     now = 48.5; prepare(5);
     now = 50; prepare(6);
-    assert.deepEqual(grants, [[limit, false], [1.5, false]]);
+    assert.deepEqual(grants, [[limit, false, true], [1.5, false, true]]);
     assert.deepEqual(shared, []);
     assert.equal(admission.prepareLoaderExit(50), false);
     assert.equal(admission.prepareLoaderExit(80), true);
@@ -339,12 +396,12 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
     incoming = false;
     prepare(8);
     assert.deepEqual(shared, [0.8]);
-    assert.deepEqual(grants.at(-1), [0.8, false]);
+    assert.deepEqual(grants.at(-1), [0.8, false, false]);
     incoming = true;
     assert.equal(admission.prepareLoaderHandoff(), true);
     nearby = false;
     prepare(9);
-    assert.deepEqual(grants.at(-1), [0.8, true], 'explicit post-exit headroom still serves nearby mounts');
+    assert.deepEqual(grants.at(-1), [0.8, true, false], 'explicit post-exit headroom still serves nearby mounts');
     assert.equal(admission.prepareLoaderExit(80), false, 'nearby work is complete');
     admission.enableInput(); prepare(10);
     assert.equal(starts, 1, 'the host selects the preparation policy only once');

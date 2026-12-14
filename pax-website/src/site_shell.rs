@@ -78,6 +78,16 @@ pub struct SiteShell {
 }
 
 impl SiteShell {
+    pub fn prepare_nav(&mut self, ctx: &NodeContext) {
+        // The parked clip is the first thing a visitor uncovers on scroll.
+        // Only its immediate wrapper should request the full subtree.
+        if self.has_hero.get() && !self.hide_nav.get() {
+            ctx.set_startup_planner(|_, plan| {
+                plan.require_children(pax_runtime::engine::startup::StartupDemand::complete());
+            });
+        }
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self.advance_nav_light(ctx);
         let top = self.safe_top.local();

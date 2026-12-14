@@ -86,10 +86,12 @@ relationships. This running structure is called the **expanded tree** in
 inspection and runtime code.
 
 One repeated element in a template can produce many nodes in that tree.
-When building a component tree, Pax can reuse the same settings and binding
-definitions for repeated instances of a template. Each instance still
-resolves those bindings in its own scope, so two cards can use the same
-template and respond to different data or local themes.
+When building a component tree, Pax can reuse settings, bindings and the
+node definitions inside a component. For example, a gallery can use the
+same artwork component on many cards. Each card resolves its bindings in
+its own scope and keeps its own state, event handlers and local theme.
+Components that accept slots or receive children keep separate definitions
+for each call site so Pax can track projected content during layout.
 
 A conditional can mount or remove a branch as its condition changes. Slots
 connect supplied content to the place where a component presents it. These

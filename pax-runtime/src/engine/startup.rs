@@ -27,9 +27,49 @@ use std::{
 // inherit the entire page's mount backlog. This is not a per-unit time bound.
 const BACKGROUND_EFFECT_LIMIT: usize = 2048;
 
+// Keep served recipes until input handoff so repeat instances cannot refill the queue.
+#[cfg(all(feature = "shaders", any(target_arch = "wasm32", test)))]
+#[derive(Default)]
+pub(crate) struct LoaderPasses {
+    recipes: Vec<&'static pax_runtime_api::ShaderPass>,
+    next: usize,
+}
+
+#[cfg(all(feature = "shaders", any(target_arch = "wasm32", test)))]
+impl LoaderPasses {
+    pub(crate) fn register(&mut self, recipes: &'static [pax_runtime_api::ShaderPass]) {
+        // Match the maximum pass count of one shader program.
+        const LIMIT: usize = 8;
+        if recipes.len() > LIMIT {
+            return;
+        }
+        for recipe in recipes {
+            if self.recipes.len() == LIMIT {
+                break;
+            }
+            if pax_gpu::render_backend::GpuContext::can_warm_shader_pass(recipe)
+                && !self
+                    .recipes
+                    .iter()
+                    .any(|&known| std::ptr::eq(known, recipe) || known == recipe)
+            {
+                self.recipes.push(recipe);
+            }
+        }
+    }
+
+    fn take_next(&mut self) -> Option<&'static pax_runtime_api::ShaderPass> {
+        let recipe = *self.recipes.get(self.next)?;
+        self.next += 1;
+        Some(recipe)
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Startup {
     pub(super) retain_scroller_layers: bool,
+    #[cfg(all(feature = "shaders", any(target_arch = "wasm32", test)))]
+    pub(crate) loader_passes: Option<LoaderPasses>,
     profile: Option<StartupProfile>,
     // Kept separate while service owns the report, so nested callbacks can record
     // phases without holding a Startup borrow across application code.
@@ -579,6 +619,24 @@ impl PaxEngine {
             .startup
             .borrow_mut()
             .retain_scroller_layers = true;
+    }
+
+    /// Attempt at most one queued shader pass during a host-paid loader grant.
+    #[doc(hidden)]
+    pub fn warm_loader_pass(&self, _gpu: &pax_gpu::render_backend::GpuContext) {
+        #[cfg(all(feature = "shaders", any(target_arch = "wasm32", test)))]
+        {
+            let pass = self
+                .runtime_context
+                .startup
+                .borrow_mut()
+                .loader_passes
+                .as_mut()
+                .and_then(LoaderPasses::take_next);
+            if let Some(pass) = pass {
+                _gpu.warm_shader_pass(pass);
+            }
+        }
     }
 
     pub fn startup_pending(&self) -> bool {
@@ -1522,6 +1580,54 @@ mod tests {
         engine.enable_resumable_startup();
         engine
     }
+
+    #[cfg(feature = "shaders")]
+    #[test]
+    fn loader_passes_skip_cell_layouts_bound_demand_and_release_on_handoff() {
+        use pax_runtime_api::{ShaderInput, ShaderParameter, ShaderParameterType, ShaderPass};
+        const PASS: ShaderPass = ShaderPass {
+            label: "first",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        };
+        static CELL: ShaderPass = ShaderPass {
+            parameters: &[ShaderParameter {
+                name: "spacing",
+                ty: ShaderParameterType::CellSpacing { padding: 1 },
+            }],
+            ..PASS
+        };
+        let engine = new_engine();
+        let ctx = &engine.runtime_context;
+        assert!(ctx.startup.borrow().loader_passes.is_none());
+        ctx.collect_loader_pipelines(true);
+        {
+            let mut state = ctx.startup.borrow_mut();
+            let queue = state.loader_passes.as_mut().unwrap();
+            queue.register(std::slice::from_ref(&CELL));
+            queue.register(&[PASS, PASS]);
+            assert_eq!(queue.take_next(), Some(&PASS));
+            queue.register(&[PASS]);
+            assert!(queue.take_next().is_none());
+            queue.register(&[
+                ShaderPass { label: "b", ..PASS },
+                ShaderPass { label: "c", ..PASS },
+                ShaderPass { label: "d", ..PASS },
+                ShaderPass { label: "e", ..PASS },
+                ShaderPass { label: "f", ..PASS },
+                ShaderPass { label: "g", ..PASS },
+                ShaderPass { label: "h", ..PASS },
+                ShaderPass { label: "i", ..PASS },
+            ]);
+            assert_eq!(queue.recipes.len(), 8);
+            assert_eq!(queue.recipes.last().unwrap().label, "h");
+        }
+        ctx.collect_loader_pipelines(false);
+        assert!(ctx.startup.borrow().loader_passes.is_none());
+    }
+
     fn finish(engine: &mut PaxEngine) {
         for _ in 0..2000 {
             if !engine.startup_pending() {

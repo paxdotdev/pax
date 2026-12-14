@@ -254,6 +254,8 @@ Share optional storage between the incoming and reverse directions.
 
 With `reserve_incoming` enabled, the first moving-ahead tile that fits
 the offscreen allowance follows visible coverage in admission order.
+If it uses at most one sixteenth of that allowance, a second incoming
+tile can share the reservation when both fit. They still draw in rank order.
 On a pause, prefer keeping a prepared neighbor to starting a cold return.
 Prepared returns still win at rest. Capacity limits, overload handling
 and execution order stay the same as in `schedule_surfaces_with_demand`.

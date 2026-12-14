@@ -237,9 +237,10 @@ Central runtime representation of a properties-computable and renderable node.
 An `InstanceNode` sits in between a `pax_compiler::TemplateNodeDefinition`, the
 compile-time `definition` analogue to this `instance`, and [`ExpandedNode`].
 
-There is a 1:1 relationship between `pax_compiler::TemplateNodeDefinition`s and `InstanceNode`s.
-There is a one-to-many relationship between one `InstanceNode` and possibly many variant [`ExpandedNode`]s,
-due to duplication via `for`.
+One template node can back many [`ExpandedNode`]s through a `for` loop
+or multiple calls to the same component. Generated programs can share
+the component's internal definitions across those calls. Keep mutable
+occurrence state on the expanded node or in its attached effects.
 
 `InstanceNode`s are architecturally "type-aware" — they can perform type-specific operations e.g. on the state stored in [`ExpandedNode`], while
 [`ExpandedNode`]s are "type-blind".  The latter store polymorphic data but cannot operate on it without the type-aware assistance of their linked `InstanceNode`.

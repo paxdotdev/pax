@@ -906,6 +906,46 @@ test('GPU copy support alone does not reserve a pending boundary for bitmap fall
     }
 });
 
+test('only a fresh optional bitmap becoming required can shorten a completed repair', () => {
+    for (const kind of ['promoted', 'visible', 'unready', 'optional', 'pending', 'clear',
+        'generation', 'content', 'retired', 'superseded']) {
+        const {canvas, owner, chassis, state, log} = harness();
+        const requests = [];
+        chassis.request_publication_boundary = (...args) => requests.push(args);
+        if (kind !== 'visible') state.required = new Set();
+        owner.receive([{ButtonCreate: {id: 8}}]);
+        if (kind === 'clear') canvas.submitClear();
+        else canvas.submit('held', kind === 'pending' ? new Promise(() => {}) : undefined);
+        assert.ok(owner.settled());
+        state.coverage = 'moved';
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(requests, []);
+        assert.ok(owner.settled());
+        if (kind === 'superseded') canvas.submit('new');
+        if (kind === 'generation') canvas.dataset.surfaceGeneration = '2';
+        if (kind === 'content') canvas.dataset.surfaceContentRevision = '2';
+        if (kind === 'retired') canvas.isConnected = false;
+        state.complete = state.fence;
+        state.coverage = kind === 'unready' ? undefined : 'returned';
+        if (kind !== 'optional') state.required = new Set(['tile']);
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(requests, [[false, kind === 'promoted']], kind);
+        assert.equal(log.some(event => event === 'ButtonCreate' || event === 'input' || event.startsWith('draw')), false);
+        if (kind === 'promoted') {
+            // The opportunity is only a request. The new revision must still
+            // wait for its own fence and publish native content and hits once.
+            state.fence++;
+            assert.ok(owner.settled());
+            assert.equal(owner.publish(), false);
+            assert.deepEqual(log, []);
+            state.complete = state.fence;
+            assert.ok(owner.publish());
+            assert.deepEqual(log, ['ButtonCreate', 'draw held', 'input']);
+        }
+        owner.dispose();
+    }
+});
+
 test('only repeated invalidation of a completed submission asks for a publication boundary', () => {
     const {canvas, owner, chassis, state, log} = harness();
     let requests = 0;
