@@ -32,9 +32,12 @@ to local coverage and distance from their centers. This is an analytic
 effect without a fluid simulation or frame history.
 
 The [pen](src/lettering.rs) walks [paired cubic Bézier curves](src/lettering/strokes.rs)
-in writing order. Each pair defines both sides of a changing stroke. The
-shader subtracts the resulting Path's alpha from the paint, so the substrate
-shows through even when its color changes.
+in writing order. Each pair defines both sides of a changing stroke. The T
+in “Toolkit” sweeps left under “Creative” on a wide canvas. In the three-line
+layout it curls right instead, keeping the figure eight centered. The final
+stroke crosses the T’s tail to finish the flourish. The shader subtracts the
+resulting Path's alpha from the paint, so the substrate shows through even
+when its color changes.
 
 The artwork needs the WGPU renderer and the `shaders` feature enabled by this
 package. Use a separate native heading for accessible text and CPU rendering.

@@ -164,8 +164,9 @@ fn confluence(pt: vec2<f32>, sheet: Paper, t: f32, portrait: bool) -> vec4<f32> 
     } else {
         deposit(&field,sheet,vec2<f32>(-551,-106),vec2<f32>(302,211),t/0.49,cyan,teal,1.0);
         deposit(&field,sheet,vec2<f32>(-280,-118),vec2<f32>(280,207),(t-0.055)/0.46,blue,ink,1.0);
-        deposit(&field,sheet,vec2<f32>(-12,-54),vec2<f32>(283,205),(t-0.14)/0.47,violet,plum,1.0);
-        deposit(&field,sheet,vec2<f32>(302,-48),vec2<f32>(302,232),(t-0.21)/0.55,rose,berry,1.0);
+        // Keep the violet and rose fronts joined above the T's crossbar.
+        deposit(&field,sheet,vec2<f32>(-12,-94),vec2<f32>(283,245),(t-0.14)/0.47,violet,plum,1.0);
+        deposit(&field,sheet,vec2<f32>(302,-73),vec2<f32>(302,257),(t-0.21)/0.55,rose,berry,1.0);
         deposit(&field,sheet,vec2<f32>(596,-48),vec2<f32>(248,221),(t-0.28)/0.51,coral,red,1.0);
         deposit(&field,sheet,vec2<f32>(678,-217),vec2<f32>(105,93),(t-0.36)/0.42,honey,amber,1.0);
         deposit(&field,sheet,vec2<f32>(-463,68),vec2<f32>(255,173),(t-0.16)/0.62,cyan,teal,0.60);

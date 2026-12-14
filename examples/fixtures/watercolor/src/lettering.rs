@@ -1,4 +1,4 @@
-use kurbo::{CubicBez, ParamCurve, ParamCurveArclen, Point};
+use kurbo::{Affine, CubicBez, ParamCurve, ParamCurveArclen, Point};
 use pax_kit::{PathElement, Size};
 
 mod strokes;
@@ -105,6 +105,7 @@ pub(super) struct Pen {
     intro: Word,
     creative: Word,
     toolkit: Word,
+    toolkit_portrait: Word,
 }
 
 impl Pen {
@@ -113,6 +114,7 @@ impl Pen {
             intro: Word::new(strokes::INTRO),
             creative: Word::new(strokes::CREATIVE),
             toolkit: Word::new(strokes::TOOLKIT),
+            toolkit_portrait: Word::new(strokes::TOOLKIT_PORTRAIT),
         }
     }
 
@@ -126,22 +128,41 @@ impl Pen {
         } else {
             (w / 1800.).min(h / 900.)
         };
-        let mut draw = |word: &Word, start: f64, end: f64, cx: f64, cy: f64, y: f64, scale: f64| {
+        let mut draw = |word: &Word, start: f64, end: f64, placement: Affine| {
             word.draw(&mut out, (t - start) / (end - start), |p| {
-                let (x, y) = if portrait {
-                    ((p.x - cx) * scale, (p.y - cy) * scale + y)
-                } else {
-                    ((p.x - 850.) * 0.89, (p.y - 465.) * 0.95 - 62.)
-                };
+                let Point { x, y } = placement * p;
                 (
                     Size::Pixels((w * 0.5 + fit * x).into()),
                     Size::Pixels((h * 0.5 + fit * y).into()),
                 )
             });
         };
-        draw(&self.intro, PEN_STARTS[0], 0.405, 545., 378., -339., 1.26);
-        draw(&self.creative, PEN_STARTS[1], 0.695, 455., 497., -85., 0.82);
-        draw(&self.toolkit, PEN_STARTS[2], 0.977, 1252., 500., 186., 0.83);
+        let (intro, creative, toolkit, last_word) = if portrait {
+            let line = |cx: f64, cy: f64, y, scale| {
+                Affine::translate((0., y)) * Affine::scale(scale) * Affine::translate((-cx, -cy))
+            };
+            (
+                line(545., 378., -339., 1.26),
+                line(455., 497., -85., 0.82),
+                line(1252., 500., 186., 0.83),
+                &self.toolkit_portrait,
+            )
+        } else {
+            // The T's crossbar sits in the overlap of the violet and rose
+            // deposits in wash.wgsl. Leave paint above it when moving this line.
+            let main = Affine::translate((0., -177.))
+                * Affine::scale_non_uniform(0.81, 0.865)
+                * Affine::translate((-850., -390.));
+            // Keep the M joined to the loop of the C while scaling only the main line.
+            let join = main * Point::new(344., 372.);
+            let intro = Affine::translate(join.to_vec2())
+                * Affine::scale_non_uniform(0.89, 0.95)
+                * Affine::translate((-333., -390.));
+            (intro, main, main, &self.toolkit)
+        };
+        draw(&self.intro, PEN_STARTS[0], 0.405, intro);
+        draw(&self.creative, PEN_STARTS[1], 0.695, creative);
+        draw(last_word, PEN_STARTS[2], 0.977, toolkit);
         out
     }
 }
@@ -156,7 +177,7 @@ mod tests {
         // Opposite winding would put the paint back at a crossing, especially
         // where the initial flourish of the M meets the loop of the C.
         let pen = Pen::new();
-        for word in [pen.intro, pen.creative, pen.toolkit] {
+        for word in [pen.intro, pen.creative, pen.toolkit, pen.toolkit_portrait] {
             for stroke in word.strokes {
                 let start = stroke.first().unwrap();
                 let end = stroke.last().unwrap();
@@ -180,10 +201,14 @@ mod tests {
             let half = draw(0.56);
             let intro = draw(0.41);
             let creative = draw(0.70);
+            let flourish = draw(0.95);
             let all = draw(1.);
             assert!(!intro.is_empty());
             assert!(half.starts_with(&intro));
             assert!(creative.len() > half.len());
+            assert!(flourish.starts_with(&creative));
+            assert_ne!(flourish, all);
+            assert_eq!(draw(0.95), flourish);
             assert!(all.starts_with(&creative));
             assert_eq!(draw(0.56), half);
             assert_eq!(draw(1.2), all);
