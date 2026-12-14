@@ -53,6 +53,7 @@ import { EventBlockerUpdatePatch } from "./messages/event-blocker-update-patch";
 import { NavigationPatch } from "./messages/navigation-patch";
 import { navigateBrowser } from "../utils/navigation";
 import { NativeImageUpdatePatch } from "./messages/native-image-update-patch";
+import { NativeVideo, type NativeVideoPatch } from "./native-video";
 import { YoutubeVideoUpdatePatch } from "./messages/youtube-video-update-patch";
 import { SetCursorPatch } from "./messages/set-cursor-patch";
 import { ScreenshotPatch } from "./messages/screenshot-patch";
@@ -99,6 +100,7 @@ export class NativeElementPool {
     private layerCanvasBasisCache = new Map<number, string>();
     layers: RenderLayerManager;
     private nodesLookup = new Map<number, HTMLElement>();
+    private nativeVideos = new Map<number, NativeVideo>();
     private wheelRegions?: WheelRegions;
     private scrollerHosts = new Map<number, ScrollerDomHosts>();
     private scrollerMeasurementStates = new Map<number, ScrollerMeasurementState>();
@@ -294,6 +296,8 @@ export class NativeElementPool {
 
     dispose() {
         this.layers.disposeMaskImages();
+        for (const video of this.nativeVideos.values()) video.dispose();
+        this.nativeVideos.clear();
         this.wheelRegions?.dispose();
         this.wheelRegions = undefined;
         if (this.activePageScrollScrollerId != null) {
@@ -322,11 +326,6 @@ export class NativeElementPool {
         }
 
         this.resizeObserver.disconnect();
-        if (this.pageSnapHost != null) {
-            while (this.pageSnapHost.firstChild) {
-                this.pageSnapHost.removeChild(this.pageSnapHost.firstChild);
-            }
-        }
         if (this.mount != null) {
             this.mount.innerHTML = "";
         }
@@ -410,7 +409,8 @@ export class NativeElementPool {
 
     nativeScrollerForTarget(target: EventTarget | null): number | undefined {
         const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
-        if (!leaf) return;
+        // A gesture over a fixed sibling can also supersede a queued page seek.
+        if (!leaf) return this.activePageScrollScrollerId;
         const id = Number(leaf.getAttribute('pax_id'));
         if (this.nodesLookup.get(id) === leaf) return id;
     }
@@ -632,6 +632,35 @@ export class NativeElementPool {
             parent!.removeChild(oldNode);
             this.forgetNativeElement(id);
         }
+    }
+
+    nativeVideoCreate(patch: AnyCreatePatch) {
+        const {id, parentFrame, renderLayerId} = patch;
+        if (id == null || renderLayerId == null) throw new Error("Missing NativeVideo id or render layer");
+        const leaf: HTMLDivElement = this.objectManager.getFromPool(DIV);
+        leaf.setAttribute("class", NATIVE_LEAF_CLASS);
+        leaf.setAttribute("pax_id", String(id));
+        this.nativeVideos.set(id, new NativeVideo(leaf));
+        this.layers.addElement(leaf, parentFrame, renderLayerId);
+        this.nodesLookup.set(id, leaf);
+    }
+
+    nativeVideoUpdate(patch: NativeVideoPatch) {
+        const video = this.nativeVideos.get(patch.id)!;
+        if (patch.parent_frame !== undefined || patch.z_index != null) {
+            this.applyLeafPlacement(video.leaf, {parentFrame: patch.parent_frame, zIndex: patch.z_index});
+        }
+        updateCommonProps(video.leaf, patch);
+        video.update(patch);
+    }
+
+    nativeVideoDelete(id: number) {
+        const video = this.nativeVideos.get(id);
+        if (!video) return;
+        video.dispose();
+        video.leaf.remove();
+        this.nativeVideos.delete(id);
+        this.forgetNativeElement(id);
     }
 
     youtubeVideoCreate(patch: AnyCreatePatch) {
@@ -1889,6 +1918,8 @@ export class NativeElementPool {
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
         const sample = this.preparationViewport();
         const viewport = edges(sample.bounds);
+        const pageContent = this.activePageScrollScrollerId == null ? undefined
+            : this.scrollerHosts.get(this.activePageScrollScrollerId)?.contentHost;
         // Mixing a live middle scroller with a grandchild's last published
         // bounds can clip the grandchild out of the preparation plan.
         const parents = sample.ios && !sample.pageScroll ? new Map<number, number | undefined>() : undefined;
@@ -1906,7 +1937,7 @@ export class NativeElementPool {
             const width = state.viewportWidth ?? hosts.leaf.clientWidth;
             const height = state.viewportHeight ?? hosts.leaf.clientHeight;
             let clip = this.getIntermediateScrollerClip(hosts,parentId,measure);
-            // Page-delegating WebKit reports document-space presentation bounds.
+            // Delegated pages use document coordinates for viewport, bounds and clips.
             if (clip && sample.pageScroll) {
                 const p = sample.pageScroll;
                 clip = {left:clip.left+p.scrollX, right:clip.right+p.scrollX,
@@ -1931,6 +1962,15 @@ export class NativeElementPool {
             if (projection) {
                 rows[row + 24] = 1;
                 rows.set(projection, row + 25);
+                // The runtime omits delegated scroll from descendants' poses.
+                // Only the page viewport itself and fixed branches still need
+                // a window-to-document translation, applied before division by w.
+                if (sample.pageScroll && !pageContent?.contains(hosts.leaf)) {
+                    for (let i = row + 25; i < row + HOST_ROW_WIDTH; i += 4) {
+                        rows[i] += sample.pageScroll.scrollX * rows[i + 3];
+                        rows[i + 1] += sample.pageScroll.scrollY * rows[i + 3];
+                    }
+                }
             }
             // A view change invalidates motion history. Only observed local scroll deltas predict scrolling.
             geometry.push([parentId,width,height,state.contentWidth,state.contentHeight,...(state.transform ?? [])].join(':'));
@@ -2016,7 +2056,7 @@ export class NativeElementPool {
 
     private preparationViewport(): SurfaceViewport {
         const ios = isIOSWebKitBrowser();
-        if (ios && this.activePageScrollScrollerId != null) {
+        if (this.activePageScrollScrollerId != null) {
             const pageScroll = this.readPageScrollPosition();
             const visible = this.readVisiblePageViewport(pageScroll);
             const left = pageScroll.scrollX + visible.offsetX;
@@ -2501,7 +2541,7 @@ export class NativeElementPool {
             };
         }
         return {
-            width: window.innerWidth ?? root.clientWidth ?? this.mount?.clientWidth ?? 0,
+            width: root.clientWidth || window.innerWidth || this.mount?.clientWidth || 0,
             height: window.innerHeight ?? root.clientHeight ?? this.mount?.clientHeight ?? 0,
             offsetX: 0,
             offsetY: 0,
@@ -2527,6 +2567,7 @@ export class NativeElementPool {
         let approvedScrollY = pageScroll.scrollY;
         if (this.presentedPageScrollY !== approvedScrollY) {
             this.presentedPageScrollY = approvedScrollY;
+            this.layers.updatePageMaskViewport(this.activePageScrollScrollerId, approvedScrollY);
             const y = `${approvedScrollY}px`;
             leaf.style.setProperty('--pax-page-y', y);
             this.mount?.style.setProperty('--pax-page-y', y);
@@ -2587,7 +2628,7 @@ export class NativeElementPool {
         if (active) {
             root.style.overflow = "auto";
             root.style.height = "auto";
-            document.body.style.overflow = "auto";
+            document.body.style.overflow = "visible";
             document.body.style.height = "auto";
             if (this.mount != null) {
                 this.mount.style.overflow = "visible";
@@ -2610,14 +2651,16 @@ export class NativeElementPool {
         }
         this.layers.setRootPageScrollMode(active);
         if (!active) {
+            this.clearPageSnap();
             this.publishedPageViewport = undefined;
             this.presentedPageScrollY = undefined;
             this.mount?.style.removeProperty('--pax-page-y');
         }
     }
 
-    private setLeafPageScrollMode(leaf: HTMLElement, active: boolean) {
+    private setLeafPageScrollMode(scrollerId: number, leaf: HTMLElement, active: boolean) {
         if (active) {
+            if (leaf.dataset.pageScrollDelegated === "true") return;
             leaf.dataset.pageScrollDelegated = "true";
             leaf.style.overflowX = "visible";
             leaf.style.overflowY = "visible";
@@ -2626,6 +2669,7 @@ export class NativeElementPool {
             leaf.style.contain = "layout style";
             leaf.style.willChange = "auto";
         } else if (leaf.dataset.pageScrollDelegated === "true") {
+            this.layers.updatePageMaskViewport(scrollerId, undefined);
             delete leaf.dataset.pageScrollDelegated;
             leaf.style.removeProperty('--pax-page-y');
             leaf.style.removeProperty('--pax-page-height');
@@ -2647,7 +2691,7 @@ export class NativeElementPool {
     ) {
         if (active) leaf.style.setProperty('--pax-page-height', `${Math.max(viewportHeight, contentHeight)}px`);
         if (state.delegatesToPageScroll === active && this.activePageScrollScrollerId === (active ? scrollerId : undefined)) {
-            this.setLeafPageScrollMode(leaf, active);
+            this.setLeafPageScrollMode(scrollerId, leaf, active);
             if (active) {
                 this.setDocumentPageScrollMode(
                     true,
@@ -2671,7 +2715,7 @@ export class NativeElementPool {
                 let previousState = this.scrollerMeasurementStates.get(this.activePageScrollScrollerId);
                 if (previousLeaf != null && previousState != null) {
                     previousState.delegatesToPageScroll = false;
-                    this.setLeafPageScrollMode(previousLeaf, false);
+                    this.setLeafPageScrollMode(this.activePageScrollScrollerId, previousLeaf, false);
                 }
             }
             let activationScroll = this.pageScrollActivationPosition(approvedScrollX, approvedScrollY, state);
@@ -2708,7 +2752,7 @@ export class NativeElementPool {
         }
 
         state.delegatesToPageScroll = active;
-        this.setLeafPageScrollMode(leaf, active);
+        this.setLeafPageScrollMode(scrollerId, leaf, active);
         this.activateScrollerMeasurement(scrollerId);
     }
 
@@ -2759,14 +2803,9 @@ export class NativeElementPool {
                 this.pageSnapOwnerScrollerId = scrollerId;
             }
         } else {
-            this.applyPageScrollSnapType("none");
             this.applyScrollSnapType(leaf, snapType);
-            if (this.pageSnapHost != null && this.pageSnapOwnerScrollerId === scrollerId) {
-                while (this.pageSnapHost.firstChild) {
-                    this.pageSnapHost.removeChild(this.pageSnapHost.firstChild);
-                }
-                this.pageSnapOwnerScrollerId = undefined;
-            }
+            // A nested Scroller's own snap settings are independent of the page.
+            if (this.pageSnapOwnerScrollerId === scrollerId) this.clearPageSnap();
         }
         if (snapHostChanged && targetHost !== snapHost) {
             this.renderSnapMarkers(snapHost, [], []);
@@ -2784,6 +2823,13 @@ export class NativeElementPool {
         }
         target.style.scrollSnapType = snapType;
         target.style.scrollSnapStop = "always";
+    }
+
+    private clearPageSnap() {
+        if (this.pageSnapOwnerScrollerId == null) return;
+        this.applyPageScrollSnapType("none");
+        this.pageSnapHost?.replaceChildren();
+        this.pageSnapOwnerScrollerId = undefined;
     }
 
     private applyPageScrollSnapType(snapType: string) {
@@ -2842,24 +2888,22 @@ export class NativeElementPool {
         patch: ScrollerUpdate,
         state: ScrollerMeasurementState,
     ) {
-        if (!this.allowPageScroll || !isIOSWebKitBrowser()) {
+        if (!this.allowPageScroll || !state.isRootScroller) {
             return false;
         }
-        if (!state.isRootScroller) {
+        if ((patch.contentLayerId ?? state.contentLayerId) == null || !(patch.clipContent ?? state.clipContent)) {
             return false;
         }
-        if ((patch.contentLayerId ?? state.contentLayerId) == null) {
-            return false;
-        }
-        let shouldClip = patch.clipContent ?? state.clipContent;
-        if (shouldClip == null) {
-            return false;
-        }
-        if (!shouldClip) {
+        // The document has a rectangular viewport and an unshifted scroll origin.
+        // Preserve element clipping and local coordinates for other scroll surfaces.
+        if ((patch.borderRadius ?? state.borderRadius ?? 0) > 0
+            || (patch.contentOriginX ?? state.contentOriginX ?? 0) !== 0
+            || (patch.contentOriginY ?? state.contentOriginY ?? 0) !== 0) {
             return false;
         }
         let transform = patch.transform ?? state.transform;
-        if (!isViewportAnchoredTransform(transform)) {
+        if (!isViewportAnchoredTransform(transform)
+            || !isViewportPlane(patch.presentationProjection ?? state.presentationProjection)) {
             return false;
         }
         let viewportWidth = patch.sizeX ?? state.viewportWidth;
@@ -2874,23 +2918,36 @@ export class NativeElementPool {
         ) {
             return false;
         }
-        if (contentWidth > viewportWidth + 0.5) {
-            // Defer to the scroller when horizontal overflow is involved.
+        // Compare each patch with the layout it was produced for. A classic
+        // scrollbar can narrow the document before the next ResizeObserver.
+        const layout = this.layoutViewport;
+        const targetWidth = state.delegatesToPageScroll && layout ? layout.width
+            : document.documentElement.clientWidth || window.innerWidth || this.mount?.clientWidth || 0;
+        const limit = state.pageWidthLimit;
+        if (limit && window.innerWidth === limit.windowWidth
+            && (limit.fixedViewport ? viewportWidth : contentWidth) > limit.clientWidth + 0.5) {
+            // Releasing the page restores the gutter's width. Don't immediately
+            // acquire it again for the same oversized pane and oscillate forever.
+            return false;
+        }
+        state.pageWidthLimit = undefined;
+        const fixedViewport = viewportWidth > targetWidth && !nearlyEqual(viewportWidth, targetWidth);
+        if (contentWidth > viewportWidth + 0.5 || fixedViewport) {
+            if (state.delegatesToPageScroll && targetWidth < window.innerWidth) {
+                state.pageWidthLimit = {windowWidth: window.innerWidth, clientWidth: targetWidth, fixedViewport};
+            }
             return false;
         }
         if (contentHeight <= viewportHeight + 0.5) {
             // No vertical scroll area to delegate.
             return false;
         }
-        let root = document.documentElement;
-        let targetWidth = window.innerWidth ?? root.clientWidth ?? this.mount?.clientWidth ?? 0;
         // The engine intentionally retains its layout height during a toolbar-only
         // resize. Comparing its root Scroller to the live innerHeight here would
         // disqualify the current owner mid-swipe and reset the document to zero.
         // Initial acquisition still requires the Scroller to fill the window.
-        const layout = this.layoutViewport;
-        let targetHeight = state.delegatesToPageScroll && layout && nearlyEqual(layout.width, targetWidth)
-            ? layout.height : window.innerHeight ?? root.clientHeight ?? this.mount?.clientHeight ?? 0;
+        const targetHeight = state.delegatesToPageScroll && layout && isIOSWebKitBrowser()
+            ? layout.height : window.innerHeight ?? document.documentElement.clientHeight ?? this.mount?.clientHeight ?? 0;
         return nearlyEqual(viewportWidth, targetWidth) && nearlyEqual(viewportHeight, targetHeight);
     }
 
@@ -3231,6 +3288,8 @@ export class NativeElementPool {
                 || initial.scrollX == null || initial.scrollY == null) return;
             patch = initial;
         }
+        // Omission retains the previous parent. An explicit null returns to the root.
+        if (state && patch.parentFrame !== undefined) state.isRootScroller = patch.parentFrame == null;
         const delegateToPageScroll = state != null && this.shouldDelegateToPageScroll(leaf, patch, state);
         const switchingScrollOwner = state && !state.awaitingInitialConfiguration
             && !!state.delegatesToPageScroll !== delegateToPageScroll;
@@ -3415,6 +3474,7 @@ export class NativeElementPool {
         }
         if (patch.borderRadius != null) {
             leaf.style.borderRadius = `${patch.borderRadius}px`;
+            if (state) state.borderRadius = patch.borderRadius;
         }
 
         // Snap/clamp can leave the browser at its last reported offset even when
@@ -3551,12 +3611,7 @@ export class NativeElementPool {
         if (state?.delegatesToPageScroll) {
             this.setPageScrollDelegation(id, oldNode, state, false, 0, 0, 0, 0, 0);
         }
-        if (this.pageSnapOwnerScrollerId === id && this.pageSnapHost != null) {
-            while (this.pageSnapHost.firstChild) {
-                this.pageSnapHost.removeChild(this.pageSnapHost.firstChild);
-            }
-            this.pageSnapOwnerScrollerId = undefined;
-        }
+        if (this.pageSnapOwnerScrollerId === id) this.clearPageSnap();
         this.scrollerMeasurementStates.delete(id);
         this.pendingScrollerUpdates.delete(id);
         this.presentationRecords.delete(id);
@@ -5190,6 +5245,7 @@ type ScrollerMeasurementState = {
     isRootScroller: boolean;
     delegatesToPageScroll: boolean;
     snapHostDelegatesToPageScroll: boolean;
+    pageWidthLimit?: {windowWidth: number; clientWidth: number; fixedViewport: boolean};
     // `ScrollerUpdate` messages only include contentLayerId when it changes, but root page-scroll
     // delegation also needs the last engine-approved viewport/content metrics across later
     // scroll-only deltas.
@@ -5199,6 +5255,7 @@ type ScrollerMeasurementState = {
     contentWidth?: number;
     contentHeight?: number;
     clipContent?: boolean;
+    borderRadius?: number;
     transform: number[];
     presentationProjection?: number[];
     lastMeasuredScrollX: number;
@@ -5324,12 +5381,24 @@ function isTranslatedScroller(state?: ScrollerMeasurementState) {
         && Number.isFinite(t[4]) && Number.isFinite(t[5]);
 }
 
+// A perspective camera can still map the z=0 plane exactly to the viewport.
+// Reject foreshortening before comparing the normalized plane to identity.
+function isViewportPlane(projection?: number[]) {
+    if (!projection?.length) return true;
+    const w = projection[15];
+    if (projection.length !== 16 || !(w > 0) || projection[3] !== 0 || projection[7] !== 0) return false;
+    return isViewportAnchoredTransform([projection[0] / w, projection[1] / w, projection[4] / w,
+        projection[5] / w, projection[12] / w, projection[13] / w]);
+}
+
 function isViewportAnchoredTransform(transform: number[]) {
-    return transform.length >= 6
-        && nearlyEqual(transform[0], 1)
-        && nearlyEqual(transform[1], 0)
-        && nearlyEqual(transform[2], 0)
-        && nearlyEqual(transform[3], 1)
+    // Only translation is measured in pixels. A pixel tolerance on scale or
+    // shear would admit even a rotated or half-size scroller.
+    return transform?.length === 6
+        && nearlyEqual(transform[0], 1, 1e-6)
+        && nearlyEqual(transform[1], 0, 1e-6)
+        && nearlyEqual(transform[2], 0, 1e-6)
+        && nearlyEqual(transform[3], 1, 1e-6)
         && nearlyEqual(transform[4], 0)
         && nearlyEqual(transform[5], 0);
 }

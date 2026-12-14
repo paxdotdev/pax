@@ -15,7 +15,7 @@ title = "Pax — Build user interfaces"
 # The prepared hero starts its animation clock as the loader exits.
 loader_exit = "first_viewport"
 background_color = "#000000"
-server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/paxflix", "/calculator", "/oscilloscope"]
+server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/apps/rust", "/paxflix", "/calculator", "/oscilloscope"]
 title = "Pax — Build user interfaces"
 favicon = "assets/branding/pax-favicon.ico"
 site_name = "Pax"

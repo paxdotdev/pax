@@ -1,44 +1,55 @@
 <LightFrame width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
+    // White lettering stays legible over the wood in both themes. The source
+    // viewer and its paper still use the reader's chosen theme.
+    <ImportSettings><SiteTheme light_mode={@gpu && !self.reduced_motion ? false : self.light_mode} /></ImportSettings>
     <AmbientLight intensity=1 color=WHITE/>
     <Group id=authoring_content y=0px anchor_y=0% width=100% autosize=true autosize_x=false autosize_y=true>
-        ///@reader.ignore
-        <BookSpread width=100% height=100% layout_role=LayoutRole::Breakout
-            animate={@gpu && !self.reduced_motion} light_mode={self.light_mode} scroll_y={self.scroll_y}>
-            // Express a local Z scale with the available X rotation and Y scale.
-            // This keeps the cube's 3D face ordering inside a few pixels of paper.
-            <Group x=50% y=50% width=100% height=100% z={@gpu ? 4px : 0px} rotate_x={@gpu ? 90deg : 0deg}>
-                <Group x=50% y=50% width=100% height=100% scale_y={@gpu ? 1% : 100%}>
-                    <Group x=50% y=50% width=100% height=100% rotate_x={@gpu ? -90deg : 0deg}>
-                        <IncrementCube width=100% height=100% count=bind:self.cube_count/>
-                    </Group>
-                </Group>
-            </Group>
-            <Group width=100% height=100%>
-                <Button class="site_button_outline_label" x={100% - 12px} y=14px anchor_x=100% width=116px height=40px
-                    color={SiteTheme::ink(self.light_mode)} hover_color={SiteTheme::raised(self.light_mode)} corner_radius=20
-                    outline={paint: {SiteTheme::rule(self.light_mode)}, width: 1px} @button_click=self.expand_source>Expand source</Button>
-                <ExampleSourceViewer width=100% height=100% title={BookSpread::reading_width(@viewport.width, @viewport.height) < 324 ? "Source" : "Increment Cube"} sources={self.sources} selected_source=bind:self.selected_source
-                    show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode} open=true show_close_tab=false/>
-            </Group>
-        </BookSpread>
         <Stacker width=100% autosize=true gutter=0px
             sizes={AuthoringSection::content_sizes(@viewport.width, @viewport.height, @gpu && !self.reduced_motion, self.reading_margin)}>
             <Group width=100% height=100%/>
             <Group id=authoring_intro width=100% autosize=true
-                z={@gpu ? (BookSpread::backdrop_z(@viewport.width, @viewport.height))px : 0px}>
+                z={@gpu && !self.reduced_motion ? (BookSpread::foreground_z(@viewport.width, @viewport.height) + 1)px : 0px}>
                 <Stacker class="authoring_copy" autosize=true gutter=24px>
                     ///@reader.h2
                     <Text class="editorial_title" width=100%>A declarative language for interactive graphics</Text>
                     <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
                     <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
                 </Stacker>
+                if @gpu && !self.reduced_motion {
+                    // Follow the last line, including rewraps, with a soft shadow on the library.
+                    <Rectangle y={(-self.reading_margin)px} width=100% height={100% + (self.reading_margin * 2.6)px}
+                        layout_role=LayoutRole::Breakout _raycastable=false fill=@gradient {
+                            linear: {start: [50%,0%] end: [50%,100%]}
+                            0%: rgba(0,0,0,0) 18%: rgba(0,0,0,136) 71%: rgba(0,0,0,154) 100%: rgba(0,0,0,0)
+                        }/>
+                }
             </Group>
-            // Count the space below the last line of Manrope toward the visible margin.
+            // Leave room to see the binding before the pages open.
             <Group width=100% height=100%/>
             <Group id=cube_stage width=100% height=100%/>
         </Stacker>
     </Group>
+    ///@reader.ignore
+    <BookSpread width=100% height=100% layout_role=LayoutRole::Breakout
+        animate={@gpu && !self.reduced_motion} light_mode={self.light_mode} scroll_y={self.scroll_y}>
+        // Express a local Z scale with the available X rotation and Y scale.
+        // This keeps the cube's 3D face ordering inside a few pixels of paper.
+        <Group x=50% y=50% width=100% height=100% z={@gpu ? 4px : 0px} rotate_x={@gpu ? 90deg : 0deg}>
+            <Group x=50% y=50% width=100% height=100% scale_y={@gpu ? 1% : 100%}>
+                <Group x=50% y=50% width=100% height=100% rotate_x={@gpu ? -90deg : 0deg}>
+                    <IncrementCube width=100% height=100% count=bind:self.cube_count/>
+                </Group>
+            </Group>
+        </Group>
+        <Group width=100% height=100%>
+            <Button class="site_button_outline_label" x={100% - 12px} y=14px anchor_x=100% width=116px height=40px
+                color={SiteTheme::ink(@gpu && !self.reduced_motion ? false : self.light_mode)}
+                hover_color={SiteTheme::raised(@gpu && !self.reduced_motion ? false : self.light_mode)} corner_radius=20
+                outline={paint: {SiteTheme::rule(@gpu && !self.reduced_motion ? false : self.light_mode)}, width: 1px} @button_click=self.expand_source>Expand source</Button>
+            <ExampleSourceViewer width=100% height=100% title={BookSpread::reading_width(@viewport.width, @viewport.height) < 324 ? "Source" : "Increment Cube"} sources={self.sources} selected_source=bind:self.selected_source
+                show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode} open=true show_close_tab=false/>
+        </Group>
+    </BookSpread>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
     <Rectangle class="site_ink" width=100% height=100% z={@gpu ? (BookSpread::backdrop_z(@viewport.width, @viewport.height) - 1)px : 0px} _raycastable=false/>
 </LightFrame>

@@ -3,7 +3,7 @@ use crate::drawing::rectangle::{Rectangle, RectangleInstance};
 use crate::forms::{
     button::*, checkbox::*, dropdown::*, photo_picker::*, radio_list::*, slider::*, textbox::*,
 };
-use crate::media::{native_image::*, youtube_video::*};
+use crate::media::{native_image::*, native_video::*, youtube_video::*};
 use pax_message::NativeMessage;
 use pax_runtime::api::pax_value::ToFromPaxAny;
 use pax_runtime::api::{CommonProperties, NativeLiquidGlassScope, Platform, Size, OS};
@@ -750,6 +750,12 @@ native_geometry_test!(
     NativeImageUpdate
 );
 native_geometry_test!(
+    native_video_follows_inherited_geometry,
+    NativeVideoInstance,
+    NativeVideo,
+    NativeVideoUpdate
+);
+native_geometry_test!(
     video_follows_inherited_geometry,
     YoutubeVideoInstance,
     YoutubeVideo,
@@ -815,6 +821,92 @@ native_geometry_test!(
     ScrollerHost,
     ScrollerUpdate
 );
+
+#[test]
+fn native_video_scrubbing_preserves_the_source_and_releases_playback() {
+    let context = Rc::new(crate::test_support::runtime_context_with_target(
+        (320., 240.),
+        Platform::Web,
+        OS::Mac,
+    ));
+    let _graph = context.property_graph.enter();
+    let props = NativeVideo::default();
+    props.url.set("assets/clip.mp4".into());
+    props.poster.set("assets/poster.jpg".into());
+    props.fit.set(crate::ImageFit::Paint);
+    props.autoplay.set(true);
+    props.muted.set(true);
+    props.looping.set(true);
+    let video = NativeVideoInstance::instantiate(args(props.clone(), child_common()));
+    let mut root_args = args(Group::default(), CommonProperties::default());
+    root_args.component_template = Some(RefCell::new(vec![video]));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &context);
+    root.recurse_update(&context);
+    let id = root.children.get()[0].id.to_u32();
+    let messages = || {
+        context.drain_node_effects();
+        context.take_native_messages()
+    };
+    let initial = messages();
+    assert!(initial.iter().any(|m| matches!(m,
+        NativeMessage::NativeVideoCreate(p) if p.id == id)));
+    let first = initial
+        .iter()
+        .find_map(|m| match m {
+            NativeMessage::NativeVideoUpdate(p) if p.id == id => Some(p),
+            _ => None,
+        })
+        .expect("initial video patch");
+    assert_eq!(first.url.as_deref(), Some("assets/clip.mp4"));
+    assert_eq!(first.poster.as_deref(), Some("assets/poster.jpg"));
+    assert_eq!(first.fit, Some("cover"));
+    assert_eq!(first.autoplay, Some(true));
+    assert_eq!(first.muted, Some(true));
+    assert_eq!(first.looping, Some(true));
+    assert_eq!(first.controls, Some(false));
+    assert_eq!(first.time, Some(-1.));
+
+    let update = || {
+        let mut changes = messages().into_iter().filter_map(|m| match m {
+            NativeMessage::NativeVideoUpdate(p) if p.id == id => Some(p),
+            _ => None,
+        });
+        let patch = changes.next();
+        assert!(changes.next().is_none());
+        patch
+    };
+    for (input, expected) in [
+        (Some(1.25), 1.25),
+        (Some(-0.1), 0.),
+        (Some(2.), 2.),
+        (Some(f64::NAN), 0.),
+        (None, -1.),
+    ] {
+        props.time.set(input);
+        let patch = update().expect("changed seek time");
+        assert_eq!(patch.time, Some(expected));
+        assert!(patch.url.is_none() && patch.poster.is_none() && patch.transform.is_none());
+        props.time.set(input);
+        assert!(update().is_none());
+    }
+    props.time.set(Some(0.5));
+    props.poster.set(String::new());
+    props.controls.set(true);
+    let patch = update().unwrap();
+    assert_eq!(patch.poster.as_deref(), Some(""));
+    assert_eq!(patch.controls, Some(true));
+    assert_eq!(patch.time, Some(0.5));
+    assert!(patch.url.is_none());
+    props.url.set("assets/next.mp4".into());
+    let patch = update().unwrap();
+    assert_eq!(patch.url.as_deref(), Some("assets/next.mp4"));
+    assert!(patch.time.is_none());
+    root.recurse_unmount(&context);
+    assert!(messages().iter().any(|m| matches!(m,
+        NativeMessage::NativeVideoDelete(deleted) if *deleted == id)));
+    props.time.set(Some(3.));
+    assert!(update().is_none());
+}
 
 #[test]
 fn glass_group_follows_inherited_geometry() {

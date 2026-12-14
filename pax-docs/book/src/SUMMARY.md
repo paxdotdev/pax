@@ -119,6 +119,7 @@
     - [media](api/pax-std/media.md)
       - [media::image](api/pax-std/media/image.md)
       - [media::native_image](api/pax-std/media/native_image.md)
+      - [media::native_video](api/pax-std/media/native_video.md)
       - [media::youtube_video](api/pax-std/media/youtube_video.md)
     - [reference](api/pax-std/reference.md)
       - [reference::button_rim](api/pax-std/reference/button_rim.md)

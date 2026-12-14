@@ -64,6 +64,15 @@ async function openStage(browser, address, height) {
             await document.fonts.ready;
             await Promise.all([...document.images].filter(i => i.src && !i.complete).map(i => i.decode()));
         });
+        // A Pax receipt marks the requested seek. The browser still needs to
+        // decode it, especially after a reverse jump between keyframes.
+        if (scene === 'devices' && !url.searchParams.has('screens') && frame < 222) {
+            await page.waitForFunction(f => {
+                const videos = [...document.querySelectorAll('video')];
+                return videos.length === 4 && videos.every(video => !video.seeking &&
+                    video.readyState >= 2 && Math.abs(video.currentTime - f / 60) < 0.001);
+            }, frame, {timeout: 15000});
+        }
         await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
         const {data} = await cdp.send('Page.captureScreenshot', {format: 'png', optimizeForSpeed: true});
         const bytes = Buffer.from(data, 'base64');

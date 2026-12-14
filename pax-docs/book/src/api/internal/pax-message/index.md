@@ -941,6 +941,59 @@ Type: `u64`
 
 ---
 
+### `NativeVideoPatch`
+Changes to a Web video element. A scrub may send just the id and time.
+
+#### Properties
+##### `id`
+Type: `u32`
+
+##### `parent_frame`
+Type: `Option`<`Option`<`u32`>>
+
+##### `z_index`
+Type: `Option`<`i32`>
+
+##### `transform`
+Type: `Option`<`Vec`<`f64`>>
+
+##### `size_x`
+Type: `Option`<`f64`>
+
+##### `size_y`
+Type: `Option`<`f64`>
+
+##### `opacity`
+Type: `Option`<`f64`>
+
+##### `url`
+Type: `Option`<`String`>
+
+##### `poster`
+Type: `Option`<`String`>
+
+##### `fit`
+Type: `Option`<&'`static` `str`>
+
+##### `autoplay`
+Type: `Option`<`bool`>
+
+##### `muted`
+Type: `Option`<`bool`>
+
+##### `looping`
+Type: `Option`<`bool`>
+
+##### `controls`
+Type: `Option`<`bool`>
+
+##### `time`
+Type: `Option`<`f64`>
+
+Nonnegative seconds hold a frame. -1 releases playback to the browser.
+
+---
+
 ### `NavigationPatch`
 Request for the chassis to navigate to a URL.
 
@@ -1172,6 +1225,11 @@ Request to capture a screenshot from the chassis.
 #### Properties
 ##### `id`
 Type: `u32`
+
+##### `thumbnail`
+Type: `bool`
+
+A best-effort preview of the presented viewport for the project browser.
 
 ##### `scale`
 Type: `Option`<`f64`>
@@ -1961,6 +2019,9 @@ Messages emitted by the runtime to create, update, delete, or configure native/c
 ##### `NativeImageCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
 ##### `NativeImageUpdate`([`NativeImagePatch`](../../../api/internal/pax-message/index.md#nativeimagepatch))
 ##### `NativeImageDelete`(`u32`)
+##### `NativeVideoCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
+##### `NativeVideoUpdate`([`NativeVideoPatch`](../../../api/internal/pax-message/index.md#nativevideopatch))
+##### `NativeVideoDelete`(`u32`)
 ##### `YoutubeVideoCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
 ##### `YoutubeVideoUpdate`([`YoutubeVideoPatch`](../../../api/internal/pax-message/index.md#youtubevideopatch))
 ##### `YoutubeVideoDelete`(`u32`)

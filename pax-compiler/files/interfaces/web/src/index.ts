@@ -73,7 +73,7 @@ export interface WebInitOptions {
     startupData?: Uint8Array;
     /** Canonical runnable root, e.g. "crate::App"; optional for a single root. */
     entry?: string;
-    /** Standalone pages may delegate the root scroller to browser page scrolling. */
+    /** Let a full-viewport vertical root Scroller use the document. Enabled by the standalone page, off for embeds. */
     pageScroll?: boolean;
     /** Opt into page history/title ownership. Embedded regions default to false. */
     documentRouting?: boolean;
@@ -805,8 +805,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
         let mountElement = mount as HTMLElement;
         let rect = mountElement.getBoundingClientRect();
         let width = rect.width;
-        // A delegated mount is as tall as the entire article. On a real width
-        // change (e.g. rotation), never send that document height as a viewport.
+        // A delegated mount is as tall as the article, even after a window resize.
         let height = nativePool.hasActivePageScrollDelegation() ? window.innerHeight : rect.height;
         return { width, height };
     };
@@ -818,6 +817,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
         if (!Number.isFinite(width) || !Number.isFinite(height) || width < 0 || height < 0) return;
         if (
             nativePool.hasActivePageScrollDelegation()
+            && isIOSWebKitBrowser()
             && Math.abs(width - lastViewportWidth) <= 0.5
             && Math.abs(height - lastViewportHeight) > 0.5
         ) {
@@ -1442,6 +1442,14 @@ function processMessage(unwrapped_msg: any, chassis: PaxChassisWeb, objectManage
     }else if (unwrapped_msg["NativeImageDelete"]) {
         let msg = unwrapped_msg["NativeImageDelete"];
         nativePool.nativeImageDelete(msg)
+    } else if (unwrapped_msg["NativeVideoCreate"]) {
+        const patch: AnyCreatePatch = objectManager.getFromPool(ANY_CREATE_PATCH);
+        patch.fromPatch(unwrapped_msg["NativeVideoCreate"]);
+        nativePool.nativeVideoCreate(patch);
+    } else if (unwrapped_msg["NativeVideoUpdate"]) {
+        nativePool.nativeVideoUpdate(unwrapped_msg["NativeVideoUpdate"]);
+    } else if (unwrapped_msg["NativeVideoDelete"] !== undefined) {
+        nativePool.nativeVideoDelete(unwrapped_msg["NativeVideoDelete"]);
     }else if(unwrapped_msg["YoutubeVideoCreate"]) {
         let msg = unwrapped_msg["YoutubeVideoCreate"]
         let patch: AnyCreatePatch = objectManager.getFromPool(ANY_CREATE_PATCH);

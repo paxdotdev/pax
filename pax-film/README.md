@@ -1,6 +1,12 @@
 # Pax for Rust
 
-This Pax project renders a silent 16:9 film. The Web preview and capture use the same templates, camera and 60 fps timeline. Use a WebGPU-capable browser for Sateen and Radiance.
+This Pax project renders a silent 16:9 film. The Web preview and capture use the same templates, camera and 60 fps timeline. Use a WebGPU-capable browser for the library light, Sateen and Radiance.
+
+## Scrollable app
+
+[pax.dev/apps/rust](https://pax.dev/apps/rust) opens in scroll mode with the opening mark already visible at frame 84. Scroll up to see the flag unfurl. In portrait the app adds a chapter label and a **Sideways** button for a larger view without changing the device orientation. Turning the device preserves the scroll position. **Explore Pax** stays available throughout, and the large **Visit pax.dev** on the last screen also leads to the main site.
+
+The small closing credit reads “This video is a recording of a Pax app:  pax.dev/apps/rust” and links back to the scrollable app. Use `?play=through` to play the film without the navigation overlay.
 
 ## Preview
 
@@ -13,11 +19,13 @@ cargo build -p pax-cli
 target/debug/pax-cli run --bg --path pax-film
 ```
 
-Open the printed local URL with `?play=through` to watch all six scenes in order (57.5 seconds). The preview cuts directly between scenes. Use `?scene=art&play=through` to pick up after Compose and watch the last 14 seconds.
+Open the printed local URL with `?play=through` to watch all six scenes in order (54.5 seconds). The preview cuts directly between scenes. Use `?scene=art&play=through` to pick up after Compose and watch the last 11 seconds.
 
-Use `?play=scroll` to scrub the full film with a wheel or trackpad. Add a scene and local frame to choose a starting point, for example `?play=scroll&scene=book&frame=320`. You can still scroll back to the opening. Clicking the cube changes its value without restarting the film. The film leaves keyboard input to the browser and controls in this mode.
+Use `?play=scroll` to scrub the full film with a wheel, trackpad, touch gesture or the browser scrollbar. Add a scene and local frame to choose a starting point, for example `?play=scroll&scene=book&frame=320`. You can still scroll back to the opening. Try clicking the cube, selecting the word “text” or editing the survey field. The film leaves keyboard input to the browser and controls in this mode.
 
-The stage stays in a fixed `Overlay`. A separate full-window `Scroller` supplies five logical pixels of travel per frame, or 300 pixels per second of film. The viewport height is added to the pane height so resizing preserves the playhead. The preview maps the bound position directly to a frame, including during momentum and reverse scrolling. On desktop Chrome the scroll container can intercept input intended for a native control or selectable text. Use the individual scene previews to review those elements.
+The stage stays fixed beside an empty full-window `Scroller` so the same perspective camera applies during scrolling and capture. An `Overlay` holds navigation, chapter labels and the scroll hint. The browser document has five logical pixels of travel per frame, or 300 pixels per second of film. The viewport height is added to the pane height so resizing preserves the playhead. The preview maps the bound position directly to a frame, including during momentum and reverse scrolling. An `EventBlocker` covers only the Paxflix tablet so its lists follow the recorded gestures while your scrolling continues to drive the film.
+
+With Chrome and Playwright installed as described under [Capture](#capture), run `node pax-film/check-scroll.cjs URL` against the preview to check text selection, form editing, wheel input, phone rotation, navigation and seeking in both directions.
 
 For individual review, use the queries below. The opening is the default. Each scene starts at its own frame zero and stops on its last frame. Click the stage to replay and give it keyboard focus. Space pauses or resumes. The left and right arrows step one frame and pause. Home and End select the first and last frame of the requested range.
 
@@ -28,7 +36,7 @@ For individual review, use the queries below. The opening is the default. Each s
 | One codebase. | `?scene=devices` | 480 | 8 |
 | Compose | `?scene=compose` | 1500 | 25 |
 | Let software be art | `?scene=art` | 330 | 5.5 |
-| Made in Pax | `?scene=close` | 510 | 8.5 |
+| Visit pax.dev | `?scene=close` | 330 | 5.5 |
 
 Use `?scene=compose&frame=495` to start paused at the layout adjustment. The pen places anchors at frames 24, 48 and 72. Jump to 108 for the extrusion, 189 for native text, 660 for the two control styles, 870 for the stacked words, 1080 for the bouncing dots and 1260 for the modular terrain display.
 
@@ -54,15 +62,40 @@ Capture warms the scene with two samples. By default it checks reproducibility a
 
 Any seek mismatch fails verification. For a diagnostic clip, set `PAX_REVIEW=1` instead of `PAX_VERIFY_ALL`. This retains up to three reference PNGs in memory, reports the differing pixel count and peak RGB channel difference, finishes encoding and still exits with an error on a mismatch. Use the default or full check for exact comparison.
 
+### Device recordings
+
+The four background screens are silent 30 fps H.264 recordings with a keyframe every five frames. The computer shows the Art chapter starting at frame 60. The phones show Calculator and the Redo card flip, and the wide display shows the LED Oscilloscope. The device frames, camera and foreground Paxflix tablet stay live. Each `NativeVideo` seeks to the device scene's local frame divided by 60, in seconds. Capture waits for those seeks. In a browser a quick scroll can skip intermediate frames as the decoder catches up. The four clips unmount at frame 222.
+
+To refresh these assets, run the following with a local preview and an empty output directory. Review the clips before replacing the existing MP4s and posters. The homepage uses the same files through `pax-website/assets/devices`.
+
+```sh
+source ~/.zshrc
+nvm use
+node pax-film/capture-screens.cjs URL /tmp/film-screens
+```
+
+## Web release
+
+Build and prepare a local package from the checkout root. Choose a new output directory each time.
+
+```sh
+target/debug/pax-cli build --path pax-film --target web --libdev --release
+python3 -B pax-film/publish.py /tmp/film-site
+```
+
+Serve the output directory with HTTP byte ranges enabled and check `/apps/rust/` with `check-scroll.cjs`. The public build uses bundled Manrope for live titles in place of the locally installed capture face. For an authorized production release, the same packaging command with a fresh directory and `--publish` uses the `pax` AWS profile. It uploads versioned assets under `www.pax.dev/apps/rust/`, switches the index last and refreshes only the app entry URLs. The homepage deploys separately.
+
 ## Artwork
 
 The animated Pax mark, Radiance and Sateen come from `pax-std`.
 
-The book uses the circuit-board fixture's Pax mark and the Increment Cube's Great Vibes face. The template shows its NumberCube binding and the increment handler with its parameters folded. The timeline stages the taps and count changes so the viewer can seek.
+The book uses the circuit-board fixture's Pax mark and the Increment Cube's Great Vibes face. On the GPU, `LibraryLight` casts warm light across the shelf and draws drifting dust from the local film frame. Compare book frames 0, 20 and 36 to see volume XII emerge from the beam. The two code blocks show the NumberCube binding and the increment handler with its parameters folded. The timeline stages the taps and count changes so the viewer can seek.
 
-Devices embeds Book and Calculator and uses the LED Oscilloscope display model and knobs. The card flip adapts Redo's cosine turn. The tablet shows six shelves from the Paxflix catalog. At frames 226 and 311, native Pax Scrollers replay vertical and horizontal scroll positions sampled from Chrome touch flicks, including momentum after release. The samples are retimed to whole frames and scaled to land on the chosen shelf and film.
+The tablet shows six shelves from the Paxflix catalog. At frames 226 and 311, native Pax Scrollers replay vertical and horizontal scroll positions sampled from Chrome touch flicks, including momentum after release. The samples are retimed to whole frames and scaled to land on the chosen shelf and film.
 
 Compose uses selectable text alongside an animated selection highlight. The questionnaire stages changes to a Textbox, Dropdown, Checkbox and Button. Its save confirmation is part of the film. The generator's sliders set the frequencies of two sine waves in a one-second plot. The buttons switch the output between their sum and difference. The same signal sets the terrain profile, with the contour fills and legend sharing a ten-color scale.
+
+In Compose, the dots exchange places over “animations” before “modular,” moves from the generator into the terrain title. In the final scene, the period from “Art.” lands in the web address. The recording credit appears underneath at frame 132.
 
 The masks and extrusions use fixed outlines. To regenerate them on macOS, activate the two FF Real faces and the macOS fonts named in `trace.swift`. Run from the checkout root and compare the output before replacing artwork. The kinetic animation depends on the contour order of the letters.
 

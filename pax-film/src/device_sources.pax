@@ -1,0 +1,45 @@
+// A flat 1920 × 1080 recording plate. The three crops share one clock.
+<Frame width=390px height=844px>
+    <Calculator width=100% height=100% embedded=true disable_keyboard=true curve=bind:self.arc/>
+</Frame>
+<Frame x=390px width=390px height=888px>
+    <Text class="redo" y=60px>FRENCH</Text>
+    <Text class="redo" y=94px>Les usages</Text>
+    <Rectangle x=28px y=147px width=110px height=3px fill=rgb(58,107,91)/>
+    // Compress the card's depth into the plane of the handset.
+    <Group x=50% y=400px width=0px height=0px rotate_x=90deg>
+        <Group width=0px height=0px scale_y={(@viewport.height / 1080 * 3)%}>
+            <Group width=0px height=0px rotate_x=-90deg>
+                <Group anchor=50% width=340px height=445px rotate_y={(self.angle)deg} z={(self.depth)px}>
+                    <Text class="redo" y=22px>{self.darkness >= 0.5 ? "ENGLISH / B" : "FRENCH / A"}</Text>
+                    <Text y=50% width=100% height=92px style={
+                        font: "Helvetica" font_size: 36px
+                        fill: {self.darkness >= 0.5 ? rgb(241,243,247) : rgb(36,40,46)}
+                        align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center
+                    }>{self.darkness >= 0.5 ? "Hello…" : "Bonjour…"}</Text>
+                    <Rectangle width=100% height=100% corner_radius=32
+                        fill={self.darkness >= 0.5 ? rgb(36,41,50) : rgb(250,251,253)}
+                        stroke={paint:rgb(171,190,201),width:2px}/>
+                </Group>
+            </Group>
+        </Group>
+    </Group>
+    <Text class="redo" y=644px>Open lesson</Text>
+    <Text class="redo" y=719px>Flip</Text>
+    <Text class="redo" y=788px>Type your answer</Text>
+    <Rectangle x=24px y=780px width=342px height=56px fill=TRANSPARENT corner_radius=28 stroke={paint:rgba(148,157,175,120),width:1px}/>
+    <Rectangle width=100% height=100% fill=rgb(11,13,17) opacity={self.darkness}/>
+    <Rectangle width=100% height=100% fill=rgb(243,244,247)/>
+</Frame>
+<FilmScope x=780px width=1140px height=436px frame={self.frame}/>
+
+@settings {
+    @mount: mount
+    @pre_render: on_pre_render
+    .redo {
+        width: 100% height: 40px
+        style: {font:"Helvetica" font_size:18px
+            fill:{self.darkness >= 0.5 ? rgb(159,167,179) : rgb(105,116,129)}
+            align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center}
+    }
+}

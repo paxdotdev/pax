@@ -42,8 +42,44 @@ function harness() {
     const manager = new module.exports.RenderLayerManager({});
     const parent = new Element('div');
     manager.effects.attach(parent);
-    return {effects: manager.effects, parent};
+    return {manager, effects: manager.effects, parent};
 }
+
+test('a document scroller keeps viewport-sized SVG coverage and fixed cutouts across scrolls', () => {
+    const {manager, effects, parent} = harness();
+    const rect = 'M10,0H110V60H10Z';
+    const update = (id, clips) => effects.updateMask(id, [{path: rect, clips}], 320, 210);
+    update(23, [rect]);
+    update(24, []);
+    const mask = parent.querySelector('#pax-native-mask-23');
+    const nested = parent.querySelector('#pax-native-mask-24');
+    const [backdrop, clipped] = mask.children;
+    manager.updatePageMaskViewport(23, 450);
+    const page = mask.children[0];
+    assert.equal(mask.getAttribute('height'), '210');
+    assert.equal(mask.getAttribute('y'), '450');
+    assert.equal(page.getAttribute('transform'), 'translate(0 450)');
+    assert.deepEqual(page.children, [backdrop, clipped]);
+    assert.equal(nested.getAttribute('y'), '0');
+    assert.equal(nested.children[0].tag, 'rect');
+
+    update(23, []);
+    manager.updatePageMaskViewport(23, 75.5);
+    assert.equal(mask.children[0], page);
+    assert.equal(page.children[1].tag, 'path');
+    assert.equal(mask.getAttribute('y'), '75.5');
+    assert.equal(page.getAttribute('transform'), 'translate(0 75.5)');
+
+    effects.updateMask(23, [], 0, 0);
+    manager.updatePageMaskViewport(23, 1000);
+    update(23, [rect]);
+    const restored = parent.querySelector('#pax-native-mask-23');
+    assert.equal(restored.getAttribute('y'), '1000');
+    assert.equal(restored.children[0].getAttribute('transform'), 'translate(0 1000)');
+    manager.updatePageMaskViewport(23, undefined);
+    assert.equal(restored.getAttribute('y'), '0');
+    assert.equal(restored.children[0].getAttribute('transform'), 'translate(0 0)');
+});
 
 test('native mask clips retain empty intersections and recover on subsequent motion frames', () => {
     const {effects, parent} = harness();

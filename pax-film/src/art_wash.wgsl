@@ -117,7 +117,7 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     deposit(&field,sheet,vec2<f32>(813,738),vec2<f32>(373,169),(t-62.0)/233.0,pink,raspberry,1.0);
     deposit(&field,sheet,vec2<f32>(1151,708),vec2<f32>(252,174),(t-57.0)/243.0,yellow,amber,1.0);
     deposit(&field,sheet,vec2<f32>(1366,683),vec2<f32>(228,200),(t-66.0)/206.0,yellow,amber,1.0);
-    // The last drops continue wicking while the flourish is being scrubbed.
+    // The last drops continue wicking as the title fades.
     deposit(&field,sheet,vec2<f32>(188,380),vec2<f32>(150,204),(t-103.0)/322.0,cyan,blue,0.84);
     deposit(&field,sheet,vec2<f32>(614,727),vec2<f32>(195,202),(t-117.0)/314.0,pink,raspberry,0.86);
     deposit(&field,sheet,vec2<f32>(1440,333),vec2<f32>(166,195),(t-158.0)/264.0,yellow,amber,0.87);

@@ -6,7 +6,7 @@ const BOOK: Range<u32> = OPENING.end..OPENING.end + 7 * FPS;
 const DEVICES: Range<u32> = BOOK.end..BOOK.end + 8 * FPS;
 const COMPOSE: Range<u32> = DEVICES.end..DEVICES.end + 25 * FPS;
 const ART: Range<u32> = COMPOSE.end..COMPOSE.end + 11 * FPS / 2;
-const CLOSE: Range<u32> = ART.end..ART.end + 17 * FPS / 2;
+const CLOSE: Range<u32> = ART.end..ART.end + 11 * FPS / 2;
 
 // Keep the same film position when a resize changes the viewport height.
 const PX_PER_FRAME: f64 = 5.0;
@@ -29,6 +29,7 @@ pub struct Playback {
     frame: u32,
     playing_from: Option<(u128, u32)>,
     scrolling: bool,
+    pub record_screens: bool,
     #[cfg(target_arch = "wasm32")]
     capture: Option<web_sys::Element>,
 }
@@ -48,6 +49,12 @@ impl Playback {
     pub fn scroll_start(&self) -> Option<f64> {
         self.scrolling
             .then_some(f64::from(self.frame) * PX_PER_FRAME)
+    }
+
+    pub fn chapter_number(y: f64) -> String {
+        let frame = (y.clamp(0.0, SCROLL_TRAVEL) / PX_PER_FRAME).round() as u32;
+        let index = SCENES.partition_point(|(_, range)| range.end <= frame);
+        format!("{:02}  /  {:02}", index + 1, SCENES.len())
     }
 
     pub fn scroll_scene(y: f64) -> (&'static str, u32) {
@@ -71,6 +78,7 @@ impl Playback {
             range,
             playing_from: None,
             scrolling: false,
+            record_screens: false,
             #[cfg(target_arch = "wasm32")]
             capture: None,
         }
@@ -89,6 +97,11 @@ impl Playback {
         self.controlled().then(|| self.frame - self.range.start)
     }
 
+    #[cfg(any(target_arch = "wasm32", test))]
+    fn public_path(path: &str) -> bool {
+        matches!(path, "/apps/rust" | "/apps/rust/" | "/apps/rust/index.html")
+    }
+
     pub fn start(now: u128) -> Self {
         let mut player = Self::default();
         #[cfg(target_arch = "wasm32")]
@@ -99,10 +112,16 @@ impl Playback {
             .unwrap();
             // Capture always addresses one scene, even when given a play-through URL.
             let capture = query.has("capture");
+            let path = window.location().pathname().unwrap_or_default();
             let play = query.get("play");
+            let landing = Self::public_path(&path)
+                && play.is_none()
+                && !query.has("scene")
+                && !query.has("frame");
+            let scrolling = landing || play.as_deref() == Some("scroll");
             player = Self::preview(
                 &query.get("scene").unwrap_or_default(),
-                !capture && matches!(play.as_deref(), Some("through" | "scroll")),
+                !capture && (scrolling || play.as_deref() == Some("through")),
             );
             if capture {
                 let root = window.document().unwrap().document_element().unwrap();
@@ -112,10 +131,18 @@ impl Playback {
                     .unwrap();
                 root.set_attribute("data-film-frames", &player.range.len().to_string())
                     .unwrap();
+                player.record_screens = player.current_scene().0 == "devices"
+                    && query.get("screens").as_deref() == Some("1");
                 player.capture = Some(root);
                 return player;
             }
-            player.scrolling = play.as_deref() == Some("scroll");
+            player.scrolling = scrolling;
+            if landing {
+                // Park on the glint with the title legible. Scrolling back
+                // still reaches the first frame of the flag unfurling.
+                player.seek(84);
+                return player;
+            }
             if let Some(frame) = query.get("frame").and_then(|s| s.parse().ok()) {
                 player.seek(player.range.start.saturating_add(frame));
                 return player;
@@ -248,7 +275,18 @@ mod tests {
     }
 
     #[test]
+    fn public_entries_default_to_scroll_without_changing_local_previews() {
+        for path in ["/apps/rust", "/apps/rust/", "/apps/rust/index.html"] {
+            assert!(Playback::public_path(path));
+        }
+        assert!(!Playback::public_path("/"));
+        assert!(!Playback::public_path("/apps/rustic"));
+    }
+
+    #[test]
     fn scroll_seeks_both_ways_and_clamps_elastic_overscroll() {
+        assert_eq!(Playback::chapter_number(-120.), "01  /  06");
+        assert_eq!(Playback::chapter_number(SCROLL_TRAVEL + 120.), "06  /  06");
         assert_eq!(Playback::scroll_scene(-120.), ("opening", 0));
         assert_eq!(
             Playback::scroll_scene(SCROLL_TRAVEL + 120.),

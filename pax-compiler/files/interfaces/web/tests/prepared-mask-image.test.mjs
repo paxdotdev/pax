@@ -271,7 +271,7 @@ test('host disposal cancels mask preparation before detaching its mount', async 
         uninstallPageScrollActivityListeners() {}, setDocumentPageScrollMode() {},
         invalidateSurfaceHostObservation() {},
     });
-    for (const name of ['canvases', 'admittedPlans', 'layerCanvasPlanCache', 'nodesLookup', 'textStates',
+    for (const name of ['canvases', 'admittedPlans', 'layerCanvasPlanCache', 'nodesLookup', 'nativeVideos', 'textStates',
         'pendingTextPresentation', 'scrollerHosts', 'scrollerMeasurementStates', 'presentationRecords',
         'pendingScrollerUpdates']) pool[name] = new Map();
     manager.updateElementMask(element, 9, entries(), 100, 100);

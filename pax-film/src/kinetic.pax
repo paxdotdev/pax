@@ -1,4 +1,4 @@
-if self.frame > 7 {
+if self.frame > 6 {
     <InkDot x={(self.ink_x)px} y={(self.ink_y)px} anchor=50%
         width={(self.size / self.stretch)px} height={(self.size * self.stretch)px}
         rotate={(self.tilt)deg}
@@ -6,10 +6,10 @@ if self.frame > 7 {
         ink={self.frame < 148 ? rgb(0,229,255) : rgb(255,17,140)}
         amount={self.exchange} angle={self.frame < 148 ? 0 : 136}/>
 }
-if self.frame > 25 && self.frame < 167 {
+if self.frame > 25 && self.frame < 166 {
     <Ellipse x={(self.ivory_x)px} y={(self.ivory_y)px} anchor=50%
         width={(self.ivory_size / self.ivory_stretch)px} height={(self.ivory_size * self.ivory_stretch)px}
-        fill=rgb(252,249,242)/>
+        rotate={(self.ivory_tilt)deg} fill=rgb(252,249,242)/>
 }
 <Path width=100% height=100% elements={self.word} fill=rgb(252,249,242)/>
 
@@ -17,58 +17,83 @@ if self.frame > 25 && self.frame < 167 {
     @mount: mount
 }
 
-// Two separate ballistic arcs. Squashing stretches the opposite axis by the
-// reciprocal amount so neither dot loses mass as it leaves a stem.
+// Each flight pairs constant horizontal speed with a parabolic rise and fall.
+// The stems and crossbar in kinetic.rs meet the compressed dots at the impacts.
 @timeline kinetic {
     playhead: {self.frame}
     duration: 180
     loop: false
     self {
         ink_x: {
-            0: 514, Hold, 54: 514, InQuad, 59: 506, Linear, 82: 1087,
-            InOutQuad, 87: 1098, Linear, 99: 1210, Hold, 179: 1210
+            0: 442, Hold, 6: 442, Linear, 18: 514, OutQuad, 21: 521,
+            InOutQuad, 29: 514, Hold, 41: 514, InOutQuad, 46: 526,
+            InOutQuad, 52: 495, InQuad, 55: 526, Linear, 79: 1086,
+            OutQuad, 82: 1099, Linear, 94: 1209, OutQuad, 97: 1220,
+            InOutQuad, 105: 1210
         }
         ink_y: {
-            0: 300, Hold, 9: 300, InQuad, 20: 488, OutQuad, 25: 459, InOutQuad, 31: 470,
-            Hold, 41: 470, InOutQuad, 56: 529, OutQuad, 60: 468, OutQuad, 71: 322,
-            InQuad, 82: 487, OutQuad, 86: 531, InQuad, 89: 457,
-            OutQuad, 93: 402, InQuad, 99: 471, OutQuad, 102: 507, OutQuad, 107: 452,
-            InQuad, 112: 476, InOutQuad, 118: 470, Hold, 160: 470, OutQuad, 164: 454,
-            InQuad, 175: 855, OutQuad, 177: 843, InQuad, 179: 850
+            0: 272, Hold, 6: 272, InQuad, 18: 482, OutQuad, 21: 547,
+            OutQuad, 27: 418, InQuad, 33: 482, OutQuad, 37: 470, Hold,
+            41: 470, OutQuad, 46: 440, InQuad, 52: 577, InQuad, 55: 441,
+            OutQuad, 67: 264, InQuad, 79: 467, OutQuad, 82: 555,
+            InQuad, 85: 439, OutQuad, 90: 353, InQuad, 94: 401,
+            OutQuad, 96: 472, InQuad, 100: 553, OutQuad, 106: 424,
+            InQuad, 111: 491, OutQuad, 115: 461, InQuad, 118: 470,
+            Hold, 153: 470, InQuad, 158: 522, OutQuad, 164: 411,
+            InQuad, 174: 850, OutQuad, 175: 860, OutQuad, 177: 838, InQuad, 179: 850
         }
         size: {
-            0: 0, Hold, 7: 0, OutQuad, 13: 64, Hold, 57: 64, OutQuad, 73: 93,
-            InOutQuad, 85: 100, InOutQuad, 99: 64
+            0: 0, Hold, 6: 0, OutQuad, 12: 64, Hold, 55: 64, OutQuad, 69: 94,
+            InOutQuad, 82: 100, InOutQuad, 94: 64
         }
         stretch: {
-            0: 1, Hold, 11: 1, InQuad, 18: 1.24, OutQuad, 21: 0.78,
-            InOutQuad, 26: 1.09, InOutQuad, 31: 1, Hold, 44: 1,
-            InQuad, 56: 0.72, OutQuad, 62: 1.32, InOutQuad, 71: 1,
-            InQuad, 81: 1.25, OutQuad, 85: 0.73, InQuad, 90: 1.18, OutQuad, 94: 1,
-            InQuad, 98: 1.14, OutQuad, 102: 0.78, InOutQuad, 107: 1.06, InOutQuad, 113: 1,
-            Hold, 164: 1, InQuad, 173: 1.3, OutQuad, 175: 0.79, OutQuad, 179: 1
+            0: 1, Hold, 10: 1, InQuad, 18: 1.3, OutQuad, 21: 0.62,
+            OutQuad, 24: 1.22, InOutQuad, 27: 1, InQuad, 32: 1.12, OutQuad,
+            34: 0.88, InOutQuad, 37: 1, Hold, 46: 1, InQuad, 52: 0.62,
+            InQuad, 55: 1.42, OutQuad, 67: 1, InQuad, 79: 1.36, OutQuad,
+            82: 0.63, InQuad, 85: 1.32, OutQuad, 90: 1, InQuad, 94: 1.18,
+            OutQuad, 96: 0.7, OutQuad, 98: 1.13, InQuad, 100: 0.64,
+            OutQuad, 103: 1.24, InOutQuad, 106: 1, InQuad, 110: 1.13,
+            OutQuad, 112: 0.83, InOutQuad, 116: 1, Hold, 153: 1, InQuad,
+            158: 0.69, OutQuad, 161: 1.27, InOutQuad, 164: 1, InQuad, 173: 1.48,
+            OutQuad, 175: 0.64, OutQuad, 177: 1.09, InOutQuad, 179: 1
         }
         tilt: {
-            0: 0, Hold, 57: 0, OutQuad, 63: 49, InOutQuad, 72: 0, InQuad, 79: -34,
-            OutQuad, 84: 0, OutQuad, 90: 28, InOutQuad, 96: -14, OutQuad, 101: 0
+            0: -21, Hold, 16: -21, OutQuad, 20: 0, Hold, 52: 0,
+            InQuad, 55: 36, OutQuad, 62: 62, InOutQuad, 72: -58,
+            InQuad, 79: -30, OutQuad, 82: 0, InQuad, 85: 21, InOutQuad,
+            93: -18, OutQuad, 96: 0
         }
         exchange: {
-            0: 0, Hold, 79: 0, OutQuad, 83: 0.43, InQuad, 85: 0.32, OutQuad, 92: 1,
-            Hold, 148: 0, Hold, 170: 0, OutQuad, 174: 0.38, InQuad, 175: 0.3, OutQuad, 179: 1
+            0: 0, Hold, 79: 0, OutQuad, 82: 0.5, InQuad, 84: 0.36, OutQuad, 90: 1,
+            Hold, 148: 0, Hold, 170: 0, OutQuad, 174: 0.42, InQuad, 175: 0.32, OutQuad, 179: 1
         }
-        ivory_x: { 0: 1210, Hold, 97: 1210, Linear, 137: 514 }
+        ivory_x: {
+            0: 1210, Hold, 80: 1210, InOutQuad, 84: 1226, InOutQuad, 89: 1219,
+            InOutQuad, 94: 1210, InQuad, 96: 1184, Linear, 97: 1151,
+            Linear, 123: 514, OutQuad, 126: 507, InOutQuad, 134: 514
+        }
         ivory_y: {
-            0: 506, Hold, 25: 506, OutQuad, 32: 462, InOutQuad, 37: 470,
-            Hold, 94: 470, InQuad, 97: 455, OutQuad, 116: 297, InQuad, 137: 497,
-            OutQuad, 142: 458, InOutQuad, 147: 470, Hold, 159: 470, InQuad, 169: 673
+            0: 545, Hold, 25: 545, OutQuad, 31: 423, InQuad, 36: 477,
+            OutQuad, 39: 470, Hold, 80: 470, InOutQuad, 84: 489, OutQuad,
+            89: 427, InQuad, 94: 470, OutQuad, 96: 511,
+            Linear, 97: 475, OutQuad, 110: 264, InQuad, 123: 482,
+            OutQuad, 126: 547, OutQuad, 132: 435, InQuad, 137: 478,
+            OutQuad, 140: 470, Hold, 155: 470, OutQuad, 159: 438, InQuad, 166: 684
         }
         ivory_size: {
             0: 0, Hold, 25: 0, OutQuad, 31: 68, InOutQuad, 37: 64,
-            Hold, 159: 64, InQuad, 167: 0
+            Hold, 160: 64, InQuad, 166: 0
         }
         ivory_stretch: {
-            0: 1, Hold, 95: 1, OutQuad, 100: 1.15, InOutQuad, 115: 1,
-            InQuad, 134: 1.19, OutQuad, 138: 0.77, InOutQuad, 142: 1.08, InOutQuad, 147: 1
+            0: 1, Hold, 94: 1, OutQuad, 96: 0.68, OutQuad, 99: 1.36,
+            OutQuad, 110: 1, InQuad, 123: 1.36, OutQuad, 126: 0.64,
+            OutQuad, 129: 1.22, InOutQuad, 132: 1, InQuad, 136: 1.1,
+            OutQuad, 138: 0.87, InOutQuad, 140: 1, Hold, 159: 1, InQuad, 165: 1.48
+        }
+        ivory_tilt: {
+            0: 0, Hold, 96: 0, OutQuad, 99: -42, OutQuad, 106: -65,
+            InOutQuad, 115: 62, InQuad, 123: 33, OutQuad, 126: 0
         }
     }
 }

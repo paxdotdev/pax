@@ -49,6 +49,7 @@ function harness(ios = false, delegated = false) {
         chassis: {interrupt: m => feedback.push(JSON.parse(JSON.stringify(m.ScrollerPosition)))},
         layers: {
             removeElementMask() {},
+            updatePageMaskViewport() {},
             addElement: leaf => root.appendChild(leaf), registerParentFrameHost() {},
             registerScrollerIslandHosts: () => false, unregisterScrollerIslandHosts: () => false,
             unregisterParentFrameHost() {}, claimLayerForScrollerIsland: () => false,

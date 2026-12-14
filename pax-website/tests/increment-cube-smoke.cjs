@@ -16,6 +16,12 @@ async function scrollToCube(page, prompt, animated) {
                 && r.top >= 0 && r.bottom + 75 < innerHeight;
         }));
         if (readable && box?.width && box.y > 0 && box.y + box.height < height) return box;
+        // On a first visit the tab can land before the cube's native prompt
+        // mounts. Keep the spread in view and remeasure both before tapping.
+        if (animated && readable && !box?.width) {
+            await prompt.waitFor({state: 'visible', timeout: 6000});
+            continue;
+        }
         // An already-open spread can arrive before its native tab strip mounts.
         // Hold the cube in the top half until the source is ready for input.
         const delta = !animated && box?.width
@@ -90,6 +96,12 @@ async function verifyBookSource(page, renderer) {
     const pageOffset = () => outer.evaluate(e => e.scrollTop + window.scrollY);
     const homeY = await pageOffset();
     const view = await inner.boundingBox();
+    // The printed area sits 12px inside the cover, or 13px after rotation.
+    const {width, height} = page.viewportSize();
+    const stacked = width < 900 && width < height;
+    const edge = stacked ? 13 : (width < 900 ? 24 : width * 0.06) + 12;
+    assert(Math.abs(width - view.x - view.width - edge) < 2, 'source follows the outer cover');
+    if (stacked) assert(Math.abs(view.x - edge) < 2, 'stacked book uses both viewport edges');
     const visibleBottom = Math.min(view.y + view.height, page.viewportSize().height);
     assert(visibleBottom > view.y);
     await page.mouse.move(view.x + view.width / 2, (view.y + visibleBottom) / 2);

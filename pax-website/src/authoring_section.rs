@@ -23,14 +23,27 @@ pub(crate) const HEIGHT_SOURCE: &str = "authoring_content";
 
 #[helpers]
 impl AuthoringSection {
-    pub fn content_sizes(width: f64, height: f64, animate: bool, reading_margin: f64) -> Vec<Option<Size>> {
+    pub fn content_sizes(
+        width: f64,
+        height: f64,
+        animate: bool,
+        reading_margin: f64,
+    ) -> Vec<Option<Size>> {
         let px = |value: f64| Some(Size::Pixels(value.max(0.0).into()));
         // Only the copy needs intrinsic measurement. Reserve the book's space
         // before its live pages mount, including in the flat presentation.
         vec![
-            px(if animate { BookSpread::shelf_height(width, height) } else { 16.0 }),
+            px(if animate {
+                (height * 0.1).clamp(60., 108.)
+            } else {
+                16.0
+            }),
             None,
-            px(reading_margin - if width < 760.0 { 5.0 } else { 1.0 }),
+            px(if animate {
+                BookSpread::opening_gap(width, height)
+            } else {
+                reading_margin - if width < 760.0 { 5.0 } else { 1.0 }
+            }),
             px(BookSpread::reading_height(width, height)),
         ]
     }

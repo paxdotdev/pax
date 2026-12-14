@@ -1,40 +1,36 @@
-// One touch controls the flourish, leaving the independent pigment clock running.
-<InkDot x={(self.dot_x)px} y={(self.dot_y)px} anchor=50%
-    width={(self.diameter)px} height={(self.diameter)px}
-    base={self.frame < 76 ? BLACK : (self.frame < 211 ? rgb(255,232,0) : rgb(0,229,255))}
-    ink={self.frame < 76 ? rgb(255,232,0) : (self.frame < 211 ? rgb(0,229,255) : rgb(255,17,140))}
-    angle={self.frame < 76 ? -90 : (self.frame < 211 ? 0 : 136)} amount={self.exchange}/>
-if self.frame < 99 {
-    <Ellipse x={(self.dot_x)px} y={(self.dot_y)px} anchor=50% opacity={self.rail}
-        width={(self.diameter + 9)px} height={(self.diameter + 9)px} fill=rgb(20,16,20)/>
-    <Group x=1380px y=711px anchor_x=0% anchor_y=50% height=8px
-        width={(self.rail * 288)px} opacity={self.rail}>
-        <Rectangle width=100% height=100% corner_radius=4 fill=rgb(26,20,26)/>
-        <Rectangle x=50% y=50% width={100% + 4px} height=12px corner_radius=6 fill=rgba(255,255,255,132)/>
-    </Group>
-    <Group width=100% height=100% opacity={self.wash}>
-        <Art width=100% height=100% frame={330 + self.frame} flourish={self.flourish}/>
-    </Group>
+// The period in “Art.” lands between “pax” and “dev”.
+<InkDot id=period anchor=50% base=rgb(19,17,20) ink=rgb(255,17,140) angle=136
+    width={(self.diameter / self.stretch)px} height={(self.diameter * self.stretch)px}/>
+if self.frame < 24 {
+    <Art id=wash width=100% height=100% frame={330 + self.frame}/>
 }
-if self.frame >= 82 && self.frame < 259 {
-    <Text x=222px y={(433 + (1 - self.proof) * 30)px} width=1510px height=214px
-        opacity={self.proof} style={
-            font: {family: "Real Head Pro", weight: 400}
-            font_size: 120px fill: rgb(252,249,242)
-            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Left
-        }>This video was made in Pax</Text>
+<Text id=license width=100% height=144px style={
+    font: {family: "Real Head Pro", weight: 400}
+    font_size: 86px fill: rgb(252,249,242)
+    align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center
+}>Free and open source.</Text>
+if self.frame >= 56 {
+    <Link x=250px y=425px width=1420px height=360px url="https://pax.dev/" target=Target::Current/>
 }
-if self.frame >= 241 {
-    <Group width=100% height=100% opacity={self.address}
-        y={((1 - self.address) * 28)px}>
-        <Text width=100% y=288px height=144px style={
-            font: {family: "Real Head Pro", weight: 400}
-            font_size: 86px fill: rgb(252,249,242)
-            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center
-        }>Free and open source.</Text>
-        <Text class="destination" x=268px width=926px>Visit pax</Text>
-        <Text class="destination" x=1252px width=450px>dev</Text>
-    </Group>
+<Group id=address width=100% height=100%>
+    <Text x=268px width=926px y=425px height=360px style={
+        font: {family: "Real Head Pro", weight: 400}
+        font_size: 250px fill: rgb(252,249,242)
+        align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Right
+    }>Visit pax</Text>
+    <Text x=1252px width=450px y=425px height=360px style={
+        font: {family: "Real Head Pro", weight: 400}
+        font_size: 250px fill: rgb(252,249,242)
+        align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Left
+    }>dev</Text>
+</Group>
+if self.frame >= 132 {
+    <Link x=340px y=797px width=1240px height=80px url="https://pax.dev/apps/rust" target=Target::Current/>
+    <Text id=note width=100% y=797px height=80px style={
+        font: {family: "Real Head Pro", weight: 400}
+        font_size: 44px fill: rgb(200,196,190)
+        align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center
+    }>This video is a recording of a Pax app:  pax.dev/apps/rust</Text>
 }
 <LightFrame width=100% height=100%>
     <Sateen width=100% height=100% body_color=rgb(19,17,20) spacing=290.0
@@ -46,33 +42,33 @@ if self.frame >= 241 {
     <LightSource shape=LightShape::Strip x=12% y=38% anchor=50%
         width=960px height=1px rotate=-55deg z=440px intensity=2.6 radius=1700px color=rgb(255,248,239)/>
 </LightFrame>
-@settings {
-    .destination {
-        y: 425px height: 360px
-        style: TextStyle {
-            font: {family: "Real Head Pro", weight: 400}
-            font_size: 250px fill: rgb(252,249,242)
-            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Left
-        }
-    }
-}
 @timeline close {
     playhead: {self.frame}
-    duration: 510
+    duration: 330
     loop: false
     self {
-        flourish: {0: 1, Hold, 14: 1, InOutQuad, 42: 0, Hold, 50: 0, OutQuad, 76: 1}
-        rail: {0: 0, OutQuad, 13: 1, Hold, 74: 1, InQuad, 87: 0}
-        wash: {0: 1, Hold, 78: 1, InQuad, 91: 0}
-        proof: {0: 0, Hold, 92: 0, OutQuad, 107: 1, Hold, 229: 1, InQuad, 242: 0}
-        address: {0: 0, Hold, 243: 0, OutQuad, 266: 1}
-        dot_x: {0: 1380, OutQuad, 13: 1668, Hold, 17: 1668, InOutQuad, 42: 1406, Hold, 50: 1406, OutQuad, 76: 1668,
-            InOutQuad, 87: 1380, InOutQuad, 109: 1680, Hold, 231: 1680, InOutQuad, 265: 1217}
-        dot_y: {0: 711, Hold, 81: 711, OutQuad, 101: 551, InQuad, 109: 573,
-            Hold, 231: 573, OutQuad, 243: 493, InQuad, 260: 679, OutQuad, 266: 671}
-        diameter: {0: 46, Hold, 83: 46, InOutQuad, 109: 26, Hold, 231: 26, OutQuad, 260: 51, InQuad, 266: 48}
-        exchange: {0: 0, OutQuad, 6: 0.34, InQuad, 9: 0.22, OutQuad, 15: 1,
-            Hold, 76: 0, Hold, 88: 0, OutQuad, 94: 0.33, InQuad, 97: 0.25, OutQuad, 108: 1,
-            Hold, 211: 0, Hold, 246: 0, OutQuad, 253: 0.33, InQuad, 256: 0.24, OutQuad, 266: 1}
+        diameter: {0: 46, Hold, 14: 46, InOutQuad, 34: 48}
+        stretch: {0: 1, Hold, 8: 1, InQuad, 14: 0.84, OutQuad, 18: 1.18, InOutQuad, 33: 1,
+            InQuad, 49: 1.17, OutQuad, 51: 0.82, OutQuad, 55: 1.05, InOutQuad, 61: 1}
+    }
+    #period {
+        amount: {0: 0, OutQuad, 6: 0.34, InQuad, 9: 0.22, OutQuad, 18: 1}
+        x: {0: 1380px, Hold, 14: 1380px, InOutQuad, 44: 1217px}
+        y: {0: 711px, Hold, 8: 711px, InQuad, 14: 715px, OutQuad, 33: 484px,
+            InQuad, 51: 677px, OutQuad, 56: 665px, InQuad, 61: 671px}
+    }
+    #wash {
+        opacity: {0: 1, InOutQuad, 24: 0}
+    }
+    #license {
+        opacity: {0: 0, Hold, 20: 0, OutQuad, 42: 1}
+        y: {0: 310px, Hold, 20: 310px, OutQuad, 42: 288px}
+    }
+    #address {
+        opacity: {0: 0, Hold, 34: 0, OutQuad, 56: 1}
+        y: {0: 28px, Hold, 34: 28px, OutQuad, 56: 0px}
+    }
+    #note {
+        opacity: {0: 0, Hold, 132: 0, InOutQuad, 160: 1}
     }
 }

@@ -1,0 +1,7 @@
+if @target.web {
+    <NativeVideo width=100% height=100% url={"assets/devices/" + self.name + ".mp4"}
+        poster={"assets/devices/" + self.name + ".jpg"} fit=ImageFit::Paint
+        muted=true time={self.frame / 60.0} _raycastable=false/>
+} else {
+    <NativeImage width=100% height=100% url={"assets/devices/" + self.name + ".jpg"} fit=ImageFit::Paint/>
+}

@@ -19,6 +19,9 @@ pub struct Panel {
     pub pullback: Property<f64>,
     pub expose: Property<f64>,
     pub rail: Property<f64>,
+    pub word_x: Property<f64>,
+    pub word_y: Property<f64>,
+    pub word_size: Property<f64>,
     pub caption: Property<f64>,
 }
 

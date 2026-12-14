@@ -31,8 +31,10 @@ pax_kit::runnable! { root: crate::Film }
 pub struct Film {
     pub scene: Property<String>,
     pub frame: Property<f64>,
+    pub record_screens: Property<bool>,
     pub capture_frame: Property<f64>,
     pub ticking: Property<bool>,
+    pub sideways: Property<bool>,
     pub scroll_y: Property<f64>,
     pub scroll_travel: Property<f64>,
     #[pax(rust)]
@@ -54,6 +56,7 @@ impl Film {
 
     pub fn mount(&mut self, ctx: &NodeContext) {
         self.playback = Playback::start(ctx.elapsed_time_millis());
+        self.record_screens.set(self.playback.record_screens);
         if let Some(start) = self.playback.scroll_start() {
             self.capture_frame.set(-1.0);
             self.scroll_y.set(start);
@@ -66,6 +69,10 @@ impl Film {
     pub fn tick(&mut self, ctx: &NodeContext) {
         self.playback.advance(ctx.elapsed_time_millis());
         self.publish();
+    }
+
+    pub fn turn(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.sideways.set(!self.sideways.get());
     }
 
     pub fn replay(&mut self, ctx: &NodeContext, _: Event<Click>) {
@@ -87,6 +94,22 @@ impl Film {
 
 #[helpers]
 impl Film {
+    pub fn chapter_number(y: f64) -> String {
+        Playback::chapter_number(y)
+    }
+
+    pub fn chapter(y: f64) -> String {
+        match Playback::scroll_scene(y).0 {
+            "opening" => "Pax for Rust",
+            "book" => "Inside a component",
+            "devices" => "Across devices",
+            "compose" => "Building a scene",
+            "art" => "Software as art",
+            _ => "Get started",
+        }
+        .into()
+    }
+
     pub fn scroll_scene(y: f64) -> String {
         Playback::scroll_scene(y).0.to_owned()
     }
@@ -99,6 +122,8 @@ impl Film {
 #[pax]
 #[file("film_stage.pax")]
 pub struct FilmStage {
+    pub sideways: Property<bool>,
+    pub record_screens: Property<bool>,
     pub scene: Property<String>,
     pub frame: Property<f64>,
 }

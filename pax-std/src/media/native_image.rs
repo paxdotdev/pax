@@ -114,12 +114,7 @@ impl InstanceNode for NativeImageInstance {
                             patch_if_needed(
                                 &mut old_state.fit,
                                 &mut patch.fit,
-                                match properties.fit.get() {
-                                    ImageFit::Paint => "cover",
-                                    ImageFit::Fit => "contain",
-                                    ImageFit::Stretch => "fill",
-                                }
-                                .to_string(),
+                                properties.fit.local().get().native_object_fit().to_owned(),
                             ),
                             patch_if_needed(&mut old_state.size_x, &mut patch.size_x, width),
                             patch_if_needed(&mut old_state.size_y, &mut patch.size_y, height),

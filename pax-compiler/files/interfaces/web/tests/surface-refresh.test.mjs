@@ -491,6 +491,33 @@ test('host rows preserve fractional offsets and optional clips and projections',
     assert.equal(updated[24], 0);
 });
 
+test('projected scrollers use document coordinates for delegated page preparation', () => {
+    const {pool, state} = geometryHarness();
+    const projection = Object.freeze([2,0,0,0.125, 0,3,0,-0.25, 0,0,1,-1, 10,20,0,2]);
+    state.presentationProjection = projection;
+    pool.activePageScrollScrollerId = 1;
+    const page = pool.scrollerHosts.get(1);
+    const child = {clientWidth: 100, clientHeight: 100};
+    page.contentHost = {contains: leaf => leaf === child};
+    for (const [id, parent, leaf] of [[2, 1, child], [3, undefined, {...child}], [4, 3, {...child}]]) {
+        pool.scrollerHosts.set(id, {leaf, parent});
+        pool.scrollerMeasurementStates.set(id, {...state});
+    }
+    pool.getParentScrollerId = host => host.parent;
+    pool.preparationViewport = () => ({
+        pageScroll: {scrollX: 8, scrollY: 3700},
+        bounds: {left: 10, top: 3710, right: 450, bottom: 4400},
+    });
+    const {rows} = pool.observeSurfaceHosts('scrolled');
+    const plane = id => Array.from(rows.slice(41 * (id - 1) + 25, 41 * id));
+    // A homogeneous translation adds the page offset times each column's w.
+    const translated = [3,462.5,0,0.125, -2,-922,0,-0.25, -8,-3700,1,-1, 26,7420,0,2];
+    assert.deepEqual(plane(1), translated, 'the viewport plane precedes its own scroll');
+    assert.deepEqual(plane(2), projection, 'page content already lives in document coordinates');
+    assert.deepEqual(plane(3), translated, 'a fixed sibling remains in the visible tile window');
+    assert.deepEqual(plane(4), translated, 'its nested shelf follows the fixed sibling');
+});
+
 test('omitted zero coverage clears a previous plan even on reused geometry', () => {
     const h = geometryHarness();
     const sample = () => h.pool.buildWarmScrollerCandidates(12, true).candidates.get(1);

@@ -25,85 +25,41 @@
 
 if self.frame < 222 {
     <Group width=100% height=100% opacity={1 - self.focus}>
-        // Drive the PAX-83+ opening plot from its own model.
         <Group x={(self.phone.x)px} y={(self.phone.y)px} anchor=50% width=412px height=910px
             scale={(self.phone.zoom)%} rotate={(self.phone.roll)deg}>
             <Rectangle class="island"/>
             <Frame x=11px y=48px width=390px height=844px corner_radius=26>
-                <Calculator width=100% height=100% embedded=true disable_keyboard=true curve=bind:self.arc/>
+                <DeviceScreen width=100% height=100% name="calculator" frame={self.frame}/>
             </Frame>
             <Rectangle class="bezel" corner_radius=45/>
             <Rectangle class="rim" corner_radius=50/>
         </Group>
-        // The short practice card in Redo. Its face changes at the edge-on pose.
         <Group x={(self.redo.x)px} y={(self.redo.y)px} anchor=50% width=412px height=910px
             scale={(self.redo.zoom)%} rotate={(self.redo.roll)deg}>
             <Rectangle class="island"/>
             <Frame x=11px y=11px width=390px height=888px corner_radius=38>
-                <Text class="redo" y=60px>FRENCH</Text>
-                <Text class="redo" y=94px>Les usages</Text>
-                <Rectangle x=28px y=147px width=110px height=3px fill=rgb(58,107,91)/>
-                // Compress the card's depth into the plane of the handset.
-                <Group x=50% y=400px width=0px height=0px rotate_x=90deg>
-                    <Group width=0px height=0px scale_y={(@viewport.height / 1080 * 3)%}>
-                        <Group width=0px height=0px rotate_x=-90deg>
-                            <Group anchor=50% width=340px height=445px rotate_y={(self.angle)deg} z={(self.depth)px}>
-                                <Text class="redo" y=22px>{self.darkness >= 0.5 ? "ENGLISH / B" : "FRENCH / A"}</Text>
-                                <Text y=50% width=100% height=92px style={
-                                    font: "Helvetica" font_size: 36px
-                                    fill: {self.darkness >= 0.5 ? rgb(241,243,247) : rgb(36,40,46)}
-                                    align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center
-                                }>{self.darkness >= 0.5 ? "Hello…" : "Bonjour…"}</Text>
-                                <Rectangle width=100% height=100% corner_radius=32
-                                    fill={self.darkness >= 0.5 ? rgb(36,41,50) : rgb(250,251,253)}
-                                    stroke={paint:rgb(171,190,201),width:2px}/>
-                            </Group>
-                        </Group>
-                    </Group>
-                </Group>
-                <Text class="redo" y=644px>Open lesson</Text>
-                <Text class="redo" y=719px>Flip</Text>
-                <Text class="redo" y=788px>Type your answer</Text>
-                <Rectangle x=24px y=780px width=342px height=56px fill=TRANSPARENT corner_radius=28 stroke={paint:rgba(148,157,175,120),width:1px}/>
-                <Rectangle width=100% height=100% fill=rgb(11,13,17) opacity={self.darkness}/>
-                <Rectangle width=100% height=100% fill=rgb(243,244,247)/>
+                <DeviceScreen width=100% height=100% name="redo" frame={self.frame}/>
             </Frame>
             <Rectangle class="bezel" corner_radius=45/>
             <Rectangle class="rim" corner_radius=50/>
         </Group>
-        // Set the screen and chassis 2% and 4% of a camera distance back.
-        // Scale each plane about the optical axis to keep their edges aligned.
-        <Group x=50% y=50% width=100% height=100% z={(-0.01732050808 * @viewport.height)px} scale=102%>
-            <Group x={(self.monitor.x)px} y={(self.monitor.y)px} anchor=50% width=828px height=478px
-                scale={(self.monitor.zoom)%} rotate={(self.monitor.roll)deg}>
-                <Frame x=14px y=14px width=800px height=450px corner_radius=12>
-                    // Compress the book's local Z range into the monitor volume.
-                    <Group x=50% y=50% width=0px height=0px rotate_x=90deg>
-                        <Group width=0px height=0px scale_y=2%>
-                            <Group width=0px height=0px rotate_x=-90deg>
-                                <Book anchor=50% width=1920px height=1080px scale={(100 * 800 / 1920)%} frame={self.frame * 1.8}/>
-                            </Group>
-                        </Group>
-                    </Group>
-                </Frame>
-            </Group>
-        </Group>
-        <Group x=50% y=50% width=100% height=100% z={(-0.03464101616 * @viewport.height)px} scale=104%>
-            <Group x={(self.monitor.x)px} y={(self.monitor.y)px} anchor=50% width=828px height=478px
-                scale={(self.monitor.zoom)%} rotate={(self.monitor.roll)deg}>
-                <Rectangle class="bezel" corner_radius=20/>
-                <Rectangle class="rim" corner_radius=24/>
-                <Rectangle x=50% y=470px width=140px height=146px fill=@gradient {
-                    0%: rgb(26,27,32) 75%: rgb(90,91,97) 100%: rgb(142,144,148)
-                }/>
-                <Rectangle x=50% y=612px width=325px height=12px corner_radius=6 fill=rgb(125,127,131)/>
-            </Group>
+        <Group x={(self.monitor.x)px} y={(self.monitor.y)px} anchor=50% width=828px height=478px
+            scale={(self.monitor.zoom)%} rotate={(self.monitor.roll)deg}>
+            <Frame x=14px y=14px width=800px height=450px corner_radius=12>
+                <DeviceScreen width=100% height=100% name="art" frame={self.frame}/>
+            </Frame>
+            <Rectangle class="bezel" corner_radius=20/>
+            <Rectangle class="rim" corner_radius=24/>
+            <Rectangle x=50% y=470px width=140px height=146px fill=@gradient {
+                0%: rgb(26,27,32) 75%: rgb(90,91,97) 100%: rgb(142,144,148)
+            }/>
+            <Rectangle x=50% y=612px width=325px height=12px corner_radius=6 fill=rgb(125,127,131)/>
         </Group>
         <Group x={(self.laptop.x)px} y={(self.laptop.y)px} anchor=50% width=1180px height=562px
             scale={(self.laptop.zoom)%} rotate={(self.laptop.roll)deg}>
             <Rectangle x=50% y=550px width=1324px height=26px corner_radius=[3,3,20,20] fill=rgb(147,150,156)/>
             <Frame x=20px y=20px width=1140px height=522px corner_radius=15>
-                <FilmScope y=86px width=1140px height=436px frame={self.frame}/>
+                <DeviceScreen name="scope" y=86px width=1140px height=436px frame={self.frame}/>
                 <Ellipse x=22px y=31px width=20px height=20px fill=rgb(247,91,89)/>
                 <Ellipse x=54px y=31px width=20px height=20px fill=rgb(251,190,72)/>
                 <Ellipse x=86px y=31px width=20px height=20px fill=rgb(60,199,105)/>
@@ -119,7 +75,7 @@ if self.frame < 222 {
         </Group>
     </Group>
 }
-<Rectangle x=50% y=50% width=100% height=100% z={(-0.05196152423 * @viewport.height)px} scale=106% fill=@gradient {
+<Rectangle width=100% height=100% fill=@gradient {
     radial: {start: [50%, 60%] end: [50%, 60%] radius: 940}
     0%: rgb(41,40,45)
     100%: BLACK
@@ -127,7 +83,6 @@ if self.frame < 222 {
 
 @settings {
     @mount: mount
-    @pre_render: on_pre_render
     .headline {
         width: 100% height: 98px
         style: {font: "Real Head Pro" font_size: 88px fill: rgb(252,249,242)
@@ -140,12 +95,6 @@ if self.frame < 222 {
     }
     .island {
         x: 50% y: 21px width: 104px height: 24px corner_radius: 12 fill: BLACK
-    }
-    .redo {
-        width: 100% height: 40px
-        style: {font:"Helvetica" font_size:18px
-            fill:{self.darkness >= 0.5 ? rgb(159,167,179) : rgb(105,116,129)}
-            align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center}
     }
     .bezel {
         x: 50% y: 50% width: {100% - 8px} height: {100% - 8px} fill: rgb(12,12,14)

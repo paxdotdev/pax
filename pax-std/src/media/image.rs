@@ -429,5 +429,15 @@ pub enum ImageFit {
     Stretch,
 }
 
+impl ImageFit {
+    pub(super) fn native_object_fit(&self) -> &'static str {
+        match self {
+            Self::Paint => "cover",
+            Self::Fit => "contain",
+            Self::Stretch => "fill",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

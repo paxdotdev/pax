@@ -54,7 +54,7 @@ bounds, not the outer browser window. Each instance owns its catalog selection,
 scroll positions, open dialogs, and appearance independently.
 
 ```pax
-<Paxflix width=100% height=100% embedded=true top_inset=48 safe_bottom=24
+<Paxflix width=100% height=100% embedded=true top_inset=48 safe_bottom=24 shelf_limit=21
     disable_keyboard=true disable_card_entrances=true/>
 ```
 
@@ -71,20 +71,21 @@ disable scrolling, hover, dialogs, or image preparation. The default is `false`,
 so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
-Each instance mounts all 840 card trees with its shelves, including rows the
-viewer never visits. Two embedded instances therefore mount 1,680 cards.
-This intentionally separates startup cost from tile and image readiness during
-scrolling. In animated mode, helper components own the mount subscriptions and
+Use `shelf_limit` to choose how many shelves to build when the component
+mounts. Each shelf mounts ten cards. The preview above mounts 210 cards
+and includes all 35 films. Movie details still use the complete catalog.
+The default of zero and values of 84 or more
+include all 84 shelves. The standalone example and its scrolling benchmark
+keep all 840 cards. In animated mode, helper components own mount subscriptions and
 proximity bindings for scheduled text entrances.
 
-The website mounts one live instance in a scaled tablet frame on desktop, with
-card entrances disabled. Both website embeds set `inherit_pointer_light=true`,
+The homepage mounts 21 live shelves in the desktop tablet with card
+entrances disabled. Full Window opens all 84 shelves. Both website embeds set `inherit_pointer_light=true`,
 leaving lighting to the host. The tablet reflects the homepage pointer light.
 The full-window demo has no pointer light and keeps the card hover controls.
-The standalone app supplies its own pointer light. The wing devices and all compact-layout devices use
-linked screenshots. The live instance stays mounted as the page scrolls; it does
-not defer application lifecycle work until viewport approach. This adds startup
-work and is not a runtime lazy-init implementation. See the
+The standalone app supplies its own pointer light. The four background
+devices use scroll-driven recordings. Compact layouts use a linked tablet
+capture. The live desktop instance stays mounted as the page scrolls. See the
 [website showcase](../../pax-website/README.md#paxflix-showcase) for its current layout.
 The website imports the source directly and links
 `pax-website/assets` to this example's assets, so artwork is not duplicated in

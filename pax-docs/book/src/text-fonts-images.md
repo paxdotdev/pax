@@ -3,7 +3,7 @@
 
 # Text, Fonts, and Images
 <!-- summary: Give content a readable hierarchy, size and style native text, load fonts and image assets, and choose image fitting behavior. -->
-<!-- tags: text, fonts, images, assets, typography, wrapping -->
+<!-- tags: text, fonts, images, assets, typography, wrapping, video, scrubbing -->
 
 Text and images give an interface most of its content and much of its character. This chapter covers
 text sizing, font sources, and image fitting. The examples build on
@@ -609,6 +609,52 @@ that an image has an associated screen-reader description. Native rendering
 alone does not establish complete accessibility; test the interaction and
 reading order with the platform's assistive tools.
 
+## Embed video on the web
+
+`NativeVideo` places an inline browser video in the native layer. It follows
+the transforms, clipping and opacity of its Pax parents. Put a movie and a
+poster in the app's `assets/` directory. Use a still image on other targets.
+
+```pax
+<Frame width=320px height=180px corner_radius=12>
+    if @target.web {
+        <NativeVideo width=100% height=100% url="assets/demo.mp4"
+            poster="assets/demo.jpg" controls=true fit=ImageFit::Paint/>
+    } else {
+        <NativeImage width=100% height=100% url="assets/demo.jpg" fit=ImageFit::Paint/>
+    }
+</Frame>
+```
+
+The default `ImageFit::Fit` preserves the full frame. `ImageFit::Paint` crops it
+to fill the bounds. For a decorative clip use `autoplay=true muted=true looping=true`.
+These flags and `controls` default to false. The browser decides which formats
+it can decode and whether it will start playback. With controls hidden,
+pointer input passes through the video surface.
+
+### Drive a clip from a playhead
+
+Bind `time` in **seconds** to pause playback and seek whenever the value
+changes. For a zero-based frame number on a 60 fps timeline, use
+
+```pax
+<NativeVideo width=100% height=100% url="assets/demo.mp4"
+    muted=true time={self.frame / 60.0}/>
+```
+
+You can also use a bound scroll position, for example
+`time={self.scroll_y / 300.0}` for one second every 300 pixels.
+Moving backwards seeks towards the start. Negative values seek to zero.
+For a finite movie the last frame holds past the end. While `time` is set,
+the browser controls, autoplay and looping are suspended. Leave it unset or
+clear the optional value in Rust to restore browser playback settings.
+
+Seeking is asynchronous. During a fast scrub, Pax lets the current seek
+finish and requests the latest position. Intermediate frames can be skipped.
+For short previews, encode frequent keyframes and serve the file with byte
+range support. Test on the browsers you intend to support. Loading the movie
+does not delay the rest of the scene, so supply a poster for the first paint.
+
 ## Read more
 
 Continue with [Drawing and Styling](drawing-styling.md) for shapes, fills,
@@ -618,5 +664,6 @@ for input, selection, and form workflows.
 
 The API references list the remaining details for
 [Text and fonts](api/pax-std/core/text.md),
-[Image](api/pax-std/media/image.md), and
-[NativeImage](api/pax-std/media/native_image.md).
+[Image](api/pax-std/media/image.md),
+[NativeImage](api/pax-std/media/native_image.md), and
+[NativeVideo](api/pax-std/media/native_video.md).

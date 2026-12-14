@@ -27,9 +27,10 @@
 
 @timeline art {
     playhead: {self.frame}
-    duration: 420
+    duration: 330
     loop: false
     self {
-        stop: { 0: 0, Hold, 164: 0, OutQuad, 172: 1.12, InOutQuad, 179: 1 }
+        // Close takes over the period when the wash starts to fade.
+        stop: { 0: 0, Hold, 164: 0, OutQuad, 172: 1.12, InOutQuad, 179: 1, Hold, 330: 0 }
     }
 }

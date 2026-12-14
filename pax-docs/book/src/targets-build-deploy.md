@@ -176,8 +176,14 @@ its ancestors are unsupported. Separate calls create independent regions.
 Aborting `signal` cancels startup or closes the mount. Startup failures reject
 the Promise and begin cleanup.
 
-`pageScroll` and `documentRouting` default to false for embedding. The standalone
-page and compatibility `Pax.mount(element, cartridgeUrl)` entry enable them.
+`Pax.init_web` defaults to `pageScroll: false` and `documentRouting: false`.
+Embedded Scrollers handle their own scrolling within the mounted region.
+The generated standalone page and the compatibility entry
+`Pax.mount(element, cartridgeUrl)` enable both options. For a custom full-page
+host, pass `pageScroll: true` to let an eligible root Scroller use
+[document scrolling](scrolling-viewports.md#document-scrolling-on-the-web)
+on desktop and mobile browsers.
+
 Without document routing, a bubbling `pax-navigate` event carries `{url, target}`
 for the host. Pass `wheelEvents: "cancellable"` only when handlers need to prevent
 native wheel scrolling; see [wheel input policy](scrolling-viewports.md#wheel-input-policy).

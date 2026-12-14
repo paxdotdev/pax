@@ -1,16 +1,19 @@
 # Paxflix device previews
 
-These are captures of the canonical `examples/paxflix` application,
-not generated artwork. The native captures were made on 2026-10-14 from
+The compact homepage tablet uses `tablet.jpg` or `tablet-light.jpg` from
+the canonical `examples/paxflix` app. Wider layouts embed the live app.
+The other devices now use [screen recordings](../../README.md#paxflix-showcase).
+The former laptop and phone captures are retained here for reference.
+
+The native captures were made on 2026-10-14 from
 checkout `9be02e878` (the website/startup work did not change Paxflix source).
 
 - `macos.jpg`: macOS development host, catalog scrolled below the hero,
   captured with `pax-cli dev look`, JPEG quality 0.86, scale 0.65 (1436×937).
-  Includes the real window title bar. The website adds the laptop silhouette.
+  Includes the real window title bar.
 - `ios.jpg`: iPhone 16 Pro simulator, iOS 18.2, initial catalog, captured with
   `simctl io screenshot --type=jpeg` (1206×2622). Status bar was temporarily
-  set to 9:41, full Wi-Fi and battery, then restored. The website adds the
-  phone bezel and island.
+  set to 9:41, full Wi-Fi and battery, then restored.
 - `tablet.jpg`: website `/paxflix/` web route, captured on 2026-11-02 at a
   tablet-sized viewport. Only the application content below the 52px route
   header is retained; the website supplies the tablet bezel.
@@ -48,11 +51,8 @@ xcrun simctl io DEVICE_UUID screenshot --type=jpeg /tmp/paxflix-ios.jpg
 xcrun simctl status_bar DEVICE_UUID clear
 ```
 
-Inspect both captures before replacing the assets. Preserve their proportions;
-`NativeImage` displays the captures without canvas color conversion;
-`ImageFit::Paint` trims the small aspect-ratio difference inside the website's
-stylized shells. The homepage wings always use these captures; the center tablet
-uses a capture on compact layouts and one live app on desktop. There is no
-background screenshot polling or hidden preview instance. To refresh the tablet image, run the
+Inspect both captures before replacing the assets. Preserve their proportions.
+The compact tablet uses `NativeImage` with `ImageFit::Paint` to trim the small
+aspect-ratio difference inside its bezel. To refresh the dark tablet image, run the
 website, open `/paxflix/`, use an approximately 1024×871 CSS-pixel viewport,
 wait for artwork to load, and crop off the 52px route header.

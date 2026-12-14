@@ -28,6 +28,9 @@ pub struct Paxflix {
     pub disable_card_entrances: Property<bool>,
     /// Use the host's pointer light instead of creating one inside Paxflix.
     pub inherit_pointer_light: Property<bool>,
+    /// Maximum shelves to build at mount. Omit this or use zero for all shelves.
+    /// Movie details always use the full catalog.
+    pub shelf_limit: Property<usize>,
     pub lights_visible: Property<bool>,
     pub pointer_active: Property<bool>,
     pub pointer_x: Property<f64>,
@@ -156,7 +159,7 @@ impl Paxflix {
             &[self.card_width.untyped()],
         ));
         let movies = catalog();
-        let rows = shelves(&movies);
+        let rows = catalog::shelves_with_limit(&movies, self.shelf_limit.get());
         self.shelf_count.set(rows.len());
         self.shelves.set(rows);
         let id = self.selected_id.local();

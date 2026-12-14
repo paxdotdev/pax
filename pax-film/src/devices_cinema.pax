@@ -4,7 +4,8 @@
     <CinemaTheme is_dark=true/>
 </ImportSettings>
 <Frame width=100% height=100% corner_radius=18>
-    // Keep the modal out of the native scroll hit region until the tap.
+    // The recorded gestures drive the tablet. Live gestures belong to the film.
+    <EventBlocker width=100% height=100%/>
     if self.frame >= 378 {
         <Group x=50% y={(384 + (1 - self.detail) * 30)px} anchor=50% width=880px height=670px
             opacity={self.detail} scale={(95 + 5 * self.detail)%}>

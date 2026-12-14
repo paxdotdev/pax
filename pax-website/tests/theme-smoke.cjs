@@ -86,9 +86,6 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
         const url = new URL(process.env.PAX_SITE_URL);
         const go = path => page.goto(new URL(path, url).href);
         const mode = value => page.waitForFunction(v => document.documentElement.dataset.paxTheme === v, value);
-        const wings = filenames => page.waitForFunction(names =>
-            names.every(name => [...document.images].some(img => img.complete && img.naturalWidth > 0 &&
-                img.src.endsWith('/assets/paxflix/' + name))), filenames);
         const button = name => page.getByRole('button', {name, exact: true});
         await go('/?pax_renderer=cpu');
         await mode('dark');
@@ -127,18 +124,17 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
             if (box && box.y > 95 && box.y < 580) break;
             await page.mouse.move(160, 650);
             await page.mouse.wheel(0, Math.max(-600, Math.min(600, (box?.y ?? 1200) - 340)));
-            await page.waitForTimeout(350);
+            // Let the device turn finish before sampling the next hit position.
+            await page.waitForTimeout(550);
         }
         assert.ok(profile, 'found the embedded Paxflix profile badge');
-        await wings(['laptop-light.jpg', 'phone-light.jpg']);
         await profile.click({force:true});
         await page.getByText('Light mode', {exact:true}).last().click({force:true});
         await mode('dark');
-        await wings(['macos.jpg', 'ios.jpg']);
         await (await visitFooter(page, 'Light mode')).click();
         await mode('light');
         await go('/ai/');
-        await page.getByRole('link', {name: 'Raw Markdown'}).waitFor();
+        await page.getByRole('link', {name: 'Raw Markdown', exact: true}).waitFor();
         await go('/paxflix/?pax_renderer=cpu');
         await mode('light');
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});

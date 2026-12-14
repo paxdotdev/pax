@@ -21,26 +21,174 @@ test('ordinary preparation follows the pinch-zoomed area in DOM viewport coordin
     assert.deepEqual({...pool.preparationViewport().bounds}, {left:35, top:80, right:435, bottom:380});
 });
 
-test('delegated root scroll survives Safari toolbar changes but not a resized or nested scroller', () => {
-    const window = {innerWidth:440, innerHeight:796};
-    const browser = {window, document:{documentElement:{}}, navigator:{userAgent:'iPhone AppleWebKit Safari'}};
+function pageScrollHarness(width, height, userAgent = 'Chrome/140.0') {
+    const window = {innerWidth: width, innerHeight: height};
+    const root = {clientWidth: width, clientHeight: height};
+    const browser = {window, document: {documentElement: root}, navigator: {userAgent}};
     const policy = load('../src/classes/surface-host-policy.ts', undefined, browser);
     const {NativeElementPool} = load('../src/classes/native-element-pool.ts',
         name => name === './surface-host-policy' ? policy : {}, browser);
-    const pool = Object.create(NativeElementPool.prototype);
+    const {pool, state, leaf, update} = harness(false, NativeElementPool);
+    delete pool.shouldDelegateToPageScroll;
     pool.allowPageScroll = true;
-    pool.setLayoutViewport(440, 796);
-    const state = {isRootScroller:true, contentLayerId:1, clipContent:true, transform:[1,0,0,1,0,0],
-        viewportWidth:440, viewportHeight:796, contentWidth:440, contentHeight:7303, delegatesToPageScroll:false};
-    const owns = (patch = {}) => pool.shouldDelegateToPageScroll({}, patch, state);
+    pool.setLayoutViewport(width, height);
+    Object.assign(state, {isRootScroller: true, contentLayerId: 1, clipContent: true, transform: [1, 0, 0, 1, 0, 0],
+        viewportWidth: width, viewportHeight: height, contentWidth: width, contentHeight: 7303,
+        delegatesToPageScroll: false});
+    const owns = (patch = {}) => pool.shouldDelegateToPageScroll(leaf, patch, state);
+    return {pool, state, window, root, owns, update};
+}
+
+test('only a clipped, viewport-aligned, vertical desktop root delegates to the document', () => {
+    const {pool, state, owns} = pageScrollHarness(1280, 800);
     assert.equal(owns(), true);
-    window.innerHeight = 876;
+    pool.allowPageScroll = false;
+    assert.equal(owns(), false, 'an embedded application must not take its host document');
+    pool.allowPageScroll = true;
+    assert.equal(owns({clipContent: false}), false);
+    assert.equal(owns({sizeInnerPaneX: 1600}), false, 'horizontal overflow remains element-owned');
+    assert.equal(owns({sizeInnerPaneY: 800}), false, 'no vertical travel');
+    assert.equal(owns({contentOriginX: 100}), false);
+    assert.equal(owns({contentOriginY: -100}), false);
+    assert.equal(owns({sizeY: 680}), false);
+    assert.equal(owns({sizeX: 900, sizeInnerPaneX: 900}), false);
+    assert.equal(owns({contentOriginY: 500}), false, 'a rebased pane needs its local offset');
+    const plane = [720, 0, 0, 0, 0, 720, 0, 0, -640, -400, 0, -1, 0, 0, 1, 720];
+    assert.equal(owns({presentationProjection: plane}), true, 'a camera at the native scale of the viewport plane');
+    assert.equal(owns({presentationProjection: plane.with(0, 600)}), false);
+    state.contentLayerId = undefined;
+    assert.equal(owns(), false, 'an element without a content layer stays local');
+    state.contentLayerId = 1;
+    state.isRootScroller = false;
+    assert.equal(owns(), false, 'even a viewport-sized nested Scroller is local');
+});
+
+test('the root accepts floating-point noise and rejects translation, scale and shear', () => {
+    const {owns} = pageScrollHarness(1280, 800);
+    const epsilon = Number.EPSILON;
+    assert.equal(owns({transform: [1 + epsilon, -epsilon, epsilon, 1, 0, 0]}), true);
+    assert.equal(owns({transform: [1, 0, 0, 1, 0, 24]}), false);
+    assert.equal(owns({transform: [0.99, 0, 0, 1, 0, 0]}), false);
+    assert.equal(owns({transform: [1, 0, 0.01, 1, 0, 0]}), false);
+});
+
+test('root eligibility tracks clipping, projection and parent changes across partial updates', () => {
+    const {pool, update} = pageScrollHarness(1280, 800);
+    const decisions = [];
+    pool.setPageScrollDelegation = (_id, _leaf, _state, active) => decisions.push(active);
+    update({borderRadius: 16});
+    update({sizeInnerPaneY: 5000});
+    update({borderRadius: 0});
+    update({presentationProjection: [1, 0, 0, 0.001, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]});
+    update({sizeInnerPaneY: 6000});
+    update({presentationProjection: []});
+    update({parentFrame: 9});
+    update({sizeInnerPaneY: 5800});
+    update({parentFrame: null});
+    assert.deepEqual(decisions, [false, false, true, false, false, true, false, false, true]);
+});
+
+test('a classic desktop scrollbar preserves delegation as the layout narrows', () => {
+    const {pool, root, state, owns} = pageScrollHarness(1280, 800);
+    assert.equal(owns(), true);
+    state.delegatesToPageScroll = true;
+    // The document now scrolls. innerWidth still includes the scrollbar.
+    root.clientWidth = 1263;
+    pool.setLayoutViewport(1263, 800);
+    assert.equal(owns({sizeX: 1263, sizeInnerPaneX: 1263}), true);
+    state.viewportWidth = state.contentWidth = 1263;
+    assert.equal(owns({sizeInnerPaneY: 4000}), true, 'later content-only update');
+    assert.equal(owns({sizeInnerPaneX: 1280}), false, 'fixed-width content now overflows horizontally');
+    state.delegatesToPageScroll = false;
+    assert.equal(owns(), true, 'a page with a reserved gutter can also acquire ownership');
+});
+
+test('a fixed pane that needs the gutter stays local until the window or content fits', () => {
+    for (const resizeWindow of [true, false]) {
+        const {pool, root, window, state, owns} = pageScrollHarness(1280, 800);
+        assert.equal(owns(), true);
+        state.delegatesToPageScroll = true;
+        root.clientWidth = 1263;
+        assert.equal(owns(), true, 'the browser changed width before the engine received a resize');
+        pool.setLayoutViewport(1263, 800);
+        assert.equal(owns({sizeX: 1263}), false);
+        state.delegatesToPageScroll = false;
+        root.clientWidth = 1280;
+        pool.setLayoutViewport(1280, 800);
+        assert.equal(owns(), false, 'giving back the gutter cannot start another resize cycle');
+        if (resizeWindow) {
+            root.clientWidth = window.innerWidth = 1299;
+            assert.equal(owns({sizeX: 1299}), true);
+        } else {
+            assert.equal(owns({sizeInnerPaneX: 1250}), true);
+        }
+    }
+});
+
+test('updating a nested snap shelf leaves document snapping intact until release', () => {
+    const root = {style: {}};
+    const document = {documentElement: root, body: {style: {}}};
+    const {NativeElementPool} = load('../src/classes/native-element-pool.ts', undefined, {document});
+    const pool = Object.create(NativeElementPool.prototype);
+    const leaf = id => ({style: {}, getAttribute: () => String(id)});
+    const page = leaf(1), shelf = leaf(2), pageState = {}, shelfState = {};
+    let cleared = 0;
+    Object.assign(pool, {allowPageScroll: true, renderSnapMarkers() {},
+        pageSnapHost: {replaceChildren() {cleared++;}}});
+    pool.syncScrollerSnap({snapPointsY: [0, 400, 800]}, pageState, page, {}, true);
+    pool.syncScrollerSnap({snapPointsX: [0, 240]}, shelfState, shelf, {}, false);
+    pool.syncScrollerSnap({}, shelfState, shelf, {}, false);
+    assert.equal(root.style.scrollSnapType, 'y mandatory');
+    assert.equal(shelf.style.scrollSnapType, 'x mandatory');
+    assert.equal(cleared, 0);
+    pool.syncScrollerSnap({}, pageState, page, {}, false);
+    assert.equal(root.style.scrollSnapType, '');
+    assert.equal(page.style.scrollSnapType, 'y mandatory');
+    assert.equal(cleared, 1);
+});
+
+test('a wheel over a fixed control supersedes a queued page seek but a shelf retains its own input', () => {
+    class Element {}
+    const {NativeElementPool} = load('../src/classes/native-element-pool.ts', undefined, {Element});
+    const pool = Object.create(NativeElementPool.prototype);
+    const field = new Element();
+    const shelf = {getAttribute: () => '3'};
+    pool.nodesLookup = new Map([[3, shelf]]);
+    field.closest = () => null;
+    assert.equal(pool.nativeScrollerForTarget(field), undefined);
+    pool.activePageScrollScrollerId = 2;
+    assert.equal(pool.nativeScrollerForTarget(field), 2);
+    field.closest = () => shelf;
+    assert.equal(pool.nativeScrollerForTarget(field), 3);
+});
+
+test('a delegated desktop root and its nested shelf stay visible several screens down the page', () => {
+    const {pool, state, window} = pageScrollHarness(1280, 800);
+    pool.activePageScrollScrollerId = 1;
+    state.delegatesToPageScroll = true;
+    Object.assign(window, {scrollX: 0, scrollY: 2700});
+    const sample = pool.preparationViewport();
+    const rect = (top, height) => ({left: 0, top, right: 1280, bottom: top + height});
+    const measure = leaf => leaf.rect;
+    const page = pool.preparationBounds(1, {rect: rect(-2700, 800)}, state, sample, measure);
+    const shelf = pool.preparationBounds(2, {rect: rect(100, 200)}, {isRootScroller: false}, sample, measure);
+    assert.equal(page.top, sample.bounds.top);
+    assert.equal(page.bottom, sample.bounds.bottom);
+    assert.equal(shelf.top - page.top, 100);
+    assert.equal(shelf.bottom - page.top, 300);
+});
+
+test('delegated root scroll survives Safari toolbar changes but not a resized or nested scroller', () => {
+    const {window, root, pool, state, owns} = pageScrollHarness(440, 796, 'iPhone AppleWebKit Safari');
+    assert.equal(owns(), true);
+    root.clientHeight = window.innerHeight = 876;
     assert.equal(owns(), false, 'a new owner must initially fill the actual viewport');
     state.delegatesToPageScroll = true;
     assert.equal(owns(), true, 'toolbar collapse does not give scrolling back to the element');
     assert.equal(owns({sizeY:500}), false, 'an authored smaller viewport still relinquishes ownership');
     assert.equal(owns({sizeInnerPaneX:640}), false);
-    window.innerWidth = 876; window.innerHeight = 440;
+    root.clientWidth = window.innerWidth = 876;
+    root.clientHeight = window.innerHeight = 440;
     pool.setLayoutViewport(876, 440);
     assert.equal(owns(), false, 'old portrait bounds no longer match landscape');
     assert.equal(owns({sizeX:876,sizeY:440}), true);

@@ -46,6 +46,7 @@ const PAX_STD_DESIGNTIME_SEED_IDENTIFIERS: &[&str] = &[
     "RouteModal",
     "Target",
     "NativeImage",
+    "NativeVideo",
     "Scroller",
     "ScrollerHost",
     "Text",
@@ -3583,6 +3584,7 @@ mod tests {
                 "pax_std::layout::carousel::Carousel",
                 "pax_std::layout::table::Table",
                 "pax_std::media::image::ImageSource",
+                "pax_std::media::native_video::NativeVideo",
                 "pax_std::drawing::path::PathCurve",
             ],
         );

@@ -75,6 +75,31 @@ wheel targeting use the same rounded boundary: a point in a cut-off corner
 does not target that Scroller or its clipped descendants. An eligible element
 behind it can receive the event instead.
 
+### Document scrolling on the web
+
+On a standalone Pax page, the browser document scrolls by default when a
+root Scroller fills the window from the top left, clips its content, and
+has vertical travel only. For example, a top-level Scroller with
+`width=100% height=100% scroll_width=100% scroll_height=300%` gives the
+document two viewport heights of travel. Bind
+[`scroll_pos_y`](#read-and-set-the-scroll-position) as usual. Siblings
+outside the Scroller stay in viewport space.
+
+For a scroll-driven animation, place the stage before an empty sibling
+Scroller and bind the timeline to `scroll_pos_y`. This keeps the stage under
+the [root camera](2d-and-3d.md#controlling-the-root-camera) while the browser
+scrolls the page. Buttons, text selection and form fields on the stage can
+still receive input. Use an [Overlay](compositing-effects.md#fixed-overlays)
+for viewport-fixed content that should ignore the camera, such as a scroll hint.
+
+Nested Scrollers, smaller panels, rounded or tilted viewports and regions
+with horizontal overflow keep their own scroll positions. This includes
+fixed-width content that would overflow once the page scrollbar appears.
+If resizing moves scrolling between the document and the root Scroller,
+Pax preserves the current offset within the new range.
+[Embedded web apps](targets-build-deploy.md#mount-in-an-existing-application)
+keep scrolling inside their host by default.
+
 ### Rendering density
 
 Web vector surfaces target the browser's device-pixel ratio at their
@@ -89,9 +114,12 @@ resolution. Backend surface limits can still force a resolution fallback,
 reported by a console warning and `data-pax-resolution-fallback` on the canvas.
 
 A [root camera](2d-and-3d.md#controlling-the-root-camera) changes the presented
-view without changing local scroll extents or offsets. Scaling or perspective
-can increase rendering cost; test the scene at the sizes and pixel densities
-you intend to support.
+view without changing local scroll extents or offsets. On the web, a fixed
+sibling of a document Scroller stays in viewport coordinates, including any
+nested Scrollers in that sibling. You can bind its animation to the document
+scroll position while keeping its projected content in view. Scaling or
+perspective can increase rendering cost. Test the scene at the sizes and pixel
+densities you intend to support.
 
 ## Autosized Scrollers
 
@@ -567,19 +595,17 @@ to its ancestor, but a nonempty viewport at its start or end currently consumes
 further wheel input on that axis. Physical precision-touchpad behavior on
 Windows and Linux still needs qualification on the intended device.
 
-Text, form controls, vectors, and images can share the content tree. A web root
-Scroller that fits the viewport and scrolls only vertically can use page
-scrolling; you still use Scroller properties. Fixed siblings remain in viewport
-space. On iPhone Safari, address-bar changes adjust the visible area without
-changing the root Scroller's layout height. During pinch zoom, WebGPU tile
-preparation follows the exposed area. Moving between displays updates surface
-density independently of layout. Native vector masks retain at least one raster
-pixel per CSS pixel when browser zoom takes the device-pixel ratio below one.
+Text, form controls, vectors, and images can share the content tree. On iPhone
+Safari, address-bar changes during [document scrolling](#document-scrolling-on-the-web)
+adjust the visible area without changing the root Scroller's layout height.
+During pinch zoom, WebGPU tile preparation follows the exposed area. Moving
+between displays updates surface density independently of layout. Native
+vector masks retain at least one raster pixel per CSS pixel when browser
+zoom takes the device-pixel ratio below one.
 
 A wheel, touch, or scrollbar movement takes precedence over an older
 programmatic offset waiting to display on the same axis. The other axis can
-still accept its command. On mobile Safari, moving scroll ownership between
-the root Scroller and the document preserves the current position within the new range.
+still accept its command.
 
 On mobile Safari, a horizontal shelf directly inside a scrolling panel can
 move between displayed frames. Pax uses the shelf’s current browser position
@@ -855,6 +881,12 @@ up to 240 ms apart from the first. On return the artwork stays opaque. A full
 departure from proximity rearms the captions. Hosts can set
 `disable_card_entrances=true` to show the cards immediately at full opacity.
 Entrance animation leaves image loading and card lifetime independent.
+
+For a smaller live preview, embed the example with
+`<Paxflix width=100% height=100% embedded=true shelf_limit=4/>`. Paxflix
+reads `shelf_limit` at mount and builds only the first four shelves in this
+example. Omit the limit or use zero for the complete 84-shelf catalog.
+
 Run it with `pax-cli run --path examples/paxflix --target web`.
 
 ## Read more

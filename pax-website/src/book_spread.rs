@@ -1,4 +1,8 @@
+use pax_kit::pax_engine::pax_runtime::{
+    BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
+};
 use pax_kit::*;
+use std::rc::Rc;
 
 #[pax]
 #[file("book_spread.pax")]
@@ -9,6 +13,8 @@ pub struct BookSpread {
     pub light_mode: Property<bool>,
     pub pose: Property<BookPose>,
     pub page: Property<BookPageSize>,
+    pub library_visible: Property<bool>,
+    pub spines: Property<Vec<ShelfColumn>>,
 }
 
 #[pax]
@@ -23,8 +29,107 @@ pub struct BookLeaf {
 
 #[pax]
 #[file("../examples/fixtures/circuit-board/src/circuit_logo.pax")]
-pub struct BookCoverLogo {
+pub struct BookFoil {
     pub fill: Property<Vec<Fill>>,
+}
+
+#[pax]
+#[file("../pax-film/src/book_spine.pax")]
+pub struct BookSpine {
+    pub numeral: Property<String>,
+}
+
+// Solid inputs skip subtree capture, so the spines keep their native text.
+// Only the rear pass is occluded by the moving book.
+#[pax]
+#[primitive("pax_website::book_spread::LibraryLightInstance")]
+pub struct LibraryLight {
+    pub frame: Property<f64>,
+    pub window_x: Property<f64>,
+    pub window_y: Property<f64>,
+    pub foreground: Property<bool>,
+}
+
+static LIBRARY_LIGHT: ShaderProgram = ShaderProgram {
+    label: "LibraryLight",
+    passes: &[ShaderPass {
+        label: "Window light",
+        source: include_str!("../../pax-film/src/book_light.wgsl"),
+        parameters: &[
+            ShaderParameter {
+                name: "seconds",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "shelf",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "foreground",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "window_origin",
+                ty: ShaderParameterType::Vec2,
+            },
+        ],
+        inputs: [ShaderInput::SolidColor([0; 4]); 2],
+        downsample: 1,
+    }],
+};
+
+pub struct LibraryLightInstance {
+    base: BaseInstance,
+}
+
+impl InstanceNode for LibraryLightInstance {
+    fn instantiate(args: InstantiationArgs) -> Rc<Self> {
+        Rc::new(Self {
+            base: BaseInstance::new(
+                args,
+                InstanceFlags {
+                    invisible_to_slot: false,
+                    invisible_to_raycasting: true,
+                    layer: Layer::Canvas,
+                    is_component: false,
+                    is_slot: false,
+                },
+            ),
+        })
+    }
+
+    fn base(&self) -> &BaseInstance {
+        &self.base
+    }
+
+    fn resolve_debug(
+        &self,
+        f: &mut std::fmt::Formatter,
+        _: Option<&ExpandedNode>,
+    ) -> std::fmt::Result {
+        f.debug_struct("LibraryLight").finish()
+    }
+
+    fn shader_effect(&self, node: &ExpandedNode) -> Option<ShaderEffect> {
+        let parameters = node.with_properties_unwrapped(|light: &mut LibraryLight| {
+            vec![
+                ShaderValue::Float((light.frame.get() / 60.0) as f32),
+                ShaderValue::Float(0.), // The website leaves the library in place.
+                ShaderValue::Float(u8::from(light.foreground.get()) as f32),
+                ShaderValue::Vec2([light.window_x.get() as f32, light.window_y.get() as f32]),
+            ]
+        });
+        Some(ShaderEffect {
+            program: &LIBRARY_LIGHT,
+            parameters: vec![parameters],
+            outset: 0.0,
+            lighting: None,
+        })
+    }
+
+    fn property_requires_occlusion_recompute(&self, _: &str) -> bool {
+        false
+    }
 }
 
 #[pax]
@@ -40,6 +145,17 @@ pub struct BookPageSize {
     pub pane_height: f64,
     pub portrait: bool,
     pub stock_depth: f64,
+    pub shelf_scale: f64,
+    pub window_x: f64,
+    pub window_y: f64,
+}
+
+#[pax]
+#[derive(PartialEq)]
+pub struct ShelfColumn {
+    pub x: f64,
+    pub upper: String,
+    pub lower: String,
 }
 
 #[pax]
@@ -58,30 +174,53 @@ pub struct BookPose {
     pub spine_z: f64,
     pub show_cube: bool,
     pub show_source: bool,
+    pub frame: f64,
 }
 
-const STOCK: f64 = 32.;
+// Keep the binding on the book exactly as wide as its vacant slot on the shelf.
+const SPINE_WIDTH: f64 = 83.;
+const SPINE_HEIGHT: f64 = 800.;
+const SPINE_PITCH: f64 = 84.;
+const VOLUMES_PER_ROW: usize = 23;
 const BOARD: f64 = 4.;
 const HALF_GUTTER: f64 = 5.;
+
+// Number the full library before cropping, so a resize never renumbers a spine.
+fn volume_number(n: usize) -> String {
+    const TENS: [&str; 5] = ["", "X", "XX", "XXX", "XL"];
+    const UNITS: [&str; 10] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
+    format!("{}{}", TENS[n / 10], UNITS[n % 10])
+}
 
 struct SpreadSize {
     page_width: f64,
     page_height: f64,
     reading_height: f64,
-    available_width: f64,
+    section_width: f64,
+    spread_width: f64,
     viewport_height: f64,
     portrait: bool,
 }
 
 impl SpreadSize {
     fn new(width: f64, height: f64) -> Self {
-        let portrait = width < 900. && width < height;
-        let available_width = width.max(1.);
+        let compact = width < 900.;
+        let portrait = compact && width < height;
+        let section_width = width.max(1.);
+        // Match the authoring copy and rule on both sides of the open book.
+        // Only the stacked pages and the library extend to the viewport edges.
+        let spread_width = if portrait {
+            section_width
+        } else if compact {
+            (section_width - 48.).max(1.)
+        } else {
+            section_width * 0.88
+        };
         let (page_width, page_height) = if portrait {
-            ((height * 0.39).min(440.), available_width)
+            ((height * 0.39).min(440.), spread_width)
         } else {
             (
-                (available_width * 0.5 - HALF_GUTTER).max(1.),
+                (spread_width * 0.5 - HALF_GUTTER).max(1.),
                 (height * 0.74).min(width * 0.52),
             )
         };
@@ -94,20 +233,41 @@ impl SpreadSize {
             page_width,
             page_height,
             reading_height,
-            available_width,
+            section_width,
+            spread_width,
             viewport_height: height,
             portrait,
         }
     }
 
+    fn binding_depth(&self) -> f64 {
+        (self.page_height * SPINE_WIDTH / (2. * SPINE_HEIGHT)).max(BOARD + 1.)
+    }
+
+    // The 23 volumes cover a 1920-unit row. Size the bindings by viewport
+    // height, only enlarging them when the row would run out at either edge.
+    fn library_scale(&self) -> f64 {
+        (self.viewport_height / 1000.)
+            .clamp(0.68, 1.08)
+            .max(self.section_width / 1920.)
+    }
+
     fn shelf_scale(&self) -> f64 {
-        // The spine's long axis is the height of the upright page.
-        let width = if self.available_width < 900. {
-            self.available_width - 48.
-        } else {
-            self.available_width * 0.88
-        };
-        width.max(1.) / self.page_height.max(1.)
+        self.library_scale() * SPINE_HEIGHT / self.page_height.max(1.)
+    }
+
+    fn visible_columns(&self) -> Vec<ShelfColumn> {
+        let half_width = self.section_width / (2. * self.library_scale());
+        (0..VOLUMES_PER_ROW)
+            .filter_map(|i| {
+                let center = (i as f64 - (VOLUMES_PER_ROW / 2) as f64) * SPINE_PITCH;
+                (center.abs() < half_width + SPINE_PITCH / 2.).then(|| ShelfColumn {
+                    x: 960. + center - SPINE_WIDTH / 2.,
+                    upper: volume_number(i + 1),
+                    lower: volume_number(i + 1 + VOLUMES_PER_ROW),
+                })
+            })
+            .collect()
     }
 
     fn title_ink_offset(width: f64) -> f64 {
@@ -122,11 +282,20 @@ impl SpreadSize {
     }
 
     fn shelf_center(&self) -> f64 {
-        (STOCK + BOARD) * self.shelf_scale() + Self::shelf_clearance(self.available_width)
+        // The 800-unit bindings begin 48 units below the section edge.
+        448. * self.library_scale()
     }
 
-    fn shelf_height(&self) -> f64 {
-        2. * self.shelf_center() - Self::title_ink_offset(self.available_width)
+    fn reading_top(&self, section_height: f64) -> f64 {
+        section_height - BookSpread::reading_margin(self.section_width) - self.reading_height
+    }
+
+    fn scroll_progress(&self, top: f64, section_height: f64) -> f64 {
+        let start = 0.58 * self.viewport_height - self.shelf_center();
+        let finish = 0.52 * self.viewport_height
+            - self.reading_top(section_height)
+            - self.reading_height / 2.;
+        ((start - top) / (start - finish).max(1.)).clamp(0., 1.)
     }
 
     fn pane_size(&self) -> (f64, f64) {
@@ -151,19 +320,32 @@ impl BookSpread {
 
     pub fn backdrop_z(width: f64, height: f64) -> f64 {
         let size = SpreadSize::new(width, height);
-        // Keep the copy behind the furthest fore-edge, including the pitch of the boards.
-        -(size.page_width + STOCK + BOARD + size.page_height / 2. * 15_f64.to_radians().sin())
+        // Keep the shelves behind the furthest fore-edge, including the pitch of the boards.
+        -(size.page_width
+            + size.binding_depth()
+            + size.page_height / 2. * 15_f64.to_radians().sin())
     }
 
-    pub fn shelf_height(width: f64, height: f64) -> f64 {
-        SpreadSize::new(width, height).shelf_height()
+    pub fn foreground_z(width: f64, height: f64) -> f64 {
+        let size = SpreadSize::new(width, height);
+        // The near shaft clears the cover at maximum lift. Copy sits above both.
+        size.page_width * 1.5 + size.page_height
+    }
+
+    pub fn opening_gap(width: f64, height: f64) -> f64 {
+        let fraction = if width < 900. && width < height {
+            0.21
+        } else {
+            0.28
+        };
+        (height * fraction).clamp(152., 340.)
     }
 
     pub fn edge_rulings(vertical: bool) -> Vec<PathElement> {
         // All sixteen ink lines on an edge move together and share one stroke.
         let mut lines = Vec::with_capacity(16 * 3);
         for i in 0..16 {
-            let at = Size::Pixels((2. * i as f64 + 0.35).into());
+            let at = Size::Percent(((i as f64 + 0.25) * 100. / 16.).into());
             let point = |percent: f64| {
                 let along = Size::Percent(percent.into());
                 if vertical {
@@ -195,6 +377,26 @@ impl BookSpread {
             scroll.untyped(),
             animate.untyped(),
         ];
+        // Stop lighting immediately when the shelf leaves view, even as
+        // the eased book clock catches up with a fast jump to the demos.
+        let shelf_geometry = geometry.clone();
+        let shelf_viewport = viewport.clone();
+        let shelf_scroll = scroll.clone();
+        let shelf_animate = animate.clone();
+        self.library_visible
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || {
+                    if !shelf_animate.get() {
+                        return false;
+                    }
+                    let stage = shelf_geometry.get();
+                    let height = shelf_viewport.get().height;
+                    let top = stage.corners()[0].y - shelf_scroll.get();
+                    top < height && top + stage.bounds.1 > 0.
+                },
+                &deps,
+                PartialEq::eq,
+            ));
         let target = LocalProperty::computed_with_cutoff(
             move || {
                 if !animate.get() {
@@ -203,10 +405,7 @@ impl BookSpread {
                 let stage = geometry.get();
                 let height = viewport.get().height;
                 let size = SpreadSize::new(stage.bounds.0, height);
-                let top = stage.corners()[0].y;
-                let start = top + size.shelf_center() - 0.84 * height;
-                let finish = top + stage.bounds.1 - size.reading_height / 2. - 0.96 * height;
-                ((scroll.get() - start) / (finish - start).max(1.)).clamp(0., 1.)
+                size.scroll_progress(stage.corners()[0].y - scroll.get(), stage.bounds.1)
             },
             &deps,
             PartialEq::eq,
@@ -220,11 +419,26 @@ impl BookSpread {
 
         let bounds = ctx.bounds_self.clone();
         let viewport = ctx.viewport.clone();
+        let column_bounds = bounds.clone();
+        let column_viewport = viewport.clone();
+        self.spines
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || {
+                    SpreadSize::new(column_bounds.get().0, column_viewport.get().height)
+                        .visible_columns()
+                },
+                &[bounds.untyped(), viewport.untyped()],
+                PartialEq::eq,
+            ));
         let page_bounds = bounds.clone();
         let page_viewport = viewport.clone();
         self.page.replace_with(LocalProperty::computed_with_cutoff(
             move || {
-                let size = SpreadSize::new(page_bounds.get().0, page_viewport.get().height);
+                let (width, height) = page_bounds.get();
+                let size = SpreadSize::new(width, page_viewport.get().height);
+                let scale = size.library_scale();
+                let copy_bottom =
+                    size.reading_top(height) - Self::opening_gap(width, size.viewport_height);
                 let (pane_width, pane_height) = size.pane_size();
                 BookPageSize {
                     page_width: size.page_width,
@@ -232,7 +446,10 @@ impl BookSpread {
                     pane_width,
                     pane_height,
                     portrait: size.portrait,
-                    stock_depth: STOCK,
+                    stock_depth: size.binding_depth() - BOARD,
+                    shelf_scale: scale,
+                    window_x: (1920. - width / scale) * 0.5,
+                    window_y: (copy_bottom / scale - 130.).clamp(90., 550.),
                 }
             },
             &[bounds.untyped(), viewport.untyped()],
@@ -243,7 +460,7 @@ impl BookSpread {
             move || {
                 let (width, height) = bounds.get();
                 let size = SpreadSize::new(width, viewport.get().height);
-                let reading_y = height - size.reading_height / 2.;
+                let reading_y = size.reading_top(height) + size.reading_height / 2.;
                 BookPose::sample(playhead.get(), &size, size.shelf_center(), reading_y)
             },
             &deps,
@@ -258,28 +475,30 @@ impl BookPose {
             let t = value.clamp(0., 1.);
             t * t * (3. - 2. * t)
         };
-        let draw = ease(progress / 0.46);
-        let open_start = if size.portrait { 0.46 } else { 0.37 };
-        let open = ease((progress - open_start) / (1. - open_start));
-        let yaw = (180. - 114. * draw) * (1. - open);
+        // The live spread must be at its final document position on the
+        // first flat frame. Only the film needs a hold after the turn.
+        const OPEN_END: f64 = 104.;
+        let frame = progress * OPEN_END;
+        let draw = ease((frame - 7.) / 39.);
+        let open_start = 62.;
+        let open = ease((frame - open_start) / (OPEN_END - open_start));
+        let yaw = (180. - 55. * ease((frame - 9.) / 36.)) * (1. - open);
         let fold = 90. * (1. - open);
-        let wrist = 4. * draw * (1. - draw);
-        let (roll, pitch) = if size.portrait {
-            (90. - 12. * wrist, -10. * wrist)
+        let wrist = ease((frame - 6.) / 15.) * (1. - ease((frame - 21.) / 27.));
+        let roll = if size.portrait {
+            90. * ease((frame - 10.) / 46.) - 4. * wrist
         } else {
-            (
-                90. * (1. - ease((progress - 0.10) / 0.55)),
-                -15. * draw * (1. - open),
-            )
+            -4. * wrist
         };
-        let travel = ease(progress);
+        let pitch = -10. * wrist;
         let lift = size.page_width * 0.30 * draw * (1. - open);
         let shelf_scale = size.shelf_scale();
         let camera_scale = shelf_scale + (1. - shelf_scale) * draw + 0.09 * draw * (1. - open);
         let (s, c) = fold.to_radians().sin_cos();
         let hinge = HALF_GUTTER * c;
         // Join the back face of the spine to the outside hinge corners of both covers.
-        let binding_depth = STOCK + BOARD;
+        let binding_depth = size.binding_depth();
+        let stock = binding_depth - BOARD;
         let spine_width = 2. * (hinge + binding_depth * s);
         let spine_z = -binding_depth * c + BOARD / 2.;
         let (sy, cy) = yaw.to_radians().sin_cos();
@@ -308,8 +527,8 @@ impl BookPose {
         for side in [-1., 1.] {
             let (sin, cos) = (yaw - side * fold).to_radians().sin_cos();
             for (length, height, front, back) in [
-                (size.page_width, size.page_height, -STOCK, -(STOCK + BOARD)),
-                (size.page_width - 4., size.page_height - 8., 0., -STOCK),
+                (size.page_width, size.page_height, -stock, -(stock + BOARD)),
+                (size.page_width - 4., size.page_height - 8., 0., -stock),
             ] {
                 for x in [0., side * length] {
                     for z in [front, back] {
@@ -322,20 +541,31 @@ impl BookPose {
                 }
             }
         }
-        let scale = (size.available_width / (max_x - min_x))
-            .min(
-                ((0.72 + 0.14 * open) * size.viewport_height)
-                    .max(size.reading_height)
-                    .max(size.shelf_height())
-                    / (max_y - min_y),
-            )
+        // Follow the same two anchors as scroll_progress. Interpolating in
+        // document space keeps the cover in view while the shelves scroll by.
+        let center = shelf_y + (reading_y - shelf_y) * progress;
+        let shelf_top = shelf_y - size.page_height * shelf_scale / 2.;
+        let reading_top = reading_y - size.reading_height / 2.;
+        let copy_bottom =
+            reading_top - BookSpread::opening_gap(size.section_width, size.viewport_height);
+        let clear = ease((frame - 7.) / (open_start - 7.));
+        let top_limit = shelf_top + (copy_bottom + 0.04 * size.viewport_height - shelf_top) * clear;
+        // Leave at least 2% below the cover once it has left the shelf.
+        // A very wide or short viewport can start with a taller binding.
+        let half_height = (0.40 * size.viewport_height).max(0.5 * size.reading_height);
+        let overhang = (shelf_y - shelf_top - half_height).max(0.) * (1. - draw);
+        let bottom_limit = center + half_height + overhang;
+        let height = ((0.72 + 0.14 * open) * size.viewport_height)
+            .max(size.reading_height)
+            .max(SPINE_HEIGHT * size.library_scale() * (1. - draw))
+            .min(2. * (half_height + overhang))
+            .min((bottom_limit - top_limit).max(1.));
+        let scale = (size.spread_width / (max_x - min_x))
+            .min(height / (max_y - min_y))
             .min(camera_scale);
-        // Pivot down from the shelf before carrying the whole book over the copy.
-        // Keep the emerging cover inside the section when its projected height grows.
-        let shelf_top = shelf_y - (STOCK + BOARD) * shelf_scale;
-        let center = shelf_y + (reading_y - shelf_y) * travel;
-        let top = (center - scale * (max_y - min_y) / 2.).max(shelf_top);
+        let top = (center - 0.5 * scale * (max_y - min_y)).max(top_limit);
         Self {
+            frame,
             center_y: top - scale * min_y,
             lift_z: lift,
             offset_x: -scale * (min_x + max_x) * 0.5,
@@ -347,10 +577,10 @@ impl BookPose {
             hinge,
             spine_width,
             spine_z,
-            // Once the leaves separate, the nearer cover occludes the print on
-            // the other leaf. Clip only closed or back-facing page interiors.
+            // The near leaf completely covers the inset source until the
+            // binding turns past edge-on, even when the page faces the camera.
             show_cube: fold < 90. && yaw + fold < 90.,
-            show_source: fold < 90. && (yaw - fold).abs() < 90.,
+            show_source: yaw < 90.,
         }
     }
 }
@@ -361,19 +591,75 @@ mod tests {
     use pax_kit::math::{Generic, Point3, Transform3, Vector3};
 
     #[test]
+    fn the_library_crops_about_xii_and_stays_mounted_on_reversal() {
+        let mut last_count = 0;
+        for width in [320., 390., 844., 1280., 1800., 2560.] {
+            let size = SpreadSize::new(width, 844.);
+            let scale = size.library_scale();
+            let columns = size.visible_columns();
+            assert!(scale * 1920. >= width);
+            assert!((columns[0].x - 960.) * scale <= -width / 2. + 1.);
+            assert_eq!(columns[columns.len() / 2].upper, "XII");
+            assert_eq!(columns[columns.len() / 2].lower, "XXXV");
+            assert!(columns.len() >= last_count);
+            last_count = columns.len();
+            if width < 900. {
+                assert_eq!(scale, 0.844);
+                assert!(columns.len() < 15);
+            }
+        }
+        let template = include_str!("book_spread.pax");
+        let (book, shelf) = template.split_once("if self.animate {").unwrap();
+        assert!(book.contains("numeral=\"XII\"") && !book.contains("if self.pose.yaw"));
+        assert!(book.contains("slot(0)") && book.contains("slot(1)"));
+        assert!(shelf.contains("in self.spines"));
+        assert!(!shelf.contains("<BookSpine"));
+        assert!(shelf.contains("{column.upper}") && shelf.contains("{column.lower}"));
+        assert_eq!(template.matches("if self.library_visible").count(), 2);
+    }
+
+    #[test]
+    fn the_same_volumes_line_up_with_the_bindings_at_every_crop() {
+        let full = SpreadSize::new(1920., 1000.).visible_columns();
+        assert_eq!(full.len(), 23);
+        assert_eq!((&*full[0].upper, &*full[0].lower), ("I", "XXIV"));
+        assert_eq!((&*full[22].upper, &*full[22].lower), ("XXIII", "XLVI"));
+        assert_eq!(full[16].lower, "XL");
+        for (i, column) in full.iter().enumerate() {
+            let center = column.x + SPINE_WIDTH / 2.;
+            assert_eq!(center, -6. + 84. * i as f64 + 42.);
+        }
+        let phone = SpreadSize::new(390., 844.).visible_columns();
+        let start = (full.len() - phone.len()) / 2;
+        assert!(phone == full[start..start + phone.len()]);
+    }
+
+    #[test]
     fn the_projected_binding_and_leaves_stay_centered_and_fit_during_the_turn() {
-        for (width, height) in [
-            (1440., 900.),
-            (2560., 1080.),
-            (844., 390.),
-            (390., 844.),
-            (360., 640.),
+        for (width, height, side_inset) in [
+            (1440., 900., 86.4),
+            (2560., 1080., 153.6),
+            (900., 1080., 54.),
+            (899., 1080., 0.),
+            (844., 390., 24.),
+            (390., 844., 0.),
+            (360., 640., 0.),
+            (320., 480., 0.),
         ] {
             let size = SpreadSize::new(width, height);
-            let copy_z = BookSpread::backdrop_z(width, height);
+            let rear_z = BookSpread::backdrop_z(width, height);
+            let front_z = BookSpread::foreground_z(width, height);
+            let copy_bottom = if size.portrait { 488. } else { 378. };
+            let reading_top = copy_bottom + BookSpread::opening_gap(width, height);
+            let reading_y = reading_top + size.reading_height / 2.;
+            let section = reading_top + size.reading_height + BookSpread::reading_margin(width);
+            assert!((size.reading_top(section) - reading_top).abs() < 1e-8);
+            assert!(size.scroll_progress(0.58 * height - size.shelf_center(), section) < 1e-8);
+            assert!(size.scroll_progress(0.52 * height - reading_y, section) > 1. - 1e-8);
+            let stock = size.binding_depth() - BOARD;
             let shelf_y = size.shelf_center();
             for step in 0..=100 {
-                let pose = BookPose::sample(step as f64 / 100., &size, shelf_y, 800.);
+                let pose = BookPose::sample(step as f64 / 100., &size, shelf_y, reading_y);
                 let root = Transform3::<Generic>::translate(Vector3::new(
                     pose.offset_x,
                     pose.center_y,
@@ -392,7 +678,10 @@ mod tests {
                                 for z in zs {
                                     let p = transform.project_point(Point3::new(x, y, z)).unwrap();
                                     assert!(p.y > 0., "{width}×{height}, step {step}");
-                                    assert!(p.z > copy_z, "{width}×{height}, step {step}");
+                                    assert!(
+                                        p.z > rear_z && p.z < front_z,
+                                        "{width}×{height}, step {step}"
+                                    );
                                     left = left.min(p.x);
                                     right = right.max(p.x);
                                     top = top.min(p.y);
@@ -418,9 +707,13 @@ mod tests {
                     } else {
                         pose.show_source
                     };
-                    assert_eq!(print_visible, pose.fold < 90. && normal_tip.z > origin.z);
+                    let exposed = side < 0. || pose.yaw < 90.;
+                    assert_eq!(
+                        print_visible,
+                        exposed && pose.fold < 90. && normal_tip.z > origin.z
+                    );
                     let cover_corner = hinge
-                        .project_point(Point3::new(0., 0., -(STOCK + BOARD)))
+                        .project_point(Point3::new(0., 0., -(stock + BOARD)))
                         .unwrap();
                     let spine_corner = root
                         .project_point(Point3::new(
@@ -436,33 +729,44 @@ mod tests {
                         hinge,
                         [0., side * size.page_width],
                         size.page_height,
-                        [-(STOCK + BOARD), -STOCK],
+                        [-(stock + BOARD), -stock],
                     );
                     measure(
                         hinge,
                         [0., side * (size.page_width - 4.)],
                         size.page_height - 8.,
-                        [-STOCK, 0.],
+                        [-stock, 0.],
                     );
                 }
                 assert!((left + right).abs() < 1e-8, "{width}×{height}, step {step}");
-                assert!(right - left <= size.available_width + 1e-8);
+                assert!(right - left <= width - 2. * side_inset + 1e-8);
+                if pose.fold < 90. {
+                    assert!(top > copy_bottom, "{width}×{height}, step {step}");
+                }
+                if pose.frame >= 46. {
+                    let start = 0.58 * height - shelf_y;
+                    let finish = 0.52 * height - reading_y;
+                    let section_top = start + (finish - start) * step as f64 / 100.;
+                    assert!(
+                        bottom + section_top <= height,
+                        "{width}×{height}, step {step}"
+                    );
+                }
                 if step == 0 {
-                    let content_width = if width < 900. {
-                        width - 48.
-                    } else {
-                        width * 0.88
-                    };
+                    let content_width = SPINE_WIDTH * size.library_scale();
                     assert!((right - left - content_width).abs() < 1e-8);
                     assert_eq!(pose.lift_z, 0.);
                     assert!(((top + bottom) / 2. - shelf_y).abs() < 1e-8);
-                    assert_eq!((pose.roll, pose.yaw), (90., 180.));
+                    assert_eq!((pose.roll, pose.yaw), (0., 180.));
                 } else if step == 100 {
-                    assert!((right - left - width).abs() < 1e-8);
-                    assert!(((top + bottom) / 2. - 800.).abs() < 1e-8);
+                    assert!((left + width / 2. - side_inset).abs() < 1e-8);
+                    assert!((width / 2. - right - side_inset).abs() < 1e-8);
+                    assert_eq!(pose.roll, if side_inset == 0. { 90. } else { 0. });
+                    assert!(((top + bottom) / 2. - reading_y).abs() < 1e-8);
                     assert_eq!(pose.fold, 0.);
                     assert_eq!(pose.lift_z, 0.);
-                } else {
+                } else if pose.frame > 7. {
+                    assert!(pose.fold > 0.);
                     assert!(pose.lift_z > 0.);
                 }
                 if size.portrait && (pose.show_cube || pose.show_source) {

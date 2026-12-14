@@ -1,20 +1,27 @@
 // A fixed stage keeps the shot identical at preview and capture resolutions.
 <Frame x=50% y=50% anchor=50% width=1920px height=1080px
-    scale={(100 * Math::min(@viewport.width / 1920, @viewport.height / 1080))%}>
+    rotate={(self.sideways ? 90 : 0)deg}
+    scale={(100 * (self.sideways
+        ? Math::min((@viewport.height - 124) / 1920, @viewport.width / 1080)
+        : Math::min(@viewport.width / 1920, @viewport.height / 1080)))%}>
     if self.scene == "opening" {
         <Opening width=100% height=100% frame={self.frame}/>
     }
     if self.scene == "book" {
-        <Book width=100% height=100% frame={self.frame}/>
+        <Book width=100% height=100% frame={self.frame} parallax={@gpu ? 1.0 : 0.0}/>
     }
     if self.scene == "devices" {
-        <Devices width=100% height=100% frame={self.frame}/>
+        if self.record_screens {
+            <DeviceSources width=100% height=100% frame={self.frame}/>
+        } else {
+            <Devices width=100% height=100% frame={self.frame}/>
+        }
     }
     if self.scene == "compose" {
         <Compose width=100% height=100% frame={self.frame}/>
     }
     if self.scene == "art" {
-        <Art width=100% height=100% frame={self.frame} flourish=1.0/>
+        <Art width=100% height=100% frame={self.frame}/>
     }
     if self.scene == "close" {
         <Close width=100% height=100% frame={self.frame}/>

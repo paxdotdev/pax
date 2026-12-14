@@ -32,7 +32,7 @@ impl OpeningStory {
         let runtime_span = if runtime > 0.0 {
             runtime.max(400.0)
         } else {
-            crate::runtime_section::pending_section_height(viewport.0)
+            crate::runtime_section::pending_section_height(viewport.0, height)
         }.max(editorial_floor);
         let scroll = scroll.max(0.0);
         Self {
@@ -51,17 +51,26 @@ impl OpeningStory {
     }
 }
 
-/// Map a chapter's approach and departure to a local 0–100 timeline. This is
-/// stateless: jumping, reversing, or resizing cannot leave a stale animation.
-pub fn section_progress(scroll: f64, viewport_height: f64, top: f64, height: f64) -> f64 {
-    let viewport_height = viewport_height.max(1.0);
-    let start = top - viewport_height * 0.90;
-    let end = top + height.max(1.0) - viewport_height * 0.30;
-    ((scroll.max(0.0) - start) / (end - start)).clamp(0.0, 1.0) * 100.0
+// The chapter starts with its top 90% down the viewport and ends with
+// its bottom 30% down. Both directions use the same viewport coordinates.
+fn chapter_travel(viewport_height: f64, height: f64) -> (f64, f64) {
+    let viewport = viewport_height.max(1.);
+    (0.90 * viewport, height.max(1.) + 0.60 * viewport)
 }
 
-// Share the book and watercolor response to a normalized scroll target. Only
-// follow the clock while catching up, so a settled page stays idle.
+/// Map a chapter's approach and departure to a local 0–100 timeline.
+pub fn section_progress(scroll: f64, viewport_height: f64, top: f64, height: f64) -> f64 {
+    let (entry, distance) = chapter_travel(viewport_height, height);
+    ((scroll.max(0.) - top + entry) / distance).clamp(0., 1.) * 100.
+}
+
+/// Recover the viewport Y of the chapter's top during its active timeline.
+pub(crate) fn section_top(progress: f64, viewport_height: f64, height: f64) -> f64 {
+    let (entry, distance) = chapter_travel(viewport_height, height);
+    entry - progress * 0.01 * distance
+}
+
+// Follow the clock only while catching up, so a settled page stays idle.
 pub(crate) fn follow_scroll(
     clock: LocalProperty<u64>,
     target: LocalProperty<f64>,

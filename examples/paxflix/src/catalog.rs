@@ -26,6 +26,11 @@ pub fn catalog() -> Vec<Movie> {
 }
 
 pub fn shelves(movies: &[Movie]) -> Vec<Shelf> {
+    shelves_with_limit(movies, 0)
+}
+
+pub(super) fn shelves_with_limit(movies: &[Movie], limit: usize) -> Vec<Shelf> {
+    let limit = if limit == 0 { usize::MAX } else { limit };
     let mut shelves: Vec<Shelf> = [
         "Your next great watch",
         "New to Paxflix",
@@ -39,6 +44,7 @@ pub fn shelves(movies: &[Movie]) -> Vec<Shelf> {
         "Worth another look",
     ]
     .iter()
+    .take(limit)
     .enumerate()
     .map(|(id, title)| Shelf {
         id,
@@ -185,6 +191,9 @@ pub fn shelves(movies: &[Movie]) -> Vec<Shelf> {
         ("Last stop together", [33, 1, 13, 19, 21, 9, 15, 26, 5, 30]),
         ("Until next time", [15, 13, 4, 23, 2, 25, 31, 6, 9, 0]),
     ] {
+        if shelves.len() == limit {
+            break;
+        }
         shelves.push(Shelf {
             id: shelves.len(),
             title: title.into(),
@@ -228,6 +237,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn shelf_limit_preserves_the_catalog_prefix() {
+        let movies = catalog();
+        let full = shelves(&movies);
+        for (limit, count) in [(1, 1), (10, 10), (21, 21), (0, 84), (usize::MAX, 84)] {
+            let rows = shelves_with_limit(&movies, limit);
+            assert_eq!(rows.len(), count);
+            for (row, original) in rows.iter().zip(&full) {
+                assert_eq!(row.id, original.id);
+                assert_eq!(row.title, original.title);
+                assert!(row
+                    .movies
+                    .iter()
+                    .map(|movie| movie.id)
+                    .eq(original.movies.iter().map(|movie| movie.id)));
+            }
+        }
+    }
+
+    #[test]
+    fn four_preview_shelves_include_every_movie() {
+        let movies = catalog();
+        let rows = shelves_with_limit(&movies, 4);
+        let visible_ids: HashSet<_> = rows
+            .iter()
+            .flat_map(|row| row.movies.iter().map(|movie| movie.id))
+            .collect();
+        assert_eq!(rows.len(), 4);
+        assert!(movies.iter().all(|movie| visible_ids.contains(&movie.id)));
     }
 
     #[test]

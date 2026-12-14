@@ -9,7 +9,6 @@ use std::rc::Rc;
 #[file("art.pax")]
 pub struct Art {
     pub frame: Property<f64>,
-    pub flourish: Property<f64>,
     pub stop: Property<f64>,
     pub type_mask: Property<Vec<PathElement>>,
     pub pen: Property<Vec<PathElement>>,
@@ -27,14 +26,14 @@ impl Art {
         self.type_mask.set(letters);
 
         let frame = self.frame.local();
-        let flourish = self.flourish.local();
-        let deps = [frame.untyped(), flourish.untyped()];
+        let deps = [frame.untyped()];
         let pen = script();
         self.pen.replace_with(LocalProperty::computed(
             move || {
                 let mut mask = Vec::new();
+                let frame = frame.get();
                 for stroke in &pen {
-                    stroke.draw(&mut mask, frame.get(), flourish.get());
+                    stroke.draw(&mut mask, frame);
                 }
                 mask
             },
@@ -66,7 +65,6 @@ struct Stroke {
     start: f64,
     end: f64,
     edges: Vec<(CubicBez, CubicBez, f64)>,
-    scrub: bool,
 }
 
 impl Stroke {
@@ -85,20 +83,12 @@ impl Stroke {
                 (a, b, (a.arclen(0.3) + b.arclen(0.3)) / 2.)
             })
             .collect();
-        Self {
-            start,
-            end,
-            edges,
-            scrub: false,
-        }
+        Self { start, end, edges }
     }
 
-    fn draw(&self, out: &mut Vec<PathElement>, frame: f64, flourish: f64) {
+    fn draw(&self, out: &mut Vec<PathElement>, frame: f64) {
         let time = ((frame - self.start) / (self.end - self.start)).clamp(0., 1.);
         let mut length = self.edges.iter().map(|(_, _, d)| d).sum::<f64>() * time;
-        if self.scrub {
-            length *= flourish.clamp(0., 1.);
-        }
         if length <= 0. {
             return;
         }
@@ -165,12 +155,12 @@ fn script() -> Vec<Stroke> {
             [1040,498,1040,498],
             [1096,442,1083,460],[1223,492,1220,508],[1254,445,1254,445],
         ]),
-        // A's final hairline is the only part controlled by the closing rail.
-        Stroke { scrub: true, ..Stroke::new(155., 194., &[
+        // A's final hairline.
+        Stroke::new(155., 194., &[
             [335,834,335,834],
             [557,900,550,903],[990,651,990,657],[1340,654,1340,660],
             [1565,655,1561,661],[1541,799,1536,797],[1430,813,1430,813],
-        ]) },
+        ]),
     ]
 }
 

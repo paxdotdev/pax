@@ -1,4 +1,9 @@
 <Group width=100% height=100%>
+    if self.library_visible && self.pose.frame < 36 {
+        <Frame width=100% height=100% z={(BookSpread::foreground_z(@viewport.width, @viewport.height))px} _raycastable=false>
+            <LibraryLight class=["shelves", "window"] foreground=true/>
+        </Frame>
+    }
     <Group x={50% + (self.pose.offset_x)px} y={(self.pose.center_y)px} anchor_x=0px anchor_y=0px
         width=0px height=0px z={(self.pose.lift_z)px} scale={(100 * self.pose.scale)%} rotate={(self.pose.roll)deg}>
         <Group width=0px height={(self.page.page_height)px} anchor_y=50% rotate_x={(self.pose.pitch)deg}>
@@ -15,20 +20,79 @@
                     <Cuboid x=0px anchor_x=50% width={(self.pose.spine_width)px} height=100% z={(self.pose.spine_z)px} depth=4px
                         fill={paint: rgb(42,40,39), material: {Material::glossy(0.44)}}>
                         <CuboidFace side=CuboidSide::Back width=100% height=100%>
-                            <BookStamp x=50% y=50% width=78px height=39px rotate=-90deg z=1px
-                                scale={self.pose.yaw > 90 ? 100% : 0%}/>
-                            <Rectangle x=5px width=1px height=100% fill=rgb(88,80,68) _raycastable=false/>
-                            <Rectangle x={100% - 5px} width=1px height=100% fill=rgb(65,61,55) _raycastable=false/>
-                            <Rectangle width=100% height=100% fill={paint: @gradient {
-                                linear: {start: [0%,50%], end: [100%,50%]},
-                                0%: rgb(20,19,20), 22%: rgb(57,55,57), 52%: rgb(36,35,38), 100%: rgb(20,19,21)
-                            }, material: {Material::glossy(0.55)}} _raycastable=false/>
+                            // Keep XII on the binding so a reverse turn never waits for a remount.
+                            <Group x=50% y=50% width=83px height=800px
+                                scale={self.pose.yaw > 90 ? (self.page.page_height / 8)% : 0%} z=1px>
+                                <Rectangle width=100% height=100% corner_radius=9 fill=rgba(0,0,0,80)
+                                    opacity={Math::max(0, Math::min(1, (27 - self.pose.frame) / 20))}/>
+                                <BookSpine width=100% height=100% numeral="XII"/>
+                            </Group>
                         </CuboidFace>
                     </Cuboid>
                 }
             </Group>
         </Group>
     </Group>
+    // Both light passes have the same transform, with the moving boards between them.
+    if self.animate {
+        <Frame width=100% height=100% z={(BookSpread::backdrop_z(@viewport.width, @viewport.height))px} _raycastable=false>
+            if self.library_visible && self.pose.frame > 8 {
+                <LibraryLight class=["shelves", "window"]/>
+            }
+            <Group class="shelves">
+                <Rectangle width=100% height=100% fill=@gradient {
+                    linear: {start: [50%,0%] end: [50%,100%]}
+                    0%: rgba(0,0,0,132) 29%: rgba(0,0,0,18) 48%: rgba(0,0,0,42)
+                    60%: rgba(0,0,0,104) 77%: rgba(0,0,0,201) 96%: BLACK
+                }/>
+                <Rectangle width=100% height=100% fill=@gradient {
+                    radial: {start: [39%,34%] end: [39%,34%] radius: 1320}
+                    0%: rgba(0,0,0,0) 65%: rgba(0,0,0,92) 100%: rgba(0,0,0,211)
+                }/>
+                for column in self.spines {
+                    if column.upper != "XII" {
+                        <Text class="number" x={(column.x)px} y=760px>{column.upper}</Text>
+                    }
+                    <Text class="number" x={(column.x)px} y=1640px>{column.lower}</Text>
+                }
+                // Each strip has six 84px slots. Leave the upper middle slot
+                // open for XII by shifting just the left pair one pitch left.
+                for tile in 0..4 {
+                    <Image class="bindings" x={(tile * 504 - 6 - (tile < 2 ? 84 : 0))px} y=136px/>
+                    <Image class="bindings" x={(tile * 504 - 6)px} y=1016px/>
+                }
+                <Rectangle y=932px height=84px width=100% fill=@gradient {
+                    linear: {start: [50%,0%] end: [50%,100%]}
+                    0%: rgb(14,11,11) 31%: rgb(86,64,47) 35%: rgb(215,173,126)
+                    37%: rgb(47,36,29) 82%: rgb(17,14,12) 100%: rgb(5,4,4)
+                }/>
+                <Rectangle width=100% height=100% fill=rgb(9,7,7)/>
+            </Group>
+            <Rectangle width=100% height=100% fill=BLACK/>
+        </Frame>
+    }
 </Group>
 
-@settings { @mount: mount }
+@settings {
+    @mount: mount
+    .bindings {
+        width: 504px height: 800px
+        source: "assets/branding/book-bindings.png"
+        fit: ImageFit::Stretch
+    }
+    .number {
+        width: 83px height: 48px
+        style: {font: "Georgia" font_size: 22px fill: rgb(232,183,108)
+            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
+    }
+    .shelves {
+        x: 50% y: {(-88 * self.page.shelf_scale)px}
+        width: 1920px height: 1840px
+        scale: {(100 * self.page.shelf_scale)%}
+    }
+    .window {
+        frame: {self.pose.frame}
+        window_x: {self.page.window_x}
+        window_y: {self.page.window_y}
+    }
+}

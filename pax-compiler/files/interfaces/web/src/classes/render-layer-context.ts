@@ -188,6 +188,10 @@ export class RenderLayerManager {
         clearMaskStyles(element);
     }
 
+    updatePageMaskViewport(id: number, y: number | undefined) {
+        this.effects.updatePageMaskViewport(id, y);
+    }
+
     private releaseMaskImage(element: HTMLElement) {
         this.maskImages.get(element)?.dispose();
         this.maskImages.delete(element);
@@ -680,13 +684,15 @@ class Container {
 
 type SvgClip = {definition: SVGClipPathElement, path: SVGPathElement};
 type MaskSlot = {path: SVGPathElement, root: SVGElement, clips: (SvgClip & {group: SVGGElement})[]};
-type SvgMask = {mask: SVGMaskElement, backdrop: SVGRectElement, slots: MaskSlot[]};
+type SvgMask = {mask: SVGMaskElement, backdrop: SVGRectElement, slots: MaskSlot[], page?: SVGGElement};
 
 class SvgEffectManager {
     // Positional slots are adapter resources, not geometric identities. A membership
     // change updates their values; stable entries (especially opacity-only patches)
     // retain path/group objects without changing the cross-platform wire format.
     private maskEntries = new Map<number, SvgMask>();
+    private pageMaskId?: number;
+    private pageY = 0;
 
     private containerClips = new Map<string, SvgClip>();
 
@@ -732,6 +738,28 @@ class SvgEffectManager {
         this.setAttribute(clip.path, "d", pathData);
     }
 
+    updatePageMaskViewport(id: number, y: number | undefined) {
+        // An occluder can appear after the page has already scrolled.
+        this.pageMaskId = y === undefined ? undefined : id;
+        this.pageY = y ?? 0;
+        const state = this.maskEntries.get(id);
+        if (state) this.positionPageMask(state);
+    }
+
+    private positionPageMask(state: SvgMask) {
+        // The leaf moves with the document. Move the viewport-sized mask and
+        // all its clipped paths together, without a document-sized raster.
+        if (!state.page) {
+            if (this.pageY === 0) return;
+            state.page = document.createElementNS(SVG_NS, "g");
+            state.page.appendChild(state.backdrop);
+            for (const slot of state.slots) state.page.appendChild(slot.root);
+            state.mask.appendChild(state.page);
+        }
+        this.setAttribute(state.mask, "y", String(this.pageY));
+        this.setAttribute(state.page, "transform", `translate(0 ${this.pageY})`);
+    }
+
     updateMask(id: number, entries: NativeMaskEntry[], sizeX: number, sizeY: number) {
         if (!this.defs) {
             return;
@@ -764,8 +792,10 @@ class SvgEffectManager {
             backdrop.setAttribute("y", "0");
             state = {mask, backdrop, slots: []};
             this.maskEntries.set(id, state);
+            if (id === this.pageMaskId) this.positionPageMask(state);
         }
         const {mask, backdrop, slots} = state;
+        const content = state.page ?? mask;
         for (const element of [mask, backdrop]) {
             this.setAttribute(element, "width", String(sizeX));
             this.setAttribute(element, "height", String(sizeY));
@@ -801,7 +831,7 @@ class SvgEffectManager {
             for (let i = 0; i < slot.clips.length; i++) {
                 this.setAttribute(slot.clips[i].path, "d", entry.clips[entry.clips.length - 1 - i]);
             }
-            if (mask.children[index + 1] !== slot.root) mask.appendChild(slot.root);
+            if (content.children[index + 1] !== slot.root) content.appendChild(slot.root);
         });
         while (slots.length > entries.length) {
             const slot = slots.pop()!;
@@ -820,6 +850,8 @@ class SvgEffectManager {
         this.root = undefined;
         this.defs = undefined;
         this.maskEntries.clear();
+        this.pageMaskId = undefined;
+        this.pageY = 0;
         this.containerClips.clear();
     }
 

@@ -156,13 +156,15 @@ test('the generated page keeps cached history alive and aborts a discarded docum
     const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
         .map(match => match[1]).find(script => script.includes('window.Pax.init_web'));
     const listeners = new EventTarget(), errors = [], pending = deferred();
-    let signal;
+    let options;
     vm.runInNewContext(script, {
-        window: {Pax: {init_web: options => { signal = options.signal; return pending.promise; }}},
+        window: {Pax: {init_web: request => { options = request; return pending.promise; }}},
         document: {baseURI: 'https://example.test/', getElementById: () => ({})},
         addEventListener: listeners.addEventListener.bind(listeners), URL, AbortController,
         console: {error: (...args) => errors.push(args)},
     });
+    assert.equal(options.pageScroll, true, 'the generated standalone page enables document scrolling');
+    const {signal} = options;
     const hide = persisted => listeners.dispatchEvent(Object.assign(new Event('pagehide'), {persisted}));
     hide(true);
     assert.equal(signal.aborted, false);

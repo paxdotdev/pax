@@ -1,3 +1,21 @@
+// Both halves of the word follow the same stage coordinates. The moving
+// right edge of the scope switches the ink as each letter crosses it.
+if self.frame >= 945 {
+    <Frame width={(1660 - 1014 * self.pullback)px} height=100%>
+        <Text class="headline" width=370px opacity={self.build_panel}
+            style={font: {family: "Real Head Pro" weight: 400} font_size: 88px
+                fill: rgb(252,249,242) align_vertical: TextAlignVertical::Center}>modular,</Text>
+    </Frame>
+    <Frame x=100% width={(260 + 1014 * self.pullback)px} height=100%>
+        <Group x=100% width=1920px height=100%>
+            // The reveal starts in the space after the comma at 88px.
+            <Text class="headline" width={(354 + 815 * self.caption)px} clip=true
+                style={font: {family: "Real Head Pro" weight: 400} font_size: 88px
+                    fill: rgb(24,29,41) align_vertical: TextAlignVertical::Center}>modular, data-driven scenes.</Text>
+        </Group>
+    </Frame>
+}
+
 // One instrument, first in its selection rectangle and then as the input
 // module at the top left of the larger relief display.
 <Group x={(120 + 140 * self.narrow - 202 * self.pullback)px} y={(261 - 30 * self.pullback)px}
@@ -71,11 +89,8 @@
                     <Text class="title" y=57px>responsive layouts</Text>
                 }
             } else {
-                if self.frame < 945 {
-                    <Text class="formula" text={self.difference > 0.5 ? "sin(2πAt) − sin(2πBt)" : "sin(2πAt) + sin(2πBt)"}/>
-                } else {
-                    <Text class="big" y=48px>modular,</Text>
-                }
+                <Text class="formula" opacity={self.frame < 945 ? 1 : self.caption}
+                    text={self.difference > 0.5 ? "sin(2πAt) − sin(2πBt)" : "sin(2πAt) + sin(2πBt)"}/>
             }
             <Group x=50% y={100% - 45px} width={100% - 105px} height={self.narrow < 0.43 ? 256px : 231px}>
                 <Path class="map" stroke={paint: rgb(255,196,43) width: 9px}
@@ -150,9 +165,6 @@
 if self.frame >= 945 {
     <Group width=100% height=100% y={((1 - self.expose) * 85)px} opacity={self.expose}>
         <Group x=657px y=231px width=1205px height=298px>
-            <Text x=35px y=0px width=1170px height=172px opacity={self.caption}
-                style={font: {family: "Real Head Pro" weight: 400} font_size: 109px fill: rgb(24,29,41)
-                    align_vertical: TextAlignVertical::Center}>data-driven scenes.</Text>
             <Rectangle width=100% height=172px fill=rgb(222,226,235)/>
             <Group y=100% width=100% height=119px>
                 <Text class="micro" x=24px>INPUT  /  01</Text>
@@ -232,6 +244,10 @@ if self.frame >= 945 {
     </Group>
 }
 @settings {
+    .headline {
+        x: {(self.word_x)px} y: {(self.word_y)px} anchor_x: 0% anchor_y: 50%
+        height: 172px scale: {(100 * self.word_size / 88)%} wrap: false
+    }
     .label {
         width: 285px height: 60px wrap: false
         style: {font: {family: "Real Head Pro" weight: 400} font_size: 36px
@@ -303,6 +319,9 @@ if self.frame >= 945 {
         rail: {0: 1, Hold, 615: 0, Hold, 945: 0, InOutQuad, 975: 1}
         pullback: {0: 0, Hold, 978: 0, InOutQuad, 1032: 1}
         expose: {0: 0, Hold, 993: 0, OutQuad, 1033: 1}
-        caption: {0: 0, Hold, 1014: 0, OutQuad, 1034: 1}
+        word_x: {0: 323, Hold, 978: 323, InOutQuad, 998: 256, InOutQuad, 1028: 700, InOutQuad, 1036: 692}
+        word_y: {0: 398.5, Hold, 978: 398.5, InOutQuad, 1022: 297, InOutQuad, 1032: 319, InOutQuad, 1038: 317}
+        word_size: {0: 157, Hold, 978: 157, InOutQuad, 1023: 71, InOutQuad, 1033: 88}
+        caption: {0: 0, Hold, 1026: 0, InOutQuad, 1048: 1}
     }
 }

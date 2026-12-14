@@ -33,6 +33,9 @@ pub enum NativeMessage {
     NativeImageCreate(AnyCreatePatch),
     NativeImageUpdate(NativeImagePatch),
     NativeImageDelete(u32),
+    NativeVideoCreate(AnyCreatePatch),
+    NativeVideoUpdate(NativeVideoPatch),
+    NativeVideoDelete(u32),
     YoutubeVideoCreate(AnyCreatePatch),
     YoutubeVideoUpdate(YoutubeVideoPatch),
     YoutubeVideoDelete(u32),
@@ -828,6 +831,43 @@ pub struct NativeImagePatch {
     pub fit: Option<String>,
 }
 
+/// Changes to a Web video element. A scrub may send just the id and time.
+#[cfg_attr(debug_assertions, derive(Debug))]
+#[derive(Default, Serialize, Clone)]
+#[repr(C)]
+pub struct NativeVideoPatch {
+    pub id: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_frame: Option<Option<u32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub z_index: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transform: Option<Vec<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_x: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub size_y: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opacity: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub poster: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fit: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub autoplay: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub looping: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: Option<bool>,
+    /// Nonnegative seconds hold a frame. -1 releases playback to the browser.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<f64>,
+}
+
 #[cfg_attr(debug_assertions, derive(Debug))]
 #[derive(Default, Serialize, Clone)]
 #[repr(C)]
@@ -1310,6 +1350,21 @@ pub struct LayerSurfaceScreenshotData {
 #[cfg(test)]
 mod native_placement_tests {
     use super::*;
+
+    #[test]
+    fn video_scrub_omits_unchanged_playback_and_placement_fields() {
+        for time in [0., 1.25, -1.] {
+            let message = NativeMessage::NativeVideoUpdate(NativeVideoPatch {
+                id: 42,
+                time: Some(time),
+                ..Default::default()
+            });
+            assert_eq!(
+                serde_json::to_value(message).unwrap(),
+                serde_json::json!({"NativeVideoUpdate": {"id": 42, "time": time}})
+            );
+        }
+    }
 
     #[test]
     fn text_owner_distinguishes_unchanged_world_and_scroller() {

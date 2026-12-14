@@ -5,23 +5,54 @@ if self.capture_frame >= 0 {
         style={font: "Arial", font_size: 12px, fill: TRANSPARENT}
         text={"PAX-FRAME-" + self.capture_frame}/>
 }
-// Only the empty pane travels. The camera and film stay in viewport space.
+// Only the empty pane travels. Keep the stage in the root camera's
+// perspective scene. Overlay is viewport-local and would flatten the book.
 if self.scroll_travel > 0 {
     <Overlay>
-        if self.scroll_y < 160 {
-            <Text x=50% y=88% width=200px height=36px selectable=false _raycastable=false
-                opacity={1 - self.scroll_y / 160}
-                style={font: "Real Head Pro", font_size: 19px, fill: rgb(218,214,206),
-                    align_vertical: TextAlignVertical::Center, align_horizontal: TextAlignHorizontal::Center}
-                >Scroll to explore ↓</Text>
+        <Link x={100% - 14px} anchor_x=100% y=12px width=132px height=44px
+            url="https://pax.dev/" target=Target::Current>
+            <Text class="nav" width=100% height=100% selectable=false>Explore Pax ↗</Text>
+            <Rectangle width=100% height=100% corner_radius=22 fill=rgba(23,22,25,225)
+                stroke={paint:rgba(255,252,244,62), width:1px}/>
+        </Link>
+        if @viewport.height > @viewport.width {
+            <Button x=14px y=12px width=124px height=44px corner_radius=22
+                label={self.sideways ? "Upright" : "Sideways"}
+                color=rgb(245,241,234) hover_color=rgb(255,224,240) @button_click=self.turn
+                style={font: {family:"Manrope", url:"assets/fonts/Manrope.ttf", weight:600}
+                    font_size:15px fill:rgb(17,16,18)
+                    align_vertical:TextAlignVertical::Center align_horizontal:TextAlignHorizontal::Center}/>
+            if !self.sideways && @viewport.height > @viewport.width * 1.25 {
+                <Text x=50% y={50% - (@viewport.width * 0.28125 + 83)px} anchor=50%
+                    width=94% height=24px selectable=false _raycastable=false
+                    style={font:{family:"JetBrains Mono",url:"assets/pax-example-host-fonts/JetBrainsMono.ttf"}
+                        font_size:13px fill:rgb(255,78,159)
+                        align_vertical:TextAlignVertical::Center align_horizontal:TextAlignHorizontal::Center}
+                    >{Film::chapter_number(self.scroll_y)}</Text>
+                <Text x=50% y={50% - (@viewport.width * 0.28125 + 46)px} anchor=50%
+                    width=94% height=54px selectable=false _raycastable=false
+                    style={font:{family:"Manrope", url:"assets/fonts/Manrope.ttf", weight:600}
+                        font_size:24px fill:rgb(252,249,242)
+                        align_vertical:TextAlignVertical::Center align_horizontal:TextAlignHorizontal::Center}
+                    >{Film::chapter(self.scroll_y)}</Text>
+                if Film::scroll_scene(self.scroll_y) == "opening" {
+                    <Text class="nav" x=50% y={50% + (@viewport.width * 0.28125 + 32)px} anchor=50%
+                        width=100% height=36px selectable=false _raycastable=false
+                        >Rotate your phone for a larger view</Text>
+                }
+            }
         }
-        <FilmStage width=100% height=100%
-            scene={Film::scroll_scene(self.scroll_y)} frame={Film::scroll_frame(self.scroll_y)}/>
+        if self.scroll_y < 610 {
+            <Text class="nav" x=50% y=90% width=218px height=36px selectable=false _raycastable=false
+                opacity={Math::min(1, (610 - self.scroll_y) / 160)}>Scroll to explore ↓</Text>
+        }
     </Overlay>
+    <FilmStage width=100% height=100% sideways={self.sideways && @viewport.height > @viewport.width}
+        scene={Film::scroll_scene(self.scroll_y)} frame={Film::scroll_frame(self.scroll_y)}/>
     <Scroller id=film_scroll width=100% height=100% scroll_width=100%
         scroll_height={100% + (self.scroll_travel)px} scroll_pos_y=bind:self.scroll_y/>
 } else {
-    <FilmStage width=100% height=100% scene={self.scene} frame={self.frame}/>
+    <FilmStage width=100% height=100% record_screens={self.record_screens} scene={self.scene} frame={self.frame}/>
 }
 if self.ticking {
     <Group width=0px height=0px @tick=self.tick/>
@@ -30,6 +61,11 @@ if self.ticking {
 <Rectangle x=50% y=50% width=260% height=260% z={(-1.25 * @viewport.height)px} fill=BLACK/>
 
 @settings {
+    .nav {
+        style: {font: {family:"Manrope", url:"assets/fonts/Manrope.ttf", weight:600}
+            font_size:15px fill:rgb(236,233,227)
+            align_vertical:TextAlignVertical::Center align_horizontal:TextAlignHorizontal::Center}
+    }
     @mount: mount
     @key_down: key
     @click: replay

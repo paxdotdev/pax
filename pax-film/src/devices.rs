@@ -4,7 +4,7 @@ use paxflix::{catalog, shelves, Movie, Shelf};
 // Pax templates refer to these components by name.
 #[allow(unused_imports)]
 use {
-    crate::{Book, InkDot},
+    crate::InkDot,
     calculator::Calculator,
     led_oscilloscope::InstrumentKnob,
     paxflix::{CinemaTheme, FilmArtwork},
@@ -20,6 +20,19 @@ pub struct Devices {
     pub laptop: Property<DevicePose>,
     pub phone: Property<DevicePose>,
     pub redo: Property<DevicePose>,
+}
+
+#[pax]
+#[file("device_screen.pax")]
+pub struct DeviceScreen {
+    pub name: Property<String>,
+    pub frame: Property<f64>,
+}
+
+#[pax]
+#[file("device_sources.pax")]
+pub struct DeviceSources {
+    pub frame: Property<f64>,
     pub arc: Property<Vec<PathElement>>,
     pub plot: Property<Vec<PathElement>>,
     pub angle: Property<f64>,
@@ -163,6 +176,24 @@ fn point(x: f64, y: f64) -> PathElement {
 }
 
 impl Devices {
+    pub fn mount(&mut self, _: &NodeContext) {
+        for (target, device) in [
+            (&self.monitor, Device::Monitor),
+            (&self.laptop, Device::Laptop),
+            (&self.phone, Device::Calculator),
+            (&self.redo, Device::Redo),
+            (&self.tablet, Device::Tablet),
+        ] {
+            let frame = self.frame.local();
+            target.replace_with(LocalProperty::computed(
+                move || device.pose(frame.get()),
+                &[self.frame.untyped()],
+            ));
+        }
+    }
+}
+
+impl DeviceSources {
     // The calculator writes its complete plot when it mounts or resizes.
     // Retain that original plot and reveal whole segments on every seek,
     // including the first frame after returning from the tablet closeup.
@@ -185,20 +216,6 @@ impl Devices {
     }
 
     pub fn mount(&mut self, _: &NodeContext) {
-        for (target, device) in [
-            (&self.monitor, Device::Monitor),
-            (&self.laptop, Device::Laptop),
-            (&self.phone, Device::Calculator),
-            (&self.redo, Device::Redo),
-            (&self.tablet, Device::Tablet),
-        ] {
-            let frame = self.frame.local();
-            target.replace_with(LocalProperty::computed(
-                move || device.pose(frame.get()),
-                &[self.frame.untyped()],
-            ));
-        }
-
         // The 560 ms cosine flip and upright face swap from Redo's card_motion.
         let frame = self.frame.local();
         let rotation = LocalProperty::computed(

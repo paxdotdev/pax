@@ -81,6 +81,11 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: auto;
 }
+.pax-mount .scroller-container[data-page-scroll-delegated] {
+    /* The document handles scrolling. The empty pane must not intercept
+       fixed controls behind its box. Native descendants opt in individually. */
+    pointer-events: none;
+}
 .pax-mount .scroller-container[data-page-scroll-delegated].masked-native-leaf {
     /* A CSS mask clips even visible overflow to the element's border box. */
     height: var(--pax-page-height) !important;

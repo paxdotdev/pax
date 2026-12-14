@@ -1,5 +1,8 @@
 #![allow(unused_imports)]
 
+#[cfg(feature = "app")]
+extern crate self as pax_website;
+
 #[cfg(all(
     feature = "app",
     target_arch = "wasm32",

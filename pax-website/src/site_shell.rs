@@ -4,6 +4,8 @@ use crate::{SiteHeader, SiteLogo, SiteTheme};
 use pax_kit::*;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
+pub(crate) const DESKTOP_NAV_HEIGHT: f64 = 52.;
+pub(crate) const DESKTOP_NAV_GAP: f64 = 14.;
 
 #[cfg(test)]
 mod tests {
@@ -121,8 +123,8 @@ impl SiteShell {
             } else {
                 542.0
             });
-            island_height.set_if_neq(if small { 48.0 } else { 52.0 });
-            island_gap.set_if_neq(if small { 8.0 } else { 14.0 });
+            island_height.set_if_neq(if small { 48.0 } else { DESKTOP_NAV_HEIGHT });
+            island_gap.set_if_neq(if small { 8.0 } else { DESKTOP_NAV_GAP });
         };
         update();
         ctx.subscribe(&deps, update);
