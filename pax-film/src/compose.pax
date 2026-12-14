@@ -1,0 +1,53 @@
+<Text x=50% width=100% height=214px style={
+    font: {family: "Real Head Pro", weight: 400}
+    font_size: 146px fill: rgb(252,249,242)
+    align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center
+}>Compose</Text>
+if self.frame < 195 {
+    <Drawing width=100% height=100% frame={self.frame}/>
+}
+if self.frame >= 189 && self.frame < 495 {
+    <TypeSpecimen width=100% height=100% frame={self.frame - 189}/>
+}
+if self.frame >= 495 && self.frame < 870 {
+    <Group x={(960 - 574 * self.divide)px} y=616px width=1920px height=1080px
+        anchor_x=960px anchor_y=616px scale={(100 - 52 * self.divide)%}>
+        <Panel width=100% height=100% frame={self.frame - 255}/>
+    </Group>
+    if self.frame >= 660 {
+        <Survey x={(2225 - 656 * self.divide)px} y=615px anchor=50% width=610px height=670px
+            frame={self.frame - 660}/>
+        <Group x=50% y={(614 + 68 * (1 - self.caption))px} width=510px height=242px
+            anchor=50% opacity={self.caption}>
+            <Text class="center" y=0px>UI</Text>
+            <Text class="center" y=105px>controls</Text>
+        </Group>
+    }
+}
+if self.frame >= 870 && self.frame < 1080 {
+    <Frame y=214px width=100% height=866px>
+        <Effects y=-214px width=1920px height=1080px frame={self.frame - 870}/>
+    </Frame>
+}
+if self.frame >= 1080 && self.frame < 1260 {
+    <Kinetic width=100% height=100% frame={self.frame - 1080}/>
+}
+if self.frame >= 1260 {
+    <Panel width=100% height=100% frame={self.frame - 315}/>
+}
+@settings {
+    .center {
+        width: 100% height: 130px
+        style: {font: "Real Head Pro" font_size: 113px fill: rgb(252,249,242)
+            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}
+    }
+}
+@timeline compare {
+    playhead: {self.frame}
+    duration: 1500
+    loop: false
+    self {
+        divide: {0: 0, Hold, 660: 0, InOutQuad, 704: 1.015, OutQuad, 714: 1}
+        caption: {0: 0, Hold, 690: 0, OutQuad, 713: 1}
+    }
+}

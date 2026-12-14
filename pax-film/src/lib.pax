@@ -1,0 +1,45 @@
+// The Web chassis publishes native changes and completed GPU tiles together.
+// A capture-only transparent label acknowledges presentation, not just a tick.
+if self.capture_frame >= 0 {
+    <Text width=180px height=24px opacity=0 _raycastable=false
+        style={font: "Arial", font_size: 12px, fill: TRANSPARENT}
+        text={"PAX-FRAME-" + self.capture_frame}/>
+}
+// Only the empty pane travels. The camera and film stay in viewport space.
+if self.scroll_travel > 0 {
+    <Overlay>
+        if self.scroll_y < 160 {
+            <Text x=50% y=88% width=200px height=36px selectable=false _raycastable=false
+                opacity={1 - self.scroll_y / 160}
+                style={font: "Real Head Pro", font_size: 19px, fill: rgb(218,214,206),
+                    align_vertical: TextAlignVertical::Center, align_horizontal: TextAlignHorizontal::Center}
+                >Scroll to explore ↓</Text>
+        }
+        <FilmStage width=100% height=100%
+            scene={Film::scroll_scene(self.scroll_y)} frame={Film::scroll_frame(self.scroll_y)}/>
+    </Overlay>
+    <Scroller id=film_scroll width=100% height=100% scroll_width=100%
+        scroll_height={100% + (self.scroll_travel)px} scroll_pos_y=bind:self.scroll_y/>
+} else {
+    <FilmStage width=100% height=100% scene={self.scene} frame={self.frame}/>
+}
+if self.ticking {
+    <Group width=0px height=0px @tick=self.tick/>
+}
+// Keep the matte behind the shelf and every tilted face of the open book.
+<Rectangle x=50% y=50% width=260% height=260% z={(-1.25 * @viewport.height)px} fill=BLACK/>
+
+@settings {
+    @mount: mount
+    @key_down: key
+    @click: replay
+}
+
+// The zero-depth plane maps 1:1 to the viewport at a 60 degree vertical field of view.
+@camera {
+    projection: CameraMode::Perspective
+    position: {[50%, 50%, (@viewport.height * 0.866025403784)px]}
+    vertical_fov: 60deg
+    near: 1px
+    far: 10000px
+}

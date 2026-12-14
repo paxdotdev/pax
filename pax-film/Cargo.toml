@@ -1,0 +1,28 @@
+[package]
+name = "pax-film"
+version = "0.39.2"
+edition = "2021"
+publish = false
+
+[package.metadata.pax]
+title = "Pax for Rust"
+
+[package.metadata.pax.web]
+background_color = "#000000"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["designtime"]
+designtime = ["pax-kit/designtime"]
+
+[dependencies]
+calculator = { path = "../examples/calculator", default-features = false }
+kurbo = "0.11.1"
+led-oscilloscope = { path = "../examples/led-oscilloscope", default-features = false }
+paxflix = { path = "../examples/paxflix", default-features = false }
+pax-kit = { path = "../pax-kit", features = ["shaders", "3d"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-sys = { version = "0.3", features = ["Document", "Element", "Location", "UrlSearchParams", "Window"] }

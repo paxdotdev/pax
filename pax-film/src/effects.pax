@@ -1,0 +1,109 @@
+// The initial a holds its place on the foil as the rest of the stack parts.
+// Its final pose matches the first frame of the kinetic word.
+<Group id=leadLetter x=623.9px anchor=50% width=200px height=200px>
+    <Path width=100% height=100% elements={self.lead} fill=rgb(252,249,242)/>
+</Group>
+<LightFrame width=100% height=100%>
+    <Group id=middleBrick x=50% anchor=50% width=1920px height=360px>
+        <Extruder width=100% height=100% rotate_x=-6deg start=-35px end=0px>
+            <Path width=100% height=100% elements={self.foil} fill={paint: @gradient {
+                linear: {start: [0%,5%] end: [3%,96%]}
+                0%: rgb(255,216,109) 18%: rgb(218,143,29) 43%: rgb(169,105,20)
+                51%: rgb(255,235,158) 63%: rgb(244,175,42) 76%: rgb(169,107,20) 100%: rgb(255,220,115)
+            } material: {Material::metallic(0.82)}}/>
+        </Extruder>
+    </Group>
+    <LightSource x={(self.sweep)px} y=609px z=350px width=1px height=1px radius=2120px
+        intensity=3.6 color=rgb(255,240,196)/>
+    <AmbientLight color=rgb(255,244,228) intensity=0.82/>
+</LightFrame>
+<Group id=topBrick x=50% width=1920px height=360px anchor=50%>
+    <PoolFloorSurface width=100% height=100% phase={self.frame / 47 + 2.3} density=1.4 amplitude=1.35 full_resolution=true>
+        <Path width=100% height=100% elements={self.water} fill=rgb(0,159,251)/>
+    </PoolFloorSurface>
+</Group>
+<Group id=bottomBrick x=50% anchor=50% width=1920px height=360px>
+    <Radiance width=100% height=100% light_x={self.sweep} light_y=145
+        foreground=rgb(252,249,242) background=BLACK brightness=4.8 reach=300 transmission=0.02
+        light_color=rgb(255,235,191)>
+        <Path width=100% height=100% elements={self.beam} fill=rgb(252,249,242)/>
+    </Radiance>
+</Group>
+@settings {
+    @mount: mount
+}
+@timeline effects {
+    playhead: {self.frame}
+    loop: false
+    duration: 210
+    self {
+        sweep: {0: 1550, InOutQuad, 77: 120, InOutQuad, 171: 1770}
+    }
+    // Each impact travels down through the stack with a two-frame delay.
+    #bottomBrick {
+        y: {
+            0: 20px, OutQuad, 6: -10px, InQuad, 28: 906px, OutQuad, 31: 938px,
+            OutQuad, 38: 878px, InQuad, 45: 908px, OutQuad, 48: 903px,
+            InQuad, 52: 906px, OutQuad, 56: 928px, InOutQuad, 62: 897px,
+            InOutQuad, 69: 906px, Hold, 78: 906px, OutQuad, 81: 918px,
+            InOutQuad, 87: 902px, InOutQuad, 93: 906px, Hold, 181: 906px,
+            OutQuad, 187: 889px, InQuad, 205: 1290px
+        }
+        scale_y: {
+            0: 100%, OutQuad, 6: 91%, InQuad, 27: 106%, OutQuad, 31: 79%,
+            OutQuad, 38: 107%, InQuad, 45: 98%, OutQuad, 50: 100%,
+            InOutQuad, 56: 86%, InOutQuad, 62: 105%, InOutQuad, 69: 100%,
+            Hold, 78: 100%, OutQuad, 81: 92%, InOutQuad, 87: 103%, InOutQuad, 93: 100%
+        }
+        scale_x: {
+            0: 100%, Hold, 27: 100%, OutQuad, 31: 105%, InOutQuad, 38: 99%,
+            InOutQuad, 45: 100%, Hold, 52: 100%, OutQuad, 56: 103%, InOutQuad, 64: 100%,
+            Hold, 78: 100%, OutQuad, 81: 102%, InOutQuad, 90: 100%
+        }
+        rotate: {
+            0: -4deg, OutQuad, 6: -6deg, InQuad, 28: 0deg, OutQuad, 37: 1.4deg,
+            InOutQuad, 45: 0deg, Hold, 52: 0deg, OutQuad, 56: -0.55deg, InOutQuad, 65: 0deg
+        }
+    }
+    #middleBrick {
+        y: {
+            0: -15px, Hold, 29: -15px, InQuad, 51: 620px, OutQuad, 55: 677px,
+            OutQuad, 63: 595px, InQuad, 69: 621px, OutQuad, 73: 617px,
+            InQuad, 78: 621px, OutQuad, 81: 655px, InOutQuad, 88: 611px, InOutQuad, 95: 621px
+        }
+        rotate: {
+            0: 5deg, Hold, 29: 5deg, InQuad, 51: 0deg, OutQuad, 60: -1.1deg,
+            InOutQuad, 69: 0deg, Hold, 77: 0deg, OutQuad, 80: 0.55deg, InOutQuad, 88: 0deg
+        }
+        scale_y: {
+            0: 100%, Hold, 29: 100%, InQuad, 50: 107%, OutQuad, 55: 82%,
+            OutQuad, 61: 105%, InOutQuad, 69: 100%, Hold, 77: 100%, OutQuad, 80: 90%,
+            InOutQuad, 88: 104%, InOutQuad, 95: 100%
+        }
+        scale_x: {
+            0: 100%, Hold, 51: 100%, OutQuad, 55: 104%, InOutQuad, 64: 100%,
+            Hold, 77: 100%, OutQuad, 80: 102%, InOutQuad, 88: 100%
+        }
+        opacity: {0: 1, Hold, 180: 1, InOutQuad, 192: 0}
+    }
+    #topBrick {
+        y: {
+            0: 25px, Hold, 60: 25px, InQuad, 76: 360px, OutQuad, 80: 421px,
+            OutQuad, 88: 343px, InQuad, 95: 365px, OutQuad, 100: 358px, InOutQuad, 106: 360px,
+            Hold, 180: 360px, OutQuad, 186: 375px, InQuad, 202: 20px
+        }
+        rotate: {
+            0: -4deg, Hold, 60: -4deg, InQuad, 76: 0deg, OutQuad, 87: 0.7deg, InOutQuad, 95: 0deg
+        }
+        scale_y: {
+            0: 100%, Hold, 60: 100%, InQuad, 75: 105%, OutQuad, 80: 80%,
+            OutQuad, 87: 105%, InQuad, 95: 96%, InOutQuad, 103: 100%
+        }
+        scale_x: {0: 100%, Hold, 76: 100%, OutQuad, 80: 105%, InOutQuad, 89: 100%}
+    }
+    #leadLetter {
+        opacity: {0: 0, Hold, 172: 0, InOutQuad, 182: 1}
+        y: {0: 659.46px, Hold, 191: 659.46px, OutQuad, 198: 596px, InQuad, 205: 612px}
+        scale: {0: 100%, Hold, 191: 100%, OutQuad, 198: 112%, InOutQuad, 205: 102.73%}
+    }
+}

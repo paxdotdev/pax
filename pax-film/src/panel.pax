@@ -1,0 +1,308 @@
+// One instrument, first in its selection rectangle and then as the input
+// module at the top left of the larger relief display.
+<Group x={(120 + 140 * self.narrow - 202 * self.pullback)px} y={(261 - 30 * self.pullback)px}
+    anchor=0% width={(1680 - 280 * self.narrow)px} height=710px
+    scale={(100 - 58 * self.pullback)%}>
+
+    if self.frame < 405 {
+        <Group width=100% height=100% opacity={self.guides}>
+            <Group width=78px height=48px
+                x={((self.frame < 338 ? self.split + 5 : 1680 - 280 * self.narrow) * (1 - self.hover)
+                    + self.hover * (845 + self.split * 0.5))px}
+                y={((self.frame < 338 ? 355 : 710) * (1 - self.hover) + self.hover * (710 / 3 - self.gap / 6))px}
+                anchor=50% rotate={(90 * self.hover + (self.frame < 338 ? 0 : 45 * (1 - self.hover)))deg}>
+                <Path width=100% height=100% fill=WHITE stroke={paint: BLACK width: 3.5px}
+                    elements=[PathElement::Point(1px,24px),PathElement::Line,PathElement::Point(22px,4px),
+                    PathElement::Line,PathElement::Point(22px,18px),PathElement::Line,PathElement::Point(56px,18px),
+                    PathElement::Line,PathElement::Point(56px,4px),PathElement::Line,PathElement::Point(77px,24px),
+                    PathElement::Line,PathElement::Point(56px,44px),PathElement::Line,PathElement::Point(56px,30px),
+                    PathElement::Line,PathElement::Point(22px,30px),PathElement::Line,PathElement::Point(22px,44px),
+                    PathElement::Close]/>
+            </Group>
+            if self.frame >= 282 && self.frame < 340 {
+                <Group x={(self.split + 10)px} width={(1670 - self.split)px} height=100%>
+                    <Group x={50% + 35px} y={(159 - self.gap / 6)px} width=72px height=61px anchor=0%>
+                        <Text width=100% height=100% text={Panel::measure(self.gap)} style={
+                            font: {family: "Real Head Pro" weight: 400} font_size: 43px fill: WHITE
+                            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center}/>
+                        <Rectangle width=100% height=100% corner_radius=8 fill=rgb(239,4,126)/>
+                    </Group>
+                    for i in 0..2 {
+                        <Group y={((710 - 2 * self.gap) / 3 + i * (710 + self.gap) / 3)px} width=100% height={(self.gap)px}>
+                            <Rectangle x=50% y=50% width=56px height=5px corner_radius=2 fill=rgb(255,25,140)/>
+                            <Rectangle width=100% height=2px fill=rgb(255,25,140)/>
+                            <Rectangle y=100% width=100% height=2px fill=rgb(255,25,140)/>
+                            if self.frame < 304 {
+                                <Path width=100% height=100% fill=[] stroke={paint: rgb(253,51,154) width: 1.6px}
+                                    elements={Panel::guides(true)}/>
+                                <Rectangle width=100% height=100% fill=rgba(234,17,131,102)/>
+                            }
+                        </Group>
+                    }
+                </Group>
+            }
+            for i in 0..3 {
+                <Rectangle class="handle" x={(i * 50)%} y=0%/>
+                <Rectangle class="handle" x={(i * 50)%} y=100%/>
+            }
+            <Rectangle class="handle" y=50%/>
+            <Rectangle class="handle" y=50% x=100%/>
+            if self.narrow < 0.43 {
+                <Rectangle x={(self.split + 5)px} anchor_x=50% height=100% width=4px fill=rgb(17,107,255)/>
+            }
+            <Rectangle width=100% height=100% fill=TRANSPARENT stroke={paint: rgb(17,107,255) width: 5px}/>
+        </Group>
+    }
+    <Stacker width=100% height=100% gutter=10px
+        direction={self.narrow >= 0.43 ? StackerDirection::Vertical : StackerDirection::Horizontal}
+        sizes={Panel::split_sizes(self.narrow >= 0.43 ? 500 : self.split)}>
+        <Group width=100% height=100% opacity={self.build_panel}>
+
+            <Text class="label" x=24px width=350px>SINE GENERATOR</Text>
+            <Rectangle width=350px height=60px fill=rgb(215,221,233)/>
+            <Text x={100% - 22px} y=0px width=367px height=60px wrap=false
+                style={font: {family: "Real Head Pro" weight: 400} font_size: 34px
+                    fill: WHITE align_horizontal: TextAlignHorizontal::Right align_vertical: TextAlignVertical::Center}>0.00 – 1.00 s</Text>
+            if self.frame < 405 {
+                if self.narrow < 0.43 {
+                    <Text class="big" y=56px>responsive</Text>
+                    <Text class="big" y=198px>layouts</Text>
+                } else {
+                    <Text class="title" y=57px>responsive layouts</Text>
+                }
+            } else {
+                if self.frame < 945 {
+                    <Text class="formula" text={self.difference > 0.5 ? "sin(2πAt) − sin(2πBt)" : "sin(2πAt) + sin(2πBt)"}/>
+                } else {
+                    <Text class="big" y=48px>modular,</Text>
+                }
+            }
+            <Group x=50% y={100% - 45px} width={100% - 105px} height={self.narrow < 0.43 ? 256px : 231px}>
+                <Path class="map" stroke={paint: rgb(255,196,43) width: 9px}
+                    elements={Panel::trace(self.level,self.secondary,self.difference,2)}/>
+                <Path class="map" stroke={paint: rgb(255,101,60) width: 4px}
+                    elements={Panel::trace(self.level,self.secondary,self.difference,0)}/>
+                <Path class="map" stroke={paint: rgb(217,235,255) width: 4px}
+                    elements={Panel::trace(self.level,self.secondary,self.difference,1)}/>
+                <Path class="map" stroke={paint: rgba(178,196,221,58) width: 1.25px}
+                    elements={Panel::guides(false)}/>
+                for i in 0..13 {
+                    <Rectangle class="tick" x={(100 * i / 12)%} y={100% + 14px}/>
+                    <Rectangle class="tick" x={(100 * i / 12)%} y=50%/>
+                    <Rectangle height=2px width=13px x={(100 * i / 12)%} y=50% fill=WHITE/>
+                }
+                <Rectangle width=100% height=100% fill=rgb(24,29,40)/>
+            </Group>
+            <PanelCell width=100% height=100%/>
+        </Group>
+        <Stacker width=100% height=100% gutter={(self.gap)px}
+            direction={self.narrow >= 0.43 ? StackerDirection::Horizontal : StackerDirection::Vertical}>
+            <Group width=100% height=100%>
+                <Group x={(40 + 410 * (1 - self.rail))px} y={(39.5 + 32.5 * self.rail)%} anchor_x=0% anchor_y=50%
+                    width={100% - 80px + (231.33 * (1 - self.rail))px} height=74px>
+                    <InkDot width=64px height=64px x={((1 - self.rail) * 81.967 + self.rail * self.level * 100)%}
+                        y=50% anchor=50% base=rgb(255,17,140) ink=rgb(255,232,0) amount={self.yellow} angle=-90/>
+                    <Rectangle y=50% width=100% height=4px fill=rgb(244,246,250) corner_radius=2/>
+                    for i in 0..9 {
+                        <Rectangle x={(4 + 11.5 * i)%} y=50% width=2px height=30px fill=WHITE opacity={self.build_panel}/>
+                    }
+                </Group>
+                <Group width=100% height=100% opacity={self.build_panel}>
+                    <Text class="channel">A</Text>
+                    <Rectangle width=94px height=86px fill=rgb(255,101,60)/>
+                    <Text class="value" text={Panel::frequency(self.level)}/>
+                    <Rectangle width=100% height=86px fill=rgb(217,222,232)/>
+                    <PanelCell width=100% height=100%/>
+                </Group>
+            </Group>
+            <Group width=100% height=100% opacity={self.build_panel}>
+                <Text class="channel">B</Text>
+                <Rectangle width=94px height=86px fill=rgb(186,200,219)/>
+                <Text class="value" text={Panel::frequency(self.secondary)}/>
+                <Rectangle width=100% height=86px fill=rgb(217,222,232)/>
+                <Group x=50% y=72% anchor=50% width={100% - 80px} height=74px>
+                    <Ellipse x={(self.secondary * 100)%} y=50% anchor=50% width=63px height=63px fill=rgb(217,235,255)/>
+                    <Rectangle y=50% width=100% height=4px fill=WHITE/>
+                    for i in 0..9 {
+                        <Rectangle x={(4 + 11.5 * i)%} y=50% width=2px height=30px fill=WHITE/>
+                    }
+                </Group>
+                <PanelCell width=100% height=100%/>
+            </Group>
+            <Group width=100% height=100% opacity={self.build_panel}>
+                <Text class="label" x=24px>OUTPUT</Text>
+                <Rectangle width=100% height=60px fill=rgb(215,221,233)/>
+                <Group y=100% height={100% - 66px} width={50% - 3px}
+                    scale={(100 - self.pulse * (1 - self.difference) * 6)%}>
+                    <Text class="mode">A + B</Text>
+                    <Rectangle width=100% height=100% fill={self.difference < 0.5 ? rgb(255,190,13) : rgb(144,155,173)}/>
+                </Group>
+                <Group y=100% x=100% height={100% - 66px} width={50% - 3px}
+                    scale={(100 - self.pulse * self.difference * 6)%}>
+                    <Text class="mode">A − B</Text>
+                    <Rectangle width=100% height=100% fill={self.difference >= 0.5 ? rgb(255,190,13) : rgb(144,155,173)}/>
+                </Group>
+            </Group>
+        </Stacker>
+    </Stacker>
+</Group>
+
+if self.frame >= 945 {
+    <Group width=100% height=100% y={((1 - self.expose) * 85)px} opacity={self.expose}>
+        <Group x=657px y=231px width=1205px height=298px>
+            <Text x=35px y=0px width=1170px height=172px opacity={self.caption}
+                style={font: {family: "Real Head Pro" weight: 400} font_size: 109px fill: rgb(24,29,41)
+                    align_vertical: TextAlignVertical::Center}>data-driven scenes.</Text>
+            <Rectangle width=100% height=172px fill=rgb(222,226,235)/>
+            <Group y=100% width=100% height=119px>
+                <Text class="micro" x=24px>INPUT  /  01</Text>
+                <Text class="readout" x=24px>Sine generator</Text>
+                <Rectangle width=353px height=100% fill=rgb(64,71,87)/>
+                <Text class="micro" x=385px>FUNCTION</Text>
+                <Text class="readout" x=385px>Elevation</Text>
+                <Rectangle x=360px width=270px height=100% fill=rgb(64,71,87)/>
+                <Text class="micro" x=662px>SUMMIT</Text>
+                <Text class="readout" x=662px text={Panel::peak(self.level,self.secondary,self.difference)}/>
+                <Rectangle x=637px width=237px height=100% fill=rgb(64,71,87)/>
+                <Text class="mode" x=881px width=228px>3D</Text>
+                <Rectangle x=881px width=228px height=100% fill=rgb(255,190,13)/>
+                <Ellipse x=1160px y=50% anchor=50% width=25px height=25px fill=WHITE/>
+                <Ellipse x=1160px y=50% anchor=50% width=56px height=56px stroke={paint: WHITE width: 3px} fill=TRANSPARENT/>
+                <Rectangle x=100% width=89px height=100% fill=rgb(241,71,24)/>
+            </Group>
+        </Group>
+        <Group x=58px y=542px width=1804px height=490px>
+            <Text class="label" x=18px>TOPOGRAPHY</Text>
+            <Rectangle width=325px height=61px fill=rgb(211,218,231)/>
+            <Text class="micro" x=351px>SECTOR  /  01</Text>
+            <Text class="micro" x=1625px>ALTITUDE</Text>
+            <Rectangle width=100% height=61px fill=rgb(59,65,79)/>
+            <Group x=100% y=100% width=195px height=422px>
+                for i in 0..10 {
+                    <Rectangle x=14px y={(12 + 40 * i)px} width=45px height=37px fill={Panel::band(i)}/>
+                    <Text x=72px y={(10 + i * 40)px} width=120px height=40px text={Panel::measure(1850 - 200 * i)}
+                        style={font: {family: "Real Head Pro" weight: 400} font_size: 29px fill: WHITE
+                          align_vertical: TextAlignVertical::Center}/>
+                }
+                <Rectangle width=100% height=100% fill=rgb(47,54,70)/>
+            </Group>
+        </Group>
+        <Group x={(Panel::probe(self.level,self.secondary,self.difference,true))px} y=642px
+            width=224px height={(Panel::probe(self.level,self.secondary,self.difference,false) - 642)px}>
+            <Text x=103px y=-21px width=119px height=42px text={Panel::peak(self.level,self.secondary,self.difference)}
+                style={font: {family: "JetBrains Mono" url: "assets/pax-example-host-fonts/JetBrainsMono.ttf" weight: 500}
+                    font_size: 25px fill: WHITE align_vertical: TextAlignVertical::Center}/>
+            <Rectangle x=89px y=-21px width=6px height=42px fill=rgb(255,190,13)/>
+            <Rectangle x=89px y=-21px width=130px height=42px fill=rgb(62,71,90)/>
+            <Ellipse y=100% anchor=50% width=11px height=11px fill=WHITE/>
+            <Ellipse y=100% anchor=50% width=24px height=24px stroke={paint: WHITE width: 2px} fill=rgba(16,20,29,155)/>
+            <Path width=90px height=100% fill=[] stroke={paint: WHITE width: 1.7px}
+                elements=[PathElement::Point(0%,100%),PathElement::Line,PathElement::Point(0%,18px),
+                    PathElement::Line,PathElement::Point(18px,0%),PathElement::Line,PathElement::Point(100%,0%)]/>
+        </Group>
+        for i in 0..10 {
+            <Path width=100% height=100% fill={Panel::band(i)}
+                stroke={paint: @gradient {
+                    linear: {start: [4%,43%] end: [93%,61%]}
+                    0%: rgb(217,159,80) 13%: rgb(255,234,190) 26%: rgb(212,153,76)
+                    41%: rgb(255,226,176) 48%: rgb(231,164,66) 62%: rgb(255,210,136)
+                    82%: rgb(196,132,58) 100%: rgb(255,213,154)
+                } width: 1.7px}
+                elements={Panel::contour(self.level,self.secondary,self.difference,i)}/>
+            <Path width=100% height=100% fill={Panel::side(i)}
+                stroke=[{paint: rgba(6,10,19,152) width: 2px}, {paint: rgba(5,9,17,78) width: 7px}]
+                elements={Panel::wall(self.level,self.secondary,self.difference,i)}/>
+        }
+        <Path class="map" elements={Panel::survey()} stroke={paint: rgba(184,203,232,73) width: 1.4px}/>
+        <Group width=1600px height=422px x=58px y=610px>
+            for j in 0..5 {
+                for i in 0..12 {
+                    <Rectangle x={(50 + i * 136)px} y={(30 + 90 * j)px} width=14px height=2px fill=rgba(232,237,249,191) anchor=50%/>
+                    <Rectangle x={(50 + i * 136)px} y={(30 + 90 * j)px} width=2px height=14px fill=rgba(232,237,249,191) anchor=50%/>
+                }
+            }
+            for tick in 0..41 {
+                <Rectangle x={(30 + 38.5 * tick)px} y=100% width=2px height={tick %% 10 == 0 ? 20px : 8px} fill=rgb(178,196,212)/>
+            }
+        </Group>
+        <Rectangle x=58px y=610px width=1600px height=422px fill=@gradient {
+            linear: {start: [30%,0%] end: [70%,100%]}
+            0%: rgb(22,26,38) 50%: rgb(44,52,69) 100%: rgb(18,23,34)
+        }/>
+    </Group>
+}
+@settings {
+    .label {
+        width: 285px height: 60px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 36px
+            fill: rgb(23,28,39) align_vertical: TextAlignVertical::Center}
+    }
+    .mode {
+        width: 100% height: 100% wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 65px
+            fill: rgb(23,28,39) align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center}
+    }
+    .channel {
+        width: 94px height: 86px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 64px
+            fill: rgb(23,28,39) align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center}
+    }
+    .value {
+        x: {100% - 25px} width: 310px height: 86px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 63px
+            fill: rgb(23,28,39) align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Right}
+    }
+    .formula {
+        x: 43px y: 63px width: 1320px height: 136px wrap: false
+        style: {font: {family: "JetBrains Mono" url: "assets/pax-example-host-fonts/JetBrainsMono.ttf" weight: 500} font_size: 93px
+            fill: rgb(247,249,255) align_vertical: TextAlignVertical::Center}
+    }
+    .micro {
+        y: 5px width: 240px height: 47px wrap: false
+        style: {font: {family: "JetBrains Mono" url: "assets/pax-example-host-fonts/JetBrainsMono.ttf" weight: 500}
+            font_size: 25px fill: rgb(211,219,235) align_vertical: TextAlignVertical::Center}
+    }
+    .readout {
+        y: 46px width: 328px height: 62px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 44px
+            fill: WHITE align_vertical: TextAlignVertical::Center}
+    }
+    .handle { width: 25px height: 25px anchor: 50% fill: WHITE stroke: {paint: rgb(17,107,255) width: 5px} }
+    .tick { width: 2px height: 13px anchor: 50% fill: rgb(182,200,213) }
+    .map { width: 100% height: 100% fill: [] }
+    .big {
+        x: 63px width: {100% - 82px} height: 179px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 157px
+            fill: rgb(252,249,242) align_vertical: TextAlignVertical::Center}
+    }
+    .title {
+        x: 63px width: {100% - 82px} height: 130px wrap: false
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 123px
+            fill: rgb(252,249,242) align_vertical: TextAlignVertical::Center}
+    }
+}
+@timeline instrument {
+    playhead: {self.frame}
+    duration: 1185
+    loop: false
+    self {
+        split: {0: 1160, Hold, 243: 1160, InOutQuad, 272: 985}
+        gap: {0: 13, Hold, 304: 13, InOutQuad, 334: 30, Hold, 363: 30, InOutQuad, 390: 12}
+        narrow: {0: 0, Hold, 352: 0, InOutQuad, 393: 1}
+        guides: {0: 1, Hold, 386: 1, OutQuad, 403: 0}
+        hover: {0: 0, Hold, 270: 0, InOutQuad, 282: 1, Hold, 338: 1, InOutQuad, 350: 0}
+        level: {0: 0.333333, Hold, 424: 0.333333, InOutQuad, 475: 0.833333, Hold, 579: 0.833333,
+            InOutQuad, 610: 0.333333, Hold, 1050: 0.333333, InOutQuad, 1129: 0.666667}
+        secondary: {0: 0.666667, Hold, 497: 0.666667, InOutQuad, 550: 0.166667,
+            Hold, 579: 0.166667, InOutQuad, 610: 0.666667}
+        difference: {0: 0, Hold, 486: 1, Hold, 563: 0}
+        pulse: {0: 0, Hold, 485: 0, OutQuad, 492: 1, InOutQuad, 501: 0,
+            Hold, 562: 0, OutQuad, 569: 1, InOutQuad, 578: 0}
+        yellow: {0: 0, Hold, 550: 0, InOutQuad, 569: 1, Hold, 945: 0}
+        build_panel: {0: 1, Hold, 615: 0, Hold, 948: 0, OutQuad, 972: 1}
+        rail: {0: 1, Hold, 615: 0, Hold, 945: 0, InOutQuad, 975: 1}
+        pullback: {0: 0, Hold, 978: 0, InOutQuad, 1032: 1}
+        expose: {0: 0, Hold, 993: 0, OutQuad, 1033: 1}
+        caption: {0: 0, Hold, 1014: 0, OutQuad, 1034: 1}
+    }
+}

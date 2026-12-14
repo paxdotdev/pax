@@ -1,0 +1,36 @@
+<Cuboid x=50% y=50% width=210px height=210px depth=210px z=-105px
+    rotate_y={(-self.turn)deg} rotate={(self.bank)deg} fill=[]>
+    <CuboidFace side=CuboidSide::Front width=100% height=100%>
+        <BookInvitation width=100% height=100% opacity={self.turn < 90 ? 1 : 0}/>
+        <BrushedSteel class="metal"/>
+    </CuboidFace>
+    <CuboidFace side=CuboidSide::Right width=100% height=100%>
+        <Text class="numeral" opacity={self.turn > 0 && self.turn < 180 ? 1 : 0}>{self.value > 1 ? self.value - 1 : self.value}</Text>
+        <BrushedSteel class="metal"/>
+    </CuboidFace>
+    <CuboidFace side=CuboidSide::Back width=100% height=100%>
+        <Text class="numeral" opacity={self.turn > 90 ? 1 : 0}>{self.value}</Text>
+        <BrushedSteel class="metal"/>
+    </CuboidFace>
+</Cuboid>
+@settings {
+    @mount: mount
+    .metal { width: 100% height: 100% rectangular_coverage: true grain_strength: 1.35 }
+    .numeral {
+        width: 100% height: 100% wrap: false selectable: false
+        style: {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: 139px fill: rgb(24,21,22)
+            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center
+        }
+    }
+}
+@timeline cube {
+    playhead: {self.frame}
+    duration: 420
+    loop: false
+    self {
+        turn: {0: 0, Hold, 196: 0, InOutQuad, 241: 90, Hold, 314: 90, InOutQuad, 348: 180}
+        bank: {0: 0, Hold, 196: 0, InOutQuad, 216: -9, InOutQuad, 241: 0, Hold, 314: 0, InOutQuad, 330: 8, InOutQuad, 348: 0}
+    }
+}

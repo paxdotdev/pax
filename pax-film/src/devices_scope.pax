@@ -1,0 +1,25 @@
+// The public LED display model and instrument controls at a fixed film viewport.
+<Group width=100% height=100%>
+    <Group x=686px y=34px width=426px height=366px>
+        <InstrumentKnob width=25% height=50% label="CYAN" color=rgb(0,150,170) diameter=66 value=0.92/>
+        <InstrumentKnob x=25% anchor_x=0% width=25% height=50% label="MAGENTA" color=rgb(171,38,111) diameter=66 value=0.69/>
+        <InstrumentKnob x=50% anchor_x=0% width=25% height=50% label="YELLOW" color=rgb(213,163,22) diameter=66 value=0.44/>
+        <InstrumentKnob x=75% anchor_x=0% width=25% height=50% label="RATE" color=rgb(84,86,81) diameter=66 value=0.8/>
+        <InstrumentKnob y=100% width=25% height=50% label="FREQUENCY" color=rgb(0,150,170) diameter=66 value=0.5/>
+        <InstrumentKnob x=25% anchor_x=0% y=100% width=25% height=50% label="FREQUENCY" color=rgb(171,38,111) diameter=66 value=0.5/>
+        <InstrumentKnob x=50% anchor_x=0% y=100% width=25% height=50% label="FREQUENCY" color=rgb(213,163,22) diameter=66 value=0.5/>
+        <InstrumentKnob x=75% anchor_x=0% y=100% width=25% height=50% label="SATURATION" color=rgb(84,86,81) diameter=66 value=1/>
+    </Group>
+    <Group x=64px y=44px width=564px height=348px>
+        <Path elements={self.cyan} fill=rgb(20,244,255)/>
+        <Path elements={self.magenta} fill=rgb(255,49,158)/>
+        <Path elements={self.yellow} fill=rgb(255,231,56)/>
+        <Path elements={self.grid} fill=rgb(26,32,34)/>
+    </Group>
+    <Rectangle x=22px y=20px width=646px height=396px corner_radius=15 fill=rgb(6,10,12)
+        stroke={paint:rgb(57,55,48),width:7px}/>
+    <Rectangle width=100% height=100% fill=@gradient {0%:rgb(233,224,200),38%:rgb(222,213,187),100%:rgb(193,182,155)}/>
+</Group>
+@settings {
+    @mount: mount
+}

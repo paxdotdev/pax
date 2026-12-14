@@ -32,6 +32,7 @@ members = [
     "pax-docs",
     "pax-designtime",
     "pax-engine",
+    "pax-film",
     "pax-kit",
     "pax-host",
     "pax-language",
@@ -146,6 +147,9 @@ opt-level = 0
 opt-level = 0
 
 [profile.dev.package.pax-logo]
+opt-level = 0
+
+[profile.dev.package.pax-film]
 opt-level = 0
 
 [profile.dev.package.paxflix]

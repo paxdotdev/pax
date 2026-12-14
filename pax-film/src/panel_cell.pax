@@ -1,0 +1,6 @@
+<Group width=100% height=100%>
+    <Rectangle width=100% height=100% fill=@gradient {
+        linear: {start: [0%,0%] end: [78%,100%]}
+        0%: rgb(52,59,74) 52%: rgb(34,39,51) 100%: rgb(28,32,42)
+    } stroke={paint: rgb(120,132,151) width: 1px}/>
+</Group>

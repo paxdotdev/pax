@@ -1,0 +1,74 @@
+if self.frame > 7 {
+    <InkDot x={(self.ink_x)px} y={(self.ink_y)px} anchor=50%
+        width={(self.size / self.stretch)px} height={(self.size * self.stretch)px}
+        rotate={(self.tilt)deg}
+        base={self.frame < 148 ? rgb(255,232,0) : rgb(0,229,255)}
+        ink={self.frame < 148 ? rgb(0,229,255) : rgb(255,17,140)}
+        amount={self.exchange} angle={self.frame < 148 ? 0 : 136}/>
+}
+if self.frame > 25 && self.frame < 167 {
+    <Ellipse x={(self.ivory_x)px} y={(self.ivory_y)px} anchor=50%
+        width={(self.ivory_size / self.ivory_stretch)px} height={(self.ivory_size * self.ivory_stretch)px}
+        fill=rgb(252,249,242)/>
+}
+<Path width=100% height=100% elements={self.word} fill=rgb(252,249,242)/>
+
+@settings {
+    @mount: mount
+}
+
+// Two separate ballistic arcs. Squashing stretches the opposite axis by the
+// reciprocal amount so neither dot loses mass as it leaves a stem.
+@timeline kinetic {
+    playhead: {self.frame}
+    duration: 180
+    loop: false
+    self {
+        ink_x: {
+            0: 514, Hold, 54: 514, InQuad, 59: 506, Linear, 82: 1087,
+            InOutQuad, 87: 1098, Linear, 99: 1210, Hold, 179: 1210
+        }
+        ink_y: {
+            0: 300, Hold, 9: 300, InQuad, 20: 488, OutQuad, 25: 459, InOutQuad, 31: 470,
+            Hold, 41: 470, InOutQuad, 56: 529, OutQuad, 60: 468, OutQuad, 71: 322,
+            InQuad, 82: 487, OutQuad, 86: 531, InQuad, 89: 457,
+            OutQuad, 93: 402, InQuad, 99: 471, OutQuad, 102: 507, OutQuad, 107: 452,
+            InQuad, 112: 476, InOutQuad, 118: 470, Hold, 160: 470, OutQuad, 164: 454,
+            InQuad, 175: 855, OutQuad, 177: 843, InQuad, 179: 850
+        }
+        size: {
+            0: 0, Hold, 7: 0, OutQuad, 13: 64, Hold, 57: 64, OutQuad, 73: 93,
+            InOutQuad, 85: 100, InOutQuad, 99: 64
+        }
+        stretch: {
+            0: 1, Hold, 11: 1, InQuad, 18: 1.24, OutQuad, 21: 0.78,
+            InOutQuad, 26: 1.09, InOutQuad, 31: 1, Hold, 44: 1,
+            InQuad, 56: 0.72, OutQuad, 62: 1.32, InOutQuad, 71: 1,
+            InQuad, 81: 1.25, OutQuad, 85: 0.73, InQuad, 90: 1.18, OutQuad, 94: 1,
+            InQuad, 98: 1.14, OutQuad, 102: 0.78, InOutQuad, 107: 1.06, InOutQuad, 113: 1,
+            Hold, 164: 1, InQuad, 173: 1.3, OutQuad, 175: 0.79, OutQuad, 179: 1
+        }
+        tilt: {
+            0: 0, Hold, 57: 0, OutQuad, 63: 49, InOutQuad, 72: 0, InQuad, 79: -34,
+            OutQuad, 84: 0, OutQuad, 90: 28, InOutQuad, 96: -14, OutQuad, 101: 0
+        }
+        exchange: {
+            0: 0, Hold, 79: 0, OutQuad, 83: 0.43, InQuad, 85: 0.32, OutQuad, 92: 1,
+            Hold, 148: 0, Hold, 170: 0, OutQuad, 174: 0.38, InQuad, 175: 0.3, OutQuad, 179: 1
+        }
+        ivory_x: { 0: 1210, Hold, 97: 1210, Linear, 137: 514 }
+        ivory_y: {
+            0: 506, Hold, 25: 506, OutQuad, 32: 462, InOutQuad, 37: 470,
+            Hold, 94: 470, InQuad, 97: 455, OutQuad, 116: 297, InQuad, 137: 497,
+            OutQuad, 142: 458, InOutQuad, 147: 470, Hold, 159: 470, InQuad, 169: 673
+        }
+        ivory_size: {
+            0: 0, Hold, 25: 0, OutQuad, 31: 68, InOutQuad, 37: 64,
+            Hold, 159: 64, InQuad, 167: 0
+        }
+        ivory_stretch: {
+            0: 1, Hold, 95: 1, OutQuad, 100: 1.15, InOutQuad, 115: 1,
+            InQuad, 134: 1.19, OutQuad, 138: 0.77, InOutQuad, 142: 1.08, InOutQuad, 147: 1
+        }
+    }
+}

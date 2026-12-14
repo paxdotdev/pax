@@ -1,0 +1,165 @@
+<LightFrame width=100% height=100%>
+    <AmbientLight intensity=1 color=WHITE/>
+    <LightSource shape=LightShape::Strip x={(115 + 0.75 * self.frame)px} y=54% z=340px
+        width=900px height=1px rotate=-86deg radius=1650px intensity=4 color=rgb(255,244,235)/>
+
+    // The book travels on its hinge. Compress depth in the book's local
+    // coordinate system to keep the swinging board inside the camera frustum.
+    <Group width=0px height=0px x={(self.center)px} y={(self.high)px} scale={(self.size)%} rotate={(self.roll)deg}>
+        <Group width=0px height=0px rotate_x=90deg>
+            <Group width=0px height=0px scale_y={(@viewport.height / 1080 * 22)%}>
+                <Group width=0px height=0px rotate_x=-90deg>
+                    <Group width=0px height=1160px anchor_y=50% rotate_x={(self.pitch)deg}>
+                        <Group width=1300px height=100% anchor_x=100% rotate_y={(self.yaw + self.fold)deg}>
+                            if self.yaw + self.fold < 90 {
+                                <Group x=965px y=552px anchor=50% width=210px height=210px z=10px
+                                    scale={(256 - 14 * self.press)%}>
+                                    <Ellipse x=59% y=51% width={(34 + 69 * self.spread)px} height={(34 + 69 * self.spread)px}
+                                        z=135px fill=rgba(255,17,140,180) stroke={paint: rgb(248,36,134), width: 2.5px}
+                                        opacity={self.touch} _raycastable=false/>
+                                    <Group width=100% height=100% rotate_x=90deg>
+                                        <Group width=100% height=100% scale_y=3%>
+                                            <Group width=100% height=100% rotate_x=-90deg>
+                                                <NumberCube
+                                                  value={self.count}
+                                                  @tap=self.increment />
+                                            </Group>
+                                        </Group>
+                                    </Group>
+                                </Group>
+                            }
+                            <Rectangle class="paper" x=100% fill=@gradient {
+                                linear: {start: [0%,50%] end: [100%,50%]}
+                                0%: rgb(202,173,144) 48%: rgb(250,231,211) 76%: rgb(255,240,224)
+                                92%: rgb(247,226,203) 97%: rgb(234,207,178) 100%: rgb(184,146,114)
+                            }/>
+                            <Rectangle class="edge" x=100%/>
+                            <Rectangle class="board"/>
+                            if self.yaw + self.fold > 90 {
+                                <Group width=100% height=100% rotate_y=180deg z=-62px x=50% y=50%>
+                                    <BookFoil x=50% y=48% width=810px height=408px fill={paint: @gradient {
+                                        linear: {start: [1%,0%] end: [98%,82%]}
+                                        0%: rgb(154,95,41) 19%: rgb(252,201,119) 34%: rgb(255,232,181)
+                                        51%: rgb(192,136,70) 79%: rgb(249,204,120) 100%: rgb(140,88,39)
+                                    }}/>
+                                    <Rectangle x=50% y=50% width=94% height=94% fill=TRANSPARENT
+                                        stroke={paint: rgb(225,179,101), width: 2px}/>
+                                    <Rectangle width=100% height=100% fill=@gradient {
+                                        linear: {start: [0%,10%] end: [96%,86%]}
+                                        0%: rgb(22,18,17) 26%: rgb(58,45,38) 43%: rgb(38,31,27) 100%: rgb(11,9,10)
+                                    }/>
+                                </Group>
+                            }
+                            <Rectangle width=61px height=100% anchor_x=50% z=-30px rotate_y=-90deg fill=rgb(219,182,132)/>
+                        </Group>
+
+                        <Group width=1300px height=100% rotate_y={(self.yaw - self.fold)deg}>
+                            if self.fold < 87 {
+                                <Group z=2px width=100% height=100%>
+                                    <Text class="heading" y=31px>UI in Pax</Text>
+                                    <Text class="heading" y=447px>Logic in Rust</Text>
+                                    for token in self.source {
+                                        <Text wrap=false selectable=false x={(token.x)px} y={(token.y)px} height=92px width=950px
+                                            text={token.word}
+                                            style={
+                                                font: {family: "JetBrains Mono" url: "assets/pax-example-host-fonts/JetBrainsMono.ttf" weight: 400}
+                                                font_size: 66px
+                                                fill: {token.ink == 1 ? rgb(24,49,129) : (token.ink == 2 ? rgb(0,107,105) : rgb(29,25,25))}
+                                                align_vertical: TextAlignVertical::Center
+                                            }
+                                            opacity={1 - (token.row == 2 || token.row == 3 ? 0 : self.call * 0.36)
+                                                - (token.row == 5 ? 0 : self.add * 0.36)
+                                                - (token.row == 1 || token.row == 5 ? 0 : self.state * 0.36)}/>
+                                    }
+                                    <Rectangle class="mark" x=532px y=338px width=372px opacity={self.call}/>
+                                    <Rectangle class="mark" x=334px y=582px width=372px opacity={self.call}/>
+                                    <Rectangle class="mark" x=572px y=754px width=412px opacity={self.add}/>
+                                    <Rectangle class="mark" x=413px y=252px width=412px opacity={self.state}/>
+                                    <Rectangle class="mark" x=136px y=754px width=412px opacity={self.state}/>
+                                </Group>
+                            }
+                            <Rectangle class="paper" fill=@gradient {
+                                linear: {start: [0%,50%] end: [100%,50%]}
+                                0%: rgb(192,151,117) 1.4%: rgb(241,213,185) 4.5%: rgb(255,238,218)
+                                47%: rgb(255,242,225) 90%: rgb(253,234,213) 100%: rgb(236,207,179)
+                            }/>
+                            <Rectangle class="edge"/>
+                            <Rectangle class="board"/>
+                            <Rectangle x=100% anchor_x=50% width=61px height=100% z=-30px rotate_y=90deg fill=rgb(206,166,125)/>
+                            <Path x=79px y={100% - 220px} anchor_y=0% width=33px height=321px fill=@gradient {
+                                linear: {start: [0%,50%] end: [100%,50%]}
+                                0%: rgb(119,4,52) 17%: rgb(193,9,88) 70%: rgb(240,17,109) 100%: rgb(172,4,78)
+                            }
+                                elements=[PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,0%),
+                                    PathElement::Line, PathElement::Point(100%,100%), PathElement::Line,
+                                    PathElement::Point(50%,93%), PathElement::Line, PathElement::Point(0%,100%), PathElement::Close] z=-5px/>
+                        </Group>
+                        if self.yaw > 90 {
+                            <BookSpine width=122px height=100% anchor_x=50% rotate_y={(self.yaw - 180)deg} numeral="XII"/>
+                        }
+                    </Group>
+                </Group>
+            </Group>
+        </Group>
+    </Group>
+
+    <Group x=50% y=50% width=1920px height=1080px z={(-0.44 * @viewport.height)px}
+        scale={(150.807 + 33 * self.shelf)%}>
+        <Rectangle width=100% height=100% fill=BLACK opacity={0.07 + self.shelf * 0.32}/>
+        <Rectangle width=100% height=100% fill=@gradient {
+            radial: {start: [34%,35%] end: [34%,35%] radius: 1120}
+            0%: rgba(0,0,0,0) 66%: rgba(0,0,0,135) 100%: rgba(0,0,0,246)
+        }/>
+        <Group y={(-145 * self.shelf)px} width=100% height=100%>
+            for (volume, i) in self.spines {
+                if i != 11 {
+                    <BookSpine x={(i * 84 - 6)px} y=136px width=83px height=800px numeral={volume}/>
+                }
+            }
+            <Rectangle y=932px height=94px width=100% fill=@gradient {
+                linear: {start: [50%,0%] end: [50%,100%]}
+                0%: rgb(14,11,11) 31%: rgb(86,64,47) 35%: rgb(215,173,126)
+                37%: rgb(47,36,29) 100%: rgb(17,14,12)
+            }/>
+            <Rectangle y=27px width=100% height=4px fill=rgb(157,117,81)/>
+        </Group>
+        <Rectangle width=100% height=100% fill=rgb(9,7,7)/>
+    </Group>
+</LightFrame>
+@settings {
+    @mount: mount
+    .heading {
+        width: 1140px height: 123px x: 62px
+        style: {font: {family: "Real Head Pro" weight: 400} font_size: 108px
+            fill: rgb(12,24,53) align_vertical: TextAlignVertical::Center}
+    }
+    .mark { height: 78px fill: rgb(255,164,191) corner_radius: 15 }
+    .paper { width: 99% height: 98% y: 50% }
+    .board { width: 100% height: 100% fill: rgb(21,17,15) z: -61px }
+    .edge { width: 99.5% height: 99% y: 50% z: -4px fill: rgb(206,163,122) }
+}
+@timeline volume {
+    playhead: {self.frame}
+    duration: 420
+    loop: false
+    self {
+        center: {0: 960, Hold, 12: 960, InOutQuad, 48: 588, InOutQuad, 81: 789, InOutQuad, 121: 657}
+        high: {0: 536, OutQuad, 32: 489, InOutQuad, 83: 549, InOutQuad, 121: 644}
+        size: {0: 69, InOutQuad, 35: 74, InOutQuad, 80: 67, InOutQuad, 121: 100}
+        yaw: {0: 180, Hold, 8: 180, InOutQuad, 45: 125, InOutQuad, 82: 0}
+        pitch: {0: 0, OutQuad, 19: -11, InOutQuad, 50: -2, InOutQuad, 100: 5}
+        roll: {0: 0, InOutQuad, 38: -4, InOutQuad, 84: 0, InOutQuad, 121: -1.3}
+        fold: {0: 90, Hold, 46: 90, InOutQuad, 82: 0}
+        shelf: {0: 0, Hold, 12: 0, InOutQuad, 115: 1}
+        count: {0: 0, Hold, 196: 1, Hold, 314: 2}
+        press: {0: 0, Hold, 120: 0, OutQuad, 134: 1, InOutQuad, 158: 0,
+            Hold, 196: 0, InOutQuad, 218: 5.2, InOutQuad, 241: 0,
+            Hold, 271: 0, OutQuad, 283: 1, InOutQuad, 296: 0,
+            Hold, 314: 0, InOutQuad, 331: 5.2, InOutQuad, 348: 0}
+        touch: {0: 0, Hold, 112: 0, OutQuad, 124: 1, Hold, 134: 1, OutQuad, 158: 0, Hold, 266: 0, OutQuad, 276: 1, Hold, 283: 1, OutQuad, 304: 0}
+        spread: {0: 0, Hold, 133: 0, OutQuad, 158: 1, Hold, 161: 0, Hold, 283: 0, OutQuad, 304: 1}
+        call: {0: 0, Hold, 133: 0, OutQuad, 144: 1, Hold, 177: 1, OutQuad, 189: 0, Hold, 281: 0, OutQuad, 291: 1, Hold, 297: 1, OutQuad, 304: 0}
+        add: {0: 0, Hold, 177: 0, OutQuad, 189: 1, Hold, 206: 1, OutQuad, 216: 0, Hold, 297: 0, OutQuad, 305: 1, Hold, 317: 1, OutQuad, 325: 0}
+        state: {0: 0, Hold, 206: 0, OutQuad, 216: 1, Hold, 246: 1, OutQuad, 260: 0, Hold, 317: 0, OutQuad, 325: 1, Hold, 353: 1, OutQuad, 371: 0}
+    }
+}

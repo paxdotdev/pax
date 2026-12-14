@@ -1,0 +1,112 @@
+// The D stays registered through the slot change. The same curve that the
+// pen finishes below becomes the counter of the extruded solid.
+if self.frame < 113 {
+    <Group x=430px y=308px width=1060px height=604px opacity={1 - self.depth}>
+        <Group x=530px width=530px height=604px>
+            <Group width=530px height=604px opacity={self.guide}>
+                <Group x={(self.pen_x)px} y={(self.pen_y)px} width=62px height=64px>
+                    <Ellipse width=24px height=24px anchor=50% fill=rgb(255,17,140)/>
+                    <Path width=100% height=100% fill=WHITE stroke={paint: BLACK width: 3px}
+                        elements={[PathElement::Point(4px,4px),PathElement::Line,PathElement::Point(47px,14px),
+                            PathElement::Line,PathElement::Point(57px,32px),PathElement::Line,PathElement::Point(32px,57px),
+                            PathElement::Line,PathElement::Point(14px,47px),PathElement::Close]}/>
+                    <Rectangle x=4px y=4px width=38px height=3px rotate=45deg fill=BLACK/>
+                </Group>
+                if self.frame >= 24 {
+                    <Rectangle class="anchor" x=137px y=122px/>
+                    <Ellipse class="handle" x={(137 + 166 * self.first)px} y=122px/>
+                    <Rectangle class="tangent" x=137px y=122px width={(166 * self.first)px}/>
+                }
+                if self.frame >= 48 {
+                    <Rectangle class="anchor" x=380px y=300.5px/>
+                    <Ellipse class="handle" x=380px y={(300.5 - 123.5 * self.pull)px}/>
+                    <InkDot x=380px y={(300.5 + 123.5 * self.pull)px} width=25px height=25px anchor=50%
+                        base=rgb(0,229,255) ink=rgb(255,17,140) amount={self.pull} angle=136/>
+                    <Rectangle x=380px y=300.5px width=3px height={(247 * self.pull)px} anchor=50% fill=rgb(0,229,255)/>
+                }
+                if self.frame >= 72 {
+                    <Rectangle class="anchor" x=137px y=479px/>
+                    <Ellipse class="handle" x={(137 + 166 * self.last)px} y=479px/>
+                    <Rectangle class="tangent" x=137px y=479px width={(166 * self.last)px}/>
+                }
+            </Group>
+            <Path class="wire" elements={self.bowl} draw_end={self.trace}/>
+            if self.frame >= 48 {
+                <Path class="wire" elements={[PathElement::Point(137px,122px),
+                    PathElement::Cubic(303px,122px,380px,(300.5 - 123.5 * self.pull)px),PathElement::Point(380px,300.5px)]}/>
+            }
+            if self.frame >= 72 {
+                <Path class="wire" elements={[PathElement::Point(380px,300.5px),
+                    PathElement::Cubic(380px,424px,(137 + 166 * self.last)px,479px),PathElement::Point(137px,479px)]}/>
+            }
+            if self.frame >= 95 {
+                <Path class="wire" elements={[PathElement::Point(137px,479px),PathElement::Line,PathElement::Point(137px,122px)]}/>
+            }
+        </Group>
+        <Frame width=520px height=604px>
+            <Path class="wire" y={(646 * self.slot)px} elements={self.two} draw_end={self.trace}/>
+            <Path class="wire" y={(646 * (self.slot - 1))px} elements={self.three}/>
+        </Frame>
+    </Group>
+}
+if self.frame >= 108 && self.frame < 194 {
+    <LightFrame width=100% height=100% opacity={self.depth}>
+        <Group x={(960 - 45 * self.tilt - 306 * self.swing)px} y=610px anchor=50% width=1060px height=604px
+            rotate_x={(self.tilt * 10)deg} rotate_y={(self.tilt * -16)deg}>
+            if self.frame < 184 {
+                <Extruder x={(-46 * self.tilt)px} width=500px height=604px start={(-143 * self.depth)px} end=0px
+                    y={(self.swing * 680)px} opacity={1 - self.swing}>
+                    <Path class="gold" elements={self.three}/>
+                </Extruder>
+            }
+            <Extruder x=530px width=522px height=604px anchor_x=0% start={(-143 * self.depth * (1 - self.swing))px}
+                end=0px rotate_y={(self.swing * 89.8)deg}>
+                <Path class="gold" elements={self.letter}/>
+            </Extruder>
+        </Group>
+        <LightSource shape=LightShape::Strip x={(self.aim)px} y=20% z=480px rotate=-58deg
+            width=1250px height=1px radius=3200px intensity=2.5 color=rgb(255,246,212)/>
+        <LightSource x=86% y=84% width=1px height=1px z=284px radius=2100px intensity=2.2 color=rgb(255,245,213)/>
+        <AmbientLight color=rgb(255,235,193) intensity=0.8/>
+    </LightFrame>
+}
+@settings {
+    @mount: mount
+    .wire {
+        width: 100% height: 100% fill: TRANSPARENT
+        stroke: {paint: rgb(255,246,226), width: 6px}
+    }
+    .anchor { width: 15px height: 15px anchor: 50% fill: WHITE }
+    .handle {width: 16px height: 16px anchor: 50% fill: BLACK stroke: {paint: rgb(0,229,255) width: 3px}}
+    .tangent {height: 3px anchor_y: 50% fill: rgb(0,229,255)}
+    .gold {
+        width: 100% height: 100%
+        fill: {paint: @gradient {
+            linear: {start: [0%,0%] end: [33%,100%]}
+            0%: rgb(243,168,36) 18%: rgb(255,220,109) 38%: rgb(168,88,11)
+            51%: rgb(255,212,76) 58%: rgb(255,239,160) 70%: rgb(208,126,24)
+            88%: rgb(255,210,90) 100%: rgb(189,115,18)
+        } material: {Material::metallic(0.74)}}
+    }
+}
+@timeline drawing {
+    playhead: {self.frame}
+    duration: 240
+    loop: false
+    self {
+        trace: {0: 0.02, OutQuad, 49: 1}
+        pen_x: {0: 66, Hold, 11: 66, OutQuad, 24: 137, InOutQuad, 36: 303, InOutQuad, 48: 380,
+            Hold, 60: 380, InOutQuad, 72: 137, InOutQuad, 82: 303, InOutQuad, 95: 137}
+        pen_y: {0: 13, Hold, 11: 13, OutQuad, 24: 122, Hold, 36: 122, InOutQuad, 48: 300.5,
+            InOutQuad, 60: 424, InOutQuad, 72: 479, Hold, 82: 479, InOutQuad, 95: 122}
+        first: {0: 0, Hold, 24: 0, InOutQuad, 36: 1}
+        pull: {0: 0, Hold, 48: 0, InOutQuad, 60: 1}
+        last: {0: 0, Hold, 72: 0, InOutQuad, 82: 1}
+        guide: {0: 0, Hold, 10: 0, OutQuad, 19: 1, Hold, 96: 1, InQuad, 107: 0}
+        slot: {0: 0, Hold, 89: 0, InOutQuad, 108: 1}
+        depth: {0: 0, Hold, 108: 0, OutQuad, 112: 1, Hold, 188: 1, OutQuad, 193: 0}
+        tilt: {0: 0, Hold, 108: 0, OutQuad, 148: 1, InOutQuad, 184: 0}
+        aim: {0: -400, Hold, 102: -400, InOutQuad, 182: 1760}
+        swing: {0: 0, Hold, 165: 0, InOutQuad, 191: 1}
+    }
+}

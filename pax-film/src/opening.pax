@@ -1,0 +1,97 @@
+<LightFrame width=100% height=100%>
+    // The short signature holds center, then slides right to admit the declarative line.
+    <Group x={(760 + 272 * self.slide)px} y={(764 + 30 * (1 - self.reveal))px}
+        width=400px height=124px opacity={self.reveal}>
+        <Text class="title" width=130px>for</Text>
+        <NativeImage x=126px y=50% width=88px height=88px url="assets/rust-logo.svg" fit=ImageFit::Fit/>
+        <Text class="title" x=229px width=218px>Rust</Text>
+    </Group>
+    <Text class="title" x=488px y={(764 + 20 * (1 - self.line))px} width=584px
+        opacity={self.line}>Declarative UI</Text>
+
+    <Group x=426px y=185px anchor=0% width=920.72px height=463.95px scale=116%>
+        // The glint sits on the banner's upper shoulder as the X settles.
+        <Group id=glint x=789.81px y=23.34px anchor=50% width=240px height=240px>
+            <Rectangle class="ray" scale_y=1.6% rotate=-22deg/>
+            <Rectangle class="ray" scale_x=64% scale_y=1.3% rotate=68deg/>
+            <Rectangle class="ray" scale_x=51% scale_y=1.1% rotate=26deg/>
+            <Rectangle class="ray" scale_x=45% scale_y=0.9% rotate=-64deg/>
+            <Rectangle width=100% height=100% fill={paint: @gradient {
+                radial: {start: [50%, 50%] end: [50%, 50%] radius: 120}
+                0%: WHITE
+                4%: rgba(255,254,244,250)
+                13%: rgba(255,247,220,146)
+                35%: rgba(255,234,212,40)
+                100%: rgba(255,234,212,0)
+            } material: {Material::unlit()}}/>
+        </Group>
+        <Radiance width=100% height=100% foreground=rgb(252,249,242) background=rgb(17,17,15)
+            light_x={self.light_x} light_y={self.light_y} brightness={self.brightness} reach=225.0 transmission=0.10>
+            <AnimatedPaxLogo width=100% height=100% background_mode=LogoBackgroundMode::Dark
+                fill=rgb(17,17,15) letter_fill=rgb(252,249,242) progress={self.progress} click_to_replay=false/>
+        </Radiance>
+    </Group>
+
+    <Sateen width=100% height=100% body_color=rgb(19,17,20) spacing=290.0
+        depth=0.24 sheen=0.53 roughness=0.31
+        phase={0.16 + self.frame * 0.0021} half_resolution=false>
+        <Rectangle width=100% height=100% fill={paint: rgb(19,17,20), material: {Material::unlit()}}/>
+    </Sateen>
+    <LightSource shape=LightShape::Strip x={(426 + self.light_x * 1.16)px} y={(185 + self.light_y * 1.16)px}
+        anchor=50% width=1200px height=1px rotate=-68deg z=420px intensity={self.brightness}
+        radius=2900px color=rgb(244,239,235)/>
+    <LightSource shape=LightShape::Strip x=92% y=82% anchor=50%
+        width=975px height=1px rotate=-55deg z=390px intensity=2.9 radius=1720px color=rgb(230,239,255)/>
+    <LightSource shape=LightShape::Strip x=9% y=42% anchor=50%
+        width=950px height=1px rotate=-55deg z=440px intensity=2.4 radius=1700px color=rgb(255,248,239)/>
+</LightFrame>
+
+@settings {
+    .ray {
+        width: 240px height: 240px x: 50% y: 50% anchor: 50%
+        fill: {paint: @gradient {
+            radial: {start: [50%, 50%] end: [50%, 50%] radius: 120}
+            0%: WHITE
+            26%: rgba(255,254,238,175)
+            100%: rgba(255,251,227,0)
+        } material: {Material::unlit()}}
+    }
+    .title {
+        height: 124px
+        style: TextStyle {
+            font: {family: "Real Head Pro", weight: 400}
+            font_size: 86px
+            fill: rgb(252,249,242)
+            align_vertical: TextAlignVertical::Center
+            align_horizontal: TextAlignHorizontal::Left
+        }
+    }
+}
+
+// The banner starts partway into the roll. Its post, counters and letter rebounds
+// follow AnimatedPaxLogo's own normalized clock.
+@timeline opening {
+    playhead: {self.frame}
+    duration: 210
+    loop: false
+    self {
+        progress: { 0: 0.08, Linear, 80: 1 }
+        light_x: {
+            0: 88, OutQuad, 6: 137.23, Linear, 29: 354.76, Linear, 42: 572.28, Linear,
+            52: 789.81, OutQuad, 80: 892.72, InOutQuad, 124: 28, InOutQuad, 180: 218
+        }
+        light_y: {
+            0: 23.34, Hold, 6: 23.34, OutQuad, 29: 190, InOutQuad, 42: 210,
+            InOutQuad, 52: 200, InOutQuad, 80: 185, InOutQuad, 124: 233, InOutQuad, 180: 221
+        }
+        brightness: { 0: 4.6, Linear, 80: 5.0, Hold, 111: 5.0, OutQuad, 133: 1.7 }
+        reveal: { 0: 0, Hold, 46: 0, OutQuad, 68: 1 }
+        slide: { 0: 0, Hold, 110: 0, InOutQuad, 133: 1 }
+        line: { 0: 0, Hold, 129: 0, OutQuad, 144: 1 }
+    }
+    #glint {
+        opacity: { 0: 0, Hold, 72: 0, InQuad, 81: 1, OutQuad, 105: 0 }
+        scale: { 0: 36%, Hold, 72: 36%, OutQuad, 83: 115%, InOutQuad, 106: 48% }
+        rotate: { 0: -8deg, Hold, 72: -8deg, OutQuad, 106: 8deg }
+    }
+}

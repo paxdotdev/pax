@@ -1,0 +1,93 @@
+// Keep type as native text throughout. The selection wash follows the caret.
+<Group x={(960 - self.spread * 626)px} y={(612 - self.spread * 154)px}
+    width=660px height=474px anchor=50% scale={(100 - 34 * self.spread)%}>
+    <Rectangle x={(24 + (self.frame < 6 ? 0 : (self.frame < 11 ? 123 : (self.frame < 16 ? 314 : (self.frame < 21 ? 496 : 619)))))px}
+        y=51% width=8px height=330px opacity={1 - self.select} fill=rgb(255,17,140)/>
+    if self.frame < 21 {
+        <Text class="word" text={self.frame < 6 ? "" : (self.frame < 11 ? "t" : (self.frame < 16 ? "te" : "tex"))}/>
+    } else {
+        <Text class="word" selectable=true>text</Text>
+    }
+    <Rectangle x=10px y=50% width={(645 * self.select)px} height=352px fill=rgb(16,77,164)/>
+</Group>
+
+<Group x=600px y={(322 + (1 - self.kanji) * 75)px} width=435px height=278px opacity={self.kanji}>
+    <Text width=100% height=100% style={font: "Hiragino Sans" font_size: 183px
+        fill: rgb(252,249,242) align_horizontal: TextAlignHorizontal::Center
+        align_vertical: TextAlignVertical::Center}>文字</Text>
+</Group>
+if self.frame >= 76 {
+    <Frame x=1480px y=310px width={(449 * self.rtl)px} height=308px anchor_x=100%>
+        <Text x=100% width=449px height=100% style={
+            font: "Geeza Pro" font_size: 197px fill: rgb(252,249,242)
+            align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center
+        }>مرحبا</Text>
+    </Frame>
+    <Group x=1256px y=630px width=284px height=64px anchor=50% opacity={self.rtl}>
+        <Text class="rtl">← Right to left</Text>
+    </Group>
+}
+<Text x=1670px y=460px width=320px height=315px anchor=50% scale={(100 * self.globe)%}
+    opacity={Math::min(1,self.globe)} style={font: "Apple Color Emoji" font_size: 194px
+        align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}>🌍</Text>
+
+<Group x=84px y={(796 + 47 * (1 - self.pointer))px} width=536px height=96px opacity={self.pointer}>
+    <Path width=70px height=86px y=6px fill=rgb(0,222,255)
+        elements={[PathElement::Point(10px,4px),PathElement::Line,PathElement::Point(69px,46px),
+            PathElement::Line,PathElement::Point(42px,50px),PathElement::Line,PathElement::Point(56px,76px),
+            PathElement::Line,PathElement::Point(40px,83px),PathElement::Line,PathElement::Point(28px,56px),
+            PathElement::Line,PathElement::Point(7px,73px),PathElement::Close]}/>
+    <Text class="benefit" x=92px>Text selection</Text>
+</Group>
+<Group x=665px y={(796 + 47 * (1 - self.voice))px} width=566px height=96px opacity={self.voice}>
+    <Group width=86px height=100%>
+        <Rectangle class="wave" x=0px height=27px/>
+        <Rectangle class="wave" x=18px height={(43 + 22 * self.accent)px}/>
+        <Rectangle class="wave" x=36px height={(91 - 35 * self.accent)px}/>
+        <Rectangle class="wave" x=54px height={(58 + 14 * self.accent)px}/>
+        <Rectangle class="wave" x=72px height=29px/>
+    </Group>
+    <Text class="benefit" x=108px>Screen readers</Text>
+</Group>
+<Group x=1286px y={(796 + 47 * (1 - self.web))px} width=572px height=96px opacity={self.web}>
+    <Path width=110px height=96px fill=[] stroke={paint: rgb(255,232,0) width: 9px}
+        elements={[PathElement::Point(31px,20px),PathElement::Line,PathElement::Point(4px,48px),
+            PathElement::Line,PathElement::Point(31px,76px),PathElement::Point(66px,11px),
+            PathElement::Line,PathElement::Point(43px,85px),PathElement::Point(78px,20px),
+            PathElement::Line,PathElement::Point(105px,48px),PathElement::Line,PathElement::Point(78px,76px)]}/>
+    <Text class="benefit" x=132px>Web crawlers</Text>
+</Group>
+@settings {
+    .word {
+        x: 20px width: 820px height: 100%
+        style: {font: "Real Head Pro" font_size: 348px fill: rgb(252,249,242)
+            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Left}
+    }
+    .rtl {
+        width: 100% height: 100%
+        style: {font: "Real Head Pro" font_size: 42px fill: rgb(181,194,211)
+            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center}
+    }
+    .benefit {
+        width: 480px height: 100% wrap: false
+        style: {font: "Real Head Pro" font_size: 66px fill: rgb(252,249,242)
+            align_vertical: TextAlignVertical::Center}
+    }
+    .wave {y: 50% width: 11px fill: rgb(255,32,145) corner_radius: 5}
+}
+@timeline specimen {
+    playhead: {self.frame}
+    duration: 306
+    loop: false
+    self {
+        select: {0: 0, Hold, 32: 0, InOutQuad, 47: 1}
+        spread: {0: 0, Hold, 50: 0, InOutQuad, 84: 1}
+        kanji: {0: 0, Hold, 67: 0, OutQuad, 83: 1}
+        rtl: {0: 0, Hold, 78: 0, InOutQuad, 102: 1}
+        globe: {0: 0, Hold, 95: 0, OutQuad, 110: 1.09, InOutQuad, 121: 1}
+        pointer: {0: 0, Hold, 48: 0, OutQuad, 67: 1}
+        voice: {0: 0, Hold, 106: 0, OutQuad, 125: 1}
+        accent: {0: 0, Hold, 116: 0, InOutQuad, 129: 1, InOutQuad, 140: 0, InOutQuad, 149: 1, OutQuad, 157: 0}
+        web: {0: 0, Hold, 137: 0, OutQuad, 156: 1}
+    }
+}

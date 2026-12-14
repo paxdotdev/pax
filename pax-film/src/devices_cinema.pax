@@ -1,0 +1,130 @@
+// A bounded excerpt of examples/paxflix. Both axes belong to native
+// Scrollers. The film playhead supplies samples of recorded touch gestures.
+<ImportSettings>
+    <CinemaTheme is_dark=true/>
+</ImportSettings>
+<Frame width=100% height=100% corner_radius=18>
+    // Keep the modal out of the native scroll hit region until the tap.
+    if self.frame >= 378 {
+        <Group x=50% y={(384 + (1 - self.detail) * 30)px} anchor=50% width=880px height=670px
+            opacity={self.detail} scale={(95 + 5 * self.detail)%}>
+            <Group x=820px y=16px width=44px height=44px>
+                <Text class="button_text" width=100% height=100%>×</Text>
+                <Ellipse class="image_control_surface" width=100% height=100%/>
+            </Group>
+            <Frame width=100% height=100% corner_radius=12>
+                <Group x=20px y=350px width=840px height=300px>
+                    <Text class="eyebrow" width=100% height=18px>Paxflix | FEATURE</Text>
+                    <Text class="film_title" y=24px width=100% height=52px>{movie.title}</Text>
+                    <Text class="label" y=80px width=100% height=22px>{movie.year + "   ·   " + movie.rating + "   ·   " + movie.runtime}</Text>
+                    <Text class="muted" y=108px width=100% height=22px>{movie.genres}</Text>
+                    <Text class="synopsis" y=144px width=100% height=76px>{movie.synopsis}</Text>
+                    <Group y=236px width=126px height=44px>
+                        <Text class="primary_text" width=100% height=100%>Play</Text>
+                        <Rectangle class="primary_surface" width=100% height=100% corner_radius=5/>
+                    </Group>
+                    <Group x=138px y=236px width=140px height=44px>
+                        <Text class="button_text" width=100% height=100%>↓   Download</Text>
+                        <Rectangle class="secondary_surface" width=100% height=100% corner_radius=5/>
+                    </Group>
+                </Group>
+                <FilmArtwork width=100% height=354px still="assets/stills/wildflower-summer.jpg"
+                    thumbnail="assets/thumbs/wildflower-summer-thumb.jpg" detail_fade=true/>
+                <Rectangle width=100% height=100% fill=rgb(19,17,20)/>
+            </Frame>
+            <Rectangle class="detail_surface" width=100% height=100% corner_radius=12/>
+        </Group>
+        <Rectangle width=100% height=100% fill=rgba(0,0,0,205) opacity={self.detail}/>
+    }
+    // Contact ends at lift. Each native Scroller coasts on through the trace.
+    <InkDot x=72% y={(744 - self.down)px} anchor=50% width=30px height=30px opacity={self.swipe_up}
+        base=rgb(0,229,255) ink=rgb(0,229,255) amount=0 angle=136/>
+    <InkDot x={(980 - self.across)px} y=292px anchor=50% width=30px height=30px opacity={self.swipe_left}
+        base=rgb(0,229,255) ink=rgb(0,229,255) amount=0 angle=136/>
+    <InkDot x=50% y=292px anchor=50% width=30px height=30px opacity={self.tap}
+        base=rgb(0,229,255) ink=rgb(255,17,140) amount={self.exchange} angle=136/>
+    <Group width=100% height=68px>
+        <Frame x=40px y=13px width=134px height=42px>
+            <Image x=-9px y=-4px width=150px height=50px source="assets/paxflix-logo.png" fit=ImageFit::Fit/>
+        </Frame>
+        <Group x=952px y=19px width=32px height=32px>
+            <Text class="profile_text" width=100% height=100%>P</Text>
+            <Rectangle class="profile_surface" width=100% height=100% corner_radius=8/>
+        </Group>
+        <Rectangle class="page_surface" width=100% height=100%/>
+    </Group>
+    <Scroller id=catalog_page y=68px width=100% height=700px scroll_width=100% scroll_height=2498px
+        scroll_pos_y=bind:self.down>
+        <Group width=100% height=2498px>
+            for shelf in self.rows {
+                <Group y={(420 + shelf.id * 345)px} width=100% height=345px>
+                    <Group x=908px width=36px height=32px>
+                        <Text class="button_text" width=100% height=100%>‹</Text>
+                        <Rectangle class="control_surface" width=100% height=100% corner_radius=16/>
+                    </Group>
+                    <Group x=948px width=36px height=32px>
+                        <Text class="button_text" width=100% height=100%>›</Text>
+                        <Rectangle class="control_surface" width=100% height=100% corner_radius=16/>
+                    </Group>
+                    <Text class="heading" x=40px width=854px height=32px>{shelf.title}</Text>
+                    <Scroller y=46px width=100% height=255px scroll_width=3144px scroll_height=100%
+                        scroll_pos_x={shelf.id == 3 ? self.across : 0}>
+                        <Group width=3144px height=100%>
+                            for (film, index) in shelf.movies {
+                                <Frame x={(40 + index * 308)px} width=292px height=100% corner_radius=6>
+                                    <Text class="card_title" x=16px y=185px width=260px height=40px>{film.title}</Text>
+                                    <Text class="muted" x=16px y=231px width=260px height=18px>{film.year + "   ·   " + film.runtime + "   ·   " + film.rating}</Text>
+                                    <Rectangle y=149px width=100% height=108px fill={CinemaTheme::caption_glass(true, @gpu)}/>
+                                    if @gpu {
+                                        <Rectangle width=100% height=187px fill={
+                                            paint: rgba(0,0,0,32) material:{Material::frosted(0.8)}
+                                        }/>
+                                    }
+                                    <Image width=100% height=100% source={ImageSource::Url(film.thumbnail)} fit=ImageFit::Paint/>
+                                    <Rectangle class="page_surface" width=100% height=100%/>
+                                </Frame>
+                            }
+                        </Group>
+                    </Scroller>
+                </Group>
+            }
+            <Group width=100% height=400px>
+                <Group x=40px y=48px width=540px height=344px>
+                    <Text class="eyebrow" width=100% height=20px>Paxflix ORIGINAL</Text>
+                    <Text class="hero_title" y=30px width=100% height=60px>THE LAST</Text>
+                    <Text class="hero_title" y=88px width=100% height=60px>SIGNAL</Text>
+                    <Text class="label" y=160px width=100% height=24px>2026    ·    PG-13    ·    2h 08m    ·    Sci-fi</Text>
+                    <Text class="hero_copy" y=198px width=425px height=58px>A message from tomorrow. One night to change everything.</Text>
+                    <Group y=268px width=132px height=44px>
+                        <Text class="primary_text" width=100% height=100%>Play film</Text>
+                        <Rectangle class="primary_surface" width=100% height=100% corner_radius=5/>
+                    </Group>
+                    <Group x=144px y=268px width=138px height=44px>
+                        <Text class="button_text" width=100% height=100%>+   More info</Text>
+                        <Rectangle class="secondary_surface" width=100% height=100% corner_radius=5/>
+                    </Group>
+                </Group>
+                <Rectangle class="hero_glow" width=100% height=100%/>
+                <Rectangle class="hero_scrim" width=760px height=100%/>
+                <FilmArtwork width=100% height=100% still="assets/stills/the-last-signal.jpg"
+                    thumbnail="assets/thumbs/the-last-signal-thumb.jpg"/>
+            </Group>
+        </Group>
+    </Scroller>
+    <Rectangle class="page_surface" width=100% height=100%/>
+</Frame>
+@settings {
+    @mount: mount
+}
+@timeline browse {
+    playhead: {self.frame}
+    duration: 480
+    loop: false
+    self {
+        swipe_up: { 0: 0, Hold, 218: 0, OutQuad, 226: 1, Hold, 244: 1, OutQuad, 248: 0 }
+        swipe_left: { 0: 0, Hold, 304: 0, OutQuad, 311: 1, Hold, 327: 1, OutQuad, 330: 0 }
+        tap: { 0: 0, Hold, 377: 0, OutQuad, 385: 0.95, Hold, 397: 1, OutQuad, 402: 0 }
+        exchange: { 0: 0, Hold, 383: 0, InOutQuad, 396: 1 }
+        detail: { 0: 0, Hold, 398: 0, OutQuad, 418: 1 }
+    }
+}

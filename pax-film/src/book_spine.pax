@@ -1,0 +1,28 @@
+<Group width=100% height=100%>
+    <BookFoil x=50% y=23% width=69% height=5.4% fill={paint: @gradient {
+        linear: {start: [0%,0%], end: [98%,62%]}
+        0%: rgb(155,98,43) 31%: rgb(246,196,115) 57%: rgb(255,222,158) 100%: rgb(177,111,53)
+    }}/>
+    <Text x=50% y=83% width=100% height=6% style={font: "Georgia" font_size: 22px
+        fill: rgb(232,183,108) align_horizontal: TextAlignHorizontal::Center align_vertical: TextAlignVertical::Center}>{self.numeral}</Text>
+    <Rectangle class="rule" y=15%/>
+    <Rectangle class="rule" y=16.4%/>
+    <Rectangle class="rule" y=78.6%/>
+    <Rectangle class="rule" y=79.5%/>
+    <Rectangle class="rule" y=86.2%/>
+    <Rectangle class="rule" y=87.1%/>
+    <Rectangle width=100% height=100% corner_radius=9 fill=@gradient {
+        linear: {start: [0%,50%], end: [100%,50%]}
+        0%: rgb(12,10,10) 5%: rgb(49,40,33) 21%: rgb(78,62,50) 46%: rgb(46,38,31)
+        73%: rgb(32,26,25) 90%: rgb(21,18,18) 100%: rgb(5,4,5)
+    }/>
+</Group>
+@settings {
+    .rule {
+        width: 96% height: 1.7px x: 50%
+        fill: @gradient {
+            linear: {start: [0%,50%], end: [100%,50%]}
+            0%: rgb(93,59,33) 21%: rgb(255,225,156) 50%: rgb(195,139,81) 100%: rgb(100,67,37)
+        }
+    }
+}

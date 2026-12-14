@@ -1,0 +1,14 @@
+// The silhouette stays registered. Inside, a little tongue of ink precedes
+// the front, then contracts into it as the last crescent disappears.
+<Mask width=100% height=100%>
+    <Group width=100% height=100% rotate={(self.angle)deg} anchor=50% x=50% y=50%>
+        if self.amount > 0 {
+            <Ellipse anchor=50% x=50% y={(135 - self.amount * 100)%}
+                width={(20 + 150 * self.amount)%} height={(72 + 105 * self.amount)%} fill={self.ink}/>
+            <Ellipse anchor=50% x={(32 + self.amount * 26)%} y={(116 - self.amount * 124)%}
+                width={(8 + self.amount * 87)%} height={(24 + self.amount * 62)%} fill={self.ink}/>
+        }
+        <Rectangle width=100% height=100% fill={self.base}/>
+    </Group>
+    <Ellipse width=100% height=100% fill=WHITE/>
+</Mask>

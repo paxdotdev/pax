@@ -1,0 +1,49 @@
+// These are native form elements. The scene's clock stages one completed survey.
+<Ellipse x={(self.frame < 107 ? 537 : (self.frame < 146 ? 68 : 492))px}
+    y={(self.frame < 107 ? 376 : (self.frame < 146 ? 481 : 592))px}
+    width={(23 + 65 * self.ring)px} height={(23 + 65 * self.ring)px}
+    opacity={1 - self.ring} anchor=50% fill=rgba(255,17,140,90)
+    stroke={paint: rgb(255,17,140) width: 4px} _raycastable=false/>
+<Group x=50% y=35px width=518px height=610px>
+    <Text width=100% height=75px style={
+        font: "Real Head Pro" font_size: 56px fill: rgb(21,30,48)
+        align_vertical: TextAlignVertical::Center
+    }>Site survey</Text>
+    <Text class="question" y=99px>Location</Text>
+    <Textbox class="field" y=149px text="Mount Hood" />
+    <Text class="question" y=252px>Visibility</Text>
+    <Dropdown class="field" y=302px options=["Low", "Fair", "Clear"]
+        selected_id={self.frame < 88 ? 1 : 2}/>
+    <Checkbox x=1px y=425px width=42px height=42px checked={self.frame >= 127}
+        background=WHITE background_checked=rgb(18,105,230) corner_radius=9/>
+    <Text class="question" x=61px y=420px>Include elevation map</Text>
+    <Button width=100% y=514px height=86px corner_radius=15
+        label={self.frame < 166 ? "Save survey" : "Saved ✓"}
+        color={self.frame < 160 ? rgb(18,105,230) : (self.frame < 166 ? rgb(9,62,155) : rgb(24,124,97))}
+        style={font: "Helvetica Neue" font_size: 34px fill: WHITE
+            align_vertical: TextAlignVertical::Center align_horizontal: TextAlignHorizontal::Center}/>
+</Group>
+<Rectangle width=100% height=100% fill=rgb(246,247,250) corner_radius=34/>
+@settings {
+    .question {
+        width: 100% height: 50px
+        style: {font: "Helvetica Neue" font_size: 33px fill: rgb(47,55,70)
+            align_vertical: TextAlignVertical::Center}
+    }
+    .field {
+        width: 100% height: 78px corner_radius: 12
+        background: WHITE stroke: {paint: rgb(191,198,211) width: 2px}
+        style: {font: "Helvetica Neue" font_size: 36px fill: rgb(22,33,51)
+            align_vertical: TextAlignVertical::Center}
+    }
+}
+@timeline touches {
+    playhead: {self.frame}
+    loop: false
+    duration: 210
+    self {
+        ring: {0: 1, Hold, 79: 1, InQuad, 85: 0, OutQuad, 102: 1,
+            Hold, 118: 1, InQuad, 124: 0, OutQuad, 141: 1,
+            Hold, 157: 1, InQuad, 163: 0, OutQuad, 180: 1}
+    }
+}
