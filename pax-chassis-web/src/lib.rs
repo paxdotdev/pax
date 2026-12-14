@@ -52,6 +52,7 @@ pub mod web_render_contexts;
 pub use loading::web_check_open;
 
 use crate::browser_surface_policy::WebSurfacePolicy;
+use crate::image_loading::ImageUpdate;
 use pax_runtime::PaxEngine;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -2805,12 +2806,17 @@ impl PaxChassisWeb {
         ids: &[u32],
     ) {
         self.render_context.load_image(path, rgba, width, height);
-        image_loading::wake_image_nodes(&borrow!(self.engine), ids);
+        image_loading::wake_image_nodes(&borrow!(self.engine), ids, ImageUpdate::Refresh);
     }
 
-    /// Wake consumers of an already-decoded URL without replacing its pixels.
+    /// Wake pending consumers of an already-decoded URL without replacing its pixels.
     pub fn image_ready(&mut self, ids: &[u32]) {
-        image_loading::wake_image_nodes(&borrow!(self.engine), ids);
+        let update = if self.surface_policy.browser.reuse_cached_image_drawings() {
+            ImageUpdate::CacheHit(&mut *self.render_context)
+        } else {
+            ImageUpdate::Refresh
+        };
+        image_loading::wake_image_nodes(&borrow!(self.engine), ids, update);
     }
 }
 

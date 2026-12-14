@@ -177,6 +177,12 @@ impl BrowserSurfacePolicy {
         self.desktop_firefox && !self.use_cpu_fallback
     }
 
+    // A dirty layer also gets a rendering turn. Keep desktop redraws while
+    // avoiding duplicate snapshots of complete images on iPad.
+    pub(crate) fn reuse_cached_image_drawings(self) -> bool {
+        self.ipad_safari && !self.use_cpu_fallback
+    }
+
     pub(crate) fn allow_publication_boundary(self, gpu_copy: bool) -> bool {
         !self.use_cpu_fallback && (self.desktop_chrome || (gpu_copy && self.desktop_firefox))
     }
@@ -264,6 +270,28 @@ mod tests {
     const IOS_SAFARI_USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1";
     const DESKTOP_USER_AGENT: &str =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0 Safari/537.36";
+
+    #[test]
+    fn cached_drawings_are_reused_only_on_validated_webgpu_paths() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, reuse) in [
+            (DESKTOP_USER_AGENT, 0, false),
+            (
+                "Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/161.0",
+                0,
+                false,
+            ),
+            (safari, 0, false),
+            (safari, 5, true),
+            (IOS_SAFARI_USER_AGENT, 5, false),
+        ] {
+            let check = |gpu| {
+                BrowserSurfacePolicy::for_navigator(ua, touch, gpu).reuse_cached_image_drawings()
+            };
+            assert_eq!(check(true), reuse, "{ua} touch={touch}");
+            assert!(!check(false));
+        }
+    }
 
     #[test]
     fn prepared_tile_axes_follow_the_gpu_while_keeping_the_existing_pixel_budget() {

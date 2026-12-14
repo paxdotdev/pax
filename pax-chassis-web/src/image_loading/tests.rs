@@ -17,6 +17,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 struct RecordingRenderer {
     images: HashMap<String, (usize, usize)>,
     retained: HashMap<u32, String>,
+    recorded_layer: Option<usize>,
     pending: Option<(u32, Option<String>)>,
     layer_count: usize,
     flushes: usize,
@@ -53,6 +54,15 @@ impl RenderContext for RecordingRenderer {
     fn image_loaded(&self, path: &str) -> bool {
         self.images.contains_key(path)
     }
+    fn missing_surface_drawings(&mut self, layer: usize, ids: &[u32]) -> Option<Vec<u32>> {
+        let recorded = self.recorded_layer?;
+        Some(
+            ids.iter()
+                .copied()
+                .filter(|id| layer != recorded || !self.retained.contains_key(id))
+                .collect(),
+        )
+    }
     fn layers(&self) -> usize {
         self.layer_count
     }
@@ -71,10 +81,11 @@ impl RenderContext for RecordingRenderer {
         assert!(self.pending.replace((id, None)).is_none());
         true
     }
-    fn end_node(&mut self, _: usize, id: u32) -> bool {
+    fn end_node(&mut self, layer: usize, id: u32) -> bool {
         let (pending_id, image) = self.pending.take().unwrap();
         assert_eq!(id, pending_id);
         if let Some(path) = image {
+            self.recorded_layer = Some(layer);
             self.retained.insert(id, path);
         } else {
             self.retained.remove(&id);
@@ -211,6 +222,108 @@ fn delayed_image_load_wakes_an_idle_canvas_without_remounting() {
 }
 
 #[test]
+fn cache_hits_wake_pending_images_but_leave_current_drawings_alone() {
+    let (mut engine, nodes, mut renderer) = fixture(&["first.png"]);
+    let id = nodes[0].id;
+    let ids = [id.to_u32()];
+    renderer.load_image("first.png", &[255, 0, 0, 255], 1, 1);
+
+    // A peer decoded our URL after the first attempted draw. The node is
+    // pending even though the layer has no work scheduled. A GPU recording
+    // can already exist for that empty draw.
+    renderer.recorded_layer = Some(nodes[0].occlusion.get().render_layer_id);
+    renderer.retained.insert(id.to_u32(), String::new());
+    assert!(engine.runtime_context.is_canvas_node_dirty(&id));
+    assert!(!engine.runtime_context.has_canvas_render_work());
+    wake_image_nodes(&engine, &ids, ImageUpdate::CacheHit(&mut renderer));
+    assert!(engine.runtime_context.has_canvas_render_work());
+    engine.render(&mut renderer);
+    assert_eq!(renderer.retained[&id.to_u32()], "first.png");
+    let flushes = renderer.flushes;
+
+    // Delivery of the browser's cache-hit callback can follow that draw.
+    wake_image_nodes(&engine, &ids, ImageUpdate::CacheHit(&mut renderer));
+    assert!(!engine.runtime_context.is_canvas_node_dirty(&id));
+    assert!(!engine.runtime_context.has_canvas_render_work());
+    engine.render(&mut renderer);
+    assert_eq!(renderer.flushes, flushes);
+
+    // A new decode may replace the pixels at the same URL.
+    complete(&engine, &mut renderer, id.to_u32(), "first.png");
+    assert!(engine.runtime_context.is_canvas_node_dirty(&id));
+    assert!(engine.runtime_context.has_canvas_render_work());
+}
+
+#[test]
+fn a_cache_hit_needs_positive_evidence_on_the_current_layer() {
+    for moved in [false, true] {
+        let (mut engine, nodes, mut renderer) = fixture(&["first.png"]);
+        let id = nodes[0].id.to_u32();
+        complete(&engine, &mut renderer, id, "first.png");
+        engine.render(&mut renderer);
+        let layer = renderer.recorded_layer.unwrap() + usize::from(moved);
+        if moved {
+            engine
+                .runtime_context
+                .dirty_canvases
+                .borrow_mut()
+                .resize(layer + 1, false);
+            nodes[0].occlusion.update(|o| o.render_layer_id = layer);
+        } else {
+            // A backend that cannot answer the drawing query returns None.
+            renderer.recorded_layer = None;
+        }
+        assert!(!engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
+        assert!(!engine.runtime_context.has_canvas_render_work());
+        wake_image_nodes(&engine, &[id], ImageUpdate::CacheHit(&mut renderer));
+        assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
+        assert_eq!(engine.runtime_context.dirty_canvas_layers(), vec![layer]);
+    }
+}
+
+#[test]
+fn a_late_cache_hit_does_not_hide_a_different_pending_url() {
+    let (mut engine, nodes, mut renderer) = fixture(&["a.png"]);
+    let id = nodes[0].id.to_u32();
+    complete(&engine, &mut renderer, id, "a.png");
+    engine.render(&mut renderer);
+    nodes[0].with_properties_unwrapped(|image: &mut Image| {
+        image.source.set(ImageSource::Url("b.png".into()));
+    });
+    engine.tick();
+    engine.render(&mut renderer);
+    assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
+    assert!(!renderer.retained.contains_key(&id));
+
+    // A late hit for A never supplies B's pixels.
+    wake_image_nodes(&engine, &[id], ImageUpdate::CacheHit(&mut renderer));
+    engine.render(&mut renderer);
+    assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
+    assert!(!renderer.retained.contains_key(&id));
+    renderer.load_image("b.png", &[0, 255, 0, 255], 1, 1);
+    wake_image_nodes(&engine, &[id], ImageUpdate::CacheHit(&mut renderer));
+    engine.render(&mut renderer);
+    assert_eq!(renderer.retained[&id], "b.png");
+}
+
+#[test]
+fn cached_image_with_no_drawing_still_wakes_a_culled_consumer() {
+    let (mut engine, nodes, mut renderer) = fixture(&["first.png"]);
+    let id = nodes[0].id;
+    // A clean skip outside the current surfaces leaves no drawing to replay.
+    engine.runtime_context.clear_canvas_node_dirty(&id);
+    renderer.load_image("first.png", &[255, 0, 0, 255], 1, 1);
+    wake_image_nodes(
+        &engine,
+        &[id.to_u32()],
+        ImageUpdate::CacheHit(&mut renderer),
+    );
+    assert!(engine.runtime_context.is_canvas_node_dirty(&id));
+    engine.render(&mut renderer);
+    assert_eq!(renderer.retained[&id.to_u32()], "first.png");
+}
+
+#[test]
 fn completion_invalidates_only_its_live_requesting_node_and_current_layer() {
     let (engine, nodes, mut renderer) = fixture(&["shared.png", "other.png"]);
     for node in &nodes {
@@ -242,6 +355,7 @@ fn concurrent_requests_for_one_source_each_receive_completion() {
             .iter()
             .map(|node| node.id.to_u32())
             .collect::<Vec<_>>(),
+        ImageUpdate::CacheHit(&mut renderer),
     );
     engine.render(&mut renderer);
     for node in &nodes {
