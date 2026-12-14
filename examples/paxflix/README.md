@@ -71,6 +71,11 @@ disable scrolling, hover, dialogs, or image preparation. The default is `false`,
 so the standalone example plays the card fade and staggered text entrances. Changing the
 option dynamically mounts/unmounts only those animation helpers, not the cards.
 
+On desktop Firefox with WebGPU, the decorative badge and outline appear
+after the pointer stays on a card for 100 ms. Leaving the card cancels the
+highlight immediately. The cursor and click target respond from entry.
+Other renderers show the highlight immediately.
+
 Each instance mounts all 840 card trees with its shelves, including rows the
 viewer never visits. Two embedded instances therefore mount 1,680 cards.
 This intentionally separates startup cost from tile and image readiness during

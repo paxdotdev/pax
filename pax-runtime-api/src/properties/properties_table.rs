@@ -8,6 +8,13 @@ use crate::{LocalProperty, TransitionManager, TransitionQueueEntry};
 
 use super::{private::PropertyId, PropertyValue, UntypedProperty};
 
+// Growing the WebAssembly slot map can copy hundreds of MiB in one frame.
+// Move just the pointers there. Native targets retain inline entries.
+#[cfg(target_arch = "wasm32")]
+type StoredEntry = Box<Entry>;
+#[cfg(not(target_arch = "wasm32"))]
+type StoredEntry = Entry;
+
 #[derive(Clone, Debug, Default)]
 pub struct EffectDrainReport {
     pub ran: usize,
@@ -150,12 +157,9 @@ pub(super) enum CutoffEvaluation {
     Propagated,
 }
 
-// Main propertytable, containing data associated with each property
 #[derive(Default)]
 pub(crate) struct PropertyTable {
-    // Main property table containing property data
-    // Box<dyn Any> is of type Box<Entry<T>> where T is the proptype
-    pub(crate) property_map: RefCell<SlotMap<PropertyId, Entry>>,
+    pub(crate) property_map: RefCell<SlotMap<PropertyId, StoredEntry>>,
     #[cfg(debug_assertions)]
     debug_names: RefCell<SparseSecondaryMap<PropertyId, String>>,
     effect_debug_names: RefCell<HashMap<PropertyId, String>>,
@@ -169,7 +173,7 @@ pub(crate) struct PropertyTable {
     >,
 }
 
-// Reference-counted slotmap entry for one property id.
+// Reference-counted entry for one property id.
 pub struct Entry {
     // Membership stays available while an evaluator temporarily owns the payload.
     registered_effect: bool,
@@ -375,6 +379,8 @@ impl PropertyTable {
                     cutoff_settler,
                 }),
             };
+            #[cfg(target_arch = "wasm32")]
+            let entry = Box::new(entry);
             sm.insert(entry)
         };
         #[cfg(debug_assertions)]

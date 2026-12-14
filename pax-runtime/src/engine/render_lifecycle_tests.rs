@@ -471,14 +471,23 @@ fn node_inspection_resolves_baked_identity_without_preparing_geometry() {
 }
 
 fn dirty_render_probe() -> (PaxEngine, RecordingRenderer, Vec<Rc<ExpandedNode>>) {
+    // Unprioritized traversal draws warm layer 0 first.
+    dirty_render_probe_with_layers(&[1, 0])
+}
+
+fn dirty_render_probe_with_layers(
+    layers: &[usize],
+) -> (PaxEngine, RecordingRenderer, Vec<Rc<ExpandedNode>>) {
     use crate::InstanceNode;
     let mut engine = engine();
     let _graph = engine.runtime_context.property_graph.enter();
     let mut clip_args = render_probe_args();
-    clip_args.children = Some(RefCell::new(vec![
-        RenderProbe::instantiate(render_probe_args()),
-        RenderProbe::instantiate(render_probe_args()),
-    ]));
+    clip_args.children = Some(RefCell::new(
+        layers
+            .iter()
+            .map(|_| RenderProbe::instantiate(render_probe_args()) as Rc<dyn InstanceNode>)
+            .collect(),
+    ));
     let mut root_args = render_probe_args();
     root_args.component_template = Some(RefCell::new(vec![RenderProbe::instantiate(clip_args)]));
     let root = ExpandedNode::initialize_root(
@@ -488,23 +497,120 @@ fn dirty_render_probe() -> (PaxEngine, RecordingRenderer, Vec<Rc<ExpandedNode>>)
     engine.root_expanded_node = Some(root.clone());
     engine.tick();
     let nodes = root.children.get()[0].children.get();
-    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes.len(), layers.len());
     engine.runtime_context.layer_count.set(2);
     engine.runtime_context.resize_canvas_layers_to(2);
     let mut renderer = RecordingRenderer::default();
     engine.render(&mut renderer);
-    for (index, node) in nodes.iter().enumerate() {
+    for (node, &layer) in nodes.iter().zip(layers) {
         let mut occlusion = node.occlusion.get();
-        occlusion.render_layer_id = 1 - index; // Unprioritized traversal draws warm layer 0 first.
+        occlusion.render_layer_id = layer;
         node.occlusion.set(occlusion);
         engine.runtime_context.mark_canvas_node_dirty(node.id);
-        engine.runtime_context.set_canvas_dirty(1 - index);
+        engine.runtime_context.set_canvas_dirty(layer);
     }
     renderer.events.clear();
     renderer.ordinary_priorities = HashMap::from([(0, 5), (1, 0)]);
     renderer.priorities = renderer.ordinary_priorities.clone();
     renderer.cached = true;
     (engine, renderer, nodes)
+}
+
+#[test]
+fn deferred_canvas_layer_hints_follow_reassignment_without_another_dirty_mark() {
+    let (engine, _, nodes) = dirty_render_probe();
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let (moving, fixed) = (&nodes[0], &nodes[1]);
+    let selected = |layer| {
+        engine
+            .build_layer_render_plan(layer)
+            .unwrap()
+            .map(|plan| plan.dirty_nodes)
+            .unwrap_or_default()
+    };
+    assert_eq!(selected(0), HashSet::from([fixed.id]));
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), vec![fixed.id]);
+    ctx.mark_canvas_node_dirty(moving.id);
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), vec![fixed.id]);
+
+    // The final placement can be assigned after the damage was recorded.
+    let mut order = moving.occlusion.get();
+    order.render_layer_id = 2;
+    moving.occlusion.set(order);
+    order.render_layer_id = 0;
+    moving.occlusion.set(order);
+    assert_eq!(selected(0), HashSet::from([moving.id, fixed.id]));
+    assert!(selected(1).is_empty());
+    order.render_layer_id = 1;
+    moving.occlusion.replace_with_literal(order, None);
+    assert_eq!(selected(1), HashSet::from([moving.id]));
+    assert_eq!(ctx.dirty_canvas_node_ids().len(), 2);
+}
+
+#[test]
+fn deferred_canvas_watch_limit_keeps_unwatched_nodes_eligible() {
+    let mut layers = [1; 130];
+    layers[0] = 0;
+    let (engine, _, nodes) = dirty_render_probe_with_layers(&layers);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let selected = |layer| {
+        engine
+            .build_layer_render_plan(layer)
+            .unwrap()
+            .unwrap()
+            .dirty_nodes
+    };
+    let (fixed, deferred) = nodes.split_first().unwrap();
+    assert_eq!(selected(0), HashSet::from([fixed.id]));
+
+    // The first plan can watch only 128 of 129 deferred drawings. Discover
+    // which one stayed on the live path without relying on hash iteration order.
+    let candidates = ctx.dirty_canvas_layer_candidates(0);
+    assert_eq!(candidates.len(), 2);
+    assert!(candidates.contains(&fixed.id));
+    let live = deferred
+        .iter()
+        .find(|n| candidates.contains(&n.id))
+        .unwrap();
+    let watched = deferred
+        .iter()
+        .find(|n| !candidates.contains(&n.id))
+        .unwrap();
+    for node in [live, watched] {
+        node.occlusion.update(|order| order.render_layer_id = 0);
+    }
+    let moved = HashSet::from([fixed.id, live.id, watched.id]);
+    assert_eq!(selected(0), moved);
+    let remaining = deferred
+        .iter()
+        .map(|n| n.id)
+        .filter(|id| !moved.contains(id))
+        .collect::<HashSet<_>>();
+    assert_eq!(selected(1), remaining);
+    assert_eq!(ctx.dirty_canvas_node_ids().len(), nodes.len());
+}
+
+#[test]
+fn retired_layer_notification_neither_recreates_nor_consumes_dirty_work() {
+    let (engine, _, nodes) = dirty_render_probe();
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let moving = &nodes[0];
+    engine.build_layer_render_plan(0).unwrap();
+    moving.occlusion.update(|order| order.render_layer_id = 0);
+    ctx.clear_canvas_node_dirty(&moving.id);
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), vec![nodes[1].id]);
+
+    ctx.mark_canvas_node_dirty(moving.id);
+    assert!(engine.build_layer_render_plan(1).unwrap().is_none());
+    moving.occlusion.update(|order| order.render_layer_id = 1);
+    ctx.remove_from_cache(moving);
+    ctx.add_to_cache(moving);
+    let plan = engine.build_layer_render_plan(1).unwrap().unwrap();
+    assert_eq!(plan.dirty_nodes, HashSet::from([moving.id]));
+    assert_eq!(ctx.dirty_canvas_node_ids().len(), 2);
 }
 
 #[test]
@@ -970,6 +1076,49 @@ fn ordinary_slice_reports_the_last_visible_draw_and_waits_for_its_followup() {
         assert!(report.pending, "optional work still yields to the host");
         assert_eq!(report.visible_pending, followup || failed);
         assert!(renderer.jobs.iter().any(|job| job.layer == 0));
+    }
+}
+
+#[test]
+fn last_replay_can_publish_at_the_slice_boundary_only_when_visible_work_is_drained() {
+    for (enabled, followup, failed, other_visible) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+        (true, false, false, true),
+    ] {
+        let (mut engine, mut renderer, _) = dirty_render_probe();
+        engine.render(&mut renderer);
+        renderer.cold_preparation = true;
+        renderer.cached = true;
+        renderer.priorities.insert(1, -1);
+        renderer
+            .priorities
+            .insert(0, if other_visible { 0 } else { 4 });
+        renderer.jobs = vec![replay_job(1), replay_job(0)];
+        if followup {
+            renderer.followups.insert(1, 1);
+        }
+        if failed {
+            renderer.failed_flushes.insert(1);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.set_yield_after_visible_replay(enabled);
+        state.begin(1);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 2.0, || clock.get());
+        assert_eq!(report.preparation.submitted, 1);
+        assert_eq!(report.ordinary_layers, 0);
+        assert!(report.pending);
+        assert!(renderer.jobs.iter().any(|job| job.layer == 0));
+        assert_eq!(
+            report.visible_pending,
+            !enabled || followup || failed || other_visible
+        );
     }
 }
 

@@ -225,7 +225,7 @@ fn plan(
     Rc::new(TemplatePropertyPlan::new(
         node,
         BTreeMap::new(),
-        selectors,
+        selectors.map(PreparedRuntimeSettings::from),
         &[],
     ))
 }
@@ -1321,7 +1321,29 @@ fn imported_provider_scope_and_inline_base_remain_reactive() {
     assert_eq!(plan.resolutions.get(), 1);
 }
 
-struct Traverser(RefCell<pax_manifest::PaxManifest>);
+struct Traverser(RefCell<pax_manifest::PaxManifest>, TemplatePlans);
+
+#[test]
+fn unwinding_a_nested_walk_releases_shared_definitions() {
+    let cache = TemplatePlans::default();
+    let id = TypeId::build_singleton("test::Outer", Some("Outer"));
+    let mut previous = std::rc::Weak::new();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _outer = cache.enter().unwrap();
+        previous = Rc::downgrade(&cache.component(&id).unwrap());
+        let nested = cache.enter();
+        assert!(nested.is_none());
+        assert_eq!(previous.strong_count(), 1);
+        panic!("interrupted traversal");
+    }));
+    assert_eq!(
+        failed.unwrap_err().downcast_ref::<&str>(),
+        Some(&"interrupted traversal")
+    );
+    assert!(previous.upgrade().is_none());
+    assert!(cache.component(&id).is_none());
+    assert!(cache.enter().is_some());
+}
 
 fn settings_import(root: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) -> Rc<ExpandedNode> {
     let mut args = args();
@@ -2533,7 +2555,10 @@ impl DefinitionToInstanceTraverser for Traverser {
         )))
     }
     fn new(manifest: pax_manifest::PaxManifest) -> Self {
-        Self(RefCell::new(manifest))
+        Self(RefCell::new(manifest), TemplatePlans::default())
+    }
+    fn template_plans(&self) -> Option<&TemplatePlans> {
+        Some(&self.1)
     }
     fn get_manifest(&self) -> std::cell::Ref<'_, pax_manifest::PaxManifest> {
         self.0.borrow()
@@ -2781,7 +2806,7 @@ fn retained_root_applies_only_changed_defaults_and_restores_the_original_rust_ev
 }
 
 #[test]
-fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
+fn rich_json_and_binary_manifests_build_the_same_shared_node_local_plan() {
     use pax_manifest::{
         ComponentDefinition, ComponentTemplate, PaxManifest, SettingsConditionalBlock,
         SettingsConditionalBranch, Token,
@@ -2798,6 +2823,17 @@ fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
     let leaf_type = leaf_plan.node.type_id.clone();
     let mut template = ComponentTemplate::new(root_type.clone(), None);
     let leaf_id = template.add_root_node_back(leaf_plan.node.clone());
+    let branch = template.add_root_node_back(TemplateNodeDefinition {
+        type_id: TypeId::build_if(),
+        control_flow_settings: Some(pax_manifest::ControlFlowSettingsDefinition {
+            condition_expression: Some(ExpressionInfo::new(
+                pax_language::parse_pax_expression("true").unwrap(),
+            )),
+            ..Default::default()
+        }),
+        ..Default::default()
+    });
+    template.add_child_back(branch.get_template_node_id(), leaf_plan.node.clone());
     let component = |type_id, template, is_main_component| ComponentDefinition {
         has_root_initializer: false,
         defaults: Vec::new(),
@@ -2852,19 +2888,77 @@ fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
                 ],
             },
         )]);
+    let other = TypeId::build_singleton("test::Other", Some("Other"));
+    let mut other_template = ComponentTemplate::new(other.clone(), None);
+    other_template.add_root_node_back(leaf_plan.node.clone());
+    let mut variant = component(other.clone(), Some(other_template), false);
+    variant.settings = Some(vec![height_selector("31px")]);
+    rich.components.insert(other.clone(), variant);
+    // Designtime enables the manifest's JSON map-key encoding.
+    #[cfg(feature = "designtime")]
+    let json = serde_json::from_slice(&serde_json::to_vec(&rich).unwrap()).unwrap();
     let binary =
         pax_manifest::binary::from_slice(&pax_manifest::binary::to_vec(&rich).unwrap()).unwrap();
-    for manifest in [rich, binary] {
+    for manifest in [
+        rich,
+        #[cfg(feature = "designtime")]
+        json,
+        binary,
+    ] {
         let (engine, root) = fixture();
         let traverser = Traverser::new(manifest);
-        let instance =
-            traverser.build_template_node(&root_type, &leaf_id.get_template_node_id(), None);
-        let PropertiesInit::Template { plan, .. } =
-            &instance.base().instance_prototypical_properties
-        else {
-            panic!("expected shared template plan")
+        let roots = |id| {
+            traverser
+                .build_component_args(id)
+                .component_template
+                .unwrap()
+                .into_inner()
         };
-        let plan = plan.clone();
+        let plan_of = |instance: &InstanceNodePtr| {
+            let PropertiesInit::Template { plan, .. } =
+                &instance.base().instance_prototypical_properties
+            else {
+                panic!("expected shared template plan")
+            };
+            plan.clone()
+        };
+        // Simulate two call sites for the same component under one parent.
+        let (instances, repeated, variant) = {
+            let _manifest = traverser.get_manifest();
+            let _outer = traverser.1.enter().unwrap();
+            (
+                roots(&root_type),
+                roots(&root_type)[0].clone(),
+                roots(&other)[0].clone(),
+            )
+        };
+        assert!(traverser.1.active.borrow().is_none());
+        let instance = instances[0].clone();
+        let nested = instances[1].base().get_instance_children().borrow()[0].clone();
+        let plan = plan_of(&instance);
+        let shares_settings = |other: &InstanceNodePtr| {
+            Rc::ptr_eq(
+                &plan.component_settings.as_ref().unwrap().0,
+                &plan_of(other).component_settings.as_ref().unwrap().0,
+            )
+        };
+        assert!(shares_settings(&nested));
+        assert!(!Rc::ptr_eq(&plan, &plan_of(&nested)));
+        assert!(!Rc::ptr_eq(&instance, &repeated));
+        assert!(Rc::ptr_eq(&plan, &plan_of(&repeated)));
+        assert!(!shares_settings(&variant));
+        let rebuilt = roots(&root_type);
+        assert!(!shares_settings(&rebuilt[0]));
+        let rebuilt_child = rebuilt[1].base().get_instance_children().borrow()[0].clone();
+        assert!(Rc::ptr_eq(
+            &plan_of(&rebuilt[0]).component_settings.as_ref().unwrap().0,
+            &plan_of(&rebuilt_child)
+                .component_settings
+                .as_ref()
+                .unwrap()
+                .0,
+        ));
+        assert!(traverser.1.active.borrow().is_none());
         let enabled = LocalProperty::new(true);
         let node = child(
             &root,
@@ -2899,13 +2993,35 @@ fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
             Some(Size::Pixels(80.into()))
         );
         let ctx = &engine.runtime_context;
+        // The shared selector syntax still resolves each child's own caller stack.
+        let local = LocalProperty::new(true);
+        let repeated = child(
+            &root,
+            ctx,
+            repeated,
+            HashMap::from([(
+                "enabled".into(),
+                Variable::new_from_typed_property(local.clone()),
+            )]),
+        );
+        let variant = child(&root, ctx, variant, HashMap::new());
+        let height =
+            |node: &Rc<ExpandedNode>| node.get_common_properties().as_ref().borrow().height.get();
+        assert_eq!(height(&repeated), Some(Size::Pixels(50.into())));
+        assert_eq!(height(&variant), Some(Size::Pixels(31.into())));
+        local.set(false);
+        enabled.set(true);
+        assert_eq!(height(&repeated), Some(Size::Pixels(70.into())));
+        assert_eq!(height(&node), Some(Size::Pixels(50.into())));
+        let before_import = plan.resolutions.get();
         let import = settings_import(&root, ctx);
         let provider = settings_provider(&root, ctx, &LocalProperty::new(20.0));
         import.attach_sidecar_children(vec![provider], ctx, &import.parent_frame);
         root.children.set(vec![import, node.clone()]);
         root.sync_imported_settings(ctx);
-        assert_eq!(plan.resolutions.get(), 2);
+        assert_eq!(plan.resolutions.get(), before_import + 1);
         assert_eq!(values(&node), (42.0, 19.0), "inline values still win");
+        assert_eq!(height(&repeated), Some(Size::Pixels(70.into())));
         traverser
             .0
             .borrow_mut()
@@ -2915,6 +3031,7 @@ fn rich_and_binary_manifests_build_the_same_shared_node_local_plan() {
             .settings = Some(vec![height_selector("90px")]);
         let replacement =
             traverser.build_template_node(&root_type, &leaf_id.get_template_node_id(), None);
+        assert!(!shares_settings(&replacement));
         node.recreate_with_new_data(replacement, ctx);
         assert_eq!(
             node.get_common_properties().as_ref().borrow().height.get(),

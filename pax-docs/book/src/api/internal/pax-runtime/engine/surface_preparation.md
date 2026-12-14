@@ -54,8 +54,9 @@ Independent first-interaction coverage on currently exposed scroll axes.
 Type: `f64`
 
 Cold-capable coverage opposite the last movement on exposed axes.
-Admission reserves this before forward speculation; execution remains
-visible-first, then predicted incoming work.
+By default, admission reserves this before forward speculation.
+A host can instead give one incoming tile priority for storage.
+Execution remains visible-first, then predicted incoming work.
 
 ##### `retention_viewports`
 Type: `f64`

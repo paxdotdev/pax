@@ -1889,9 +1889,9 @@ export class NativeElementPool {
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
         const sample = this.preparationViewport();
         const viewport = edges(sample.bounds);
-        // Mixing a live middle scroller with a grandchild's last published
-        // bounds can clip the grandchild out of the preparation plan.
-        const parents = sample.ios && !sample.pageScroll ? new Map<number, number | undefined>() : undefined;
+        // A parent and its descendants need the same geometry sample. Mixing
+        // an applied transform with a delayed DOM rect can clip out the child.
+        const parents = sample.ios ? new Map<number, number | undefined>() : undefined;
         if (parents) {
             for (const [id, hosts] of this.scrollerHosts) parents.set(id, this.getParentScrollerId(hosts));
         }
@@ -1900,9 +1900,10 @@ export class NativeElementPool {
             const state = this.scrollerMeasurementStates.get(id);
             if (!state) continue;
             const parentId = parents ? parents.get(id) : this.getParentScrollerId(hosts);
-            const outer = parents && parentId != null && !nonLeaves?.has(id) && parents.get(parentId) == null
+            const hasChildren = nonLeaves?.has(id);
+            const outer = parents && !sample.pageScroll && parentId != null && !hasChildren && parents.get(parentId) == null
                 ? this.scrollerHosts.get(parentId) : undefined;
-            const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure, outer);
+            const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure, outer, hasChildren);
             const width = state.viewportWidth ?? hosts.leaf.clientWidth;
             const height = state.viewportHeight ?? hosts.leaf.clientHeight;
             let clip = this.getIntermediateScrollerClip(hosts,parentId,measure);
@@ -2032,7 +2033,8 @@ export class NativeElementPool {
     }
 
     private preparationBounds(id: number, leaf: HTMLElement, state: ScrollerMeasurementState,
-        sample: SurfaceViewport, measure: (element: HTMLElement) => AxisAlignedRect, outer?: ScrollerDomHosts): AxisAlignedRect {
+        sample: SurfaceViewport, measure: (element: HTMLElement) => AxisAlignedRect,
+        outer?: ScrollerDomHosts, hasChildren = false): AxisAlignedRect {
         if (sample.pageScroll) {
             const {scrollX, scrollY} = sample.pageScroll;
             if (id === this.activePageScrollScrollerId) {
@@ -2040,6 +2042,18 @@ export class NativeElementPool {
                 return {left: scrollX, top: scrollY,
                     right: Math.max(scrollX + (state.viewportWidth ?? leaf.clientWidth), sample.bounds.right),
                     bottom: Math.max(scrollY + (state.viewportHeight ?? leaf.clientHeight), sample.bounds.bottom)};
+            }
+            // WebKit can pair the latest document offset with the previous
+            // frame's rect for a fixed sibling. For direct root leaves, the
+            // translation applied by Pax is already in layout viewport space.
+            const {viewportWidth, viewportHeight, transform} = state;
+            if (!hasChildren && state.isRootScroller && isTranslatedScroller(state)
+                && viewportWidth != null && viewportHeight != null
+                && viewportWidth > 0 && viewportHeight > 0
+                && leaf.parentElement?.parentElement === this.mount
+                && leaf.matches('.pax-mount[data-viewport-height] > .native-overlay > .native-leaf:not([data-page-scroll-delegated])')) {
+                const left = scrollX + transform[4], top = scrollY + transform[5];
+                return {left, top, right: left + viewportWidth, bottom: top + viewportHeight};
             }
             const rect = measure(leaf);
             return {left: rect.left + scrollX, top: rect.top + scrollY,

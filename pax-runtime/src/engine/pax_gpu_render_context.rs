@@ -64,11 +64,28 @@ enum ScratchResidency {
     Released,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DeferredSelection {
+    Visible,
+    Any,
+    OffscreenLead,
+}
+
 enum SurfaceFlush {
     All,
     VisibleFirst,
     Retain,
     Deferred(usize),
+}
+
+// Compare with all installed siblings, including leases with no deferred work.
+// A sideways neighbor must not inherit the leading tile's turn when it is clean.
+fn is_offscreen_lead(rank: i32, installed: impl Iterator<Item = i32>) -> bool {
+    let mut contenders = installed.filter(|&other| other <= rank);
+    rank > super::surface_work::INCOMING_FIRST_DRAW_RANK
+        && rank < i32::MAX
+        && contenders.next() == Some(rank)
+        && contenders.next().is_none()
 }
 
 /// Current renderer set for one logical layer.
@@ -1511,8 +1528,9 @@ impl PaxGpuRenderer {
     }
 
     fn next_deferred_surface(
+        &self,
         backends: &[RenderLayerState],
-        visible_only: bool,
+        selection: DeferredSelection,
     ) -> Option<(usize, usize)> {
         let mut next = None;
         for (layer, state) in backends.iter().enumerate() {
@@ -1524,6 +1542,8 @@ impl PaxGpuRenderer {
                     .renderers
                     .iter()
                     .any(|r| r.deferred_submission && r.presentation_ready)
+                || (selection == DeferredSelection::OffscreenLead
+                    && (target.failed_layout.is_some() || !(self.layer_outside_viewport)(layer)))
             {
                 continue;
             }
@@ -1538,15 +1558,38 @@ impl PaxGpuRenderer {
                 if let Some(surface) = layout.surfaces.iter().find(|s| renderer.matches_surface(s))
                 {
                     let candidate = (surface.replay_priority, layer, index);
-                    if (!visible_only || candidate.0 <= 0)
-                        && next.is_none_or(|prior| candidate < prior)
-                    {
+                    let eligible = match selection {
+                        DeferredSelection::Visible => candidate.0 <= 0,
+                        DeferredSelection::Any => true,
+                        DeferredSelection::OffscreenLead => {
+                            renderer.publication_ready
+                                && !renderer.needs_initial_replay
+                                && !renderer.pending_backing_resize
+                                && is_offscreen_lead(
+                                    candidate.0,
+                                    layout.surfaces.iter().map(|s| s.replay_priority),
+                                )
+                        }
+                    };
+                    if eligible && next.is_none_or(|prior| candidate < prior) {
                         next = Some(candidate);
                     }
                 }
             }
         }
         next.map(|(_, layer, index)| (layer, index))
+    }
+
+    fn submit_next_deferred(&mut self, selection: DeferredSelection) -> bool {
+        let mut backends = self.backends.borrow_mut();
+        let Some((layer, index)) = self.next_deferred_surface(&backends, selection) else {
+            return false;
+        };
+        let RenderLayerState::Ready(ready) = &mut backends[layer] else {
+            unreachable!()
+        };
+        self.flush_targeted_or_dirty(layer, ready, SurfaceFlush::Deferred(index));
+        true
     }
 
     fn flush_targeted_or_dirty(
@@ -3136,19 +3179,20 @@ impl RenderContext for PaxGpuRenderer {
     }
 
     fn visible_submissions_drained(&self) -> bool {
-        Self::next_deferred_surface(&self.backends.borrow(), true).is_none()
+        self.next_deferred_surface(&self.backends.borrow(), DeferredSelection::Visible)
+            .is_none()
     }
 
     fn submit_deferred_surface(&mut self, visible_only: bool) -> bool {
-        let mut backends = self.backends.borrow_mut();
-        let Some((layer, index)) = Self::next_deferred_surface(&backends, visible_only) else {
-            return false;
-        };
-        let RenderLayerState::Ready(ready) = &mut backends[layer] else {
-            unreachable!()
-        };
-        self.flush_targeted_or_dirty(layer, ready, SurfaceFlush::Deferred(index));
-        true
+        self.submit_next_deferred(if visible_only {
+            DeferredSelection::Visible
+        } else {
+            DeferredSelection::Any
+        })
+    }
+
+    fn submit_offscreen_lead_repaint(&mut self) -> bool {
+        self.submit_next_deferred(DeferredSelection::OffscreenLead)
     }
 
     fn resize(&mut self, _width: usize, _height: usize) {
@@ -4238,6 +4282,19 @@ mod tests {
             replay_identity_priority(&layout, [("resident", "old")].into_iter()),
             i32::MAX
         );
+    }
+
+    #[test]
+    fn loader_repaint_requires_a_unique_warm_lead_in_the_current_plan() {
+        assert!(is_offscreen_lead(7, [11, 7].into_iter()));
+        assert!(!is_offscreen_lead(7, [11].into_iter()));
+        assert!(!is_offscreen_lead(11, [11, 7].into_iter()));
+        for other in [-1, 0, 1, 2, 7] {
+            assert!(!is_offscreen_lead(7, [other, 7].into_iter()));
+        }
+        for rank in [-1, 0, 1, i32::MAX] {
+            assert!(!is_offscreen_lead(rank, [rank].into_iter()));
+        }
     }
 
     #[test]

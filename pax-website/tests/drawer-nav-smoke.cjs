@@ -3,6 +3,47 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
 
+test('hero and returning navigation links keep the pointer over their labels and icon', async () => {
+    const browser = await chromium.launch({channel: 'chrome', args: ['--enable-gpu']});
+    try {
+        const page = await browser.newPage({viewport: {width: 1280, height: 760}});
+        const url = new URL('/?pax_renderer=gpu', process.env.PAX_SITE_URL);
+        await page.route('**/*', route => new URL(route.request().url()).origin === url.origin
+            ? route.continue() : route.abort());
+        await page.goto(url.href, {waitUntil: 'domcontentloaded'});
+        await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
+            || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});
+        const pointer = expected => page.waitForFunction(on => {
+            return (document.querySelector('.pax-mount').style.cursor === 'pointer') === on;
+        }, expected, {timeout: 3000});
+        const hover = async (label, scroll = 0) => {
+            // Clear any hover first so the previous link can't satisfy this check.
+            await page.mouse.move(80, 350);
+            await pointer(false);
+            if (scroll) await page.mouse.wheel(0, scroll);
+            const center = await page.waitForFunction(({label, docked}) => {
+                for (const el of document.querySelectorAll('.native-leaf:not(.scroller-container)')) {
+                    if (label === 'icon' ? !el.querySelector(':scope > img[src*="github-invertocat"]')
+                        : el.textContent.trim() !== label) continue;
+                    if (!el.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
+                    const r = el.getBoundingClientRect();
+                    // During a crossing both copies can be in view. Let the
+                    // destination reach its resting position before aiming.
+                    if (r.width && r.bottom < innerHeight && (docked
+                        ? Math.abs(r.top - 18) < 1 && r.height === 44 : r.top > innerHeight / 2))
+                        return [r.left + r.width / 2, r.top + r.height / 2];
+                }
+            }, {label, docked: scroll > 0});
+            await page.mouse.move(...await center.jsonValue());
+            await pointer(true);
+        };
+        for (const label of ['Get Started', 'GitHub', 'icon']) await hover(label);
+        for (const scroll of [342, -342, 342]) await hover('Get Started', scroll);
+    } finally {
+        await browser.close();
+    }
+});
+
 test('only a full-screen hero source sheet suppresses the scroll navigation', async () => {
     const browser = await chromium.launch({channel: 'chrome'});
     try {

@@ -48,6 +48,10 @@ fn main() {
                 prepared = Some(next);
                 value
             } else {
+                let reserve_incoming = snapshot
+                    .get("reserveIncoming")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let limit_speculation = snapshot
                     .get("limitSpeculation")
                     .and_then(|v| v.as_bool())
@@ -58,6 +62,7 @@ fn main() {
                         &mut activity,
                         prepared.as_ref(),
                         limit_speculation,
+                        reserve_incoming,
                     )
                     .unwrap(),
                 )

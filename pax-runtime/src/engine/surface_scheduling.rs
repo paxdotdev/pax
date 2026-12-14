@@ -179,8 +179,9 @@ impl ScrollActivityTracker {
 pub enum Coverage {
     Visible,
     MovingAhead,
-    /// One-axis reverse coverage, reserved before forward speculation but
-    /// prepared after current incoming work. Cold tiles are eligible too.
+    /// One-axis reverse coverage. By default its space is reserved before
+    /// forward speculation. Preparation still follows current incoming work.
+    /// Cold tiles are eligible too.
     ReversalNear,
     ReadyTrailing,
     StationaryNear,
@@ -544,6 +545,22 @@ pub fn schedule_surfaces_with_demand(
     budget: SurfaceBudget,
     demand: Option<&[(u8, u64)]>,
 ) -> SurfaceSchedule {
+    schedule_surfaces_with_reserve(candidates, budget, demand, false)
+}
+
+/// Share optional storage between the incoming and reverse directions.
+///
+/// With `reserve_incoming` enabled, the first moving-ahead tile that fits
+/// the offscreen allowance follows visible coverage in admission order.
+/// On a pause, prefer keeping a prepared neighbor to starting a cold return.
+/// Prepared returns still win at rest. Capacity limits, overload handling
+/// and execution order stay the same as in `schedule_surfaces_with_demand`.
+pub fn schedule_surfaces_with_reserve(
+    candidates: &[SurfaceCandidate],
+    budget: SurfaceBudget,
+    demand: Option<&[(u8, u64)]>,
+    reserve_incoming: bool,
+) -> SurfaceSchedule {
     debug_assert!(demand.is_none_or(|ranks| ranks.len() == candidates.len()));
     let mut required_count = 0usize;
     let mut required_pixels = 0u64;
@@ -610,13 +627,39 @@ pub fn schedule_surfaces_with_demand(
         ..Default::default()
     };
     let mut admission_order = ordered.clone();
-    // Residency and execution answer different questions: protect a small
-    // reversible footprint without drawing trailing tiles before incoming ones.
+    // Reserve space for a reversal without drawing trailing tiles before
+    // incoming ones. A narrow budget can share that space with one lead tile.
     // Stable sorting preserves distance and sibling fairness within each tier.
+    let incoming = if reserve_incoming && !overloaded {
+        let moving = ordered.iter().copied().find(|&i| {
+            let tile = &candidates[i];
+            tile.coverage == Coverage::MovingAhead && tile.backing_pixels <= budget.optional_pixels
+        });
+        moving.or_else(|| {
+            // When motion expires, avoid discarding the prepared neighbor just to
+            // start a cold return. Already prepared returns retain their priority.
+            if candidates
+                .iter()
+                .any(|tile| tile.coverage == Coverage::ReversalNear && tile.retained && tile.ready)
+            {
+                return None;
+            }
+            ordered.iter().copied().find(|&i| {
+                let tile = &candidates[i];
+                tile.coverage == Coverage::StationaryNear
+                    && tile.retained
+                    && tile.ready
+                    && tile.backing_pixels <= budget.optional_pixels
+            })
+        })
+    } else {
+        None
+    };
     admission_order.sort_by_key(|&i| match candidates[i].coverage {
         Coverage::Visible => 0,
-        Coverage::ReversalNear => 1,
-        _ => 2,
+        _ if Some(i) == incoming => 1,
+        Coverage::ReversalNear => 2,
+        _ => 3,
     });
     let mut returns = Vec::new();
     for &index in &admission_order {
@@ -884,6 +927,76 @@ mod tests {
             ready: false,
             backing_pixels: 20_000,
         }
+    }
+
+    #[test]
+    fn incoming_reserve_splits_a_tight_budget_with_a_return() {
+        let mut tiles = [
+            candidate("visible", 1, Coverage::Visible),
+            candidate("previous", 2, Coverage::ReversalNear),
+            candidate("older", 3, Coverage::ReversalNear),
+            candidate("next", 4, Coverage::MovingAhead),
+            candidate("later", 5, Coverage::MovingAhead),
+        ];
+        let budget = SurfaceBudget {
+            surfaces: 4,
+            backing_pixels: 80_000,
+            optional_pixels: 40_000,
+            borrowing_limit: None,
+        };
+        assert_eq!(schedule_surfaces(&tiles, budget).admitted, [0, 1, 2]);
+        let run = |tiles: &[SurfaceCandidate], budget| {
+            schedule_surfaces_with_reserve(tiles, budget, None, true)
+        };
+        let split = run(&tiles, budget);
+        assert_eq!(split.admitted, [0, 3, 1]);
+        assert_eq!(split.optional_pixels, 40_000);
+        assert_eq!(split.backing_pixels, 60_000);
+        tiles[3].backing_pixels = budget.optional_pixels;
+        let full = run(&tiles, budget);
+        assert_eq!(full.admitted, [0, 3]);
+        assert_eq!(full.optional_pixels, budget.optional_pixels);
+        assert!(full.borrowed.is_empty());
+        tiles[3].backing_pixels += 1;
+        assert_eq!(run(&tiles, budget).admitted, [0, 4, 1]);
+        tiles[4].backing_pixels = budget.optional_pixels + 1;
+        assert_eq!(run(&tiles, budget).admitted, [0, 1, 2]);
+        tiles[3].backing_pixels = 20_000;
+        let visible = SurfaceBudget {
+            surfaces: 1,
+            ..budget
+        };
+        assert_eq!(run(&tiles, visible).admitted, [0]);
+    }
+
+    #[test]
+    fn incoming_reserve_keeps_ready_neighbor_on_pause_until_a_direction_wins() {
+        let mut tiles = [
+            candidate("previous", 1, Coverage::ReversalNear),
+            candidate("next", 1, Coverage::StationaryNear),
+        ];
+        let run = |tiles: &[SurfaceCandidate]| {
+            let budget = SurfaceBudget {
+                surfaces: 3,
+                backing_pixels: 80_000,
+                optional_pixels: 20_000,
+                borrowing_limit: None,
+            };
+            schedule_surfaces_with_reserve(tiles, budget, None, true).admitted
+        };
+        assert_eq!(run(&tiles), [0]);
+        tiles[1].retained = true;
+        assert_eq!(run(&tiles), [0]);
+        tiles[1].ready = true;
+        assert_eq!(run(&tiles), [1]);
+        tiles[0].retained = true;
+        tiles[0].ready = true;
+        assert_eq!(run(&tiles), [0]);
+        tiles[1].coverage = Coverage::MovingAhead;
+        assert_eq!(run(&tiles), [1]);
+        tiles[1].coverage = Coverage::ReversalNear;
+        tiles[0].coverage = Coverage::MovingAhead;
+        assert_eq!(run(&tiles), [0]);
     }
 
     #[test]

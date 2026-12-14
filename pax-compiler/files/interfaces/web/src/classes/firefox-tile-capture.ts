@@ -10,16 +10,17 @@ export type GpuTileImage = {
 export class FirefoxTileCapture {
     private pending = new Map<GPUQueue, number>();
     private frame?: number;
+    private wakeTimer?: number;
 
-    static forDocument(doc?: Document) {
+    static forDocument(doc?: Document, mountingScroll?: () => boolean) {
         const ua = doc?.defaultView?.navigator.userAgent ?? '';
         if (doc && /Firefox\//.test(ua) && !/Android|Mobile|Tablet/.test(ua)
             && typeof GPUCanvasContext !== 'undefined' && typeof GPUCanvasContext.prototype.getConfiguration === 'function') {
-            return new FirefoxTileCapture(doc);
+            return new FirefoxTileCapture(doc, mountingScroll);
         }
     }
 
-    private constructor(private doc: Document) {}
+    private constructor(private doc: Document, private mountingScroll?: () => boolean) {}
 
     capture(source: OffscreenCanvas): Promise<GpuTileImage> | undefined {
         const input = source.getContext('webgpu');
@@ -64,13 +65,30 @@ export class FirefoxTileCapture {
     // 1870699). A submission wakes its GPU service. Only the original copy
     // fence can release the image.
     private poll = () => {
-        if (!this.doc.hidden) for (const queue of this.pending.keys()) queue.submit([]);
+        if (!this.doc.hidden) {
+            this.wakeQueues();
+            // A copy can finish just after the refresh poll while the foreground
+            // competes with mounting. Share one wake halfway to the next 120 Hz
+            // refresh. Continuing after mounting can delay scroll repairs.
+            if (this.wakeTimer === undefined && this.mountingScroll?.()) {
+                this.wakeTimer = this.doc.defaultView!.setTimeout(() => {
+                    this.wakeTimer = undefined;
+                    if (!this.doc.hidden && this.mountingScroll?.()) this.wakeQueues();
+                }, 4);
+            }
+        }
         this.frame = this.doc.defaultView!.requestAnimationFrame(this.poll);
     };
 
+    private wakeQueues() {
+        for (const queue of this.pending.keys()) queue.submit([]);
+    }
+
     private stopPolling() {
         if (this.frame !== undefined) this.doc.defaultView!.cancelAnimationFrame(this.frame);
+        if (this.wakeTimer !== undefined) this.doc.defaultView!.clearTimeout(this.wakeTimer);
         this.frame = undefined;
+        this.wakeTimer = undefined;
     }
 
     dispose() {

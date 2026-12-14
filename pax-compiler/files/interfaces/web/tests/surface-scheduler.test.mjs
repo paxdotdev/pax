@@ -362,6 +362,29 @@ test('readiness feedback extends forward horizon without duplicate-sample inflat
     assert.deepEqual(sharedSurfaceDecisions(inputs).map(p=>p[0].horizonMs),[250,490,490]);
 });
 
+test('iPhone can share the offscreen budget between incoming and reversal tiles', () => {
+    const prepare = (now, y) => ({version:1, now, viewport:[0,0,100,100], hosts:[{
+        id:1, parent:null, bounds:[0,0,100,100], visible:[0,0,100,100], viewport:[100,100],
+        content:[100,1200], offset:[0,y], observed:[0,y], basis:[1,0,0,1], active:true, geometry:'page',
+    }]});
+    const tile = (id, top, ready) => ({id, owner:1, rect:[0,top,100,top+50], retained:ready, ready, pixels:5000});
+    const schedule = {
+        version:2, now:40, capacity:8, hosts:[], limitSpeculation:true,
+        resources:{viewportPixels:10000, unreleasedPixels:0},
+        candidates:[tile('visible', 200, true), tile('near', 150, true),
+            tile('far', 100, true), tile('incoming', 300, false)],
+    };
+    const [, , limited, split, countOnly] = sharedSurfaceDecisions([
+        prepare(0,180), prepare(40,200), schedule, {...schedule, reserveIncoming:true},
+        {...schedule, reserveIncoming:true, resources:undefined},
+    ]);
+    assert.deepEqual(limited.admitted, [0,1,2]);
+    assert.deepEqual(split.admitted, [0,3,1]);
+    assert.equal(split.optionalLimit, limited.optionalLimit);
+    assert.equal(split.borrowedForwardPixels, 0);
+    assert.deepEqual(countOnly.admitted, [0,3,1,2]);
+});
+
 test('forward reserve borrows spare capacity without granting nested horizontal overscan',()=>{
     const hosts=y=>[
         {id:1,parent:null,bounds:[0,0,100,100],visible:[0,0,100,100],viewport:[100,100],

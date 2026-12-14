@@ -11,8 +11,9 @@ Wasm splitter and matching wasm-bindgen CLI described in
 [loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
 before running; both the bootstrap and application Wasm are emitted by the same build.
 The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
-Once the hero and its required surfaces are ready, the loader begins its exit.
-On WebGPU the hero can animate during the fade while lower sections continue mounting.
+On a direct WebGPU load of `/`, the loader can stay opaque for up to 440 ms
+of nearby preparation after the hero is ready. The hero can animate during
+the fade while lower sections continue mounting.
 
 ## Local development
 
@@ -310,7 +311,10 @@ The website supplies the pointer light and one shared 30 Hz wave clock.
 Visible water faces follow that clock. Reduced motion freezes the waves
 while the pointer light can still move. Each water face uses one half-resolution
 GPU pass; only the source tabs include the contour in that pass. The projected rectangle or path
-supplies the shape, with labels and hit targets above it. CPU rendering uses
+supplies the shape, with labels and hit targets above it. The Get Started
+and GitHub labels and icon pass pointer hits through to the link inside
+`WaveAction`. This keeps hover and activation continuous across the face,
+including when the navigation returns after scrolling. CPU rendering uses
 the painted face. The standalone blog header keeps its painted fallback.
 The GitHub icon's official source is
 recorded alongside the asset in `assets/branding/`.
@@ -377,15 +381,20 @@ the logo indefinitely. There is no fixed delay added to every page load.
 
 The website enables `package.metadata.pax.loader` and sets
 `loader_exit = "first_viewport"`. The main application prepares its initial
-viewport behind the opaque loading screen. The loader starts its 250 ms fade
-once required content, native measurements, and visible surface submissions are
-ready. On WebGPU the hero's clock advances during the fade, and remaining
+viewport behind the opaque loading screen. Required content, native measurements,
+and visible surface submissions must be ready before the 250 ms fade.
+On WebGPU the hero's clock advances during the fade, and remaining
 sections mount between foreground frames. Ordinary URLs share scroll priority
 across mounts and optional tiles, including the measurements needed to place a
 visible section. Existing preview links can drop `pax_mount_policy` and
 `pax_early_height`. Other renderers hold the prepared
-hero pose until mounting completes. On WebGPU, nearby mounts can use up to 200 ms beyond the fade before input
-becomes available. The homepage inherits this default from the Web loader.
+hero pose until mounting completes.
+
+On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
+nearby sections up to 440 ms to mount before the fade starts. Preparation
+can finish early, and a single unit of work can overrun the deadline. Input
+opens when the fade ends. Routes without an override use the Web loader's
+default of up to 200 ms of nearby preparation after the fade.
 See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
 
 The single-threaded Web build of the full site grows its Wasm heap in
@@ -432,6 +441,11 @@ main cyan wash, excluding scattered droplets. The gap stays small when
 the height limit leaves extra space at the sides. Below 760px the title
 wraps onto three lines and the washes stack vertically.
 
+The title and trailing wash each start with a transparent 1 × 1 logical
+pixel pass at zero progress. Their first visible pigment uses the full
+artboard resolution. The heading and card layout stay in place as the
+paint changes size.
+
 A second wash follows the scroll behind the cards, brightens below them
 and runs to the section edge. Both the title and trailing wash use the
 book's scroll timing. A full sweep takes at least 400 ms in either
@@ -441,7 +455,13 @@ illustration frames stay opaque in both themes. The native heading
 remains available for selection and reader text, and is visible on the
 CPU renderer.
 
-The feature gallery uses its own native-scroller-backed marquee. Card geometry
+The footer reserves 128 px for the tabs, padding and three command lines
+until the snippet reports its height. The measured height takes over as
+the text wraps, the visitor switches tabs or a status message appears.
+
+The home page reserves space for the gallery title, rail and padding before
+the gallery mounts. Once its stack reports a height, the measurement takes
+precedence. The gallery uses its own native-scroller-backed marquee. Card geometry
 has a valid initial value and is published through the local property view before
 descendants mount. All 54 authored cards are projected at startup, with one keyed
 slot each, rather than mounting on first encounter during horizontal scrolling.
@@ -461,8 +481,9 @@ the offset settles, the marquee resumes from the browser's position.
 The internal `ScrollerHost` origin integration is web-only, not a public
 cross-platform infinite-scroller API. Resize and authored content changes remain
 real layout changes and may require repainting.
-This preserves local demo state; the demo clocks pause while their artboards
-are offscreen. This is a bounded gallery policy, not a general-purpose
+This preserves local demo state. The animated gallery studies mount their
+clock only while visible and motion is enabled. Their illustrations stay
+mounted when the clock stops. This is a bounded gallery policy, not a general-purpose
 virtualization or memory-eviction policy.
 
 The opening cards are monochrome, self-playing illustrations. A sailboat
@@ -659,7 +680,9 @@ its poster at full opacity and its captions in their final positions from the fi
 Like the tablet, this embed leaves pointer lighting to its host with
 `inherit_pointer_light=true`. The full-window route supplies no pointer light,
 so passing under a stationary pointer can trigger card hover without relighting
-the surrounding artwork.
+the surrounding artwork. In both live embeds, desktop Firefox with WebGPU
+waits for 100 ms of continuous hover before showing the badge and outline.
+Cards remain clickable immediately.
 
 On a direct WebGPU load of `/paxflix/`, the `loader_prep_by_route` entry in
 `Cargo.toml` allows up to 640 ms for mounting before the loader starts to

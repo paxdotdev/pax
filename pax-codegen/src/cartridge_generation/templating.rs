@@ -144,6 +144,11 @@ mod tests {
                 .collect();
             assert_eq!(symbols.len(), paths.len());
             let generated = press_template_codegen_cartridge_snippet(args);
+            assert!(generated.contains("fn template_plans(&self)"));
+            assert_eq!(
+                generated.matches("plans: Default::default()").count(),
+                if is_designtime { 2 } else { 1 },
+            );
             let parsed = syn::parse_file(&generated).expect("valid cartridge Rust");
             let module = parsed
                 .items

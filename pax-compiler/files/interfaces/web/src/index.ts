@@ -574,7 +574,8 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
             ? new AdmissionGroups(chassis, nativePool) : undefined;
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
             () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups, nativePool,
-            () => admission?.scrollingAfterMount === true);
+            () => admission?.activeScroll ? (admission.mounting ? 'mounting' : 'mounted') : undefined,
+            () => retryAfterFence(chassis, mount));
         nativePool.presentation = presentation;
         if (groups) {
             admission = new BackgroundAdmission(chassis, mount, job => {

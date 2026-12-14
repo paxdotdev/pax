@@ -1435,6 +1435,9 @@ impl<'w> WgpuRenderer<'w> {
             })
             .unwrap_or(true);
         if needs_binding {
+            // A culled source can replace the image used by a visible drawing.
+            // A flush also releases bindings for keys no longer used on this tile.
+            self.scene_dirty = true;
             let (texture, uploaded) = self.render_backend.create_cached_texture(
                 image_key,
                 image_version,
@@ -2184,10 +2187,17 @@ impl<'w> WgpuRenderer<'w> {
         self.lighting_dependencies = None;
         let prev_z = previous.as_ref().map(|node| node.z_index());
         #[cfg(feature = "shaders")]
-        let previous_source_bounds = previous.as_ref().and_then(|node| match node {
-            RetainedNode::Vector(_) | RetainedNode::Image(_) => Some(node.bounds()),
+        let previous_source_bounds = match (&previous, &pending_node.kind) {
+            (Some(RetainedNode::Vector(old)), _) => Some(old.bounds),
+            // Retiring an image key needs a flush to release its binding, even
+            // when the replacement is already bound and both draws are culled.
+            (Some(RetainedNode::Image(old)), PendingNodeKind::Image(next)) => next
+                .draw
+                .as_ref()
+                .is_none_or(|draw| draw.resource.image_key == old.draw.resource.image_key)
+                .then_some(old.bounds),
             _ => None,
-        });
+        };
 
         let updated = match pending_node.kind {
             #[cfg(feature = "3d")]

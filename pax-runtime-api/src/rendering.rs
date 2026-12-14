@@ -492,6 +492,13 @@ pub trait RenderContext {
         false
     }
 
+    /// Submit one retained repaint at the leading edge of an entirely
+    /// offscreen layer. Hosts without current placement must decline.
+    #[doc(hidden)]
+    fn submit_offscreen_lead_repaint(&mut self) -> bool {
+        false
+    }
+
     /// Resizes the render surface.
     fn resize(&mut self, width: usize, height: usize);
     /// Requests refresh of specific layers.

@@ -111,7 +111,11 @@ impl MovieCardEntrance {
         self.reveal_progress.local().cancel_transitions();
         self.reveal_progress.set(0.0);
         self.revealed.set(false);
-        self.hover.set(false);
+        if prefer_hover_dwell() {
+            clear_highlight(&self.hover);
+        } else {
+            self.hover.set(false);
+        }
         self.forget_entrance();
     }
 
@@ -138,6 +142,34 @@ impl MovieCardEntrance {
     }
 }
 
+fn prefer_hover_dwell() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        pax_kit::pax_engine::pax_chassis_web::web_render_contexts::prefer_hover_dwell()
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        false
+    }
+}
+
+fn schedule_highlight(hover: &Property<bool>, event_ms: u64, tick_ms: u64) {
+    // Boolean transitions keep the old value until the deadline. Their clock
+    // starts at the last engine tick, which can be long before pointer entry.
+    let delay = event_ms.saturating_sub(tick_ms).saturating_add(100);
+    hover.local().ease_to(
+        true,
+        Duration::Milliseconds(delay.into()),
+        EasingCurve::Linear,
+    );
+}
+
+fn clear_highlight(hover: &Property<bool>) {
+    let hover = hover.local();
+    hover.cancel_transitions();
+    hover.set_if_neq(false);
+}
+
 impl MovieCard {
     pub fn open(&mut self, _ctx: &NodeContext, _event: Event<Click>) {
         if !self.modal_open.get() {
@@ -147,17 +179,58 @@ impl MovieCard {
     }
     pub fn over(&mut self, ctx: &NodeContext, _event: Event<MouseOver>) {
         ctx.set_cursor(CursorStyle::Pointer);
-        self.hover.set(true);
+        if prefer_hover_dwell() {
+            schedule_highlight(
+                &self.hover,
+                ctx.elapsed_time_millis() as u64,
+                ctx.elapsed_millis.get(),
+            );
+        } else {
+            self.hover.set(true);
+        }
     }
     pub fn out(&mut self, ctx: &NodeContext, _event: Event<MouseOut>) {
         ctx.set_cursor(CursorStyle::Auto);
-        self.hover.set(false);
+        if prefer_hover_dwell() {
+            clear_highlight(&self.hover);
+        } else {
+            self.hover.set(false);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn highlight_requires_one_uninterrupted_hover_and_clears_immediately() {
+        use pax_kit::properties::{register_millis, register_time, PropertyGraph};
+        let graph = PropertyGraph::new(|| {});
+        let _entered = graph.enter();
+        let frames = LocalProperty::new(0_u64);
+        let millis = LocalProperty::new(0_u64);
+        register_time(&frames);
+        register_millis(&millis);
+        let card = MovieCard::default();
+        let highlight = card.hover.local();
+        schedule_highlight(&card.hover, 0, millis.get());
+        millis.set(80);
+        assert!(!highlight.get());
+        clear_highlight(&card.hover);
+        millis.set(110);
+        assert!(!highlight.get());
+        // The page has been at rest since the last tick at 110 ms.
+        schedule_highlight(&card.hover, 750, millis.get());
+        millis.set(760);
+        assert!(!highlight.get());
+        millis.set(849);
+        assert!(!highlight.get());
+        millis.set(850);
+        assert!(highlight.get());
+        clear_highlight(&card.hover);
+        assert!(!highlight.get());
+    }
 
     #[test]
     fn dark_captions_fade_to_black_with_or_without_pointer_lighting() {

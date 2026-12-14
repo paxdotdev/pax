@@ -8,7 +8,7 @@ use pax_message::{NativeMessage, SafeAreaInsets, ScreenshotData};
 use pax_runtime_api::properties::{
     drain_effects, drain_effects_with_report, property_has_direct_outbound,
     property_outbound_debug_names, register_effect_property, register_effect_property_with_name,
-    UntypedProperty,
+    DependencyEventQueue, DependencyEventSubscription, UntypedProperty,
 };
 use pax_runtime_api::{
     borrow, borrow_mut, use_RefCell, Event, Interpolatable, LightShape, LocalProperty, MouseOut,
@@ -113,6 +113,28 @@ struct LayerLightRecipients {
     pending: HashSet<ExpandedNodeIdentifier>,
 }
 
+// The keys are the authoritative dirty set. Only a deferred drawing needs a
+// layer hint, and only until its occlusion property changes or the work retires.
+#[derive(Default)]
+struct DirtyCanvasNodes {
+    ids: HashMap<ExpandedNodeIdentifier, Option<(usize, DependencyEventSubscription)>>,
+    changes: DependencyEventQueue,
+}
+
+impl DirtyCanvasNodes {
+    fn insert(&mut self, id: ExpandedNodeIdentifier) {
+        self.ids.entry(id).or_default();
+    }
+
+    fn remove(&mut self, id: &ExpandedNodeIdentifier) {
+        self.ids.remove(id);
+    }
+
+    fn contains(&self, id: &ExpandedNodeIdentifier) -> bool {
+        self.ids.contains_key(id)
+    }
+}
+
 /// Shared context for properties pass recursion
 pub struct RuntimeContext {
     /// A host may prepare this application while another application is visible.
@@ -157,7 +179,7 @@ pub struct RuntimeContext {
     queued_renders: RefCell<Vec<Rc<ExpandedNode>>>,
     pub layer_count: Cell<usize>,
     pub dirty_canvases: Rc<RefCell<Vec<bool>>>,
-    dirty_canvas_nodes: RefCell<HashSet<ExpandedNodeIdentifier>>,
+    dirty_canvas_nodes: RefCell<DirtyCanvasNodes>,
     canvas_node_orders: RefCell<HashMap<usize, HashMap<u32, i32>>>,
     local_outlines: RefCell<crate::scene_geometry::local_outlines::LocalOutlines>,
     scene_geometry: RefCell<crate::scene_geometry::SceneGeometry>,
@@ -1588,7 +1610,7 @@ impl RuntimeContext {
     }
 
     pub fn has_dirty_canvas_nodes(&self) -> bool {
-        !borrow!(self.dirty_canvas_nodes).is_empty()
+        !borrow!(self.dirty_canvas_nodes).ids.is_empty()
     }
 
     pub fn has_canvas_node_removals(&self) -> bool {
@@ -1851,7 +1873,10 @@ impl RuntimeContext {
         edits.is_some()
             && !instance.establishes_light_frame()
             && !instance.scrolls_content(node)
-            && self.presentation.borrow().uses_authored_order()
+            && self
+                .presentation
+                .borrow()
+                .branches_use_authored_order([node.id])
     }
 
     pub(crate) fn mark_lighting_topology_dirty(&self) {
@@ -2078,7 +2103,44 @@ impl RuntimeContext {
     }
 
     pub fn dirty_canvas_node_ids(&self) -> Vec<ExpandedNodeIdentifier> {
-        borrow!(self.dirty_canvas_nodes).iter().copied().collect()
+        borrow!(self.dirty_canvas_nodes)
+            .ids
+            .keys()
+            .copied()
+            .collect()
+    }
+
+    pub(crate) fn dirty_canvas_layer_candidates(
+        &self,
+        layer: usize,
+    ) -> Vec<ExpandedNodeIdentifier> {
+        let mut dirty = borrow_mut!(self.dirty_canvas_nodes);
+        while let Some(key) = dirty.changes.pop() {
+            // A queued change can outlive a mount. It may only invalidate a hint.
+            if let Some(entry) = dirty.ids.get_mut(&ExpandedNodeIdentifier(key as u32)) {
+                *entry = None;
+            }
+        }
+        dirty
+            .ids
+            .iter()
+            .filter_map(|(&id, entry)| {
+                entry
+                    .as_ref()
+                    .is_none_or(|(current, _)| *current == layer)
+                    .then_some(id)
+            })
+            .collect()
+    }
+
+    pub(crate) fn watch_deferred_canvas_layer(&self, node: &ExpandedNode, layer: usize) {
+        let dirty = &mut *borrow_mut!(self.dirty_canvas_nodes);
+        if let Some(entry) = dirty.ids.get_mut(&node.id) {
+            let watch = dirty
+                .changes
+                .watch(&[node.occlusion.untyped()], u64::from(node.id.to_u32()));
+            *entry = Some((layer, watch));
+        }
     }
 
     pub fn mark_canvas_nodes_on_layer_dirty(&self, layer: usize) {
@@ -3884,6 +3946,7 @@ mod light_scope_tests {
     #[derive(Clone, Copy)]
     enum TestLightingRole {
         Frame,
+        Overlay,
         Scroller,
         Light(f64),
         Ambient(f64),
@@ -3910,7 +3973,7 @@ mod light_scope_tests {
                         invisible_to_slot: false,
                         invisible_to_raycasting: true,
                         layer: match role {
-                            TestLightingRole::Frame => Layer::DontCare,
+                            TestLightingRole::Frame | TestLightingRole::Overlay => Layer::DontCare,
                             TestLightingRole::Scroller => Layer::Native,
                             TestLightingRole::Light(_)
                             | TestLightingRole::Ambient(_)
@@ -3937,6 +4000,10 @@ mod light_scope_tests {
     }
 
     impl InstanceNode for TestLightingNode {
+        fn is_overlay(&self) -> bool {
+            matches!(self.role, TestLightingRole::Overlay)
+        }
+
         fn has_canvas_drawing(&self) -> bool {
             matches!(self.role, TestLightingRole::Surface)
         }
@@ -4778,6 +4845,47 @@ mod light_scope_tests {
         assert!(borrow!(ctx.layer_light_recipients)[&5]
             .ancestry
             .contains_key(&node.id));
+        assert_light_masks_match_full_recompute(&ctx);
+    }
+
+    #[test]
+    fn unrelated_overlay_preserves_light_ancestry_on_ordinary_unmount() {
+        use TestLightingRole::{Frame, Light, Overlay, Surface};
+        let leaf = |role| TestLightingNode::new(role, vec![]).as_instance();
+        let frame = TestLightingNode::new(Frame, vec![leaf(Light(2.)), leaf(Surface)]);
+        let overlay = TestLightingNode::new(Overlay, vec![leaf(Surface)]);
+        let (ctx, root) = mount_test_tree(vec![
+            leaf(Light(1.)),
+            frame.as_instance(),
+            overlay.as_instance(),
+            leaf(Surface),
+        ]);
+        ctx.register_root_expanded_node(&root);
+        let children = root.children.get();
+        let (frame, overlay, ordinary) = (&children[1], &children[2], &children[3]);
+        let recipient = frame.children.get()[1].clone();
+        let decoration = overlay.children.get()[0].clone();
+        assert_eq!(root.presentation_children(&ctx)[0].id, overlay.id);
+        ctx.collect_scene_lighting_for_layer(0);
+        assert_eq!(ctx.canvas_node_light_mask(recipient.id), 0b11);
+        assert_ne!(ctx.canvas_node_light_mask(ordinary.id), 0);
+        let ancestry = || borrow!(ctx.layer_light_recipients)[&0].ancestry[&recipient.id].clone();
+        let retained = ancestry();
+        ordinary.clone().recurse_unmount(&ctx);
+        assert!(ctx.light_recipient_edits.borrow().is_some());
+        ctx.collect_scene_lighting_for_layer(0);
+        assert_eq!(ctx.canvas_node_light_mask(ordinary.id), 0);
+        assert!(Rc::ptr_eq(&retained, &ancestry()));
+        assert_light_masks_match_full_recompute(&ctx);
+
+        decoration.clone().recurse_unmount(&ctx);
+        assert!(ctx.light_recipient_edits.borrow().is_some());
+        ctx.collect_scene_lighting_for_layer(0);
+        assert_eq!(ctx.canvas_node_light_mask(decoration.id), 0);
+        assert_light_masks_match_full_recompute(&ctx);
+        frame.clone().recurse_unmount(&ctx);
+        assert!(ctx.light_recipient_edits.borrow().is_none());
+        ctx.collect_scene_lighting_for_layer(0);
         assert_light_masks_match_full_recompute(&ctx);
     }
 

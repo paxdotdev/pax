@@ -85,8 +85,13 @@ state, element properties, and nodes with resolved layout and parent-child
 relationships. This running structure is called the **expanded tree** in
 inspection and runtime code.
 
-One repeated element in a template can produce many nodes in that tree. A
-conditional can mount or remove a branch as its condition changes. Slots
+One repeated element in a template can produce many nodes in that tree.
+When building a component tree, Pax can reuse the same settings and binding
+definitions for repeated instances of a template. Each instance still
+resolves those bindings in its own scope, so two cards can use the same
+template and respond to different data or local themes.
+
+A conditional can mount or remove a branch as its condition changes. Slots
 connect supplied content to the place where a component presents it. These
 are useful distinctions when the visible scene contains a different number of
 nodes than you expect from counting tags in a file.

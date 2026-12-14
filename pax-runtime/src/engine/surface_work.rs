@@ -121,6 +121,16 @@ impl SurfaceWorkReport {
 #[doc(hidden)]
 pub const INCOMING_FIRST_DRAW_RANK: i32 = 1;
 
+/// Optional retained submissions allowed to precede a first draw during loading.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoaderRepaint {
+    #[default]
+    Disabled,
+    Any,
+    OffscreenLead,
+}
+
 /// Per-display-frame accounting for cooperative rendering. This is not a scene
 /// snapshot or work queue: pending nodes, layers and surfaces remain authoritative
 /// in the runtime/backend and are selected again at every service boundary.
@@ -129,7 +139,7 @@ pub struct RenderWorkState {
     epoch: Option<u32>,
     incoming_selected: bool,
     incoming_attempted: bool,
-    pub(super) loader_repaint_enabled: bool,
+    pub(super) loader_repaint: LoaderRepaint,
     pub(super) loader_repainted: bool,
     pub(super) setup_complete: bool,
     // Backend initialization can defer a removal while application ticks are
@@ -142,6 +152,7 @@ pub struct RenderWorkState {
     // A draw may exhaust its CPU slice before the renderer can seal visible
     // work. Give the host that opportunity before submitting offscreen pixels.
     pub(super) yield_after_visible_draw: bool,
+    pub(super) yield_after_visible_replay: bool,
     // A frame boundary must not repeatedly put animation redraws ahead of
     // admitted incoming tiles. This is a turn, not a saved surface selection.
     pub(super) prefer_preparation: bool,
@@ -155,6 +166,11 @@ pub struct RenderWorkState {
 
 impl RenderWorkState {
     #[doc(hidden)]
+    pub fn set_yield_after_visible_replay(&mut self, enabled: bool) {
+        self.yield_after_visible_replay = enabled;
+    }
+
+    #[doc(hidden)]
     pub fn request_publication_boundary(&mut self) {
         self.publication_requested = true;
     }
@@ -167,7 +183,16 @@ impl RenderWorkState {
 
     #[doc(hidden)]
     pub fn set_loader_repaint_enabled(&mut self, enabled: bool) {
-        self.loader_repaint_enabled = enabled;
+        self.set_loader_repaint(if enabled {
+            LoaderRepaint::Any
+        } else {
+            LoaderRepaint::Disabled
+        });
+    }
+
+    #[doc(hidden)]
+    pub fn set_loader_repaint(&mut self, policy: LoaderRepaint) {
+        self.loader_repaint = policy;
     }
 
     pub(super) fn take_incoming_turn(&mut self) -> bool {

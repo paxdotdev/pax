@@ -72,10 +72,7 @@ impl FeatureStudy {
         });
     }
 
-    pub fn on_pre_render(&mut self, ctx: &NodeContext) {
-        if !self._visible.get() || self.reduced_motion.get() {
-            return;
-        }
+    pub fn advance_study(&mut self, ctx: &NodeContext) {
         let now = ctx.elapsed_time_millis() as f64;
         let dt = ((now - self._last_ms.get()) / 1000.0).clamp(0.0, 0.05);
         self._last_ms.set(now);

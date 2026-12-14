@@ -3634,6 +3634,42 @@ fn transferred_clip_subtree_repairs_both_scroll_islands_and_retains_distant_geom
 }
 
 #[test]
+fn new_overlay_children_reuse_the_page_but_cannot_prove_a_detached_origin() {
+    let (mut engine, root, _, target, overlay) =
+        crate::node_query::tests::flight_fixture_with_content(probe(
+            Kind::Group,
+            (0..32).map(|_| probe(Kind::Canvas, vec![])).collect(),
+        ));
+    let ctx = engine.runtime_context.clone();
+    let parent = target.resolve().unwrap().0;
+    assert!(overlay.render_parent_node().is_none());
+    let before = ctx.occlusion_stats();
+    let clip = add(&parent, Kind::Clip, &ctx);
+    add(&clip, Kind::Canvas, &ctx);
+    let native = add(&clip, Kind::Native, &ctx);
+    engine.tick();
+    let after = ctx.occlusion_stats();
+    assert_eq!(after.rebuilds, before.rebuilds);
+    assert!(after.topology_nodes_reused - before.topology_nodes_reused >= 32);
+    assert!(ctx.occlusion_state.borrow().records[&native.id.to_u32()]
+        .clips
+        .contains(&clip.id.to_u32()));
+    assert_full_rebuild_matches(&root, &ctx);
+
+    // One valid path through the Overlay cannot cover another transient origin.
+    let children = parent.children.get();
+    add(&parent, Kind::Canvas, &ctx);
+    attach(&parent, children, &ctx);
+    add(&parent, Kind::Native, &ctx);
+    let before = ctx.occlusion_stats();
+    engine.tick();
+    let after = ctx.occlusion_stats();
+    assert_eq!(after.topology_nodes_reused, before.topology_nodes_reused);
+    assert!(after.topology_nodes_visited > before.topology_nodes_visited);
+    assert_full_rebuild_matches(&root, &ctx);
+}
+
+#[test]
 fn overlay_flights_repair_departure_arrival_reversal_and_teardown() {
     use crate::api::{Duration, EasingCurve};
     let (mut engine, root, handle, target, nav) =

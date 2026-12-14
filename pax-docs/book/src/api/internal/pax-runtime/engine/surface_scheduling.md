@@ -188,8 +188,9 @@ Lexicographic coverage classes; these are not visual z-order.
 ##### `Visible`
 ##### `MovingAhead`
 ##### `ReversalNear`
-One-axis reverse coverage, reserved before forward speculation but
-prepared after current incoming work. Cold tiles are eligible too.
+One-axis reverse coverage. By default its space is reserved before
+forward speculation. Preparation still follows current incoming work.
+Cold tiles are eligible too.
 
 ##### `ReadyTrailing`
 ##### `StationaryNear`
@@ -243,3 +244,16 @@ interleave; visible survivors win genuine overload without rotating evictions.
 
 Apply a common spatial order to eligible speculative work. Actual visible
 coverage, reverse residency, and the pixel and surface limits remain binding.
+
+---
+
+### `schedule_surfaces_with_reserve`
+<pre><code class="api-signature language-rust ignore">pub fn schedule_surfaces_with_reserve(candidates: &amp;[<a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#surfacecandidate">SurfaceCandidate</a>], budget: <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#surfacebudget">SurfaceBudget</a>, demand: Option&lt;&amp;[(u8, u64)]&gt;, reserve_incoming: bool) -&gt; <a href="../../../../api/internal/pax-runtime/engine/surface_scheduling.md#surfaceschedule">SurfaceSchedule</a></code></pre>
+
+Share optional storage between the incoming and reverse directions.
+
+With `reserve_incoming` enabled, the first moving-ahead tile that fits
+the offscreen allowance follows visible coverage in admission order.
+On a pause, prefer keeping a prepared neighbor to starting a cold return.
+Prepared returns still win at rest. Capacity limits, overload handling
+and execution order stay the same as in `schedule_surfaces_with_demand`.
