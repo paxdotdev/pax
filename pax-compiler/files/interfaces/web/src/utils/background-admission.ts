@@ -3,6 +3,8 @@ import {sharedWorkBudget} from './shared-work-budget';
 
 const framePeriod = 1000 / 120;
 const mountAllowance = 2;
+const heldCopyLimit = 8;
+const scrollingCopyLimit = 12;
 const pageSettleMs = 120;
 const scrollWorkMs = 100;
 const minimumSlack = 0.25;
@@ -241,11 +243,13 @@ export class BackgroundAdmission {
         if (this.phase !== 'draining' || !this.input || !this.hasScrollInput ||
             document.hidden || this.previouslyServed === this.epoch || inputPending() ||
             !this.chassis.admission_can_continue()) return;
-        // Firefox's detached GPU copies can span several refreshes. Allow
-        // up to four refreshes' worth of preparation without renewing the
-        // allowance for every poll of the same scene.
-        const heldLimit = this.gpuTileCopies ? 4 * mountAllowance : mountAllowance;
-        const cap = Math.min(mountAllowance, heldLimit - this.heldPreparationMs, this.slack());
+        // Firefox can spend several refreshes waiting on the same GPU copy.
+        // During measured motion, use the ordinary refresh's remaining time
+        // here. Polling and reversals cannot replenish the held scene's budget.
+        const scrollingCopy = this.gpuTileCopies && this.activeScroll;
+        const heldLimit = scrollingCopy ? scrollingCopyLimit : this.gpuTileCopies ? heldCopyLimit : mountAllowance;
+        const slice = scrollingCopy ? sharedWorkBudget.remaining : mountAllowance;
+        const cap = Math.min(slice, heldLimit - this.heldPreparationMs, this.slack());
         if (cap <= minimumSlack) return;
         const start = performance.now();
         this.grant(cap);

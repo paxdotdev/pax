@@ -190,6 +190,7 @@ pub(crate) struct PreparedTransaction {
     pub hosts: BTreeMap<u32, PreparationHost>,
     pub plans: BTreeMap<u32, PreparedHost>,
     prioritize_parent_scroll: bool,
+    pub defer_sideways_startup: bool,
     disjoint_scrolls: HashSet<u32>,
     // Kept only for moving, visible hosts while mounting awaits its first foreground grant.
     mount_origins: BTreeMap<u32, ScrollView>,
@@ -240,8 +241,8 @@ impl PreparedTransaction {
     }
 
     // At a content edge the stationary plan normally lends the unused reach
-    // to the other side. While a parent moves across a stationary shelf, keep
-    // the shelf's own safety margin on both sides but defer that extra reach.
+    // to the other side. A moving parent can defer that extra reach. During
+    // startup, a fast sweep can also outrun mounting along the parent's axis.
     fn beyond_cross_axis_margin(
         &self,
         child: &PreparationHost,
@@ -252,7 +253,8 @@ impl PreparedTransaction {
         let Some(id) = g.parent else { return false };
         let parent = &self.hosts[&id];
         let p = &parent.geometry;
-        let motion = activity.get(id, self.now).direction;
+        let scroll = activity.get(id, self.now);
+        let motion = scroll.direction;
         let axis = match motion {
             [0., y] if y != 0. => 1,
             [x, 0.] if x != 0. => 0,
@@ -277,7 +279,13 @@ impl PreparedTransaction {
         {
             return false;
         }
-        let margin = self.policy.safety_viewports * g.viewport[cross];
+        let margin = if self.defer_sideways_startup
+            && scroll.speed[axis] * self.policy.horizon_ms >= p.viewport[axis]
+        {
+            0.
+        } else {
+            self.policy.safety_viewports * g.viewport[cross]
+        };
         let start = g.offset[cross];
         let (lo, hi) = if cross == 0 {
             (cell.left, cell.right)
@@ -705,6 +713,7 @@ pub(crate) fn prepare(
     let mut prepared = PreparedTransaction {
         policy,
         prioritize_parent_scroll,
+        defer_sideways_startup: false,
         demand: None,
         disjoint_scrolls: HashSet::new(),
         mount_origins: BTreeMap::new(),
@@ -947,7 +956,7 @@ pub(crate) fn schedule(
                     } else {
                         let tile = shared::project_surface(cell, &host.geometry);
                         (candidate.coverage, candidate.distance) = plan.rank(tile, has_pixels);
-                        if p.prioritize_parent_scroll
+                        if (p.prioritize_parent_scroll || p.defer_sideways_startup)
                             && !snapshot.idle_before_scroll
                             && candidate.coverage == Coverage::StationaryNear
                             && !c.retained
@@ -1630,6 +1639,45 @@ mod overlap_return_tests {
         sideways.hosts[1].observed[0] = 4.;
         let turning = seq.step(Some(&moving), sideways);
         assert!(shelf_admission(&mut seq, &turning, 220., false, false));
+    }
+
+    #[test]
+    fn startup_can_limit_sideways_work_without_changing_return_or_reserve_policy() {
+        let mut seq = Sequence::default();
+        let first = seq.step(None, view(0., 0.));
+        let mut plan = prepare(
+            view(10., 10.),
+            &mut seq.activity,
+            &mut seq.latency,
+            Some(&first),
+            false,
+        )
+        .unwrap();
+        assert!(shelf_admission(&mut seq, &plan, 200., false, false));
+        plan.defer_sideways_startup = true;
+        assert!(!plan.prioritize_parent_scroll);
+        assert!(shelf_admission(&mut seq, &plan, 0., false, false));
+        assert!(shelf_admission(&mut seq, &plan, 99., false, false));
+        assert!(!shelf_admission(&mut seq, &plan, 100., false, false));
+        assert!(!shelf_admission(&mut seq, &plan, 200., false, false));
+        assert!(shelf_admission(&mut seq, &plan, 200., true, false));
+        assert!(shelf_admission(&mut seq, &plan, 200., false, true));
+        let mut sideways = view(20., 15.);
+        sideways.hosts[1].offset[0] = 4.;
+        sideways.hosts[1].observed[0] = 4.;
+        let mut turning = seq.step(Some(&plan), sideways);
+        turning.defer_sideways_startup = true;
+        assert!(shelf_admission(&mut seq, &turning, 200., false, false));
+    }
+
+    #[test]
+    fn slow_parent_motion_keeps_adjacent_cells_during_startup() {
+        let mut seq = Sequence::default();
+        let first = seq.step(None, view(0., 0.));
+        let mut plan = seq.step(Some(&first), view(100., 10.));
+        plan.defer_sideways_startup = true;
+        assert!(shelf_admission(&mut seq, &plan, 100., false, false));
+        assert!(!shelf_admission(&mut seq, &plan, 200., false, false));
     }
 
     #[test]

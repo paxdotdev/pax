@@ -1889,11 +1889,20 @@ export class NativeElementPool {
         const edges = (r: AxisAlignedRect) => [r.left,r.top,r.right,r.bottom];
         const sample = this.preparationViewport();
         const viewport = edges(sample.bounds);
+        // Mixing a live middle scroller with a grandchild's last published
+        // bounds can clip the grandchild out of the preparation plan.
+        const parents = sample.ios && !sample.pageScroll ? new Map<number, number | undefined>() : undefined;
+        if (parents) {
+            for (const [id, hosts] of this.scrollerHosts) parents.set(id, this.getParentScrollerId(hosts));
+        }
+        const nonLeaves = parents && new Set(parents.values());
         for (const [id,hosts] of this.scrollerHosts) {
             const state = this.scrollerMeasurementStates.get(id);
             if (!state) continue;
-            const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure);
-            const parentId = this.getParentScrollerId(hosts);
+            const parentId = parents ? parents.get(id) : this.getParentScrollerId(hosts);
+            const outer = parents && parentId != null && !nonLeaves?.has(id) && parents.get(parentId) == null
+                ? this.scrollerHosts.get(parentId) : undefined;
+            const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure, outer);
             const width = state.viewportWidth ?? hosts.leaf.clientWidth;
             const height = state.viewportHeight ?? hosts.leaf.clientHeight;
             let clip = this.getIntermediateScrollerClip(hosts,parentId,measure);
@@ -2023,7 +2032,7 @@ export class NativeElementPool {
     }
 
     private preparationBounds(id: number, leaf: HTMLElement, state: ScrollerMeasurementState,
-        sample: SurfaceViewport, measure: (element: HTMLElement) => AxisAlignedRect): AxisAlignedRect {
+        sample: SurfaceViewport, measure: (element: HTMLElement) => AxisAlignedRect, outer?: ScrollerDomHosts): AxisAlignedRect {
         if (sample.pageScroll) {
             const {scrollX, scrollY} = sample.pageScroll;
             if (id === this.activePageScrollScrollerId) {
@@ -2037,6 +2046,15 @@ export class NativeElementPool {
                 right: rect.right + scrollX, bottom: rect.bottom + scrollY};
         }
         if (sample.ios) {
+            // The outer scroller can move between publications. Only combine
+            // a live shelf with its parent in the same coordinates. An embedded
+            // mount can report placement relative to the mount, not the page.
+            if (outer && !state.isRootScroller && isTranslatedScroller(state)
+                && isTranslatedScroller(this.scrollerMeasurementStates.get(outer.id))) {
+                const record = this.presentationRecords.get(outer.id);
+                if (!record?.presentedBounds || !record.presentedClipBounds
+                    || sameScrollerBounds(measure(outer.leaf), record.presentedBounds)) return measure(leaf);
+            }
             const record = this.presentationRecords.get(id);
             if (record?.presentedBounds && record.presentedClipBounds) return record.presentedBounds;
         }
@@ -5292,6 +5310,18 @@ function intersectRects(a: AxisAlignedRect, b: AxisAlignedRect): AxisAlignedRect
         right: Math.min(a.right, b.right),
         bottom: Math.min(a.bottom, b.bottom),
     };
+}
+
+function sameScrollerBounds(dom: AxisAlignedRect, presented: AxisAlignedRect) {
+    return nearlyEqual(dom.left, presented.left, 0.5) && nearlyEqual(dom.right, presented.right, 0.5)
+        && nearlyEqual(dom.top, presented.top, 0.5) && nearlyEqual(dom.bottom, presented.bottom, 0.5);
+}
+
+function isTranslatedScroller(state?: ScrollerMeasurementState) {
+    if (!state || state.delegatesToPageScroll || state.presentationProjection) return false;
+    const t = state.transform;
+    return t?.length === 6 && t[0] === 1 && t[1] === 0 && t[2] === 0 && t[3] === 1
+        && Number.isFinite(t[4]) && Number.isFinite(t[5]);
 }
 
 function isViewportAnchoredTransform(transform: number[]) {

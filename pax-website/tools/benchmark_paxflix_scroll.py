@@ -921,6 +921,26 @@ def consensus(alternatives):
     return scores, uncertain
 
 
+def black_scroll_edges(im, geo):
+    """Detect a missing band independently of pose, including on undecodable frames."""
+    # An edge can cover just 16 CSS pixels and still hide all four entry
+    # crops. Skip the first 4 CSS pixels for boundary filtering, then require
+    # 12 CSS pixels of missing ruler AND near-black content across the view.
+    # The darkest intact stripe is 20. A black gutter or poster alone can't match.
+    x = int(geo["rulerX"]/2)
+    view = im[int(geo["top"]/2)+2:int(geo["bottom"]/2)-2]
+    edges = []
+    for edge, strip in (("top", view[:6]), ("bottom", view[-6:])):
+        if len(strip) < 6 or np.any(strip[:, x+3:x+7].mean(axis=(1, 2)) > 11):
+            continue
+        # Exclude the scrollbar and JPEG bleed around the ruler. Allow
+        # isolated compression noise in the otherwise empty band.
+        body = strip[:, x+14:-8]
+        if body.size and (body.mean(axis=2) > 12).mean() < .002:
+            edges.append(edge)
+    return edges
+
+
 def sustained_film(out, run, band, reference_crop):
     geo = run["geometry"]
     table = ruler_table(geo, band[0])
@@ -933,6 +953,7 @@ def sustained_film(out, run, band, reference_crop):
         errors = diff.mean(axis=1)
         p = int(errors.argmin())
         f = dict(frame=i, at=at, pose=None, poses=[], shelves={}, uncertain=[])
+        f["blackScrollEdges"] = black_scroll_edges(im, geo)
         film.append(f)
         poses = np.flatnonzero(errors <= max(3, 3 * errors[p])).tolist()
         # A nonlocal match cannot establish the position or even the visible shelves.
@@ -1107,7 +1128,10 @@ def sustained_report(run, capture, film):
     receipts = [] if visual_only else tile_receipts(run, capture)
     trace = not visual_only and trace_covers_film(film, capture, receipts)
     gaps = [b["at"] - a["at"] for a, b in pairwise(decoded) if max(a["distances"]) < min(b["distances"])]
+    black = [f for f in film if f.get("blackScrollEdges")]
     coverage = dict(sampledFrames=len(film), decodedFrames=len(decoded), traceComplete=trace,
+                    blackScrollEdgeFrames=len(black),
+                    unreadableBlackScrollEdgeFrames=sum(f["pose"] is None for f in black),
                     uncertainShelfSamples=sum(len(f["uncertain"]) for f in film),
                     scoredShelfSamples=sum(len(f["shelves"]) for f in film),
                     badShelfSamples=sum(not all(bits) for f in film for bits in f["shelves"].values()),

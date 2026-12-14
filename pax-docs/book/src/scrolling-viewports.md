@@ -581,6 +581,15 @@ programmatic offset waiting to display on the same axis. The other axis can
 still accept its command. On mobile Safari, moving scroll ownership between
 the root Scroller and the document preserves the current position within the new range.
 
+On mobile Safari, a horizontal shelf directly inside a scrolling panel can
+move between displayed frames. Pax uses the shelf’s current browser position
+to prepare incoming tiles when both scrollers use translation only and the
+outer scroller handles its own scrolling. If the shelf contains another
+scroller, or the browser and the app use different origins for the outer
+scroller, Pax keeps the presented bounds.
+These measurements guide preparation. Each new frame still publishes its
+pixels and input revision together.
+
 For a toolbar that stays in place, keep it outside the Scroller as a sibling,
 usually reserving space for it in the surrounding layout. A child at `y=0px`
 belongs to the scrolling content and moves with it. `layout_role=LayoutRole::Breakout`
@@ -614,7 +623,7 @@ browser host appears. An unclipped item with affine placement can reuse its
 bounds in the enclosing scroller as that scroller moves. A layout change
 refreshes those bounds for the next scheduling decision. Paging across the
 exposed part of a shelf gives new content the foreground mount allowance,
-up to 2 ms per grant.
+normally up to 2 ms per grant.
 
 When a new nested scroller can use its own WebGPU layer without moving
 existing layers, adding the empty host leaves the page's painted tiles in
@@ -677,9 +686,10 @@ distant position gives the destination first service. With spare capacity
 the renderer can retain compatible submitted tiles from a previous view for
 up to five seconds to help on an immediate return.
 
-During startup on desktop Chrome and Firefox with WebGPU, mounting a
-shelf earlier in the list can leave existing isolated scrollers on their
-current surfaces. This lets a shelf keep a first draw already in progress.
+On WebGPU in desktop Chrome, desktop Firefox and Safari on Mac and iPad,
+a new shelf can mount earlier in the list during startup without moving
+other isolated scrollers to new surfaces. This lets a shelf keep a first
+draw already in progress.
 
 When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
 capacity can keep its last exposed strip for up to 250 ms. This only
@@ -690,7 +700,11 @@ While a page moves vertically through stationary horizontal shelves, Pax
 keeps one viewport of horizontal preparation on each side. At the end of
 a shelf it can defer the extra tiles that would normally use the other
 side’s unused reach. This applies to new tiles on aligned WebGPU surfaces
-in desktop Chrome. Scrolling the shelf itself restores the usual range.
+in desktop Chrome. Desktop Firefox can also defer that extra reach during
+startup. If the page is moving fast enough to cover a viewport within the
+prediction interval, Firefox can defer new tiles entirely to the left or
+right of a stationary shelf’s viewport. A tile that overlaps the viewport
+remains eligible, and scrolling the shelf itself restores the usual range.
 
 After startup mounting finishes, desktop Chrome with WebGPU can also use
 a slower vertical approach to prepare the first visible part of a shelf
@@ -741,17 +755,29 @@ cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
 
+In Safari on Mac and iPad, Pax can snapshot a submitted WebGPU tile into
+a separate 2D canvas. This keeps the submitted image available while the
+renderer reuses the drawing surface. If the browser cannot make the 2D
+copy, Pax requests a bitmap instead. Both paths wait for the GPU, native
+placement and hit geometry before replacing the displayed tile.
+
 Desktop Firefox can copy a submitted WebGPU tile to a detached canvas on the
-GPU. The previous tile remains displayed until the new pixels, native placement,
-and hit geometry are ready to publish together. After scrolling starts,
-Pax can spend the remaining drawing time on another tile once the visible
+GPU. The previous tile remains displayed until the new pixels, native placement
+and hit geometry are ready to publish together. If the browser cannot expose
+the canvas configuration or the source texture doesn't support copying, Pax
+takes a bitmap snapshot.
+
+After scrolling starts on Firefox’s GPU copy path, Pax can spend the
+remaining drawing time on another tile once the visible
 frame has its snapshots. This can continue during an active gesture after
 mounting finishes. If the visible area keeps changing while copies are
 pending, Pax can check the new view before queuing more offscreen drawing.
-The visible tiles still have to finish copying. On hosts that support these
-copies, Pax budgets up to 2 ms per refresh for mounting while a frame waits,
-with a total budget of 8 ms across those waits. An individual mounting
-operation can run past its grant.
+The visible tiles still have to finish copying. While a frame waits on
+this path, Pax can spend up to 12 ms in total preparing new mounts across
+refreshes during active scrolling. Each grant can use what remains of the
+ordinary 4 ms refresh budget. Outside that gesture, the limits are 2 ms
+per grant and 8 ms in total. Reversing direction does not restart this
+allowance. An individual mounting operation can run past its grant.
 
 When a tile or a parked scroller leaves the plan, its pending first-paint
 notification retires so other visible scrollers can publish. A transparent

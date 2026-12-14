@@ -468,7 +468,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if surface_policy.browser.local_scroller_layers() {
+            if surface_policy.browser.retain_startup_layers() {
                 engine.retain_startup_scroller_layers();
             }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
@@ -567,7 +567,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if surface_policy.browser.local_scroller_layers() {
+            if surface_policy.browser.retain_startup_layers() {
                 engine.retain_startup_scroller_layers();
             }
             if query_param_value(&window_location_search(), "pax_startup_profile").as_deref()
@@ -1927,6 +1927,11 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn prefer_canvas_snapshots(&self) -> bool {
+        self.surface_policy.browser.prefer_canvas_snapshots()
+    }
+
+    #[doc(hidden)]
     pub fn request_publication_boundary(&mut self, gpu_copy: bool) {
         if self.surface_policy.browser.allow_publication_boundary(gpu_copy) {
             self.render_work.request_publication_boundary();
@@ -2439,6 +2444,8 @@ impl PaxChassisWeb {
         }
         if allow_reserve {
             prepared.extend_nested_reserve(&self.surface_activity.borrow());
+        } else if self.surface_policy.browser.defer_sideways_startup() {
+            prepared.defer_sideways_startup = true;
         }
         let result = js_value_serde::to_value(&prepared.summaries());
         *self.surface_preparation.borrow_mut() = Some(prepared);

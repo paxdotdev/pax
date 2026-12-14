@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from scroll_benchmark_chrome import compositor_clock
 from benchmark_paxflix_scroll import (
-    compound_report, crops, gesture_steps, label_steps, validate_cadence, validate_start,
+    black_scroll_edges, compound_report, crops, gesture_steps, label_steps, validate_cadence, validate_start,
     align_sustained, consensus, dispatch_sustained, measure_sustained, reference_poses, ruler_pattern,
     ruler_table, sustained_inputs, sustained_path, sustained_report, sustained_turns, sustained_visits,
     BEFORE_FIRST_WHEEL, mark_wheel_start, position_pointer, revealed_frames, sample_reveal,
@@ -547,6 +547,51 @@ class SustainedFilmTests(unittest.TestCase):
         visits = sustained_visits(geo, turns, phases)
         measure_sustained(geo, film, visits)
         return visits, sustained_turns(film, turns)[0]
+
+    def test_black_edge_requires_both_missing_ruler_and_black_scroll_content(self):
+        geo = dict(top=120, bottom=760, rulerX=0)
+        im = np.zeros((380, 640, 3), np.float32)
+        im[60:, :10] = 20  # darkest valid ruler stripe above black content
+        self.assertEqual(black_scroll_edges(im, geo), [])
+        im[60:75] = 0
+        im[63:75, 110:140] = 90
+        self.assertEqual(black_scroll_edges(im, geo), [])
+        im[63:75, 110:140] = 0
+        im[66, 125] = 19
+        self.assertEqual(black_scroll_edges(im, geo), ["top"])
+        im[-7:] = 0  # only five rows after excluding the clip boundary
+        self.assertEqual(black_scroll_edges(im, geo), ["top"])
+        im[-8:] = 0
+        self.assertEqual(black_scroll_edges(im, geo), ["top", "bottom"])
+        im[60:75, :10] = 91
+        self.assertEqual(black_scroll_edges(im, geo), ["bottom"])
+
+    def test_narrow_return_band_can_end_above_the_pose_reader(self):
+        geo = dict(top=120, bottom=760, rulerX=0)
+        im = np.full((380, 640, 3), 91, np.float32)
+        # The position reader starts at film row 80. A full-width black
+        # strip can hide the incoming artwork and leave that reader intact.
+        im[60:68] = 0
+        self.assertEqual(black_scroll_edges(im, geo), ["top"])
+        im[67, :10] = 20
+        self.assertEqual(black_scroll_edges(im, geo), [])
+
+    @patch("benchmark_paxflix_scroll.sustained_path")
+    def test_count_black_bands_without_assigning_unreadable_frames_to_shelves(self, path):
+        run = dict(geometry=dict(top=0, bottom=120, rails=[dict(top=200, height=140, x=5, width=50)]),
+                   cardEntrances="off", visualOnly=True)
+        path.return_value = ([(0, 0), (400, 400)], {"down":dict(start=0, end=400, leg=0)})
+        film = [dict(frame=i, at=i*8, poses=[] if p is None else [p], pose=p, uncertain=[],
+                     shelves={1:[True]*4} if p in (150, 200) else {})
+                for i, p in enumerate([0, None, 150, 200, 400])]
+        film[1]["blackScrollEdges"] = ["top", "bottom"]
+        film[3]["blackScrollEdges"] = ["bottom"]
+        report = sustained_report(run, {"traceDisabled":True}, film)
+        self.assertEqual(report["status"], "incomplete")
+        self.assertEqual(report["coverage"]["blackScrollEdgeFrames"], 2)
+        self.assertEqual(report["coverage"]["unreadableBlackScrollEdgeFrames"], 1)
+        self.assertEqual(report["coverage"]["badShelfSamples"], 0)
+        self.assertIsNone(report["visits"][0]["onEntry"])
 
     def test_integer_table_preserves_even_and_odd_lanczos_phase(self):
         geo = dict(maxScroll=28836, rulerTop=120)

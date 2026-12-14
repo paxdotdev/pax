@@ -347,6 +347,8 @@ test('the loader can finish a decoded repaint after sealing the viewport, once p
 
 const desktopFirefox = {navigator: {userAgent: 'Gecko Firefox/161.0'},
     GPUCanvasContext: class { getConfiguration() {} }};
+const desktopSafari = {...desktopFirefox, navigator: {
+    userAgent: 'Macintosh AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15', maxTouchPoints: 0}};
 
 function copyHost(view, scroll = true) {
     const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
@@ -366,15 +368,17 @@ function copyHost(view, scroll = true) {
     return {...h, grants, draws};
 }
 
-test('Firefox GPU copies share eight milliseconds of mounting across a held submission', () => {
-    for (const [view, copies] of [
+test('only polled Firefox copies share eight milliseconds of mounting across a held submission', () => {
+    for (const [view, polling] of [
         [desktopFirefox, true],
+        [desktopSafari, false],
+        [{...desktopSafari, GPUCanvasContext: class {}}, false],
         [{...desktopFirefox, GPUCanvasContext: class {}}, false],
         [{...desktopFirefox, navigator: {userAgent: 'Chrome/145.0'}}, false],
     ]) {
         const h = copyHost(view);
-        assert.equal(h.pool.presentation.supportsGpuTileCopies, copies);
-        assert.equal(h.attributes.get('data-pax-private-tiles'), copies ? 'gpu-copy' : '');
+        assert.equal(h.pool.presentation.supportsGpuTileCopies, polling);
+        assert.equal(h.attributes.get('data-pax-private-tiles'), polling ? 'gpu-copy' : '');
         h.gpuReady(false);
         h.controls.refresh();
         const before = h.publications(), ticks = h.calls.tick;
@@ -388,9 +392,9 @@ test('Firefox GPU copies share eight milliseconds of mounting across a held subm
         assert.deepEqual(h.grants, [0.5]);
         refresh();
         h.controls.frame(); // A second poll in the same epoch cannot borrow another slice.
-        assert.deepEqual(h.grants, [0.5, copies ? 2 : 1.5]);
+        assert.deepEqual(h.grants, [0.5, polling ? 2 : 1.5]);
         for (let i = 0; i < 4; i++) refresh();
-        const held = copies ? [0.5, 2, 2, 2, 1.5] : [0.5, 1.5];
+        const held = polling ? [0.5, 2, 2, 2, 1.5] : [0.5, 1.5];
         assert.deepEqual(h.grants, held);
         assert.equal(h.publications(), before);
         assert.equal(h.calls.tick, ticks);
@@ -402,6 +406,40 @@ test('Firefox GPU copies share eight milliseconds of mounting across a held subm
         h.gpuReady(false);
         refresh();
         assert.deepEqual(h.grants, [...held, 2, 2], 'the new tick releases the held limit');
+    }
+});
+
+test('only a moving Firefox copy can use the remaining refresh while blocked on the GPU', () => {
+    for (const view of [desktopFirefox, desktopSafari]) {
+        const h = copyHost(view);
+        h.gpuReady(false);
+        h.wheel(80);
+        h.controls.refresh();
+        assert.deepEqual(h.grants, [2], 'the foreground draw still has its share');
+        h.grants.length = 0;
+        const ticks = h.calls.tick;
+        h.nextFrame();
+        h.spend(0.5);
+        h.controls.refresh();
+        h.wheel(-80);
+        h.controls.frame();
+        assert.deepEqual(h.grants, view === desktopFirefox ? [3.5] : [2]);
+        h.nextFrame();
+        h.elapse(101);
+        h.controls.refresh();
+        assert.deepEqual(h.grants, view === desktopFirefox ? [3.5, 2] : [2],
+            'the larger grant expires without fresh motion');
+        h.nextFrame();
+        h.wheel(80);
+        h.controls.refresh();
+        h.nextFrame();
+        h.controls.refresh();
+        h.nextFrame();
+        h.wheel(-80);
+        h.controls.refresh();
+        assert.deepEqual(h.grants, view === desktopFirefox ? [3.5, 2, 4, 2.5] : [2],
+            'reversing cannot refill the held submission');
+        assert.equal(h.calls.tick, ticks);
     }
 });
 
@@ -448,8 +486,9 @@ test('Firefox GPU copies can prepare one optional draw synchronously after seali
     ordinary.controls.refresh();
     assert.equal(ordinary.calls.render, 1, 'without a draining first viewport, preparation stays queued');
 
-    for (const scenario of ['waiting', 'ready', 'no copy support', 'idle', 'low budget', 'dirty']) {
-        const view = scenario === 'no copy support' ? {navigator: desktopFirefox.navigator} : desktopFirefox;
+    for (const scenario of ['waiting', 'ready', 'no copy support', 'Safari', 'idle', 'low budget', 'dirty']) {
+        const view = scenario === 'no copy support' ? {navigator: desktopFirefox.navigator}
+            : scenario === 'Safari' ? desktopSafari : desktopFirefox;
         const h = copyHost(view, scenario !== 'idle');
         h.warm(true);
         h.gpuReady(scenario === 'ready');
@@ -475,6 +514,7 @@ test('ordinary draws resume after a retained snapshot during loader and Firefox 
         [undefined, false, false, 'draw'],
         [undefined, true, false, 'retain'],
         [undefined, true, true, 'retain'],
+        [desktopSafari, true, true, 'retain'],
         [desktopFirefox, true, false, 'retain'],
         [desktopFirefox, true, true, 'draw'],
     ]) {
@@ -551,8 +591,9 @@ for (const view of [undefined, desktopFirefox]) test(
     assert.deepEqual(grants.slice(2), [['mount', 2], ['draw', 2]]);
 });
 
-test('a moving Firefox copy host can extend drawing once no mounts remain', () => {
-    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, desktopFirefox);
+for (const [view, limit] of [[desktopFirefox, 6], [desktopSafari, 3]]) test(
+    `a moving copy host gets ${limit} ms for drawing once no mounts remain`, () => {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
     const draws = [], draw = h.chassis.service_render_work;
     Object.assign(h.chassis, {
         ready_visible_groups: () => [], hidden_native_group_members: () => [],
@@ -563,7 +604,7 @@ test('a moving Firefox copy host can extend drawing once no mounts remain', () =
     h.controls.enableInput();
     h.wheel(-80);
     h.controls.refresh();
-    assert.deepEqual(draws, [6]);
+    assert.deepEqual(draws, [limit]);
 });
 
 test('a continued incoming draw registers its fence after serving the cold mount grant', () => {

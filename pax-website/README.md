@@ -760,6 +760,17 @@ excludes the clipped edge before enough artwork is visible to score.
 Unscored entries have a null range. `coverage.maxEntryTravelPx` reports the
 largest upper bound separately for first entries and revisits.
 
+Check `coverage.blackScrollEdgeFrames` for a different kind of blank. It
+counts samples with a black band across the top or bottom of the scroller,
+including the position ruler. The check looks for 12 consecutive CSS pixels
+of near-black rows starting 4 CSS pixels inside the clip. A narrow band can
+hide incoming artwork while the rest of the ruler still gives a usable
+position. The poster checks still count that miss. A sample with both
+edges black counts once. `coverage.unreadableBlackScrollEdgeFrames` counts
+the subset with no usable ruler position. Inspect `blackScrollEdges` in
+`film.json` to find the samples. The check cannot identify a cause or
+recover a missing position. Unreadable frames still make the run incomplete.
+
 A return in `priorCorrectReturn`
 requires an earlier four-poster match and a filmed full exit. Check the
 unscored entries, `reversals` and `maxMotionSampleGapMs` even when no samples

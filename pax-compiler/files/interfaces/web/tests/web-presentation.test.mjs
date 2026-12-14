@@ -6,11 +6,12 @@ import {buildSync} from 'esbuild';
 const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
     bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
-function harness(onApply = () => {}, groups, arm = true, text) {
+function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument) {
     const log = [];
     const warnings = [];
     const listeners = new Map();
     const root = {
+        ownerDocument: snapshotDocument,
         setAttribute() {}, removeAttribute() {},
         addEventListener: (name, fn) => listeners.set(name, fn),
         removeEventListener: name => listeners.delete(name),
@@ -63,6 +64,7 @@ function harness(onApply = () => {}, groups, arm = true, text) {
             console: {warn: error => warnings.push(String(error))}});
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
+        prefer_canvas_snapshots: () => !!snapshotDocument,
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
         retain_visible_frame: () => state.resident,
         publish_displayed_input: () => log.push('input'),
@@ -76,7 +78,9 @@ function harness(onApply = () => {}, groups, arm = true, text) {
         () => state.scrollingAfterMount);
     if (arm) owner.settled();
     log.length = 0;
-    return {canvas: new Canvas(), owner, chassis, state, log, applied, warnings};
+    const canvas = new Canvas();
+    const submit = detail => listeners.get('pax-tile-submission')({target: canvas, detail});
+    return {canvas, submit, owner, chassis, state, log, applied, warnings};
 }
 
 test('only synchronous hosts can suppress hidden masks after bootstrap becomes atomic', () => {
@@ -128,6 +132,127 @@ test('a transparent clear counts as published only for its completed assignment'
     canvas.dataset.surfaceContentRevision = '1';
     canvas.dataset.surfaceGeneration = '2';
     assert.equal(owner.hasPublished(canvas), false);
+});
+
+test('a detached canvas captures the submitted pixels and waits for the matching input and fence', async () => {
+    const targets = [];
+    const doc = {createElement() {
+        const t = {style: {}, dataset: {}, getContext(kind) {
+            assert.equal(kind, '2d');
+            return {drawImage: (source, x, y) => {
+                t.pixels = [source.ink, x, y, t.width, t.height];
+            }};
+        }, remove() { t.removed = true; }};
+        targets.push(t);
+        return t;
+    }};
+    const {canvas, owner, state, log, submit} = harness(undefined, undefined, true, undefined, doc);
+    assert.equal(owner.supportsGpuTileCopies, false);
+    const source = {width: 83, height: 48, ink: 'discarded'};
+    submit(source);
+    source.ink = 'visible';
+    submit(source);
+    source.ink = 'later';
+    owner.receive([{TextUpdate: {id: 7}}]);
+    await Promise.resolve();
+    assert.equal(targets.length, 2);
+    assert.deepEqual([targets[0].width, targets[0].height], [1, 1]);
+    assert.deepEqual(targets[1].pixels, ['visible', 0, 0, 83, 48]);
+    assert.ok(owner.settled());
+    assert.equal(owner.publish(), false);
+    assert.equal(canvas.front, undefined);
+    assert.deepEqual(log, []);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(canvas.front, targets[1]);
+    assert.deepEqual(log, ['TextUpdate', 'input']);
+    owner.dispose();
+    assert.equal(targets[1].removed, true);
+    assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
+});
+
+test('a 2D snapshot lost while waiting for its fence cannot replace a displayed tile', async () => {
+    for (const required of [true, false]) {
+        let contextLost = false, onLoss;
+        const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
+            addEventListener(type, handler) { if (type === 'contextlost') onLoss = handler; },
+            getContext: () => ({drawImage() {}, isContextLost: () => contextLost})})};
+        const {canvas, owner, state, log, submit} = harness(undefined, undefined, true, undefined, doc);
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        const prior = canvas.front;
+        log.length = 0;
+        state.fence++;
+        if (!required) state.required.clear();
+        canvas.dataset.surfaceContentRevision = '2';
+        owner.receive([{TextUpdate: {id: 2}}]);
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        assert.equal(owner.publish(), false);
+        if (required) contextLost = true;
+        else onLoss(); // Restored by fence completion, but the pixels were lost.
+        state.complete = state.fence;
+        if (required) assert.throws(() => owner.publish(), /Lost 2D snapshot/);
+        else assert.ok(owner.publish());
+        assert.deepEqual(log, required ? [] : ['TextUpdate', 'input']);
+        assert.equal(canvas.front, prior);
+        assert.equal(owner.hasPublished(canvas), false);
+        assert.deepEqual([prior.width, prior.height], [80, 40]);
+        owner.dispose();
+    }
+});
+
+test('a missing or failed 2D context falls back to the original bitmap snapshot', async () => {
+    for (const ctx of [null, {drawImage() { throw new Error('not supported'); }},
+        {drawImage() {}, isContextLost: () => true}]) {
+        const target = {getContext: () => ctx};
+        const doc = {createElement: () => target};
+        const {canvas, owner, state, log} = harness(undefined, undefined, true, undefined, doc);
+        canvas.submit('fallback');
+        await Promise.resolve();
+        assert.deepEqual([target.width, target.height], [1, 1]);
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.deepEqual(log, ['draw fallback', 'input']);
+        owner.dispose();
+    }
+});
+
+test('a failed bitmap replacement keeps the previous 2D image and input', async () => {
+    for (const fallback of [null, {transferFromImageBitmap() { throw new Error('transfer failed'); }}]) {
+        let available = true;
+        const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
+            getContext: () => available ? {drawImage() {}} : null})};
+        const {canvas, owner, state, submit, log} = harness(undefined, undefined, true, undefined, doc);
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        const prior = canvas.front;
+        log.length = 0;
+        available = false;
+        state.fence++;
+        canvas.dataset.surfaceContentRevision = '2';
+        canvas.ownerDocument.createElement = () => ({getContext: () => fallback});
+        owner.receive([{TextUpdate: {id: 2}}]);
+        canvas.submit('failed', Promise.resolve());
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.throws(() => owner.publish(), /Missing bitmap presentation context|transfer failed/);
+        assert.deepEqual(log, ['close failed']);
+        assert.equal(canvas.front, prior);
+        assert.deepEqual([prior.width, prior.height], [80, 40]);
+        owner.dispose();
+    }
 });
 
 test('GPU copies replace the displayed canvas only with the matching native and hit revision', async () => {

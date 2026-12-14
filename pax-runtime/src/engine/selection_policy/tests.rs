@@ -318,6 +318,122 @@ fn parent_motion_prioritizes_exposed_columns_without_changing_tile_demand() {
 }
 
 #[test]
+fn moving_page_replans_nearby_shelves_and_rebuilds_distant_ranks_on_demand() {
+    let page = |offset: f64, direction: i8| {
+        let mut scene = Scene::new(rect([0., 0., 1280., 760.]));
+        scene.active = Some(1);
+        scene.direction = [0, direction];
+        let mut parent = h(1, None, rect([0., 120., 1280., 760.]), 1, offset);
+        parent.content[1] = 30000.;
+        parent.travel[1] = 2000. * f64::from(direction);
+        scene.hosts.insert(1, parent);
+        for row in 0..84 {
+            let id = row + 2;
+            let y = 554. + f64::from(row) * 345. - offset;
+            let shelf = h(id, Some(1), rect([0., y, 1280., y + 255.]), 0, 0.);
+            scene.hosts.insert(id, shelf);
+        }
+        scene
+    };
+    let mut r = Rig::new(page(0., 1));
+    for id in 2..86 {
+        let y = r.scene.hosts[&id].bounds.y0 + 100.;
+        r.entry(id, id, 48., y);
+        r.entry(id + 100, id, 1280., y);
+    }
+    r.expect(2, Tier::Visible);
+    // Jump, then scroll again before the previous ranks have settled.
+    r.observe(page(40. * 345., 1));
+    let before = r.fast.stats.plans;
+    r.observe(page(40. * 345. + 133., 1));
+    r.expect(41, Tier::Visible);
+    assert!(r.fast.stats.plans - before < 20);
+    r.observe(page(8. * 345. + 133., -1));
+    r.expect(9, Tier::Visible);
+    let mut clipped = r.scene.clone();
+    clipped.hosts.get_mut(&9).unwrap().clip = Some(rect([100., 0., 1280., 760.]));
+    r.observe(clipped);
+    r.expect(10, Tier::Visible);
+    // Only a distant first column and the hidden columns remain.
+    for id in 2..86 {
+        if id != 82 {
+            r.delete(id);
+        }
+    }
+    r.expect(82, Tier::Reverse);
+    r.delete(82);
+    // Reparenting the shelf and scrolling it sideways changes the winner.
+    let mut moved = r.scene.clone();
+    let shelf = moved.hosts.get_mut(&82).unwrap();
+    shelf.parent = None;
+    shelf.bounds = rect([0., 120., 1280., 375.]);
+    shelf.offset[0] = 1280.;
+    r.observe(moved);
+    r.expect(182, Tier::Visible);
+    r.observe(page(8. * 345. + 133., 0));
+    r.expect(109, Tier::NestedVisible);
+}
+
+#[test]
+fn distant_shelf_reenters_only_on_the_measured_sweep_of_two_ancestors() {
+    let scene = |travel: f64| {
+        let mut s = Scene::new(rect([0., 0., 100., 100.]));
+        s.active = Some(2);
+        s.direction = [0, 1];
+        let mut outer = h(1, None, s.viewport, 0, 1000.);
+        outer.travel = [travel, 0.];
+        let mut page = h(2, Some(1), rect([350., 0., 450., 100.]), 1, 500.);
+        page.travel = [0., 150.];
+        let shelf = h(3, Some(2), rect([360., 130., 440., 170.]), 0, 100.);
+        for host in [outer, page, shelf] {
+            s.hosts.insert(host.id, host);
+        }
+        s
+    };
+    let mut r = Rig::new(scene(0.));
+    r.entry(8, 3, 370., 139.);
+    r.expect(8, Tier::Remote);
+    r.observe(scene(5.));
+    // Neither endpoint exposes the card. At 80% of the simultaneous
+    // movement it reaches (50, 19) inside the viewport.
+    r.observe(scene(400.));
+    r.expect(8, Tier::Leading);
+    // A second observation before settlement must not revive the old ticket.
+    r.observe(scene(5.));
+    r.observe(scene(6.));
+    assert_eq!(r.fast.next(0, &r.meter), Next::Refresh);
+    r.expect(8, Tier::Remote);
+}
+
+#[test]
+fn deferred_shelf_follows_its_new_parent_before_a_distant_search() {
+    let mut s = Scene::new(rect([0., 0., 100., 100.]));
+    s.active = Some(1);
+    s.direction = [0, 1];
+    for id in [1, 2] {
+        let mut page = h(id, None, s.viewport, 1, 0.);
+        page.travel[1] = 10.;
+        s.hosts.insert(id, page);
+    }
+    s.hosts
+        .insert(3, h(3, Some(1), rect([0., 580., 100., 620.]), 0, 0.));
+    let mut r = Rig::new(s.clone());
+    r.entry(8, 3, 10., 590.);
+    r.fast.settle(usize::MAX);
+    let before = r.fast.stats.plans;
+    s.hosts.get_mut(&1).unwrap().travel[1] = 11.;
+    r.observe(s.clone());
+    s.active = Some(2);
+    s.hosts.get_mut(&3).unwrap().parent = Some(2);
+    r.observe(s.clone());
+    assert_eq!(r.fast.stats.plans, before);
+    // Only the new parent's motion changes. No cold query rebuilt the plan.
+    s.hosts.get_mut(&2).unwrap().travel[1] = 550.;
+    r.observe(s);
+    r.expect(8, Tier::Leading);
+}
+
+#[test]
 fn mount_prediction_requires_an_aligned_single_axis_child_of_the_moving_parent() {
     let mut scene = base();
     scene.hosts.insert(1, h(1, None, scene.viewport, 0, 500.));

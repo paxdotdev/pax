@@ -41,6 +41,34 @@ pub(super) struct Indexed {
     last: BTreeMap<Resource, (Service, Option<Choice>)>,
     pub stats: Counters,
 }
+impl Scene {
+    // A stationary cross-axis child can only narrow its parent's exposure.
+    // Bound both measured and predicted motion in window coordinates, before
+    // clips or local offsets. Nested parents can move with other ancestors.
+    fn outside_root_reach(&self, child: &Host, cached: &mut Option<Rect>) -> bool {
+        if !self.skip_cross_axis_prediction(child) || !child.bounds.is_finite() {
+            return false;
+        }
+        let Some(root) = child.parent.and_then(|id| self.hosts.get(&id)) else {
+            return false;
+        };
+        if root.parent.is_some() {
+            return false;
+        }
+        let reach = cached.get_or_insert_with(|| {
+            let travel = root.project([0, 1].map(|i| root.clamp(i, root.travel[i])));
+            let mut reach = self.viewport.union(self.viewport + travel);
+            for motion in regions::motions(self, root, MOUNT_LEAD_VIEWPORTS) {
+                if motion.tier.near() {
+                    reach = reach.union(self.viewport + motion.vector);
+                }
+            }
+            reach
+        });
+        reach.is_finite() && !reach.overlaps(child.bounds)
+    }
+}
+
 impl Indexed {
     pub fn new(scene: Scene) -> Self {
         Self {
@@ -167,13 +195,26 @@ impl Indexed {
         {
             affected.extend(self.domains.keys().copied());
         }
+        let mut root_reach = None;
         for &domain in &affected {
+            let prior = self
+                .plans
+                .get(&domain)
+                .map_or(&[][..], |p| p.near.as_slice());
+            // Previous near regions still need to invalidate any pending work.
+            if prior.is_empty()
+                && domain
+                    .and_then(|id| next.hosts.get(&id))
+                    .is_some_and(|child| next.outside_root_reach(child, &mut root_reach))
+            {
+                self.plans.remove(&domain);
+                continue;
+            }
             let index = &self.domains[&domain];
             let plan = Plan::build(&next, domain, MOUNT_LEAD_VIEWPORTS);
             self.stats.plans += 1;
-            let prior = &self.plans[&domain];
             let mut ids = HashSet::new();
-            for &(_, r) in prior.near.iter().chain(&plan.near) {
+            for &(_, r) in prior.iter().chain(&plan.near) {
                 index.spatial.candidates(r, &mut ids);
             }
             self.stats.region_candidates += ids.len() as u64;
@@ -181,7 +222,6 @@ impl Indexed {
             for id in ids {
                 if self.owners[&id].bounds.is_some_and(|b| {
                     prior
-                        .near
                         .iter()
                         .chain(&plan.near)
                         .any(|(_, r)| area(r.intersect(b)))
@@ -338,7 +378,7 @@ impl Indexed {
             self.stats.classifications += 1;
             let rank = self.owners.get(&id).and_then(|o| {
                 let b = o.bounds.filter(|b| area(*b))?;
-                let p = &self.plans[&o.domain];
+                let p = self.plans.get(&o.domain)?;
                 let (tier, minority, distance) = p.admission_priority(b);
                 tier.near().then_some((tier, minority, distance, o.domain))
             });
@@ -375,6 +415,8 @@ impl Indexed {
                 {
                     break;
                 }
+                // Distant work needs the current origin and directional bands.
+                self.ensure(domain);
                 let p = &self.plans[&domain];
                 let d = &self.domains[&domain];
                 let extent = match tier {

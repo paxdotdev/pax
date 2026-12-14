@@ -238,6 +238,81 @@ test('zero-sized SVG clip wrappers use their path bounds, not an empty DOM rect'
         {left: 100, top: 150, right: 600, bottom: 450});
 });
 
+test('iOS prepares a translated shelf at its current position between presentations', () => {
+    const {pool} = harness(true);
+    const parent = {transform: [1,0,0,1,0,120]};
+    const child = {transform: [1,0,0,1,0,650.875]};
+    const record = {left: 0, top: 650.875, right: 100, bottom: 750.875};
+    let top = record.top;
+    let reads = 0;
+    const leaf = {clientWidth: 100, clientHeight: 100, getBoundingClientRect() {
+        reads++;
+        return {left: 0, top, right: 100, bottom: top + 100};
+    }};
+    const parentBounds = {left: 0, top: 120, right: 100, bottom: 520};
+    let offset = 0.001;
+    const outer = {id: 1, leaf: {clientWidth: 100, clientHeight: 400, getBoundingClientRect() {
+        return {...parentBounds, top: 120 + offset, bottom: 520 + offset};
+    }}};
+    const shelf = {id: 2, leaf, parentId: 1};
+    Object.assign(pool, {
+        scrollerHosts: new Map([[2, shelf], [1, outer]]),
+        scrollerMeasurementStates: new Map([[1, parent], [2, child]]),
+        presentationRecords: new Map([
+            [1, {presentedBounds: parentBounds, presentedClipBounds: parentBounds}],
+            [2, {presentedBounds: record, presentedClipBounds: record}],
+        ]),
+        getParentScrollerId: host => host.parentId,
+        getIntermediateScrollerClip: () => undefined,
+    });
+    const plannedTop = () => pool.observeSurfaceHosts('viewport').rows[4];
+    for (top of [250.5, -350.25, 490.75]) assert.equal(plannedTop(), top);
+    assert.equal(reads, 3);
+    assert.equal(pool.presentationRecords.get(2).presentedBounds.top, 650.875);
+    // A mount below the page origin keeps both observations mount-local.
+    offset = 350;
+    top = 350 + record.top;
+    assert.equal(plannedTop(), record.top);
+    offset = 0;
+    // Keep published geometry for other coordinate systems.
+    for (const [target, change] of [
+        [outer, {parentId: 0}], [shelf, {parentId: undefined}],
+        [child, {isRootScroller: true}], [parent, {delegatesToPageScroll: true}],
+        [parent, {presentationProjection: new Array(16).fill(1)}],
+        [child, {presentationProjection: new Array(16).fill(1)}],
+        [parent, {transform: [0.5,0,0,0.5,0,0]}], [child, {transform: [1,1,0,1,0,0]}],
+    ]) {
+        const key = Object.keys(change)[0];
+        const previous = target[key];
+        Object.assign(target, change);
+        assert.equal(plannedTop(), record.top, key);
+        target[key] = previous;
+    }
+    assert.equal(reads, 3);
+});
+
+test('iOS keeps a nested shelf and its descendant in one preparation snapshot', () => {
+    const {pool} = harness(true);
+    const specs = [[0, undefined, 0, 400], [1, 0, 250, 100], [2, 1, 260, 70]];
+    const box = (top, height) => ({left: 0, top, right: 100, bottom: top + height});
+    Object.assign(pool, {
+        scrollerHosts: new Map(specs.map(([id, parentId, y, h]) => [id, {id, parentId, leaf: {
+            clientWidth: 100, clientHeight: h, getBoundingClientRect: () => box(id ? y - 200 : y, h),
+        }}])),
+        scrollerMeasurementStates: new Map(specs.map(([id, , y]) => [id, {transform: [1,0,0,1,0,y]}])),
+        presentationRecords: new Map(specs.map(([id, , y, h]) => [id, {
+            presentedBounds: box(y, h), presentedClipBounds: box(y, h),
+        }])),
+        getParentScrollerId: host => host.parentId,
+        getIntermediateScrollerClip: () => undefined,
+    });
+    const {rows} = pool.observeSurfaceHosts('viewport');
+    const stride = rows.length / 3;
+    assert.deepEqual([rows[stride + 4], rows[2 * stride + 4]], [250, 260]);
+    pool.scrollerHosts.delete(2);
+    assert.equal(pool.observeSurfaceHosts('viewport').rows[stride + 4], 50);
+});
+
 test('a fixed Safari island stays visible after its sibling document has scrolled', () => {
     const h = harness(true);
     const content = {clientWidth: 440, clientHeight: 200}, fixed = {};

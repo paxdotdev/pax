@@ -145,6 +145,7 @@ export class PaxChassisWeb {
   wake_on_web_submission(serial: bigint, callback: () => void): boolean;
   request_publication_boundary(gpu_copy: boolean): void;
   supports_scroll_work_extension(): boolean;
+  prefer_canvas_snapshots(): boolean;
   can_prepare_incoming_surface(): boolean;
   continue_render_work(epoch: number): void;
   render_work_is_settled(): boolean;

@@ -81,6 +81,8 @@ pub(crate) struct BrowserSurfacePolicy {
     phone_webkit: bool,
     desktop_chrome: bool,
     desktop_firefox: bool,
+    mac_safari: bool,
+    ipad_safari: bool,
 }
 
 impl BrowserSurfacePolicy {
@@ -124,6 +126,14 @@ impl BrowserSurfacePolicy {
                 && !["Android", "Mobile", "Tablet"]
                     .iter()
                     .any(|ua| user_agent.contains(ua)),
+            ipad_safari: ios_webkit && ipad && user_agent.contains("Safari/"),
+            mac_safari: !isi_os
+                && ["Macintosh", "AppleWebKit/", "Version/", "Safari/"]
+                    .iter()
+                    .all(|token| user_agent.contains(token))
+                && !["Chrome/", "Chromium/", "Edg/", "OPR/", "Mobile/"]
+                    .iter()
+                    .any(|token| user_agent.contains(token)),
         }
     }
 
@@ -163,6 +173,10 @@ impl BrowserSurfacePolicy {
         (self.desktop_chrome || self.desktop_firefox) && !self.use_cpu_fallback
     }
 
+    pub(crate) fn defer_sideways_startup(self) -> bool {
+        self.desktop_firefox && !self.use_cpu_fallback
+    }
+
     pub(crate) fn allow_publication_boundary(self, gpu_copy: bool) -> bool {
         !self.use_cpu_fallback && (self.desktop_chrome || (gpu_copy && self.desktop_firefox))
     }
@@ -171,7 +185,17 @@ impl BrowserSurfacePolicy {
     // layers within each scroller. A newly mounted sibling can keep the
     // other scrollers' first draws on their existing layers.
     pub(crate) fn local_scroller_layers(self) -> bool {
-        self.desktop_scroll_webgpu()
+        self.desktop_scroll_webgpu() || (self.mac_safari && !self.use_cpu_fallback)
+    }
+
+    // iPad shares the isolated stacking contexts but keeps WebKit's
+    // presentation measurements for projected and page-delegated scrollers.
+    pub(crate) fn retain_startup_layers(self) -> bool {
+        self.local_scroller_layers() || (self.ipad_safari && !self.use_cpu_fallback)
+    }
+
+    pub(crate) fn prefer_canvas_snapshots(self) -> bool {
+        !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari)
     }
 
     pub(crate) fn limit_speculation(self) -> bool {
@@ -307,7 +331,10 @@ mod tests {
             (format!("{DESKTOP_USER_AGENT} Android"), true),
             ("Firefox/130".to_owned(), false),
             ("Mobile Firefox/130".to_owned(), true),
-            ("Macintosh AppleWebKit/605.1.15 Safari/605.1.15".to_owned(), true),
+            (
+                "Macintosh AppleWebKit/605.1.15 Safari/605.1.15".to_owned(),
+                true,
+            ),
         ] {
             let other = BrowserSurfacePolicy::for_navigator(&ua, 0, gpu);
             assert!(!other.desktop_chrome_webgpu());
@@ -328,14 +355,24 @@ mod tests {
 
     #[test]
     fn startup_layer_reuse_requires_a_supported_desktop_gpu_host() {
-        for ua in [
-            DESKTOP_USER_AGENT,
-            "Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/161.0",
+        const FIREFOX: &str = "Mozilla/5.0 (Macintosh) Gecko/20100101 Firefox/161.0";
+        const SAFARI: &str =
+            "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, canvas, defer_sideways) in [
+            (DESKTOP_USER_AGENT, false, false),
+            (FIREFOX, false, true),
+            (SAFARI, true, false),
         ] {
             let mut policy = BrowserSurfacePolicy::for_navigator(ua, 0, true);
             assert!(policy.local_scroller_layers());
+            assert!(policy.retain_startup_layers());
+            assert_eq!(policy.prefer_canvas_snapshots(), canvas);
+            assert_eq!(policy.defer_sideways_startup(), defer_sideways);
             policy.select_cpu(true);
+            assert!(!policy.defer_sideways_startup());
             assert!(!policy.local_scroller_layers());
+            assert!(!policy.retain_startup_layers());
+            assert!(!policy.prefer_canvas_snapshots());
         }
         for ua in [
             "Android Firefox/130",
@@ -344,6 +381,8 @@ mod tests {
             "iPhone FxiOS/130",
             "iPad Firefox/130",
             "AppleWebKit/605.1.15 Safari/605.1.15",
+            "Macintosh AppleWebKit/605.1.15 Version/26.6 Mobile/15E148 Safari/605.1.15",
+            "Macintosh AppleWebKit/605.1.15 Version/26.6 Chromium/143 Safari/605.1.15",
             "Chrome/140 Edg/140",
         ] {
             assert!(!BrowserSurfacePolicy::for_navigator(ua, 0, true).local_scroller_layers());
@@ -401,6 +440,8 @@ mod tests {
         assert!(!policy.allow_multisampling());
         assert_eq!(policy.idle_surface_scratch_budget(), None);
         assert!(policy.limit_speculation());
+        assert!(!policy.retain_startup_layers());
+        assert!(!policy.prefer_canvas_snapshots());
         assert_eq!(
             policy.effective_max_surface_dimension(1, u32::MAX),
             NESTED_SURFACE_DIMENSION_CAP
@@ -441,12 +482,30 @@ mod tests {
     }
 
     #[test]
+    fn embedded_and_third_party_ipad_browsers_keep_their_snapshot_and_layer_paths() {
+        for ua in [
+            "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 Mobile/15E148",
+            "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 FxiOS/130 Mobile/15E148 Safari/605.1",
+            "Mozilla/5.0 (iPad) AppleWebKit/605.1.15 CriOS/130 Mobile/15E148 Safari/605.1",
+            "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Mobile/15E148",
+        ] {
+            let policy = BrowserSurfacePolicy::for_navigator(ua, 5, true);
+            assert!(!policy.retain_startup_layers());
+            assert!(!policy.prefer_canvas_snapshots());
+        }
+    }
+
+    #[test]
     fn ipad_safari_keeps_its_nested_budget_in_either_browsing_mode() {
         const DESKTOP: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/26.6.1 Safari/605.1.15";
         const MOBILE: &str = "Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1";
         for ua in [DESKTOP, MOBILE] {
             let gpu = BrowserSurfacePolicy::for_navigator(ua, 5, true);
             assert!(!gpu.use_cpu_fallback());
+            assert!(!gpu.local_scroller_layers());
+            assert!(gpu.retain_startup_layers());
+            assert!(gpu.prefer_canvas_snapshots());
+            assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).retain_startup_layers());
             assert!(!gpu.limit_speculation());
             assert!(gpu.allow_multisampling());
             assert_eq!(gpu.idle_surface_scratch_budget(), Some(512 * 1024 * 1024));

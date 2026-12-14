@@ -5,7 +5,8 @@ import type {PresentationCoverage} from './surface-coordinator';
 import type {SurfaceCanvasDescriptor} from './surface-host-policy';
 import {FirefoxTileCapture, type GpuTileImage} from './firefox-tile-capture';
 
-type TileImage = ImageBitmap | GpuTileImage;
+type CanvasImage = GpuTileImage & {lost?: () => boolean};
+type TileImage = ImageBitmap | CanvasImage;
 
 type Tile = {
     canvas: HTMLCanvasElement;
@@ -77,6 +78,17 @@ function captured(tile: Tile) {
     return tile.image !== undefined;
 }
 
+// A context restored while the fence was pending is blank. Handle that
+// like a failed snapshot before applying any native changes or input.
+function checkSnapshot(tile: Tile) {
+    const image = tile.image;
+    if (image && 'element' in image && image.lost?.()) {
+        image.close();
+        tile.image = undefined;
+        tile.error = new Error(`Lost 2D snapshot for Pax tile ${tile.id} (${tile.content})`);
+    }
+}
+
 type DisplayedTile = {
     element: HTMLCanvasElement;
     bitmap?: ImageBitmapRenderingContext;
@@ -97,6 +109,50 @@ function removeFront(front: DisplayedTile) {
     front.gpu?.close();
 }
 
+// A fresh 2D canvas captures this submission before the source is reused.
+// On Safari this avoids long stalls acquiring subsequent WebGPU contexts.
+// Keep the same publication and retirement rules as other detached images.
+function canvasSnapshot(doc: Document, source: OffscreenCanvas): Promise<CanvasImage> | undefined {
+    const element = doc.createElement('canvas');
+    element.width = source.width;
+    element.height = source.height;
+    const close = () => { element.width = 1; element.height = 1; };
+    try {
+        const context = element.getContext('2d');
+        if (context) {
+            context.drawImage(source, 0, 0);
+            // A lost 2D context can silently ignore a draw.
+            if (!context.isContextLost?.()) {
+                let lost = false;
+                element.addEventListener?.('contextlost', () => { lost = true; }, {once: true});
+                return Promise.resolve({element, close, lost: () => lost || !!context.isContextLost?.()});
+            }
+        }
+    } catch {
+        // This source may still support the browser's bitmap snapshot.
+    }
+    close();
+}
+
+// A 2D front cannot accept a bitmaprenderer context. Stage the fallback
+// offscreen so a failed transfer leaves the displayed image and input intact.
+function detachedBitmap(doc: Document, image: ImageBitmap): GpuTileImage {
+    const element = doc.createElement('canvas');
+    const close = () => { element.width = 1; element.height = 1; };
+    try {
+        element.width = image.width;
+        element.height = image.height;
+        const context = element.getContext('bitmaprenderer');
+        if (!context) throw new Error('Missing bitmap presentation context');
+        context.transferFromImageBitmap(image);
+        return {element, close};
+    } catch (error) {
+        close();
+        image.close();
+        throw error;
+    }
+}
+
 // Capture the placement of the bitmap that actually reached the display. The
 // private source may already describe an unpublished resize when it retires.
 function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
@@ -113,6 +169,7 @@ function scrollerTilePlacement(source: HTMLCanvasElement): string | undefined {
 export class WebPresentation {
     observeTile?: TileObserver;
     private readonly capture?: FirefoxTileCapture;
+    private readonly canvasSnapshots: boolean;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
         hidden?: Uint32Array; textFeedbackRevision?: number};
@@ -326,6 +383,7 @@ export class WebPresentation {
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>,
         private scrollingAfterMount?: () => boolean) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument);
+        this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         chassis.set_displayed_scroll_reader(readScroll);
@@ -362,11 +420,18 @@ export class WebPresentation {
             const clear = submission.paxTransparentClear === true;
             const copy = clear ? undefined : this.capture?.capture(submission.detail);
             tile.gpuCopy = copy !== undefined;
-            const snapshot = clear ? Promise.resolve(null) : copy ?? createImageBitmap(submission.detail);
+            const snapshot = clear ? Promise.resolve(null) : copy
+                ?? (this.canvasSnapshots ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined)
+                ?? createImageBitmap(submission.detail);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
+                if (this.canvasSnapshots && image && !('element' in image)) {
+                    image = detachedBitmap(canvas.ownerDocument, image);
+                }
                 tile.image = image;
                 if (!this.armed) {
+                    if (this.canvasSnapshots) checkSnapshot(tile);
+                    if (tile.error) return;
                     if (current(tile)) this.display(tile, image);
                     else image?.close();
                     batch.tiles.delete(canvas);
@@ -581,6 +646,7 @@ export class WebPresentation {
         }
         if (!this.chassis.web_submission_complete(sealed.fence)) return false;
         for (const tile of sealed.batch.tiles.values()) {
+            if (this.canvasSnapshots) checkSnapshot(tile);
             if (required.has(tile.id) && !captured(tile)) return false;
         }
         flushObservations(sealed.batch);
