@@ -666,6 +666,11 @@ the child still receives its lower-level touch sequence. The
 explains how to clear transient feedback. Check native controls and nested
 gestures together on the targets you ship.
 
+On macOS, a native control inside a Scroller cannot receive a new press
+where the viewport is clipped or an opaque overlay masks it. A translucent
+overlay can still let a press through. Use an `EventBlocker` to intercept
+input across the whole panel.
+
 Scroller-owned rendering surfaces also matter for overlays. A translucent
 root Rectangle is not a universal dimmer over every native scroll region.
 [Compositing](compositing-effects.md#scroller-islands-and-modal-underlays)

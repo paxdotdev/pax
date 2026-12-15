@@ -70,6 +70,14 @@ pub(super) fn tag<'a>(
     matches_name: impl Fn(&str) -> bool,
 ) -> Result<Tag<'a>, String> {
     let ast = parse_pax_str(Rule::pax_component_definition, source)?;
+    tag_in(ast, location, matches_name)
+}
+
+fn tag_in<'a>(
+    ast: Pair<'a, Rule>,
+    location: &LocationInfo,
+    matches_name: impl Fn(&str) -> bool,
+) -> Result<Tag<'a>, String> {
     for whole in ast.clone().into_inner().flatten() {
         let opening = match whole.as_rule() {
             Rule::matched_tag => whole
@@ -295,6 +303,46 @@ impl<'a> Tag<'a> {
                 span.as_str()
             ),
         }
+    }
+
+    /// Preserve both complete subtrees, including body whitespace and bindings.
+    /// The content and coverage roles determine their order inside the Mask.
+    pub fn mask(
+        &self,
+        location: &LocationInfo,
+        matches_name: impl Fn(&str) -> bool,
+    ) -> Result<Patch, String> {
+        let source = self.component.as_str();
+        let content = self.whole.as_span();
+        let mask = tag_in(self.component.clone(), location, matches_name)?
+            .whole
+            .as_span();
+        let (first, last) = if content.start() < mask.start() {
+            (content, mask)
+        } else {
+            (mask, content)
+        };
+        let gap = source
+            .get(first.end()..last.start())
+            .filter(|text| text.trim().is_empty())
+            .ok_or("Mask needs adjacent siblings without intervening tags or comments.")?;
+        let start = first.start();
+        let (content, mask) = (content.as_str(), mask.as_str());
+        let replacement = if gap.contains('\n') {
+            let newline = if gap.contains("\r\n") { "\r\n" } else { "\n" };
+            let line = source[..start].rsplit('\n').next().unwrap_or("");
+            let indent = &line[..line.len() - line.trim_start().len()];
+            format!("<Mask width=100% height=100%>{newline}{indent}    {content}{gap}    {mask}{newline}{indent}</Mask>")
+        } else {
+            format!("<Mask width=100% height=100%>{content}{gap}{mask}</Mask>")
+        };
+        Ok(Patch {
+            edits: vec![Edit {
+                range: start..last.end(),
+                replacement,
+            }],
+            selection: Some(start),
+        })
     }
 }
 

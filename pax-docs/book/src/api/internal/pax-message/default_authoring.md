@@ -70,18 +70,18 @@ How the component supplies this input in the absence of a caller assignment.
 Definition metadata or the result of a revision-checked source transaction.
 
 #### Variants
-##### `Described` { `owner`: `String`, `path`: `String`, `form`: `String`, `stamp`: [`SourceStamp`](../../../api/internal/pax-message/authoring.md#sourcestamp), `source_version`: `String`, `read_only_reason`: `Option`<`String`>, `properties`: `BTreeMap`<`String`, [`Field`](../../../api/internal/pax-message/default_authoring.md#field)>, `hints`: `BTreeMap`<`String`, [`PropertyHint`](../../../api/internal/pax-message/authoring.md#propertyhint)> }
-##### `Saved` { `edit`: `Option`<`String`>, `source_version`: `String`, `activation`: [`Activation`](../../../api/internal/pax-message/default_authoring.md#activation) }
-##### `Failed` { `message`: `String` }
+##### `Described` `{` `owner`: `String`, `path`: `String`, `form`: `String`, `stamp`: [`SourceStamp`](../../../api/internal/pax-message/authoring.md#sourcestamp), `source_version`: `String`, `read_only_reason`: `Option`<`String`>, `properties`: `BTreeMap`<`String`, [`Field`](../../../api/internal/pax-message/default_authoring.md#field)>, `hints`: `BTreeMap`<`String`, [`PropertyHint`](../../../api/internal/pax-message/authoring.md#propertyhint)> `}`
+##### `Saved` `{` `edit`: `Option`<`String`>, `source_version`: `String`, `activation`: [`Activation`](../../../api/internal/pax-message/default_authoring.md#activation) `}`
+##### `Failed` `{` `message`: `String` `}`
 ---
 
 ### `Request`
 Read or change a declaring type by its canonical manifest identity.
 
 #### Variants
-##### `Describe` { `owner`: `String` }
-##### `Commit` { `id`: `String`, `owner`: `String`, `stamp`: [`SourceStamp`](../../../api/internal/pax-message/authoring.md#sourcestamp), `source_version`: `String`, `property`: `String`, `change`: `Change` }
-##### `Undo` { `id`: `String`, `edit`: `String` }
+##### `Describe` `{` `owner`: `String` `}`
+##### `Commit` `{` `id`: `String`, `owner`: `String`, `stamp`: [`SourceStamp`](../../../api/internal/pax-message/authoring.md#sourcestamp), `source_version`: `String`, `property`: `String`, `change`: [`Change`](../../../api/internal/pax-message/default_authoring.md#change) `}`
+##### `Undo` `{` `id`: `String`, `edit`: `String` `}`
 ## Constants
 ### `ENDPOINT`
 Loopback project design-server route for definition-level edits.

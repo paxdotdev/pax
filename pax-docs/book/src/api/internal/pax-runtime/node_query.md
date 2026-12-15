@@ -181,7 +181,7 @@ A selector could not be parsed.
 ##### `ExpectedOne`(`usize`)
 Exactly one node was requested, but a different number matched.
 
-##### `IndexOutOfBounds` { `index`: `usize`, `len`: `usize` }
+##### `IndexOutOfBounds` `{` `index`: `usize`, `len`: `usize` `}`
 A position is outside the selected collection.
 
 ##### `NotAChild`

@@ -80,6 +80,48 @@ elements in the active component. Expand a parent to reach an element hidden
 behind another. Double-click a component to enter it, or use **Back** to return.
 Toggle **Layers** to make more room for the canvas.
 
+In a Mac editor with **Commands**, hold Shift and click to add or remove an
+element on the canvas or in Layers. The inspector shows the last element
+selected. Switching to Play and back remembers the selection and component
+when the preview can still identify them. **Undo** (⌘Z) steps through
+selection changes and edits saved in Design. Undoing a selection leaves
+the files alone.
+
+Open **Commands** with the button or ⌘K. From Play this also enters Design.
+Search for **Duplicate** to copy one selected element. Choose **Color Picker**
+for an element with one editable, unbound `Color` property or a shape with
+an inline color such as `fill=rgb(22, 133, 145)`. Check the label, adjust
+the color and choose **Apply Color** to save an RGB or RGBA literal. Cancel
+or close the picker to discard the draft. Reopen it if the selection changes.
+Edit gradients, formulas and explicit [fill lists](drawing-styling.md)
+directly in the template.
+
+To make a
+[geometric mask](compositing-effects.md#shape-content-with-a-mask), select
+the content first and the shape second. For example, select a rectangle,
+then Shift-click a star path. Choose **Mask Selection**, check the two roles
+and swap them if needed. **Apply Mask** wraps both elements in one full-size
+`Mask` and selects the wrapper after the preview reloads. **Undo** restores
+the original source and selection if the file still matches the saved edit.
+
+This operation needs a development build that already includes the standard
+`Mask` component. Choose two separately authored siblings with only whitespace
+between them in the template. They can be at the template root or nested
+inside standard Groups and Frames with explicit inline width and height.
+For auto layouts, repeated items or more complex subtrees, edit the template
+directly.
+
+For an editor that writes a template directly, the development server can
+record one external change for **Undo**. Take a
+[`Checkpoint`](api/internal/pax-message/authoring.md) for the component and
+its current source stamp first. After one compatible reload, send
+`RecordExternal` with the ticket and the full Git blob IDs reported by the
+editing tool for the original and updated contents. This records an inverse
+without writing the file a second time. If either version differs, the
+ticket expires, or another edit intervenes, review the source directly.
+The server keeps up to four checkpoints for four minutes each, for
+project-owned `.pax` files of up to 1 MiB. It does not lock out other writers.
+
 In the GPU preview of Increment Cube, click the cube once in **Play** and
 switch to **Design**. Double-click the cube to enter `IncrementCube`. Clicking
 the number selects the face's `Text` element. Choose `#cube` in **Layers** to
@@ -110,9 +152,10 @@ Command-click normally offsets the copy slightly. If a formula controls
 either position, Portal keeps the binding and the copy can cover the
 original. Use **Layers** to select between them.
 
-This edits one template element at a time. Use the property cell to change a
-formula. A drag leaves the binding intact. If the file changes during a drag,
-Portal cancels the gesture so you can retry against the updated preview.
+Drag handles and property cells edit one template element at a time.
+Use the property cell to change a formula. A drag leaves the binding intact.
+If the file changes during a drag, Portal cancels the gesture so you can
+retry against the updated preview.
 Moving within a Stacker keeps the element in its current cell. Use the
 inspector for elements with an additional `transform` chain or perspective.
 

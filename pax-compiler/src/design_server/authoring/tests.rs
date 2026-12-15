@@ -2,12 +2,19 @@ use super::*;
 use crate::design_server::{tests::watcher_manifest, HotReloadMode};
 use pax_manifest::{PropertyDefinition, TypeDefinition, TypeId};
 
-fn fixture(root: &Path, original: &str) -> (web::Data<AppState>, PathBuf) {
+pub(super) fn fixture(root: &Path, original: &str) -> (web::Data<AppState>, PathBuf) {
+    fixture_with_manifest(root, original, watcher_manifest())
+}
+
+fn fixture_with_manifest(
+    root: &Path,
+    original: &str,
+    mut manifest: PaxManifest,
+) -> (web::Data<AppState>, PathBuf) {
     let file = root.join("src/lib.pax");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, original).unwrap();
     fs::write(root.join("Cargo.toml"), "[package.metadata.pax.inspector.Group]\neffect=true\n[package.metadata.pax.inspector.Group.properties]\ndensity={min=0.25,max=3.0,step=0.05}\n").unwrap();
-    let mut manifest = watcher_manifest();
     let owner = manifest.main_component_type_id.clone();
     let group = TypeId::build_singleton("Group", Some("Group"));
     for (id, name) in [(owner.clone(), "outer_amp"), (group, "density")] {
@@ -66,7 +73,7 @@ fn target(state: &AppState) -> Target {
         },
     }
 }
-fn commit(state: &web::Data<AppState>, id: &str, raw: &str) -> Request {
+pub(super) fn commit(state: &web::Data<AppState>, id: &str, raw: &str) -> Request {
     change(
         state,
         id,
@@ -183,7 +190,7 @@ fn transform_commits_one_revision_and_undo_preserves_source_bytes() {
         gesture(&[("x", "25%")], false),
     );
     assert!(matches!(transact(&state, unchanged).unwrap(),
-        Reply::Saved { edit: None, selection: Some(selected) } if selected == target(&state)));
+        Reply::Saved { edit: None, selection: Some(selected), restored: None } if selected == target(&state)));
     assert_eq!(target(&state).stamp.version, 0);
     let request = change(
         &state,
@@ -413,7 +420,7 @@ fn setting_retries_formula_undo_and_concurrent_source_edits() {
         fs::read_to_string(&path).unwrap(),
         original.replace("1.2", "{outer_amp}")
     );
-    transact(
+    let undo = transact(
         &state,
         Request::Undo {
             id: "undo-formula".into(),
@@ -421,6 +428,11 @@ fn setting_retries_formula_undo_and_concurrent_source_edits() {
         },
     )
     .unwrap();
+    assert!(matches!(undo, Reply::Saved {
+        selection: None,
+        restored: Some(stamp),
+        ..
+    } if stamp == target(&state).stamp));
     transact(
         &state,
         Request::Undo {
@@ -462,6 +474,256 @@ fn a_wrapper_preserves_a_subtree_and_undo_refuses_an_external_edit() {
     .unwrap_err()
     .contains("after this edit"));
     assert_eq!(fs::read_to_string(path).unwrap(), external);
+}
+
+fn mask_manifest() -> PaxManifest {
+    let mut manifest = watcher_manifest();
+    for (kind, instance) in [
+        ("Mask", "pax_std::core::mask::MaskInstance"),
+        ("Frame", "pax_std::core::frame::FrameInstance"),
+        ("Group", "pax_std::core::group::GroupInstance"),
+        (
+            "Rectangle",
+            "pax_std::drawing::rectangle::RectangleInstance",
+        ),
+        ("Path", "pax_std::drawing::path::PathInstance"),
+    ] {
+        let id = TypeId::build_singleton(kind, Some(kind));
+        manifest.components.insert(
+            id.clone(),
+            pax_manifest::parsing::assemble_primitive_definition(
+                "pax_std",
+                instance.into(),
+                id,
+                None,
+            ),
+        );
+    }
+    manifest
+}
+
+fn named_target(state: &AppState, name: &str) -> Target {
+    let (_, manifest) = state
+        .revisions
+        .lock()
+        .unwrap()
+        .active_manifest_snapshot()
+        .unwrap();
+    let template = manifest.components[&manifest.main_component_type_id]
+        .template
+        .as_ref()
+        .unwrap();
+    template
+        .get_ids()
+        .into_iter()
+        .find_map(|id| {
+            let node = template.get_node(id)?;
+            (node.selector_info.id.as_ref()?.token_value == name).then(|| Target {
+                node: id.as_usize(),
+                kind: node.type_id.get_pascal_identifier().unwrap(),
+                ..target(state)
+            })
+        })
+        .unwrap()
+}
+
+#[test]
+fn mask_reorders_the_pair_in_one_edit_and_undo_restores_source_and_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let prefix = "<Frame width=100% height=100%>\r\n    <Group/>\r\n    ";
+    let star = "<Path id=star class=\"cutout\" rotate=30deg/>";
+    let strip = "<Group id=strip density={self.outer_amp}><Rectangle x=20%/><!-- Été --></Group>";
+    let suffix = "\r\n    <Rectangle/>\r\n</Frame>\r\n@settings { #strip { x: 40px } .cutout { width: 48px } }\r\n";
+    let original = format!("{prefix}{star}\r\n    {strip}{suffix}");
+    let (state, file) = fixture_with_manifest(dir.path(), &original, mask_manifest());
+    let content = named_target(&state, "strip");
+    let mask = named_target(&state, "star");
+    let request = change(&state, "apply-mask", content, Change::Mask { mask });
+    let selection = saved_selection(&state, request.clone());
+    assert_eq!(selection.kind, "Mask");
+    assert_eq!(selection.stamp.version, 1);
+    assert_eq!(saved_selection(&state, request), selection);
+    assert!(transact(&state, Request::Describe { target: selection }).is_ok());
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        format!("{prefix}<Mask width=100% height=100%>\r\n        {strip}\r\n        {star}\r\n    </Mask>{suffix}")
+    );
+    let undo = Request::Undo {
+        id: "undo".into(),
+        edit: "apply-mask".into(),
+    };
+    let Reply::Saved {
+        restored: Some(stamp),
+        ..
+    } = transact(&state, undo).unwrap()
+    else {
+        panic!("undo did not identify the restored revision")
+    };
+    assert_eq!(stamp.version, 2);
+    assert_eq!(stamp, target(&state).stamp);
+    assert_eq!(fs::read_to_string(file).unwrap(), original);
+}
+
+#[test]
+fn a_solid_fill_and_its_mask_are_independent_undo_steps() {
+    let dir = tempfile::tempdir().unwrap();
+    let original =
+        "<Path id=star fill=rgb(255, 183, 38)/><Rectangle id=strip fill=rgb(22, 133, 145)/>";
+    let mut manifest = mask_manifest();
+    let rectangle = TypeId::build_singleton("Rectangle", Some("Rectangle"));
+    manifest.type_table.insert(
+        rectangle.clone(),
+        TypeDefinition {
+            type_id: rectangle,
+            inner_iterable_type_id: None,
+            property_definitions: vec![PropertyDefinition {
+                name: "fill".into(),
+                type_id: TypeId::build_vector("pax_engine::api::Fill"),
+                flags: Default::default(),
+            }],
+        },
+    );
+    let (state, file) = fixture_with_manifest(dir.path(), original, manifest);
+    let mask = named_target(&state, "star");
+    let content = named_target(&state, "strip");
+    saved_selection(
+        &state,
+        change(&state, "mask", content, Change::Mask { mask }),
+    );
+    let masked = fs::read_to_string(&file).unwrap();
+    let paint = change(
+        &state,
+        "paint",
+        named_target(&state, "strip"),
+        Change::Set {
+            property: "fill".into(),
+            entry: "rgba(199, 24, 84, 128)".into(),
+        },
+    );
+    transact(&state, paint).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        masked.replace("rgb(22, 133, 145)", "rgba(199, 24, 84, 128)")
+    );
+    for (edit, expected) in [("paint", masked.as_str()), ("mask", original)] {
+        let request = Request::Undo {
+            id: format!("undo-{edit}"),
+            edit: edit.into(),
+        };
+        transact(&state, request).unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), expected);
+    }
+}
+
+#[test]
+fn mask_validates_both_identities_and_refuses_competing_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = "<Rectangle id=strip/> <Path id=star/>";
+    let (state, file) = fixture_with_manifest(dir.path(), original, mask_manifest());
+    let content = named_target(&state, "strip");
+    let mask = named_target(&state, "star");
+    let mut stale = mask.clone();
+    stale.stamp.version += 1;
+    for invalid in [
+        content.clone(),
+        stale,
+        Target {
+            owner: "another".into(),
+            ..mask.clone()
+        },
+        Target {
+            kind: "Ellipse".into(),
+            ..mask.clone()
+        },
+        Target {
+            node: usize::MAX,
+            ..mask.clone()
+        },
+    ] {
+        let request = change(
+            &state,
+            "invalid",
+            content.clone(),
+            Change::Mask { mask: invalid },
+        );
+        assert!(transact(&state, request).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
+        assert_eq!(target(&state).stamp.version, 0);
+    }
+    let request = change(&state, "mask", content, Change::Mask { mask });
+    let external = original.replace("star", "planet");
+    fs::write(&file, &external).unwrap();
+    assert!(transact(&state, request.clone())
+        .unwrap_err()
+        .contains("file changed"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), external);
+    fs::write(&file, original).unwrap();
+    saved_selection(&state, request);
+    let masked = format!("<Mask width=100% height=100%>{original}</Mask>");
+    assert_eq!(fs::read_to_string(&file).unwrap(), masked);
+    let external = masked.replace("star", "planet");
+    fs::write(&file, &external).unwrap();
+    let undo = Request::Undo {
+        id: "undo".into(),
+        edit: "mask".into(),
+    };
+    assert!(transact(&state, undo)
+        .unwrap_err()
+        .contains("after this edit"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), external);
+}
+
+#[test]
+fn mask_rejects_unsafe_layouts_and_ambiguous_source_ranges() {
+    for original in [
+        "<Rectangle id=strip/><Group/><Path id=star/>",
+        "<Rectangle id=strip/><!-- keep me --><Path id=star/>",
+        "<Group id=strip><Path id=star/></Group>",
+        "<Group autosize=true><Rectangle id=strip/><Path id=star/></Group>",
+        "<Mask width=100% height=100%><Rectangle id=strip/><Path id=star/></Mask>",
+        "for i in 0..5 { <Group width=100% height=100%><Rectangle id=strip/><Path id=star/></Group> }",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, file) = fixture_with_manifest(dir.path(), original, mask_manifest());
+        let content = named_target(&state, "strip");
+        let mask = named_target(&state, "star");
+        let request = change(&state, "mask", content, Change::Mask { mask });
+        assert!(transact(&state, request).is_err(), "{original}");
+        assert_eq!(fs::read_to_string(file).unwrap(), original);
+        assert_eq!(target(&state).stamp.version, 0);
+    }
+}
+
+#[test]
+fn mask_requires_the_compiled_standard_primitive() {
+    use pax_manifest::defaults::{DefaultOwner, DefaultSource};
+
+    let dir = tempfile::tempdir().unwrap();
+    let original = "<Group id=strip/><Group id=star/>";
+    let mut shadowed = mask_manifest();
+    let owner = shadowed
+        .components
+        .get_mut(&shadowed.main_component_type_id)
+        .unwrap();
+    owner.default_source = Some(DefaultSource {
+        owner: DefaultOwner::Template,
+        path: "src/lib.pax".into(),
+        fields: Default::default(),
+        tags: BTreeMap::from([(
+            "Mask".into(),
+            TypeId::build_singleton("Group", Some("Group")),
+        )]),
+    });
+    for manifest in [watcher_manifest(), shadowed] {
+        let (state, file) = fixture_with_manifest(dir.path(), original, manifest);
+        let content = named_target(&state, "strip");
+        let mask = named_target(&state, "star");
+        let request = change(&state, "mask", content, Change::Mask { mask });
+        assert!(transact(&state, request)
+            .unwrap_err()
+            .contains("standard Mask"));
+        assert_eq!(fs::read_to_string(file).unwrap(), original);
+    }
 }
 
 #[test]

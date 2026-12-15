@@ -7,6 +7,95 @@ import FlexBuffers
 #if os(macOS)
 final class NativeSceneTests: XCTestCase {
     @MainActor
+    func testRemovingFocusedControlsRestoresCanvasOnlyWhenTheWindowHasNoNewResponder() throws {
+        let state = PaxNativeHostState()
+        let rect = CGRect(x: 0, y: 0, width: 400, height: 200)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let canvas = PaxKeyboardView(frame: rect)
+        let scene = NSHostingView(rootView: NativeRenderingLayer(state: state))
+        scene.frame = rect
+        window.contentView = canvas
+        canvas.addSubview(scene)
+        var requests = 0
+        state.dispatcher.requestKeyboardFocus = {
+            requests += 1
+            canvas.focusForKeyboardInput()
+        }
+        defer { state.dispatcher.requestKeyboardFocus = nil }
+        func descendants(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(descendants) }
+        func flush() {
+            scene.layoutSubtreeIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+            scene.layoutSubtreeIfNeeded()
+        }
+        flush()
+        canvas.focusForKeyboardInput()
+        let frame = FrameElement.makeDefault(id: 1, parentFrame: nil)
+        frame.size_x = 300
+        frame.size_y = 80
+        let field = TextboxElement.makeDefault(id: 2, parentFrame: 1, renderLayerId: 0)
+        field.size_x = 170
+        field.size_y = 32
+        field.focusOnMount = true
+        field.text = "Edit me"
+        let slider = SliderElement.makeDefault(id: 3, parentFrame: nil, renderLayerId: 0)
+        slider.size_x = 150
+        slider.size_y = 24
+        state.frameElements.add(element: frame)
+        state.textboxElements.add(element: field)
+        state.sliderElements.add(element: slider)
+        state.invalidation.invalidate()
+        flush()
+        let editor = try XCTUnwrap(window.firstResponder as? PaxTextboxTextView)
+        editor.setMarkedText("編", selectedRange: NSRange(location: 1, length: 0),
+                             replacementRange: NSRange(location: 2, length: 3))
+        XCTAssertTrue(editor.hasMarkedText())
+        let selection = editor.selectedRange()
+        let marked = editor.markedRange()
+        state.sliderElements.remove(id: 3)
+        state.invalidation.invalidate()
+        flush()
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.selectedRange(), selection)
+        XCTAssertEqual(editor.markedRange(), marked)
+        XCTAssertEqual(requests, 0)
+        editor.unmarkText()
+
+        let replacement = TextboxElement.makeDefault(id: 4, parentFrame: 1, renderLayerId: 0)
+        replacement.size_x = 170
+        replacement.size_y = 32
+        replacement.focusOnMount = true
+        state.textboxElements.remove(id: 2)
+        state.textboxElements.add(element: replacement)
+        state.invalidation.invalidate()
+        flush()
+        let nextEditor = try XCTUnwrap(window.firstResponder as? PaxTextboxTextView)
+        XCTAssertFalse(nextEditor === editor)
+        XCTAssertEqual(requests, 0, "A replacement field takes priority over the canvas")
+
+        state.frameElements.remove(id: 1)
+        state.textboxElements.remove(id: 4)
+        state.invalidation.invalidate()
+        flush()
+        XCTAssertTrue(window.firstResponder === canvas)
+        XCTAssertEqual(requests, 1)
+
+        state.sliderElements.add(element: slider)
+        state.invalidation.invalidate()
+        flush()
+        let control = try XCTUnwrap(descendants(scene).compactMap { $0 as? NSSlider }.first)
+        XCTAssertTrue(window.makeFirstResponder(control))
+        XCTAssertTrue(window.firstResponder === control)
+        state.sliderElements.remove(id: 3)
+        state.invalidation.invalidate()
+        flush()
+        XCTAssertTrue(window.firstResponder === canvas)
+        XCTAssertEqual(requests, 2)
+    }
+
+    @MainActor
     func testSameTextboxIdRoutesToTheOwningMountAfterSiblingTeardown() throws {
         func textbox(in state: PaxNativeHostState, text: String) -> (NSWindow, NSTextField)? {
             let model = TextboxElement.makeDefault(id: 7, parentFrame: nil, renderLayerId: 0)

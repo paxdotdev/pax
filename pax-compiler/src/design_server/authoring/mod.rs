@@ -1,4 +1,5 @@
-//! Revision-checked transactions on an authored template instance.
+//! Revision-checked transactions on authored template instances.
+mod external;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,7 @@ use tempfile::NamedTempFile;
 pub(super) struct Authoring {
     pub(super) key: String,
     history: VecDeque<Record>,
+    checkpoints: VecDeque<external::Checkpoint>,
 }
 struct Record {
     id: String,
@@ -28,6 +30,25 @@ struct Record {
 }
 
 impl Authoring {
+    fn record(
+        &mut self,
+        id: String,
+        request_hash: String,
+        reply: Reply,
+        inverse: Option<(PathBuf, String, Patch)>,
+    ) -> Reply {
+        if self.history.len() >= 128 {
+            self.history.pop_front();
+        }
+        self.history.push_back(Record {
+            id,
+            request_hash,
+            reply: reply.clone(),
+            inverse,
+        });
+        reply
+    }
+
     pub fn publish(
         &mut self,
         registry: &Path,
@@ -120,16 +141,20 @@ pub(super) fn hints(project: &Path) -> Result<BTreeMap<String, ComponentHints>, 
     Ok(entries)
 }
 
-// Inserting an ancestor of the containing component would make mounting recurse.
-fn can_wrap(manifest: &PaxManifest, owner: &pax_manifest::TypeId, effect: &str) -> bool {
+fn unique_component<'a>(manifest: &'a PaxManifest, name: &str) -> Option<&'a pax_manifest::TypeId> {
     let mut ids = manifest
         .components
         .keys()
-        .filter(|id| id.get_pascal_identifier().as_deref() == Some(effect));
-    let Some(id) = ids.next() else { return false };
-    if ids.next().is_some() {
+        .filter(|id| id.get_pascal_identifier().as_deref() == Some(name));
+    let id = ids.next()?;
+    ids.next().is_none().then_some(id)
+}
+
+// Inserting an ancestor of the containing component would make mounting recurse.
+fn can_wrap(manifest: &PaxManifest, owner: &pax_manifest::TypeId, effect: &str) -> bool {
+    let Some(id) = unique_component(manifest, effect) else {
         return false;
-    }
+    };
     let mut pending = vec![id];
     let mut seen = HashSet::new();
     while let Some(id) = pending.pop() {
@@ -156,29 +181,38 @@ struct Document<'a> {
     template: &'a ComponentTemplate,
     kind: &'a pax_manifest::TypeId,
 }
+
+fn template_source<'a>(
+    project: &Path,
+    manifest: &'a PaxManifest,
+    name: &str,
+) -> Result<(&'a pax_manifest::TypeId, &'a ComponentTemplate, PathBuf), String> {
+    let (owner, template) = manifest
+        .components
+        .iter()
+        .find(|(id, _)| id.to_string() == name)
+        .and_then(|(id, c)| Some((id, c.template.as_ref()?)))
+        .ok_or("The containing component has changed.")?;
+    let source = template
+        .get_file_path()
+        .ok_or("This component has no editable .pax template.")?;
+    let path = super::resolve_restored_pax_source_path(project, &source);
+    Ok((owner, template, path))
+}
+
 fn document<'a>(
     project: &Path,
     manifest: &'a PaxManifest,
     target: &Target,
 ) -> Result<Document<'a>, String> {
-    let (owner, template) = manifest
-        .components
-        .iter()
-        .find(|(id, _)| id.to_string() == target.owner)
-        .and_then(|(id, c)| Some((id, c.template.as_ref()?)))
-        .ok_or("The containing component has changed.")?;
+    let (owner, template, path) = template_source(project, manifest, &target.owner)?;
     let def = template
         .get_node(&TemplateNodeId::build(target.node))
         .ok_or("The selected instance has changed.")?;
     if def.type_id.get_pascal_identifier().as_deref() != Some(&target.kind) {
         return Err("The selected instance has changed.".into());
     }
-    let source = template
-        .get_file_path()
-        .ok_or("This component has no editable .pax template.")?;
-    let path = super::resolve_restored_pax_source_path(project, &source)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
+    let path = path.canonicalize().map_err(|e| e.to_string())?;
     if !path.starts_with(project) || path.extension().and_then(|e| e.to_str()) != Some("pax") {
         return Err("This template belongs to a dependency. Open its project to edit it.".into());
     }
@@ -197,25 +231,38 @@ fn document<'a>(
 fn checked_template(
     project: &Path,
     manifest: &PaxManifest,
-    doc: &Document<'_>,
+    owner: &pax_manifest::TypeId,
+    path: &Path,
+    text: &str,
 ) -> Result<ComponentTemplate, String> {
-    let path = doc.path.to_str().ok_or("Unsupported source path")?;
-    let update = websocket::parse_pax_source_update(manifest, path, &doc.text, project)?;
+    let path = path.to_str().ok_or("Unsupported source path")?;
+    let update = websocket::parse_pax_source_update(manifest, path, text, project)?;
     let normalized = |component: &pax_manifest::ComponentDefinition| {
-        let mut template = pax_manifest::program_ir::ProgramComponent::from(component)
+        let mut component = pax_manifest::program_ir::ProgramComponent::from(component);
+        let template = component
             .template
+            .as_mut()
             .ok_or("Missing component template")?;
         // Program IR strips token positions but retains the tag locations.
         // Formatting alone can shift those, so edit using the fresh parse.
         for node in template.get_nodes_mut() {
             node.selector_info.source_location = None;
         }
-        serde_json::to_value(template).map_err(|e| e.to_string())
+        if component.settings.as_ref().is_some_and(Vec::is_empty) {
+            component.settings = None;
+        }
+        serde_json::to_value(component).map_err(|e| e.to_string())
     };
-    let mounted = &manifest.components[doc.owner];
+    let mounted = &manifest.components[owner];
     let mut disk = mounted.clone();
+    // An external edit may affect only a selector, timeline or default.
+    // Comparing the node tree alone would miss a pending change to those.
     disk.template = Some(update.new_template);
-    if normalized(mounted)? != normalized(&disk)? {
+    disk.settings = Some(update.settings_block);
+    disk.timelines = update.timelines;
+    disk.defaults = update.defaults;
+    disk.camera = update.camera;
+    if update.type_id != *owner || normalized(mounted)? != normalized(&disk)? {
         return Err(
             "The file changed before the preview reloaded. Select the instance again.".into(),
         );
@@ -376,6 +423,87 @@ fn transform(
     tag.transform(edits, duplicate)
 }
 
+fn mask_nodes(
+    manifest: &PaxManifest,
+    doc: &Document,
+    template: &ComponentTemplate,
+    content: &Target,
+    tag: &source::Tag,
+    mask: &Target,
+) -> Result<Patch, String> {
+    if content.owner != mask.owner || content.stamp != mask.stamp {
+        return Err("Select both mask elements in the same component and revision.".into());
+    }
+    if content.node == mask.node {
+        return Err("Mask needs two distinct authored elements.".into());
+    }
+    let mask_id = TemplateNodeId::build(mask.node);
+    let node = template
+        .get_node(&mask_id)
+        .filter(|n| n.type_id.get_pascal_identifier().as_deref() == Some(&mask.kind))
+        .ok_or("The mask source has changed. Select it again.")?;
+    let location = node
+        .selector_info
+        .source_location
+        .as_ref()
+        .ok_or("The mask source has no authored position.")?;
+    if !manifest.components.contains_key(doc.kind)
+        || !manifest.components.contains_key(&node.type_id)
+    {
+        return Err("Both mask elements must be compiled components.".into());
+    }
+
+    // A full-size identity wrapper preserves the existing child layout space.
+    // Do not change cell counts, slotted content or measurement in auto layouts.
+    let mut parent = template.get_parent(&mask_id);
+    if parent != template.get_parent(&TemplateNodeId::build(content.node)) {
+        return Err("Mask needs two siblings under the same parent.".into());
+    }
+    while let Some(id) = parent {
+        let ancestor = template
+            .get_node(&id)
+            .ok_or("The mask parent has changed.")?;
+        let primitive = manifest
+            .components
+            .get(&ancestor.type_id)
+            .and_then(|component| component.primitive_instance_import_path.as_deref());
+        let sized = ["width", "height"].iter().all(|&name| {
+            ancestor.settings.iter().flatten().any(|setting| {
+                matches!(setting, pax_manifest::SettingElement::Setting(key, _) if key.token_value == name)
+            })
+        });
+        if !sized
+            || !matches!(
+                primitive,
+                Some("pax_std::core::group::GroupInstance" | "pax_std::core::frame::FrameInstance")
+            )
+        {
+            return Err("Mask needs siblings at the template root or inside Groups or Frames with explicit width and height.".into());
+        }
+        parent = template.get_parent(&id);
+    }
+
+    // Match the design server's per-template tag resolution. An application
+    // may have used the name Mask for a different component or alias.
+    let aliases = manifest.components[doc.owner]
+        .default_source
+        .as_ref()
+        .map(|source| &source.tags);
+    let mask_type = aliases
+        .and_then(|names| names.get("Mask"))
+        .or_else(|| unique_component(manifest, "Mask"));
+    if mask_type
+        .and_then(|id| manifest.components.get(id))
+        .and_then(|component| component.primitive_instance_import_path.as_deref())
+        != Some("pax_std::core::mask::MaskInstance")
+    {
+        return Err("The standard Mask must be available in this template. Include Mask in the project and rebuild.".into());
+    }
+    tag.mask(location, |name| {
+        name == mask.kind || aliases.and_then(|names| names.get(name)) == Some(&node.type_id)
+    })
+}
+
 // Use the new parser's node identity. Template IDs are local to one template
 // and the source may contain several indistinguishable siblings.
 fn selection_at(
@@ -469,9 +597,12 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
     // The same barrier serializes classic source updates, filesystem watching and revision activation.
     let _barrier = state.source_update_lock.lock().unwrap();
     let mut ledger = state.authoring.lock().unwrap();
+    ledger.checkpoints.retain(external::Checkpoint::fresh);
     let id = match &request {
-        Request::Commit { id, .. } | Request::Undo { id, .. } => Some(id.clone()),
-        Request::Describe { .. } => None,
+        Request::Commit { id, .. }
+        | Request::Undo { id, .. }
+        | Request::RecordExternal { id, .. } => Some(id.clone()),
+        Request::Describe { .. } | Request::Checkpoint { .. } => None,
     };
     let hash = fingerprint(&serde_json::to_string(&request).map_err(|e| e.to_string())?);
     if let Some(id) = &id {
@@ -498,6 +629,33 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
         .active_manifest_snapshot()
         .ok_or("The project manifest is not ready.")?;
     let (path, text, patch) = match &request {
+        Request::Checkpoint {
+            owner,
+            stamp: expected,
+        } => {
+            if stamp.logic_revision_id != expected.logic
+                || stamp.template_version != expected.version
+            {
+                return Err("The project has a newer revision. Refresh the preview first.".into());
+            }
+            let generation = state.revisions.lock().unwrap().mutation_generation();
+            return ledger.checkpoint(&root, &manifest, owner, expected, generation);
+        }
+        Request::RecordExternal {
+            id,
+            ticket,
+            before,
+            after,
+        } => {
+            let inverse =
+                ledger.external_inverse(state, &root, &manifest, ticket, before, after)?;
+            let reply = Reply::Saved {
+                edit: Some(id.clone()),
+                selection: None,
+                restored: None,
+            };
+            return Ok(ledger.record(id.clone(), hash, reply, Some(inverse)));
+        }
         Request::Describe { target } | Request::Commit { target, .. } => {
             if stamp.logic_revision_id != target.stamp.logic
                 || stamp.template_version != target.stamp.version
@@ -514,7 +672,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                     );
                 }
             }
-            let template = checked_template(&root, &manifest, &doc)?;
+            let template = checked_template(&root, &manifest, doc.owner, &doc.path, &doc.text)?;
             let node = template
                 .get_node(&TemplateNodeId::build(target.node))
                 .ok_or("The selected instance has changed.")?;
@@ -605,6 +763,9 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                     }
                     Patch::single(tag.wrap(&doc.text, effect))
                 }
+                Change::Mask { mask } => {
+                    mask_nodes(&manifest, &doc, &template, target, &tag, mask)?
+                }
                 Change::Transform {
                     settings,
                     duplicate,
@@ -619,6 +780,9 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
                 .find(|r| &r.id == previous)
                 .and_then(|r| r.inverse.as_ref())
                 .ok_or("This edit is no longer available to undo.")?;
+            if external::template_path(&root, path)? != *path {
+                return Err("The template path changed after this edit.".into());
+            }
             let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
             if fingerprint(&text) != *version {
                 return Err(
@@ -632,6 +796,7 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
     let id = id.expect("mutation has an operation id");
     let changed = next != text;
     let mut selection = None;
+    let mut restored = None;
     let inverse = if changed {
         let path_str = path.to_str().ok_or("Unsupported source path")?;
         let update = websocket::parse_pax_source_update(&manifest, path_str, &next, &root)?;
@@ -657,7 +822,9 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
             let generation = revisions.record_pax_source(path_str.to_owned(), next.clone());
             let committed =
                 revisions.commit_template_update(&stamp, Some((path_str, generation)), update)?;
-            if fs::read(&path).map_err(|e| e.to_string())? != text.as_bytes() {
+            if external::template_path(&root, &path)? != path
+                || fs::read(&path).map_err(|e| e.to_string())? != text.as_bytes()
+            {
                 return Err("The file changed during the edit. Select the instance again.".into());
             }
             state.expect_watcher_write(&path, &next);
@@ -667,14 +834,18 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
             }
             Ok(committed)
         })?;
+        let stamp = authoring::SourceStamp {
+            logic: committed.revision.logic_revision_id,
+            version: committed.revision.template_version,
+        };
+        if matches!(request, Request::Undo { .. }) {
+            restored = Some(stamp.clone());
+        }
         selection = selected.map(|(node, kind)| Target {
             owner: committed.type_id.to_string(),
             node,
             kind,
-            stamp: authoring::SourceStamp {
-                logic: committed.revision.logic_revision_id,
-                version: committed.revision.template_version,
-            },
+            stamp,
         });
         Some((path, fingerprint(&next), reverse))
     } else {
@@ -697,15 +868,11 @@ fn transact(state: &web::Data<AppState>, request: Request) -> Result<Reply, Stri
     let reply = Reply::Saved {
         edit: can_undo.then(|| id.clone()),
         selection,
+        restored,
     };
-    if ledger.history.len() >= 128 {
-        ledger.history.pop_front();
+    if changed {
+        // A server-authored change cannot also be an external edit.
+        ledger.checkpoints.clear();
     }
-    ledger.history.push_back(Record {
-        id,
-        request_hash: hash,
-        reply: reply.clone(),
-        inverse: if can_undo { inverse } else { None },
-    });
-    Ok(reply)
+    Ok(ledger.record(id, hash, reply, if can_undo { inverse } else { None }))
 }

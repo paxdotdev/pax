@@ -481,7 +481,7 @@ fn read_json_if_exists<T: for<'de> Deserialize<'de>>(path: &Path) -> Result<Opti
     Ok(Some(serde_json::from_slice(&fs::read(path)?)?))
 }
 
-fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Report> {
+pub(crate) fn atomic_write_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Report> {
     let bytes = serde_json::to_vec_pretty(value)?;
     let tmp_path = path.with_extension("tmp");
     if let Some(parent) = path.parent() {

@@ -3238,10 +3238,9 @@ fn write_dev_json_response<T: serde::Serialize>(
     response: &T,
 ) -> std::io::Result<()> {
     let response_dir = session_response_dir(dev_session).map_err(report_to_io)?;
-    fs::create_dir_all(&response_dir)?;
     let response_path = response_dir.join(format!("{request_id}.json"));
-    let response_bytes = serde_json::to_vec_pretty(response).map_err(json_error_to_io)?;
-    fs::write(response_path, response_bytes)
+    // The CLI treats the first successful read as a complete response.
+    dev_session::atomic_write_json(&response_path, response).map_err(report_to_io)
 }
 
 fn write_dev_error_response(
@@ -3262,10 +3261,6 @@ fn write_dev_error_response(
 
 fn image_error_to_io(err: image::ImageError) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::Other, err)
-}
-
-fn json_error_to_io(err: serde_json::Error) -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidData, err)
 }
 
 fn report_to_io(err: color_eyre::eyre::Report) -> std::io::Error {

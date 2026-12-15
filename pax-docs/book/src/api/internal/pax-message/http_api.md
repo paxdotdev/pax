@@ -99,8 +99,8 @@ Supported Pax build or run targets.
 Closed set of telemetry events accepted by the launch API.
 
 #### Variants
-##### `CommandOutcome` { `command`: [`CommandFamily`](../../../api/internal/pax-message/http_api.md#commandfamily), `target`: `Option`<[`Target`](../../../api/pax-std/core/link.md#target)>, `outcome`: [`CommandOutcome`](../../../api/internal/pax-message/http_api.md#commandoutcome) }
-##### `RunReady` { `target`: [`Target`](../../../api/pax-std/core/link.md#target) }
+##### `CommandOutcome` `{` `command`: [`CommandFamily`](../../../api/internal/pax-message/http_api.md#commandfamily), `target`: `Option`<[`Target`](../../../api/internal/pax-message/http_api.md#target)>, `outcome`: [`CommandOutcome`](../../../api/internal/pax-message/http_api.md#commandoutcome) `}`
+##### `RunReady` `{` `target`: [`Target`](../../../api/internal/pax-message/http_api.md#target) `}`
 ## Constants
 ### `CLI_LATEST_RELEASE_PATH`
 Path for querying the latest published `pax-cli` release.

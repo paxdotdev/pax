@@ -744,15 +744,15 @@ diagnostics call it only at their reporting cadence. It is not GPU residency.
 Fill style for a tessellated vector path.
 
 #### Variants
-##### `Mesh` { `rows`: `Vec`<`Vec`<([`f32`; 2], [`Color`](../../../api/pax-runtime-api/color.md#color))>>, `pos`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d), `main_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `off_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d) }
+##### `Mesh` `{` `rows`: `Vec`<`Vec`<([`f32`; 2], [`Color`](../../../api/internal/pax-gpu/render_context.md#color))>>, `pos`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d), `main_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `off_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d) `}`
 Row-connected mesh in normalized paint coordinates. The axes map that domain to scene
 coordinates; row order fixes connectivity independently of each anchor's x/y position.
 
-##### `Blend`(`Vec`<([`Fill`](../../../api/pax-runtime-api/drawing.md#fill), `f32`)>)
+##### `Blend`(`Vec`<([`Fill`](../../../api/internal/pax-gpu/render_context.md#fill), `f32`)>)
 Weighted premultiplied paint mixture, sampled before compositing.
 
-##### `Solid`([`Color`](../../../api/pax-runtime-api/color.md#color))
-##### `Gradient` { `gradient_type`: [`GradientType`](../../../api/internal/pax-gpu/render_context.md#gradienttype), `pos`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d), `main_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `off_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `stops`: `Vec`<[`GradientStop`](../../../api/pax-runtime-api/drawing.md#gradientstop)> }
+##### `Solid`([`Color`](../../../api/internal/pax-gpu/render_context.md#color))
+##### `Gradient` `{` `gradient_type`: [`GradientType`](../../../api/internal/pax-gpu/render_context.md#gradienttype), `pos`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d), `main_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `off_axis`: [`Vector2D`](../../../api/internal/pax-gpu/index.md#vector2d), `stops`: `Vec`<[`GradientStop`](../../../api/internal/pax-gpu/render_context.md#gradientstop)> `}`
 ---
 
 ### `GradientType`
@@ -760,7 +760,7 @@ Shape of a GPU gradient fill.
 
 #### Variants
 ##### `Linear`
-##### `Radial` { `focal_point`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d) }
+##### `Radial` `{` `focal_point`: [`Point2D`](../../../api/internal/pax-gpu/index.md#point2d) `}`
 Unit outer circle centered at `pos`, mapped by `main_axis`/`off_axis`.
 Stops are normalized (0..1); the focal point is in that unit circle's space.
 

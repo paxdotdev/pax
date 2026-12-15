@@ -1,4 +1,4 @@
-//! Project design-server transactions for settings authored on a template instance.
+//! Project design-server transactions for authored template instances.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -25,11 +25,17 @@ pub struct SourceStamp {
     pub version: u64,
 }
 
+/// An authored element identified within one mounted template revision.
+/// Repeated occurrences of the same tag share this identity.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Target {
+    /// Component that owns the template.
     pub owner: String,
+    /// Template-local node ID, distinct from a runtime occurrence ID.
     pub node: usize,
+    /// Expected component name at the authored location.
     pub kind: String,
+    /// Logic and template versions observed when resolving this target.
     pub stamp: SourceStamp,
 }
 
@@ -73,8 +79,19 @@ pub enum Change {
         settings: BTreeMap<String, String>,
         duplicate: bool,
     },
+    /// Wrap two adjacent siblings in a full-size geometric `Mask`. The commit
+    /// target supplies the content and `mask` supplies the second child,
+    /// independent of their original stacking order. Both targets must be
+    /// distinct and share the same template owner and source stamp.
+    ///
+    /// Requires the compiled standard Mask and a pair separated only by
+    /// whitespace at the template root or within standard Groups and Frames
+    /// with explicit inline width and height.
+    Mask { mask: Target },
 }
 
+/// Describe the target to obtain its file version, then commit against that
+/// version. Give each new operation a fresh ID and reuse it only for retries.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Request {
@@ -91,11 +108,33 @@ pub enum Request {
         id: String,
         edit: String,
     },
+    /// Before an external edit, retain a short-lived snapshot of the component's
+    /// project-owned .pax source. The owner can identify an empty template.
+    Checkpoint {
+        owner: String,
+        stamp: SourceStamp,
+    },
+    /// Register undo for one external edit after its source reloads. Supply
+    /// the full Git blob SHA-1 IDs reported before and after the same edit.
+    /// This request never writes the file or triggers another reload.
+    RecordExternal {
+        id: String,
+        ticket: String,
+        before: String,
+        after: String,
+    },
 }
 
+/// Source transaction result. A successful save can precede activation in
+/// the guest. Wait for the returned stamp before restoring a selection.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "result", rename_all = "snake_case")]
 pub enum Reply {
+    /// Opaque single-use ticket and canonical absolute path of its template.
+    Checkpoint {
+        ticket: String,
+        path: String,
+    },
     Described {
         source_version: String,
         /// Exact inline settings on this tag, before evaluating bindings.
@@ -111,11 +150,19 @@ pub enum Reply {
         /// Wrappers that can be added to this source element.
         effects: Vec<String>,
     },
+    /// A changed file yields an edit ID for undo. After a structural edit
+    /// `selection` identifies the result. After undo, `restored` identifies
+    /// the revision in which the prior selection can be recovered.
     Saved {
         edit: Option<String>,
-        /// Select the edited instance or its copy once this source revision is live.
+        /// Select the edited instance, its copy or the new Mask once this
+        /// source revision is live.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         selection: Option<Target>,
+        /// On undo, a client with its own pre-edit selection can restore that
+        /// selection once the matching source revision has mounted.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        restored: Option<SourceStamp>,
     },
     Failed {
         message: String,
@@ -127,6 +174,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mask_commit_keeps_both_authored_targets_and_their_roles() {
+        let value = serde_json::json!({
+            "action": "commit", "id": "first", "source_version": "version",
+            "target": {"owner":"Page", "node":3, "kind":"Rectangle", "stamp":{"logic":"L", "version":9}},
+            "change": {"mask":{"mask":{"owner":"Page", "node":1, "kind":"Path", "stamp":{"logic":"L", "version":9}}}}
+        });
+        let request: Request = serde_json::from_value(value.clone()).unwrap();
+        assert!(matches!(&request, Request::Commit {
+            target, change: Change::Mask { mask }, ..
+        } if target.node == 3 && mask.node == 1));
+        assert_eq!(serde_json::to_value(request).unwrap(), value);
+    }
+
+    #[test]
     fn saved_without_a_selection_preserves_the_original_wire_format() {
         let value = serde_json::json!({"result":"saved","edit":"first"});
         let reply: Reply = serde_json::from_value(value.clone()).unwrap();
@@ -134,6 +195,7 @@ mod tests {
             reply,
             Reply::Saved {
                 selection: None,
+                restored: None,
                 ..
             }
         ));

@@ -126,6 +126,7 @@ fn read_public_crates(path: &Path) -> Result<HashSet<String>, Box<dyn std::error
 #[derive(Default)]
 struct LinkResolver {
     targets_by_name: BTreeMap<String, LinkTarget>,
+    rendered: BTreeSet<String>,
 }
 
 struct LinkTarget {
@@ -245,6 +246,7 @@ fn build_link_resolver(
         }
     }
 
+    resolver.rendered = generated_targets;
     Ok(resolver)
 }
 
@@ -276,12 +278,12 @@ fn collect_generated_api_targets(
         collect_modules(index, &root_items, Vec::new(), &mut modules);
         let mut rendered_modules = Vec::new();
         for module in &modules {
-            if let Some(rendered) = build_rendered_module(index, module, &empty_resolver) {
+            if let Some(rendered) = build_rendered_module(index, module, &empty_resolver, "") {
                 rendered_modules.push(rendered);
             }
         }
 
-        let mut root_items_filtered = filter_items(index, &root_items, &empty_resolver);
+        let mut root_items_filtered = filter_items(index, &root_items, &empty_resolver, "");
         root_items_filtered.retain(|item| item.kind != ItemKind::Module);
         let prefix = if public_crates.contains(krate) {
             format!("/api/{krate}")
@@ -380,7 +382,7 @@ fn generate_crate_docs(
     collect_modules(index, &root_items, Vec::new(), &mut modules);
     let mut rendered_modules = Vec::new();
     for module in &modules {
-        if let Some(rendered) = build_rendered_module(index, module, link_resolver) {
+        if let Some(rendered) = build_rendered_module(index, module, link_resolver, path_prefix) {
             rendered_modules.push(rendered);
         }
     }
@@ -389,7 +391,12 @@ fn generate_crate_docs(
     flatten_rendered_modules(&rendered_modules, &mut all_modules);
     all_modules.sort_by(|a, b| module_sort_key_rendered(a).cmp(&module_sort_key_rendered(b)));
 
-    let mut root_items_filtered = filter_items(index, &root_items, link_resolver);
+    let mut root_items_filtered = filter_items(
+        index,
+        &root_items,
+        link_resolver,
+        &format!("/{path_prefix}/index.md"),
+    );
     root_items_filtered.retain(|item| item.kind != ItemKind::Module);
 
     let crate_docs = extract_docs(root_item);
@@ -661,12 +668,16 @@ fn build_rendered_module(
     index: &serde_json::Map<String, Value>,
     module: &ModuleDoc,
     link_resolver: &LinkResolver,
+    path_prefix: &str,
 ) -> Option<ModuleRendered> {
     let path = module.path.clone()?;
-    let items = filter_items(index, &module.items, link_resolver);
+    let (_, rel_path) = path.display_name_and_path();
+    let page = format!("/{path_prefix}/{rel_path}");
+    let items = filter_items(index, &module.items, link_resolver, &page);
     let mut submodules = Vec::new();
     for submodule in &module.submodules {
-        if let Some(rendered) = build_rendered_module(index, submodule, link_resolver) {
+        if let Some(rendered) = build_rendered_module(index, submodule, link_resolver, path_prefix)
+        {
             submodules.push(rendered);
         }
     }
@@ -714,7 +725,13 @@ fn filter_items(
     index: &serde_json::Map<String, Value>,
     item_ids: &[String],
     link_resolver: &LinkResolver,
+    page: &str,
 ) -> Vec<ItemDoc> {
+    let enum_links = EnumLinks {
+        global: link_resolver,
+        page,
+        item_ids,
+    };
     let mut items = Vec::new();
     for item_id in item_ids {
         let item = match index.get(item_id) {
@@ -742,7 +759,7 @@ fn filter_items(
             include_undocumented_struct_members,
             link_resolver,
         );
-        let variants = extract_variants(index, item, &kind, link_resolver);
+        let variants = extract_variants(index, item, &kind, &enum_links);
         let impls = extract_impls(index, item, &kind);
         let has_documented_variant = variants.iter().any(|variant| !variant.docs.is_empty());
         if docs.is_empty() && properties.is_empty() && impls.is_empty() && !has_documented_variant {
@@ -834,7 +851,7 @@ fn extract_variants(
     index: &serde_json::Map<String, Value>,
     item: &Value,
     kind: &ItemKind,
-    link_resolver: &LinkResolver,
+    link_resolver: &EnumLinks<'_>,
 ) -> Vec<VariantDoc> {
     if *kind != ItemKind::Enum {
         return Vec::new();
@@ -1231,7 +1248,7 @@ fn self_arg_to_string(ty: &Value) -> Option<String> {
     Some(out)
 }
 
-fn link_type_string(type_name: &str, link_resolver: &LinkResolver) -> String {
+fn link_type_string<'a>(type_name: &str, resolve: impl Fn(&str) -> Option<&'a str>) -> String {
     let mut out = String::new();
     let mut chars = type_name.char_indices().peekable();
     while let Some((idx, ch)) = chars.next() {
@@ -1247,7 +1264,7 @@ fn link_type_string(type_name: &str, link_resolver: &LinkResolver) -> String {
                 }
             }
             let ident = &type_name[start..end];
-            if let Some(target) = link_resolver.target_for_name(ident) {
+            if let Some(target) = resolve(ident) {
                 out.push_str(&format!("[{}]({target})", markdown_code(ident)));
             } else {
                 out.push_str(&markdown_code(ident));
@@ -1272,17 +1289,66 @@ fn markdown_code(text: &str) -> String {
 }
 
 fn field_type_name(field_item: &Value, link_resolver: &LinkResolver) -> Option<String> {
-    field_item
-        .get("inner")
-        .and_then(|inner| inner.get("struct_field"))
-        .map(|ty| link_type_string(&type_to_string(ty), link_resolver))
+    let ty = field_item.get("inner")?.get("struct_field")?;
+    Some(link_type_string(&type_to_string(ty), |name| {
+        link_resolver.target_for_name(name)
+    }))
+}
+
+struct EnumLinks<'a> {
+    global: &'a LinkResolver,
+    page: &'a str,
+    item_ids: &'a [String],
+}
+
+impl EnumLinks<'_> {
+    fn field(&self, item: &Value) -> Option<String> {
+        let ty = item.get("inner")?.get("struct_field")?;
+        Some(link_type_string(&type_to_string(ty), |name| {
+            let local = format!("{}#{}", self.page, mdbook_anchor(name));
+            if let Some(target) = self.global.rendered.get(&local) {
+                let mut ids = BTreeSet::new();
+                resolved_type_ids(ty, name, &mut ids);
+                if ids.len() > 1 {
+                    return None;
+                }
+                if ids
+                    .first()
+                    .is_some_and(|id| self.item_ids.contains(&id.to_string()))
+                {
+                    return Some(target.as_str());
+                }
+            }
+            self.global.target_for_name(name)
+        }))
+    }
+}
+
+// Rustdoc IDs distinguish nested types such as Option<Target> and detect
+// collisions in (Target, other::Target) after display_path strips qualifiers.
+fn resolved_type_ids(ty: &Value, name: &str, ids: &mut BTreeSet<u64>) {
+    if let Some(path) = ty.get("resolved_path") {
+        if path["path"]
+            .as_str()
+            .is_some_and(|p| display_path(p) == name)
+        {
+            ids.extend(path["id"].as_u64());
+        }
+    }
+    match ty {
+        Value::Object(fields) => fields
+            .values()
+            .for_each(|t| resolved_type_ids(t, name, ids)),
+        Value::Array(items) => items.iter().for_each(|t| resolved_type_ids(t, name, ids)),
+        _ => {}
+    }
 }
 
 fn enum_variant_type(
     index: &serde_json::Map<String, Value>,
     variant_item: &Value,
     name: &str,
-    link_resolver: &LinkResolver,
+    link_resolver: &EnumLinks<'_>,
 ) -> Option<String> {
     let kind = variant_item
         .get("inner")
@@ -1298,7 +1364,7 @@ fn enum_variant_type(
             .iter()
             .filter_map(|field_id| field_id.as_i64())
             .filter_map(|field_id| index.get(&field_id.to_string()))
-            .filter_map(|field_item| field_type_name(field_item, link_resolver))
+            .filter_map(|field_item| link_resolver.field(field_item))
             .collect::<Vec<_>>();
         return Some(format!("{}({})", markdown_code(name), fields.join(", ")));
     }
@@ -1312,12 +1378,13 @@ fn enum_variant_type(
             .filter_map(|field_id| index.get(&field_id.to_string()))
             .filter_map(|field_item| {
                 let field_name = item_name(field_item)?;
-                let type_name = field_type_name(field_item, link_resolver)?;
+                let type_name = link_resolver.field(field_item)?;
                 Some(format!("{}: {type_name}", markdown_code(&field_name)))
             })
             .collect::<Vec<_>>();
+        // mdBook treats trailing bare braces as heading attributes, hiding the fields.
         return Some(format!(
-            "{} {{ {} }}",
+            "{} `{{` {} `}}`",
             markdown_code(name),
             fields.join(", ")
         ));
@@ -2246,7 +2313,9 @@ mod tests {
                 &LinkResolver::default(),
             )
             .unwrap();
-            assert!(fs::read_to_string(output).unwrap().contains(&format!("]({expected})")));
+            assert!(fs::read_to_string(output)
+                .unwrap()
+                .contains(&format!("]({expected})")));
         }
     }
 
@@ -2275,6 +2344,61 @@ mod tests {
             assert!(!output.contains("](/api/"));
             assert!(!output.contains("href=\"/api/"));
         }
+    }
+
+    #[test]
+    fn enum_fields_prefer_their_rendered_local_types() {
+        use serde_json::json;
+        let mut global = LinkResolver::default();
+        let page = "/api/internal/editor.md";
+        global.insert("Target".into(), "/api/link.md#target".into(), 0);
+        global.insert("Change".into(), "/api/change.md#change".into(), 1);
+        global.insert("Change".into(), "/api/other.md#change".into(), 1);
+        global
+            .rendered
+            .extend([format!("{page}#target"), format!("{page}#change")]);
+        let links = EnumLinks {
+            global: &global,
+            page,
+            item_ids: &["2".into(), "3".into(), "4".into()],
+        };
+        let field = |ty: Value| {
+            links
+                .field(&json!({"inner": {"struct_field": ty}}))
+                .unwrap()
+        };
+        let local = json!({"resolved_path": {"path": "Target", "id": 2}});
+        let index = serde_json::Map::from_iter([(
+            "8".into(),
+            json!({"name": "mask", "inner": {"struct_field": local}}),
+        )]);
+        let variant = json!({"inner": {"variant": {"kind": {"struct": {"fields": [8]}}}}});
+        assert_eq!(
+            enum_variant_type(&index, &variant, "Mask", &links).as_deref(),
+            Some("`Mask` `{` `mask`: [`Target`](/api/internal/editor.md#target) `}`")
+        );
+        let foreign = json!({"resolved_path": {"path": "other::Target", "id": 5}});
+        let nested = json!({"resolved_path": {
+            "path": "Option",
+            "args": {"angle_bracketed": {"args": [{"type": local}]}}
+        }});
+        assert_eq!(
+            field(nested),
+            "`Option`<[`Target`](/api/internal/editor.md#target)>"
+        );
+        assert_eq!(
+            field(json!({"resolved_path": {"path": "Change", "id": 3}})),
+            "[`Change`](/api/internal/editor.md#change)"
+        );
+        assert_eq!(
+            field(json!({"resolved_path": {"path": "Hidden", "id": 4}})),
+            "`Hidden`"
+        );
+        assert_eq!(field(foreign.clone()), "[`Target`](/api/link.md#target)");
+        assert_eq!(
+            field(json!({"tuple": [local, foreign]})),
+            "(`Target`, `Target`)"
+        );
     }
 
     #[test]

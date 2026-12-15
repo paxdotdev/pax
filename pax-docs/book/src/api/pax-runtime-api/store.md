@@ -9,13 +9,13 @@ Typed stores owned by mounted nodes and discovered through `NodeContext`.
 Failure to register or borrow a store through a `NodeContext`.
 
 #### Variants
-##### `Missing` { `type_name`: &'`static` `str` }
+##### `Missing` `{` `type_name`: &'`static` `str` `}`
 No provider of the requested type exists on this node or its logical ancestors.
 
 ##### `ExpiredScope`
 The context is not mounted, its mount has ended, or its provider ancestry has expired.
 
-##### `BorrowConflict` { `type_name`: &'`static` `str` }
+##### `BorrowConflict` `{` `type_name`: &'`static` `str` `}`
 The selected provider is already borrowed by a `with_store` closure.
 Lookup does not fall through to an outer provider in this case.
 

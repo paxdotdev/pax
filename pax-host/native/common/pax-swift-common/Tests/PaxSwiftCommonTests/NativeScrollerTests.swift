@@ -133,6 +133,96 @@ final class NativeScrollerTests: XCTestCase {
     }
 
     @MainActor
+    func testOpaqueCanvasCoverageRejectsHitsOnScrolledButtons() throws {
+        try fixture(transform: [1, 0, 0, 1, 40, 30]) { host, model, scroll, _ in
+            let button = ButtonElement.makeDefault(id: 2, parentFrame: 1, renderLayerId: 1)
+            button.size_x = 220
+            button.size_y = 50
+            button.transform = [1, 0, 0, 1, Float(model.scrollX) + 90, Float(model.scrollY) + 80]
+            ButtonElements.singleton.add(element: button)
+            NativeSceneInvalidation.singleton.invalidate()
+            flush(host)
+            let scroller = try XCTUnwrap(scroll.superview)
+            let control = try XCTUnwrap(descendants(scroll).compactMap { $0 as? NSButton }.first)
+            @MainActor func hit(_ x: CGFloat) -> NSView? {
+                scroller.hitTest(scroller.convert(CGPoint(x: x, y: 75), to: scroller.superview))
+            }
+            XCTAssertTrue(hit(90) === control)
+            let hole = Path(CGRect(x: 70, y: 55, width: 40, height: 40))
+            @MainActor func cover(_ opacity: Double, signature: UInt64) {
+                setResolvedNativeMask(id: 1, mask: ResolvedNativeMask(signature: signature, size: scroller.bounds.size,
+                    holes: [ResolvedMaskHole(signature: signature, path: hole, clips: [],
+                        cgPath: hole.cgPath, clipCGPaths: [], opacity: opacity)]))
+                update(host)
+            }
+            cover(1, signature: 8021)
+            XCTAssertNil(hit(90), "The canvas must receive the press through the opaque hole")
+            XCTAssertTrue(hit(160) === control, "The exposed part of the same button stays interactive")
+            cover(0.5, signature: 8022)
+            XCTAssertTrue(hit(90) === control)
+            setResolvedNativeMask(id: 1, mask: nil)
+            update(host)
+            XCTAssertTrue(hit(90) === control)
+        }
+    }
+
+    @MainActor
+    func testProjectedScrollerChecksInheritedClipAndMaskInViewportCoordinates() throws {
+        let matrix: [Float] = [1,0,0,0.0012, 0,1,0,0.00045, 0,0,1,0, 70,100,0,1]
+        let projection = try XCTUnwrap(PaxNativeProjection(matrix))
+        try fixture(transform: matrix) { host, model, scroll, _ in
+            let frame = FrameElement.makeDefault(id: 2, parentFrame: nil)
+            frame.size_x = 500
+            frame.size_y = 400
+            frame.clipContent = true
+            frame.clipPath = "M 120 0 L 500 0 L 500 400 L 120 400 Z"
+            FrameElements.singleton.add(element: frame)
+            model.parentFrame = 2
+            let hole = Path(CGRect(x: 240, y: 50, width: 80, height: 100))
+            setResolvedNativeMask(id: 1, mask: ResolvedNativeMask(signature: 8023, size: scroll.bounds.size,
+                holes: [ResolvedMaskHole(signature: 8023, path: hole, clips: [],
+                    cgPath: hole.cgPath, clipCGPaths: [], opacity: 1)]))
+            NativeSceneInvalidation.singleton.invalidate()
+            flush(host)
+            let scroller = try XCTUnwrap(scroll.superview)
+            @MainActor func hit(_ x: CGFloat) throws -> NSView? {
+                scroller.hitTest(try XCTUnwrap(projection.project(CGPoint(x: x, y: 100))))
+            }
+            XCTAssertNil(try hit(10), "Outside the Frame aperture")
+            XCTAssertNotNil(try hit(140))
+            XCTAssertNil(try hit(280), "Under the opaque hole")
+        }
+    }
+
+    @MainActor
+    func testForwardedPointerEventsPreserveEachEventsModifiers() throws {
+        try fixture { _, _, scroll, _ in
+            let window = try XCTUnwrap(scroll.window)
+            @MainActor func mouse(_ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: NSPoint(x: 50, y: 50),
+                    modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 0))
+            }
+            let dispatcher = NativeInterruptDispatcher.shared
+            let previous = dispatcher.sendData
+            defer { dispatcher.sendData = previous }
+            var messages: [Data] = []
+            dispatcher.sendData = { messages.append($0) }
+            scroll.mouseDown(with: try mouse(.leftMouseDown, [.shift]))
+            scroll.mouseDragged(with: try mouse(.leftMouseDragged, [.shift, .control, .option, .command]))
+            scroll.mouseUp(with: try mouse(.leftMouseUp, [.command]))
+            let phases: [StaticString] = ["MouseDown", "MouseMove", "MouseUp", "Click"]
+            XCTAssertEqual(messages.count, phases.count)
+            let modifiers = try zip(messages, phases).map { data, phase in
+                let root = try XCTUnwrap(FlexBuffer.decode(data: data))
+                let flags = try XCTUnwrap(root[phase]?["modifiers"]?.asVector)
+                return flags.makeIterator().compactMap { $0.asString }
+            }
+            XCTAssertEqual(modifiers, [["Shift"], ["Shift", "Control", "Alt", "Command"], ["Command"], ["Command"]])
+        }
+    }
+
+    @MainActor
     func testWheelHandlersCanPreventNativeScrollingWithoutDuplicateDelivery() throws {
         try assertWheelCancellation { point in
             [makePaxTestWheel(x: 0, y: -3, units: .line, location: point)]

@@ -656,10 +656,15 @@ Standalone native hosts initially focus the Pax canvas. Click rendered content
 to return focus after using a native control. Embedded Apple mounts preserve
 the host's focus. Native text controls keep their own keyboard and IME handling.
 Losing canvas focus releases held keys through `@key_up`.
+On macOS, if a focused control leaves the view hierarchy, the canvas can
+receive shortcuts again. A replacement control that requests focus takes
+precedence.
 
 `event.keyboard.key` contains a character or a name such as `Enter`, `Escape`,
 or `ArrowLeft`. Modifiers use `ModifierKey::{Shift, Control, Alt, Command}`.
 Check `is_repeat` for actions that should run only on the initial press.
+If macOS omits a Command shortcut's key release, Pax sends `@key_up` for
+the previous press before the next fresh press of the same key.
 
 On Apple targets, `prevent_default()` suppresses forwarding to the next native
 responder. On Windows/Linux, it suppresses toolkit handling of the canvas key.
@@ -747,6 +752,10 @@ end a drag on `@mouse_out`.
 Release or cancellation ends capture. Unmounting the target discards the
 remaining sequence. A click requires a matching press and release over the
 same node; releasing over another control does not activate it.
+
+On macOS, a Scroller forwards the modifiers held at each mouse event. To
+decide whether a drag extends a selection, check `event.mouse.modifiers`
+in `@mouse_down` for `ModifierKey::Shift`.
 
 When a clickable card adds a highlight on hover, mark the decorative shape
 `_raycastable=false`. A highlight can appear between mouse-down and mouse-up

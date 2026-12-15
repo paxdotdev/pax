@@ -102,6 +102,24 @@ fn effects(
     result
 }
 
+fn property_rgba(
+    value: Option<&crate::api::PaxValue>,
+    inline: Option<&ValueDefinition>,
+) -> Option<[u8; 4]> {
+    use crate::api::PaxValue;
+    let color = match (value, inline) {
+        (Some(PaxValue::Color(color)), _) => color,
+        // A shape coerces fill=RED into a stack. Only expose the shorthand
+        // literal, never a color sampled from a list, gradient or expression.
+        (
+            Some(PaxValue::Vec(layers)),
+            Some(ValueDefinition::LiteralValue(PaxValue::Color(color))),
+        ) if layers.len() == 1 => color,
+        _ => return None,
+    };
+    Some(color.to_rgba_0_1().map(|v| (v * 255.).round() as u8))
+}
+
 fn properties(node: &ExpandedNode, manifest: &PaxManifest) -> Vec<SceneProperty> {
     let instance = node.instance_node.borrow();
     let Some(template) = instance
@@ -183,12 +201,7 @@ fn properties(node: &ExpandedNode, manifest: &PaxManifest) -> Vec<SceneProperty>
                 crate::api::PaxValue::Option(inner) => *inner,
                 value => Some(value),
             });
-            let rgba = match &value {
-                Some(crate::api::PaxValue::Color(c)) => {
-                    Some(c.to_rgba_0_1().map(|v| (v * 255.).round() as u8))
-                }
-                _ => None,
-            };
+            let rgba = property_rgba(value.as_ref(), inline_value);
             SceneProperty {
                 value: value.map(|v| v.to_string()),
                 rgba,
@@ -496,6 +509,27 @@ pub(crate) fn hidden_branch(path: &[u32], parent: u32, child: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn color_shorthand_survives_coercion_without_flattening_authored_stacks() {
+        use crate::api::{CoercionRules, Fill, ToPaxValue};
+        let literal = pax_manifest::utils::parse_value("rgba(17, 44, 88, 128)")
+            .unwrap()
+            .unwrap();
+        let ValueDefinition::LiteralValue(color) = &literal else {
+            panic!("expected a color literal")
+        };
+        let fills = Vec::<Fill>::try_coerce(color.clone()).unwrap();
+        let stack = fills.clone().to_pax_value();
+        let expected = Some([17, 44, 88, 128]);
+        assert_eq!(property_rgba(Some(color), None), expected);
+        assert_eq!(property_rgba(Some(&stack), Some(&literal)), expected);
+        let layers = [fills.clone(), fills].concat().to_pax_value();
+        assert_eq!(property_rgba(Some(&layers), Some(&literal)), None);
+        let list = ValueDefinition::List(vec![literal]);
+        assert_eq!(property_rgba(Some(&stack), Some(&list)), None);
+        assert_eq!(property_rgba(Some(&stack), None), None);
+    }
 
     #[test]
     fn clips_real_outline_edges_through_nested_scroll_frames() {

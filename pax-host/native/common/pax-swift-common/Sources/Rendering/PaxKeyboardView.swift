@@ -35,8 +35,13 @@ final class PaxKeyboardState {
 
     func isHeld(_ code: Int) -> Bool { held[code] != nil }
 
-    func down(code: Int, key: String, modifiers: [String], isRepeat: Bool = false) -> Bool {
-        let repeated = isRepeat || held[code] != nil
+    func down(code: Int, key: String, modifiers: [String], isRepeat: Bool? = nil) -> Bool {
+        // UIKit infers repeats from held keys. AppKit supplies the repeat flag
+        // and can omit a Command shortcut's key-up, leaving an old press open.
+        let repeated = isRepeat ?? isHeld(code)
+        if !repeated && isHeld(code) {
+            _ = up(code: code, modifiers: modifiers)
+        }
         held[code] = HeldKey(key: key, consumed: held[code]?.consumed ?? false)
         var consumed = send(PaxKeyboardEvent(phase: "KeyDown", key: key, modifiers: modifiers, isRepeat: repeated))
         // Match web's legacy key_press boundary: cancelling key_down suppresses it.
@@ -108,6 +113,13 @@ enum PaxKeyboardKey {
 }
 
 #if os(macOS)
+extension NSEvent.ModifierFlags {
+    var paxModifiers: [String] {
+        [(.shift, "Shift"), (.control, "Control"), (.option, "Alt"), (.command, "Command")]
+            .compactMap { (flag: NSEvent.ModifierFlags, name: String) in contains(flag) ? name : nil }
+    }
+}
+
 /// Canvas first responder. Native controls are siblings and retain their own input paths.
 open class PaxKeyboardView: NSView {
     public var keyboardInterrupt: ((Data) -> Bool)?
@@ -158,8 +170,7 @@ open class PaxKeyboardView: NSView {
     }
 
     public func modifiers(_ flags: NSEvent.ModifierFlags) -> [String] {
-        [(.shift, "Shift"), (.control, "Control"), (.option, "Alt"), (.command, "Command")]
-            .compactMap { (flag: NSEvent.ModifierFlags, name: String) in flags.contains(flag) ? name : nil }
+        flags.paxModifiers
     }
 
     open override func keyDown(with event: NSEvent) {

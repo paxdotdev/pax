@@ -681,9 +681,9 @@ One entry inside a gradient block.
 Shape-specific parameters for a gradient. V1 maps directly to runtime `Paint` variants.
 
 #### Variants
-##### `Linear` { `start`: `Option`<`Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>>, `end`: `Option`<`Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>> }
-##### `Radial` { `start`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>, `end`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>, `radius`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)> }
-##### `Mesh` { `rows`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)> }
+##### `Linear` `{` `start`: `Option`<`Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>>, `end`: `Option`<`Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>> `}`
+##### `Radial` `{` `start`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>, `end`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)>, `radius`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)> `}`
+##### `Mesh` `{` `rows`: `Box`<[`ValueDefinition`](../../../api/internal/pax-manifest/index.md#valuedefinition)> `}`
 ---
 
 ### `InOutInterruption`
@@ -716,13 +716,13 @@ Manifest-level type identity category.
 ##### `Slot`
 ##### `Repeat`
 ##### `Comment`
-##### `BlankComponent` { `pascal_identifier`: `String` }
-##### `Primitive` { `pascal_identifier`: `String` }
-##### `Singleton` { `pascal_identifier`: `String` }
-##### `Range` { `identifier`: `String` }
-##### `Option` { `identifier`: `String` }
-##### `Vector` { `elem_identifier`: `String` }
-##### `Map` { `key_identifier`: `String`, `value_identifier`: `String` }
+##### `BlankComponent` `{` `pascal_identifier`: `String` `}`
+##### `Primitive` `{` `pascal_identifier`: `String` `}`
+##### `Singleton` `{` `pascal_identifier`: `String` `}`
+##### `Range` `{` `identifier`: `String` `}`
+##### `Option` `{` `identifier`: `String` `}`
+##### `Vector` `{` `elem_identifier`: `String` `}`
+##### `Map` `{` `key_identifier`: `String`, `value_identifier`: `String` `}`
 ##### `Unknown`
 ---
 

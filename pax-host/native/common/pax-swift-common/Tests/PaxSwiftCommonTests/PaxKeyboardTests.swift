@@ -54,6 +54,24 @@ final class PaxKeyboardTests: XCTestCase {
         XCTAssertEqual(events.last?.phase, "KeyDown")
     }
 
+    func testFreshShortcutAfterMissingKeyUpStartsANewPress() {
+        let state = PaxKeyboardState()
+        var events: [PaxKeyboardEvent] = []
+        state.send = { events.append($0); return $0.modifiers.contains("Command") }
+
+        XCTAssertTrue(state.down(code: 40, key: "k", modifiers: ["Command"], isRepeat: false))
+        XCTAssertTrue(state.down(code: 40, key: "k", modifiers: ["Command"], isRepeat: true))
+        // AppKit can omit the release when Command is held.
+        XCTAssertTrue(state.down(code: 40, key: "k", modifiers: ["Command"], isRepeat: false))
+        XCTAssertEqual(events.map(\.phase), ["KeyDown", "KeyDown", "KeyUp", "KeyDown"])
+        XCTAssertEqual(events.map(\.isRepeat), [false, true, false, false])
+
+        XCTAssertFalse(state.down(code: 40, key: "k", modifiers: [], isRepeat: false))
+        XCTAssertFalse(state.up(code: 40, modifiers: []), "A previous shortcut cannot consume the next release")
+        state.releaseAll()
+        XCTAssertEqual(events.dropFirst(4).map(\.phase), ["KeyUp", "KeyDown", "KeyPress", "KeyUp"])
+    }
+
 #if os(macOS)
     @MainActor
     func testNativeFirstResponderIsolationDefaultHandlingAndTeardown() throws {

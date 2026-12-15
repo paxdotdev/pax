@@ -2506,10 +2506,10 @@ public struct NativeRenderingLayer: View {
         private var appliedSnapPointsX: [CGFloat] = []
         private var appliedSnapPointsY: [CGFloat] = []
         private var appliedScrollPosition: CGPoint = .zero
-#if os(iOS) || os(tvOS) || os(watchOS)
-        private var pendingIOSSnapTarget: CGPoint?
         private var inputPositiveClipPaths: [CGPath] = []
         private var pointerMask: ResolvedNativeMask?
+#if os(iOS) || os(tvOS) || os(watchOS)
+        private var pendingIOSSnapTarget: CGPoint?
         private var isProgrammaticSnapAnimating = false
         private var iosSnapGeneration: UInt64 = 0
         private var iosSnapDisplayLink: CADisplayLink?
@@ -2682,6 +2682,23 @@ public struct NativeRenderingLayer: View {
             scrollView.frame = bounds
         }
 #elseif os(macOS)
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            // AppKit tests subviews even where a layer mask hides the entire
+            // island. Both masks use viewport coordinates before scrolling.
+            if pointerMask != nil || !inputPositiveClipPaths.isEmpty {
+                let local: NSPoint
+                if let nativeProjection {
+                    guard let projected = nativeProjection.inverse()?.project(point) else { return nil }
+                    local = projected
+                } else {
+                    local = convert(point, from: superview)
+                }
+                guard inputPositiveClipPaths.allSatisfy({ $0.contains(local) }),
+                      !nativeMaskOccludesPoint(pointerMask, point: local) else { return nil }
+            }
+            return super.hitTest(point)
+        }
+
         override func applyGeometry(size: CGSize, localTransform: CGAffineTransform,
                                     projection: PaxNativeProjection? = nil,
                                     zIndex: Int, opacity: Double) {
@@ -2732,9 +2749,7 @@ public struct NativeRenderingLayer: View {
         }
 
         func updatePositiveClip(paths: [CGPath], size: CGSize) {
-#if os(iOS) || os(tvOS) || os(watchOS)
             inputPositiveClipPaths = paths
-#endif
             let signature = clipPathSignature(paths, size: size)
             guard appliedPositiveClipSignature != signature else {
                 return
@@ -2787,9 +2802,7 @@ public struct NativeRenderingLayer: View {
         }
 
         func updateNativeMask(_ mask: ResolvedNativeMask?) {
-#if os(iOS) || os(tvOS) || os(watchOS)
             pointerMask = mask
-#endif
             guard let mask else {
                 NativeMaskDebug.log("scroller clear id=\(scrollerId)")
                 applyScrollerMaskOpacityMultiplier(1.0)
@@ -2976,7 +2989,9 @@ public struct NativeRenderingLayer: View {
                 in: event.window ?? window
             )
                 ?? convert(event.locationInWindow, from: nil)
-            dispatchPointerMouseInterrupt(type: type, x: Double(point.x), y: Double(point.y), dispatcher: nativeState.dispatcher)
+            dispatchPointerMouseInterrupt(type: type, x: Double(point.x), y: Double(point.y),
+                                          modifiers: event.modifierFlags.paxModifiers,
+                                          dispatcher: nativeState.dispatcher)
         }
 
         private func setMacClipOrigin(_ origin: CGPoint) {
@@ -3419,6 +3434,24 @@ public struct NativeRenderingLayer: View {
         private var leafParents: [PaxNodeId: NSView] = [:]
         private var pinnedColdLeaves: Set<PaxNodeId> = []
 
+        private var focusedControl: NSView? {
+            guard let responder = window?.firstResponder as? NSView else { return nil }
+            // AppKit can host a field editor outside its owning control's subtree.
+            let owner = (responder as? PaxProjectedTextView)?.projectionFocusOwner ?? responder
+            guard owner.isDescendant(of: self), owner.paxDispatcher === nativeState.dispatcher else { return nil }
+            return owner
+        }
+
+        private func restoreCanvasFocusIfRemoved(_ control: NSView?) {
+            guard let control, control.window == nil, let window else { return }
+            // Let a replacement control's focusOnMount request run first.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window, self.window === window,
+                      window.firstResponder == nil || window.firstResponder === window else { return }
+                self.nativeState.dispatcher.requestKeyboardFocus?()
+            }
+        }
+
         private func updateResidency(_ view: PlatformMaskedLeafView, item: NativeRenderItem) {
             let cold = nativeState.culling.cold.contains(item.id)
                 && !nativeState.culling.accessibilityActive
@@ -3559,6 +3592,7 @@ public struct NativeRenderingLayer: View {
                     var activeScrollers = Set<PaxNodeId>()
                     leafPlacements.removeAll(keepingCapacity: true)
 #if os(macOS)
+                    let previousFocus = focusedControl
                     leafParents.removeAll(keepingCapacity: true)
                     pinnedColdLeaves.removeAll(keepingCapacity: true)
 #endif
@@ -3575,6 +3609,9 @@ public struct NativeRenderingLayer: View {
                         activeLeaves: activeLeaves,
                         activeScrollers: activeScrollers
                     )
+#if os(macOS)
+                    restoreCanvasFocusIfRemoved(previousFocus)
+#endif
                 } else {
                     for item in items {
                         guard let view = leafViews[item.id] else { continue }
