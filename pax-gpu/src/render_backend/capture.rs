@@ -26,7 +26,8 @@ pub(crate) enum CaptureKey {
     EffectOutput(u32),
 }
 
-enum CaptureBlend {
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureBlend {
     SourceOver,
     #[cfg(feature = "3d")]
     Replace,
@@ -67,7 +68,7 @@ struct CachedGroup {
     domain_size: (u32, u32),
     globals: GpuGlobals,
     rect: (u32, u32, u32, u32),
-    texture: Texture,
+    color: Attachment,
     bind_group: BindGroup,
     vertices: Buffer,
 }
@@ -95,6 +96,8 @@ pub(super) struct CaptureDomain {
     size: (u32, u32),
     stencil: StencilRenderer,
     uses_surface_color: bool,
+    // A group being repainted is absent from the cache until the target pops.
+    direct: Option<(CaptureKey, CachedGroup)>,
 }
 
 impl CachedGroup {
@@ -127,11 +130,11 @@ impl RetainedSurfaces {
     pub(super) fn memory_totals(&self) -> (TextureMemory, TextureMemory, usize) {
         let mut groups = TextureMemory::default();
         for group in self.groups.values() {
-            groups.add(&group.texture);
+            groups.add(group.color.texture());
         }
         let mut scratch = TextureMemory::default();
         for target in self.scratch.iter().chain(&self.stack) {
-            scratch.add(&target.texture);
+            scratch.add(target.color.texture());
             if let Some(msaa) = &target.multisampled_target {
                 scratch.add(msaa.texture());
             }
@@ -141,7 +144,9 @@ impl RetainedSurfaces {
     #[cfg(feature = "shaders")]
     pub(super) fn effect_source(&self, key: CaptureKey) -> (Texture, [f32; 4]) {
         let group = &self.groups[&key];
-        (group.texture.clone(), group.logical_rect())
+        // A shader can reuse its input bind group across submissions.
+        group.color.retain_for_submission();
+        (group.color.texture().clone(), group.logical_rect())
     }
 
     pub(super) fn texture_view(
@@ -161,7 +166,7 @@ impl RetainedSurfaces {
             group.rect.2,
             group.rect.3,
         );
-        (group.texture.create_view(&Default::default()), rect)
+        (group.color.view().clone(), rect)
     }
 
     fn new(backend: &RenderBackend<'_>) -> Self {
@@ -290,7 +295,8 @@ impl RenderBackend<'_> {
         if let Some(surfaces) = &mut self.retained_surfaces {
             surfaces.groups.retain(|key, _| active.contains(key));
             surfaces.scratch.retain(|target| {
-                let size = (target.texture.width(), target.texture.height());
+                let texture = target.color.texture();
+                let size = (texture.width(), texture.height());
                 size == (self.surface_config.width, self.surface_config.height)
                     || surfaces.groups.values().any(|g| g.domain_size == size)
             });
@@ -322,6 +328,23 @@ impl RenderBackend<'_> {
     /// A capture keeps the scene's logical coordinates while moving its pixel
     /// origin. Nested captures restore both the parent's globals and stencil.
     pub(crate) fn begin_bounded_capture(&mut self, bounds: ScissorRect) -> bool {
+        self.begin_capture_at(bounds, None)
+    }
+
+    pub(crate) fn begin_opacity_capture(
+        &mut self,
+        key: CaptureKey,
+        signature: u64,
+        bounds: ScissorRect,
+    ) -> bool {
+        self.begin_capture_at(bounds, Some((key, signature)))
+    }
+
+    fn begin_capture_at(
+        &mut self,
+        bounds: ScissorRect,
+        opacity: Option<(CaptureKey, u64)>,
+    ) -> bool {
         let Some((x, y, width, height)) = physical_scissor_rect(
             Some(bounds),
             self.globals.dpr,
@@ -331,6 +354,15 @@ impl RenderBackend<'_> {
         ) else {
             return false;
         };
+        // Test the physical crop before rounding up the scratch capacity.
+        let direct = opacity.filter(|(key, _)| {
+            self.config.reduce_attachment_memory
+                && self.sample_count == 1
+                && self.source_domain.is_none()
+                && matches!(key, CaptureKey::Opacity(..))
+                && (x, y, width, height)
+                    == (0, 0, self.surface_config.width, self.surface_config.height)
+        });
         // Quantized spare capacity avoids replacing attachments for every small
         // pose change; unused pixels never enter the retained copy rectangle.
         let width = width
@@ -357,6 +389,14 @@ impl RenderBackend<'_> {
             self.retained_surfaces = Some(RetainedSurfaces::new(self));
         }
         let surfaces = self.retained_surfaces.as_mut().unwrap();
+        // Keep the normal copy path for a group with pre-existing cropped storage.
+        let direct = direct.filter(|(key, _)| {
+            surfaces.groups.get(key).is_none_or(|group| {
+                let texture = group.color.texture();
+                (texture.width(), texture.height()) == (width, height)
+                    && texture.usage().contains(TextureUsages::RENDER_ATTACHMENT)
+            })
+        });
         let mut stencil = surfaces
             .stencils
             .iter()
@@ -385,11 +425,12 @@ impl RenderBackend<'_> {
             && self.multisampled_target.get().is_some_and(|color| {
                 (color.texture().width(), color.texture().height()) == (width, height)
             });
-        let parent = CaptureDomain {
+        let mut parent = CaptureDomain {
             globals: self.globals,
             size: (self.surface_config.width, self.surface_config.height),
             stencil,
             uses_surface_color,
+            direct: None,
         };
         self.globals.origin[0] += x as f32 / self.globals.dpr[0];
         self.globals.origin[1] += y as f32 / self.globals.dpr[1];
@@ -399,12 +440,18 @@ impl RenderBackend<'_> {
         ];
         self.surface_config.width = width;
         self.surface_config.height = height;
-        self.stage_bounded_capture_globals(true);
+        self.stage_bounded_capture_globals();
+        if let Some((key, signature)) = direct {
+            self.prepare_capture_group(key, signature, (0, 0, width, height), true);
+            // Even a nested request for this key must miss while we paint it.
+            let groups = &mut self.retained_surfaces.as_mut().unwrap().groups;
+            parent.direct = Some((key, groups.remove(&key).unwrap()));
+        }
         self.begin_capture_in_domain(Some(parent));
         true
     }
 
-    pub(super) fn stage_bounded_capture_globals(&mut self, clear_stencil: bool) {
+    pub(super) fn stage_bounded_capture_globals(&mut self) {
         // Keep domain changes in the retained command stream. A command buffer
         // per small group would exhaust Metal's queue during letter animation.
         let mut encoder = self.take_retained_encoder();
@@ -416,9 +463,6 @@ impl RenderBackend<'_> {
         );
         self.staging_belt_pending_recall = true;
         self.needs_device_poll = true;
-        if clear_stencil {
-            self.stencil_renderer.encode_clear(&mut encoder);
-        }
         self.retained_encoder = Some(encoder);
     }
 
@@ -427,19 +471,16 @@ impl RenderBackend<'_> {
         self.begin_capture_in_domain(None);
     }
 
-    fn begin_capture_in_domain(&mut self, mut parent: Option<CaptureDomain>) {
-        if self.retained_surfaces.is_none() {
-            self.retained_surfaces = Some(RetainedSurfaces::new(self));
-        }
-        let mut scratch = self
-            .retained_surfaces
+    fn take_capture_scratch(&mut self) -> CaptureTarget {
+        self.retained_surfaces
             .as_mut()
             .unwrap()
             .scratch
             .iter()
             .position(|target| {
-                target.texture.width() == self.surface_config.width
-                    && target.texture.height() == self.surface_config.height
+                let texture = target.color.texture();
+                texture.width() == self.surface_config.width
+                    && texture.height() == self.surface_config.height
             })
             .map(|index| {
                 self.retained_surfaces
@@ -468,14 +509,31 @@ impl RenderBackend<'_> {
                 });
                 let view = texture.create_view(&Default::default());
                 CaptureTarget {
-                    texture,
-                    view,
+                    color: Attachment::new(texture, view, &self.attachment_uses),
                     multisampled_target: None,
                     initialized: false,
                     parent_domain: None,
                     color_resolve: super::ColorResolve::default(),
                 }
-            });
+            })
+    }
+
+    fn begin_capture_in_domain(&mut self, mut parent: Option<CaptureDomain>) {
+        if self.retained_surfaces.is_none() {
+            self.retained_surfaces = Some(RetainedSurfaces::new(self));
+        }
+        let mut scratch = if let Some((_, group)) = parent.as_ref().and_then(|d| d.direct.as_ref())
+        {
+            CaptureTarget {
+                color: group.color.clone(),
+                multisampled_target: None,
+                initialized: false,
+                parent_domain: None,
+                color_resolve: super::ColorResolve::default(),
+            }
+        } else {
+            self.take_capture_scratch()
+        };
         if let Some(domain) = &mut parent {
             // Preserve dedicated samples across an alternating sequence of
             // first-child and later-sibling captures of the same size.
@@ -484,6 +542,7 @@ impl RenderBackend<'_> {
                 scratch.multisampled_target = self.multisampled_target.take();
             }
         }
+        let bounded = parent.is_some();
         scratch.parent_domain = parent;
         if self.sample_count > 1 && scratch.multisampled_target.is_none() {
             if let Some(diagnostics) = &mut self.memory_diagnostics {
@@ -491,7 +550,7 @@ impl RenderBackend<'_> {
             }
             scratch.multisampled_target = Some(create_multisampled_framebuffer(
                 &self.device,
-                &scratch.texture,
+                scratch.color.texture(),
                 self.sample_count,
                 &self.attachment_uses,
             ));
@@ -504,7 +563,7 @@ impl RenderBackend<'_> {
         let mut encoder = self.take_retained_encoder();
         {
             let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Clear capture scratch"),
+                label: Some("Clear capture"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
                     depth_slice: None,
@@ -514,7 +573,13 @@ impl RenderBackend<'_> {
                         store: wgpu::StoreOp::Store,
                     },
                 })],
-                depth_stencil_attachment: None,
+                // Only bounded captures swap in a private stencil. Clear its
+                // existing storage with color, leaving the parent's clips intact.
+                depth_stencil_attachment: if bounded {
+                    self.stencil_renderer.reset_for_capture()
+                } else {
+                    None
+                },
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
@@ -524,17 +589,22 @@ impl RenderBackend<'_> {
     }
 
     pub(crate) fn end_capture(&mut self, key: CaptureKey, signature: u64, bounds: ScissorRect) {
-        let rect = physical_scissor_rect(
-            Some(bounds),
-            self.globals.dpr,
-            self.globals.origin,
-            self.surface_config.width,
-            self.surface_config.height,
-        )
-        .expect("visible group bounds");
-        self.end_capture_rect(key, signature, rect);
+        self.end_capture_regions(&[(key, signature, bounds)]);
     }
 
+    // Independent fades may need different rectangles of exactly the same
+    // scene. Keep their own storage and placement, sharing only this resolve.
+    pub(crate) fn end_capture_regions(&mut self, regions: &[(CaptureKey, u64, ScissorRect)]) {
+        let (dpr, origin) = (self.globals.dpr, self.globals.origin);
+        let (width, height) = (self.surface_config.width, self.surface_config.height);
+        self.finish_capture(regions.iter().map(|&(key, signature, bounds)| {
+            let rect = physical_scissor_rect(Some(bounds), dpr, origin, width, height)
+                .expect("visible group bounds");
+            (key, signature, rect)
+        }));
+    }
+
+    #[cfg(any(test, feature = "shaders"))]
     /// Use an exact physical rectangle when an effect has already aligned its coarse pixel grid.
     pub(crate) fn end_capture_rect(
         &mut self,
@@ -542,16 +612,66 @@ impl RenderBackend<'_> {
         signature: u64,
         rect: (u32, u32, u32, u32),
     ) {
+        self.finish_capture([(key, signature, rect)]);
+    }
+
+    fn finish_capture(
+        &mut self,
+        regions: impl IntoIterator<Item = (CaptureKey, u64, (u32, u32, u32, u32))>,
+    ) {
         let mut encoder = self.take_retained_encoder();
         let surfaces = self.retained_surfaces.as_mut().unwrap();
         let mut scratch = surfaces.stack.pop().unwrap();
         // Capture is the consumer boundary for opacity, mask, and effect
         // sources. Resolve the popped child, not the newly exposed parent.
         scratch.resolve_color(&mut encoder);
-        let current_size = surfaces
-            .groups
-            .get(&key)
-            .map(|g| (g.texture.width(), g.texture.height()));
+        let mut parent = scratch.parent_domain.take();
+        if let Some((key, group)) = parent.as_mut().and_then(|d| d.direct.take()) {
+            debug_assert!(regions.into_iter().eq([(key, group.signature, group.rect)]));
+            surfaces.groups.insert(key, group);
+        } else {
+            for (key, signature, rect) in regions {
+                self.store_capture_rect(&mut encoder, &scratch, key, signature, rect);
+            }
+            let surfaces = self.retained_surfaces.as_mut().unwrap();
+            scratch.initialized = false;
+            if parent
+                .as_ref()
+                .is_some_and(|domain| domain.uses_surface_color)
+            {
+                debug_assert!(self.pending_clear && surfaces.stack.is_empty());
+                debug_assert!(self.multisampled_target.get().is_none());
+                self.multisampled_target = scratch.multisampled_target.take().unwrap().into();
+            }
+            surfaces.scratch.push(scratch);
+        }
+        self.retained_encoder = Some(encoder);
+        if let Some(mut parent) = parent {
+            let size = (self.surface_config.width, self.surface_config.height);
+            std::mem::swap(&mut self.stencil_renderer, &mut parent.stencil);
+            self.retained_surfaces
+                .as_mut()
+                .unwrap()
+                .stencils
+                .push((size, parent.stencil));
+            self.globals = parent.globals;
+            (self.surface_config.width, self.surface_config.height) = parent.size;
+            self.stage_bounded_capture_globals();
+        }
+    }
+
+    fn prepare_capture_group(
+        &mut self,
+        key: CaptureKey,
+        signature: u64,
+        rect: (u32, u32, u32, u32),
+        direct: bool,
+    ) -> &mut CachedGroup {
+        let surfaces = self.retained_surfaces.as_mut().unwrap();
+        let current_size = surfaces.groups.get(&key).map(|g| {
+            let texture = g.color.texture();
+            (texture.width(), texture.height())
+        });
         let size = capture_texture_size(
             key,
             current_size,
@@ -596,6 +716,10 @@ impl RenderBackend<'_> {
                 diagnostics.capture_allocations += 1;
                 diagnostics.capture_replacements += u64::from(surfaces.groups.contains_key(&key));
             }
+            let mut usage = TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING;
+            if direct {
+                usage |= TextureUsages::RENDER_ATTACHMENT;
+            }
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("Retained subtree {key:?}")),
                 size: wgpu::Extent3d {
@@ -607,7 +731,7 @@ impl RenderBackend<'_> {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: self.surface_config.format,
-                usage: TextureUsages::COPY_DST | TextureUsages::TEXTURE_BINDING,
+                usage,
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
@@ -640,7 +764,7 @@ impl RenderBackend<'_> {
                     domain_size: (self.surface_config.width, self.surface_config.height),
                     globals: self.globals,
                     rect,
-                    texture,
+                    color: Attachment::new(texture, view, &self.attachment_uses),
                     bind_group,
                     vertices,
                 },
@@ -651,9 +775,22 @@ impl RenderBackend<'_> {
         group.signature = signature;
         group.domain_size = (self.surface_config.width, self.surface_config.height);
         group.globals = self.globals;
+        group
+    }
+
+    fn store_capture_rect(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        scratch: &CaptureTarget,
+        key: CaptureKey,
+        signature: u64,
+        rect: (u32, u32, u32, u32),
+    ) {
+        let group = self.prepare_capture_group(key, signature, rect, false);
+        group.color.retain_for_submission();
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
-                texture: &scratch.texture,
+                texture: scratch.color.texture(),
                 mip_level: 0,
                 origin: wgpu::Origin3d {
                     x: rect.0,
@@ -662,103 +799,88 @@ impl RenderBackend<'_> {
                 },
                 aspect: wgpu::TextureAspect::All,
             },
-            group.texture.as_image_copy(),
+            group.color.texture().as_image_copy(),
             wgpu::Extent3d {
                 width: rect.2,
                 height: rect.3,
                 depth_or_array_layers: 1,
             },
         );
-        scratch.initialized = false;
-        let parent = scratch.parent_domain.take();
-        if parent
-            .as_ref()
-            .is_some_and(|domain| domain.uses_surface_color)
-        {
-            debug_assert!(self.pending_clear && surfaces.stack.is_empty());
-            debug_assert!(self.multisampled_target.get().is_none());
-            self.multisampled_target = scratch.multisampled_target.take().unwrap().into();
-        }
-        surfaces.scratch.push(scratch);
-        self.retained_encoder = Some(encoder);
-        if let Some(mut parent) = parent {
-            let size = (self.surface_config.width, self.surface_config.height);
-            std::mem::swap(&mut self.stencil_renderer, &mut parent.stencil);
-            self.retained_surfaces
-                .as_mut()
-                .unwrap()
-                .stencils
-                .push((size, parent.stencil));
-            self.globals = parent.globals;
-            (self.surface_config.width, self.surface_config.height) = parent.size;
-            self.stage_bounded_capture_globals(false);
-        }
     }
 
     pub(crate) fn draw_capture(&mut self, key: CaptureKey, opacity: f32) {
-        self.draw_capture_blend(key, opacity, CaptureBlend::SourceOver);
+        self.draw_capture_batch(&[(key, opacity, CaptureBlend::SourceOver)]);
     }
 
-    // Presence states are mutually exclusive complete scene views. Their
-    // premultiplied colors/alphas sum; source-over would attenuate the backdrop twice.
     #[cfg(feature = "3d")]
-    pub(crate) fn draw_capture_weighted(&mut self, key: CaptureKey, weight: f32, first: bool) {
-        self.draw_capture_blend(
-            key,
-            weight,
-            if first {
-                CaptureBlend::Replace
-            } else {
-                CaptureBlend::Add
-            },
-        );
+    pub(crate) fn draw_weighted_captures(&mut self, mut draws: &[(CaptureKey, f32, CaptureBlend)]) {
+        // Each cached group owns one quad buffer. Split before a repeated key
+        // so its next weight cannot overwrite an earlier draw in the pass.
+        while !draws.is_empty() {
+            let count = draws
+                .iter()
+                .enumerate()
+                .position(|(i, draw)| draws[..i].iter().any(|prior| prior.0 == draw.0))
+                .unwrap_or(draws.len());
+            self.draw_capture_batch(&draws[..count]);
+            draws = &draws[count..];
+        }
     }
 
-    fn draw_capture_blend(&mut self, key: CaptureKey, opacity: f32, mode: CaptureBlend) {
+    fn draw_capture_batch(&mut self, draws: &[(CaptureKey, f32, CaptureBlend)]) {
         let load = self.take_color_load_op();
         self.ensure_active_frame();
-        let mut targets = vec![(self.current_color_write_view(), load)];
-        if self.should_render_capture_target() {
+        let target = (self.current_color_write_view(), load);
+        let mirror = self.should_render_capture_target().then(|| {
             self.ensure_capture_target();
             let load = self.take_capture_color_load_op(load);
             let target = self.capture_target.as_ref().unwrap();
-            targets.push((target.color_write_view().clone(), load));
-        }
+            (target.color_write_view().clone(), load)
+        });
         let mut encoder = self.take_retained_encoder();
         let surfaces = self.retained_surfaces.as_ref().unwrap();
-        let group = &surfaces.groups[&key];
-        let (_, _, w, h) = group.rect;
-        let rect = group.logical_rect();
-        let left = (rect[0] - self.globals.origin[0]) / self.globals.resolution[0] * 2.0 - 1.0;
-        let right = left + rect[2] / self.globals.resolution[0] * 2.0;
-        let top = 1.0 - (rect[1] - self.globals.origin[1]) / self.globals.resolution[1] * 2.0;
-        let bottom = top - rect[3] / self.globals.resolution[1] * 2.0;
-        let u = w as f32 / group.texture.width() as f32;
-        let v = h as f32 / group.texture.height() as f32;
-        let vertices = [
-            (left, top, 0., 0.),
-            (left, bottom, 0., v),
-            (right, top, u, 0.),
-            (right, top, u, 0.),
-            (left, bottom, 0., v),
-            (right, bottom, u, v),
-        ]
-        .map(|(x, y, u, v)| Vertex {
-            position: [x, y],
-            uv: [u, v],
-            opacity,
-        });
-        write_staged_buffer(
-            &mut self.staging_belt,
-            &mut encoder,
-            &group.vertices,
-            bytemuck::cast_slice(&vertices),
-        );
+        for &(key, opacity, _) in draws {
+            let group = &surfaces.groups[&key];
+            // A cache hit samples through a bind group without a new copy.
+            group.color.retain_for_submission();
+            let (_, _, w, h) = group.rect;
+            let rect = group.logical_rect();
+            let left = (rect[0] - self.globals.origin[0]) / self.globals.resolution[0] * 2.0 - 1.0;
+            let right = left + rect[2] / self.globals.resolution[0] * 2.0;
+            let top = 1.0 - (rect[1] - self.globals.origin[1]) / self.globals.resolution[1] * 2.0;
+            let bottom = top - rect[3] / self.globals.resolution[1] * 2.0;
+            let u = w as f32 / group.color.texture().width() as f32;
+            let v = h as f32 / group.color.texture().height() as f32;
+            let vertices = [
+                (left, top, 0., 0.),
+                (left, bottom, 0., v),
+                (right, top, u, 0.),
+                (right, top, u, 0.),
+                (left, bottom, 0., v),
+                (right, bottom, u, v),
+            ]
+            .map(|(x, y, u, v)| Vertex {
+                position: [x, y],
+                uv: [u, v],
+                opacity,
+            });
+            write_staged_buffer(
+                &mut self.staging_belt,
+                &mut encoder,
+                &group.vertices,
+                bytemuck::cast_slice(&vertices),
+            );
+        }
         self.staging_belt_pending_recall = true;
         self.needs_device_poll = true;
-        for (view, load) in &targets {
+        let label = if let [(key, _, _)] = draws {
+            surfaces.groups[key].presentation_label.as_str()
+        } else {
+            "Compose spatial visibility states"
+        };
+        for (view, load) in std::iter::once(&target).chain(mirror.as_ref()) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some(&group.presentation_label),
+                label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view,
                     depth_slice: None,
@@ -773,17 +895,20 @@ impl RenderBackend<'_> {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let pipeline = match mode {
-                CaptureBlend::SourceOver => &surfaces.resources.pipeline,
-                #[cfg(feature = "3d")]
-                CaptureBlend::Replace => &surfaces.resources.replacement_pipeline,
-                #[cfg(feature = "3d")]
-                CaptureBlend::Add => &surfaces.resources.additive_pipeline,
-            };
-            pass.set_pipeline(pipeline);
-            pass.set_bind_group(0, &group.bind_group, &[]);
-            pass.set_vertex_buffer(0, group.vertices.slice(..));
-            pass.draw(0..6, 0..1);
+            for &(key, _, mode) in draws {
+                let group = &surfaces.groups[&key];
+                let pipeline = match mode {
+                    CaptureBlend::SourceOver => &surfaces.resources.pipeline,
+                    #[cfg(feature = "3d")]
+                    CaptureBlend::Replace => &surfaces.resources.replacement_pipeline,
+                    #[cfg(feature = "3d")]
+                    CaptureBlend::Add => &surfaces.resources.additive_pipeline,
+                };
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group.bind_group, &[]);
+                pass.set_vertex_buffer(0, group.vertices.slice(..));
+                pass.draw(0..6, 0..1);
+            }
         }
         self.retained_encoder = Some(encoder);
     }
@@ -810,7 +935,7 @@ impl RenderBackend<'_> {
         self.retained_surfaces.as_ref().map_or_else(Vec::new, |s| {
             s.scratch
                 .iter()
-                .map(|t| [t.texture.width(), t.texture.height()])
+                .map(|t| [t.color.texture().width(), t.color.texture().height()])
                 .collect()
         })
     }
@@ -833,7 +958,8 @@ impl RenderBackend<'_> {
 
     pub(crate) fn capture_texture_for_test(&self, key: CaptureKey) -> Texture {
         self.retained_surfaces.as_ref().unwrap().groups[&key]
-            .texture
+            .color
+            .texture()
             .clone()
     }
 

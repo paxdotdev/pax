@@ -1527,13 +1527,6 @@ fn try_reconcile_structure(
         walk.topology.end(index, walk.next_layer);
         true
     }
-    if state
-        .removed
-        .iter()
-        .any(|r| complex(r) || state.unsafe_layers.contains(&r.render_layer_id))
-    {
-        return false;
-    }
     // Canvas and native z are local to a clipped Web island. During incremental
     // mounting, inserting a sibling ahead of it must not replace its GPU lease.
     // Only append to a complete, dense owner map. Never reuse a vacated slot.
@@ -1549,6 +1542,29 @@ fn try_reconcile_structure(
         && state.owned_layers.len() + 1 == ctx.layer_count.get();
     if state.topology.appended_slots && !append {
         return false;
+    }
+    // A complete clip subtree can leave a Web island without changing any
+    // scroller's position in traversal. Rebuilding here would also renumber
+    // unrelated startup slots and discard their in-flight submissions.
+    let mut retired_clip = false;
+    for record in &state.removed {
+        if state.unsafe_layers.contains(&record.render_layer_id) {
+            return false;
+        }
+        if complex(record) {
+            if !local
+                || !state.topology.appended_slots
+                || record.render_layer_id == 0
+                || record.layer != Layer::DontCare
+                || !record.clips_content
+                || record.scrolls
+                || record.before_children
+                || record.unclippable
+            {
+                return false;
+            }
+            retired_clip = true;
+        }
     }
     let origins = state.structural_nodes.len();
     let capacity = state.topology.branches.len() + origins;
@@ -1624,6 +1640,22 @@ fn try_reconcile_structure(
         }
     }
 
+    // Only explicit retirements qualify. A copied branch cannot contain
+    // a retired ID, and a surviving descendant with different clips must
+    // have been visited as a migration. Keep the full path for both moves
+    // and same-ID remounts, and for any concurrent owner change.
+    if retired_clip
+        && (!missing.is_empty()
+            || !walk.migrated.is_empty()
+            || !walk.changed_owners.is_empty()
+            || state
+                .topology
+                .retired
+                .iter()
+                .any(|id| walk.added.contains_key(id)))
+    {
+        return false;
+    }
     if let Some(base) = walk.append_base {
         debug_assert!(
             state.owned_layers.iter().all(|(&id, &slot)| {
@@ -1727,10 +1759,11 @@ fn try_reconcile_structure(
         state.removed.push(state.records.remove(&id).unwrap());
     }
     let migrated = !walk.migrated.is_empty();
+    let refresh_membership = retired_clip || migrated;
     let mut removed_clips = HashSet::new();
     for record in std::mem::take(&mut state.removed) {
         include_old_overlaps(&record, ctx, affected);
-        if !migrated {
+        if !refresh_membership {
             removed_clips.extend(record.inherited_coverage_clips().iter().copied());
         }
         if record.path_bounds.is_some() && record.opacity > f64::EPSILON {
@@ -1756,7 +1789,7 @@ fn try_reconcile_structure(
     for (id, layer) in walk.changed_owners {
         state.owned_layers.insert(id, layer);
         ctx.register_layer_scroller_owner(layer, crate::ExpandedNodeIdentifier(id));
-        if !migrated {
+        if !refresh_membership {
             if added_ids.contains(&id) {
                 // Preflight admitted a clipped, invertible owner. Its new
                 // containers below will clear leaf status on the relevant layer.
@@ -1834,8 +1867,9 @@ fn try_reconcile_structure(
     state.stats.topology_nodes_visited += walk.inspected;
     state.stats.topology_nodes_reused += walk.reused;
     state.topology = walk.topology;
-    if migrated {
-        // A changed parent can alter light ancestry for an entire subtree.
+    if refresh_membership {
+        // Recheck light ancestry and clip dependencies. Losing the last
+        // nested clip can also make its parent a leaf scroll region again.
         ctx.mark_lighting_topology_dirty();
         refresh_container_membership(ctx, state);
     } else {

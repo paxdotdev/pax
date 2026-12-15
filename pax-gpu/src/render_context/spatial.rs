@@ -13,51 +13,6 @@ const PLANE_EPSILON: f64 = 1.0e-7;
 type Polygon = Vec<[f64; 2]>;
 
 impl WgpuRenderer<'_> {
-    // Keep the existing one-capture path when geometry proves a fading scope
-    // contiguous. Presence views are needed only for actual depth interleaving
-    // (or meshes, whose depth varies across their projected silhouette).
-    pub(super) fn planar_opacity_is_contiguous(&self) -> bool {
-        let nodes = self.visible_main_nodes();
-        let viewport = self.viewport_bounds();
-        let node_planes: Vec<_> = nodes
-            .iter()
-            .map(|id| self.depth_planes.get(id).copied().unwrap_or_default())
-            .collect();
-        let (planes, membership) = unique_planes(&node_planes, &box_polygon(viewport));
-        let bounds: Vec<_> = nodes
-            .iter()
-            .map(|id| expand_box(self.scene[id].bounds(), 1.))
-            .collect();
-        let mut plane_bounds: Vec<Option<Box2D>> = vec![None; planes.len()];
-        let mut coverage = vec![Vec::new(); planes.len()];
-        for (i, bound) in bounds.iter().enumerate() {
-            let total = &mut plane_bounds[membership[i]];
-            *total = Some(total.map_or(*bound, |old| old.union(bound)));
-            match &self.scene[&nodes[i]] {
-                RetainedNode::Vector(node) => {
-                    coverage[membership[i]].extend_from_slice(&node.spatial_coverage)
-                }
-                _ => coverage[membership[i]].extend(box_polygon(*bound)),
-            }
-        }
-        let plane_bounds: Vec<_> = plane_bounds.into_iter().map(Option::unwrap).collect();
-        let coverage: Vec<_> = coverage.into_iter().map(convex_hull).collect();
-        let groups = surface_paint_groups(
-            &planes,
-            &plane_bounds,
-            &coverage,
-            &nodes,
-            &membership,
-            &bounds,
-            viewport,
-            |i| node_planes[i].coplanar_order(self.scene[&nodes[i]].z_index() as i64),
-        );
-        opacity_scopes_are_contiguous(
-            groups.iter().flat_map(|g| g.nodes.iter().copied()),
-            &self.opacity_scopes,
-        ) || regroup_disjoint_scopes(&groups, &self.opacity_scopes).is_some()
-    }
-
     /// Updates an orthographic plane independently of retained paint resources.
     pub fn set_node_depth_plane(&mut self, node_id: u32, plane: Option<DepthPlane>) {
         // The runtime supplies canvas-content coordinates; physical tiles can add a base
@@ -150,28 +105,36 @@ impl WgpuRenderer<'_> {
         active: &mut HashSet<CaptureKey>,
         finish_surface: bool,
     ) {
-        self.prepare_and_draw_solids();
-        if self.depth_planes.is_empty() {
-            self.clip_arena
-                .release_keys(&std::mem::take(&mut self.spatial.clip_keys));
-            let plan = self.opacity_plan();
-            collect_opacity_group_keys(&plan, active);
-            self.draw_opacity_plan(&plan, finish_surface);
-            return;
+        self.draw_spatial_view(active, finish_surface, false);
+    }
+
+    // Failed contiguity must leave the entire scene untouched for the
+    // presence-view compositor, including the solid depth buffer.
+    pub(super) fn try_draw_contiguous_fade(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+    ) -> bool {
+        self.draw_spatial_view(active, finish_surface, true)
+    }
+
+    fn draw_spatial_view(
+        &mut self,
+        active: &mut HashSet<CaptureKey>,
+        finish_surface: bool,
+        require_contiguous: bool,
+    ) -> bool {
+        if self.depth_planes.is_empty() && !require_contiguous {
+            self.draw_unpartitioned_scene(active, finish_surface);
+            return true;
         }
         let nodes = self.visible_main_nodes();
         let viewport = self.viewport_bounds();
-        let polygon = vec![
-            [viewport.min.x as f64, viewport.min.y as f64],
-            [viewport.max.x as f64, viewport.min.y as f64],
-            [viewport.max.x as f64, viewport.max.y as f64],
-            [viewport.min.x as f64, viewport.max.y as f64],
-        ];
         let node_planes: Vec<_> = nodes
             .iter()
             .map(|id| self.depth_planes.get(id).copied().unwrap_or_default())
             .collect();
-        let (planes, membership) = unique_planes(&node_planes, &polygon);
+        let (planes, membership) = unique_planes(&node_planes, &box_polygon(viewport));
         let bounds: Vec<_> = nodes
             .iter()
             .map(|node| expand_box(self.scene[node].bounds(), 1.0))
@@ -218,6 +181,18 @@ impl WgpuRenderer<'_> {
             .then(|| regroup_disjoint_scopes(&surface_groups, &self.opacity_scopes))
             .flatten();
         let surface_painter = surface_painter || regrouped.is_some();
+        if require_contiguous && !surface_painter {
+            return false;
+        }
+        // A scene with meshes but no projected planes still needs the fade
+        // proof above. Preserve its ordinary z-order and opacity captures.
+        if self.depth_planes.is_empty() {
+            self.draw_unpartitioned_scene(active, finish_surface);
+            return true;
+        }
+
+        // Solid masks affect clipping and opacity signatures, not BSP order.
+        self.prepare_and_draw_solids();
         let surface_groups = regrouped.unwrap_or(surface_groups);
         let groups = if surface_painter {
             surface_groups
@@ -364,6 +339,16 @@ impl WgpuRenderer<'_> {
             }
         }
         self.spatial.region = None;
+        true
+    }
+
+    fn draw_unpartitioned_scene(&mut self, active: &mut HashSet<CaptureKey>, finish_surface: bool) {
+        self.prepare_and_draw_solids();
+        self.clip_arena
+            .release_keys(&std::mem::take(&mut self.spatial.clip_keys));
+        let plan = self.opacity_plan();
+        collect_opacity_group_keys(&plan, active);
+        self.draw_opacity_plan(&plan, finish_surface);
     }
 
     pub(super) fn spatial_paint_clips(

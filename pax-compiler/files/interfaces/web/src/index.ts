@@ -247,7 +247,7 @@ let currentChassis: PaxChassisWeb | null = null;
 let currentMount: Element | null = null;
 let currentExtensionlessUrl: string | null = null;
 let teardownEventListeners: (() => void) | null = null;
-let pendingViewportResize: (() => void) | undefined;
+let pendingViewportResize: (() => boolean | void) | undefined;
 let teardownResizeHandler: (() => void) | null = null;
 let teardownHiddenTabPump: (() => void) | null = null;
 let teardownRouteLocationSync: (() => void) | null = null;
@@ -805,6 +805,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     syncRouteLocation();
     let lastViewportWidth = -1;
     let lastViewportHeight = -1;
+    let lastViewportScale = 0;
     let measureViewport = () => {
         let mountElement = mount as HTMLElement;
         let rect = mountElement.getBoundingClientRect();
@@ -831,8 +832,12 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
             return;
         }
         if (Math.abs(width - lastViewportWidth) <= 0.5 && Math.abs(height - lastViewportHeight) <= 0.5) {
-            return;
+            // A growing article can notify ResizeObserver without changing its
+            // delegated viewport. Only exact matches preserve a loader grant.
+            return width === lastViewportWidth && height === lastViewportHeight
+                && lastViewportScale === window.devicePixelRatio;
         }
+        lastViewportScale = window.devicePixelRatio;
         lastViewportWidth = width;
         lastViewportHeight = height;
         nativePool.setLayoutViewport(width, height);
@@ -1137,11 +1142,13 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             workBudget.run(3, () => frame.retain());
         let retainNextPose = false;
         let publishedFence: bigint | undefined;
+        let loaderResize: typeof pendingViewportResize;
         if (presentation?.hasPendingFrame) {
             const retained = presentation.hasRetainedFrame;
             nativePool.observeFrameInputs();
             // Publication itself can apply a scroll command after this sample.
-            const canRepaintReturn = admission?.returnRepaintPending && !presentation.hasQueuedScrollCommands;
+            const canRepaint = (admission?.returnRepaintPending || admission?.loaderRepaintPending)
+                && !presentation.hasQueuedScrollCommands;
             const alreadyPublished = presentation.awaitingPaint;
             const fence = presentation.pendingFence;
             // Only detached, previously submitted work. Recheck live surface layouts
@@ -1176,13 +1183,17 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             } else {
                 publishedFence = fence;
                 fenceRetry = undefined;
-                // The displayed revision is complete. A return repaint joins
+                // The displayed revision is complete. A nearby repaint joins
                 // the next ordinary draw and shares its fence and input checks.
-                if (canRepaintReturn && refresh && !fromFence && !ordinaryRenderPending
-                    && !pendingViewportResize && !pendingAsyncInterruptFlush && !presentation.hasPendingFrame) {
-                    // An immediate publication predates this refresh's layout
-                    // sync. A new tile may now be waiting on its first draw.
-                    admission?.afterPublication(alreadyPublished ? () => nativePool.startupSurfacesReady() : undefined);
+                if (canRepaint && refresh && !fromFence && !ordinaryRenderPending
+                    && !pendingAsyncInterruptFlush && !presentation.hasPendingFrame) {
+                    if (!pendingViewportResize) {
+                        // An immediate publication predates this refresh's layout
+                        // sync. A new tile may now be waiting on its first draw.
+                        admission?.afterPublication(alreadyPublished ? () => nativePool.startupSurfacesReady() : undefined);
+                    } else if (admission?.loaderRepaintPending && nativePool.hasActivePageScrollDelegation()) {
+                        loaderResize = pendingViewportResize;
+                    }
                 }
                 if (fromFence) paintPending = true;
                 // Chaining visible-only snapshots can starve nearby decoded
@@ -1247,8 +1258,16 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             }
         }
         withProfileMeasure("renderLoopFrame", () => {
-            pendingViewportResize?.();
+            const resize = pendingViewportResize;
+            const unchanged = resize?.();
             pendingViewportResize = undefined;
+            // Resolve this publication only, using the existing pre-tick measurement.
+            if (unchanged && resize === loaderResize && admission?.loaderRepaintPending
+                && presentation && !presentation.hasPendingFrame && !presentation.hasQueuedScrollCommands
+                && !pendingAsyncInterruptFlush && !chassis.startup_input_pending()
+                && nativePool.hasActivePageScrollDelegation()) {
+                admission.afterPublication(() => nativePool.startupSurfacesReady());
+            }
             if (chassis.startup_input_pending()) chassis.replay_startup_input();
             nativePool.sampleFrameInputs();
             admission?.beforeTick(publishedFence);
@@ -1277,6 +1296,10 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             // draw canvas elements
             withProfileMeasure("render", () => {
                 ordinaryRenderPending = false;
+                // A retained frame submits visible tiles only. Recheck the newly
+                // installed layout so a chain of snapshots cannot starve an
+                // incoming tile. Repeated interruptions can still retain this pose.
+                if (retainNextPose && chassis.can_prepare_incoming_surface()) retainNextPose = false;
                 retainOnInterruption = retainNextPose;
                 chassis.begin_render_work(renderEpoch);
                 if (!retainNextPose || !presentation || !retainVisibleFrame(presentation)) cooperativeRender!.beginFrame();

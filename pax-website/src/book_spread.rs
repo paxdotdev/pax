@@ -310,6 +310,13 @@ impl SpreadSize {
 
 #[helpers]
 impl BookSpread {
+    // Only the translucent black wash fades. Adjust its paint directly so
+    // the renderer need not capture the scene with and without the wash.
+    pub fn spine_shadow(frame: f64) -> Color {
+        let alpha = (80. / 255.) * ((27. - frame) / 20.).clamp(0., 1.);
+        Color::from_rgba_0_1([0., 0., 0., alpha])
+    }
+
     pub fn reading_width(width: f64, height: f64) -> f64 {
         SpreadSize::new(width, height).pane_size().0
     }
@@ -361,6 +368,13 @@ impl BookSpread {
 }
 
 impl BookSpread {
+    // A warm tile can already contain the resting shelf before any of it is
+    // visible, especially in short windows. Give it the same light as the
+    // first visible frame, then stop when the section has passed above us.
+    fn prepare_library_light(top: f64, height: f64, viewport: f64) -> bool {
+        viewport > 0. && top < 2. * viewport && top + height > 0.
+    }
+
     pub(crate) fn reading_margin(width: f64) -> f64 {
         (2. * SpreadSize::shelf_clearance(width)).round()
     }
@@ -377,8 +391,6 @@ impl BookSpread {
             scroll.untyped(),
             animate.untyped(),
         ];
-        // Stop lighting immediately when the shelf leaves view, even as
-        // the eased book clock catches up with a fast jump to the demos.
         let shelf_geometry = geometry.clone();
         let shelf_viewport = viewport.clone();
         let shelf_scroll = scroll.clone();
@@ -392,7 +404,7 @@ impl BookSpread {
                     let stage = shelf_geometry.get();
                     let height = shelf_viewport.get().height;
                     let top = stage.corners()[0].y - shelf_scroll.get();
-                    top < height && top + stage.bounds.1 > 0.
+                    Self::prepare_library_light(top, stage.bounds.1, height)
                 },
                 &deps,
                 PartialEq::eq,
@@ -591,6 +603,27 @@ mod tests {
     use pax_kit::math::{Generic, Point3, Transform3, Vector3};
 
     #[test]
+    fn spine_shadow_follows_the_turn_without_rounding_to_whole_alpha_steps() {
+        for (frame, level) in [(0., 80.), (7., 80.), (17.125, 39.5), (27., 0.), (45., 0.)] {
+            let [r, g, b, a] = BookSpread::spine_shadow(frame).to_rgba_0_1();
+            assert_eq!([r, g, b], [0.; 3]);
+            assert!((255. * a - level).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn the_resting_light_covers_the_fold_and_the_first_warm_viewport() {
+        let lit = |top, viewport| BookSpread::prepare_library_light(top, 1600., viewport);
+        assert!(lit(796., 796.));
+        assert!(lit(737., 480.));
+        assert!(lit(479., 480.));
+        assert!(lit(-1599., 480.));
+        assert!(!lit(-1600., 480.));
+        assert!(!lit(960., 480.));
+        assert!(!lit(0., 0.));
+    }
+
+    #[test]
     fn the_library_crops_about_xii_and_stays_mounted_on_reversal() {
         let mut last_count = 0;
         for width in [320., 390., 844., 1280., 1800., 2560.] {
@@ -609,7 +642,10 @@ mod tests {
             }
         }
         let template = include_str!("book_spread.pax");
-        let (book, shelf) = template.split_once("if self.animate {").unwrap();
+        let (book, shelf) = template.rsplit_once("if self.animate {").unwrap();
+        let (clip, light) = book.split_once("if self.library_visible").unwrap();
+        assert!(clip.contains("BookSpread::foreground_z"));
+        assert!(light.contains("foreground=true"));
         assert!(book.contains("numeral=\"XII\"") && !book.contains("if self.pose.yaw"));
         assert!(book.contains("slot(0)") && book.contains("slot(1)"));
         assert!(shelf.contains("in self.spines"));

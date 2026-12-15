@@ -1,7 +1,10 @@
 <Group width=100% height=100%>
-    if self.library_visible && self.pose.frame < 36 {
+    // Keep the clip in place so changing the light doesn't rebuild unrelated layers.
+    if self.animate {
         <Frame width=100% height=100% z={(BookSpread::foreground_z(@viewport.width, @viewport.height))px} _raycastable=false>
-            <LibraryLight class=["shelves", "window"] foreground=true/>
+            if self.library_visible && self.pose.frame < 36 {
+                <LibraryLight class=["shelves", "window"] foreground=true/>
+            }
         </Frame>
     }
     <Group x={50% + (self.pose.offset_x)px} y={(self.pose.center_y)px} anchor_x=0px anchor_y=0px
@@ -23,8 +26,7 @@
                             // Keep XII on the binding so a reverse turn never waits for a remount.
                             <Group x=50% y=50% width=83px height=800px
                                 scale={self.pose.yaw > 90 ? (self.page.page_height / 8)% : 0%} z=1px>
-                                <Rectangle width=100% height=100% corner_radius=9 fill=rgba(0,0,0,80)
-                                    opacity={Math::max(0, Math::min(1, (27 - self.pose.frame) / 20))}/>
+                                <Rectangle width=100% height=100% corner_radius=9 fill={BookSpread::spine_shadow(self.pose.frame)}/>
                                 <BookSpine width=100% height=100% numeral="XII"/>
                             </Group>
                         </CuboidFace>

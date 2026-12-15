@@ -31,8 +31,7 @@ fn make_target(device: &Device, uses: &AttachmentUses, samples: u32) -> CaptureT
         Attachment::new(texture, view, uses)
     });
     CaptureTarget {
-        texture,
-        view,
+        color: Attachment::new(texture, view, uses),
         multisampled_target,
         initialized: false,
         parent_domain: None,
@@ -138,7 +137,7 @@ fn color_resolve_consumers_match_eager_pixels_and_preserve_samples() {
                         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             view,
                             depth_slice: None,
-                            resolve_target: (eager && samples > 1).then_some(&target.view),
+                            resolve_target: (eager && samples > 1).then_some(target.color.view()),
                             ops: wgpu::Operations {
                                 load: if n == 0 {
                                     wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
@@ -168,7 +167,7 @@ fn color_resolve_consumers_match_eager_pixels_and_preserve_samples() {
                             if samples > 1 { n as usize } else { 0 }
                         );
                     }
-                    buffers.push(readback(&device, &mut encoder, &target.texture));
+                    buffers.push(readback(&device, &mut encoder, target.color.texture()));
                 }
             }
             if !eager && samples > 1 {
@@ -177,11 +176,11 @@ fn color_resolve_consumers_match_eager_pixels_and_preserve_samples() {
                 let fresh_state = ColorResolve::default();
                 fresh_state.encode(
                     &mut encoder,
-                    &fresh.view,
+                    fresh.color.view(),
                     target.multisampled_target.as_ref(),
                 );
                 assert_eq!(fresh_state.encoded_resolves.get(), 1);
-                buffers.push(readback(&device, &mut encoder, &fresh.texture));
+                buffers.push(readback(&device, &mut encoder, fresh.color.texture()));
             }
             commands.push(encoder.finish());
             let batch = uses.take(commands);

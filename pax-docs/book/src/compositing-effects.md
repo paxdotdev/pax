@@ -124,8 +124,9 @@ can start with zero width or height and keep its clipped native controls
 hidden until it opens. Give the content explicit dimensions if it should
 keep its layout while the Frame changes size.
 
-Nested Frames further restrict the visible area. A child's transform does
-not free it from an ancestor's clip.
+A child inside nested Frames is visible only where all their clips overlap.
+If scrolling separates two clips completely, the child disappears even if
+its own bounds extend across both Frames.
 Leave room inside that boundary for strokes and animated overshoot, or
 place the decoration outside the clipped subtree.
 

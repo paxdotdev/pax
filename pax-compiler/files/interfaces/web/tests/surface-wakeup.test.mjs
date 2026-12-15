@@ -89,6 +89,8 @@ function harness(search = "", webGpu = false, sessionOptions, view, chassisOverr
             return {frame: () => runFrame(chassis, mount),
                 startDrain: () => { options.holdPresentation = false; admission.begin(); },
                 prepareExit: ms => admission.prepareLoaderExit(performance.now() + ms),
+                endPreparation: () => admission.prepareLoaderExit(0),
+                queueResize: fn => { pendingViewportResize = fn; },
                 enableInput: () => admission.enableInput(),
                 refresh: (yieldMount = true) => {
                     startupPresented = true;
@@ -510,11 +512,13 @@ test('Firefox GPU copies can prepare one optional draw synchronously after seali
     }
 });
 
-test('ordinary draws resume after a retained snapshot during loader and Firefox scroll preparation', () => {
-    for (const [view, interactive, scroll, expected] of [
+test('ordinary draws resume after a retained snapshot when the new layout needs preparation', () => {
+    for (const [view, interactive, scroll, expected, incoming] of [
         [undefined, false, false, 'draw'],
         [undefined, true, false, 'retain'],
         [undefined, true, true, 'retain'],
+        [undefined, true, true, 'draw', 'arriving'],
+        [undefined, true, true, 'retain', 'withdrawn'],
         [desktopSafari, true, true, 'retain'],
         [desktopFirefox, true, false, 'retain'],
         [desktopFirefox, true, true, 'draw'],
@@ -544,10 +548,33 @@ test('ordinary draws resume after a retained snapshot during loader and Firefox 
         h.pending(true);
         h.controls.refresh();
         assert.deepEqual(events, ['retain'], 'an interrupted visible frame still gets a snapshot');
+        if (incoming) {
+            let selected = incoming === 'withdrawn';
+            h.chassis.can_prepare_incoming_surface = () => selected;
+            const tick = h.chassis.tick.bind(h.chassis);
+            h.chassis.tick = () => {
+                selected = incoming === 'arriving';
+                return tick();
+            };
+        }
         h.nextFrame();
         h.pending(true);
         h.controls.refresh();
         assert.deepEqual(events, ['retain', 'submit', expected]);
+        if (incoming === 'arriving') {
+            // Repeated feedback must still be able to finish the visible frame.
+            h.exhausted(true);
+            h.nextFrame();
+            h.controls.refresh();
+            h.nextFrame();
+            h.pending(true);
+            h.controls.refresh();
+            assert.equal(events.at(-1), 'retain');
+            h.exhausted(false);
+            h.nextFrame();
+            h.controls.refresh();
+            assert.ok(events.lastIndexOf('submit') > events.lastIndexOf('retain'));
+        }
     }
 });
 
@@ -1054,6 +1081,46 @@ test('a paint-protected refresh can finish a carried draw without publishing ove
     assert.equal(h.publications(), 3);
 });
 
+test('one loader exit image follows publication and waits for the successor fence', () => {
+    let fence = 1n, complete = 0n;
+    const attempts = [];
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, undefined, {
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        begin_loader_preparation: () => 15, end_loader_preparation: () => true,
+        service_loader_mounts: () => true,
+        web_submission_fence: () => fence, web_submission_complete: serial => serial <= complete,
+        submit_loader_repaint() {
+            attempts.push(h.publications());
+            fence++;
+            h.elapse(6);
+            return true;
+        },
+    });
+    const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+    h.controls.startDrain();
+    refresh();
+    const initial = h.publications();
+    assert.equal(h.controls.prepareExit(100), true);
+    refresh();
+    h.controls.endPreparation();
+    refresh();
+    assert.deepEqual(attempts, [], 'the previous viewport still awaits its fence');
+    const renders = h.calls.render;
+    complete = 1n;
+    refresh();
+    assert.deepEqual(attempts, [initial + 1], 'the visible viewport publishes first');
+    assert.equal(h.calls.render, renders, 'the repair consumed the remaining refresh budget');
+    refresh();
+    assert.equal(h.calls.render, renders + 1);
+    refresh();
+    assert.equal(h.publications(), initial + 1);
+    complete = 2n;
+    refresh();
+    assert.equal(h.publications(), initial + 2);
+    assert.equal(attempts.length, 1);
+});
+
 test('return repaint waits for publication, charges its overrun and joins the next ordinary fence', () => {
     let fence = 1n, complete = 0n;
     const attempts = [];
@@ -1130,4 +1197,34 @@ test('page motion renews late retries and rest restores ordinary refreshes durin
     assert.equal(h.publications(), before + 1);
     assert.equal(grants.at(-1), 2);
     assert.equal(h.pool.onAdmissionScroll, undefined);
+});
+
+test('a queued article resize can only recover its own loader publication', () => {
+    for (const scenario of ['same', 'changed', 'expired', 'input', 'blocked', 'embed', 'reveal']) {
+        let attempts = 0, measures = 0;
+        const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, undefined, {
+            ready_visible_groups: () => [], hidden_native_group_members: () => [],
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            service_loader_mounts: () => true, service_background_mounts: () => true,
+            startup_input_pending: () => scenario === 'input', replay_startup_input() {},
+            begin_loader_preparation: () => 15,
+            submit_loader_repaint() { attempts++; return true; },
+        });
+        h.pool.hasActivePageScrollDelegation = () => scenario !== 'embed';
+        h.pool.startupSurfacesReady = () => scenario !== 'blocked';
+        const refresh = () => { h.nextFrame(); h.controls.refresh(); };
+        h.controls.startDrain(); refresh();
+        assert.equal(h.controls.prepareExit(100), true);
+        h.gpuReady(false); refresh();
+        h.controls.queueResize(() => {
+            measures++;
+            if (scenario === 'expired') h.elapse(101);
+            return scenario !== 'changed';
+        });
+        if (scenario === 'reveal') h.controls.enableInput();
+        attempts = 0; refresh();
+        assert.deepEqual([measures, attempts], [0, 0]);
+        h.gpuReady(true); refresh();
+        assert.deepEqual([measures, attempts], [1, Number(scenario === 'same')], scenario);
+    }
 });

@@ -52,8 +52,11 @@ if self._logo_started && !self._logo_return_pending && self.logo_visible && self
                 <GlassAction id=hero_github
                     opacity={1.0 - self.lift_github} transform={HeroSection::lift(self.lift_github, 10.0)} light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
             </Stacker>
+            // Match the footer's CLI reservation until the snippet measures.
+            // Otherwise the first warm shelf can be a whole snippet too high.
             <GetStarted id=hero_snippet
-                    opacity={1.0 - self.lift_snippet} transform={HeroSection::lift(self.lift_snippet, 8.0)} light_mode={self.light_mode} width=100% height={(self.get_started_height)px} ai=false placement="hero"
+                opacity={1.0 - self.lift_snippet} transform={HeroSection::lift(self.lift_snippet, 8.0)} light_mode={self.light_mode} width=100%
+                height={self.get_started_height > 0 ? (self.get_started_height)px : 128px} ai=false placement="hero"
                 content_height=bind:self.get_started_height/>
         </Stacker>
     </Stacker>

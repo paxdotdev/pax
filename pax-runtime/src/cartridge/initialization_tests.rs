@@ -2685,9 +2685,23 @@ fn root_exit_opacity_binds_and_reaches_children_in_rich_and_binary_manifests() {
                 "nested runnable uses its declaration"
             );
             assert_eq!(leaf.computed_opacity.get(), 1.0);
+            // A slow application frame can hold up the host between the loader's
+            // last tick and its exit request. None of that time belongs to the fade.
+            let now = Rc::new(std::cell::Cell::new(100_u128));
+            engine.runtime_context.edit_globals(|g| {
+                let now = now.clone();
+                g.get_elapsed_millis = Rc::new(move || now.get());
+            });
+            engine.tick();
+            let frames = engine.runtime_context.globals().elapsed_frames;
+            let before = frames.get();
+            now.set(459);
             engine.begin_presentation_exit();
-            for (millis, opacity) in [(0, 1.0), (125, 0.5), (250, 0.0)] {
-                engine.runtime_context.globals().elapsed_millis.set(millis);
+            assert_eq!(frames.get(), before);
+            assert!(!engine.presentation_exit_complete());
+            for (millis, opacity) in [(0, 1.0), (16, 0.936), (125, 0.5), (249, 0.004), (250, 0.0)] {
+                now.set(459 + millis);
+                engine.tick();
                 assert!(
                     (root.computed_opacity.get() - opacity).abs() < 1e-6,
                     "root at {millis}ms"

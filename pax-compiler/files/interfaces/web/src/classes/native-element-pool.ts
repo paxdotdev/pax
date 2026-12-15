@@ -14,6 +14,7 @@ import {PhotoPickerUpdatePatch} from "./messages/photo-picker-update-patch";
 import {ImageLoadPatch} from "./messages/image-load-patch";
 import {ImageLoader} from "./image-loader";
 import {MeshLoader} from "./mesh-loader";
+import {Layer} from "./layer";
 import {ContainerStyle, RenderLayerManager, requiresWebkitSvgReferenceFallback, setLeafLocalOpacity} from "./render-layer-context";
 import {ObjectManager} from "../pools/object-manager";
 import {
@@ -270,6 +271,15 @@ export class NativeElementPool {
 
     setSurfaceWorkWake(callback: (() => void) | undefined) {
         this.surfaceWorkWake = callback;
+    }
+
+    requeueLostSurface(canvas: HTMLCanvasElement) {
+        if (this.canvases.get(canvas.id) !== canvas) return;
+        // Clearing the receipt blocks publication. Reconcile the lease even
+        // when the viewport and admission ranks remain unchanged.
+        Layer.invalidateSnapshot(canvas);
+        this.surfacePlanPending = true;
+        this.surfaceWorkWake?.();
     }
 
     private surfaceCapacityAvailable() {

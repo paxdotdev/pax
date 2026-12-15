@@ -250,6 +250,53 @@ const DEFAULT_LOADER_GRANT_MS: f64 = 15.;
 // One full-width row on a 2x tablet, including the shorter edge tile.
 const TABLET_PREPARATION_PIXELS: u64 = 3 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoaderBinding {
+    AwaitingDraw,
+    Draining,
+    Ready,
+}
+
+struct LoaderRepaintWindow {
+    began: Instant,
+    duration_ms: f64,
+    max_pixels: u64,
+    binding: LoaderBinding,
+    exiting: bool,
+}
+
+impl LoaderRepaintWindow {
+    // A decoded image can bind in one slice and finish visible submission
+    // in another. A later decode starts the wait again.
+    fn observe_draw(&mut self, report: &pax_runtime::engine::surface_work::RenderWorkReport) {
+        if self.binding == LoaderBinding::AwaitingDraw
+            && (report.ordinary_drawn_layers > 0 || report.atomic_fallbacks > 0)
+        {
+            self.binding = LoaderBinding::Draining;
+        }
+        if self.binding == LoaderBinding::Draining && !report.visible_pending {
+            self.binding = LoaderBinding::Ready;
+        }
+    }
+
+    fn grant(&self, now: Instant) -> Option<pax_runtime::engine::surface_work::LoaderRepaint> {
+        if self.exiting {
+            return None;
+        }
+        let elapsed = now.duration_since(self.began).as_secs_f64() * 1000.;
+        let remaining = self.duration_ms - elapsed - DEFAULT_LOADER_GRANT_MS;
+        (self.binding == LoaderBinding::Ready
+            && elapsed >= self.duration_ms * 2. / 3.
+            && remaining > 0.)
+            .then_some(
+                pax_runtime::engine::surface_work::LoaderRepaint::InitialRow {
+                    max_pixels: self.max_pixels,
+                    latest_start_ms: remaining as u32,
+                },
+            )
+    }
+}
+
 #[wasm_bindgen]
 pub struct PaxChassisWeb {
     render_context: Box<dyn RenderContext>,
@@ -275,7 +322,7 @@ pub struct PaxChassisWeb {
     native_scroller_positions: HashMap<u32, (f64, f64)>,
     synthetic_scroll_gesture: Option<SyntheticScrollGesture>,
     startup_hold_input: bool,
-    loader_repaint_window: Option<(Instant, f64)>,
+    loader_repaint_window: Option<LoaderRepaintWindow>,
     startup_input:
         std::collections::VecDeque<(StartupEvent, pax_runtime::engine::startup::StartupInput)>,
     #[cfg(feature = "designtime")]
@@ -1855,6 +1902,11 @@ impl PaxChassisWeb {
         ) {
             return Ok(false);
         }
+        // Retaining a visible frame records the same scene as an ordinary
+        // draw. Each visible submission still has to finish before publication.
+        if let Some(window) = &mut self.loader_repaint_window {
+            window.binding = LoaderBinding::Ready;
+        }
         self.prepare_displayed_input()
     }
 
@@ -1871,7 +1923,14 @@ impl PaxChassisWeb {
     #[doc(hidden)]
     pub fn supports_return_repaint(&self) -> bool {
         let browser = self.surface_policy.browser;
-        browser.ipad_safari_webgpu() || browser.desktop_chrome_webgpu()
+        browser.ipad_safari_webgpu()
+            || browser.desktop_chrome_webgpu()
+            || browser.mac_safari_webgpu()
+    }
+
+    #[doc(hidden)]
+    pub fn supports_stationary_hover_repaint(&self) -> bool {
+        self.surface_policy.browser.mac_safari_webgpu()
     }
 
     #[doc(hidden)]
@@ -1883,6 +1942,38 @@ impl PaxChassisWeb {
                 .engine
                 .borrow()
                 .submit_return_repaint(self.render_context.as_mut())
+    }
+
+    // A publication during the hold can precede a long mounting tick. Use
+    // only a spare grant with the already drawn scene and the same row cap.
+    #[doc(hidden)]
+    pub fn submit_loader_repaint(&mut self) -> bool {
+        if !self.startup_hold_input
+            || self.surface_policy.browser.ipad_safari_webgpu()
+            || self.installed_surfaces.borrow().updating
+        {
+            return false;
+        }
+        let Some(window) = self.loader_repaint_window.as_ref() else {
+            return false;
+        };
+        if window.exiting {
+            let submitted = self.engine.borrow().submit_loader_image_repaint(
+                self.render_context.as_mut(),
+                &mut self.render_work,
+                window.max_pixels,
+            );
+            if submitted {
+                self.loader_repaint_window = None;
+            }
+            return submitted;
+        }
+        window.grant(Instant::now()).is_some()
+            && self.engine.borrow().submit_loader_repaint(
+                self.render_context.as_mut(),
+                &mut self.render_work,
+                window.max_pixels,
+            )
     }
 
     #[doc(hidden)]
@@ -2047,22 +2138,10 @@ impl PaxChassisWeb {
                 // Newly mounted content lands over several ticks. Spend one
                 // preparation opportunity in the final third of the authored
                 // hold, without extending the deadline or running a new timer.
-                if let Some(latest_start_ms) =
-                    self.loader_repaint_window.and_then(|(began, duration)| {
-                        let elapsed = start.duration_since(began).as_secs_f64() * 1000.;
-                        // Leave at least one normal grant for the indivisible submit.
-                        (elapsed >= duration * 2. / 3.
-                            && duration - elapsed > DEFAULT_LOADER_GRANT_MS)
-                            .then_some((duration - elapsed - DEFAULT_LOADER_GRANT_MS) as u32)
-                    })
-                {
-                    pax_runtime::engine::surface_work::LoaderRepaint::InitialRow {
-                        max_pixels: TABLET_PREPARATION_PIXELS,
-                        latest_start_ms,
-                    }
-                } else {
-                    self.surface_policy.browser.loader_repaint()
-                }
+                self.loader_repaint_window
+                    .as_ref()
+                    .and_then(|window| window.grant(start))
+                    .unwrap_or_else(|| self.surface_policy.browser.loader_repaint())
             } else {
                 Default::default()
             },
@@ -2075,6 +2154,9 @@ impl PaxChassisWeb {
             slice_ms.clamp(1.0, 8.0),
             || start.elapsed().as_secs_f64() * 1000.0,
         );
+        if let Some(window) = &mut self.loader_repaint_window {
+            window.observe_draw(&report);
+        }
         js_value_serde::to_value(&report)
     }
 
@@ -2225,11 +2307,18 @@ impl PaxChassisWeb {
     // Return the per-grant limit in milliseconds. The host owns the deadline.
     #[doc(hidden)]
     pub fn begin_loader_preparation(&mut self, remaining_ms: f64) -> f64 {
-        if self.surface_policy.browser.ipad_safari_webgpu()
-            && remaining_ms.is_finite()
-            && remaining_ms > 0.
-        {
-            self.loader_repaint_window = Some((Instant::now(), remaining_ms));
+        if remaining_ms.is_finite() && remaining_ms > 0. {
+            self.loader_repaint_window = self
+                .surface_policy
+                .browser
+                .initial_row_repaint_pixels()
+                .map(|max_pixels| LoaderRepaintWindow {
+                    began: Instant::now(),
+                    duration_ms: remaining_ms,
+                    max_pixels,
+                    binding: LoaderBinding::Ready,
+                    exiting: false,
+                });
         }
         if self.surface_policy.browser.desktop_chrome_webgpu() {
             self.engine.borrow().extend_loader_mount_lead();
@@ -2237,6 +2326,22 @@ impl PaxChassisWeb {
         } else {
             DEFAULT_LOADER_GRANT_MS
         }
+    }
+
+    // Nearby mounting can finish before the time limit. A subsequent
+    // ordinary draw during the fade no longer owns the row allowance.
+    #[doc(hidden)]
+    pub fn end_loader_preparation(&mut self) -> bool {
+        // The first submitted row can precede its image decode. Allow one
+        // already recorded image to use spare drawing time before input.
+        if self.surface_policy.browser.iphone_safari_webgpu() {
+            if let Some(window) = &mut self.loader_repaint_window {
+                window.exiting = true;
+                return true;
+            }
+        }
+        self.loader_repaint_window = None;
+        false
     }
 
     pub fn service_loader_mounts(
@@ -2417,9 +2522,6 @@ impl PaxChassisWeb {
                 .map_or(0, |r| r.unavailable_surfaces);
             snapshot.capacity = snapshot.capacity.min(limit.saturating_sub(unavailable));
         }
-        self.surface_density
-            .borrow_mut()
-            .retain(&snapshot.layers.iter().copied().collect());
         if self.surface_policy.browser.ipad_safari_webgpu() {
             if let Some(resources) = &mut snapshot.resources {
                 resources.optional_pixel_limit = Some(TABLET_PREPARATION_PIXELS);
@@ -2433,6 +2535,16 @@ impl PaxChassisWeb {
             self.surface_policy.browser.iphone_safari_webgpu(),
         )
         .map_err(JsValue::from_str)?;
+        // A parked canvas can be absent from the current candidate list.
+        if self.surface_policy.browser.iphone_safari_webgpu() {
+            let plan = self.installed_surfaces.borrow();
+            decision
+                .density_layers
+                .extend(plan.surfaces.iter().map(|s| s.layer_id));
+        }
+        self.surface_density
+            .borrow_mut()
+            .retain(&decision.density_layers);
         // Near-plane magnification can be orders of magnitude larger than the
         // next pose. Keeping that density for the usual shrink delay must not
         // evict currently visible tiles. Replan before installing any surfaces.
@@ -2925,7 +3037,11 @@ impl PaxChassisWeb {
         ids: &[u32],
     ) {
         self.render_context.load_image(path, rgba, width, height);
-        image_loading::wake_image_nodes(&borrow!(self.engine), ids, ImageUpdate::Refresh);
+        let window = self
+            .loader_repaint_window
+            .as_mut()
+            .filter(|_| !self.surface_policy.browser.ipad_safari_webgpu());
+        image_loading::wake_decoded_images(&borrow!(self.engine), ids, window);
     }
 
     /// Wake pending consumers of an already-decoded URL without replacing its pixels.

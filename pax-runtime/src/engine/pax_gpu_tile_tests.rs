@@ -278,6 +278,101 @@ fn cleared_scratch_pair(second: &MetalLayer) -> ScratchTile {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn initial_row_repaint_requires_a_settled_warm_tile_at_its_submitted_origin() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    assert!(renderer.begin_render_turn(1, 2));
+    let one_tile = 32 * 32;
+    fixture.layout.borrow_mut().surfaces[1].replay_priority = 0;
+    assert!(!renderer.submit_initial_row_repaint(one_tile));
+    record_scratch_tile(renderer, pax_runtime_api::Color::WHITE);
+    renderer.retain_layer_submission(0, Rc::new(RefCell::new(vec![true])));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 1;
+    assert!(!renderer.submit_initial_row_repaint(one_tile));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 5;
+    fixture.layout.borrow_mut().surfaces[0].origin_x = 2.;
+    assert!(!renderer.submit_initial_row_repaint(one_tile));
+    fixture.layout.borrow_mut().surfaces[0].origin_x = 0.;
+    assert!(!renderer.submit_initial_row_repaint(one_tile - 1));
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(92);
+    });
+    assert!(renderer.submit_initial_row_repaint(one_tile));
+    assert!(!renderer.submit_initial_row_repaint(one_tile));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(!tile.deferred_submission && !tile.renderer.pending_after_clear());
+        assert_scratch_pixel(tile, 92, [255; 4], "warm tile after a clear");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn loader_image_repaint_requires_a_live_new_binding_on_a_settled_neighbor() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    let layout = &fixture.layout;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    let pixels = 32 * 32;
+    let draw = |renderer: &mut PaxGpuRenderer, id, path: &str, opacity| {
+        let bounds = Rect::new(1., 1., 31., 31.);
+        assert!(renderer.begin_node_with_bounds(0, id, 0, bounds, 0));
+        renderer.draw_image_with_opacity(0, path, bounds, opacity);
+        renderer.end_node(0, id);
+    };
+    assert!(renderer.begin_render_turn(1, 2));
+    layout.borrow_mut().surfaces[1].replay_priority = 0;
+    renderer.load_image("poster", &[0, 0, 255, 255], 1, 1);
+    draw(renderer, 1, "poster", 1.);
+    renderer.flush(0, Rc::clone(&dirty));
+
+    draw(renderer, 1, "poster", 0.5);
+    renderer.retain_layer_submission(0, Rc::clone(&dirty));
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+    renderer.load_image("badge", &[255; 4], 1, 1);
+    draw(renderer, 2, "badge", 1.);
+    assert!(renderer.remove_node(0, 2));
+    renderer.retain_layer_submission(0, Rc::clone(&dirty));
+    // The pending poster edit must not inherit the removed badge’s new binding.
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+
+    renderer.load_image("poster", &[255, 0, 0, 255], 1, 1);
+    draw(renderer, 1, "poster", 1.);
+    renderer.retain_layer_submission(0, dirty);
+    assert!(!renderer.submit_initial_row_repaint(pixels));
+    layout.borrow_mut().surfaces[1].replay_priority = 6;
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+    layout.borrow_mut().surfaces[1].replay_priority = 0;
+    for rank in [0, 1, i32::MAX] {
+        layout.borrow_mut().surfaces[0].replay_priority = rank;
+        assert!(!renderer.submit_loader_image_repaint(pixels));
+    }
+    layout.borrow_mut().surfaces[0].replay_priority = 5;
+    layout.borrow_mut().surfaces[0].host_signature = "other".into();
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+    layout.borrow_mut().surfaces[0].host_signature = "lease1".into();
+    layout.borrow_mut().surfaces[0].origin_x = 1.;
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+    layout.borrow_mut().surfaces[0].origin_x = 0.;
+    assert!(!renderer.submit_loader_image_repaint(pixels - 1));
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(93);
+    });
+    assert!(renderer.submit_loader_image_repaint(pixels));
+    assert!(!renderer.submit_loader_image_repaint(pixels));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(!tile.deferred_submission && !tile.renderer.pending_image_repaint());
+        assert_scratch_pixel(tile, 93, [255, 0, 0, 255], "replacement poster");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
     let second = MetalLayer::new();
     let mut fixture = cleared_scratch_pair(&second);
@@ -411,6 +506,56 @@ fn neighbor_repaint_requires_growth_before_first_exposure() {
     assert!(history.ready(6, 1), "removal after an offscreen repaint");
     history.on_layout(false, true);
     assert!(!history.ready(8, 2), "different backing");
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn neighbor_repaint_finishes_the_first_image_before_another_animation_update() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 0;
+    renderer.refresh_layers(&[0]);
+    with_target(renderer, |t| {
+        t.renderers[0].track_neighbor_repaints(true);
+        t.renderers[1].track_neighbor_repaints(false);
+    });
+    assert!(renderer.begin_render_turn(1, 2));
+    record_scratch_tile(renderer, pax_runtime_api::Color::WHITE);
+    renderer.flush_visible_first(0, Rc::clone(&dirty));
+    renderer.end_render_turn();
+
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 5;
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 3));
+    let bounds = Rect::new(4., 4., 61., 29.);
+    assert!(renderer.begin_node_with_bounds(0, 2, 1, bounds, 0));
+    renderer.fill(
+        0,
+        bounds.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::BLACK),
+    );
+    renderer.end_node(0, 2);
+    renderer.retain_layer_submission(0, dirty);
+    renderer.end_render_turn();
+
+    let layout = &fixture.layout;
+    layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("above", "lease3", 64.));
+    assert!(renderer.begin_render_turn(1, 5));
+    let choice = |renderer: &PaxGpuRenderer| {
+        renderer.next_deferred_surface(&renderer.backends.borrow(), DeferredSelection::Return)
+    };
+    layout.borrow_mut().surfaces[1].origin_x += 1.;
+    assert_eq!(choice(renderer), Some((0, 0)), "moved backing");
+    layout.borrow_mut().surfaces[1].origin_x -= 1.;
+    assert_eq!(choice(renderer), Some((0, 1)), "clear before animation");
+    assert!(renderer.submit_return_repaint());
+    assert_eq!(choice(renderer), Some((0, 0)), "nearer edit still pending");
+    renderer.end_render_turn();
 }
 
 #[test]

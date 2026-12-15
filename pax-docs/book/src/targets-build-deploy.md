@@ -446,6 +446,11 @@ On Windows, `py -3` can replace `python3`. Open
 and network requests. This server is for local review. It does not configure
 production HTTPS, caching, or application-route fallback.
 
+To test [scroll-driven video](text-fonts-images.md#embed-video-on-the-web),
+use a server with HTTP byte range support. Check for a `206 Partial Content`
+response to a range request. A browser can load the entire file from the
+simple preview server above and still be unable to seek.
+
 ### Initial page background
 
 Set `background_color = "#11110f"` under `[package.metadata.pax.web]` to color

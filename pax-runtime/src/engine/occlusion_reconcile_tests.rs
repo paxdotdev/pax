@@ -12,6 +12,7 @@ use std::cell::RefCell;
 #[derive(Clone, Copy)]
 enum Kind {
     Canvas,
+    Light,
     Native,
     HitTarget,
     Group,
@@ -71,7 +72,7 @@ fn make_probe(kind: Kind, children: Vec<Rc<dyn InstanceNode>>, retained: bool) -
                 is_component: false,
                 is_slot: false,
                 layer: match kind {
-                    Kind::Canvas => Layer::Canvas,
+                    Kind::Canvas | Kind::Light => Layer::Canvas,
                     Kind::Native | Kind::HitTarget | Kind::Scroller | Kind::BeforeNative => {
                         Layer::Native
                     }
@@ -88,6 +89,16 @@ impl InstanceNode for Probe {
     }
     fn base(&self) -> &BaseInstance {
         &self.base
+    }
+    fn has_scene_lighting(&self) -> bool {
+        matches!(self.kind, Kind::Light)
+    }
+    fn resolve_scene_light(
+        &self,
+        _: &ExpandedNode,
+        _: &RuntimeContext,
+    ) -> Option<pax_runtime_api::SceneLight> {
+        self.has_scene_lighting().then(Default::default)
     }
     fn geometry_is_scroller_local(&self) -> bool {
         self.placement_checks.set(self.placement_checks.get() + 1);
@@ -3204,6 +3215,134 @@ fn web_startup_retained_child_below_parent_slot_preserves_clips_and_visible_hits
     ctx.mark_occlusion_dirty();
     settle_occlusion_effects(&root, &ctx);
     assert_eq!(check(1, 2), incremental);
+}
+
+#[test]
+fn retired_web_clip_keeps_other_islands_and_repairs_masks_and_lighting() {
+    let (ctx, root) = mount(vec![retained_probe(
+        Kind::Scroller,
+        vec![
+            retained_probe(Kind::Native, vec![]),
+            retained_probe(Kind::Canvas, vec![]),
+        ],
+    )]);
+    ctx.register_root_expanded_node(&root);
+    ctx.edit_globals(|g| g.platform = Platform::Web);
+    let group = root.children.get()[0].clone();
+    let page = group.children.get()[0].clone();
+    let base = page.children.get();
+    let native = &base[0];
+    let recipient = &base[1];
+    settle_occlusion_effects(&root, &ctx);
+    let gallery = add(&group, Kind::Scroller, &ctx);
+    let card = add(&gallery, Kind::Canvas, &ctx);
+    reconcile_web_startup_grant(&root, &ctx);
+    ctx.resize_canvas_layers_to(ctx.layer_count.get());
+    assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+    let before = ctx.occlusion_stats();
+
+    // Enter, leave, then enter again. The departing device has both a
+    // native child sharing its clip and a drawing over an outside control.
+    for _ in 0..2 {
+        let clip = page
+            .create_children_detached(
+                vec![(
+                    retained_probe(
+                        Kind::Clip,
+                        vec![
+                            retained_probe(Kind::Canvas, vec![]),
+                            retained_probe(Kind::Native, vec![]),
+                            retained_probe(Kind::Light, vec![]),
+                        ],
+                    ),
+                    page.stack.clone(),
+                )],
+                &ctx,
+                &Rc::downgrade(&page),
+            )
+            .remove(0);
+        let inner = clip.id.to_u32();
+        let mut next = base.clone();
+        next.insert(0, clip.clone());
+        attach(&page, next, &ctx);
+        settle_occlusion_effects(&root, &ctx);
+        assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+        assert_ne!(native.native_mask_hash.get(), 0);
+        assert!(!ctx
+            .occlusion_state
+            .borrow()
+            .leaf_scroll_regions
+            .contains(&page.id.to_u32()));
+        ctx.collect_scene_lighting_for_layer(1);
+        assert_eq!(ctx.canvas_node_light_mask(recipient.id), 1);
+        ctx.take_scene_lighting_dirty();
+        clear(&ctx);
+        ctx.take_canvas_node_removals();
+
+        attach(&page, base.clone(), &ctx);
+        settle_occlusion_effects(&root, &ctx);
+        assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
+        assert_eq!(ctx.get_layer_scroller_owner(2), Some(gallery.id));
+        assert_eq!(card.occlusion.get().render_layer_id, 2);
+        assert!(!ctx
+            .take_canvas_node_removals()
+            .contains(&(2, card.id.to_u32())));
+        assert_eq!(native.native_mask_hash.get(), 0);
+        assert!(ctx.take_scene_lighting_dirty());
+        ctx.collect_scene_lighting_for_layer(1);
+        assert_eq!(ctx.canvas_node_light_mask(recipient.id), 0);
+        let state = ctx.occlusion_state.borrow();
+        assert!(state.leaf_scroll_regions.contains(&page.id.to_u32()));
+        assert!(!state.records.contains_key(&inner));
+        assert!(!state.clip_dependents.contains_key(&inner));
+        assert!(state
+            .clip_dependents
+            .values()
+            .flatten()
+            .all(|id| state.records.contains_key(id)));
+    }
+}
+
+#[test]
+fn retired_web_clip_requires_a_known_departure_without_moving_descendants() {
+    for transfer in [true, false] {
+        let (ctx, root) = mount(vec![retained_probe(
+            Kind::Scroller,
+            vec![retained_probe(
+                Kind::Clip,
+                vec![retained_probe(Kind::Canvas, vec![])],
+            )],
+        )]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|g| g.platform = Platform::Web);
+        let group = root.children.get()[0].clone();
+        let page = group.children.get()[0].clone();
+        let clip = page.children.get()[0].clone();
+        let leaf = clip.children.get()[0].clone();
+        settle_occlusion_effects(&root, &ctx);
+        add(&group, Kind::Scroller, &ctx);
+        reconcile_web_startup_grant(&root, &ctx);
+        assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+        let before = ctx.occlusion_stats();
+
+        if transfer {
+            // Move a live descendant out as the old clip is detached.
+            attach(&page, vec![leaf.clone()], &ctx);
+        } else {
+            attach(&page, vec![], &ctx);
+            ctx.mark_occlusion_dirty();
+        }
+        settle_occlusion_effects(&root, &ctx);
+        assert!(ctx.occlusion_stats().rebuilds > before.rebuilds);
+        assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
+        if transfer {
+            assert_eq!(
+                ctx.occlusion_state.borrow().records[&leaf.id.to_u32()].clips,
+                [page.id.to_u32()]
+            );
+        }
+        assert_full_rebuild_matches(&root, &ctx);
+    }
 }
 
 #[test]

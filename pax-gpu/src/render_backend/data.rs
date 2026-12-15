@@ -125,6 +125,15 @@ impl Default for GpuTransform {
     }
 }
 
+impl From<Transform2D> for GpuTransform {
+    fn from(transform: Transform2D) -> Self {
+        Self {
+            transform: transform.to_arrays(),
+            ..Self::default()
+        }
+    }
+}
+
 impl GpuTransform {
     #[cfg(feature = "3d")]
     pub(crate) fn projected(plane: pax_runtime_api::math::ProjectedPlane, opacity: f32) -> Self {

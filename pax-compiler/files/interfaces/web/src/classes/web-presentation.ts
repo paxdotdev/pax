@@ -78,15 +78,10 @@ function captured(tile: Tile) {
     return tile.image !== undefined;
 }
 
-// A context restored while the fence was pending is blank. Handle that
-// like a failed snapshot before applying any native changes or input.
-function checkSnapshot(tile: Tile) {
+// A restored context reports healthy again, but its pixels are gone.
+function lostSnapshot(tile: Tile) {
     const image = tile.image;
-    if (image && 'element' in image && image.lost?.()) {
-        image.close();
-        tile.image = undefined;
-        tile.error = new Error(`Lost 2D snapshot for Pax tile ${tile.id} (${tile.content})`);
-    }
+    return image && 'element' in image && image.lost?.();
 }
 
 type DisplayedTile = {
@@ -107,6 +102,30 @@ type ScreenshotTile = Readonly<{
 function removeFront(front: DisplayedTile) {
     front.element.remove();
     front.gpu?.close();
+}
+
+// Each WebGPU lease has its own private source. A synchronous 2D copy
+// no longer needs it once Rust drops the final owner. A bitmap fallback
+// may still be reading the source, even after its tile was discarded.
+const privateSources = new WeakMap<OffscreenCanvas, 'detached' | 'async'>();
+
+function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, detached: boolean) {
+    if (!detached) {
+        privateSources.set(source, 'async');
+        return;
+    }
+    if (privateSources.has(source)) return;
+    privateSources.set(source, 'detached');
+    canvas.addEventListener('pax-surface-released', event => {
+        if (event.target !== canvas || canvas.dataset.paxSurfaceOwners !== '0'
+            || privateSources.get(source) !== 'detached') return;
+        // Only the private drawing buffer belongs to this lease. The DOM
+        // front may still be showing the copy or belong to the next tile.
+        const context = source.getContext('webgpu');
+        if (context && 'unconfigure' in context && typeof context.unconfigure === 'function') {
+            context.unconfigure();
+        }
+    }, {once: true});
 }
 
 // A fresh 2D canvas captures this submission before the source is reused.
@@ -252,6 +271,41 @@ export class WebPresentation {
         this.selectedCells.delete(front.element);
     }
 
+    private dropFront(source: HTMLCanvasElement, front: DisplayedTile) {
+        source.removeEventListener('pax-tile-retirement', this.retire);
+        this.fronts.delete(source);
+        this.forgetCell(front);
+        removeFront(front);
+    }
+
+    // Restoration cannot recover a 2D snapshot's pixels. Identify the exact
+    // displayed element, since multiple submissions can share one revision.
+    private snapshotLost = (event: Event) => {
+        const element = event.target;
+        for (const [source, front] of this.fronts) {
+            if (front.element !== element) continue;
+            this.dropFront(source, front);
+            if (!source.isConnected || front.content !== source.dataset.surfaceContentRevision
+                || source.id !== front.element.dataset.paxDisplayedTile
+                || !this.hasPublished(source)) return;
+            this.published.delete(source);
+            // A replacement already awaiting its fence still owns this lease.
+            for (const batch of [this.working, this.sealed?.batch]) {
+                const tile = batch?.tiles.get(source);
+                if (tile && current(tile) && !tile.error && !tile.discarded) return;
+            }
+            this.native?.requeueLostSurface(source);
+            return;
+        }
+        for (const front of this.retired) {
+            if (front.element !== element) continue;
+            this.retired.delete(front);
+            this.forgetCell(front);
+            removeFront(front);
+            return;
+        }
+    };
+
     // The GPU renders offscreen. Keep the displayed bitmap independent from
     // its recyclable submission endpoint so a layer can change owners while
     // the browser is still showing the previous scene.
@@ -259,12 +313,7 @@ export class WebPresentation {
         const source = tile.canvas;
         let front = this.fronts.get(source);
         if (image === null) {
-            if (front) {
-                source.removeEventListener('pax-tile-retirement', this.retire);
-                this.forgetCell(front);
-                removeFront(front);
-                this.fronts.delete(source);
-            }
+            if (front) this.dropFront(source, front);
             this.recordPublication(tile);
             this.observeTile?.('tile-cleared', tile);
             return;
@@ -380,12 +429,15 @@ export class WebPresentation {
     constructor(private root: Element, private chassis: PaxChassisWeb,
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
-        private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText' | 'synchronousFrameMasks'>,
+        private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'
+            | 'synchronousFrameMasks' | 'requeueLostSurface'>,
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
+        // Context loss does not bubble. Detached snapshots are checked before publication.
+        if (this.canvasSnapshots) root.addEventListener('contextlost', this.snapshotLost, true);
         chassis.set_displayed_scroll_reader(readScroll);
     }
 
@@ -420,9 +472,10 @@ export class WebPresentation {
             const clear = submission.paxTransparentClear === true;
             const copy = clear ? undefined : this.capture?.capture(submission.detail);
             tile.gpuCopy = copy !== undefined;
-            const snapshot = clear ? Promise.resolve(null) : copy
-                ?? (this.canvasSnapshots ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined)
-                ?? createImageBitmap(submission.detail);
+            const detached = this.canvasSnapshots && !clear && !copy
+                ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined;
+            if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
+            const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
                 if (this.canvasSnapshots && image && !('element' in image)) {
@@ -436,8 +489,10 @@ export class WebPresentation {
                     this.retryAfterCopy?.();
                 }
                 if (!this.armed) {
-                    if (this.canvasSnapshots) checkSnapshot(tile);
-                    if (tile.error) return;
+                    if (this.canvasSnapshots && lostSnapshot(tile)) {
+                        this.rejectSnapshot(batch, tile);
+                        return;
+                    }
                     if (current(tile)) this.display(tile, image);
                     else image?.close();
                     batch.tiles.delete(canvas);
@@ -612,6 +667,34 @@ export class WebPresentation {
             && !this.sealed.retained && this.publishReady(undefined, false);
     }
 
+    private rejectSnapshot(batch: Revision, tile: Tile) {
+        batch.tiles.delete(tile.canvas);
+        discard(tile);
+        if (!current(tile)) return;
+        // Another draw of the same assignment may already be waiting in the
+        // next batch. Leave its receipt and the last good front alone.
+        const next = this.working.tiles.get(tile.canvas);
+        if (next && current(next) && !next.discarded && !next.error) return;
+        this.published.delete(tile.canvas);
+        this.native?.requeueLostSurface(tile.canvas);
+    }
+
+    private reopenForRepair(sealed: NonNullable<WebPresentation['sealed']>) {
+        this.repairingSubmission = !sealed.retained;
+        const later = this.working;
+        this.sealed = undefined;
+        this.working = sealed.batch;
+        flushObservations(later);
+        this.receive(later.messages);
+        for (const [canvas, tile] of sealed.batch.tiles) {
+            if (!current(tile) || later.tiles.has(canvas)) {
+                discard(tile);
+                sealed.batch.tiles.delete(canvas);
+            }
+        }
+        for (const [canvas, tile] of later.tiles) this.working.tiles.set(canvas, tile);
+    }
+
     private publishReady(submitRetained?: () => boolean, allowRepair = true) {
         const sealed = this.sealed;
         if (!sealed) return false;
@@ -644,25 +727,21 @@ export class WebPresentation {
                     this.chassis.request_publication_boundary(!!copies, promoted);
                 }
             }
-            this.repairingSubmission = !sealed.retained;
-            const later = this.working;
-            this.sealed = undefined;
-            this.working = sealed.batch;
-            flushObservations(later);
-            this.receive(later.messages);
-            for (const [canvas, tile] of sealed.batch.tiles) {
-                if (!current(tile) || later.tiles.has(canvas)) {
-                    discard(tile);
-                    sealed.batch.tiles.delete(canvas);
-                }
-            }
-            for (const [canvas, tile] of later.tiles) this.working.tiles.set(canvas, tile);
+            this.reopenForRepair(sealed);
             return false;
         }
         if (!this.chassis.web_submission_complete(sealed.fence)) return false;
         let waiting: Tile | undefined;
         for (const tile of sealed.batch.tiles.values()) {
-            if (this.canvasSnapshots) checkSnapshot(tile);
+            if (this.canvasSnapshots && lostSnapshot(tile)) {
+                if (!allowRepair) return false;
+                this.rejectSnapshot(sealed.batch, tile);
+                if (required.has(tile.id)) {
+                    this.reopenForRepair(sealed);
+                    return false;
+                }
+                continue;
+            }
             if (!required.has(tile.id) || captured(tile)) continue;
             if (!tile.gpuCopy) return false;
             waiting = tile;
@@ -722,6 +801,7 @@ export class WebPresentation {
         this.publishedFence = undefined;
         this.groups?.publish([]);
         this.root.removeEventListener('pax-tile-submission', this.submitted);
+        if (this.canvasSnapshots) this.root.removeEventListener('contextlost', this.snapshotLost, true);
         for (const [source, front] of this.fronts) {
             source.removeEventListener('pax-tile-retirement', this.retire);
             removeFront(front);

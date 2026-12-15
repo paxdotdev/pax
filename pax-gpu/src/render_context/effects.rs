@@ -15,7 +15,7 @@ pub(super) struct EffectCapture {
     pub(super) signature: u64,
 }
 impl EffectCapture {
-    fn sampled_children(&self) -> &[u32] {
+    pub(super) fn sampled_children(&self) -> &[u32] {
         if self.effect.program.samples_subtree() {
             &self.children
         } else {
@@ -446,6 +446,53 @@ impl WgpuRenderer<'_> {
         Some((viewport, globals))
     }
 
+    // A positive stencil cannot touch the tile if its vertices are all
+    // beyond the same edge. Work in the padded sampling domain and leave
+    // ambiguous or projected geometry to the GPU.
+    fn clip_excludes_domain(&self, clips: &[ClipReference], domain: &Box2D) -> bool {
+        if let Some(r) = scissor_for_clip_stack(clips) {
+            if r.min_x <= r.max_x
+                && r.min_y <= r.max_y
+                && (r.max_x < domain.min.x
+                    || r.max_y < domain.min.y
+                    || r.min_x > domain.max.x
+                    || r.min_y > domain.max.y)
+            {
+                return true;
+            }
+        }
+        clips.iter().any(|clip| {
+            let ClipReference::Stencil { clip_id } = *clip else {
+                return false;
+            };
+            let Some(entry) = self.clip_arena.get(clip_id) else {
+                return false;
+            };
+            let slot = &self.clip_arena.slots[clip_id as usize];
+            if slot.projection_mode != 0. {
+                return false;
+            }
+            let [a, b, t] = slot.transform;
+            let mut outside = 0b1111;
+            for vertex in &entry.geometry.vertices {
+                let [x, y] = vertex.position;
+                let beyond = |i: usize, lo: f32, hi: f32| {
+                    let (u, v) = (x * a[i], y * b[i]);
+                    let p = u + v + t[i];
+                    // Allow for a fused multiply-add in the vertex shader.
+                    let e = 8. * f32::EPSILON * (u.abs() + v.abs() + t[i].abs());
+                    u8::from(p + e < lo) | (u8::from(p - e > hi) << 1)
+                };
+                outside &= beyond(0, domain.min.x, domain.max.x)
+                    | (beyond(1, domain.min.y, domain.max.y) << 2);
+                if outside == 0 {
+                    return false;
+                }
+            }
+            !entry.geometry.vertices.is_empty()
+        })
+    }
+
     pub(super) fn render_effects(&mut self) -> HashSet<CaptureKey> {
         let mut active = HashSet::new();
         if self.effect_captures.is_empty() {
@@ -508,13 +555,21 @@ impl WgpuRenderer<'_> {
         if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&id) {
             node.bounds = bounds;
             node.visible = false;
-            // Detached or nested captures can have consumers outside this clip.
-            if !program.samples_subtree()
-                && !self.effect_nodes.contains_key(&id)
-                && !self.source_nodes.contains_key(&id)
-                && self.clip_arena.has_empty_stencil(&node.clip_stack)
-            {
-                return;
+            // A private root contributes nothing through a fully transparent
+            // group. Keep its recipe and source draws for the first nonzero
+            // frame. Nested and detached consumers have their own scopes.
+            if !self.effect_nodes.contains_key(&id) && !self.source_nodes.contains_key(&id) {
+                let hidden = !capture.shared_sources
+                    && self
+                        .opacity_scopes
+                        .get(&id)
+                        .is_some_and(|scopes| scopes.iter().any(|scope| scope.opacity == 0.));
+                if hidden
+                    || (!program.samples_subtree()
+                        && self.clip_arena.has_empty_stencil(&node.clip_stack))
+                {
+                    return;
+                }
             }
         }
         let margin = margins[&id];
@@ -522,6 +577,22 @@ impl WgpuRenderer<'_> {
             .effect_sampling_domain(margin)
             .expect("shader effect sampling support exceeds GPU texture limits");
         if !boxes_intersect(&bounds, &viewport) {
+            return;
+        }
+        // Only the final private output is clipped here. A nested shader
+        // may still supply off-tile pixels to its parent's sampling halo.
+        if !program.samples_subtree()
+            && !self.effect_nodes.contains_key(&id)
+            && !self.source_nodes.contains_key(&id)
+            && self
+                .scene
+                .get(&id)
+                .is_some_and(|n| self.clip_excludes_domain(n.clip_stack(), &viewport))
+            && !self
+                .effect_captures
+                .values()
+                .any(|c| c.sampled_children().contains(&id))
+        {
             return;
         }
         let divisor = program.passes.iter().map(|p| p.downsample).max().unwrap() as f32;
@@ -603,7 +674,7 @@ impl WgpuRenderer<'_> {
                 // Keep the aligned sampling rectangle, but render its source into
                 // bounded attachments instead of clearing the entire padded tile.
                 assert!(self.render_backend.begin_bounded_capture(bounds));
-                self.draw_capture_scene(key, &nodes, active, false);
+                self.draw_capture_scene(key, &nodes, active, true);
                 let origin = self.render_backend.globals.origin;
                 let x = ((bounds.min_x - origin[0]) * dpr[0]).round().max(0.0) as u32;
                 let y = ((bounds.min_y - origin[1]) * dpr[1]).round().max(0.0) as u32;

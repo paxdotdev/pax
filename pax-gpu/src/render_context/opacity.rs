@@ -378,14 +378,17 @@ impl WgpuRenderer<'_> {
                         self.append_opacity_plan(children, batch);
                         continue;
                     }
-                    // Flush before entering scratch, even on a cache hit: composition
+                    // Flush before composition, even on a cache hit. The group
                     // must stay between the preceding and following sibling draws.
                     self.flush_opaque_batch(batch, false);
                     if !cached {
-                        if !self.render_backend.begin_bounded_capture(*bounds) {
+                        if !self
+                            .render_backend
+                            .begin_opacity_capture(*key, *signature, *bounds)
+                        {
                             continue;
                         }
-                        self.draw_opacity_plan(children, false);
+                        self.draw_opacity_plan(children, true);
                         self.render_backend.end_capture(*key, *signature, *bounds);
                         self.resource_churn_stats.opacity_group_renders += 1;
                         self.observe_work(

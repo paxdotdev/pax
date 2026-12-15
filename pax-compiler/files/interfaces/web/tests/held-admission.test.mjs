@@ -337,6 +337,59 @@ test('a measured scroll pause can fund one return repaint after reveal, includin
     assert.equal(grants.length, 3);
 });
 
+test('stationary mouse hover interrupts work but preserves a measured return on opted-in hosts', () => {
+    const module = {exports: {}}, listeners = {}, grants = [];
+    let now = 0, pending = false, settled = true, continuation;
+    const sharedWorkBudget = {remaining: 4, run: (cap, work) => work(cap)};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document: {hidden: false}, navigator: {}, AbortController,
+        window: {addEventListener(type, fn) { listeners[type] = fn; }}, setTimeout(fn) { continuation = fn; },
+    });
+    const create = supported => new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        supports_return_repaint: () => true, supports_stationary_hover_repaint: () => supported,
+        has_pending_properties: () => pending, render_work_is_settled: () => settled,
+        web_submission_complete: () => false, service_background_mounts: () => true,
+        admission_can_continue: () => true, startup_input_pending: () => false,
+        submit_return_repaint() { grants.push(now); return true; },
+    }, Object.assign(new EventTarget(), {ownerDocument: new EventTarget()}),
+        () => assert.fail('hover must interrupt a posted continuation'));
+    const hover = overrides => listeners.pointermove({
+        isTrusted: true, isPrimary: true, pointerType: 'mouse', buttons: 0, movementX: 0, movementY: 0, ...overrides,
+    });
+    const host = create(true);
+    host.begin(); host.enableInput(); host.frame(1, now);
+    hover();
+    assert.equal(host.returnRepaintPending, false, 'hover cannot earn a pause');
+    host.observeScrollMotion(7, 0, 15, true);
+    host.afterSubmission(1n, () => 1n);
+    hover(); continuation();
+    now = 120; hover();
+    now = 250; host.afterPublication();
+    host.beforeTick();
+    pending = true; host.afterPublication(); pending = false;
+    settled = false; host.afterPublication(); settled = true;
+    host.afterPublication(() => false);
+    assert.deepEqual(grants, [], 'require a newer tick, settled hover state and unchanged coverage');
+    host.afterPublication(); host.afterPublication();
+    assert.deepEqual(grants, [250], 'grant once at the original deadline');
+    host.observeScrollMotion(7, 0, 10, true);
+    now += 1150; hover(); host.beforeTick();
+    now += 50; host.afterPublication();
+    assert.equal(host.returnRepaintPending, false, 'hover cannot extend expiry');
+    for (const change of [{isTrusted: false}, {isPrimary: false}, {buttons: 1}, {movementX: 1},
+        {movementY: -1}, {pointerType: 'pen'}, {pointerType: 'touch'}]) {
+        host.observeScrollMotion(7, 0, 10, true); hover(change);
+        assert.equal(host.returnRepaintPending, false);
+    }
+    host.dispose();
+    const other = create(false);
+    other.enableInput(); other.observeScrollMotion(7, 0, 10); hover();
+    assert.equal(other.returnRepaintPending, false);
+    other.dispose();
+});
+
 test('desktop repairs share a frame with first entry and wait for a measured pause on return', () => {
     const module = {exports: {}}, grants = [], window = new EventTarget(), document = new EventTarget();
     const root = Object.assign(new EventTarget(), {ownerDocument: document});
@@ -409,6 +462,52 @@ test('desktop repairs share a frame with first entry and wait for a measured pau
     assert.equal(host.followScrollEdge, false);
     publish(1800);
     assert.equal(grants.length, 4, 'new input cancels a pending return');
+    host.dispose();
+});
+
+test('desktop Safari ignores autoplay during a page pause and follows a consuming shelf without extra work', () => {
+    const module = {exports: {}}, grants = [], document = new EventTarget();
+    const root = Object.assign(new EventTarget(), {ownerDocument: document});
+    let now = 0;
+    class Scroller {
+        classList = {contains: name => name === 'scroller-container'};
+        closest() { return this; }
+        getAttribute() { return '17'; }
+    }
+    const sharedWorkBudget = {remaining: 4, run(cap, work) { grants.push([now, cap]); return work(cap); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document, window: new EventTarget(), AbortController,
+        navigator: {}, HTMLElement: Scroller,
+    });
+    const host = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, startup_input_pending: () => false, mount_scroll_intent() {},
+        supports_stationary_hover_repaint: () => true, supports_return_repaint: () => true,
+        supports_scroll_work_extension: () => false, submit_return_repaint: () => true,
+    }, root, () => {});
+    host.enableInput();
+    host.frame(1, now);
+    host.afterPublication();
+    host.observeScrollMotion(17, 8, 0, false);
+    assert.equal(host.returnRepaintPending, false, 'neither reveal nor autoplay earns a return');
+    host.observeScrollMotion(8, 0, 30, true);
+    for (now = 50; now <= 250; now += 50) {
+        host.observeScrollMotion(17, 8, 0, false);
+        host.afterPublication();
+    }
+    assert.deepEqual(grants, [[250, 1]], 'shelf motion cannot postpone the page pause');
+    root.dispatchEvent(Object.assign(new Event('wheel'), {
+        deltaX: 30, deltaY: 0, composedPath: () => [new Scroller()],
+    }));
+    host.observeScrollMotion(17, 0, 30, false);
+    assert.equal(host.returnRepaintPending, false, 'require motion on the gesture axis');
+    host.observeScrollMotion(17, 15, 0, false);
+    assert.equal(host.activeScroll, false);
+    assert.equal(host.followScrollEdge, false);
+    now = 450; host.observeScrollMotion(17, 8, 0, false);
+    now = 600; host.observeScrollMotion(19, 5, 0, false); host.afterPublication();
+    now = 700; host.afterPublication();
+    assert.deepEqual(grants, [[250, 1], [700, 1]], 'only the consuming shelf extends the pause through inertia');
     host.dispose();
 });
 
@@ -501,8 +600,53 @@ test('loader preparation shares the refresh allowance and ends at input handoff'
     assert.deepEqual(grants, [[2, false, false], [0.8, true, false]]);
 });
 
+test('an opted-in exit image borrows one spare publication before input', () => {
+    const module = {exports: {}};
+    let pending = false, queued = false, calls = 0;
+    const shared = {remaining: 0, run: (n, work) => { assert.equal(n, 1); return work(n); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget: shared}),
+        performance: {now: () => 1}, document: {hidden: false}, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pending}}, AbortController,
+    });
+    for (const closeEarly of [true, false]) {
+        const admission = new module.exports.BackgroundAdmission({
+            prepare_background_mounting() {}, begin_background_mounting: () => true,
+            admission_can_continue: () => true, can_prepare_incoming_surface: () => false,
+            begin_loader_preparation: () => 15, service_loader_mounts: () => true,
+            end_loader_preparation: () => true, startup_input_pending: () => queued,
+            submit_loader_repaint: () => ++calls === 2,
+        }, new EventTarget(), () => {});
+        admission.begin();
+        admission.prepareLoaderExit(50);
+        admission.frame(1, 1);
+        admission.prepareLoaderFrame();
+        admission.prepareLoaderExit(0);
+        assert.equal(admission.loaderRepaintPending, true);
+        admission.afterPublication();
+        shared.remaining = 2;
+        pending = true; admission.afterPublication(); pending = false;
+        queued = true; admission.afterPublication(); queued = false;
+        admission.afterPublication(() => false);
+        assert.equal(calls, 0);
+        if (closeEarly) {
+            admission.enableInput();
+            assert.equal(admission.loaderRepaintPending, false);
+            shared.remaining = 0;
+            continue;
+        }
+        admission.afterPublication();
+        assert.equal(admission.loaderRepaintPending, true, 'busy GPU leaves the opportunity open');
+        admission.afterPublication();
+        admission.afterPublication();
+        assert.equal(calls, 2);
+        assert.equal(admission.loaderRepaintPending, false);
+    }
+});
+
 for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
     const module = {exports: {}}, grants = [], shared = [];
+    let repaints = 0, releases = 0;
     let starts = 0, now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;
     const document = {hidden: false};
     const sharedWorkBudget = {remaining: 0, run(n, work) { shared.push(n); return work(n); }};
@@ -519,6 +663,8 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
             starts++;
             return limit;
         },
+        submit_loader_repaint() { repaints++; return true; },
+        end_loader_preparation() { releases++; },
         service_loader_mounts(n, nearbyOnly, beforeExit) { grants.push([n, nearbyOnly, beforeExit]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };
@@ -526,18 +672,34 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
     admission.begin();
     assert.equal(admission.prepareLoaderExit(50), true);
     assert.deepEqual(grants, [], 'arming the deadline does no synchronous mount work');
+    assert.equal(admission.loaderRepaintPending, false, 'the engine has no row allowance yet');
+    admission.afterPublication();
+    assert.equal(repaints, 0);
     document.hidden = true; prepare(1); document.hidden = false;
     pendingInput = true; prepare(2); pendingInput = false;
     legal = false; prepare(3); legal = true;
     assert.equal(starts, 0, 'ineligible frames leave the ordinary mount lead in place');
     prepare(4);
+    admission.afterPublication(() => false);
+    pendingInput = true; admission.afterPublication(); pendingInput = false;
+    document.hidden = true; admission.afterPublication(); document.hidden = false;
+    assert.equal(repaints, 0);
+    admission.afterPublication();
+    assert.equal(repaints, 1);
     now = 48.5; prepare(5);
     now = 50; prepare(6);
+    admission.afterPublication();
+    assert.equal(repaints, 1, 'deadline closed');
     assert.deepEqual(grants, [[limit, false, true], [1.5, false, true]]);
     assert.deepEqual(shared, []);
     assert.equal(admission.prepareLoaderExit(50), false);
     assert.equal(admission.prepareLoaderExit(80), true);
+    assert.equal(admission.loaderRepaintPending, true);
     assert.equal(admission.prepareLoaderExit(0), false);
+    assert.equal(releases, 1, 'an early release also closes the ordinary drawing window');
+    assert.equal(admission.loaderRepaintPending, false);
+    admission.afterPublication();
+    assert.equal(repaints, 1, 'no preparation during fade');
     sharedWorkBudget.remaining = 0.8;
     prepare(7);
     assert.deepEqual(shared, [], 'an incoming tile can finish during the exit animation');

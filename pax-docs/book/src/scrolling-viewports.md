@@ -118,6 +118,14 @@ around the viewport. Becoming scrollable does not opt content into lower
 resolution. Backend surface limits can still force a resolution fallback,
 reported by a console warning and `data-pax-resolution-fallback` on the canvas.
 
+When a projected Web surface shrinks, Pax normally waits for its scale
+to stay steady for 500 ms before allocating fewer pixels. On iPhone
+Safari with WebGPU, a scroller can return at the current scale sooner if
+it gave up all drawing surfaces and reusable images. A parked canvas, a
+new allocation or a displayed sibling keeps the usual delay. If the visible
+area cannot fit, Pax can release the extra resolution and retry on the
+same turn.
+
 A [root camera](2d-and-3d.md#controlling-the-root-camera) changes the presented
 view without changing local scroll extents or offsets. On the web, a fixed
 sibling of a document Scroller stays in viewport coordinates, including any
@@ -710,8 +718,32 @@ submitting the visible frame to repaint nearby tiles as their images decode.
 On desktop Chrome with WebGPU, one waiting repaint per refresh can go
 ahead of a new offscreen tile during loading. On Mac Safari with WebGPU,
 one repaint can take that turn when its entire layer is offscreen and the
-tile has the highest priority on that layer. Once input opens, an incoming
-tile gets its usual first-draw priority.
+tile has the highest priority on that layer.
+
+During the last third of a
+[preparation hold](components-composition.md#loading-context-components-experimental),
+WebGPU can also finish one nearby row that previously showed a transparent
+clear. This gives an image that arrived during loading a chance to appear
+before the first scroll. A visible tile on the same layer must already be
+drawn. The row can use up to 2,097,152 backing pixels on desktop Firefox
+and on Safari for Mac and iPhone, or 3,145,728 on iPad Safari.
+An image that finishes decoding after every consumer has unmounted or
+switched URLs can still enter the cache without delaying a ready row.
+
+When a page grows during loading, a resize notification can arrive even
+though the viewport stayed the same. On a delegated page, an exact match
+in size and pixel density can preserve the opportunity to finish that row.
+The renderer leaves the last 15 ms free of new row starts. A draw already
+underway can finish later. Once input opens, an incoming tile gets its
+usual first-draw priority.
+
+On iPhone Safari with WebGPU, an image can finish decoding after its
+tile has shown other artwork. After the preparation hold, a visible
+frame can leave enough time for one nearby tile on the same layer to
+submit its newly bound image. The 2,097,152-pixel limit still applies.
+This opportunity ends when input opens. The loader does not wait for
+the image, and a draw can take longer than one refresh.
+
 An offscreen cell with a compatible displayed bitmap can yield its first-draw
 turn to a blank cell while its replacement remains scheduled.
 Before the first scroll, the renderer can look one additional viewport down
@@ -734,10 +766,11 @@ On iPhone Safari with WebGPU, visible tiles come first. Pax can reserve
 offscreen space for an approaching tile before preparing for a reversal.
 A narrow strip, such as a tab bar inside a nested scroller, can share
 that space with the approaching page tile. Both must fit the available
-surface and pixel budgets. During a pause, a ready return
-takes priority. Otherwise, Pax can keep a nearby tile it has already
-drawn before starting a new one behind the viewport. A rapid reversal
-can still expose a tile before it finishes drawing.
+surface and pixel budgets. During a pause, a ready return takes priority.
+When no tile is approaching and the visible tiles have been drawn, Pax
+can use the existing first-draw slot to finish a blank tile it kept
+behind the viewport. A rapid reversal can still expose a tile before
+it finishes drawing.
 
 On iPad Safari with WebGPU, Pax normally prepares up to 3,145,728
 offscreen backing pixels. As a row leaves the viewport, Pax keeps its tiles
@@ -775,6 +808,15 @@ the usual forward range. It assigns one extra tile at a time when the
 ordinary tiles are ready and no return needs that space. These tiles use
 the existing backing budget and can be evicted as the view changes.
 
+On desktop Chrome with WebGPU, a long queue can extend the predicted
+scroll path well beyond the next few screens. For a stationary horizontal
+strip at least as tall as its page viewport, Pax can defer starting new
+tiles until the strip is within two screens or a quarter second of travel,
+whichever reaches farther. Once motion stops, only the two-screen limit
+applies. A tile beside the visible part of a shelf can take the first
+optional draw ahead of a page tile more than a quarter second away.
+Neither rule increases the backing budget.
+
 Moving a planar scroller on its own WebGPU surface can reuse its artwork
 while inherited lighting follows the new position.
 
@@ -793,7 +835,11 @@ frame is waiting for the GPU. On desktop Chrome with WebGPU, Pax can
 recheck the view as soon as the GPU finishes when a new tile needs its
 first draw. During an active gesture or after background mounting finishes,
 an incoming tile can use the rest of the current frame’s preparation budget
-for its first draw.
+for its first draw. A retained snapshot covers only the visible tiles. After
+one publishes, Pax checks the new layout before taking another snapshot.
+If a tile needs its first draw soon, ordinary rendering resumes so it can
+prepare that tile within the same budget.
+
 If capacity becomes available while a complete view is waiting for the GPU,
 Pax can show that view before allocating more tiles on the same turn.
 Changes to the scroll position, coverage or backing density still require
@@ -804,8 +850,9 @@ has not finished drawing can still appear late.
 
 On desktop Chrome with WebGPU and `first_viewport` loading, Pax can use
 spare time just after reveal to refresh one nearby tile without extending
-the loader. This helps when new drawings have settled on a tile before
-its first appearance.
+the loader. If several tiles qualify, a tile with a first drawing ready
+to replace a transparent clear goes ahead of an animation update on a
+tile that already has artwork.
 
 During scrolling and briefly afterward, Pax can redraw one recently
 visible neighbor alongside a visible tile when both change in the same
@@ -819,30 +866,38 @@ refresh one nearby tile before a reversal. For example, an animation may
 have moved or removed artwork on a tile that just left the viewport.
 A quick reversal can still expose the previous artwork until the next draw.
 
-On iPad Safari with WebGPU and `first_viewport` loading, a pause after
-scrolling can give a previously visible tile time to refresh. If new
-drawings have settled on that tile, Pax can use spare time after a visible
-update to submit one nearby repaint. A reversal before the pause still
-relies on the ordinary visible drawing path.
+On Mac and iPad Safari with WebGPU and `first_viewport` loading, a pause
+after scrolling can give Pax time to submit one nearby repaint after a
+visible update. On iPad this refreshes a previously visible tile with
+new drawings. On Mac a nearby tile can also receive its first artwork
+or reflect an animation change. On Mac the pause follows measured page
+scrolling or a gesture on a nested scroller. An unrelated shelf advancing
+automatically does not reset the pause. If Safari rechecks hover under a
+stationary mouse, Pax waits for hover changes to settle first.
+A reversal before the pause still relies on the ordinary visible drawing path.
 
 WebGPU allocates multisample color storage on the first color write and
 depth/stencil storage on the first pass that needs it. Resizing a backing
 resets its clip state even when the pixel dimensions stay the same.
 
-On iPad Safari, unclipped vector drawing can start without a stencil
-attachment. A later clip still uses the usual stencil and antialiasing.
-A full-size group such as a fading loader can reuse the surface’s
-multisample storage when it paints first.
+On desktop Chrome and on iPhone and iPad Safari with WebGPU, unclipped
+vectors can draw without a stencil attachment. A later clip still uses
+stencil. When multisampling is enabled, a full-size group such as a
+fading loader can reuse the surface’s multisample storage if it paints first.
+On iPhone, a full-size opacity group can draw directly into the texture
+that Pax keeps for the next frame. A changing loader can reuse that
+texture throughout its fade.
 
-On desktop Chrome and iPad Safari with WebGPU, scroller tiles that display
-separate bitmaps can take turns using the same multisample color and
-depth/stencil storage when their size and format match. Each tile keeps
-its own image and clipping geometry. A tile clears the shared storage
-before drawing, and overlapping draws use separate storage.
+On desktop Chrome and Firefox and on iPhone and iPad Safari with WebGPU,
+scroller tiles that display separate images can take turns using the same
+depth/stencil storage. With multisampling enabled they can also share
+multisample color storage. The size, format and sample count must match.
+Each tile keeps its own image and clipping geometry. A full redraw clears
+the shared storage before drawing. Overlapping draws use separate storage.
 
-On iPad Safari, WebGPU limits each prepared scroller tile to 2,097,152
+On iPhone and iPad Safari, WebGPU limits each prepared scroller tile to 2,097,152
 backing pixels. It splits larger areas into more tiles and keeps the
-display density and antialiasing.
+display density and the device’s existing sample count.
 
 A tile can release this working storage while keeping its displayed texture.
 Desktop Chrome and Firefox use a 256 MiB soft target for these attachments.
@@ -870,11 +925,23 @@ set before starting another offscreen tile. The bitmap must still match
 its placement and content. The whole frame waits for visible pixels, GPU
 completion and matching hit geometry.
 
-In Safari on Mac and iPad, Pax can snapshot a submitted WebGPU tile into
+In Safari on Mac, iPad and iPhone, Pax can snapshot a submitted WebGPU tile into
 a separate 2D canvas. This keeps the submitted image available while the
 renderer reuses the drawing surface. If the browser cannot make the 2D
 copy, Pax requests a bitmap instead. Both paths wait for the GPU, native
 placement and hit geometry before replacing the displayed tile.
+
+Once the renderer releases a tile that used only synchronous 2D copies,
+Pax can release its private WebGPU drawing buffer while the separate
+image stays on screen. If a bitmap request might still be reading that
+buffer, Safari manages its lifetime.
+
+If Safari reports that a 2D canvas lost its context, Pax discards the
+damaged copy. For a tile that is still assigned, Pax requests a fresh
+drawing unless a replacement is already on the way. If the copy was
+waiting for the GPU, the previous image can stay visible during the retry.
+If the displayed canvas itself lost its pixels, the tile may be blank
+until the new drawing is ready.
 
 Desktop Firefox can copy a submitted WebGPU tile to a detached canvas on the
 GPU. The previous tile remains displayed until the new pixels, native placement

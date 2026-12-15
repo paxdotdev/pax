@@ -340,7 +340,7 @@ impl WgpuRenderer<'_> {
                 visited.insert(owner);
                 return;
             }
-            self.draw_capture_scene(key, &nodes, active, false);
+            self.draw_capture_scene(key, &nodes, active, true);
             self.render_backend
                 .end_capture(key, content_signature, bounds);
             self.resource_churn_stats.alpha_source_renders += 1;

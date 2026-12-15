@@ -244,7 +244,8 @@ until their revision is committed.
 ##### `begin_presentation_exit`
 <pre><code class="api-signature language-rust ignore">pub fn begin_presentation_exit(&amp;mut self)</code></pre>
 
-Start the root's authored exit transitions without destroying its lifetime.
+Start the root's authored exit transitions at the current presentation
+time without advancing a frame or destroying the root's lifetime.
 
 ##### `hold_presentation`
 <pre><code class="api-signature language-rust ignore">pub fn hold_presentation(&amp;mut self)</code></pre>

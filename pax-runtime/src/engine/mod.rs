@@ -792,10 +792,17 @@ impl PaxEngine {
         ctx.presentation_held.set(true);
     }
 
-    /// Start the root's authored exit transitions without destroying its lifetime.
+    /// Start the root's authored exit transitions at the current presentation
+    /// time without advancing a frame or destroying the root's lifetime.
     pub fn begin_presentation_exit(&mut self) {
         let _graph = self.runtime_context.property_graph.enter();
         if let Some(root) = &self.root_expanded_node {
+            // A host may request exit between ticks after a long startup task.
+            // Give the entire tree one origin, excluding that pre-exit work.
+            let globals = self.runtime_context.shared_globals();
+            globals
+                .elapsed_millis
+                .set_if_neq(saturating_u128_to_u64((globals.get_elapsed_millis)()));
             root.start_exit_transition_tree(&self.runtime_context);
         }
     }

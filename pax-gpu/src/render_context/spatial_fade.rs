@@ -5,7 +5,7 @@
 //! are independent, so their view counts add instead of multiplying. Captures
 //! contain the backdrop too: they replace their rectangle with a weighted sum.
 use super::*;
-use crate::render_backend::capture::CaptureKey;
+use crate::render_backend::capture::{CaptureBlend, CaptureKey};
 
 const MAX_VIEWS: usize = 8;
 
@@ -14,6 +14,8 @@ pub(super) struct SpatialFades {
     scopes: HashSet<u32>,
     captures: HashMap<u64, Vec<CaptureKey>>,
     warned: bool,
+    #[cfg(test)]
+    passes: usize,
 }
 
 impl SpatialFades {
@@ -127,6 +129,11 @@ impl WgpuRenderer<'_> {
         self.render_backend.spatial_fade_capture_count()
     }
 
+    #[cfg(test)]
+    pub(crate) fn spatial_visibility_pass_count(&self) -> usize {
+        self.spatial.fades.passes
+    }
+
     pub(super) fn draw_spatial_fades(
         &mut self,
         active: &mut HashSet<CaptureKey>,
@@ -155,8 +162,8 @@ impl WgpuRenderer<'_> {
                         .get(id)
                         .is_some_and(|s| s.iter().any(|s| s.opacity != 1.))
             });
-            if !faded_mesh && self.planar_opacity_is_contiguous() {
-                return false;
+            if !faded_mesh && self.try_draw_contiguous_fade(active, finish_surface) {
+                return true;
             }
         }
         let mut nodes = self.visible_main_nodes();
@@ -164,7 +171,9 @@ impl WgpuRenderer<'_> {
             matches!(&self.scene[id], RetainedNode::Solid(s) if boxes_intersect(&s.bounds, &self.viewport_bounds()))
                 .then_some(*id)
         }));
-        nodes.sort_unstable();
+        // Capture signatures include paint order. The geometry and resource
+        // keys alone cannot distinguish two reordered coplanar backdrops.
+        nodes.sort_unstable_by_key(|id| (self.scene[id].z_index(), *id));
         let mut fades = std::mem::take(&mut self.spatial.fades);
         let current: HashSet<_> = nodes
             .iter()
@@ -267,6 +276,23 @@ impl WgpuRenderer<'_> {
         self.draw_spatial_scene_unfaded(active, finish_surface && planned.is_empty());
         used_spatial.append(&mut self.spatial.clip_keys);
         used_solid.append(&mut self.spatial.solid_clip_keys);
+        let mut backdrop = Vec::new();
+        let mut contributions = Vec::with_capacity(views);
+        let mut capture_visibility =
+            |ctx: &mut Self, regions: &[(CaptureKey, u64, ScissorRect)]| {
+                let mut namespace = DefaultHasher::new();
+                regions[0].0.hash(&mut namespace);
+                ctx.spatial.namespace = namespace.finish();
+                ctx.render_backend.begin_capture();
+                ctx.draw_spatial_scene_unfaded(active, true);
+                ctx.render_backend.end_capture_regions(regions);
+                used_spatial.append(&mut ctx.spatial.clip_keys);
+                used_solid.append(&mut ctx.spatial.solid_clip_keys);
+                #[cfg(test)]
+                {
+                    fades.passes += 1;
+                }
+            };
         for (component_id, bounds, members, states) in planned {
             let viewport = self.viewport_bounds();
             let bounds = ScissorRect {
@@ -301,32 +327,39 @@ impl WgpuRenderer<'_> {
                     if self.spatial.hidden.contains(id) {
                         continue;
                     }
-                    self.hash_opacity_content(*id, &mut hash);
-                    if let Some(plane) = self.depth_planes.get(id) {
-                        for c in plane.coefficients {
-                            c.to_bits().hash(&mut hash);
-                        }
-                        plane.backface.hash(&mut hash);
-                    }
+                    self.hash_capture_content(*id, &mut hash);
                 }
                 let signature = hash.finish();
-                if !self.render_backend.capture_is_cached(key, signature) {
-                    let mut namespace = DefaultHasher::new();
-                    key.hash(&mut namespace);
-                    self.spatial.namespace = namespace.finish();
-                    self.render_backend.begin_capture();
-                    self.draw_spatial_scene_unfaded(active, false);
-                    self.render_backend.end_capture(key, signature, bounds);
-                    self.resource_churn_stats.spatial_fade_renders += 1;
-                    used_spatial.append(&mut self.spatial.clip_keys);
-                    used_solid.append(&mut self.spatial.solid_clip_keys);
+                // Each component replaces its backdrop once and then sums
+                // the other mutually exclusive premultiplied scene views.
+                let blend = if index == 0 {
+                    CaptureBlend::Replace
                 } else {
+                    CaptureBlend::Add
+                };
+                contributions.push((key, state.weight as f32, blend));
+                if self.render_backend.capture_is_cached(key, signature) {
                     self.resource_churn_stats.spatial_fade_cache_hits += 1;
+                    continue;
                 }
-                self.render_backend
-                    .draw_capture_weighted(key, state.weight as f32, index == 0);
+                self.resource_churn_stats.spatial_fade_renders += 1;
+                // Different components have different rectangles, but their
+                // absent states can have identical full-scene visibility.
+                // Never infer equivalence from disjoint bounds alone.
+                if self.spatial.hidden == base_hidden {
+                    backdrop.push((key, signature, bounds));
+                    continue;
+                }
+                capture_visibility(self, &[(key, signature, bounds)]);
             }
         }
+        if !backdrop.is_empty() {
+            self.spatial.hidden = base_hidden;
+            self.spatial.solid_clips.clear();
+            capture_visibility(self, &backdrop);
+        }
+        // Keep the original replace/add order even at rounded clip edges.
+        self.render_backend.draw_weighted_captures(&contributions);
         self.opacity_scopes = original_scopes;
         self.spatial.hidden.clear();
         self.spatial.namespace = base_namespace;

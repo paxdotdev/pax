@@ -763,15 +763,29 @@ are limited to 256 MiB per physical tile.
 Parameter-only changes can reuse source pixels. Pax retains changes to
 parameters and source paint outside a tile’s effect domain. When a source
 crosses a tile edge or a glow reaches its neighbor, the affected tiles redraw
-with their current paint. If a standalone effect falls entirely outside
-a tile’s sampling area, a moving light or a change in depth between children
-used only by that effect can skip the tile’s redraw. The effect uses the
-latest lighting and depth order when it comes back into view.
+with their current paint. If a standalone effect and its private sources
+stay outside a tile’s sampling area, changing the opacity of the effect
+or its private children can skip that tile’s redraw. The same applies to
+lighting and the depth order of those children.
+Pax keeps those changes for when the effect comes back into view.
+
+When an enclosing group has zero opacity, WGPU can also skip a standalone
+effect’s shader passes and private source capture. Its first visible frame
+uses the latest parameters. An effect sampled by another shader can still
+need its own pass while the group is transparent.
 
 Changes to descendants, clips, lighting, or nested effects may require new
-captures. Tiles with matching output format and cell evaluation mode can
-share compiled passes on the same GPU device. Each tile retains its own
-parameters and textures.
+captures. Moving or reshaping a stencil clip updates the covered pixels
+even when the drawing inside it stays the same. A standalone procedural
+shader can skip a tile when its clip lies entirely outside the sampling
+area. The first exposed frame uses the latest parameters. An outer shader
+can still sample beyond the tile edge, so a clipped source inside that
+shader may need its own pass.
+
+Tiles with matching output format and cell evaluation mode can share
+compiled passes on the same GPU device. Each tile retains its own parameters
+and textures. When Pax replaces a pass or capture texture, it keeps the old
+texture available until the last batch that uses it is submitted or discarded.
 Programs live in
 compiled Rust; public inputs use ordinary property serialization in both debug
 and baked release builds. See the [shader API](api/pax-runtime-api/shader_effect.md)

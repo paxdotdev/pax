@@ -471,7 +471,13 @@ impl super::RenderBackend<'_> {
             page.gradients.upload(&self.queue);
         }
     }
+
     pub(crate) fn clear_solid_depth(&mut self) {
+        // A mirrored scene draws each segment twice against one depth buffer.
+        // Clear once before those segments. Ordinary scenes clear on their draw.
+        if !self.should_render_capture_target() {
+            return;
+        }
         let stencil_load = self.retained_stencil_load_op();
         let mut encoder = self.take_retained_encoder();
         let view = self.stencil_renderer.stencil_view_clone();

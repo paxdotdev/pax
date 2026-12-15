@@ -278,6 +278,51 @@ impl PaxEngine {
         true
     }
 
+    /// Finish an already drawn row immediately after publishing its visible
+    /// siblings. The ordinary loader service shares the same one-shot limit.
+    #[doc(hidden)]
+    pub fn submit_loader_repaint(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+        max_pixels: u64,
+    ) -> bool {
+        if state.initial_row_repainted {
+            return false;
+        }
+        let submitted =
+            self.try_loader_repaint(rcs, state, |c| c.submit_initial_row_repaint(max_pixels));
+        state.initial_row_repainted = submitted;
+        submitted
+    }
+
+    /// Use a spare turn after visible publication to submit one newly bound image.
+    #[doc(hidden)]
+    pub fn submit_loader_image_repaint(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+        max_pixels: u64,
+    ) -> bool {
+        self.try_loader_repaint(rcs, state, |c| c.submit_loader_image_repaint(max_pixels))
+    }
+
+    fn try_loader_repaint(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+        submit: impl FnOnce(&mut dyn RenderContext) -> bool,
+    ) -> bool {
+        if state.loader_repainted {
+            return false;
+        }
+        let Ok(turn) = RenderTurn::begin(rcs, &self.runtime_context) else {
+            return false;
+        };
+        state.loader_repainted = turn.context.visible_submissions_drained() && submit(turn.context);
+        state.loader_repainted
+    }
+
     /// Give one retained neighbor a spare submission after visible publication.
     #[doc(hidden)]
     pub fn submit_return_repaint(&self, rcs: &mut dyn RenderContext) -> bool {

@@ -27,6 +27,7 @@ export class BackgroundAdmission {
     // Undefined until the route opts in. Zero marks release into the exit animation.
     private beforeExitDeadline?: number;
     private beforeExitAllowance?: number;
+    private exitImagePending = false;
     private hasScrollInput = false;
     private pageMotionUntil?: number;
     private previouslyServed = -1;
@@ -46,6 +47,7 @@ export class BackgroundAdmission {
     private gestureAt = -Infinity;
     private scrollWorkUntil = -Infinity;
     private returnMotionAt?: number;
+    private returnHoverTick?: number;
     private firstRepaintUntil?: number;
     private readonly desktopRepaints: boolean;
     readonly observeScrollMotion?: (id: number, dx: number, dy: number, delegated: boolean) => void;
@@ -58,6 +60,10 @@ export class BackgroundAdmission {
         const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
         const canRepaint = chassis.supports_return_repaint?.() === true && !!chassis.submit_return_repaint;
         this.desktopRepaints = extendScrollWork && canRepaint;
+        const keepStationaryHover = canRepaint && chassis.supports_stationary_hover_repaint?.() === true;
+        // Desktop Safari follows the same measured gesture as Chrome, but
+        // keeps its normal scroll budget and has no first-entry repaint.
+        const followGesture = extendScrollWork || keepStationaryHover;
         const options = {capture: true, passive: true, signal: this.listeners.signal};
         let scrollIntentUntil = -Infinity;
         let consumingHost: number | undefined;
@@ -73,7 +79,7 @@ export class BackgroundAdmission {
                 const host = Number(id);
                 target ??= host;
                 if (this.hasScrollInput || this.phase !== 'draining') {
-                    if (!extendScrollWork) break;
+                    if (!followGesture) break;
                     // The next measured offset identifies the consuming ancestor.
                     // Avoid forcing layout on every subsequent wheel packet.
                     this.gestureHosts.add(host);
@@ -91,19 +97,19 @@ export class BackgroundAdmission {
             // consumption along the target's ancestry from those samples.
             this.gestureAt = performance.now();
             horizontal = Math.abs(x) > Math.abs(y);
-            scrollIntentUntil = extendScrollWork && this.input && !document.hidden && !(event as WheelEvent).ctrlKey
+            scrollIntentUntil = followGesture && this.input && !document.hidden && !(event as WheelEvent).ctrlKey
                 ? this.gestureAt + scrollWorkMs : -Infinity;
             chassis.mount_scroll_intent(target, x, y);
         };
         root.addEventListener('wheel', e => {const w = e as WheelEvent; intent(e, w.deltaX, w.deltaY);}, options);
-        if (extendScrollWork) {
+        if (followGesture) {
             // At a clamped page edge the shelf under the pointer might still
             // autoplay. Require movement on the gesture path and its axis.
             this.observeScrollMotion = (id, dx, dy, delegated) => {
-                if (!this.desktopRepaints && scrollIntentUntil <= this.scrollWorkUntil) return;
+                if (!canRepaint && scrollIntentUntil <= this.scrollWorkUntil) return;
                 const consumed = Math.abs(horizontal ? dx : dy) > 0.1 && this.gestureHosts.has(id);
-                if (consumed && scrollIntentUntil > this.scrollWorkUntil) this.scrollWorkUntil = scrollIntentUntil;
-                if (!this.desktopRepaints || !this.input || document.hidden) return;
+                if (extendScrollWork && consumed && scrollIntentUntil > this.scrollWorkUntil) this.scrollWorkUntil = scrollIntentUntil;
+                if (!canRepaint || !this.input || document.hidden) return;
                 // Page movement can continue outside the gesture path. For a
                 // nested scroller follow only the consuming host through inertia.
                 const page = delegated && (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1);
@@ -138,10 +144,18 @@ export class BackgroundAdmission {
             if (t && touch) { intent(e, touch[0] - t.clientX, touch[1] - t.clientY); touch = [t.clientX,t.clientY]; }
         }, options);
         for (const type of ['wheel','scroll','pointerdown','pointermove','pointerup','touchstart','touchmove','keydown','input','resize','visibilitychange']) {
-            window.addEventListener(type, () => {
+            window.addEventListener(type, event => {
                 this.interrupt++;
                 // A native scroll event may follow the offset we already sampled.
-                if (type !== 'scroll' && this.returnMotionAt !== undefined) this.returnMotionAt = undefined;
+                if (type === 'scroll' || this.returnMotionAt === undefined) return;
+                // Safari can re-hit-test a stationary mouse after scrolling. Keep
+                // the original pause, but let any resulting hover changes settle.
+                const pointer = event as PointerEvent;
+                if (keepStationaryHover && type === 'pointermove' && !document.hidden
+                    && pointer.isTrusted && pointer.isPrimary && pointer.pointerType === 'mouse'
+                    && pointer.buttons === 0 && pointer.movementX === 0 && pointer.movementY === 0) {
+                    this.returnHoverTick = this.ticks;
+                } else this.returnHoverTick = this.returnMotionAt = undefined;
             }, options);
         }
     }
@@ -191,14 +205,30 @@ export class BackgroundAdmission {
     enableInput() {
         if (!this.input && this.desktopRepaints) this.firstRepaintUntil = performance.now() + desktopPauseMs;
         this.input = true;
+        this.exitImagePending = false;
     }
     get returnRepaintPending() { return this.firstRepaintUntil !== undefined || this.returnMotionAt !== undefined; }
+    get loaderRepaintPending() {
+        return this.exitImagePending || (this.beforeExitAllowance !== undefined
+            && !!this.beforeExitDeadline && this.beforeExitDeadline > performance.now() && this.preparingLoader);
+    }
     get followScrollEdge() {
         return this.desktopRepaints && this.returnMotionAt !== undefined
             && performance.now() - this.returnMotionAt < desktopPauseMs && !document.hidden && !inputPending();
     }
     afterPublication(recheckCoverage?: () => boolean) {
-        if (!this.input || document.hidden) return;
+        if (document.hidden) return;
+        if (!this.input) {
+            // During the hold a settled scene can fill a cleared row. The
+            // exit can use spare time for an image that missed that row.
+            if (this.loaderRepaintPending && (!recheckCoverage || recheckCoverage())) {
+                if (this.exitImagePending) {
+                    if (sharedWorkBudget.remaining >= 1 && !inputPending() && !this.chassis.startup_input_pending() &&
+                        sharedWorkBudget.run(1, () => this.chassis.submit_loader_repaint?.())) this.exitImagePending = false;
+                } else this.chassis.submit_loader_repaint?.();
+            }
+            return;
+        }
         const now = performance.now();
         if (this.firstRepaintUntil !== undefined && now >= this.firstRepaintUntil) this.firstRepaintUntil = undefined;
         const first = this.firstRepaintUntil !== undefined;
@@ -206,9 +236,11 @@ export class BackgroundAdmission {
             const pause = this.desktopRepaints ? desktopPauseMs : returnPauseMs;
             if (this.returnMotionAt === undefined || now - this.returnMotionAt < pause) return;
             if (now - this.returnMotionAt >= returnExpiryMs) {
-                this.returnMotionAt = undefined;
+                this.returnHoverTick = this.returnMotionAt = undefined;
                 return;
             }
+            if (this.returnHoverTick !== undefined && (this.ticks === this.returnHoverTick
+                || this.chassis.has_pending_properties() || !this.chassis.render_work_is_settled())) return;
         }
         const budget = first ? 3 : 1;
         if ((this.desktopRepaints ? this.slack() : sharedWorkBudget.remaining) < budget
@@ -219,7 +251,7 @@ export class BackgroundAdmission {
         // this pause, and a later ordinary publication is the only retry.
         if (sharedWorkBudget.run(budget, () => this.chassis.submit_return_repaint?.())) {
             if (first) this.firstRepaintUntil = undefined;
-            else this.returnMotionAt = undefined;
+            else this.returnHoverTick = this.returnMotionAt = undefined;
         }
     }
     /** Programmatic movement updates demand without claiming an interactive grant. */
@@ -239,9 +271,13 @@ export class BackgroundAdmission {
         const delay = this.hasScrollInput ? Math.max(0, performance.now() - timestamp) : 0;
         this.deadline = timestamp + (1 + Math.floor(delay / framePeriod)) * framePeriod;
     }
-    // Only a routed document can opt into extra work before its loader exits.
-    // Never spend it during the exit animation or once input is enabled.
+    // Only a routed document can opt into extra mounting time. End that
+    // allowance before the exit animation, even if mounting finishes early.
     prepareLoaderExit(deadline: number) {
+        if (!deadline && this.beforeExitAllowance !== undefined) {
+            this.exitImagePending = this.chassis.end_loader_preparation?.() === true;
+            this.beforeExitAllowance = undefined;
+        }
         this.beforeExitDeadline = deadline;
         return !this.input && this.phase === 'draining' && this.nearbyMountsPending
             && deadline > performance.now();

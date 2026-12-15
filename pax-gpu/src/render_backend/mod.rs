@@ -886,7 +886,9 @@ impl RenderConfig {
     }
 
     /// Defer stencil for unclipped vectors and reuse color samples on full-size
-    /// captures. The additional color-only pipeline is compiled on first use.
+    /// captures. A single-sample opacity group covering the entire target can
+    /// draw directly into its cached texture. The additional color-only pipeline
+    /// is compiled on first use.
     #[doc(hidden)]
     pub fn with_reduced_attachment_memory(mut self, enabled: bool) -> Self {
         self.reduce_attachment_memory = enabled;
@@ -943,6 +945,11 @@ fn physical_scissor_rect(
         return Some((0, 0, surface_width.max(1), surface_height.max(1)));
     };
 
+    // Disjoint nested clips have inverted bounds. Reject empty intersections
+    // before rounding outward, which can otherwise expose the gap or a pixel.
+    if scissor.min_x >= scissor.max_x || scissor.min_y >= scissor.max_y {
+        return None;
+    }
     let scissor = ScissorRect {
         min_x: scissor.min_x - origin[0],
         min_y: scissor.min_y - origin[1],
@@ -951,16 +958,16 @@ fn physical_scissor_rect(
     };
     let dpr_x = dpr[0].max(f32::EPSILON);
     let dpr_y = dpr[1].max(f32::EPSILON);
-    let min_x = (scissor.min_x.min(scissor.max_x) * dpr_x)
+    let min_x = (scissor.min_x * dpr_x)
         .floor()
         .clamp(0.0, surface_width as f32) as u32;
-    let min_y = (scissor.min_y.min(scissor.max_y) * dpr_y)
+    let min_y = (scissor.min_y * dpr_y)
         .floor()
         .clamp(0.0, surface_height as f32) as u32;
-    let max_x = (scissor.min_x.max(scissor.max_x) * dpr_x)
+    let max_x = (scissor.max_x * dpr_x)
         .ceil()
         .clamp(0.0, surface_width as f32) as u32;
-    let max_y = (scissor.min_y.max(scissor.max_y) * dpr_y)
+    let max_y = (scissor.max_y * dpr_y)
         .ceil()
         .clamp(0.0, surface_height as f32) as u32;
     let width = max_x.saturating_sub(min_x);
@@ -1097,8 +1104,7 @@ pub enum SurfaceScratchRelease {
 }
 
 struct CaptureTarget {
-    texture: Texture,
-    view: TextureView,
+    color: Attachment,
     multisampled_target: Option<Attachment>,
     initialized: bool,
     parent_domain: Option<capture::CaptureDomain>,
@@ -1108,12 +1114,15 @@ struct CaptureTarget {
 impl CaptureTarget {
     fn color_write_view(&self) -> &TextureView {
         self.color_resolve
-            .write_view(&self.view, self.multisampled_target.as_ref())
+            .write_view(self.color.view(), self.multisampled_target.as_ref())
     }
 
     fn resolve_color(&self, encoder: &mut wgpu::CommandEncoder) {
-        self.color_resolve
-            .encode(encoder, &self.view, self.multisampled_target.as_ref());
+        self.color_resolve.encode(
+            encoder,
+            self.color.view(),
+            self.multisampled_target.as_ref(),
+        );
     }
 }
 
@@ -2236,14 +2245,21 @@ impl<'w> RenderBackend<'w> {
     }
 
     pub(crate) fn enable_shared_surface_samples(&mut self) {
-        self.share_surface_samples = self.sample_count > 1;
+        // Single-sample surfaces write directly to their own drawable but
+        // can still borrow a matching stencil for a complete redraw.
+        self.share_surface_samples = true;
     }
 
     // Only a complete clear can consume samples left by a different surface.
     // Keep concurrent drawables private until ordinary scratch release, avoiding
     // a fresh allocation every frame for repeatedly overlapping submissions.
     fn acquire_surface_samples(&mut self) {
-        if !self.share_surface_samples || self.multisampled_target.get().is_some() {
+        // A full-size capture can request these before the parent's first
+        // write. A single-sample tile can share only its stencil.
+        if !self.share_surface_samples
+            || self.sample_count <= 1
+            || self.multisampled_target.get().is_some()
+        {
             return;
         }
         debug_assert!(self.pending_clear && self.source_domain.is_none());
@@ -2432,10 +2448,9 @@ impl<'w> RenderBackend<'w> {
                 .retained_surfaces
                 .as_ref()
                 .is_none_or(|s| s.stack.is_empty())
-            && self
-                .active_frame
-                .as_ref()
-                .is_some_and(|frame| !frame.color_resolve.needs_resolve())
+            && self.active_frame.as_ref().is_some_and(|frame| {
+                self.multisampled_target.get().is_none() || !frame.color_resolve.needs_resolve()
+            })
         {
             self.finish_shared_surface_samples();
         }
@@ -3081,7 +3096,7 @@ impl<'w> RenderBackend<'w> {
         self.globals = globals;
         self.surface_config.width = width;
         self.surface_config.height = height;
-        self.stage_bounded_capture_globals(false);
+        self.stage_bounded_capture_globals();
     }
 
     pub(crate) fn render_captured_alpha(
@@ -3276,12 +3291,13 @@ impl<'w> RenderBackend<'w> {
         });
         #[cfg(not(feature = "3d"))]
         let solid_depth = false;
+        let mirrored = self.should_render_capture_target();
         // A fresh stencil contains zero everywhere. Defer its allocation until a
         // clip or another pipeline needs it, including inside bounded captures.
         let color_only = self.config.reduce_attachment_memory
             && !self.stencil_renderer.has_attachment()
             && self.stencil_renderer.clip_depth() == 0
-            && !self.should_render_capture_target()
+            && !mirrored
             && syncs.iter().all(stencil::PreparedStencilSync::is_empty)
             && runs.iter().all(|run| {
                 run.stencil_index == 0
@@ -3290,7 +3306,8 @@ impl<'w> RenderBackend<'w> {
                         .iter()
                         .all(|d| matches!(d, RetainedDraw::Vector(_)))
             });
-        let stencil_load = if color_only || solid_depth {
+        // Acquire shared stencil before consuming the tile's pending color clear.
+        let stencil_load = if color_only {
             wgpu::LoadOp::Load
         } else {
             self.retained_stencil_load_op()
@@ -3301,24 +3318,31 @@ impl<'w> RenderBackend<'w> {
 
         {
             let screen_texture = self.current_color_write_view();
-            // Resolve the presentation surface with its final draw. Keep the samples
-            // stored for partial paints later in this frame.
-            let resolve_target = if finish_surface
-                && self.sample_count > 1
-                && self.retained_surfaces.as_ref().is_none_or(|s| s.stack.is_empty())
-            {
-                let frame = self.active_frame.as_ref().unwrap();
-                frame.color_resolve.mark_resolved();
-                Some(&frame.view)
-            } else {
-                None
-            };
+            // A final retained draw can resolve its own target. Store the samples
+            // as well: a later write dirties this pair again, and an empty or
+            // composite-only tail still resolves at its consumer boundary.
+            let resolve_target = (finish_surface && self.sample_count > 1).then(|| {
+                if let Some(target) = self.retained_surfaces.as_ref().and_then(|s| s.stack.last()) {
+                    target.color_resolve.mark_resolved();
+                    target.color.view()
+                } else {
+                    let frame = self.active_frame.as_ref().unwrap();
+                    frame.color_resolve.mark_resolved();
+                    &frame.view
+                }
+            });
             let stencil = (!color_only).then(|| self.stencil_renderer.get_stencil().0);
             let depth_stencil_attachment =
                 stencil.map(|view| wgpu::RenderPassDepthStencilAttachment {
                     view,
+                    // One non-mirrored batch contains the whole depth scene, across
+                    // all clip changes. Mirrors load the depth shared by their segments.
                     depth_ops: solid_depth.then_some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
+                        load: if mirrored {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(1.)
+                        },
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: Some(wgpu::Operations {
@@ -3438,7 +3462,7 @@ impl<'w> RenderBackend<'w> {
             }
         }
 
-        if self.should_render_capture_target() {
+        if mirrored {
             self.ensure_capture_target();
             let capture_load_op = self.take_capture_color_load_op(load_op);
             let capture_target = self.capture_target.as_ref().unwrap();
@@ -4485,7 +4509,7 @@ impl<'w> RenderBackend<'w> {
                 target.multisampled_target.get_or_insert_with(|| {
                     create_multisampled_framebuffer(
                         &self.device,
-                        &target.texture,
+                        target.color.texture(),
                         self.sample_count,
                         &self.attachment_uses,
                     )
@@ -4515,8 +4539,7 @@ impl<'w> RenderBackend<'w> {
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.capture_target = Some(CaptureTarget {
-            texture,
-            view,
+            color: Attachment::new(texture, view, &self.attachment_uses),
             parent_domain: None,
             multisampled_target: None,
             initialized: false,
@@ -4568,7 +4591,8 @@ impl<'w> RenderBackend<'w> {
             let Some(capture_target) = self.capture_target.as_ref() else {
                 return;
             };
-            &capture_target.texture
+            capture_target.color.retain_for_submission();
+            capture_target.color.texture()
         };
         let width = self.surface_config.width.max(1);
         let height = self.surface_config.height.max(1);

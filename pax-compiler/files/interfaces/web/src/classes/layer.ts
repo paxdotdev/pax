@@ -7,6 +7,7 @@ import type { LayerCanvasPlan, SurfaceCanvasDescriptor } from "./surface-host-po
 
 let nextSurfaceGeneration = 0;
 let nextSurfaceContentRevision = 0;
+let lostSnapshots: WeakSet<HTMLCanvasElement> | undefined;
 
 export class Layer {
     canvasMap?: Map<string, HTMLCanvasElement>;
@@ -113,6 +114,11 @@ export class Layer {
             && this.visibleCanvasParent.dataset.viewportVisible === "false" ? 1 : 0;
     }
 
+    static invalidateSnapshot(canvas: HTMLCanvasElement) {
+        delete canvas.dataset.surfaceSubmittedRevision;
+        (lostSnapshots ??= new WeakSet()).add(canvas);
+    }
+
     retireUnusedCanvases(): boolean {
         if (this.canvasPlan == null) {
             return false;
@@ -121,7 +127,10 @@ export class Layer {
         let retired = false;
         this.canvases.forEach((canvas, id) => {
             if (expectedIds.has(id)) {
-                return;
+                if (!lostSnapshots?.delete(canvas)) return;
+                // A fresh submission before this layout already replaced the
+                // lost pixels. Otherwise renew through normal lease retirement.
+                if (canvas.dataset.surfaceSubmittedRevision === canvas.dataset.surfaceContentRevision) return;
             }
             this.canvasMap?.delete(id);
             this.prepareCanvasForRelease(canvas);
@@ -310,6 +319,7 @@ export class Layer {
     }
 
     private prepareCanvasForRelease(canvas: HTMLCanvasElement) {
+        lostSnapshots?.delete(canvas);
         if (canvas.dataset.paxBitmapFront !== undefined) {
             canvas.dispatchEvent(new Event('pax-tile-retirement'));
         }

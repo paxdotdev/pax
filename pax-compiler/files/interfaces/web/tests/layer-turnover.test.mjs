@@ -172,6 +172,45 @@ test('retire across all layers and release GPU ownership before any replacement 
     assert.equal(h.map.get('survivor'), survivor);
 });
 
+test('lost snapshots renew only their own lease, after release, even on an unchanged plan', () => {
+    const {NativeElementPool} = load('native-element-pool');
+    const h = harness(2);
+    const pool = Object.create(NativeElementPool.prototype);
+    pool.canvases = h.map;
+    let wakes = 0;
+    pool.setSurfaceWorkWake(() => { wakes++; });
+    const row = plan(surface('lost'), surface('live'));
+    const sync = retired => h.manager.syncLayerCanvasLayouts(id => id === 1 ? row : plan(), retired);
+    sync();
+    const lost = h.map.get('lost'), live = h.map.get('live');
+    for (const tile of [lost, live]) {
+        tile.dataset.surfaceConfiguredGeneration = tile.dataset.surfaceGeneration;
+        tile.dataset.surfaceSubmittedRevision = tile.dataset.surfaceContentRevision;
+    }
+    const before = lost.dataset.surfaceGeneration, survivor = {...live.dataset};
+    h.leased.add(lost);
+    pool.requeueLostSurface(lost);
+    assert.equal(wakes, 1);
+    assert.equal(pool.surfacePlanPending, true);
+    assert.equal(lost.dataset.surfaceSubmittedRevision, undefined);
+    sync(retired => {
+        assert.deepEqual([...retired], [1]);
+        assert.equal(h.map.has('lost'), false);
+        h.leased.clear();
+    });
+    assert.equal(h.misses(), 0);
+    assert.notEqual(h.map.get('lost').dataset.surfaceGeneration, before);
+    assert.equal(h.map.get('lost').dataset.surfaceConfiguredGeneration, undefined);
+    assert.equal(h.map.get('lost').dataset.surfaceSubmittedRevision, undefined);
+    assert.equal(h.map.get('live'), live);
+    assert.deepEqual(live.dataset, survivor);
+    // A regular submission can win the race with the next layout.
+    pool.requeueLostSurface(live);
+    live.dataset.surfaceSubmittedRevision = live.dataset.surfaceContentRevision;
+    sync(() => assert.fail('a fresh submission must keep its lease'));
+    assert.deepEqual(live.dataset, survivor);
+});
+
 test('visible layers allocate before warm layers regardless of numeric layer order', () => {
     const h = harness(1);
     h.manager.syncLayerCanvasLayouts(id => plan(surface(`layer-${id}`)));

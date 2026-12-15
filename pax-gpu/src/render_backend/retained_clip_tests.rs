@@ -525,6 +525,24 @@ fn retained_tiles_share_color_samples_only_between_complete_frames() {
     assert_pixel(&faded, 14, 6, [128, 0, 0, 128]);
     assert_pixel(&faded, 29, 6, [0; 4]);
 
+    // The same full-size group can be the first draw on a single-sample
+    // tile. Only the stencil is shareable in that case.
+    let mut single = RenderBackend::to_texture(
+        surface.shared_context(),
+        TextureFormat::Rgba8Unorm,
+        config().with_multisampling(false),
+    )
+    .unwrap();
+    single.enable_shared_surface_samples();
+    single.clear();
+    assert!(single.begin_bounded_capture(bounds));
+    draw_test_patch(&mut single, 12., [255, 0, 0, 255]);
+    single.end_capture(key, 1, bounds);
+    assert!(single.multisampled_target.get().is_none());
+    assert!(!single.capture_attachments_for_test().0);
+    single.draw_capture(key, 0.5);
+    assert_pixel(&capture(&mut single, 8), 14, 6, [128, 0, 0, 128]);
+
     // Lose the lease before submitting. The queued draw must retain the
     // backing even after the final renderer has retired its slot.
     b.clear();
@@ -1135,6 +1153,124 @@ fn color_resolve_presentation_mirror_reuse_and_resize() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn color_resolve_finishes_only_the_active_capture_and_preserves_later_paint() {
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(true);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let bounds = ScissorRect {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 32.,
+        max_y: 32.,
+    };
+    let parent = capture::CaptureKey::Opacity(1, 0);
+    let child = capture::CaptureKey::Opacity(2, 0);
+    let empty = capture::CaptureKey::Opacity(3, 0);
+    let unclipped = capture::CaptureKey::Opacity(4, 0);
+    for multisampling in [false, true] {
+        let mut tile = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            config().with_multisampling(multisampling),
+        )
+        .unwrap();
+        assert_eq!(tile.sample_count, if multisampling { 4 } else { 1 });
+        let resolves = usize::from(multisampling);
+        tile.enable_shared_surface_samples();
+        tile.clear();
+        assert!(tile.begin_bounded_capture(bounds));
+        draw_test_patch(&mut tile, 12., [0, 0, 255, 255]);
+
+        // The child has its own samples and stencil. Its last clipped draw
+        // resolves only the child, before the copy at pop.
+        assert!(tile.begin_bounded_capture(bounds));
+        push_test_clip(&mut tile, 6., 10.);
+        draw_test_patch_with_finish(&mut tile, 4., [255, 0, 0, 255], true);
+        let child_stencil = tile.stencil_renderer.stencil_view_clone();
+        let stack = &tile.retained_surfaces.as_ref().unwrap().stack;
+        assert_eq!(stack[0].color_resolve.encoded_resolves.get(), 0);
+        assert_eq!(stack[1].color_resolve.encoded_resolves.get(), resolves);
+        if multisampling {
+            assert!(stack[0].color_resolve.needs_resolve());
+            assert!(!stack[1].color_resolve.needs_resolve());
+        }
+        tile.end_capture(child, 1, bounds);
+        tile.draw_capture(child, 1.);
+
+        // Reuse the only free scratch. Pop must not have added a second
+        // resolve, and this clear-only capture must erase the child's ink.
+        assert!(tile.begin_bounded_capture(bounds));
+        let stack = &tile.retained_surfaces.as_ref().unwrap().stack;
+        assert_eq!(stack[1].color_resolve.encoded_resolves.get(), resolves);
+        if multisampling {
+            assert!(stack[1].color_resolve.needs_resolve());
+        }
+        tile.end_capture(empty, 1, bounds);
+
+        // A clear-only capture cannot reveal stale stencil values. Paint
+        // across both edges of the old clip using the same attachment.
+        assert!(tile.begin_bounded_capture(bounds));
+        assert_eq!(tile.get_clip_depth(), 0);
+        assert_eq!(
+            tile.stencil_renderer.stencil_view_clone().texture(),
+            child_stencil.texture()
+        );
+        draw_test_patch_with_finish(&mut tile, 3., [255, 0, 255, 255], true);
+        tile.end_capture(unclipped, 1, bounds);
+
+        draw_test_patch_with_finish(&mut tile, 22., [0, 255, 0, 255], true);
+        let stack = &tile.retained_surfaces.as_ref().unwrap().stack;
+        assert_eq!(stack[0].color_resolve.encoded_resolves.get(), resolves);
+        // A later partial draw must preserve earlier paint and invalidate
+        // the parent's first resolve before the final copy.
+        draw_test_patch(&mut tile, 16., [255; 4]);
+        if multisampling {
+            assert!(tile.retained_surfaces.as_ref().unwrap().stack[0]
+                .color_resolve
+                .needs_resolve());
+        }
+        tile.end_capture(parent, 1, bounds);
+        tile.draw_capture(parent, 1.);
+        tile.request_screenshot_capture(1);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = tile.take_screenshot_capture(1).unwrap();
+        assert_pixel(&pixels, 5, 8, [0; 4]);
+        assert_pixel(&pixels, 8, 8, [255, 0, 0, 255]);
+        assert_pixel(&pixels, 11, 8, [0; 4]);
+        assert_pixel(&pixels, 14, 8, [0, 0, 255, 255]);
+        assert_pixel(&pixels, 18, 8, [255; 4]);
+        assert_pixel(&pixels, 27, 8, [0, 255, 0, 255]);
+
+        tile.clear();
+        tile.draw_capture(empty, 1.);
+        tile.request_screenshot_capture(2);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = tile.take_screenshot_capture(2).unwrap();
+        assert!(pixels.rgba.iter().all(|channel| *channel == 0));
+
+        tile.clear();
+        tile.draw_capture(unclipped, 1.);
+        tile.request_screenshot_capture(3);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = tile.take_screenshot_capture(3).unwrap();
+        for x in [4, 8, 10] {
+            assert_pixel(&pixels, x, 8, [255, 0, 255, 255]);
+        }
+        assert_pixel(&pixels, 12, 8, [0; 4]);
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn color_resolve_nested_capture_copies_and_scratch_reuse() {
     let layer = MetalLayer::new();
     let mut backend = pollster::block_on(unsafe {
@@ -1629,6 +1765,187 @@ fn attachment_retirement_source_resize_capture_eviction_and_shutdown() {
     context.submit_command_buffers(batch);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
     assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn direct_opacity_refreshes_preserve_order_and_retire_with_the_batch() {
+    for queued in [false, true] {
+        check_direct_opacity_refreshes(queued);
+    }
+}
+
+fn check_direct_opacity_refreshes(queued: bool) {
+    let layer = MetalLayer::new();
+    let config = || {
+        RenderConfig::new(true, 32, 32, [1., 1.])
+            .with_reduced_attachment_memory(true)
+            .with_multisampling(false)
+    };
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let make_tile = |config| {
+        let mut tile =
+            RenderBackend::to_texture(surface.shared_context(), TextureFormat::Rgba8Unorm, config)
+                .unwrap();
+        if queued {
+            tile.staging_belt =
+                OrderedUploads::queued(device.clone(), tile.queue.clone(), STAGING_BELT_CHUNK_SIZE);
+        }
+        tile
+    };
+    let active = |tile: &RenderBackend| {
+        let stack = &tile.retained_surfaces.as_ref().unwrap().stack;
+        stack.last().unwrap().color.texture().clone()
+    };
+    let key = capture::CaptureKey::Opacity(1, 0);
+    let full = ScissorRect {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 32.,
+        max_y: 32.,
+    };
+    let mut tile = make_tile(config());
+    tile.memory_diagnostics = Some(MemoryDiagnostics::default());
+    tile.clear();
+    assert!(tile.begin_opacity_capture(key, 1, full));
+    let first = active(&tile);
+    assert!(!tile.capture_is_cached(key, 1));
+    draw_test_patch(&mut tile, 4., [255, 0, 0, 255]);
+    tile.end_capture(key, 1, full);
+    assert_eq!(tile.capture_texture_for_test(key), first);
+    tile.draw_capture(key, 0.5);
+
+    // The second clear must follow the first composite in the same submission.
+    assert!(tile.begin_opacity_capture(key, 2, full));
+    assert_eq!(active(&tile), first);
+    assert!(!tile.capture_is_cached(key, 1));
+    draw_test_patch_with_finish(&mut tile, 20., [0, 255, 0, 255], true);
+    tile.end_capture(key, 2, full);
+    assert!(tile.capture_is_cached(key, 2));
+    tile.draw_capture(key, 1.);
+    tile.request_screenshot_capture(1);
+    tile.present();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = tile.take_screenshot_capture(1).unwrap();
+    assert_pixel(&pixels, 6, 6, [128, 0, 0, 128]);
+    assert_pixel(&pixels, 22, 6, [0, 255, 0, 255]);
+    let stats = tile.memory_diagnostics.as_ref().unwrap();
+    assert_eq!(
+        (stats.capture_allocations, stats.scratch_allocations),
+        (1, 0)
+    );
+    assert!(tile.capture_scratch_sizes_for_test().is_empty());
+
+    // A later crop still needs COPY_DST on the original retained texture.
+    tile.clear();
+    let crop = ScissorRect { min_x: 1., ..full };
+    assert!(tile.begin_opacity_capture(key, 3, crop));
+    assert_ne!(active(&tile), first);
+    draw_test_patch(&mut tile, 12., [255; 4]);
+    tile.end_capture(key, 3, crop);
+    assert_eq!(tile.capture_texture_for_test(key), first);
+    tile.draw_capture(key, 1.);
+    tile.request_screenshot_capture(2);
+    tile.present();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = tile.take_screenshot_capture(2).unwrap();
+    assert_pixel(&pixels, 14, 6, [255; 4]);
+    assert_pixel(&pixels, 22, 6, [0; 4]);
+
+    // Re-entering the same key must never sample the active parent. Its
+    // return retires the child's backing before the batch can be submitted.
+    tile.clear();
+    assert!(tile.begin_opacity_capture(key, 4, full));
+    assert_eq!(active(&tile), first);
+    draw_test_patch(&mut tile, 4., [255, 0, 0, 255]);
+    assert!(tile.begin_opacity_capture(key, 5, full));
+    assert_ne!(active(&tile), first);
+    draw_test_patch(&mut tile, 20., [0, 255, 0, 255]);
+    tile.end_capture(key, 5, full);
+    tile.draw_capture(key, 0.5);
+    tile.end_capture(key, 4, full);
+    assert_eq!(tile.capture_texture_for_test(key), first);
+    assert_eq!(tile.capture_scratch_sizes_for_test(), vec![[31, 32]]);
+    tile.draw_capture(key, 1.);
+    tile.request_screenshot_capture(3);
+    tile.finish_frame();
+    let batch = tile.take_pending_command_buffers();
+    tile.reset_captures();
+    tile.submit_command_buffers(batch);
+    tile.complete_submitted_work();
+    tile.present_queued_frame();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = tile.take_screenshot_capture(3).unwrap();
+    assert_pixel(&pixels, 6, 6, [255, 0, 0, 255]);
+    assert_pixel(&pixels, 22, 6, [0, 128, 0, 128]);
+
+    for fallback in [
+        config().with_multisampling(true),
+        config().with_reduced_attachment_memory(false),
+    ] {
+        let mut tile = make_tile(fallback);
+        assert!(tile.begin_opacity_capture(key, 1, full));
+        let scratch = active(&tile);
+        tile.end_capture(key, 1, full);
+        assert_ne!(tile.capture_texture_for_test(key), scratch);
+        assert_eq!(tile.capture_scratch_sizes_for_test(), vec![[32, 32]]);
+        tile.submit_pending_commands();
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn attachment_retirement_cached_opacity_survives_detached_draw_then_retires() {
+    let layer = MetalLayer::new();
+    let mut backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = backend.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let key = capture::CaptureKey::Opacity(0, 2);
+    backend.begin_capture();
+    draw_test_patch(&mut backend, 4., [255; 4]);
+    backend.end_capture_rect(key, 7, (0, 0, 32, 32));
+    backend.submit_pending_commands();
+    let texture = backend.capture_texture_for_test(key);
+
+    // Only the cached bind group reads the texture in this second batch.
+    backend.clear();
+    backend.draw_capture(key, 1.);
+    backend.request_screenshot_capture(1);
+    backend.finish_frame();
+    let batch = backend.take_pending_command_buffers();
+    backend.reset_captures();
+    backend.submit_command_buffers(batch);
+    backend.complete_submitted_work();
+    backend.present_queued_frame();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert_pixel(&backend.take_screenshot_capture(1).unwrap(), 8, 8, [255; 4]);
+    assert!(pollster::block_on(scope.pop()).is_none());
+
+    // A raw handle must not keep the retired COPY_DST texture usable.
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    backend.queue.write_texture(
+        texture.as_image_copy(),
+        &[0; 4],
+        Default::default(),
+        wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    assert!(pollster::block_on(scope.pop()).is_some());
 }
 
 #[test]
@@ -2589,6 +2906,37 @@ fn mesh_retained_pages_cull_share_capture_and_fail_closed() {
         }
     }
     renderer.reset_retained_scene();
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn disjoint_nested_scissors_never_draw_the_gap() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    // One draw exercises retained segments. At 64 the vector batch takes over.
+    for count in [1, 64] {
+        for (frame, x, y) in [(0, 24., 0.), (1, 4., 4.), (2, 0., 24.)] {
+            for id in 0..count {
+                renderer.begin_node(id, id as i32, 0);
+                renderer.save();
+                renderer.clip(rect(0., 0., 8., 8.));
+                renderer.clip(rect(x, y, 8., 8.));
+                renderer.fill_path(
+                    rect(0., 0., 32., 32.),
+                    Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+                );
+                renderer.restore();
+                renderer.end_node(id);
+            }
+            renderer.request_screenshot_capture(frame);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame).unwrap();
+            assert_pixel(&pixels, 16, 4, [0; 4]);
+            assert_pixel(&pixels, 4, 16, [0; 4]);
+            let overlap = if frame == 1 { [255, 0, 0, 255] } else { [0; 4] };
+            assert_pixel(&pixels, 6, 6, overlap);
+        }
+    }
 }
 
 #[test]
@@ -3965,6 +4313,67 @@ fn captured_alpha_feather_reads_beyond_tile_and_nested_sources() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn detached_mask_stencil_changes_repaint_the_feathered_tile_edge() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let stencil = |renderer: &mut WgpuRenderer, open: bool| {
+        renderer.begin_node(2, 0, 0);
+        let mut path = Path::builder();
+        if open {
+            path.begin(point(-10., 0.));
+            path.line_to(point(16., 16.));
+            path.line_to(point(-10., 32.));
+            path.end(true);
+        }
+        renderer.clip(path.build());
+        renderer.end_node(2);
+    };
+
+    renderer.begin_node(1, 0, 0);
+    renderer.save();
+    renderer.begin_alpha_source(Transform2D::identity(), 4.);
+    stencil(&mut renderer, true);
+    renderer.begin_node(3, 0, 0);
+    // All source ink ends two pixels left of the tile. Only its feather reaches x=0.
+    renderer.fill_path(
+        rect(-8., 4., 6., 24.),
+        Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+    );
+    renderer.end_node(3);
+    renderer.end_alpha_source();
+    renderer.fill_path(
+        rect(0., 0., 32., 32.),
+        Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+    );
+    renderer.restore();
+    renderer.end_node(1);
+
+    for (id, open) in [(0, true), (1, false), (2, true)] {
+        if id != 0 {
+            assert!(!renderer.pending_repaint());
+            renderer.save();
+            stencil(&mut renderer, open);
+            renderer.restore();
+            assert!(
+                renderer.pending_repaint(),
+                "off-tile mask stencil edit did not invalidate the receiver (open={open})"
+            );
+        }
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(id);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(id).unwrap();
+        let alpha = pixels.rgba[16 * 32 * 4 + 3];
+        if open {
+            assert!(alpha > 5, "missing feather at the tile edge: {alpha}");
+        } else {
+            assert_eq!(alpha, 0, "closed stencil left stale feather");
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn captured_alpha_matches_transformed_layered_gradient_strokes() {
     use crate::{
         DrawRange, GradientStop, GradientType, Material, Stroke, StrokeCap, StrokeJoin, Vector2D,
@@ -5204,6 +5613,323 @@ fn shader_effect_solid_inputs_use_layout_and_release_capture_storage() {
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn zero_outer_opacity_skips_subtree_shader_until_first_visible_frame() {
+    use pax_runtime_api::{
+        OpacityScope, ShaderEffect, ShaderInput, ShaderParameter, ShaderParameterType, ShaderPass,
+        ShaderProgram, ShaderValue,
+    };
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "retained subtree tint",
+        passes: &[ShaderPass {
+            label: "tint",
+            source:
+                "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p) * parameters.tint; }",
+            parameters: &[ShaderParameter {
+                name: "tint",
+                ty: ShaderParameterType::Vec4,
+            }],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    let scopes = |opacity| {
+        [
+            OpacityScope {
+                node_id: 100,
+                opacity,
+            },
+            OpacityScope {
+                node_id: 1,
+                opacity: 0.5,
+            },
+        ]
+    };
+    for (frame, (hidden_tint, expected)) in [
+        (Some([1., 0., 0., 1.]), [0; 4]),
+        (None, [128, 0, 0, 128]),
+        (Some([0., 1., 0., 1.]), [0; 4]),
+        (Some([0., 0., 1., 1.]), [0; 4]),
+        (None, [0, 0, 128, 128]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sibling_blue = if frame >= 3 { 255 } else { 0 };
+        if let Some(tint) = hidden_tint {
+            let effect = ShaderEffect {
+                program: &PROGRAM,
+                parameters: vec![vec![ShaderValue::Vec4(tint)]],
+                lighting: None,
+                outset: 0.,
+            };
+            renderer.begin_shader_effect(
+                1,
+                1,
+                &effect,
+                Transform2D::identity(),
+                (16., 16.),
+                &scopes(0.),
+                &[2],
+            );
+            if frame == 0 {
+                renderer.begin_node(2, 0, 0);
+                renderer.fill_path(
+                    rect(4., 4., 8., 8.),
+                    Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+                );
+                renderer.end_node(2);
+            }
+            renderer.end_shader_effect();
+
+            // Force real tile work even on the second consecutive hidden edit.
+            renderer.begin_node(3, 2, 0);
+            renderer.fill_path(
+                rect(20., 4., 8., 8.),
+                Fill::Solid(Color::rgba(0., 1., f32::from(sibling_blue) / 255., 1.)),
+            );
+            renderer.end_node(3);
+        } else {
+            // Reveal only the retained state. No replay can supply the missing tint.
+            renderer.set_node_opacity_scopes(1, &scopes(1.));
+            assert!(renderer.pending_repaint());
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&pixels, 8, 8, expected);
+        assert_pixel(&pixels, 2, 2, [0; 4]);
+        assert_pixel(&pixels, 24, 8, [0, 255, sibling_blue, 255]);
+        let stats = renderer.take_resource_churn_stats();
+        let passes = u64::from(hidden_tint.is_none());
+        assert_eq!(stats.effect_passes, passes, "frame {frame}");
+        if hidden_tint.is_some() {
+            assert_eq!(stats.effect_source_renders, 0, "frame {frame}");
+        }
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn offscreen_procedural_clip_still_supplies_a_parent_filter() {
+    use pax_runtime_api::{OpacityScope, ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static SHIFT: ShaderProgram = ShaderProgram {
+        label: "shift clipped child",
+        passes: &[ShaderPass {
+            label: "shift",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p - vec2<f32>(48.0, 0.0)); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    static SOLID: ShaderProgram = ShaderProgram {
+        label: "solid blue",
+        passes: &[ShaderPass {
+            label: "solid blue",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+            parameters: &[],
+            inputs: [ShaderInput::SolidColor([0, 0, 255, 255]); 2],
+            downsample: 1,
+        }],
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let outer = ShaderEffect {
+        program: &SHIFT,
+        outset: 50.,
+        ..identity_filter()
+    };
+    let inner = ShaderEffect {
+        program: &SOLID,
+        ..identity_filter()
+    };
+    renderer.begin_shader_effect(
+        1,
+        1,
+        &outer,
+        Transform2D::identity(),
+        (32., 32.),
+        &[],
+        &[2, 3],
+    );
+    renderer.begin_node(2, 1, 0);
+    renderer.save();
+    renderer.clip(rect(-48., 0., 16., 16.));
+    renderer.end_node(2);
+    renderer.begin_shader_effect(
+        3,
+        2,
+        &inner,
+        Transform2D::translation(-48., 0.),
+        (28., 28.),
+        &[],
+        &[],
+    );
+    renderer.end_shader_effect();
+    renderer.restore();
+    renderer.end_shader_effect();
+    let blue = [0, 0, 255, 255];
+    let frames = [(1, None, blue), (2, Some(0.), [0; 4]), (3, Some(1.), blue)];
+    for (frame, opacity, expected) in frames {
+        if let Some(opacity) = opacity {
+            // Only the parent's sampling halo reaches the child. Hide and
+            // reveal it without replaying either shader or the clip.
+            renderer.set_node_opacity_scopes(
+                3,
+                &[OpacityScope {
+                    node_id: 3,
+                    opacity,
+                }],
+            );
+            assert!(renderer.pending_repaint());
+        }
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame).unwrap();
+        assert_pixel(&image, 8, 8, expected);
+        assert_pixel(&image, 22, 8, [0; 4]);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn changing_source_stencil_respects_the_parent_effect_domain() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    for (frame, (x, side)) in [(200., 18.), (200., 6.), (0., 6.), (0., 18.)]
+        .into_iter()
+        .enumerate()
+    {
+        renderer.begin_shader_effect(
+            1,
+            0,
+            &identity_filter(),
+            Transform2D::translation(x, 0.),
+            (20., 20.),
+            &[],
+            &[2, 3],
+        );
+        renderer.save();
+        renderer.begin_node(2, 1, 0);
+        let mut path = Path::builder();
+        path.begin(point(x, 0.));
+        path.line_to(point(x + side, 0.));
+        path.line_to(point(x, side));
+        path.end(true);
+        renderer.clip(path.build());
+        renderer.end_node(2);
+        renderer.begin_node(3, 2, 0);
+        renderer.fill_path(
+            rect(x, 0., 20., 20.),
+            Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+        );
+        renderer.end_node(3);
+        renderer.restore();
+        renderer.end_shader_effect();
+        assert_eq!(renderer.pending_repaint(), frame != 1, "frame {frame}");
+        if frame != 1 {
+            submit_changed_scene(&mut renderer);
+        }
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+        let green = [0, 255, 0, 255];
+        assert_pixel(&image, 1, 1, if x == 0. { green } else { [0; 4] });
+        assert_pixel(&image, 6, 6, if frame == 3 { green } else { [0; 4] });
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn clipped_procedural_effect_retains_hidden_edits_until_first_exposure() {
+    use pax_runtime_api::{
+        ShaderEffect, ShaderInput, ShaderParameter, ShaderParameterType, ShaderPass, ShaderProgram,
+        ShaderValue,
+    };
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "procedural tint",
+        passes: &[ShaderPass {
+            label: "procedural tint",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return parameters.tint; }",
+            parameters: &[ShaderParameter {
+                name: "tint",
+                ty: ShaderParameterType::Vec4,
+            }],
+            inputs: [ShaderInput::SolidColor([255; 4]); 2],
+            downsample: 1,
+        }],
+    };
+    // An integral rectangle uses scissor clipping. Fractional edges need stencil.
+    for (left, translate) in [(0., false), (0.25, false), (0.25, true)] {
+        let (_layer, mut renderer, device) = retained_update_renderer(false);
+        for (frame, top) in [-60., -60., 0., -60., -60., 0.].into_iter().enumerate() {
+            let tint = if (1..4).contains(&frame) {
+                [0, 255, 0, 255]
+            } else {
+                [255, 0, 0, 255]
+            };
+            let effect = ShaderEffect {
+                program: &PROGRAM,
+                parameters: vec![vec![ShaderValue::Vec4(tint.map(|v| f32::from(v) / 255.))]],
+                lighting: None,
+                outset: 0.,
+            };
+            renderer.begin_node(9, 9, 0);
+            renderer.save();
+            // Every vertex can be outside without a shared separating edge.
+            let clip = if translate {
+                renderer.transform(Transform2D::translation(0., top));
+                rect(left, 0., 28., 28.)
+            } else if frame == 5 {
+                rect(left - 160., -160., 360., 360.)
+            } else {
+                rect(left, top, 28., 28.)
+            };
+            renderer.clip(clip);
+            if translate {
+                renderer.transform(Transform2D::translation(0., -top));
+            }
+            renderer.end_node(9);
+            renderer.begin_shader_effect(
+                1,
+                2,
+                &effect,
+                Transform2D::identity(),
+                (32., 32.),
+                &[],
+                &[],
+            );
+            renderer.end_shader_effect();
+            renderer.restore();
+            let changed = frame != 1 && frame != 4;
+            assert_eq!(renderer.pending_repaint(), changed, "{left} frame {frame}");
+            if !changed {
+                assert_eq!(renderer.take_resource_churn_stats().effect_passes, 0);
+                continue;
+            }
+            // Read the submission that reveals the effect, before any subsequent refresh.
+            renderer.request_screenshot_capture(frame as u32);
+            submit_changed_scene(&mut renderer);
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let image = renderer.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(&image, 8, 8, if top == 0. { tint } else { [0; 4] });
+            assert_eq!(
+                renderer.take_resource_churn_stats().effect_passes,
+                u64::from(top == 0.),
+                "{left} frame {frame}"
+            );
+        }
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
     use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
     static PROGRAM: ShaderProgram = ShaderProgram {
@@ -5225,14 +5951,21 @@ fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
     };
     renderer.clear();
     renderer.flush();
-    for (frame, exposed) in [false, true, false, true].into_iter().enumerate() {
+    // A Frame can change its rounded clip around an otherwise static shader.
+    // Both shapes have triangles and the shader's retained clip ID stays fixed.
+    let mut previous = 0.;
+    for (frame, side) in [0., 32., 8., 8., 32., 0., 32.].into_iter().enumerate() {
         renderer.begin_node(9, 9, 0);
         renderer.save();
         let mut path = Path::builder();
-        if exposed {
+        #[cfg(feature = "3d")]
+        renderer.project(pax_runtime_api::math::ProjectedPlane::affine(
+            kurbo::Affine::IDENTITY,
+        ));
+        if side > 0. {
             path.begin(point(0., 0.));
-            path.line_to(point(32., 0.));
-            path.line_to(point(0., 32.));
+            path.line_to(point(side, 0.));
+            path.line_to(point(0., side));
             path.end(true);
         }
         renderer.clip(path.build());
@@ -5249,15 +5982,145 @@ fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
         renderer.begin_shader_effect(1, 2, &pass, Transform2D::identity(), (32., 32.), &[], &[]);
         renderer.end_shader_effect();
         renderer.restore();
-        submit_changed_scene(&mut renderer);
+        // A screenshot forces a redraw, so check ordinary damage first.
+        let changed = frame == 0 || side != previous;
+        assert_eq!(renderer.pending_repaint(), changed, "frame {frame}");
+        if changed {
+            submit_changed_scene(&mut renderer);
+        }
         renderer.request_screenshot_capture(frame as u32);
         renderer.flush();
         device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let image = renderer.take_screenshot_capture(frame as u32).unwrap();
-        assert_pixel(&image, 8, 8, if exposed { [255, 0, 0, 255] } else { [0; 4] });
+        let red = [255, 0, 0, 255];
+        assert_pixel(&image, 2, 2, if side > 0. { red } else { [0; 4] });
+        assert_pixel(&image, 8, 8, if side > 16. { red } else { [0; 4] });
         assert_pixel(&image, 24, 24, [0; 4]);
         let stats = renderer.take_resource_churn_stats();
-        assert_eq!(stats.effect_passes, u64::from(exposed));
+        assert_eq!(stats.effect_passes, u64::from(side > 0. && previous == 0.));
+        previous = side;
+    }
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn empty_stencil_changes_follow_the_tiles_its_draws_can_reach() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    // A different clip has visible paint throughout. Only members of the
+    // changing clip can require a new submission.
+    renderer.save();
+    renderer.begin_node(7, 7, 0);
+    let mut path = Path::builder();
+    path.begin(point(0., 0.));
+    path.line_to(point(26., 0.));
+    path.line_to(point(0., 26.));
+    path.end(true);
+    renderer.clip(path.build());
+    renderer.end_node(7);
+    renderer.begin_node(8, 8, 0);
+    renderer.fill_path(
+        rect(0., 0., 24., 24.),
+        Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+    );
+    renderer.end_node(8);
+    renderer.restore();
+    for (frame, open) in [false, true, false, true, false].into_iter().enumerate() {
+        renderer.save();
+        renderer.begin_node(9, 9, 0);
+        let mut path = Path::builder();
+        if open {
+            path.begin(point(128., 0.));
+            path.line_to(point(160., 0.));
+            path.line_to(point(128., 32.));
+            path.end(true);
+        }
+        renderer.clip(path.build());
+        renderer.end_node(9);
+        if frame == 0 {
+            renderer.begin_node(1, 1, 0);
+            renderer.fill_path(
+                rect(128., 0., 32., 32.),
+                Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+            );
+            renderer.end_node(1);
+        }
+        renderer.restore();
+        if frame == 0 {
+            submit_changed_scene(&mut renderer);
+            continue;
+        }
+        if frame <= 3 {
+            renderer.flush_deferred();
+            assert!(renderer.take_pending_command_buffers().is_empty());
+            if frame < 3 {
+                continue;
+            }
+            // Reveal the last stencil without replaying either node.
+            renderer.set_viewport(160., 32., [0.2, 1.]);
+        }
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&pixels, 1, 6, [0, 255, 0, 255]);
+        assert_pixel(&pixels, 27, 6, if open { [255, 0, 0, 255] } else { [0; 4] });
+        assert_pixel(&pixels, 30, 24, [0; 4]);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retiring_effects_keeps_encoded_passes_and_cached_composites_alive() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    const PASS: ShaderPass = ShaderPass {
+        label: "copy",
+        source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+        parameters: &[],
+        inputs: [ShaderInput::SolidColor([255, 0, 0, 255]); 2],
+        downsample: 1,
+    };
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "two-pass red",
+        passes: &[
+            PASS,
+            ShaderPass {
+                inputs: [ShaderInput::Pass(0); 2],
+                ..PASS
+            },
+        ],
+    };
+    let effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![], vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    for cached in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(false);
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        renderer.begin_shader_effect(1, 2, &effect, Transform2D::identity(), (32., 32.), &[], &[]);
+        renderer.end_shader_effect();
+        if cached {
+            submit_changed_scene(&mut renderer);
+            renderer.take_resource_churn_stats();
+        }
+        renderer.request_screenshot_capture(1);
+        renderer.flush_deferred();
+        let stats = renderer.take_resource_churn_stats();
+        assert_eq!(stats.effect_passes, if cached { 0 } else { 2 });
+        let batch = renderer.take_pending_command_buffers();
+        assert!(!batch.is_empty());
+        // Reassignment drops the effect cache between encoding and submission.
+        renderer.reset_retained_scene();
+        renderer.submit_command_buffers(batch);
+        renderer.complete_submitted_work();
+        renderer.present_deferred_frame();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert!(pollster::block_on(scope.pop()).is_none());
+        let pixels = renderer.take_screenshot_capture(1).unwrap();
+        assert_pixel(&pixels, 16, 16, [255, 0, 0, 255]);
     }
 }
 
@@ -5399,7 +6262,9 @@ fn culled_image_rebind_repaints_a_visible_draw_with_the_same_key() {
             );
             image(&mut renderer, 3, x, version, color);
             renderer.end_shader_effect();
+            assert!(renderer.pending_image_repaint());
             submit_changed_scene(&mut renderer);
+            assert!(!renderer.pending_image_repaint());
             renderer.request_screenshot_capture(1);
             renderer.flush();
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -5668,6 +6533,140 @@ fn culled_effect_mount_waits_for_its_source_and_preserves_visible_damage() {
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn culled_effect_keeps_root_and_private_child_fades_without_submitting_a_distant_tile() {
+    use pax_runtime_api::OpacityScope;
+
+    let (_layer, mut renderer, device) = retained_update_renderer(true);
+    let effect = identity_filter();
+    let update = |renderer: &mut WgpuRenderer, x, opacity, child_opacity| {
+        let replay = renderer.begin_shader_effect(
+            1,
+            0,
+            &effect,
+            Transform2D::translation(x, 0.),
+            (12., 12.),
+            &[OpacityScope {
+                node_id: 5,
+                opacity,
+            }],
+            &[2],
+        );
+        renderer.set_node_opacity_scopes(
+            2,
+            &[OpacityScope {
+                node_id: 2,
+                opacity: child_opacity,
+            }],
+        );
+        if replay {
+            renderer.begin_node(2, 1, 0);
+            renderer.fill_path(
+                rect(x, 0., 12., 12.),
+                Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+            );
+            renderer.end_node(2);
+        }
+        renderer.end_shader_effect();
+    };
+
+    renderer.clear();
+    renderer.flush();
+    // Mount, move and fade a private effect while its whole output is elsewhere.
+    for (x, opacity, child) in [
+        (96., 0.25, 1.),
+        (128., 0., 1.),
+        (128., 1., 1.),
+        (128., 1., 0.),
+        (128., 1., 0.5),
+    ] {
+        update(&mut renderer, x, opacity, child);
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+    }
+
+    // Expose the retained draw without replay, then cross zero in both directions.
+    renderer.set_viewport(160., 32., [0.2, 1.]);
+    for (frame, expected) in [[128, 0, 0, 128], [0; 4], [255, 0, 0, 255]]
+        .into_iter()
+        .enumerate()
+    {
+        if frame != 0 {
+            update(&mut renderer, 128., if frame == 1 { 0. } else { 1. }, 1.);
+        }
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame as u32);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
+        assert_pixel(&pixels, 27, 6, expected);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_effect_child_opacity_repaints_a_shared_detached_mask() {
+    use pax_runtime_api::OpacityScope;
+
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let effect = identity_filter();
+    let white = || Fill::Solid(Color::rgba(1., 1., 1., 1.));
+
+    renderer.begin_node(1, 0, 0);
+    renderer.save();
+    renderer.begin_alpha_source(Transform2D::identity(), 24.);
+    renderer.begin_node(3, 0, 0);
+    // The leaf is beyond the filter guard. Only its feather reaches the tile.
+    renderer.fill_path(rect(56., 0., 32., 32.), white());
+    renderer.end_node(3);
+    renderer.end_alpha_source();
+    renderer.fill_path(rect(0., 0., 32., 32.), white());
+    renderer.restore();
+    renderer.end_node(1);
+
+    for (frame, opacity) in [(0, 1.), (1, 0.), (2, 1.)] {
+        if frame != 0 {
+            assert!(!renderer.pending_repaint());
+        }
+        renderer.begin_shader_effect(
+            2,
+            1,
+            &effect,
+            Transform2D::translation(56., 0.),
+            (32., 32.),
+            &[],
+            &[3],
+        );
+        renderer.set_node_opacity_scopes(
+            3,
+            &[OpacityScope {
+                node_id: 3,
+                opacity,
+            }],
+        );
+        renderer.end_shader_effect();
+        assert!(
+            renderer.pending_repaint(),
+            "missed mask update on frame {frame}"
+        );
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame).unwrap();
+        let alpha = pixels.rgba[(16 * 32 + 31) * 4 + 3];
+        if opacity == 0. {
+            assert_eq!(alpha, 0);
+        } else {
+            assert!(alpha > 5, "missing mask feather on frame {frame}");
+        }
+        assert_eq!(renderer.take_resource_churn_stats().effect_passes, 0);
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn moving_culled_effect_preserves_outset_and_independent_damage() {
     use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
     static SHADOW: ShaderProgram = ShaderProgram {
@@ -5831,7 +6830,48 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
                 pixel,
             );
         }
+        // The visible shader samples this same child. A change in its
+        // off-tile sibling must still wake the visible consumer.
+        renderer.begin_shader_effect(
+            2,
+            1,
+            &culled,
+            Transform2D::translation(64., 0.),
+            (8., 8.),
+            &[],
+            &[3],
+        );
+        renderer.set_node_opacity_scopes(
+            3,
+            &[pax_runtime_api::OpacityScope {
+                node_id: 3,
+                opacity: 0.5,
+            }],
+        );
+        renderer.end_shader_effect();
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(2);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(2).unwrap(),
+            4,
+            4,
+            [0, 0, 128, 128],
+        );
     }
+    let clip = |renderer: &mut WgpuRenderer, open: bool| {
+        renderer.begin_node(9, 0, 0);
+        let mut path = Path::builder();
+        if open {
+            path.begin(point(64., 0.));
+            path.line_to(point(84., 0.));
+            path.line_to(point(64., 20.));
+            path.end(true);
+        }
+        renderer.clip(path.build());
+        renderer.end_node(9);
+    };
     for (frame, (color, pixel)) in [
         (Color::rgba(1., 0., 0., 1.), [255, 0, 0, 255]),
         (Color::rgba(0., 0., 1., 1.), [0, 0, 255, 255]),
@@ -5850,9 +6890,12 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
             &[],
             &[3],
         );
+        renderer.save();
+        clip(&mut renderer, true);
         renderer.begin_node(3, 0, 0);
         renderer.fill_path(rect(64., 0., 8., 8.), Fill::Solid(color));
         renderer.end_node(3);
+        renderer.restore();
         renderer.end_shader_effect();
         submit_changed_scene(&mut renderer);
         renderer.request_screenshot_capture(frame as u32);
@@ -5863,6 +6906,27 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
             4,
             4,
             pixel,
+        );
+    }
+
+    // The inverse mapping goes away with the second consumer. The first
+    // still samples node 3 from outside the tile when only its clip changes.
+    assert!(renderer.remove_node(2));
+    renderer.flush();
+    for (id, open) in [(2, false), (3, true)] {
+        renderer.save();
+        clip(&mut renderer, open);
+        renderer.restore();
+        assert!(renderer.pending_repaint());
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(id);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(id).unwrap(),
+            4,
+            4,
+            if open { [0, 0, 255, 255] } else { [0; 4] },
         );
     }
 
@@ -6125,8 +7189,31 @@ fn culled_effect_keeps_uniform_edits_for_an_overflowing_child() {
 
     effect.parameters[0][0] = ShaderValue::Vec4([0., 1., 0., 1.]);
     record(&mut renderer, &effect, None);
+    submit_changed_scene(&mut renderer);
+
+    // The next pass reads the cached source through its old bind group.
+    // Rebinding the tile before submission must not destroy that texture.
+    renderer.take_resource_churn_stats();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    effect.parameters[0][0] = ShaderValue::Vec4([1., 0., 0., 1.]);
+    record(&mut renderer, &effect, None);
+    assert!(renderer.pending_repaint());
+    renderer.request_screenshot_capture(2);
     renderer.flush_deferred();
-    assert!(!renderer.take_pending_command_buffers().is_empty());
+    let stats = renderer.take_resource_churn_stats();
+    assert_eq!(stats.effect_source_cache_hits, 1);
+    assert_eq!(stats.effect_texture_allocations, 0);
+    assert_eq!(stats.effect_passes, 1);
+    let batch = renderer.take_pending_command_buffers();
+    assert!(!batch.is_empty());
+    renderer.reset_retained_scene();
+    renderer.submit_command_buffers(batch);
+    renderer.complete_submitted_work();
+    renderer.present_deferred_frame();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
+    let pixels = renderer.take_screenshot_capture(2).unwrap();
+    assert_pixel(&pixels, 6, 6, [255, 0, 0, 255]);
 }
 
 #[cfg(feature = "3d")]
@@ -10109,6 +11196,187 @@ fn spatial_fade_disjoint_components_and_overflow_are_bounded() {
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn spatial_fade_mirror_preserves_weights_across_repeated_capture_keys() {
+    use capture::{CaptureBlend, CaptureKey};
+    let layer = MetalLayer::new();
+    let mut backend = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+        )
+    })
+    .unwrap();
+    backend.surface_config.usage.remove(TextureUsages::COPY_SRC);
+    backend.staging_belt = OrderedUploads::queued(
+        backend.device.clone(),
+        backend.queue.clone(),
+        STAGING_BELT_CHUNK_SIZE,
+    );
+    backend.clear();
+    backend.draw_weighted_captures(&[]);
+    assert!(backend.pending_clear && backend.active_frame.is_none());
+
+    let red = CaptureKey::SpatialVisibility(0, 1, 1);
+    let blue = CaptureKey::SpatialVisibility(0, 1, 2);
+    for (key, x, color) in [(red, 2., [255, 0, 0, 255]), (blue, 3., [0, 0, 255, 255])] {
+        backend.begin_capture();
+        draw_test_patch(&mut backend, x, color);
+        backend.end_capture_rect(key, 1, (0, 0, 16, 16));
+    }
+    backend.request_screenshot_capture(1);
+    backend.draw_weighted_captures(&[
+        (red, 0.125, CaptureBlend::Replace),
+        (blue, 0.5, CaptureBlend::Add),
+        (red, 0.375, CaptureBlend::Add),
+    ]);
+    backend.present();
+    backend
+        .device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let image = backend.take_screenshot_capture(1).unwrap();
+    assert_pixel(&image, 6, 6, [128, 0, 128, 255]);
+    assert_pixel(&image, 24, 6, [0; 4]);
+}
+
+#[cfg(feature = "3d")]
+fn draw_faded_test_cube(renderer: &mut WgpuRenderer) {
+    use pax_runtime_api::mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw};
+    let world = [
+        4., 0., 0., 0., 0., 4., 0., 0., 0., 0., 4., 0., 8., 16., 20., 1.,
+    ];
+    renderer.begin_node(3, 3, 0);
+    renderer.set_node_opacity_scopes(
+        3,
+        &[pax_runtime_api::OpacityScope {
+            node_id: 30,
+            opacity: 0.5,
+        }],
+    );
+    renderer.draw_convex_mesh(
+        &OpaqueMeshDraw {
+            mesh: ConvexMesh::cube(),
+            world,
+            surface: MeshProjection::new(world, false).unwrap(),
+            paint: pax_runtime_api::Color::RED.into(),
+            material: pax_runtime_api::ResolvedMaterial::Unlit,
+        },
+        Color::rgba(1., 0., 0., 1.),
+        crate::Material::unlit(),
+    );
+    renderer.end_node(3);
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn spatial_fade_shares_only_identical_uncached_scene_views() {
+    use pax_runtime_api::{DepthPlane, OpacityScope};
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    // The shared absence view must supply different backdrops to the two copies.
+    for (id, x, color) in [
+        (1, 0., Color::rgba(0., 0., 1., 1.)),
+        (2, 16., Color::rgba(1., 0., 0., 1.)),
+    ] {
+        renderer.begin_node(id, id as i32, 0);
+        renderer.fill_path(rect(x, 0., 16., 32.), Fill::Solid(color));
+        renderer.end_node(id);
+    }
+    draw_faded_test_cube(&mut renderer);
+    // Moving only the green panel leaves both cube views cached. Overlap
+    // instead needs four distinct scenes, including both objects together.
+    for (frame, x, opacity, misses, passes) in [
+        (0, 20., 0.25, 4, 3),
+        (1, 20., 0.75, 0, 0),
+        (2, 17., 0.25, 2, 2),
+        (3, 4., 0.25, 4, 4),
+        (4, 20., 0.25, 4, 3),
+    ] {
+        if frame != 1 {
+            renderer.begin_node(4, 4, 0);
+            renderer.set_node_depth_plane(
+                4,
+                Some(DepthPlane {
+                    coefficients: [0., 0., 40.],
+                    ..Default::default()
+                }),
+            );
+            renderer.fill_path(
+                rect(x, 12., 8., 8.),
+                Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+            );
+            renderer.end_node(4);
+        }
+        renderer.set_node_opacity_scopes(
+            4,
+            &[OpacityScope {
+                node_id: 40,
+                opacity,
+            }],
+        );
+        let before = renderer.spatial_visibility_pass_count();
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(frame).unwrap();
+        assert_pixel(&image, 14, 16, [0, 0, 255, 255]);
+        if frame == 3 {
+            assert_pixel(&image, 8, 16, [96, 64, 96, 255]);
+            assert_pixel(&image, 24, 16, [255, 0, 0, 255]);
+        } else {
+            assert_pixel(&image, 8, 16, [128, 0, 128, 255]);
+            let green = if frame == 1 { 191 } else { 64 };
+            assert_pixel(&image, x as usize + 1, 16, [255 - green, green, 0, 255]);
+            if frame == 2 {
+                assert_pixel(&image, 27, 16, [255, 0, 0, 255]);
+            }
+        }
+        let stats = renderer.take_resource_churn_stats();
+        assert_eq!(stats.spatial_fade_renders, misses, "frame {frame}");
+        assert_eq!(stats.spatial_fade_cache_hits, 4 - misses, "frame {frame}");
+        assert_eq!(
+            renderer.spatial_visibility_pass_count() - before,
+            passes,
+            "frame {frame}"
+        );
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn spatial_fade_invalidates_coplanar_backdrop_order() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    for (id, color) in [
+        (1, Color::rgba(0., 1., 0., 1.)),
+        (2, Color::rgba(0., 0., 1., 1.)),
+    ] {
+        renderer.begin_node(id, id as i32, 0);
+        renderer.set_node_depth_plane(id, Some(Default::default()));
+        renderer.fill_path(rect(0., 0., 32., 32.), Fill::Solid(color));
+        renderer.end_node(id);
+    }
+    draw_faded_test_cube(&mut renderer);
+    for (frame, expected) in [(0, [128, 0, 128, 255]), (1, [128, 128, 0, 255])] {
+        if frame == 1 {
+            assert!(renderer.update_node_orders(&[(1, 2), (2, 1)]));
+        }
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(frame).unwrap(),
+            8,
+            16,
+            expected,
+        );
+        assert_eq!(renderer.take_resource_churn_stats().spatial_fade_renders, 2);
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn spatial_fade_reuses_opacity_but_invalidates_camera_projection_and_clip_planes() {
     use pax_runtime_api::{
         camera::{Camera, CameraProjection, CameraSpace},
@@ -11644,6 +12912,81 @@ fn retained_shared_vector_fill_updates_preserve_other_surfaces() {
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn opaque_depth_clears_once_per_direct_batch_across_clip_changes() {
+    use pax_runtime_api::DepthPlane;
+
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for multisampling in [false, true] {
+        let mut tile = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            config().with_multisampling(multisampling),
+        )
+        .unwrap();
+        assert!(tile.surface_supports_copy_src());
+        assert_eq!(tile.sample_count, if multisampling { 4 } else { 1 });
+        tile.enable_shared_surface_samples();
+        tile.clear();
+        tile.clear_solid_depth();
+        assert!(tile.retained_encoder.is_none(), "standalone depth clear");
+        let mut renderer = WgpuRenderer::new(tile);
+        renderer.begin_node(2, 2, 0);
+        renderer.fill_path(
+            rect(0., 0., 32., 32.),
+            Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+        );
+        renderer.end_node(2);
+        renderer.set_node_depth_plane(2, Some(DepthPlane::default()));
+
+        for frame in 0..2 {
+            // The near triangle draws first. Its depth must survive the stencil
+            // pop before the far rectangle, but disappear when it moves away.
+            let (edge, tip) = if frame == 0 { (0., 24.) } else { (32., 8.) };
+            let mut clip = Path::builder();
+            clip.begin(point(edge, 0.));
+            clip.line_to(point(tip, 0.));
+            clip.line_to(point(edge, 24.));
+            clip.end(true);
+            renderer.begin_node(1, 1, 0);
+            renderer.save();
+            renderer.clip(clip.build());
+            renderer.fill_path(
+                rect(0., 0., 32., 32.),
+                Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+            );
+            renderer.restore();
+            renderer.end_node(1);
+            renderer.set_node_depth_plane(
+                1,
+                Some(DepthPlane {
+                    coefficients: [0., 0., 20.],
+                    ..Default::default()
+                }),
+            );
+            renderer.request_screenshot_capture(frame);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame).unwrap();
+            assert_eq!(renderer.take_resource_churn_stats().opaque_depth_draws, 2);
+            let (near, far) = if frame == 0 { (4, 28) } else { (28, 4) };
+            assert_pixel(&pixels, near, 8, [0, 255, 0, 255]);
+            assert_pixel(&pixels, far, 8, [255, 0, 0, 255]);
+            assert_pixel(&pixels, 16, 28, [255, 0, 0, 255]);
+        }
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn opaque_depth_matches_ordered_pixels_and_retains_parameters() {
     use pax_runtime_api::{DepthPlane, OpacityScope};
     let clip_path = || {
@@ -12555,19 +13898,29 @@ fn retiring_a_mask_keeps_shared_and_reused_drawing_ids() {
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn retained_tiles_reuse_resolved_samples_in_one_ordered_submission() {
-    check_ordered_sample_reuse(true);
+    check_ordered_sample_reuse(true, true);
 }
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn retained_tiles_reuse_resolved_samples_with_eager_stencil() {
-    check_ordered_sample_reuse(false);
+    check_ordered_sample_reuse(false, true);
 }
 
-fn check_ordered_sample_reuse(reduced: bool) {
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retained_tiles_share_single_sample_stencil_without_color_storage() {
+    check_ordered_sample_reuse(false, false);
+    check_ordered_sample_reuse(true, false);
+}
+
+fn check_ordered_sample_reuse(reduced: bool, multisampling: bool) {
     let layer = MetalLayer::new();
-    let config =
-        || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(reduced);
+    let config = || {
+        RenderConfig::new(true, 32, 32, [1., 1.])
+            .with_reduced_attachment_memory(reduced)
+            .with_multisampling(multisampling)
+    };
     let surface = pollster::block_on(unsafe {
         RenderBackend::to_core_animation_layer(layer.0.cast(), config())
     })
@@ -12641,17 +13994,19 @@ fn check_ordered_sample_reuse(reduced: bool) {
             tiles[1].output_texture().unwrap()
         );
         let stencil_bytes = if cfg!(feature = "3d") { 4 } else { 1 };
-        let bytes_per_sample = 4 + if clipped || !reduced {
+        let color_bytes = if multisampling { 4 } else { 0 };
+        let samples = if multisampling { 4 } else { 1 };
+        let depth_bytes = if clipped || !reduced {
             stencil_bytes
         } else {
             0
         };
         for tile in &tiles {
             assert_eq!(tile.output_revision(), frame as u64);
-            assert_eq!(tile.exclusive_surface_scratch_bytes(), 0);
+            assert_eq!(tile.exclusive_surface_scratch_bytes(), 0, "frame {frame}");
             assert_eq!(
                 tile.surface_scratch_bytes(),
-                32 * 32 * 4 * bytes_per_sample / 2
+                32 * 32 * samples * (color_bytes + depth_bytes) / 2
             );
         }
         tiles[0].submit_command_buffers(batch);

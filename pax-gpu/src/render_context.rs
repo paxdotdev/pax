@@ -446,6 +446,7 @@ pub struct WgpuRenderer<'w> {
 struct CachedImageEntry {
     texture: CachedTextureResource,
     version: u64,
+    unsubmitted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -756,7 +757,7 @@ impl ClipArena {
         clip_index: u32,
         geometry_signature: u64,
         geometry: VertexBuffers<stencil::Vertex, u32>,
-        transform: Transform2D,
+        transform: impl Into<GpuTransform>,
     ) -> Option<(ClipArenaKey, u32, bool)> {
         self.sync_key(
             ClipArenaKey::Node {
@@ -774,7 +775,7 @@ impl ClipArena {
         key: ClipArenaKey,
         geometry_signature: u64,
         geometry: VertexBuffers<stencil::Vertex, u32>,
-        transform: Transform2D,
+        transform: impl Into<GpuTransform>,
     ) -> Option<(ClipArenaKey, u32, bool)> {
         let clip_id = if let Some(clip_id) = self.key_to_id.get(&key).copied() {
             clip_id
@@ -793,20 +794,20 @@ impl ClipArena {
             clip_id
         };
 
-        let value = GpuTransform {
-            transform: transform.to_arrays(),
-            ..GpuTransform::default()
-        };
-        if self.slots[clip_id as usize] != value {
+        let value = transform.into();
+        let moved = self.slots[clip_id as usize] != value;
+        if moved {
             self.slots[clip_id as usize] = value;
             self.dirty = true;
         }
 
-        let mut empty_changed = false;
+        let mut coverage_changed = false;
         match self.entries.get_mut(&clip_id) {
             Some(entry) => {
-                if entry.geometry_signature != geometry_signature {
-                    empty_changed = entry.geometry.indices.is_empty() != geometry.indices.is_empty();
+                let reshaped = entry.geometry_signature != geometry_signature;
+                coverage_changed = (moved || reshaped)
+                    && (!entry.geometry.indices.is_empty() || !geometry.indices.is_empty());
+                if reshaped {
                     entry.geometry_signature = geometry_signature;
                     entry.geometry = geometry;
                 }
@@ -824,7 +825,7 @@ impl ClipArena {
             }
         }
 
-        Some((key, clip_id, empty_changed))
+        Some((key, clip_id, coverage_changed))
     }
 
     fn release_keys(&mut self, keys: &[ClipArenaKey]) {
@@ -1483,6 +1484,7 @@ impl<'w> WgpuRenderer<'w> {
             self.cached_images.insert(
                 image_key.to_owned(),
                 CachedImageEntry {
+                    unsubmitted: true,
                     texture,
                     version: image_version,
                 },
@@ -1610,7 +1612,8 @@ impl<'w> WgpuRenderer<'w> {
             self.order_dirty = false;
         }
         // Prune on both mixed and vector-only paths so removed images release their shared leases.
-        self.cached_images.retain(|image_key, _| {
+        self.cached_images.retain(|image_key, binding| {
+            binding.unsubmitted = false;
             self.scene.values().any(|node| {
                 matches!(
                     node,
@@ -1798,6 +1801,16 @@ impl<'w> WgpuRenderer<'w> {
         } else {
             self.opacity_scopes.insert(node_id, scopes.to_vec());
         }
+        // The effect owner and its private source can move and fade together.
+        // Keep the new opacity for reveal. The pending extent check includes
+        // overflowing children and filter support, even when opacity crosses zero.
+        #[cfg(feature = "shaders")]
+        if self.effect_recordings.last().is_some_and(|recording| {
+            recording.check_damage_after_replay && recording.owner == node_id
+        }) || self.defers_effect_source_damage(node_id)
+        {
+            return;
+        }
         self.note_node_paint_damage(node_id);
     }
 
@@ -1866,7 +1879,14 @@ impl<'w> WgpuRenderer<'w> {
         let geometry = tessellate_clip_geometry(&path, self.tolerance);
         let geometry_signature = hash_clip_geometry(&geometry);
         let clip_index = current_node.owned_clip_keys.len() as u32;
-        let Some((clip_key, clip_id, empty_changed)) = self.clip_arena.sync_clip(
+        // Compare the final transform once. A temporary affine value would make
+        // an unchanged projected stencil appear to move on every replay.
+        #[cfg(feature = "3d")]
+        let transform = self.projection.map_or_else(
+            || GpuTransform::from(transform),
+            |plane| GpuTransform::projected(plane, 1.),
+        );
+        let Some((clip_key, clip_id, coverage_changed)) = self.clip_arena.sync_clip(
             current_node.id,
             clip_index,
             geometry_signature,
@@ -1875,18 +1895,40 @@ impl<'w> WgpuRenderer<'w> {
         ) else {
             return;
         };
-        // A clip-only owner can reopen a retained effect without changing its clip ID.
-        self.scene_dirty |= empty_changed;
-        #[cfg(feature = "3d")]
-        if let Some(plane) = self.projection {
-            let value = GpuTransform::projected(plane, 1.);
-            if self.clip_arena.slots[clip_id as usize] != value {
-                self.clip_arena.slots[clip_id as usize] = value;
-                self.clip_arena.dirty = true;
-            }
-        }
         current_node.owned_clip_keys.push(clip_key);
-        self.clip_stack.push(ClipReference::Stencil { clip_id });
+        let clip = ClipReference::Stencil { clip_id };
+        self.clip_stack.push(clip);
+        if coverage_changed && !self.scene_dirty {
+            // A moving or reshaped stencil keeps its ID, so a retained shader
+            // can reuse its output but still needs to be composited again.
+            // A detached source can be sampled beyond the viewport.
+            let viewport = self.viewport_bounds();
+            self.scene_dirty = self.scene.iter().any(|(id, node)| {
+                if !node.clip_stack().contains(&clip) {
+                    return false;
+                }
+                // The clip can only shrink an unchanged source extent. Its
+                // private filter already tested the whole sampling domain.
+                #[cfg(feature = "shaders")]
+                if self.culled_effect_contains_source(*id, node.bounds(), node.bounds()) {
+                    return false;
+                }
+                if self.source_nodes.contains_key(id) || node.intersects_bounds(&viewport) {
+                    return true;
+                }
+                // Multiple filters may sample one child. Retiring the most
+                // recent owner can remove the inverse entry for a live source.
+                #[cfg(feature = "shaders")]
+                if self
+                    .effect_captures
+                    .values()
+                    .any(|capture| capture.sampled_children().contains(id))
+                {
+                    return true;
+                }
+                false
+            });
+        }
     }
 
     /// Installs a painted alpha mask in the current save/restore scope.
@@ -2106,6 +2148,20 @@ impl<'w> WgpuRenderer<'w> {
     #[doc(hidden)]
     pub fn pending_after_clear(&self) -> bool {
         self.render_backend.last_output_clear && self.pending_repaint() && !self.scene.is_empty()
+    }
+
+    /// A decoded image has a new local binding that hasn't reached a flush yet.
+    #[doc(hidden)]
+    pub fn pending_image_repaint(&self) -> bool {
+        self.pending_repaint()
+            && self.scene.values().any(|node| {
+                let RetainedNode::Image(image) = node else {
+                    return false;
+                };
+                self.cached_images
+                    .get(&image.draw.resource.image_key)
+                    .is_some_and(|entry| entry.unsubmitted)
+            })
     }
 
     pub fn scene_len(&self) -> usize {
@@ -5186,6 +5242,26 @@ mod tests {
         assert!(!arena.has_empty_stencil(&clips));
         arena.release_keys(&[key]);
         assert!(!arena.has_empty_stencil(&clips));
+    }
+
+    #[test]
+    fn stencil_damage_tracks_occupied_shape_and_transform_changes() {
+        let mut arena = ClipArena::new();
+        let mut update = |width, transform| {
+            let geometry = tessellate_clip_geometry(&rect_path(width, 8.), 0.1);
+            let signature = hash_clip_geometry(&geometry);
+            let (_, _, changed) = arena
+                .sync_clip(5, 0, signature, geometry, transform)
+                .unwrap();
+            changed
+        };
+        let origin = Transform2D::identity();
+        let translated = Transform2D::translation(1., 0.);
+        assert!(!update(8., origin));
+        assert!(!update(8., origin));
+        assert!(update(9., origin));
+        assert!(update(9., translated));
+        assert!(!update(9., translated));
     }
 
     #[test]

@@ -303,14 +303,13 @@ the light floor eases from `#EEEEEE` to `#BEBEBE` so white crests stand out.
 Neither treatment dims the label. Leaving or releasing restores the resting
 paint and amplitude. Wave speed and density stay constant. The hero swaps the
 light and dark faces in light mode.
-View Source tabs retain their lit CMY contour: 2 logical
-pixels on white water faces (density 1.70), and 1 pixel on dark faces. The
-contour follows the tip as it folds into the close tab.
+In dark mode the View Source tabs use a pool surface at density 1.70.
+In light mode they use a solid fill. Both themes leave the rim disabled.
 
 The website supplies the pointer light and one shared 30 Hz wave clock.
 Visible water faces follow that clock. Reduced motion freezes the waves
 while the pointer light can still move. Each water face uses one half-resolution
-GPU pass; only the source tabs include the contour in that pass. The projected rectangle or path
+GPU pass. The projected rectangle or path
 supplies the shape, with labels and hit targets above it. The Get Started
 and GitHub labels and icon pass pointer hits through to the link inside
 `WaveAction`. This keeps hover and activation continuous across the face,
@@ -455,9 +454,15 @@ illustration frames stay opaque in both themes. The native heading
 remains available for selection and reader text, and is visible on the
 CPU renderer.
 
-The footer reserves 128 px for the tabs, padding and three command lines
-until the snippet reports its height. The measured height takes over as
-the text wraps, the visitor switches tabs or a status message appears.
+The hero and footer each reserve 128 px for the tabs, padding and three
+command lines until the snippet reports its height. In a short window
+this keeps the first shelf below the commands while its artwork loads.
+The measured height takes over as the text wraps, the visitor switches
+tabs or a status message appears.
+
+The animated book keeps its foreground clipping frame mounted. Only the
+light inside it comes and goes as the book opens. This preserves the
+gallery’s render layers when the light switches off.
 
 The home page reserves space for the gallery title, rail and padding before
 the gallery mounts. Once its stack reports a height, the measurement takes
@@ -1006,7 +1011,9 @@ With a local build running and Playwright available, run
 from the repository root to exercise hero replay, the footer link, the drawer, Paxflix, and preference persistence.
 Run `pax-website/tests/paxflix-showcase-smoke.cjs` the same way to check
 forward and reverse video seeks, the live tablet handoff and the compact
-tablet in both themes with reduced motion.
+tablet in both themes with reduced motion. Serve the MP4s with HTTP byte
+range support. If the devices stay on the first frame, check that a range
+request for `/assets/devices/art.mp4` returns `206 Partial Content`.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
 way to check the hero CTA’s pill silhouette and the neutral edges of the
 CTA and View Source tab at both wide and narrow widths.
@@ -1056,6 +1063,9 @@ paths and rectangles for each book during the first scroll. The rows stay
 mounted through reversals. [BookSpread](src/book_spread.rs) computes the
 Roman numerals from the full shelf positions and places live text only on
 visible columns. XII and XXXV stay centered as the viewport changes.
+The shadow on XII fades by changing the alpha of a single black fill.
+The binding stays opaque underneath it, so this effect can run without
+capturing the library with and without the shadow on every frame.
 
 The [texture generator](tools/render-book-bindings.cjs) reads the Pax logo
 SVG and mirrors the leather, rules and foil in `book_spine.pax`. Keep those
@@ -1066,8 +1076,9 @@ repository root with Chrome, Playwright and ImageMagick installed, run
 The film’s [window-light shader](../pax-film/src/book_light.wgsl) casts
 light across both rows as the lower shelf fades to black. Its origin follows
 the visible left edge and the measured text. The beam passes from in front of
-the book to behind it as the volume leaves the shelf. The lighting turns off
-when the section leaves the viewport.
+the book to behind it as the volume leaves the shelf. The resting light
+starts within one viewport below the fold so a prepared shelf includes
+the beam on first entry. It turns off once the section is above the viewport.
 The book and dust follow the same reversible scroll motion, with a 90 ms
 ease and a minimum of 400 ms for a full turn. Reduced motion on the web
 and CPU rendering skip the library and show the interactive spread already open.
@@ -1079,7 +1090,9 @@ with the section rule, leaving 6% on each side or 24px in landscape below
 width and turns to put the cube above the upright code. The shelves and
 window light always span the section.
 Scroll over the code to read the selected file or over the cube or paper
-edge to turn the book back. Both pages stay mounted. **Expand source** opens
+edge to turn the book back. Both pages stay mounted. The site background
+ignores pointer hits so the tilted page can receive input even as it turns
+through the background's depth. **Expand source** opens
 the full-screen reader on desktop and mobile with the current file selected.
 Selecting another file starts it at the beginning.
 

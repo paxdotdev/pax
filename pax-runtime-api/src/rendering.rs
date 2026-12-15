@@ -511,6 +511,12 @@ pub trait RenderContext {
         false
     }
 
+    /// Submit one warm neighbor whose recorded image binding changed since its last flush.
+    #[doc(hidden)]
+    fn submit_loader_image_repaint(&mut self, _max_pixels: u64) -> bool {
+        false
+    }
+
     /// Opportunistically refresh a submitted neighbor after local drawing
     /// changes. Hosts without visibility history decline.
     #[doc(hidden)]

@@ -168,6 +168,17 @@ impl RenderContext for RecordingRenderer {
             .iter()
             .all(|layer| self.surface_replay_priority(*layer) > 0)
     }
+    fn submit_initial_row_repaint(&mut self, max_pixels: u64) -> bool {
+        max_pixels >= 100 && self.submit_deferred_surface(false)
+    }
+    fn submit_loader_image_repaint(&mut self, max_pixels: u64) -> bool {
+        if max_pixels < 100 || self.retained_submissions.is_empty() {
+            return false;
+        }
+        let layer = self.retained_submissions.remove(0);
+        self.events.push(("image", layer));
+        true
+    }
     fn submit_deferred_surface(&mut self, visible_only: bool) -> bool {
         let next = self
             .retained_submissions
@@ -1242,6 +1253,56 @@ fn a_selected_first_draw_gets_one_turn_ahead_of_deferred_offscreen_repaints() {
 }
 
 #[test]
+fn a_loader_publication_waits_for_visible_submissions_and_shares_the_row_limit() {
+    let mut engine = engine();
+    engine.tick();
+    engine.runtime_context.layer_count.set(3);
+    let mut renderer = RecordingRenderer::default();
+    engine.render(&mut renderer);
+    renderer.cached = true;
+    renderer.priorities.insert(2, 4);
+    renderer.retained_submissions = vec![2];
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    renderer.events.clear();
+    renderer.retained_submissions.push(1);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    assert!(renderer.submit_deferred_surface(true));
+    renderer.gpu_busy = true;
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    renderer.gpu_busy = false;
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 99));
+    assert!(engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    renderer.retained_submissions.push(2);
+    state.begin(2);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    assert_eq!(renderer.events, [("submit", 1), ("submit", 2)]);
+}
+
+#[test]
+fn loader_image_repaint_shares_the_turn_but_can_follow_a_cleared_row() {
+    let mut engine = engine();
+    engine.tick();
+    let mut renderer = RecordingRenderer::default();
+    renderer.priorities.insert(2, 4);
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    renderer.retained_submissions = vec![2, 0];
+    assert!(!engine.submit_loader_image_repaint(&mut renderer, &mut state, 100));
+    assert!(renderer.submit_deferred_surface(true));
+    assert!(engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    renderer.retained_submissions.push(2);
+    assert!(!engine.submit_loader_image_repaint(&mut renderer, &mut state, 100));
+    state.begin(2);
+    assert!(!engine.submit_loader_image_repaint(&mut renderer, &mut state, 99));
+    assert!(engine.submit_loader_image_repaint(&mut renderer, &mut state, 100));
+    assert_eq!(
+        renderer.events,
+        [("submit", 0), ("submit", 2), ("image", 2)]
+    );
+}
+
+#[test]
 fn loader_can_finish_one_repaint_without_consuming_the_incoming_turn() {
     let mut engine = engine();
     engine.tick();
@@ -1846,6 +1907,85 @@ fn first_paint_repair_does_not_bypass_order_or_inseparable_paths() {
     assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[0].id));
     assert!(engine.runtime_context.is_canvas_dirty(&1));
     nodes[0].render_parent.replace(parent);
+}
+
+#[test]
+fn optional_first_draw_can_use_the_clean_layer_before_the_next_animation_tick() {
+    let (mut engine, mut renderer, nodes) = dirty_render_probe_with_layers(&[1]);
+    renderer.cold_preparation = true;
+    renderer.cold_records = Some(HashSet::new());
+    // A visible animation and a configured reversal tile share one layer.
+    renderer.priorities.insert(1, 7);
+    renderer.jobs.push(replay_job(1));
+    let mut state = surface_work::RenderWorkState::default();
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    state.begin(1);
+    let first = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert!(first.pending && !first.visible_pending);
+    assert_eq!(first.ordinary_drawn_layers, 1);
+    assert!(renderer.prepared_tiles.is_empty());
+
+    // A fresh tick beats the continuation. The preferred preparation turn
+    // finds the layer dirty again and must leave the optional replay queued.
+    engine.runtime_context.mark_canvas_node_dirty(nodes[0].id);
+    engine.runtime_context.set_canvas_dirty(1);
+    state.begin(2);
+    let redraw = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert_eq!(redraw.preparation.dirty_layers, 1);
+    assert_eq!(redraw.preparation.visible_wait, None);
+    assert_eq!(redraw.ordinary_drawn_layers, 1);
+    assert!(redraw.pending && !redraw.visible_pending);
+    assert!(renderer.prepared_tiles.is_empty());
+
+    // Resume that same scene before the animation invalidates it again.
+    let resume = engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || 0.0);
+    assert_eq!(resume.ordinary_layers, 0);
+    assert_eq!(resume.preparation.submitted, 1);
+    assert_eq!(renderer.prepared_tiles, [1]);
+}
+
+#[test]
+fn promoting_a_first_draw_respects_an_unfinished_visible_pass() {
+    let (mut engine, mut renderer, nodes) = dirty_render_probe();
+    renderer.cold_preparation = true;
+    renderer.cold_records = Some(HashSet::new());
+    renderer.ordinary_priorities.insert(0, -1);
+    renderer.priorities.insert(1, 7);
+    renderer.jobs.push(replay_job(1));
+    let clock = Rc::new(std::cell::Cell::new(0.0));
+    renderer.submission_clock = Some(clock.clone());
+    let mut state = surface_work::RenderWorkState::default();
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    state.begin(1);
+    let first =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert!(first.visible_pending);
+    assert_eq!(renderer.events, [("draw", 0), ("submit", 0)]);
+
+    // Direction changes between slices. Finish the visible redraw on layer
+    // one and give the host a publication boundary before the incoming tile.
+    renderer
+        .priorities
+        .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+    state.set_incoming_surface_selected(true);
+    let finish =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert_eq!(finish.ordinary_drawn_layers, 1);
+    assert!(finish.pending && !finish.visible_pending);
+    assert!(renderer.prepared_tiles.is_empty());
+
+    // The next tick dirties the sibling again. The incoming turn can now
+    // repair its prerequisite and submit the tile as one unit.
+    engine.runtime_context.mark_canvas_node_dirty(nodes[0].id);
+    engine.runtime_context.set_canvas_dirty(1);
+    state.begin(2);
+    let incoming =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert_eq!(incoming.units, 1);
+    assert_eq!(incoming.ordinary_layers, 0);
+    assert_eq!(incoming.preparation.submitted, 1);
+    assert_eq!(renderer.prepared_tiles, [1]);
+    assert!(!engine.runtime_context.is_canvas_dirty(&1));
 }
 
 #[test]

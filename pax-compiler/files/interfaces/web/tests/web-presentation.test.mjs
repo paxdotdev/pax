@@ -13,7 +13,10 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
     const root = {
         ownerDocument: snapshotDocument,
         setAttribute() {}, removeAttribute() {},
-        addEventListener: (name, fn) => listeners.set(name, fn),
+        addEventListener: (name, fn, capture) => {
+            if (name === 'contextlost') assert.equal(capture, true);
+            listeners.set(name, fn);
+        },
         removeEventListener: name => listeners.delete(name),
     };
     class Canvas {
@@ -41,7 +44,15 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
             this.isConnected = false;
             if (this.parentElement) this.parentElement.children = this.parentElement.children.filter(c => c !== this);
         }
-        addEventListener(name, handler) { this.retirement = handler; }
+        releases = [];
+        addEventListener(name, handler) {
+            if (name === 'pax-surface-released') this.releases.push(handler);
+            else this.retirement = handler;
+        }
+        release(owners = '0') {
+            this.dataset.paxSurfaceOwners = owners;
+            for (const handler of this.releases.splice(0)) handler({target: this});
+        }
         removeEventListener() { this.retirement = undefined; }
         retire() { this.retirement({target:this}); this.retirement = undefined; }
         closest() { return root; }
@@ -80,7 +91,8 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
     log.length = 0;
     const canvas = new Canvas();
     const submit = detail => listeners.get('pax-tile-submission')({target: canvas, detail});
-    return {canvas, submit, owner, chassis, state, log, applied, warnings};
+    return {canvas, submit, owner, chassis, state, log, applied, warnings,
+        lose: target => listeners.get('contextlost')?.({target})};
 }
 
 test('only synchronous hosts can suppress hidden masks after bootstrap becomes atomic', () => {
@@ -171,22 +183,11 @@ test('a detached canvas captures the submitted pixels and waits for the matching
     assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
 });
 
-test('a 2D snapshot lost while waiting for its fence cannot replace a displayed tile', async () => {
+test('a lost 2D copy keeps the old front until the current lease recovers', async () => {
     for (const required of [true, false]) {
-        let contextLost = false, onLoss;
-        const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
-            addEventListener(type, handler) { if (type === 'contextlost') onLoss = handler; },
-            getContext: () => ({drawImage() {}, isContextLost: () => contextLost})})};
-        const {canvas, owner, state, log, submit} = harness(undefined, undefined, true, undefined, doc);
-        submit({width: 80, height: 40});
-        await Promise.resolve();
-        assert.ok(owner.settled());
-        state.complete = state.fence;
-        assert.ok(owner.publish());
-        owner.finishTurn();
-        const prior = canvas.front;
+        const {canvas, owner, state, log, submit, repairs, paint, invalidateCopy} = webkitFront();
+        const prior = await paint();
         log.length = 0;
-        state.fence++;
         if (!required) state.required.clear();
         canvas.dataset.surfaceContentRevision = '2';
         owner.receive([{TextUpdate: {id: 2}}]);
@@ -194,15 +195,233 @@ test('a 2D snapshot lost while waiting for its fence cannot replace a displayed 
         await Promise.resolve();
         assert.ok(owner.settled());
         assert.equal(owner.publish(), false);
-        if (required) contextLost = true;
-        else onLoss(); // Restored by fence completion, but the pixels were lost.
-        state.complete = state.fence;
-        if (required) assert.throws(() => owner.publish(), /Lost 2D snapshot/);
-        else assert.ok(owner.publish());
+        invalidateCopy(required);
+        state.complete = state.fence++;
+        // A probe cannot repair coverage or change the native prefix.
+        assert.equal(owner.tryPublishSubmitted(), false);
+        assert.deepEqual(repairs, []);
+        assert.equal(owner.publish(), !required);
+        assert.equal(owner.hasPendingFrame, false);
+        assert.deepEqual(repairs, [canvas]);
         assert.deepEqual(log, required ? [] : ['TextUpdate', 'input']);
-        assert.equal(canvas.front, prior);
+        assert.ok(owner.displayedTileReferences().has(prior));
         assert.equal(owner.hasPublished(canvas), false);
         assert.deepEqual([prior.width, prior.height], [80, 40]);
+        owner.finishTurn();
+        state.required.add(canvas.id);
+        canvas.dataset.surfaceGeneration = '2';
+        owner.receive([{ImageUpdate: {id: 3}}]);
+        const restored = await paint();
+        assert.notEqual(restored, prior);
+        assert.ok(owner.hasPublished(canvas));
+        assert.deepEqual(log, required ? ['TextUpdate', 'ImageUpdate', 'input']
+            : ['TextUpdate', 'input', 'ImageUpdate', 'input']);
+        assert.deepEqual(repairs, [canvas]);
+        owner.dispose();
+    }
+});
+
+test('a lost startup copy requests a redraw before the first input publication', async () => {
+    const {canvas, owner, state, log, submit, repairs, invalidateCopy} = webkitFront(false);
+    submit({width: 80, height: 40});
+    invalidateCopy(false);
+    await Promise.resolve();
+    assert.deepEqual(repairs, [canvas]);
+    assert.deepEqual(log, []);
+    assert.equal(owner.displayedTileReferences().size, 0);
+    state.coverage = undefined;
+    assert.equal(owner.bootstrapTilesReady(), false);
+    canvas.dataset.surfaceGeneration = '2';
+    state.coverage = 'B';
+    submit({width: 80, height: 40});
+    assert.equal(owner.bootstrapTilesReady(), false);
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    assert.ok(owner.hasPublished(canvas));
+    assert.deepEqual(log, ['input']);
+    owner.dispose();
+});
+
+test('a newer copy of the same assignment survives a lost sealed copy', async () => {
+    const {canvas, owner, state, submit, repairs, paint, invalidateCopy} = webkitFront();
+    const prior = await paint();
+    submit({width: 80, height: 40});
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    invalidateCopy(true);
+    submit({width: 80, height: 40});
+    await Promise.resolve();
+    state.complete = state.fence++;
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(repairs, []);
+    assert.ok(owner.displayedTileReferences().has(prior));
+    assert.ok(owner.settled());
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(owner.displayedTileReferences().has(prior), false);
+    assert.ok(owner.hasPublished(canvas));
+    assert.deepEqual(repairs, []);
+    owner.dispose();
+});
+
+function webkitFront(arm = true) {
+    let invalidateCopy;
+    const repairs = [];
+    const doc = {createElement() {
+        const front = new canvas.constructor();
+        let lost = false, onLoss;
+        front.getContext = () => ({drawImage() {}, isContextLost: () => lost});
+        front.addEventListener = (type, handler) => { if (type === 'contextlost') onLoss = handler; };
+        invalidateCopy = persistent => { if (persistent) lost = true; else onLoss(); };
+        front.lose = () => h.lose(front);
+        return front;
+    }};
+    const h = harness(undefined, undefined, arm,
+        {publishInitialText() {}, requeueLostSurface: source => repairs.push(source)}, doc);
+    const {canvas, owner, state} = h;
+    const paint = async () => {
+        h.submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence++;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        return [...owner.displayedTileReferences().keys()][0];
+    };
+    return {...h, repairs, paint, invalidateCopy: persistent => invalidateCopy(persistent)};
+}
+
+test('losing the displayed 2D snapshot requeues its exact assignment once', async () => {
+    const {canvas, owner, repairs, paint} = webkitFront();
+    const old = await paint();
+    old.lose();
+    assert.deepEqual(repairs, [canvas]);
+    assert.equal(owner.hasPublished(canvas), false);
+    assert.equal(owner.displayedTileReferences().size, 0);
+    assert.deepEqual([old.width, old.height], [1, 1]);
+    canvas.dataset.surfaceGeneration = '2';
+    const restored = await paint();
+    old.lose();
+    assert.deepEqual(repairs, [canvas]);
+    assert.ok(owner.hasPublished(canvas));
+    assert.ok(owner.displayedTileReferences().has(restored));
+    owner.dispose();
+    restored.lose();
+    assert.deepEqual(repairs, [canvas]);
+});
+
+test('a lost 2D front cannot invalidate a newer submission or a different lease', async () => {
+    for (const step of ['working', 'sealed', 'published', 'clear', 'revision', 'generation', 'retired']) {
+        const {canvas, owner, state, submit, repairs, paint} = webkitFront();
+        const old = await paint();
+        if (step === 'working' || step === 'sealed') {
+            submit({width: 80, height: 40});
+            if (step === 'sealed') assert.ok(owner.settled());
+        } else if (step === 'clear') {
+            canvas.submitClear();
+            await Promise.resolve();
+            assert.ok(owner.settled());
+            state.complete = state.fence;
+            assert.ok(owner.publish());
+        } else if (step === 'published') await paint();
+        else if (step === 'revision') canvas.dataset.surfaceContentRevision = '2';
+        else if (step === 'generation') canvas.dataset.surfaceGeneration = '2';
+        else canvas.retire();
+        old.lose();
+        assert.deepEqual(repairs, [], step);
+        assert.equal(owner.displayedTileReferences().has(old), false);
+        if (step === 'working' || step === 'sealed') {
+            assert.equal(owner.hasPublished(canvas), false);
+            await Promise.resolve();
+            if (step === 'working') assert.ok(owner.settled());
+            assert.equal(owner.publish(), false);
+            state.complete = state.fence;
+            assert.ok(owner.publish());
+        }
+        if (step === 'clear') assert.ok(owner.hasPublished(canvas));
+        if (['working', 'sealed', 'published'].includes(step)) {
+            assert.ok(owner.hasPublished(canvas), step);
+            assert.equal(owner.displayedTileReferences().size, 1);
+        }
+        owner.dispose();
+    }
+});
+
+test('a lost offscreen 2D image cannot cover a returning cell or renew a different owner', async () => {
+    for (const rebind of [true, false]) {
+        const {canvas, owner, state, repairs, paint} = webkitFront();
+        const host = {isConnected: true, dataset: {role: 'scroller-canvas-host', scrollerId: '12'}, children: [canvas]};
+        const cell = {key: '0:0', hostSignature: 'scroller:12', surfaceSignature: 'cell',
+            transformSignature: '0,0', left: 0, top: 0, width: 40, height: 20, backingWidth: 80, backingHeight: 40};
+        canvas.parentElement = host;
+        canvas.style.zIndex = '0';
+        Object.assign(canvas.dataset, {paxBitmapFront: '', layerId: '2', tileKey: cell.key,
+            hostSignature: cell.hostSignature, surfaceSignature: cell.surfaceSignature, transformSignature: cell.transformSignature,
+            tileOriginX: '0', tileOriginY: '0', logicalWidth: '40', logicalHeight: '20', densityClamped: 'false',
+            expectedBackingWidth: '80', expectedBackingHeight: '40'});
+        const front = await paint();
+        canvas.retire();
+        if (rebind) {
+            canvas.id = 'new';
+            canvas.dataset.surfaceGeneration = '2';
+        } else canvas.remove();
+        state.required.clear();
+        owner.selectDisplayedCells(new Map([[front, canvas.id]]));
+        owner.settled();
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.equal(owner.displayedCell(host, cell, false), front);
+        front.lose();
+        assert.equal(owner.displayedCell(host, cell, false), undefined);
+        assert.deepEqual(repairs, []);
+        owner.dispose();
+    }
+});
+
+test('a private source outlives submission and is unconfigured once at final lease release', async () => {
+    const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
+        getContext: () => ({drawImage() {}})})};
+    const {canvas, owner, state, submit} = harness(undefined, undefined, true, undefined, doc);
+    const freed = [];
+    const source = {width: 80, height: 40, getContext: kind => ({unconfigure() { freed.push(kind); }})};
+    submit(source);
+    submit(source);
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    const front = canvas.front;
+    assert.deepEqual(freed, []);
+    canvas.release();
+    assert.deepEqual(freed, ['webgpu']);
+    assert.deepEqual([front.width, front.height], [80, 40], 'the visible copy is independent');
+    // The same DOM slot can get another private backing.
+    canvas.dataset.surfaceGeneration = '2';
+    submit({...source});
+    canvas.release();
+    assert.deepEqual(freed, ['webgpu', 'webgpu']);
+    owner.dispose();
+});
+
+test('fallback snapshots, concurrent ownership and ordinary bitmap sources keep browser retirement', async () => {
+    for (const scenario of ['fallback', 'other owner', 'bitmap']) {
+        let available = true, freed = 0;
+        const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
+            getContext: () => available ? {drawImage() {}} : null})};
+        const {canvas, owner, submit} = harness(undefined, undefined, true, undefined,
+            scenario === 'bitmap' ? undefined : doc);
+        const source = {width: 80, height: 40, snapshot: Promise.resolve(null),
+            getContext: () => ({unconfigure() { freed++; }})};
+        submit(source);
+        if (scenario === 'fallback') {
+            available = false;
+            submit(source);
+            available = true;
+            submit(source);
+        }
+        canvas.release(scenario === 'other owner' ? '1' : '0');
+        await Promise.resolve();
+        assert.equal(freed, 0, scenario);
         owner.dispose();
     }
 });

@@ -126,6 +126,7 @@ enum DeferredSelection {
     Any,
     OffscreenLead,
     InitialRow(u64),
+    LoaderImage(u64),
     Return,
 }
 
@@ -1797,6 +1798,13 @@ impl PaxGpuRenderer {
                                 && renderer.renderer.pending_after_clear()
                                 && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
                         }
+                        DeferredSelection::LoaderImage(max_pixels) => {
+                            target.failed_layout.is_none()
+                                && renderer.warm_neighbor(surface)
+                                && renderer.backing_pixels() <= max_pixels
+                                && renderer.renderer.pending_image_repaint()
+                                && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
+                        }
                         DeferredSelection::Return => {
                             let Some((history, (_, frame))) =
                                 renderer.return_repaint.as_ref().zip(self.render_epoch)
@@ -1822,13 +1830,24 @@ impl PaxGpuRenderer {
                                 )
                         }
                     };
-                    if eligible && next.is_none_or(|prior| candidate < prior) {
-                        next = Some(candidate);
+                    if eligible {
+                        // A closer animation can change on every refresh. Among
+                        // eligible neighbors, finish a first image over a clear
+                        // before refreshing artwork the user can already see.
+                        let first_image = selection == DeferredSelection::Return
+                            && renderer.return_repaint.as_ref().is_some_and(|history| {
+                                history.policy == RepaintPolicy::NearbyChanges && !history.exposed
+                            })
+                            && renderer.renderer.pending_after_clear();
+                        let key = (!first_image, candidate);
+                        if next.is_none_or(|prior| key < prior) {
+                            next = Some(key);
+                        }
                     }
                 }
             }
         }
-        next.map(|(_, layer, index)| (layer, index))
+        next.map(|(_, (_, layer, index))| (layer, index))
     }
 
     fn submit_next_deferred(&mut self, selection: DeferredSelection) -> bool {
@@ -3498,6 +3517,10 @@ impl RenderContext for PaxGpuRenderer {
 
     fn submit_initial_row_repaint(&mut self, max_pixels: u64) -> bool {
         self.submit_next_deferred(DeferredSelection::InitialRow(max_pixels))
+    }
+
+    fn submit_loader_image_repaint(&mut self, max_pixels: u64) -> bool {
+        self.submit_next_deferred(DeferredSelection::LoaderImage(max_pixels))
     }
 
     fn submit_return_repaint(&mut self) -> bool {

@@ -844,18 +844,28 @@ impl StencilRenderer {
         self.attachment.get().is_some()
     }
 
+    pub(super) fn reset_for_capture(
+        &mut self,
+    ) -> Option<wgpu::RenderPassDepthStencilAttachment<'_>> {
+        self.reset_for_clear().then(|| self.clear_attachment())
+    }
+
+    fn clear_attachment(&self) -> wgpu::RenderPassDepthStencilAttachment<'_> {
+        wgpu::RenderPassDepthStencilAttachment {
+            view: self.attachment_view(),
+            depth_ops: None,
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Store,
+            }),
+        }
+    }
+
     fn encode_allocated_clear(&self, encoder: &mut wgpu::CommandEncoder) {
         let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Stencil Clear Pass"),
             color_attachments: &[None],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: self.attachment_view(),
-                depth_ops: None,
-                stencil_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(0),
-                    store: wgpu::StoreOp::Store,
-                }),
-            }),
+            depth_stencil_attachment: Some(self.clear_attachment()),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,

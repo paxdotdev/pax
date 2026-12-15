@@ -847,6 +847,12 @@ adjoining tile in the same row. The pair has to fit within the startup
 limit of 3,145,728 optional backing pixels. This adds no separate waiting
 period. Content that mounts later still needs a draw.
 
+On iPhone Safari with WebGPU, a page using `before_exit_ms` can refresh
+[one nearby image](scrolling-viewports.md#large-collections-and-practical-checks)
+during the loader exit if it
+arrives after the tile's first drawing. This uses spare time after a
+visible frame and adds no waiting period.
+
 On desktop Safari with WebGPU, a full grant can also prepare GPU pipelines
 for opaque 3D geometry and shader effects that have already mounted.
 This can reduce a pause when the content first scrolls into view. It draws
@@ -855,6 +861,9 @@ waits for the actual draw. Pipeline preparation shares the mounting budget,
 so a page with many effects may mount fewer rows before the exit.
 
 Use a static ready state because a larger batch can delay loader updates.
+A timed exit starts when the host requests it. Work between the last
+loader frame and that request does not count toward the animation's
+duration. Work during the animation can still delay individual frames.
 The exit animation and interactive scrolling keep their usual budgets.
 On desktop Chrome with WebGPU, the exit animation gives newly admitted
 tiles a chance to draw before mounting more rows. This does not extend

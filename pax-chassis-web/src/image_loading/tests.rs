@@ -385,6 +385,34 @@ fn late_completion_after_unmount_keeps_the_cache_without_scheduling_stale_nodes(
 }
 
 #[test]
+fn a_decode_without_live_consumers_keeps_the_ready_row_grant() {
+    use crate::{LoaderBinding, LoaderRepaintWindow};
+    use std::time::Duration;
+    let (engine, nodes, _) = fixture(&["old.png", "current.png"]);
+    let gone = nodes[0].id.to_u32();
+    nodes[0].clone().recurse_unmount(&engine.runtime_context);
+    assert!(engine.get_expanded_node(nodes[0].id).is_none());
+
+    let began = web_time::Instant::now();
+    let mut window = LoaderRepaintWindow {
+        began,
+        duration_ms: 450.,
+        max_pixels: 2048,
+        binding: LoaderBinding::Ready,
+        exiting: false,
+    };
+    let now = began + Duration::from_millis(310);
+    // A changed URL can remove the last ID before the decode completes.
+    wake_decoded_images(&engine, &[], Some(&mut window));
+    assert!(window.grant(now).is_some());
+    wake_decoded_images(&engine, &[gone], Some(&mut window));
+    assert!(window.grant(now).is_some());
+    wake_decoded_images(&engine, &[gone, nodes[1].id.to_u32()], Some(&mut window));
+    assert!(window.grant(now).is_none());
+    assert!(engine.runtime_context.has_canvas_render_work());
+}
+
+#[test]
 fn out_of_order_completions_render_the_current_source() {
     let (mut engine, nodes, mut renderer) = fixture(&["old.png"]);
     nodes[0].with_properties_unwrapped(|image: &mut Image| {

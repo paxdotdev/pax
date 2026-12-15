@@ -42,6 +42,9 @@ impl AttachmentUses {
     }
 }
 
+// A clone shares the same renderer's submission tracking. Cross-renderer
+// sample leases must still bind the borrowing renderer's own AttachmentUses.
+#[derive(Clone)]
 pub(super) struct Attachment {
     texture: Rc<OwnedTexture>,
     view: wgpu::TextureView,
@@ -61,8 +64,12 @@ impl Attachment {
         }
     }
 
-    pub(super) fn view(&self) -> &wgpu::TextureView {
+    pub(super) fn retain_for_submission(&self) {
         self.uses.retain(&self.texture);
+    }
+
+    pub(super) fn view(&self) -> &wgpu::TextureView {
+        self.retain_for_submission();
         &self.view
     }
 

@@ -46,7 +46,7 @@ pub(super) struct Effects {
 }
 
 struct PassOutput {
-    view: TextureView,
+    target: Attachment,
     parameters: wgpu::Buffer,
     binding: BindGroup,
 }
@@ -531,6 +531,9 @@ impl Effects {
 
     pub(super) fn draw(&self, id: u32, pass: &mut wgpu::RenderPass<'_>) {
         if let Some(output) = self.outputs.get(&id) {
+            // A cached composite samples the final pass through its bind group
+            // even when this batch did not encode the pass that produced it.
+            output.passes.last().unwrap().target.retain_for_submission();
             pass.set_pipeline(&self.resources.composite);
             pass.set_bind_group(0, &output.composite, &[]);
             pass.draw(0..6, 0..1);
@@ -731,7 +734,7 @@ impl RenderBackend<'_> {
                     ShaderInput::Subtree => source_view.as_ref().unwrap(),
                     // Both slots share a bind group layout. Constant sampling never reads this view.
                     ShaderInput::SolidColor(_) => self.alpha_masks.transparent_view(),
-                    ShaderInput::Pass(n) => &passes[n].view,
+                    ShaderInput::Pass(n) => passes[n].target.view(),
                 };
                 let binding = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some(recipe.label),
@@ -764,7 +767,7 @@ impl RenderBackend<'_> {
                     ],
                 });
                 passes.push(PassOutput {
-                    view,
+                    target: Attachment::new(texture, view, &self.attachment_uses),
                     parameters,
                     binding,
                 });
@@ -790,7 +793,9 @@ impl RenderBackend<'_> {
                     },
                     wgpu::BindGroupEntry {
                         binding: 2,
-                        resource: wgpu::BindingResource::TextureView(&passes.last().unwrap().view),
+                        resource: wgpu::BindingResource::TextureView(
+                            passes.last().unwrap().target.view(),
+                        ),
                     },
                     wgpu::BindGroupEntry {
                         binding: 3,
@@ -910,7 +915,7 @@ impl RenderBackend<'_> {
             draw_pass(
                 &mut encoder,
                 recipe.label,
-                &pass.view,
+                pass.target.view(),
                 size,
                 &pipelines.shade,
                 &pass.binding,

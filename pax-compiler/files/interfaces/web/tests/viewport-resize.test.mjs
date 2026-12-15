@@ -13,6 +13,7 @@ function harness(getBoundingClientRect, ios = false) {
     const sizes = [], listeners = new Map(), presentation = {hasPendingFrame: false};
     const nativePool = {hasActivePageScrollDelegation: () => false, setLayoutViewport() {}};
     const window = {
+        devicePixelRatio: 2,
         addEventListener(name, fn) { listeners.set(name, fn); },
         removeEventListener(name) { listeners.delete(name); },
     };
@@ -25,7 +26,11 @@ function harness(getBoundingClientRect, ios = false) {
         function setupEventListeners() {}
         ${initialize}
         export const init = () => initializeChassis(chassis, mount);
-        export const admit = () => {pendingViewportResize?.(); pendingViewportResize = undefined;};
+        export const admit = () => {
+            const result = pendingViewportResize?.();
+            pendingViewportResize = undefined;
+            return result;
+        };
         export const dispose = () => teardownResizeHandler();
     `, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, window, presentation, nativePool, isIOSWebKitBrowser: () => ios,
@@ -108,5 +113,34 @@ test('Safari toolbar changes leave the delegated layout height intact until rota
     Object.assign(h.window, {innerWidth: 876, innerHeight: 440});
     h.listeners.get('resize')();
     assert.deepEqual(h.sizes.at(-1), {width: 876, height: 440});
+    h.dispose();
+});
+
+test('only an exact viewport match preserves the queued loader opportunity', () => {
+    let rect = {width: 752, height: 480}, reads = 0;
+    const h = harness(() => { reads++; return rect; }, true);
+    h.nativePool.hasActivePageScrollDelegation = () => true;
+    h.window.innerHeight = 480;
+    h.presentation.hasPendingFrame = true;
+    const sample = () => {
+        const before = reads;
+        h.observer(); h.observer();
+        const result = h.admit();
+        assert.equal(reads, before + 1, 'coalesced resize measures once');
+        return result;
+    };
+    rect.height = 5320;
+    assert.equal(sample(), true);
+    h.window.devicePixelRatio = 1;
+    assert.notEqual(sample(), true);
+    h.window.devicePixelRatio = 2;
+    h.window.innerHeight = 520;
+    assert.notEqual(sample(), true, 'ignored toolbar is not an identical viewport');
+    h.window.innerHeight = 480;
+    for (const width of [NaN, 752.05, 760]) {
+        rect.width = width;
+        assert.notEqual(sample(), true);
+    }
+    assert.deepEqual(h.sizes, [{width: 752, height: 480}, {width: 760, height: 480}]);
     h.dispose();
 });

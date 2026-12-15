@@ -162,6 +162,27 @@ impl BrowserSurfacePolicy {
         !self.phone_webkit
     }
 
+    // The extra color-only pipeline pays off on these WebGPU paths. Keep
+    // sampling quality independent of when an attachment is allocated.
+    pub(crate) fn reduce_attachment_memory(self) -> bool {
+        self.ipad_safari_webgpu() || self.iphone_safari_webgpu() || self.desktop_chrome_webgpu()
+    }
+
+    // A narrow viewport can repair one cleared tile within the existing
+    // hold. On iPad keep room for the remainder of a wider row.
+    pub(crate) fn initial_row_repaint_pixels(self) -> Option<u64> {
+        if self.ipad_safari_webgpu() {
+            Some(super::TABLET_PREPARATION_PIXELS)
+        } else if self.iphone_safari_webgpu()
+            || self.mac_safari_webgpu()
+            || (self.desktop_firefox && !self.use_cpu_fallback)
+        {
+            Some(MOBILE_TILE_PIXELS as u64)
+        } else {
+            None
+        }
+    }
+
     pub(crate) fn loader_repaint(self) -> LoaderRepaint {
         if self.desktop_chrome_webgpu() {
             LoaderRepaint::Any
@@ -238,7 +259,7 @@ impl BrowserSurfacePolicy {
     }
 
     pub(crate) fn prefer_canvas_snapshots(self) -> bool {
-        !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari)
+        !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari || self.iphone_safari)
     }
 
     pub(crate) fn iphone_safari_webgpu(self) -> bool {
@@ -431,6 +452,73 @@ mod tests {
     }
 
     #[test]
+    fn initial_row_grant_waits_for_draw_and_keeps_the_end_of_the_hold_free() {
+        use crate::{LoaderBinding, LoaderRepaintWindow};
+        use pax_runtime::engine::surface_work::RenderWorkReport;
+        use std::time::Duration;
+        let mut window = LoaderRepaintWindow {
+            began: web_time::Instant::now(),
+            duration_ms: 450.,
+            max_pixels: 2048,
+            binding: LoaderBinding::AwaitingDraw,
+            exiting: false,
+        };
+        let began = window.began;
+        let at = |ms| began + Duration::from_millis(ms);
+        assert!(window.grant(at(310)).is_none());
+        let draw = RenderWorkReport {
+            ordinary_drawn_layers: 1,
+            visible_pending: true,
+            ..Default::default()
+        };
+        let drain = RenderWorkReport::default();
+        window.observe_draw(&draw);
+        assert!(window.grant(at(310)).is_none());
+        window.observe_draw(&drain);
+        assert!(window.grant(at(310)).is_some());
+
+        // A new decode between drawing and drain invalidates that progress.
+        window.binding = LoaderBinding::AwaitingDraw;
+        window.observe_draw(&draw);
+        window.binding = LoaderBinding::AwaitingDraw;
+        window.observe_draw(&drain);
+        assert!(window.grant(at(310)).is_none());
+        window.observe_draw(&RenderWorkReport {
+            atomic_fallbacks: 1,
+            ..Default::default()
+        });
+        assert!(window.grant(at(299)).is_none());
+        assert_eq!(
+            window.grant(at(310)),
+            Some(LoaderRepaint::InitialRow {
+                max_pixels: 2048,
+                latest_start_ms: 125,
+            })
+        );
+        assert!(window.grant(at(435)).is_none());
+        window.exiting = true;
+        assert!(window.grant(at(310)).is_none());
+        assert!(window.grant(at(460)).is_none());
+    }
+
+    #[test]
+    fn initial_row_repaint_is_bounded_on_selected_gpu_paths() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, limit) in [
+            (safari, 0, Some(2_097_152)),
+            (safari, 5, Some(3_145_728)),
+            (IOS_SAFARI_USER_AGENT, 5, Some(2_097_152)),
+            (DESKTOP_USER_AGENT, 0, None),
+            ("Firefox/130", 0, Some(2_097_152)),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.initial_row_repaint_pixels(), limit);
+            browser.select_cpu(true);
+            assert_eq!(browser.initial_row_repaint_pixels(), None);
+        }
+    }
+
+    #[test]
     fn only_mac_safari_gpu_promotes_offscreen_leads_during_loading() {
         use LoaderRepaint::*;
         let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
@@ -455,6 +543,7 @@ mod tests {
     fn desktop_browsers_reclaim_scroll_scratch_only_on_gpu() {
         let chrome = BrowserSurfacePolicy::for_navigator(DESKTOP_USER_AGENT, 0, true);
         assert!(chrome.desktop_chrome_webgpu());
+        assert!(chrome.reduce_attachment_memory());
         assert!(chrome.desktop_scroll_webgpu());
         assert!(chrome.allow_publication_boundary(false, false));
         assert_eq!(
@@ -480,6 +569,7 @@ mod tests {
         }
         let firefox = BrowserSurfacePolicy::for_navigator("Firefox/130", 0, true);
         assert!(!firefox.desktop_chrome_webgpu());
+        assert!(!firefox.reduce_attachment_memory());
         assert!(firefox.desktop_scroll_webgpu());
         assert!(firefox.allow_publication_boundary(true, false));
         assert!(!firefox.allow_publication_boundary(false, false));
@@ -503,12 +593,14 @@ mod tests {
             assert!(policy.local_scroller_layers());
             assert!(policy.retain_startup_layers());
             assert_eq!(policy.prefer_canvas_snapshots(), canvas);
+            assert_eq!(policy.reduce_attachment_memory(), ua == DESKTOP_USER_AGENT);
             assert_eq!(policy.defer_sideways_startup(), defer_sideways);
             policy.select_cpu(true);
             assert!(!policy.defer_sideways_startup());
             assert!(!policy.local_scroller_layers());
             assert!(!policy.retain_startup_layers());
             assert!(!policy.prefer_canvas_snapshots());
+            assert!(!policy.reduce_attachment_memory());
         }
         for ua in [
             "Android Firefox/130",
@@ -574,11 +666,16 @@ mod tests {
         assert!(!policy.use_cpu_fallback());
         assert!(!policy.defer_transient_root_host_surfaces(1));
         assert!(!policy.allow_multisampling());
+        assert!(policy.reduce_attachment_memory());
         assert_eq!(policy.idle_surface_scratch_budget(), None);
         assert!(policy.limit_speculation());
         assert!(policy.retain_startup_layers());
         assert!(!policy.local_scroller_layers());
-        assert!(!policy.prefer_canvas_snapshots());
+        assert!(policy.prefer_canvas_snapshots());
+        assert!(
+            !BrowserSurfacePolicy::for_navigator(IOS_SAFARI_USER_AGENT, 5, false)
+                .prefer_canvas_snapshots()
+        );
         assert!(!policy.reuse_cached_image_drawings());
         assert_eq!(
             policy.effective_max_surface_dimension(1, u32::MAX),
@@ -651,6 +748,7 @@ mod tests {
             assert!(!gpu.limit_speculation());
             assert!(gpu.allow_multisampling());
             assert!(gpu.ipad_safari_webgpu());
+            assert!(gpu.reduce_attachment_memory());
             assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).ipad_safari_webgpu());
             assert_eq!(gpu.idle_surface_scratch_budget(), Some(512 * 1024 * 1024));
             assert_eq!(gpu.effective_max_surface_dimension(1, 8192), 2048);

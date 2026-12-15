@@ -553,6 +553,10 @@ same way. Color alpha is a separate paint operation.
 Within one canvas layer, outside GPU content keeps its geometric depth during
 the fade. An outside panel between a group's front and rear surfaces becomes
 visible without making the hidden rear surface show through the front.
+If two surfaces behind a fading group share the same depth, changing their
+paint order updates the visible backdrop even when the group stays still.
+Separate fades can reuse a common backdrop when they hide exactly the same
+content. Each fade still counts toward the rendering budget.
 
 Complex overlapping fades have a bounded rendering budget. If an assembly
 exceeds it, the renderer warns and draws that GPU assembly opaque at

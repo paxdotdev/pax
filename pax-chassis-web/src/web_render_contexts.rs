@@ -420,7 +420,7 @@ fn get_gpu_render_context(
                         target.surface.dpr,
                     )
                     .with_multisampling(surface_policy.allow_multisampling())
-                    .with_reduced_attachment_memory(surface_policy.ipad_safari_webgpu())
+                    .with_reduced_attachment_memory(surface_policy.reduce_attachment_memory())
                     .with_browser_premultiplied_alpha(true),
                     shared_context.clone(),
                 )
@@ -452,11 +452,14 @@ fn get_gpu_render_context(
                 mark_canvas_configured(&target.canvas);
                 let mut renderer = WgpuRenderer::new(backend);
                 let ipad = surface_policy.ipad_safari_webgpu();
-                let bitmap_front = (ipad || surface_policy.desktop_chrome_webgpu())
-                    && target.canvas.has_attribute("data-pax-bitmap-front");
+                let bitmap_front = target.canvas.has_attribute("data-pax-bitmap-front");
                 let scroller =
                     bitmap_front && layer != 0 && target.host_signature.starts_with("scroller:");
-                if scroller {
+                if scroller
+                    && (ipad
+                        || surface_policy.desktop_scroll_webgpu()
+                        || surface_policy.iphone_safari_webgpu())
+                {
                     renderer.enable_shared_surface_samples();
                 }
                 renderer.set_surface_transform(Transform2D::from_array([
@@ -483,7 +486,10 @@ fn get_gpu_render_context(
                 );
                 if ipad && scroller {
                     tile.track_return_repaints(target.replay_priority <= 0);
-                } else if scroller {
+                } else if scroller
+                    && (surface_policy.desktop_chrome_webgpu()
+                        || surface_policy.mac_safari_webgpu())
+                {
                     tile.track_neighbor_repaints(target.replay_priority <= 0);
                 }
                 // Keep direct canvases (including the loader) and visible
