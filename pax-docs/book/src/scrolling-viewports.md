@@ -832,11 +832,13 @@ resets its clip state even when the pixel dimensions stay the same.
 On iPad Safari, unclipped vector drawing can start without a stencil
 attachment. A later clip still uses the usual stencil and antialiasing.
 A full-size group such as a fading loader can reuse the surface’s
-multisample storage when it paints first. Scroller tiles of matching size
-and format can take turns using the same multisample color and depth/stencil
-storage. Each tile keeps its own image and clipping geometry. A tile clears
-the shared storage before drawing, and overlapping draws use separate
-storage.
+multisample storage when it paints first.
+
+On desktop Chrome and iPad Safari with WebGPU, scroller tiles that display
+separate bitmaps can take turns using the same multisample color and
+depth/stencil storage when their size and format match. Each tile keeps
+its own image and clipping geometry. A tile clears the shared storage
+before drawing, and overlapping draws use separate storage.
 
 On iPad Safari, WebGPU limits each prepared scroller tile to 2,097,152
 backing pixels. It splits larger areas into more tiles and keeps the

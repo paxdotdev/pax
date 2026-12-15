@@ -82,17 +82,30 @@ impl WgpuRenderer<'_> {
             } else {
                 self.depth_planes.remove(&node_id);
             }
+            if self.scene_dirty {
+                return;
+            }
             #[cfg(feature = "shaders")]
             if self
                 .effect_recordings
                 .iter()
                 .rev()
                 .any(|e| e.owner == node_id)
+                || self.defers_effect_source_damage(node_id)
             {
-                // The boundary compares its final plane in end_shader_effect.
+                // The effect owns the final plane. For a private source of a
+                // culled effect, its replay checks the full sampling bounds.
                 return;
             }
-            self.scene_dirty = true;
+            // A broadcast plane can precede any ink on this tile. Keep it
+            // for first paint, which invalidates its own output in end_node.
+            // A stencil owner can affect other draws without ink of its own.
+            self.scene_dirty = self.scene.contains_key(&node_id)
+                || self.clip_owner_keys.contains_key(&node_id)
+                || self
+                    .current_node
+                    .as_ref()
+                    .is_some_and(|node| node.id == node_id && !node.owned_clip_keys.is_empty());
         }
     }
 

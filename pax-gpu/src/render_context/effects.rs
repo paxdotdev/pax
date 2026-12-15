@@ -289,7 +289,7 @@ impl WgpuRenderer<'_> {
             })
     }
 
-    pub(super) fn checks_new_effect_vector(&self, id: u32) -> bool {
+    pub(super) fn defers_effect_source_damage(&self, id: u32) -> bool {
         self.effect_recordings.last().is_some_and(|recording| {
             recording.check_damage_after_replay
                 && self.effect_nodes.get(&id) == Some(&recording.owner)

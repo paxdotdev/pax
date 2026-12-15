@@ -5533,6 +5533,16 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
                 &[2],
             );
             renderer.begin_node(2, 1, 0);
+            // A projected child can change depth on every animation step,
+            // including while the entire filter is outside this tile.
+            #[cfg(feature = "3d")]
+            renderer.set_node_depth_plane(
+                2,
+                Some(pax_runtime_api::DepthPlane {
+                    coefficients: [0., 0., frame as f64],
+                    ..Default::default()
+                }),
+            );
             let color = if blue {
                 Color::rgba(0., 0., 1., 1.)
             } else {
@@ -6117,6 +6127,124 @@ fn culled_effect_keeps_uniform_edits_for_an_overflowing_child() {
     record(&mut renderer, &effect, None);
     renderer.flush_deferred();
     assert!(!renderer.take_pending_command_buffers().is_empty());
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn empty_node_keeps_its_plane_without_repainting_the_tile() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let plane = |z| pax_runtime_api::DepthPlane {
+        coefficients: [0., 0., z],
+        ..Default::default()
+    };
+    renderer.begin_node(1, 1, 0);
+    renderer.set_node_depth_plane(1, Some(plane(1.)));
+    renderer.fill_path(
+        rect(0., 0., 16., 16.),
+        Fill::Solid(Color::rgba(0., 0., 1., 1.)),
+    );
+    renderer.end_node(1);
+    submit_changed_scene(&mut renderer);
+
+    // A broadcast drawing can have no ink on this physical tile.
+    for depth in [Some(0.), None, Some(2.)] {
+        renderer.begin_node(2, 0, 0);
+        renderer.set_node_depth_plane(2, depth.map(plane));
+        renderer.end_node(2);
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+    }
+
+    // First paint uses the last stored plane. Existing ink must still redraw
+    // when its order changes or the node becomes empty again.
+    let blue = [0, 0, 255, 255];
+    for (frame, expected) in [
+        (0, [255, 0, 0, 255]),
+        (1, blue),
+        (2, [255, 0, 0, 255]),
+        (3, blue),
+    ] {
+        match frame {
+            0 => {
+                renderer.begin_node(2, 0, 0);
+                renderer.fill_path(
+                    rect(0., 0., 16., 16.),
+                    Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+                );
+                renderer.end_node(2);
+            }
+            1 => renderer.set_node_depth_plane(2, Some(plane(0.))),
+            2 => renderer.set_node_depth_plane(2, Some(plane(2.))),
+            _ => {
+                renderer.begin_node(2, 0, 0);
+                renderer.end_node(2);
+            }
+        }
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(frame).unwrap();
+        assert_pixel(&pixels, 8, 8, expected);
+    }
+}
+
+#[cfg(all(feature = "shaders", feature = "3d"))]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_shader_source_keeps_depth_changes_until_reveal() {
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let effect = identity_filter();
+    let begin = |renderer: &mut WgpuRenderer| {
+        renderer.begin_shader_effect(
+            1,
+            0,
+            &effect,
+            Transform2D::translation(128., 0.),
+            (12., 12.),
+            &[],
+            &[2, 3],
+        );
+    };
+    let plane = |z| pax_runtime_api::DepthPlane {
+        coefficients: [0., 0., z],
+        ..Default::default()
+    };
+    begin(&mut renderer);
+    for (id, color, z) in [
+        (2, Color::rgba(1., 0., 0., 1.), 0.),
+        (3, Color::rgba(0., 0., 1., 1.), 1.),
+    ] {
+        renderer.begin_node(id, id as i32, 0);
+        renderer.fill_path(rect(128., 0., 12., 12.), Fill::Solid(color));
+        renderer.end_node(id);
+        renderer.set_node_depth_plane(id, Some(plane(z)));
+    }
+    renderer.end_shader_effect();
+    submit_changed_scene(&mut renderer);
+
+    for (frame, z, expected) in [(0, 2., [255, 0, 0, 255]), (1, 0., [0, 0, 255, 255])] {
+        begin(&mut renderer);
+        renderer.set_node_depth_plane(2, Some(plane(z)));
+        renderer.end_shader_effect();
+        if frame == 0 {
+            renderer.flush_deferred();
+            assert!(renderer.take_pending_command_buffers().is_empty());
+            // Reveal without replaying either child. The old front color must change.
+            renderer.set_viewport(160., 32., [0.2, 1.]);
+        }
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(frame).unwrap(),
+            27,
+            6,
+            expected,
+        );
+    }
 }
 
 #[cfg(all(feature = "shaders", feature = "3d"))]
@@ -12427,8 +12555,19 @@ fn retiring_a_mask_keeps_shared_and_reused_drawing_ids() {
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn retained_tiles_reuse_resolved_samples_in_one_ordered_submission() {
+    check_ordered_sample_reuse(true);
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retained_tiles_reuse_resolved_samples_with_eager_stencil() {
+    check_ordered_sample_reuse(false);
+}
+
+fn check_ordered_sample_reuse(reduced: bool) {
     let layer = MetalLayer::new();
-    let config = || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(true);
+    let config =
+        || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(reduced);
     let surface = pollster::block_on(unsafe {
         RenderBackend::to_core_animation_layer(layer.0.cast(), config())
     })
@@ -12502,7 +12641,11 @@ fn retained_tiles_reuse_resolved_samples_in_one_ordered_submission() {
             tiles[1].output_texture().unwrap()
         );
         let stencil_bytes = if cfg!(feature = "3d") { 4 } else { 1 };
-        let bytes_per_sample = 4 + if clipped { stencil_bytes } else { 0 };
+        let bytes_per_sample = 4 + if clipped || !reduced {
+            stencil_bytes
+        } else {
+            0
+        };
         for tile in &tiles {
             assert_eq!(tile.output_revision(), frame as u64);
             assert_eq!(tile.exclusive_surface_scratch_bytes(), 0);

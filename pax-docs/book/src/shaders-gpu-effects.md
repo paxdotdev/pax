@@ -764,8 +764,9 @@ Parameter-only changes can reuse source pixels. Pax retains changes to
 parameters and source paint outside a tile’s effect domain. When a source
 crosses a tile edge or a glow reaches its neighbor, the affected tiles redraw
 with their current paint. If a standalone effect falls entirely outside
-a tile’s sampling area, a moving light alone can skip that tile’s redraw.
-The effect uses the latest light when it comes back into view.
+a tile’s sampling area, a moving light or a change in depth between children
+used only by that effect can skip the tile’s redraw. The effect uses the
+latest lighting and depth order when it comes back into view.
 
 Changes to descendants, clips, lighting, or nested effects may require new
 captures. Tiles with matching output format and cell evaluation mode can

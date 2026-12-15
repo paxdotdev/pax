@@ -2528,7 +2528,7 @@ impl<'w> WgpuRenderer<'w> {
                         None => {
                             prev_z.is_none()
                                 && matches!(node, RetainedNode::Vector(_))
-                                && self.checks_new_effect_vector(node_id)
+                                && self.defers_effect_source_damage(node_id)
                         }
                     };
                 #[cfg(not(feature = "shaders"))]
