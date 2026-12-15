@@ -307,6 +307,26 @@ impl PaxEngine {
         self.try_loader_repaint(rcs, state, |c| c.submit_loader_image_repaint(max_pixels))
     }
 
+    /// A late decode can delay the initial clear repair, but another tile
+    /// may already have a new image recorded in its retained scene.
+    #[doc(hidden)]
+    pub fn submit_loader_exit_row(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+        max_pixels: u64,
+        allow_clear_repair: bool,
+    ) -> bool {
+        let clear = allow_clear_repair && !state.initial_row_repainted;
+        let mut repaired = false;
+        let submitted = self.try_loader_repaint(rcs, state, |c| {
+            repaired = clear && c.submit_initial_row_repaint(max_pixels);
+            repaired || c.submit_loader_image_row(max_pixels)
+        });
+        state.initial_row_repainted |= repaired;
+        submitted
+    }
+
     fn try_loader_repaint(
         &self,
         rcs: &mut dyn RenderContext,

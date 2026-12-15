@@ -266,6 +266,10 @@ struct LoaderRepaintWindow {
 }
 
 impl LoaderRepaintWindow {
+    fn allows_exit_clear_repair(&self) -> bool {
+        self.exiting && self.binding == LoaderBinding::Ready
+    }
+
     // A decoded image can bind in one slice and finish visible submission
     // in another. A later decode starts the wait again.
     fn observe_draw(&mut self, report: &pax_runtime::engine::surface_work::RenderWorkReport) {
@@ -1948,27 +1952,38 @@ impl PaxChassisWeb {
     // only a spare grant with the already drawn scene and the same row cap.
     #[doc(hidden)]
     pub fn submit_loader_repaint(&mut self) -> bool {
-        if !self.startup_hold_input
-            || self.surface_policy.browser.ipad_safari_webgpu()
-            || self.installed_surfaces.borrow().updating
-        {
+        if !self.startup_hold_input || self.installed_surfaces.borrow().updating {
             return false;
         }
         let Some(window) = self.loader_repaint_window.as_ref() else {
             return false;
         };
+        let tablet = self.surface_policy.browser.ipad_safari_webgpu();
         if window.exiting {
-            let submitted = self.engine.borrow().submit_loader_image_repaint(
-                self.render_context.as_mut(),
-                &mut self.render_work,
-                window.max_pixels,
-            );
+            let engine = self.engine.borrow();
+            let submitted = if tablet {
+                engine.submit_loader_exit_row(
+                    self.render_context.as_mut(),
+                    &mut self.render_work,
+                    window.max_pixels,
+                    window.allows_exit_clear_repair(),
+                )
+            } else {
+                engine.submit_loader_image_repaint(
+                    self.render_context.as_mut(),
+                    &mut self.render_work,
+                    window.max_pixels,
+                )
+            };
             if submitted {
                 self.loader_repaint_window = None;
             }
             return submitted;
         }
-        window.grant(Instant::now()).is_some()
+        // An iPad row can take longer than the remaining hold. Leave it
+        // to the ordinary draw or the exit opportunity.
+        !tablet
+            && window.grant(Instant::now()).is_some()
             && self.engine.borrow().submit_loader_repaint(
                 self.render_context.as_mut(),
                 &mut self.render_work,
@@ -2056,6 +2071,11 @@ impl PaxChassisWeb {
     #[doc(hidden)]
     pub fn prefer_canvas_snapshots(&self) -> bool {
         self.surface_policy.browser.prefer_canvas_snapshots()
+    }
+
+    #[doc(hidden)]
+    pub fn retire_bitmap_sources(&self) -> bool {
+        self.surface_policy.browser.desktop_chrome_webgpu()
     }
 
     #[doc(hidden)]
@@ -2328,13 +2348,13 @@ impl PaxChassisWeb {
         }
     }
 
-    // Nearby mounting can finish before the time limit. A subsequent
-    // ordinary draw during the fade no longer owns the row allowance.
+    // Ordinary draws during the fade no longer own the row allowance.
+    // A publication before input can still finish an unused tablet row or
+    // an image that bound after the browser had already spent its row.
     #[doc(hidden)]
     pub fn end_loader_preparation(&mut self) -> bool {
-        // The first submitted row can precede its image decode. Allow one
-        // already recorded image to use spare drawing time before input.
-        if self.surface_policy.browser.iphone_safari_webgpu() {
+        let browser = self.surface_policy.browser;
+        if browser.iphone_safari_webgpu() || browser.ipad_safari_webgpu() {
             if let Some(window) = &mut self.loader_repaint_window {
                 window.exiting = true;
                 return true;
@@ -3037,10 +3057,7 @@ impl PaxChassisWeb {
         ids: &[u32],
     ) {
         self.render_context.load_image(path, rgba, width, height);
-        let window = self
-            .loader_repaint_window
-            .as_mut()
-            .filter(|_| !self.surface_policy.browser.ipad_safari_webgpu());
+        let window = self.loader_repaint_window.as_mut();
         image_loading::wake_decoded_images(&borrow!(self.engine), ids, window);
     }
 

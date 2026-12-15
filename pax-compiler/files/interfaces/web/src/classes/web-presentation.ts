@@ -104,9 +104,42 @@ function removeFront(front: DisplayedTile) {
     front.gpu?.close();
 }
 
-// Each WebGPU lease has its own private source. A synchronous 2D copy
-// no longer needs it once Rust drops the final owner. A bitmap fallback
-// may still be reading the source, even after its tile was discarded.
+// Each lease has its own drawing buffer. The DOM canvas can be reassigned
+// while an earlier bitmap request still reads its original private source.
+function releaseDrawingBuffer(source: OffscreenCanvas) {
+    const context = source.getContext('webgpu');
+    if (context && 'unconfigure' in context && typeof context.unconfigure === 'function') {
+        context.unconfigure();
+    }
+}
+
+// On Chrome a resolved bitmap is independent of the GPU source. Count every
+// request, including superseded submissions that can resolve out of order.
+const bitmapSources = new WeakMap<OffscreenCanvas, {pending: number; released: boolean}>();
+
+function trackBitmapSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, snapshot?: Promise<TileImage | null>) {
+    let state = bitmapSources.get(source);
+    if (!state) {
+        const lease = {pending: 0, released: false};
+        bitmapSources.set(source, lease);
+        canvas.addEventListener('pax-surface-released', event => {
+            if (event.target !== canvas || canvas.dataset.paxSurfaceOwners !== '0') return;
+            lease.released = true;
+            if (!lease.pending) releaseDrawingBuffer(source);
+        }, {once: true});
+        state = lease;
+    }
+    if (!snapshot) return;
+    const lease = state;
+    lease.pending++;
+    const finish = () => {
+        if (--lease.pending === 0 && lease.released) releaseDrawingBuffer(source);
+    };
+    snapshot.then(finish, finish);
+}
+
+// On Safari a synchronous 2D copy no longer needs its source. Leave the
+// lifetime of any source used for a fallback bitmap to the browser.
 const privateSources = new WeakMap<OffscreenCanvas, 'detached' | 'async'>();
 
 function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, detached: boolean) {
@@ -119,12 +152,7 @@ function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, d
     canvas.addEventListener('pax-surface-released', event => {
         if (event.target !== canvas || canvas.dataset.paxSurfaceOwners !== '0'
             || privateSources.get(source) !== 'detached') return;
-        // Only the private drawing buffer belongs to this lease. The DOM
-        // front may still be showing the copy or belong to the next tile.
-        const context = source.getContext('webgpu');
-        if (context && 'unconfigure' in context && typeof context.unconfigure === 'function') {
-            context.unconfigure();
-        }
+        releaseDrawingBuffer(source);
     }, {once: true});
 }
 
@@ -189,6 +217,7 @@ export class WebPresentation {
     observeTile?: TileObserver;
     private readonly capture?: FirefoxTileCapture;
     private readonly canvasSnapshots: boolean;
+    private readonly retireBitmapSources: boolean;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
         hidden?: Uint32Array; textFeedbackRevision?: number; waitingCopy?: Tile};
@@ -434,6 +463,7 @@ export class WebPresentation {
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
+        this.retireBitmapSources = chassis.retire_bitmap_sources?.() === true;
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         // Context loss does not bubble. Detached snapshots are checked before publication.
@@ -476,6 +506,7 @@ export class WebPresentation {
                 ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined;
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);
+            if (this.retireBitmapSources) trackBitmapSource(canvas, submission.detail, clear ? undefined : snapshot);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
                 if (this.canvasSnapshots && image && !('element' in image)) {

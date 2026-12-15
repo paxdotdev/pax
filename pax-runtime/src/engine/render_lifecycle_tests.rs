@@ -1280,6 +1280,47 @@ fn a_loader_publication_waits_for_visible_submissions_and_shares_the_row_limit()
 }
 
 #[test]
+fn loader_exit_row_spends_an_unused_row_or_repairs_an_image_after_visible_work() {
+    let mut engine = engine();
+    engine.tick();
+    let mut renderer = RecordingRenderer::default();
+    renderer.priorities.insert(2, 4);
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    renderer.retained_submissions = vec![2, 0];
+    assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 100, false));
+    assert!(renderer.submit_deferred_surface(true));
+    assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 99, true));
+    assert!(engine.submit_loader_exit_row(&mut renderer, &mut state, 100, true));
+    renderer.retained_submissions.push(2);
+    assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 100, false));
+    state.begin(2);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    assert!(engine.submit_loader_exit_row(&mut renderer, &mut state, 100, true));
+    assert_eq!(
+        renderer.events,
+        [("submit", 0), ("submit", 2), ("image", 2)]
+    );
+}
+
+#[test]
+fn loader_exit_during_another_decode_requires_a_local_image_binding() {
+    let mut engine = engine();
+    engine.tick();
+    let mut renderer = RecordingRenderer::default();
+    renderer.priorities.insert(2, 4);
+    renderer.retained_submissions = vec![2];
+    let mut state = surface_work::RenderWorkState::default();
+    state.begin(1);
+    assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 99, false));
+    assert!(engine.submit_loader_exit_row(&mut renderer, &mut state, 100, false));
+    assert_eq!(renderer.events, [("image", 2)]);
+    assert!(!state.initial_row_repainted);
+    renderer.retained_submissions.push(2);
+    assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 100, true));
+}
+
+#[test]
 fn loader_image_repaint_shares_the_turn_but_can_follow_a_cleared_row() {
     let mut engine = engine();
     engine.tick();

@@ -517,6 +517,13 @@ pub trait RenderContext {
         false
     }
 
+    /// Include an adjoining tile only if it also has a new image binding
+    /// and the total fits the same physical pixel limit.
+    #[doc(hidden)]
+    fn submit_loader_image_row(&mut self, max_pixels: u64) -> bool {
+        self.submit_loader_image_repaint(max_pixels)
+    }
+
     /// Opportunistically refresh a submitted neighbor after local drawing
     /// changes. Hosts without visibility history decline.
     #[doc(hidden)]

@@ -269,12 +269,11 @@ impl PreparedTransaction {
         self.return_regions.get(&id).map(|region| region.bounds)
     }
 
-    fn stationary_cross_axis(
+    fn single_cross_axis(
         &self,
         parent: &HostObservation,
         child: &PreparationHost,
         axis: usize,
-        activity: &ScrollActivityTracker,
     ) -> bool {
         let g = &child.geometry;
         let cross = 1 - axis;
@@ -284,9 +283,19 @@ impl PreparedTransaction {
             && aligned(g)
             && !self.disjoint_scrolls.contains(&parent.id)
             && !self.disjoint_scrolls.contains(&g.id)
-            && activity.get(g.id, self.now).direction == [0., 0.]
             && child.content[axis] <= g.viewport[axis]
             && child.content[cross] > g.viewport[cross]
+    }
+
+    fn stationary_cross_axis(
+        &self,
+        parent: &HostObservation,
+        child: &PreparationHost,
+        axis: usize,
+        activity: &ScrollActivityTracker,
+    ) -> bool {
+        self.single_cross_axis(parent, child, axis)
+            && activity.get(child.geometry.id, self.now).direction == [0., 0.]
     }
 
     // At a content edge the stationary plan normally lends the unused reach
@@ -337,8 +346,7 @@ impl PreparedTransaction {
 
     // A full-height horizontal strip can cost a viewport of backing per tile.
     // A long startup queue can push even a brief scroll's predicted reach
-    // several screens ahead. Keep the greater of two screens and the
-    // distance predicted at the current speed over the default horizon.
+    // several screens ahead. Bound cold starts even when latency is high.
     fn defer_distant_strip(
         &self,
         child: &PreparationHost,
@@ -358,12 +366,46 @@ impl PreparedTransaction {
                 * p.basis[3].abs()
                 * surface_preparation::PreparationPolicy::default().horizon_ms
         };
-        let reach = (2. * self.policy.safety_viewports * height).max(travel);
+        // A short pause before another flick can leave too little time to
+        // prepare both halves of a strip. Allow one extra screen only ahead
+        // of recent page motion. Never extrapolate a paused velocity.
+        let recent = activity.recent(id, self.now, self.policy.reserve_tail_ms);
+        let direction = recent.direction[1] * p.basis[3];
+        let ahead = (direction > 0. && g.bounds.top > p.bounds.bottom)
+            || (direction < 0. && g.bounds.bottom < p.bounds.top);
+        let screens = if ahead { 3. } else { 2. };
+        let reach = (screens * self.policy.safety_viewports * height).max(travel);
         p.parent.is_none()
             && self.stationary_cross_axis(p, child, 1, activity)
             && g.bounds.bottom - g.bounds.top >= height
             && (g.bounds.top > p.bounds.bottom + reach || g.bounds.bottom < p.bounds.top - reach)
             && scroll.direction[0] == 0.
+    }
+
+    // A small drift can open the entire forward reserve on a marquee.
+    // While normal safety coverage spans its predicted travel, don't start
+    // additional full-height tiles merely because we know its direction.
+    fn defer_strip_reserve(
+        &self,
+        child: &PreparationHost,
+        cell: CoverageRect,
+        activity: &ScrollActivityTracker,
+    ) -> bool {
+        let g = &child.geometry;
+        let Some(id) = g.parent else { return false };
+        let parent = &self.hosts[&id].geometry;
+        let required = self.plans[&g.id].required;
+        let motion = activity.get(g.id, self.now);
+        parent.parent.is_none()
+            && self.single_cross_axis(parent, child, 1)
+            && g.bounds.bottom - g.bounds.top >= parent.bounds.bottom - parent.bounds.top
+            && required.has_area()
+            // A moving page may reveal more of a wide, clipped strip
+            // without any movement in the strip itself.
+            && (cell.right <= g.offset[0] || cell.left >= g.offset[0] + g.viewport[0])
+            && (motion.direction[0] == 0.
+                || motion.speed[0] * self.policy.horizon_ms
+                    < self.policy.safety_viewports * g.viewport[0])
     }
 
     // A sideways turn can expose a neighbor on a visible strip long before
@@ -1082,7 +1124,9 @@ pub(crate) fn schedule(
                                 }
                                 Coverage::MovingAhead | Coverage::ForwardReserve => {
                                     p.prioritize_parent_scroll
-                                        && p.defer_distant_strip(host, activity)
+                                        && (p.defer_distant_strip(host, activity)
+                                            || (candidate.coverage == Coverage::ForwardReserve
+                                                && p.defer_strip_reserve(host, cell, activity)))
                                 }
                                 _ => false,
                             }
@@ -2203,6 +2247,133 @@ mod overlap_return_tests {
     }
 
     #[test]
+    fn a_wide_stationary_strip_keeps_its_horizontal_parents_reserve() {
+        let scene = |now, x: f64| {
+            let mut s = view(now, 0.);
+            s.hosts[0].content = Some([1000., 100.]);
+            s.hosts[0].offset[0] = x;
+            s.hosts[0].observed[0] = x;
+            // The page exposes only a fraction of the strip, which cannot
+            // scroll farther right. Its parent can still expose this tile.
+            s.hosts[1] = host(
+                SHELF,
+                Some(PARENT),
+                [-x, 0., 500. - x, 100.],
+                0.,
+                [600., 100.],
+            );
+            s.hosts[1].offset[0] = 100.;
+            s.hosts[1].observed[0] = 100.;
+            s
+        };
+        let mut seq = Sequence::default();
+        let first = seq.step(None, scene(0., 0.));
+        let moving = seq.step(Some(&first), scene(10., 4.));
+        let paused = seq.step(Some(&moving), scene(500., 4.));
+        for p in [&moving, &paused] {
+            let mut cell = tile(false, false, false);
+            cell.rect = [450., 0., 550., 100.];
+            let s = request(p, cell);
+            let d = schedule(s, &mut seq.activity, Some(p), false, false).unwrap();
+            assert_eq!(d.ranks[0].coverage, Coverage::ForwardReserve as u8);
+        }
+    }
+
+    #[test]
+    fn the_extra_strip_screen_follows_the_page_basis_during_a_short_pause() {
+        for sign in [1., -1.] {
+            let scene = |now, y: f64| {
+                let mut s = view(now, y);
+                let top = sign * (1350. - y);
+                s.hosts[0].basis[3] = sign;
+                s.hosts[1] = host(
+                    SHELF,
+                    Some(PARENT),
+                    [0., top, 100., top + 100.],
+                    0.,
+                    [300., 100.],
+                );
+                s.hosts[1].basis[3] = sign;
+                s
+            };
+            let mut seq = Sequence::default();
+            let first = seq.step(None, scene(0., 996.));
+            let moving = seq.step(Some(&first), scene(10., 1000.));
+            let mut previous = moving;
+            for (now, expected) in [
+                (500., Coverage::ForwardReserve),
+                (1600., Coverage::OutsidePreparation),
+            ] {
+                let p = seq.step(Some(&previous), scene(now, 1000.));
+                let mut cell = tile(false, false, false);
+                cell.rect = SCREEN;
+                let s = request(&p, cell);
+                let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+                assert_eq!(d.ranks[0].coverage, expected as u8, "basis {sign}, t={now}");
+                previous = p;
+            }
+        }
+    }
+
+    #[test]
+    fn slow_drift_on_a_tall_strip_does_not_start_the_whole_forward_reserve() {
+        let scene = |now, x, height| {
+            let mut s = view(now, 0.);
+            s.hosts[1] = host(
+                SHELF,
+                Some(PARENT),
+                [0., 0., 100., height],
+                0.,
+                [2000., height],
+            );
+            s.hosts[1].offset[0] = x;
+            s.hosts[1].observed[0] = x;
+            s
+        };
+        let rank = |dx: f64, height, left, case: &str| {
+            let mut seq = Sequence::default();
+            let start = seq.step(None, scene(0., 800., height));
+            let mut p = seq.step(Some(&start), scene(10., 800. + dx, height));
+            let mut c = tile(false, false, false);
+            c.rect = [left, 0., left + 100., height];
+            match case {
+                "paused" => p = seq.step(Some(&p), scene(500., 800. + dx, height)),
+                "other" => p.prioritize_parent_scroll = false,
+                "retained" => c.retained = true,
+                "displayed" => c.displayed = true,
+                "jump" => {
+                    p.disjoint_scrolls.insert(SHELF);
+                }
+                _ => {}
+            }
+            let d = schedule(request(&p, c), &mut seq.activity, Some(&p), false, false).unwrap();
+            d.ranks[0].coverage
+        };
+        let outside = Coverage::OutsidePreparation as u8;
+        let reserve = Coverage::ForwardReserve as u8;
+        for case in ["slow", "paused"] {
+            assert_eq!(rank(0.5, 100., 1100., case), outside, "{case}");
+            assert_eq!(rank(-0.5, 100., 500., case), outside, "{case}");
+        }
+        for case in ["other", "retained", "displayed", "jump"] {
+            assert_eq!(rank(0.5, 100., 1100., case), reserve, "{case}");
+        }
+        assert_eq!(rank(0.5, 99., 1100., "short"), reserve);
+        assert_eq!(rank(0.5, 100., 800., "visible"), Coverage::Visible as u8);
+        assert_eq!(
+            rank(0.5, 100., 700., "reverse"),
+            Coverage::ReversalNear as u8
+        );
+        assert_eq!(rank(0.5, 100., 900., "sliver"), Coverage::Visible as u8);
+        assert_eq!(
+            rank(0.5, 100., 950., "near"),
+            Coverage::StationaryNear as u8
+        );
+        assert_eq!(rank(10., 100., 1000., "fast"), Coverage::MovingAhead as u8);
+        assert_eq!(rank(10., 100., 1100., "fast"), reserve);
+    }
+
+    #[test]
     fn full_height_strips_defer_only_distant_cold_starts() {
         let plan = |top: f64, height: f64, dy: f64, dx: f64| {
             let scene = |now, y, x| {
@@ -2236,30 +2407,31 @@ mod overlap_return_tests {
         let outside = Coverage::OutsidePreparation as u8;
         let reserve = Coverage::ForwardReserve as u8;
         let ahead = Coverage::MovingAhead as u8;
-        // A 100px page ends at 100. The nearest edge 200px away is eligible.
+        // A 100px page ends at 100. A recent approach covers a 300px gap.
         // Even an extended horizon must preserve fast approaches in either direction.
-        assert_eq!(rank(plan(301., 100., 20., 0.), cold()), ahead);
-        assert_eq!(rank(plan(-301., 100., -20., 0.), cold()), ahead);
-        for (dy, class) in [(4., reserve), (12., ahead)] {
-            assert_eq!(rank(plan(301., 100., dy, 0.), cold()), outside);
-            assert_eq!(rank(plan(-301., 100., -dy, 0.), cold()), outside);
-            assert_eq!(rank(plan(300., 100., dy, 0.), cold()), class);
-            assert_eq!(rank(plan(-300., 100., -dy, 0.), cold()), class);
-            assert_eq!(rank(plan(301., 99., dy, 0.), cold()), class);
-            assert_eq!(rank(plan(301., 100., dy, 1.), cold()), class);
+        // The first observation halves the measured velocity.
+        assert_eq!(rank(plan(401., 100., 30., 0.), cold()), ahead);
+        assert_eq!(rank(plan(-401., 100., -30., 0.), cold()), ahead);
+        for (dy, class) in [(4., reserve), (16., ahead)] {
+            assert_eq!(rank(plan(401., 100., dy, 0.), cold()), outside);
+            assert_eq!(rank(plan(-401., 100., -dy, 0.), cold()), outside);
+            assert_eq!(rank(plan(400., 100., dy, 0.), cold()), class);
+            assert_eq!(rank(plan(-400., 100., -dy, 0.), cold()), class);
+            assert_eq!(rank(plan(401., 99., dy, 0.), cold()), class);
+            assert_eq!(rank(plan(401., 100., dy, 1.), cold()), class);
             for c in [
                 tile(true, false, false),
                 tile(true, true, false),
                 tile(false, false, true),
             ] {
-                assert_eq!(rank(plan(301., 100., dy, 0.), c), class);
+                assert_eq!(rank(plan(401., 100., dy, 0.), c), class);
             }
             for id in [PARENT, SHELF] {
-                let mut jump = plan(301., 100., dy, 0.);
+                let mut jump = plan(401., 100., dy, 0.);
                 jump.0.disjoint_scrolls.insert(id);
                 assert_eq!(rank(jump, cold()), class);
             }
-            let mut other = plan(301., 100., dy, 0.);
+            let mut other = plan(401., 100., dy, 0.);
             other.0.prioritize_parent_scroll = false;
             other.0.defer_sideways_startup = true;
             assert_eq!(rank(other, cold()), class);

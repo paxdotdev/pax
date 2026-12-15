@@ -737,10 +737,16 @@ The renderer leaves the last 15 ms free of new row starts. A draw already
 underway can finish later. Once input opens, an incoming tile gets its
 usual first-draw priority.
 
-On iPhone Safari with WebGPU, an image can finish decoding after its
-tile has shown other artwork. After the preparation hold, a visible
-frame can leave enough time for one nearby tile on the same layer to
-submit its newly bound image. The 2,097,152-pixel limit still applies.
+On iPhone and iPad Safari with WebGPU, an image can finish decoding
+after its tile has shown other artwork. During loader exit, a visible
+frame can leave time for one more update. On iPhone, one nearby tile
+on the same layer can submit a newly bound image. On iPad, Pax can
+finish the initial row if it missed its turn during the hold. A tile
+with a newly bound image can also use this opportunity while other
+images are still loading. Two adjoining tiles can share the iPad
+update if each has a new binding and they fit the same combined pixel
+limit.
+
 This opportunity ends when input opens. The loader does not wait for
 the image, and a draw can take longer than one refresh.
 
@@ -810,12 +816,19 @@ the existing backing budget and can be evicted as the view changes.
 
 On desktop Chrome with WebGPU, a long queue can extend the predicted
 scroll path well beyond the next few screens. For a stationary horizontal
-strip at least as tall as its page viewport, Pax can defer starting new
-tiles until the strip is within two screens or a quarter second of travel,
-whichever reaches farther. Once motion stops, only the two-screen limit
-applies. A tile beside the visible part of a shelf can take the first
+strip at least as tall as its page viewport, Pax normally starts new
+tiles within two screens. In the direction of recent page movement,
+the range extends to three screens to cover a second flick after a
+short pause. During motion, a quarter second of predicted travel can
+extend it farther. A tile beside the visible part of a shelf can take the first
 optional draw ahead of a page tile more than a quarter second away.
-Neither rule increases the backing budget.
+
+Once a full-height strip is visible, a slow horizontal drift can be
+covered by the usual one-viewport margin. In that case Chrome can skip
+starting more distant tiles along the strip. A faster sideways gesture
+can extend the prepared area again. This leaves tiles already in use
+and the margin for a quick reversal in place. These choices share the
+existing backing budget.
 
 Moving a planar scroller on its own WebGPU surface can reuse its artwork
 while inherited lighting follows the new position.
@@ -924,6 +937,12 @@ while its frame is waiting for display. Pax can then check the new visible
 set before starting another offscreen tile. The bitmap must still match
 its placement and content. The whole frame waits for visible pixels, GPU
 completion and matching hit geometry.
+
+On desktop Chrome with WebGPU, a tile's displayed bitmap is independent of
+the drawing buffer that produced it. Once the renderer releases the tile
+and all bitmap requests finish, Pax can release that buffer even if the
+bitmap is still waiting for its turn to appear. Chrome controls when
+the memory becomes available again.
 
 In Safari on Mac, iPad and iPhone, Pax can snapshot a submitted WebGPU tile into
 a separate 2D canvas. This keeps the submitted image available while the

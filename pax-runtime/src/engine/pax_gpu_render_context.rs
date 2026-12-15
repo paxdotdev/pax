@@ -127,6 +127,7 @@ enum DeferredSelection {
     OffscreenLead,
     InitialRow(u64),
     LoaderImage(u64),
+    LoaderImageRow(u64),
     Return,
 }
 
@@ -1798,7 +1799,8 @@ impl PaxGpuRenderer {
                                 && renderer.renderer.pending_after_clear()
                                 && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
                         }
-                        DeferredSelection::LoaderImage(max_pixels) => {
+                        DeferredSelection::LoaderImage(max_pixels)
+                        | DeferredSelection::LoaderImageRow(max_pixels) => {
                             target.failed_layout.is_none()
                                 && renderer.warm_neighbor(surface)
                                 && renderer.backing_pixels() <= max_pixels
@@ -1859,9 +1861,11 @@ impl PaxGpuRenderer {
             unreachable!()
         };
         // A viewport can span a full tile and a narrow remainder. Submitting
-        // them together keeps one half of the cleared row from missing the
-        // loader's final publication. Never grow the preparation pixel budget.
-        let adjoining = if let DeferredSelection::InitialRow(max_pixels) = selection {
+        // them together keeps one half from missing the loader's final
+        // publication. Each half must independently qualify for this pass.
+        let adjoining = if let DeferredSelection::InitialRow(max_pixels)
+        | DeferredSelection::LoaderImageRow(max_pixels) = selection
+        {
             let (target, layout) = (&ready.0, (ready.1)());
             let first = &target.renderers[index];
             let remaining = max_pixels - first.backing_pixels();
@@ -1874,8 +1878,11 @@ impl PaxGpuRenderer {
                         return None;
                     }
                     let s = layout.surfaces.iter().find(|s| tile.matches_surface(s))?;
-                    (tile.warm_neighbor(s) && tile.renderer.pending_after_clear())
-                        .then_some((s.replay_priority, i))
+                    let pending = match selection {
+                        DeferredSelection::InitialRow(_) => tile.renderer.pending_after_clear(),
+                        _ => tile.renderer.pending_image_repaint(),
+                    };
+                    (tile.warm_neighbor(s) && pending).then_some((s.replay_priority, i))
                 })
                 .min()
                 .map(|(_, i)| i)
@@ -3521,6 +3528,10 @@ impl RenderContext for PaxGpuRenderer {
 
     fn submit_loader_image_repaint(&mut self, max_pixels: u64) -> bool {
         self.submit_next_deferred(DeferredSelection::LoaderImage(max_pixels))
+    }
+
+    fn submit_loader_image_row(&mut self, max_pixels: u64) -> bool {
+        self.submit_next_deferred(DeferredSelection::LoaderImageRow(max_pixels))
     }
 
     fn submit_return_repaint(&mut self) -> bool {

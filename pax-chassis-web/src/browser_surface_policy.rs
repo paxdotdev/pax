@@ -502,6 +502,38 @@ mod tests {
     }
 
     #[test]
+    fn tablet_can_finish_an_unspent_row_at_exit_after_decoding_settles() {
+        use crate::{LoaderBinding, LoaderRepaintWindow};
+        use pax_runtime::engine::surface_work::RenderWorkReport;
+        use std::time::Duration;
+
+        let mut window = LoaderRepaintWindow {
+            began: web_time::Instant::now(),
+            duration_ms: 440.,
+            max_pixels: crate::TABLET_PREPARATION_PIXELS,
+            binding: LoaderBinding::AwaitingDraw,
+            exiting: false,
+        };
+        let now = window.began + Duration::from_millis(380);
+        assert!(window.grant(now).is_none());
+        assert!(!window.allows_exit_clear_repair());
+        window.exiting = true;
+        assert!(!window.allows_exit_clear_repair());
+        window.observe_draw(&RenderWorkReport {
+            ordinary_drawn_layers: 1,
+            visible_pending: true,
+            ..Default::default()
+        });
+        assert!(!window.allows_exit_clear_repair());
+        window.observe_draw(&RenderWorkReport::default());
+        assert!(window.allows_exit_clear_repair());
+        // The expired hold must not grant an extra ordinary draw.
+        assert!(window.grant(now).is_none());
+        window.binding = LoaderBinding::AwaitingDraw;
+        assert!(!window.allows_exit_clear_repair());
+    }
+
+    #[test]
     fn initial_row_repaint_is_bounded_on_selected_gpu_paths() {
         let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
         for (ua, touch, limit) in [

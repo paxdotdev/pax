@@ -6,7 +6,7 @@ import {buildSync} from 'esbuild';
 const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
     bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
-function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument) {
+function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument, retireBitmapSources = false) {
     const log = [];
     const warnings = [];
     const listeners = new Map();
@@ -76,6 +76,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
         prefer_canvas_snapshots: () => !!snapshotDocument,
+        ...(retireBitmapSources ? {retire_bitmap_sources: () => true} : {}),
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
         retain_visible_frame: () => state.resident,
         publish_displayed_input: () => log.push('input'),
@@ -90,7 +91,8 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument)
     if (arm) owner.settled();
     log.length = 0;
     const canvas = new Canvas();
-    const submit = detail => listeners.get('pax-tile-submission')({target: canvas, detail});
+    const submit = (detail, paxTransparentClear = false) =>
+        listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear});
     return {canvas, submit, owner, chassis, state, log, applied, warnings,
         lose: target => listeners.get('contextlost')?.({target})};
 }
@@ -424,6 +426,79 @@ test('fallback snapshots, concurrent ownership and ordinary bitmap sources keep 
         assert.equal(freed, 0, scenario);
         owner.dispose();
     }
+});
+
+function bitmapLeases() {
+    const h = harness(undefined, undefined, true, undefined, undefined, true);
+    h.canvas.dataset.paxSurfaceOwners = '1';
+    const freed = [];
+    const source = name => ({getContext: kind => kind === 'webgpu' ? {unconfigure() { freed.push(name); }} : null});
+    function capture(backing, name) {
+        const read = Promise.withResolvers();
+        backing.snapshot = read.promise.then(() => ({
+            name, width: 80, height: 40, close() { h.log.push('close ' + name); },
+        }));
+        h.submit(backing);
+        return read;
+    }
+    return {...h, freed, source, capture};
+}
+
+test('a released source waits for an obsolete read while its winning bitmap waits for publication', async () => {
+    const {canvas, owner, state, capture, source, freed, log} = bitmapLeases();
+    const backing = source('old');
+    const earlier = capture(backing, 'superseded');
+    const winner = capture(backing, 'held');
+    assert.ok(owner.settled());
+    assert.equal(canvas.releases.length, 1);
+    canvas.release();
+    winner.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(freed, []);
+    earlier.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(freed, ['old']);
+    assert.deepEqual(log, ['close superseded']);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['close superseded', 'draw held', 'input']);
+    owner.dispose();
+});
+
+test('a rejected read after endpoint reuse retires only its own private backing', async () => {
+    const {canvas, owner, state, capture, source, freed, log} = bitmapLeases();
+    const retired = capture(source('old'), 'stale');
+    canvas.release();
+    Object.assign(canvas.dataset, {surfaceGeneration: '2', paxSurfaceOwners: '1'});
+    const current = capture(source('new'), 'fresh');
+    assert.deepEqual(freed, []);
+    retired.reject(new Error('obsolete snapshot'));
+    current.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(freed, ['old']);
+    owner.settled();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.deepEqual(log, ['draw fresh', 'input']);
+    canvas.release();
+    assert.deepEqual(freed, ['old', 'new']);
+    assert.ok(canvas.front.isConnected);
+    owner.dispose();
+});
+
+test('a transparent clear and disposal do not cancel an outstanding bitmap read', async () => {
+    const {canvas, owner, capture, source, submit, freed, log} = bitmapLeases();
+    const backing = source('tile');
+    const pending = capture(backing, 'retired');
+    submit(backing, true);
+    await Promise.resolve();
+    owner.dispose();
+    canvas.release();
+    assert.deepEqual(freed, []);
+    pending.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(freed, ['tile']);
+    assert.deepEqual(log, ['close retired']);
 });
 
 test('a missing or failed 2D context falls back to the original bitmap snapshot', async () => {

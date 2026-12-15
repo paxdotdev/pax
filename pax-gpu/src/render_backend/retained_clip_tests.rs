@@ -10486,6 +10486,66 @@ fn assert_opaque_mesh_intersection_and_retention(mesh: std::rc::Rc<pax_runtime_a
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn planar_fade_reuses_its_capture_across_a_separate_mesh_band() {
+    use pax_runtime_api::{
+        mesh3::{ConvexMesh, MeshProjection, OpaqueMeshDraw},
+        OpacityScope,
+    };
+
+    for split in [true, false] {
+        let (_layer, mut r, device) = retained_update_renderer(true);
+        r.split_depth_bands = split;
+        // The disjoint cube creates a depth band without adding a receiver
+        // clip. Neither draw has an explicit plane, even at the fade endpoint.
+        let world = [
+            4., 0., 0., 0., 0., 4., 0., 0., 0., 0., 4., 0., 6., 16., -24., 1.,
+        ];
+        r.begin_node(1, 0, 0);
+        r.draw_convex_mesh(
+            &OpaqueMeshDraw {
+                mesh: ConvexMesh::cube(),
+                world,
+                surface: MeshProjection::new(world, false).unwrap(),
+                paint: pax_runtime_api::Color::RED.into(),
+                material: pax_runtime_api::ResolvedMaterial::Unlit,
+            },
+            Color::rgba(1., 0., 0., 1.),
+            crate::Material::unlit(),
+        );
+        r.end_node(1);
+        r.begin_node(2, 1, 0);
+        r.fill_path(
+            rect(16., 8., 12., 16.),
+            Fill::Solid(Color::rgba(0., 0., 1., 0.5)),
+        );
+        r.end_node(2);
+
+        let mut captures = Vec::new();
+        for (frame, opacity) in [0.5, 1., 0.5].into_iter().enumerate() {
+            r.set_node_opacity_scopes(
+                2,
+                &[OpacityScope {
+                    node_id: 3,
+                    opacity,
+                }],
+            );
+            r.request_screenshot_capture(frame as u32);
+            r.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = r.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(&pixels, 6, 16, [255, 0, 0, 255]);
+            let alpha = pixels.rgba[(16 * 32 + 22) * 4 + 3];
+            assert!(alpha.abs_diff(if frame == 1 { 128 } else { 64 }) <= 1);
+            let stats = r.take_resource_churn_stats();
+            captures.push((stats.opacity_group_renders, stats.opacity_group_cache_hits));
+        }
+        assert_eq!(captures, [(1, 0), (0, 1), (0, 1)], "split={split}");
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn overlapping_opaque_solids_respect_concave_clips_and_planar_opacity() {
     use pax_runtime_api::{
         mesh3::{ConvexMesh, OpaqueMeshDraw},
@@ -12907,6 +12967,212 @@ fn retained_shared_vector_fill_updates_preserve_other_surfaces() {
             assert_pixel(&capture, 16, 16, pixel);
         }
     }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn adjacent_painter_bands_keep_crossing_depth_and_clip_order() {
+    use pax_runtime_api::DepthPlane;
+
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 64, 48, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for msaa in [false, true] {
+        let render = |split: bool, mirror: bool, poses: &[(bool, bool, bool)]| {
+            let mut tile = RenderBackend::to_texture(
+                surface.shared_context(),
+                TextureFormat::Rgba8Unorm,
+                config().with_multisampling(msaa),
+            )
+            .unwrap();
+            assert_eq!(tile.sample_count, if msaa { 4 } else { 1 });
+            tile.enable_shared_surface_samples();
+            tile.staging_belt = OrderedUploads::queued(
+                tile.device.clone(),
+                tile.queue.clone(),
+                STAGING_BELT_CHUNK_SIZE,
+            );
+            if mirror {
+                tile.surface_config.usage.remove(TextureUsages::COPY_SRC);
+            }
+            assert_eq!(tile.surface_supports_copy_src(), !mirror);
+            let mut r = WgpuRenderer::new(tile);
+            r.split_depth_bands = split;
+            let mut frames = Vec::new();
+            for (frame, &(reverse, crossing, masked)) in poses.iter().enumerate() {
+                // Two ordered bands behind crossing opaque planes, three in front.
+                // The perimeter exposes both rear draws, including their overlap.
+                for id in 1..=8_u32 {
+                    r.begin_node(id, 9 - id as i32, 0);
+                    r.save();
+                    if matches!(id, 2 | 5 | 8) {
+                        let mut p = Path::builder();
+                        let x = if reverse { 44.25 } else { 11.25 };
+                        p.begin(point(1., 1.));
+                        p.line_to(point(63., 3.));
+                        p.line_to(point(x, 47.));
+                        p.close();
+                        r.clip(p.build());
+                    }
+                    if matches!(id, 3 | 5 | 7) {
+                        r.clip(rect(4., 2., 52., 44.));
+                    }
+                    if masked && matches!(id, 5..=7) {
+                        // The two planes switch masks, leaving a gap through both.
+                        let x = if id == 7 { 36. } else { 0. };
+                        r.clip_alpha(
+                            vec![crate::AlphaMaskPaint {
+                                path: rect(x, 0., 28., 48.),
+                                transform: Transform2D::identity(),
+                                fill: Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+                                opacity: 0.5,
+                                composition: None,
+                            }],
+                            0.,
+                        );
+                    }
+                    if id == 2 {
+                        r.draw_image(
+                            "ordered-band",
+                            0,
+                            &Image {
+                                rgba: vec![210, 70, 45, 184],
+                                pixel_width: 1,
+                                pixel_height: 1,
+                            },
+                            Box2D::new(point(1., 1.), point(63., 47.)),
+                        );
+                    } else {
+                        let (area, color) = match id {
+                            1 => (rect(0., 0., 64., 48.), Color::rgba(0., 0.1, 0.8, 0.6)),
+                            3 => (rect(8., 8., 48., 32.), Color::rgba(0., 1., 0., 1.)),
+                            4 => (rect(8., 8., 48., 32.), Color::rgba(1., 0., 0., 1.)),
+                            5 => (rect(3., 4., 58., 17.), Color::rgba(0., 0., 1., 0.6)),
+                            6 => (rect(6., 9., 46., 14.), Color::rgba(1., 0.3, 0., 0.5)),
+                            7 => (rect(12., 6., 46., 14.), Color::rgba(0., 0.5, 1., 0.5)),
+                            _ => (rect(4., 5., 50., 17.), Color::rgba(1., 1., 0., 0.4)),
+                        };
+                        r.fill_path(area, Fill::Solid(color));
+                    }
+                    r.restore();
+                    r.end_node(id);
+                    r.set_node_depth_plane(
+                        id,
+                        Some(DepthPlane {
+                            coefficients: match id {
+                                1 => [0., 0., if reverse { -50. } else { -64. }],
+                                2 => [0., 0., if reverse { -64. } else { -50. }],
+                                3 if reverse => [-1., 0., 32.],
+                                3 => [1., 0., -32.],
+                                4 => [0., 0., 0.],
+                                5 if crossing => [0.25, 0., 56.],
+                                5 => [0., 0., 50.],
+                                6 | 7 => [0., 0., 64.],
+                                _ => [0., 0., 75.],
+                            },
+                            backface: reverse && matches!(id, 6 | 7),
+                            presentation_layer: 0,
+                        }),
+                    );
+                }
+                #[cfg(feature = "shaders")]
+                if masked {
+                    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+                    static CYAN: ShaderProgram = ShaderProgram {
+                        label: "unmasked band",
+                        passes: &[ShaderPass {
+                            label: "cyan",
+                            source:
+                                "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+                            parameters: &[],
+                            inputs: [ShaderInput::SolidColor([0, 255, 255, 255]); 2],
+                            downsample: 1,
+                        }],
+                    };
+                    let effect = ShaderEffect {
+                        program: &CYAN,
+                        ..identity_filter()
+                    };
+                    // The front band must drop the previous alpha mask before this effect.
+                    let placement = Transform2D::translation(16., 16.);
+                    r.begin_shader_effect(9, 0, &effect, placement, (32., 12.), &[], &[]);
+                    r.end_shader_effect();
+                    r.set_node_depth_plane(
+                        9,
+                        Some(DepthPlane {
+                            coefficients: [0., 0., 75.],
+                            ..Default::default()
+                        }),
+                    );
+                }
+                r.request_screenshot_capture(frame as u32);
+                r.flush_deferred();
+                let mut batch = CommandBatch::default();
+                assert!(r.append_completed_tile(&mut batch));
+                r.submit_command_buffers(batch);
+                r.complete_submitted_work();
+                r.present_deferred_frame();
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+                let image = r.take_screenshot_capture(frame as u32).unwrap();
+                // An uncovered scan line witnesses both sides of the depth crossing.
+                assert_pixel(&image, if reverse { 16 } else { 48 }, 30, [0, 255, 0, 255]);
+                assert_pixel(&image, if reverse { 48 } else { 16 }, 30, [255, 0, 0, 255]);
+                #[cfg(feature = "shaders")]
+                if masked {
+                    assert_pixel(&image, 32, 25, [0, 255, 255, 255]);
+                }
+                let stats = r.take_resource_churn_stats();
+                assert_eq!(stats.opaque_depth_draws, 2);
+                if crossing {
+                    assert!(stats.spatial_clip_fragments > 0);
+                } else {
+                    assert_eq!(stats.spatial_clip_fragments, 0);
+                    assert_eq!(r.spatial_capture_resource_counts().1, 0);
+                    assert_eq!(stats.spatial_fragments, 5);
+                    if !mirror {
+                        assert_eq!(stats.spatial_paint_passes, if split { 5 } else { 2 });
+                    }
+                }
+                frames.push(image.rgba);
+            }
+            frames
+        };
+
+        let poses = [
+            (false, false, false),
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (false, false, true),
+        ];
+        let oracle = render(true, false, &poses);
+        assert_ne!(oracle[0], oracle[1]);
+        assert_ne!(oracle[1], oracle[2]);
+        assert_eq!(oracle[0], oracle[3]);
+        let gap = (12 * 64 + 34) * 4;
+        assert_ne!(&oracle[0][gap..gap + 4], &oracle[4][gap..gap + 4]);
+        // Keep the split direct path as the oracle even when the mirror is
+        // forced to use separate per-segment passes for a shared stencil.
+        for (split, mirror) in [(false, false), (true, true), (false, true)] {
+            let output = render(split, mirror, &poses);
+            for (frame, (actual, expected)) in output.iter().zip(&oracle).enumerate() {
+                let mismatch = actual.iter().zip(expected).position(|(a, b)| a != b);
+                assert_eq!(
+                    mismatch, None,
+                    "msaa={msaa} split={split} mirror={mirror} frame={frame}"
+                );
+            }
+        }
+        let fresh = render(false, false, &[(true, false, false)]);
+        assert!(fresh[0] == oracle[1], "reversal differs from a cold draw");
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }
 
 #[cfg(feature = "3d")]

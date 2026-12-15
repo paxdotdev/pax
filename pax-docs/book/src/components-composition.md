@@ -843,9 +843,11 @@ gesture. This leaves the tile budget unchanged.
 On iPad Safari with WebGPU, a tile just outside the viewport can finish
 its first draw before its content mounts. Late in a `before_exit_ms` hold,
 Pax can use one preparation turn to refresh that empty tile and an
-adjoining tile in the same row. The pair has to fit within the startup
-limit of 3,145,728 optional backing pixels. This adds no separate waiting
-period. Content that mounts later still needs a draw.
+adjoining tile in the same row. During loader exit, spare time after a
+visible frame can finish a missed turn or refresh
+[images that arrived later](scrolling-viewports.md#large-collections-and-practical-checks).
+Each update can cover up to 3,145,728 optional backing pixels across
+both tiles. This adds no separate waiting period.
 
 On iPhone Safari with WebGPU, a page using `before_exit_ms` can refresh
 [one nearby image](scrolling-viewports.md#large-collections-and-practical-checks)

@@ -60,22 +60,7 @@ impl WgpuRenderer<'_> {
                 bands.push((high, vec![id]));
             }
         }
-        if bands.len() < 2
-            || !bands.iter().any(|(_, ids)| {
-                ids.iter().all(|id| {
-                    let node = &self.scene[id];
-                    !node
-                        .clip_stack()
-                        .iter()
-                        .any(|c| matches!(c, ClipReference::Alpha { .. }))
-                        && match node {
-                            RetainedNode::Vector(v) => opaque_vector(&v.buffers),
-                            RetainedNode::Solid(_) => true,
-                            _ => false,
-                        }
-                })
-            })
-        {
+        if bands.len() < 2 || !bands.iter().any(|(_, ids)| self.opaque_band(ids)) {
             return false;
         }
         self.release_spatial_depth_clips();
@@ -83,13 +68,78 @@ impl WgpuRenderer<'_> {
         // separated depth intervals prove global back-to-front order. Mixed
         // bands keep the painter; an opaque band clears and owns hardware depth.
         let count = bands.len();
+        let mut ordered = Vec::new();
         for (index, (_, mut ids)) in bands.into_iter().enumerate() {
+            // An ordered band on a single plane needs no spatial split or
+            // depth test. Draw consecutive such bands in the same color pass.
+            // Never cross a depth clear or reorder coplanar back faces.
+            if self.single_painter_plane(&ids) {
+                self.resource_churn_stats.spatial_fragments += 1;
+                ids.sort_by_key(|id| {
+                    let plane = self.depth_planes.get(id).copied().unwrap_or_default();
+                    (plane.coplanar_order(self.scene[id].z_index() as i64), *id)
+                });
+                ordered.append(&mut ids);
+                continue;
+            }
+            if !ordered.is_empty() {
+                self.draw_surface_fragments(std::iter::once((ordered.as_slice(), None)), false);
+                ordered.clear();
+            }
             ids.sort_by_key(|id| (self.scene[id].z_index(), *id));
             let key = CaptureKey::DepthBand(self.spatial.namespace, *ids.iter().min().unwrap());
             active.insert(key);
             self.draw_capture_scene(key, &ids, active, finish_surface && index + 1 == count);
         }
+        if !ordered.is_empty() {
+            self.draw_surface_fragments(
+                std::iter::once((ordered.as_slice(), None)),
+                finish_surface,
+            );
+        }
         true
+    }
+
+    fn single_painter_plane(&self, ids: &[u32]) -> bool {
+        #[cfg(test)]
+        if self.split_depth_bands {
+            return false;
+        }
+        // Without projected planes, all planar nodes already share one band.
+        // Its ordinary opacity plan keeps captures alive across a fade reversal.
+        if self.depth_planes.is_empty() {
+            return false;
+        }
+        let plane = self.depth_planes.get(&ids[0]).copied().unwrap_or_default();
+        let [a, b, _] = plane.coefficients;
+        a == 0.
+            && b == 0.
+            && ids.iter().all(|id| {
+                !matches!(self.scene[id], RetainedNode::Solid(_))
+                    && self
+                        .depth_planes
+                        .get(id)
+                        .copied()
+                        .unwrap_or_default()
+                        .coefficients
+                        == plane.coefficients
+            })
+            && !self.opaque_band(ids)
+    }
+
+    fn opaque_band(&self, ids: &[u32]) -> bool {
+        ids.iter().all(|id| {
+            let node = &self.scene[id];
+            !node
+                .clip_stack()
+                .iter()
+                .any(|c| matches!(c, ClipReference::Alpha { .. }))
+                && match node {
+                    RetainedNode::Vector(v) => opaque_vector(&v.buffers),
+                    RetainedNode::Solid(_) => true,
+                    _ => false,
+                }
+        })
     }
 
     fn release_spatial_depth_clips(&mut self) {

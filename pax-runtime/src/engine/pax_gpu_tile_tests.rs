@@ -373,6 +373,93 @@ fn loader_image_repaint_requires_a_live_new_binding_on_a_settled_neighbor() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn loader_image_row_rechecks_each_binding_and_the_combined_budget() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    let pair = 2 * 32 * 32;
+    assert!(renderer.begin_render_turn(1, 2));
+    let draw = |renderer: &mut PaxGpuRenderer, color: &[u8]| {
+        let bounds = Rect::new(1., 1., 63., 31.);
+        renderer.load_image("spread", color, 1, 1);
+        assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
+        renderer.draw_image_with_opacity(0, "spread", bounds, 1.);
+        renderer.end_node(0, 1);
+        renderer.retain_layer_submission(0, Rc::clone(&dirty));
+    };
+    draw(renderer, &[0, 0, 255, 255]);
+    assert!(
+        !renderer.submit_loader_image_row(pair),
+        "no visible sibling"
+    );
+    fixture
+        .layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("above", "lease3", 64.));
+    assert!(renderer.submit_initial_row_repaint(pair));
+
+    draw(renderer, &[255, 0, 0, 255]);
+    assert!(!renderer.submit_initial_row_repaint(pair));
+    assert!(renderer.submit_loader_image_row(pair - 1));
+    assert!(
+        renderer.submit_loader_image_repaint(pair),
+        "one half remains"
+    );
+    assert!(!renderer.submit_loader_image_row(pair));
+
+    draw(renderer, &[0, 255, 0, 255]);
+    fixture.layout.borrow_mut().surfaces[1].origin_x += 1.;
+    assert!(renderer.submit_loader_image_row(pair));
+    assert!(!renderer.submit_loader_image_row(pair));
+    fixture.layout.borrow_mut().surfaces[1].origin_x -= 1.;
+    assert!(renderer.submit_loader_image_row(pair), "recheck placement");
+
+    draw(renderer, &[255; 4]);
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            tile.renderer.request_screenshot_capture(94);
+        }
+    });
+    assert!(renderer.submit_loader_image_row(pair));
+    assert!(!renderer.submit_loader_image_row(pair));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            assert!(!tile.deferred_submission && !tile.renderer.pending_image_repaint());
+            assert_scratch_pixel(tile, 94, [255; 4], "new bindings across a row");
+        }
+    });
+
+    // A separate edit on the same row cannot borrow its neighbor's grant.
+    assert!(renderer.begin_render_turn(1, 3));
+    let left = Rect::new(1., 1., 31., 31.);
+    let right = Rect::new(33., 1., 63., 31.);
+    renderer.load_image("badge", &[255, 0, 0, 255], 1, 1);
+    assert!(renderer.begin_node_with_bounds(0, 2, 1, left, 0));
+    renderer.draw_image_with_opacity(0, "badge", left, 1.);
+    renderer.end_node(0, 2);
+    assert!(renderer.begin_node_with_bounds(0, 3, 1, right, 0));
+    renderer.fill(
+        0,
+        right.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::BLACK),
+    );
+    renderer.end_node(0, 3);
+    renderer.retain_layer_submission(0, dirty);
+    assert!(renderer.submit_loader_image_row(pair));
+    assert!(!renderer.submit_loader_image_row(pair));
+    with_target(renderer, |t| {
+        assert!(!t.renderers[0].deferred_submission);
+        assert!(t.renderers[1].deferred_submission);
+    });
+    assert!(renderer.submit_deferred_surface(false));
+    renderer.end_render_turn();
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
     let second = MetalLayer::new();
     let mut fixture = cleared_scratch_pair(&second);

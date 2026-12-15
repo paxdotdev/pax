@@ -401,6 +401,8 @@ pub struct WgpuRenderer<'w> {
     spatial: capture_scene::SpatialComposition,
     #[cfg(all(test, feature = "3d"))]
     pub(crate) force_ordered_spatial: bool,
+    #[cfg(all(test, feature = "3d"))]
+    pub(crate) split_depth_bands: bool,
     #[cfg(feature = "3d")]
     capture_scenes:
         HashMap<crate::render_backend::capture::CaptureKey, capture_scene::SpatialComposition>,
@@ -939,6 +941,8 @@ impl<'w> WgpuRenderer<'w> {
             spatial: Default::default(),
             #[cfg(all(test, feature = "3d"))]
             force_ordered_spatial: false,
+            #[cfg(all(test, feature = "3d"))]
+            split_depth_bands: false,
             #[cfg(feature = "3d")]
             capture_scenes: HashMap::new(),
             source_nodes: HashMap::new(),
