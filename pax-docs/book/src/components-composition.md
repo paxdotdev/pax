@@ -840,6 +840,13 @@ Pax limits each grant to the remaining hold time. On desktop Chrome,
 Pax can also mount more rows along the page's scroll axis before the first
 gesture. This leaves the tile budget unchanged.
 
+On iPad Safari with WebGPU, a tile just outside the viewport can finish
+its first draw before its content mounts. Late in a `before_exit_ms` hold,
+Pax can use one preparation turn to refresh that empty tile and an
+adjoining tile in the same row. The pair has to fit within the startup
+limit of 3,145,728 optional backing pixels. This adds no separate waiting
+period. Content that mounts later still needs a draw.
+
 On desktop Safari with WebGPU, a full grant can also prepare GPU pipelines
 for opaque 3D geometry and shader effects that have already mounted.
 This can reduce a pause when the content first scrolls into view. It draws

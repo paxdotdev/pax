@@ -221,8 +221,66 @@ function webkitDocument() {
 }
 
 const canvasName = element => element.style.webkitMaskImage.match(/-webkit-canvas\(([^)]+)\)/)?.[1];
-const coverage = entries('M0,0L2048,0L2048,2048L0,2048Z');
+// Keep the canvas lifecycle fixtures nonuniform even on a tiny leaf.
+const coverage = entries('M0,0L2048,2048L0,2048Z');
 const released = ({canvas}) => canvas.width === 0 && canvas.height === 0;
+
+test('full translucent layers leave WebKit mask slots free for moving foreground shapes', () => {
+    const doc = webkitDocument();
+    const wash = {path: 'M-10,-20L130,-20L130,90L-10,90Z', clips: ['M0,0L83,0L83,48L0,48Z'], opacity: 0.5};
+    const leaves = Array.from({length: 42}, () => fixture(doc));
+    for (const {handoff, element, requests} of leaves) {
+        handoff.update([wash, {...wash, opacity: 0.25}], 83, 48, 2);
+        assert.equal(element.style.webkitMaskImage, 'linear-gradient(rgba(255,255,255,0.375), rgba(255,255,255,0.375))');
+        assert.equal(element.style.webkitMaskSize, '83px 48px');
+        assert.equal(requests.length, 0);
+    }
+    assert.equal(doc.contexts.size, 0);
+    for (const {handoff, element, requests} of leaves.slice(0, 7)) {
+        handoff.update([wash, ...coverage], 83, 48, 2);
+        assert.ok(canvasName(element));
+        assert.equal(requests.length, 0);
+    }
+    assert.equal(doc.contexts.size, 7);
+    for (const {handoff, element} of leaves.slice(0, 7)) {
+        handoff.update([...coverage, {...wash, opacity: 1}], 83, 48, 2);
+        assert.equal(element.style.webkitMaskImage, 'linear-gradient(rgba(255,255,255,0), rgba(255,255,255,0))');
+    }
+    assert.ok([...doc.contexts.values()].every(released));
+});
+
+test('a scale change rechecks fractional raster edges and cancels a stale bitmap on return', async () => {
+    const {element, handoff, requests} = fixture();
+    handoff.update(entries('M0,0L200,0L200,50L0,50Z'), 199.5, 50, 2);
+    const current = element.style.webkitMaskImage;
+    assert.match(current, /rgba\(255,255,255,0\.5\)/);
+    assert.equal(requests.length, 0);
+    handoff.setPixelRatio(1);
+    assert.equal(requests.length, 1);
+    assert.equal(element.style.webkitMaskImage, current);
+    handoff.setPixelRatio(2);
+    assert.ok(requests[0].disposed);
+    requests[0].resolve();
+    await drain();
+    assert.equal(element.style.webkitMaskImage, current);
+    assert.equal(element.style.webkitMaskSize, '199.5px 50px');
+});
+
+test('a uniform mask cancels an older bitmap and keeps the scroller cutout separate', async () => {
+    const {element, handoff, requests} = fixture();
+    handoff.update(coverage, 100, 50, 1);
+    const wash = entries('M0,0L2048,0L2048,2048L0,2048Z');
+    handoff.update(wash, 100, 50, 1);
+    const current = element.style.webkitMaskImage;
+    assert.match(current, /rgba\(255,255,255,0\.5\)/);
+    assert.ok(requests[0].disposed);
+    requests[0].resolve();
+    await drain();
+    assert.equal(element.style.webkitMaskImage, current);
+    const page = fixture(webkitDocument(), true);
+    page.handoff.update(wash, 100, 50, 1);
+    assert.ok(canvasName(page.element));
+});
 
 test('foreground screenshot keeps the original mask pixels after a WebKit slot is reused', () => {
     const {manager, element} = managerFixture();
@@ -366,7 +424,7 @@ test('a lost WebKit context leaves the previous mask in place until bitmap hando
 });
 
 test('WebKit canvas names and pixels are bounded per document and recover after failure and disposal', () => {
-    for (const [limit, width] of [[16, 10], [6, 512]]) {
+    for (const [limit, width] of [[32, 10], [6, 512]]) {
         const doc = webkitDocument();
         const paint = (owner = doc, w = width) => {
             const leaf = fixture(owner);
@@ -389,7 +447,7 @@ test('WebKit canvas names and pixels are bounded per document and recover after 
         assert.ok(released(doc.contexts.get(names[0])));
         const next = canvasName(paint().element);
         assert.ok(next);
-        if (limit === 16) assert.equal(next, names[0]);
+        if (limit === 32) assert.equal(next, names[0]);
     }
 });
 

@@ -1137,6 +1137,8 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
         if (presentation?.hasPendingFrame) {
             const retained = presentation.hasRetainedFrame;
             nativePool.observeFrameInputs();
+            // Publication itself can apply a scroll command after this sample.
+            const canRepaintReturn = admission?.returnRepaintPending && !presentation.hasQueuedScrollCommands;
             const fence = presentation.pendingFence;
             // Only detached, previously submitted work. Recheck live surface layouts
             // and all publication conditions after any mounting hooks have run.
@@ -1170,6 +1172,12 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             } else {
                 publishedFence = fence;
                 fenceRetry = undefined;
+                // The displayed revision is complete. A return repaint joins
+                // the next ordinary draw and shares its fence and input checks.
+                if (canRepaintReturn && refresh && !fromFence && !ordinaryRenderPending
+                    && !pendingViewportResize && !pendingAsyncInterruptFlush && !presentation.hasPendingFrame) {
+                    admission?.afterPublication();
+                }
                 if (fromFence) paintPending = true;
                 // Chaining visible-only snapshots can starve nearby decoded
                 // images. Give ordinary drawing a turn after publication when

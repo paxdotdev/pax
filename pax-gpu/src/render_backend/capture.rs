@@ -94,6 +94,7 @@ pub(super) struct CaptureDomain {
     globals: GpuGlobals,
     size: (u32, u32),
     stencil: StencilRenderer,
+    uses_surface_color: bool,
 }
 
 impl CachedGroup {
@@ -338,6 +339,20 @@ impl RenderBackend<'_> {
         let height = height
             .next_multiple_of(64)
             .min(self.surface_config.height - y);
+        // Reserve the same samples the subsequent parent clear will use,
+        // including on a newly promoted tile with no resident private samples.
+        if self.share_surface_samples
+            && self.config.reduce_attachment_memory
+            && self.pending_clear
+            && self.source_domain.is_none()
+            && self
+                .retained_surfaces
+                .as_ref()
+                .is_none_or(|s| s.stack.is_empty())
+            && (width, height) == self.surface_size()
+        {
+            self.acquire_surface_samples();
+        }
         if self.retained_surfaces.is_none() {
             self.retained_surfaces = Some(RetainedSurfaces::new(self));
         }
@@ -360,10 +375,21 @@ impl RenderBackend<'_> {
                 )
             });
         std::mem::swap(&mut self.stencil_renderer, &mut stencil);
+        // The first full-surface group can use the parent's samples until
+        // its resolve. The pending parent clear then replaces every sample.
+        // Never lend them to nested groups or across a change of domain.
+        let uses_surface_color = self.config.reduce_attachment_memory
+            && self.pending_clear
+            && self.source_domain.is_none()
+            && surfaces.stack.is_empty()
+            && self.multisampled_target.get().is_some_and(|color| {
+                (color.texture().width(), color.texture().height()) == (width, height)
+            });
         let parent = CaptureDomain {
             globals: self.globals,
             size: (self.surface_config.width, self.surface_config.height),
             stencil,
+            uses_surface_color,
         };
         self.globals.origin[0] += x as f32 / self.globals.dpr[0];
         self.globals.origin[1] += y as f32 / self.globals.dpr[1];
@@ -374,14 +400,7 @@ impl RenderBackend<'_> {
         self.surface_config.width = width;
         self.surface_config.height = height;
         self.stage_bounded_capture_globals(true);
-        self.begin_capture();
-        self.retained_surfaces
-            .as_mut()
-            .unwrap()
-            .stack
-            .last_mut()
-            .unwrap()
-            .parent_domain = Some(parent);
+        self.begin_capture_in_domain(Some(parent));
         true
     }
 
@@ -403,11 +422,16 @@ impl RenderBackend<'_> {
         self.retained_encoder = Some(encoder);
     }
 
+    #[cfg(any(feature = "3d", test))]
     pub(crate) fn begin_capture(&mut self) {
+        self.begin_capture_in_domain(None);
+    }
+
+    fn begin_capture_in_domain(&mut self, mut parent: Option<CaptureDomain>) {
         if self.retained_surfaces.is_none() {
             self.retained_surfaces = Some(RetainedSurfaces::new(self));
         }
-        let scratch = self
+        let mut scratch = self
             .retained_surfaces
             .as_mut()
             .unwrap()
@@ -426,7 +450,7 @@ impl RenderBackend<'_> {
             })
             .unwrap_or_else(|| {
                 if let Some(diagnostics) = &mut self.memory_diagnostics {
-                    diagnostics.scratch_allocations += 1 + u64::from(self.sample_count > 1);
+                    diagnostics.scratch_allocations += 1;
                 }
                 let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("Capture scratch tile"),
@@ -443,23 +467,35 @@ impl RenderBackend<'_> {
                     view_formats: &[],
                 });
                 let view = texture.create_view(&Default::default());
-                let multisampled_target = (self.sample_count > 1).then(|| {
-                    create_multisampled_framebuffer(
-                        &self.device,
-                        &texture,
-                        self.sample_count,
-                        &self.attachment_uses,
-                    )
-                });
                 CaptureTarget {
                     texture,
                     view,
-                    multisampled_target,
+                    multisampled_target: None,
                     initialized: false,
                     parent_domain: None,
                     color_resolve: super::ColorResolve::default(),
                 }
             });
+        if let Some(domain) = &mut parent {
+            // Preserve dedicated samples across an alternating sequence of
+            // first-child and later-sibling captures of the same size.
+            domain.uses_surface_color &= scratch.multisampled_target.is_none();
+            if domain.uses_surface_color {
+                scratch.multisampled_target = self.multisampled_target.take();
+            }
+        }
+        scratch.parent_domain = parent;
+        if self.sample_count > 1 && scratch.multisampled_target.is_none() {
+            if let Some(diagnostics) = &mut self.memory_diagnostics {
+                diagnostics.scratch_allocations += 1;
+            }
+            scratch.multisampled_target = Some(create_multisampled_framebuffer(
+                &self.device,
+                &scratch.texture,
+                self.sample_count,
+                &self.attachment_uses,
+            ));
+        }
         self.retained_surfaces.as_mut().unwrap().stack.push(scratch);
         let load = self.take_color_load_op();
         let view = self.current_color_write_view();
@@ -635,6 +671,14 @@ impl RenderBackend<'_> {
         );
         scratch.initialized = false;
         let parent = scratch.parent_domain.take();
+        if parent
+            .as_ref()
+            .is_some_and(|domain| domain.uses_surface_color)
+        {
+            debug_assert!(self.pending_clear && surfaces.stack.is_empty());
+            debug_assert!(self.multisampled_target.get().is_none());
+            self.multisampled_target = scratch.multisampled_target.take().unwrap().into();
+        }
         surfaces.scratch.push(scratch);
         self.retained_encoder = Some(encoder);
         if let Some(mut parent) = parent {
@@ -749,6 +793,17 @@ impl RenderBackend<'_> {
 impl RenderBackend<'_> {
     pub(crate) fn has_capture_resources_for_test(&self) -> bool {
         self.retained_surfaces.is_some()
+    }
+
+    pub(crate) fn capture_attachments_for_test(&self) -> (bool, bool) {
+        let surfaces = self.retained_surfaces.as_ref().unwrap();
+        (
+            surfaces
+                .scratch
+                .iter()
+                .any(|s| s.multisampled_target.is_some()),
+            surfaces.stencils.iter().any(|(_, s)| s.has_attachment()),
+        )
     }
 
     pub(crate) fn capture_scratch_sizes_for_test(&self) -> Vec<[u32; 2]> {

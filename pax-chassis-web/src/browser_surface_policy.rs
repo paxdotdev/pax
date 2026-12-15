@@ -45,7 +45,12 @@ impl WebSurfacePolicy {
         // same density and pixel budget as a square. Device limits still bind.
         let limit = f64::from(self.max_surface_dimension(layer));
         let target = policy.target_tile_backing_dimension;
-        policy.max_tile_backing_area.get_or_insert(target * target);
+        let area = policy.max_tile_backing_area.get_or_insert(target * target);
+        // Bound a 4x MSAA color and stencil pair to 64 MiB on iPad.
+        // Keep the device scale and the visible surface count policy.
+        if layer > 0 && self.browser.ipad_safari_webgpu() {
+            *area = area.min(MOBILE_TILE_PIXELS);
+        }
         for axis in [
             &mut policy.max_tile_backing_width,
             &mut policy.max_tile_backing_height,
@@ -63,8 +68,8 @@ impl WebSurfacePolicy {
 
 const NESTED_SURFACE_DIMENSION_CAP: u32 = 2048;
 // Smaller preparation units bound backing and effect work without resampling
-// visible phone content. The independent per-axis cap still applies.
-const PHONE_TILE_PIXELS: f64 = 2.0 * 1024.0 * 1024.0;
+// visible mobile content. The independent per-axis cap still applies.
+const MOBILE_TILE_PIXELS: f64 = 2.0 * 1024.0 * 1024.0;
 const CPU_TARGET_TILE_BACKING_DIMENSION: f64 = 2048.0;
 const CPU_TOTAL_CANVAS_BUDGET: usize = 56;
 const CPU_PREWARM_VIEWPORT_PAD_X_MULTIPLIER: f64 = 2.0;
@@ -228,6 +233,10 @@ impl BrowserSurfacePolicy {
         self.mac_safari && !self.use_cpu_fallback
     }
 
+    pub(crate) fn ipad_safari_webgpu(self) -> bool {
+        self.ipad_safari && !self.use_cpu_fallback
+    }
+
     pub(crate) fn prefer_canvas_snapshots(self) -> bool {
         !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari)
     }
@@ -282,7 +291,7 @@ impl BrowserSurfacePolicy {
             policy.max_tile_backing_height = Some(surface_dimension_cap as f64);
             policy.max_tile_backing_area = Some((surface_dimension_cap as f64).powi(2));
             if self.limit_speculation() {
-                policy.max_tile_backing_area = Some(PHONE_TILE_PIXELS);
+                policy.max_tile_backing_area = Some(MOBILE_TILE_PIXELS);
             }
         }
         policy
@@ -384,7 +393,7 @@ mod tests {
                 IOS_SAFARI_USER_AGENT,
                 true,
                 Some(2048.0),
-                Some(PHONE_TILE_PIXELS),
+                Some(MOBILE_TILE_PIXELS),
             ),
             (DESKTOP_USER_AGENT, false, None, None),
         ] {
@@ -575,7 +584,7 @@ mod tests {
             policy.effective_max_surface_dimension(1, u32::MAX),
             NESTED_SURFACE_DIMENSION_CAP
         );
-        assert_eq!(tiling.max_tile_backing_area, Some(PHONE_TILE_PIXELS));
+        assert_eq!(tiling.max_tile_backing_area, Some(MOBILE_TILE_PIXELS));
         assert_eq!(tiling.max_surfaces_per_layer, None);
         for mut cpu in [
             policy,
@@ -641,10 +650,27 @@ mod tests {
             assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).retain_startup_layers());
             assert!(!gpu.limit_speculation());
             assert!(gpu.allow_multisampling());
+            assert!(gpu.ipad_safari_webgpu());
+            assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).ipad_safari_webgpu());
             assert_eq!(gpu.idle_surface_scratch_budget(), Some(512 * 1024 * 1024));
             assert_eq!(gpu.effective_max_surface_dimension(1, 8192), 2048);
+            let web = WebSurfacePolicy::new(gpu);
+            let tiling = gpu.scroller_tiling_policy();
+            assert_eq!(
+                web.prepared_tiling_policy(0, tiling).max_tile_backing_area,
+                Some(2048. * 2048.)
+            );
+            let nested = web.prepared_tiling_policy(1, tiling);
+            assert_eq!(nested.max_tile_backing_area, Some(MOBILE_TILE_PIXELS));
+            assert_eq!(nested.max_tile_backing_width, Some(2048.));
+            assert_eq!(nested.max_tile_backing_height, Some(2048.));
             assert!(BrowserSurfacePolicy::for_navigator(ua, 5, false).use_cpu_fallback());
         }
+        assert!(!BrowserSurfacePolicy::for_navigator(DESKTOP, 0, true).ipad_safari_webgpu());
+        assert!(
+            !BrowserSurfacePolicy::for_navigator(IOS_SAFARI_USER_AGENT, 5, true)
+                .ipad_safari_webgpu()
+        );
         assert_eq!(
             BrowserSurfacePolicy::for_navigator(DESKTOP, 0, true).surface_dimension_cap,
             None

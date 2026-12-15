@@ -278,6 +278,15 @@ impl PaxEngine {
         true
     }
 
+    /// Give one returning tile a spare submission after visible publication.
+    #[doc(hidden)]
+    pub fn submit_return_repaint(&self, rcs: &mut dyn RenderContext) -> bool {
+        let Ok(turn) = RenderTurn::begin(rcs, &self.runtime_context) else {
+            return false;
+        };
+        turn.context.visible_submissions_drained() && turn.context.submit_return_repaint()
+    }
+
     // One ordinary preparation opportunity may complete one job. Recheck the
     // installed ranks even when a selected lease is still waiting on its GPU
     // target, so it cannot strand other runnable preparation.
@@ -301,6 +310,16 @@ impl PaxEngine {
                 LoaderRepaint::Disabled => false,
                 LoaderRepaint::Any => rcs.submit_deferred_surface(false),
                 LoaderRepaint::OffscreenLead => rcs.submit_offscreen_lead_repaint(),
+                LoaderRepaint::InitialRow {
+                    max_pixels,
+                    latest_start_ms,
+                } => {
+                    let submitted = !state.initial_row_repainted
+                        && now_ms() < f64::from(latest_start_ms)
+                        && rcs.submit_initial_row_repaint(max_pixels);
+                    state.initial_row_repainted |= submitted;
+                    submitted
+                }
             }
         {
             state.loader_repainted = true;

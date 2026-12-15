@@ -268,6 +268,75 @@ test('drawing needs recent intent and motion on the same revealed desktop scroll
     }
 });
 
+test('a measured scroll pause can fund one return repaint after reveal, including after mounting', () => {
+    const module = {exports: {}}, grants = [], window = new EventTarget(), document = {hidden: false};
+    let now = 0, busy = false, startupInput = false, submitted = false;
+    const sharedWorkBudget = {remaining: 4, run(cap, work) { grants.push([now, cap]); return work(cap); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document, window, AbortController,
+        navigator: {scheduling: {isInputPending: () => busy}},
+    });
+    const chassis = {
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        admission_can_continue: () => false, background_counts: () => [0, 0, 0, 0],
+        service_background_mounts: () => false, startup_input_pending: () => startupInput,
+        supports_return_repaint: () => true, submit_return_repaint: () => submitted,
+    };
+    const create = overrides => new module.exports.BackgroundAdmission({...chassis, ...overrides}, new EventTarget(), () => {});
+    for (const overrides of [{supports_return_repaint: undefined}, {supports_return_repaint: () => false},
+        {submit_return_repaint: undefined}]) {
+        const inactive = create(overrides);
+        assert.equal(inactive.observeScrollMotion, undefined);
+        inactive.dispose();
+    }
+    const host = create();
+    const publish = at => {now = at; host.afterPublication();};
+    const move = (dy = 4) => host.observeScrollMotion(7, 0, dy);
+    host.begin();
+    move();
+    host.enableInput();
+    move(0);
+    publish(300);
+    assert.equal(host.returnRepaintPending, false, 'loader offsets and unchanged samples earn nothing');
+    move();
+    publish(549);
+    move(-8);
+    publish(798);
+    sharedWorkBudget.remaining = 0.99; publish(799);
+    sharedWorkBudget.remaining = 1;
+    busy = true; publish(800); busy = false;
+    startupInput = true; publish(801); startupInput = false;
+    assert.deepEqual(grants, [], 'new motion, input and insufficient allowance defer the attempt');
+    publish(802);
+    submitted = true;
+    publish(803);
+    publish(900);
+    assert.deepEqual(grants, [[802, 1], [803, 1]], 'a refusal can retry, a submission spends the pause');
+
+    host.afterTick(0);
+    assert.equal(host.finishIf(() => true), true);
+    move(); publish(2100);
+    assert.equal(host.returnRepaintPending, false, 'the upper end of the pause window expires');
+    for (const type of ['resize', 'touchstart', 'keydown', 'visibilitychange']) {
+        move();
+        window.dispatchEvent(new Event(type));
+        publish(now + 250);
+    }
+    document.hidden = true;
+    move(); publish(now + 250);
+    document.hidden = false;
+    assert.equal(grants.length, 2);
+    move();
+    window.dispatchEvent(new Event('scroll'));
+    publish(now + 250);
+    assert.deepEqual(grants[2], [3600, 1], 'a trailing native event does not lose a measured return');
+    move();
+    host.dispose();
+    publish(now + 250);
+    assert.equal(grants.length, 3);
+});
+
 test('a nested gesture preserves its target and can wake a consuming ancestor', () => {
     const module = {exports: {}}, root = new EventTarget(), intents = [];
     const document = {scrollingElement: {scrollTop: 900, scrollHeight: 3000, clientHeight: 600}};
@@ -370,7 +439,11 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
     const admission = new module.exports.BackgroundAdmission({
         prepare_background_mounting() {}, begin_background_mounting: () => true,
         admission_can_continue: () => legal, can_prepare_incoming_surface: () => incoming,
-        begin_loader_preparation() { starts++; return limit; },
+        begin_loader_preparation(remaining) {
+            assert.equal(remaining, 50, 'the first eligible grant carries the remaining hold time');
+            starts++;
+            return limit;
+        },
         service_loader_mounts(n, nearbyOnly, beforeExit) { grants.push([n, nearbyOnly, beforeExit]); return nearby; },
     }, new EventTarget(), () => {});
     const prepare = epoch => { admission.frame(epoch, now); admission.prepareLoaderFrame(); };

@@ -56,6 +56,31 @@ function intersect(a: MaskBounds, b: MaskBounds): MaskBounds {
         right: Math.min(a.right, b.right), bottom: Math.min(a.bottom, b.bottom)};
 }
 
+// Full rectangular washes leave a constant fraction of the native content
+// visible. Prove coverage for each path and clip before combining their alpha.
+export function uniformNativeMaskAlpha(request: MaskRasterRequest): number | undefined {
+    const {width, height, scale} = request;
+    if (!(width > 0 && height > 0 && scale > 0)
+        || !Number.isSafeInteger(width * scale) || !Number.isSafeInteger(height * scale)) return;
+    const covers = (path: string) => {
+        const box = nativeMaskRectangle(path);
+        return box && box.left <= 0 && box.top <= 0 && box.right >= width && box.bottom >= height;
+    };
+    let alpha: number | undefined = 1;
+    for (const entry of request.entries) {
+        const opacity = maskOpacity(entry.opacity);
+        if (!opacity || (alpha === undefined && opacity < 1)) continue;
+        if (!covers(entry.path) || !entry.clips.every(covers)) {
+            alpha = undefined;
+            continue;
+        }
+        // An opaque foreground fully covers even a nonuniform contribution.
+        if (opacity === 1) return 0;
+        if (alpha !== undefined) alpha *= 1 - opacity;
+    }
+    return alpha;
+}
+
 // One opaque rectangle may subsume other occluders (e.g. a panel's lettering).
 // Interior contributors cannot change its coverage. Leave an AA-sized margin
 // so overlapping edges cannot strengthen fractional coverage at the boundary.

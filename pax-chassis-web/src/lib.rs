@@ -247,6 +247,8 @@ pub(crate) fn read_dev_console_entries_json(since_seq: Option<u64>, limit: usize
 }
 
 const DEFAULT_LOADER_GRANT_MS: f64 = 15.;
+// One full-width row on a 2x tablet, including the shorter edge tile.
+const TABLET_PREPARATION_PIXELS: u64 = 3 * 1024 * 1024;
 
 #[wasm_bindgen]
 pub struct PaxChassisWeb {
@@ -273,6 +275,7 @@ pub struct PaxChassisWeb {
     native_scroller_positions: HashMap<u32, (f64, f64)>,
     synthetic_scroll_gesture: Option<SyntheticScrollGesture>,
     startup_hold_input: bool,
+    loader_repaint_window: Option<(Instant, f64)>,
     startup_input:
         std::collections::VecDeque<(StartupEvent, pax_runtime::engine::startup::StartupInput)>,
     #[cfg(feature = "designtime")]
@@ -523,6 +526,7 @@ impl PaxChassisWeb {
             native_scroller_positions: HashMap::new(),
             synthetic_scroll_gesture: None,
             startup_hold_input: yield_mount,
+            loader_repaint_window: None,
             startup_input: Default::default(),
             userland_definition_to_instance_traverser,
             designtime_manager,
@@ -616,6 +620,7 @@ impl PaxChassisWeb {
             native_scroller_positions: HashMap::new(),
             synthetic_scroll_gesture: None,
             startup_hold_input: yield_mount,
+            loader_repaint_window: None,
             startup_input: Default::default(),
         }
     }
@@ -1864,6 +1869,22 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn supports_return_repaint(&self) -> bool {
+        self.surface_policy.browser.ipad_safari_webgpu()
+    }
+
+    #[doc(hidden)]
+    pub fn submit_return_repaint(&mut self) -> bool {
+        self.supports_return_repaint()
+            && !self.startup_hold_input
+            && !self.installed_surfaces.borrow().updating
+            && self
+                .engine
+                .borrow()
+                .submit_return_repaint(self.render_context.as_mut())
+    }
+
+    #[doc(hidden)]
     pub fn set_displayed_scroll_reader(&mut self, reader: js_sys::Function) {
         self.displayed_scrolls = Some(reader);
     }
@@ -2004,7 +2025,25 @@ impl PaxChassisWeb {
             .set_yield_after_visible_replay(self.surface_policy.browser.iphone_safari_webgpu());
         self.render_work.set_loader_repaint(
             if self.startup_hold_input && !plan.updating && slice_ms >= 1.0 {
-                self.surface_policy.browser.loader_repaint()
+                // Newly mounted content lands over several ticks. Spend one
+                // preparation opportunity in the final third of the authored
+                // hold, without extending the deadline or running a new timer.
+                if let Some(latest_start_ms) =
+                    self.loader_repaint_window.and_then(|(began, duration)| {
+                        let elapsed = start.duration_since(began).as_secs_f64() * 1000.;
+                        // Leave at least one normal grant for the indivisible submit.
+                        (elapsed >= duration * 2. / 3.
+                            && duration - elapsed > DEFAULT_LOADER_GRANT_MS)
+                            .then_some((duration - elapsed - DEFAULT_LOADER_GRANT_MS) as u32)
+                    })
+                {
+                    pax_runtime::engine::surface_work::LoaderRepaint::InitialRow {
+                        max_pixels: TABLET_PREPARATION_PIXELS,
+                        latest_start_ms,
+                    }
+                } else {
+                    self.surface_policy.browser.loader_repaint()
+                }
             } else {
                 Default::default()
             },
@@ -2113,6 +2152,7 @@ impl PaxChassisWeb {
                 .runtime_context
                 .collect_loader_pipelines(false);
         }
+        self.loader_repaint_window = None;
         self.startup_hold_input = false;
     }
 
@@ -2165,7 +2205,13 @@ impl PaxChassisWeb {
     // Called on the first eligible grant of an explicit before-exit hold.
     // Return the per-grant limit in milliseconds. The host owns the deadline.
     #[doc(hidden)]
-    pub fn begin_loader_preparation(&self) -> f64 {
+    pub fn begin_loader_preparation(&mut self, remaining_ms: f64) -> f64 {
+        if self.surface_policy.browser.ipad_safari_webgpu()
+            && remaining_ms.is_finite()
+            && remaining_ms > 0.
+        {
+            self.loader_repaint_window = Some((Instant::now(), remaining_ms));
+        }
         if self.surface_policy.browser.desktop_chrome_webgpu() {
             self.engine.borrow().extend_loader_mount_lead();
             40.
@@ -2355,6 +2401,11 @@ impl PaxChassisWeb {
         self.surface_density
             .borrow_mut()
             .retain(&snapshot.layers.iter().copied().collect());
+        if self.surface_policy.browser.ipad_safari_webgpu() {
+            if let Some(resources) = &mut snapshot.resources {
+                resources.optional_pixel_limit = Some(TABLET_PREPARATION_PIXELS);
+            }
+        }
         let mut decision = surface_scheduling::schedule(
             snapshot,
             &mut self.surface_activity.borrow_mut(),

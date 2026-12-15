@@ -3,7 +3,9 @@ import type {MaskRasterRequest} from './native-mask-raster';
 
 // WebKit retains each named CSS canvas for the document's lifetime. Reuse
 // names and clear the actual backing when the corresponding leaf retires.
-const slots = 16;
+// Small moving labels need a spare name while their previous coverage is
+// still visible. Keep the backing limit independent of the number of names.
+const slots = 32;
 const maxCropPixels = 768 * 1024;
 const maxLivePixels = 3 * 1024 * 1024;
 type CanvasDocument = Document & {

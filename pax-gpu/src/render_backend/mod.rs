@@ -113,7 +113,7 @@ mod color_resolve;
 use color_resolve::ColorResolve;
 mod frame_pacing;
 pub use attachments::CommandBatch;
-use attachments::{Attachment, AttachmentUses};
+use attachments::{Attachment, AttachmentUses, SurfaceSampleCache, SurfaceSamples};
 pub use frame_pacing::RenderFrame;
 pub mod data;
 mod gpu_resources;
@@ -223,6 +223,13 @@ struct VectorPipelineKey {
     sample_count: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum VectorPass {
+    ColorOnly,
+    Stencil,
+    DepthStencil,
+}
+
 /// GPU device, pipelines, and a weak index of resident image textures shared by sibling surfaces.
 pub struct GpuContext {
     // Keep the instance alive even for integrations that only create offscreen targets.
@@ -244,10 +251,12 @@ pub struct GpuContext {
     alpha_mask_layout: BindGroupLayout,
     mesh_paint_layout: BindGroupLayout,
     transform_layout: BindGroupLayout,
-    vector_pipelines:
-        RefCell<HashMap<(VectorPipelineKey, VectorUniformCapacity, bool), Rc<RenderPipeline>>>,
+    vector_pipelines: RefCell<
+        HashMap<(VectorPipelineKey, VectorUniformCapacity, VectorPass), Rc<RenderPipeline>>,
+    >,
     texture_pipelines: RefCell<HashMap<VectorPipelineKey, TexturePipelineResources>>,
     image_textures: RefCell<ImageTextureCache>,
+    surface_samples: SurfaceSampleCache,
     stencil_pipelines: RefCell<HashMap<VectorPipelineKey, StencilPipelineResources>>,
     capture_pipelines: RefCell<HashMap<VectorPipelineKey, Rc<capture::PipelineResources>>>,
     #[cfg(feature = "shaders")]
@@ -361,11 +370,16 @@ mod memory_diagnostic_tests {
 // allocator capacity, and compositor-owned surfaces. Our render targets have one mip.
 fn texture_storage_bytes(size: wgpu::Extent3d, samples: u32, format: TextureFormat) -> u64 {
     let (bw, bh) = format.block_dimensions();
+    let bytes = match format {
+        // Nominal packed storage. The combined aspect has no copy block size.
+        TextureFormat::Depth24PlusStencil8 => 4,
+        _ => format.block_copy_size(None).unwrap_or(0),
+    };
     u64::from(size.width.div_ceil(bw))
         .saturating_mul(u64::from(size.height.div_ceil(bh)))
         .saturating_mul(u64::from(size.depth_or_array_layers))
         .saturating_mul(u64::from(samples))
-        .saturating_mul(u64::from(format.block_copy_size(None).unwrap_or(0)))
+        .saturating_mul(u64::from(bytes))
 }
 
 impl TextureMemory {
@@ -508,6 +522,7 @@ impl GpuContext {
             vector_pipelines: RefCell::new(HashMap::new()),
             texture_pipelines: RefCell::new(HashMap::new()),
             image_textures: RefCell::new(image_textures),
+            surface_samples: SurfaceSampleCache::default(),
             stencil_pipelines: RefCell::new(HashMap::new()),
             capture_pipelines: RefCell::new(HashMap::new()),
             #[cfg(feature = "shaders")]
@@ -534,15 +549,15 @@ impl GpuContext {
         sample_count: u32,
         capacity: VectorUniformCapacity,
     ) -> Rc<RenderPipeline> {
-        self.vector_pipeline_with_depth(format, sample_count, capacity, false)
+        self.vector_pipeline_for_pass(format, sample_count, capacity, VectorPass::Stencil)
     }
 
-    fn vector_pipeline_with_depth(
+    fn vector_pipeline_for_pass(
         &self,
         format: TextureFormat,
         sample_count: u32,
         capacity: VectorUniformCapacity,
-        depth: bool,
+        pass: VectorPass,
     ) -> Rc<RenderPipeline> {
         let key = (
             VectorPipelineKey {
@@ -550,7 +565,7 @@ impl GpuContext {
                 sample_count,
             },
             capacity,
-            depth,
+            pass,
         );
         if let Some(pipeline) = self.vector_pipelines.borrow().get(&key) {
             return Rc::clone(pipeline);
@@ -558,7 +573,7 @@ impl GpuContext {
 
         let layout = &self.primitive_bind_group_layout;
         #[cfg(feature = "3d")]
-        let layout = if depth {
+        let layout = if pass == VectorPass::DepthStencil {
             &self.opaque_primitive_layout
         } else {
             layout
@@ -572,7 +587,7 @@ impl GpuContext {
             &self.mesh_paint_layout,
             &self.transform_layout,
             capacity,
-            depth,
+            pass,
         ));
         self.vector_pipelines
             .borrow_mut()
@@ -784,6 +799,7 @@ pub struct RenderConfig {
     pub initial_dpr: [f32; 2],
     prefer_browser_premultiplied_alpha: bool,
     multisampling: bool,
+    reduce_attachment_memory: bool,
 }
 
 pub(crate) const MAX_BATCH_PRIMITIVES: usize = 512;
@@ -848,6 +864,7 @@ impl RenderConfig {
             initial_dpr: dpr,
             prefer_browser_premultiplied_alpha: false,
             multisampling: true,
+            reduce_attachment_memory: false,
         }
     }
 
@@ -865,6 +882,14 @@ impl RenderConfig {
     /// on memory-constrained hosts to use one sample per pixel, including captures.
     pub fn with_multisampling(mut self, enabled: bool) -> Self {
         self.multisampling = enabled;
+        self
+    }
+
+    /// Defer stencil for unclipped vectors and reuse color samples on full-size
+    /// captures. The additional color-only pipeline is compiled on first use.
+    #[doc(hidden)]
+    pub fn with_reduced_attachment_memory(mut self, enabled: bool) -> Self {
+        self.reduce_attachment_memory = enabled;
         self
     }
 }
@@ -961,6 +986,8 @@ pub struct RenderBackend<'w> {
     surface_config: SurfaceConfiguration,
     max_surface_dimension: u32,
     pipeline: Rc<RenderPipeline>,
+    compact_color_pipeline: OnceCell<Rc<RenderPipeline>>,
+    full_color_pipeline: OnceCell<Rc<RenderPipeline>>,
     bind_group: BindGroup,
 
     //buffers
@@ -991,10 +1018,13 @@ pub struct RenderBackend<'w> {
     pub(crate) source_domain_entries: u64,
     pub(crate) alpha_masks: alpha_mask::AlphaMasks,
     multisampled_target: OnceCell<Attachment>,
+    share_surface_samples: bool,
+    shared_samples: Option<SurfaceSamples>,
     sample_count: u32,
     clear_color: wgpu::Color,
     active_frame: Option<ActiveFrame>,
     pub(crate) output_revision: u64,
+    pub(crate) last_output_clear: bool,
     capture_target: Option<CaptureTarget>,
     #[cfg(feature = "shaders")]
     effects: Option<effects::Effects>,
@@ -1051,11 +1081,10 @@ struct ActiveFrame {
     texture: Texture,
     surface: Option<SurfaceTexture>,
     color_resolve: ColorResolve,
-    #[cfg(any(test, target_arch = "wasm32"))]
     transparent_clear: Cell<bool>,
 }
 
-/// Outcome of releasing a retained tile's private rendering attachments.
+/// Outcome of releasing a retained tile's rendering attachments.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[must_use]
 pub enum SurfaceScratchRelease {
@@ -2002,6 +2031,8 @@ impl<'w> RenderBackend<'w> {
             max_surface_dimension,
             bind_group,
             pipeline,
+            compact_color_pipeline: OnceCell::new(),
+            full_color_pipeline: OnceCell::new(),
             vertex_buffer,
             index_buffer,
             primitive_buffer,
@@ -2016,10 +2047,13 @@ impl<'w> RenderBackend<'w> {
             globals,
             index_count: 0,
             multisampled_target: OnceCell::new(),
+            share_surface_samples: false,
+            shared_samples: None,
             sample_count,
             clear_color: surface_clear_color(alpha_mode),
             active_frame: None,
             output_revision: 0,
+            last_output_clear: false,
             capture_target: None,
             #[cfg(feature = "shaders")]
             effects: None,
@@ -2072,8 +2106,9 @@ impl<'w> RenderBackend<'w> {
         mesh_paint_layout: &BindGroupLayout,
         transform_layout: &BindGroupLayout,
         capacity: VectorUniformCapacity,
-        depth: bool,
+        pass: VectorPass,
     ) -> RenderPipeline {
+        let depth = pass == VectorPass::DepthStencil;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Shader"),
             source: wgpu::ShaderSource::Wgsl(
@@ -2120,7 +2155,7 @@ impl<'w> RenderBackend<'w> {
                 unclipped_depth: false,
                 conservative: false,
             },
-            depth_stencil: Some(wgpu::DepthStencilState {
+            depth_stencil: (pass != VectorPass::ColorOnly).then_some(wgpu::DepthStencilState {
                 format: crate::render_backend::STENCIL_FORMAT,
                 depth_write_enabled: depth,
                 depth_compare: if depth {
@@ -2172,12 +2207,92 @@ impl<'w> RenderBackend<'w> {
         (self.surface_config.width, self.surface_config.height)
     }
 
-    pub(crate) fn surface_scratch_bytes(&self) -> u64 {
-        let color = self.multisampled_target.get().map_or(0, |view| {
+    fn surface_color_bytes(&self) -> u64 {
+        if let Some(samples) = &self.shared_samples {
+            samples.resident_bytes()
+        } else if let Some(view) = self.multisampled_target.get() {
             let texture = view.texture();
             texture_storage_bytes(texture.size(), texture.sample_count(), texture.format())
+        } else {
+            0
+        }
+    }
+
+    pub(crate) fn surface_scratch_bytes(&self) -> u64 {
+        self.surface_color_bytes() + self.stencil_renderer.attachment_bytes()
+    }
+
+    pub(crate) fn exclusive_surface_scratch_bytes(&self) -> u64 {
+        let color = if self
+            .shared_samples
+            .as_ref()
+            .is_some_and(SurfaceSamples::has_other_owners)
+        {
+            0
+        } else {
+            self.surface_color_bytes()
+        };
+        color + self.stencil_renderer.exclusive_attachment_bytes()
+    }
+
+    pub(crate) fn enable_shared_surface_samples(&mut self) {
+        self.share_surface_samples = self.sample_count > 1;
+    }
+
+    // Only a complete clear can consume samples left by a different surface.
+    // Keep concurrent drawables private until ordinary scratch release, avoiding
+    // a fresh allocation every frame for repeatedly overlapping submissions.
+    fn acquire_surface_samples(&mut self) {
+        if !self.share_surface_samples || self.multisampled_target.get().is_some() {
+            return;
+        }
+        debug_assert!(self.pending_clear && self.source_domain.is_none());
+        self.ensure_active_frame();
+        let texture = &self.active_frame.as_ref().unwrap().texture;
+        let key = (
+            texture.width(),
+            texture.height(),
+            texture.format(),
+            self.sample_count,
+        );
+        self.shared_samples = SurfaceSamples::acquire(
+            &self.context.surface_samples,
+            key,
+            &self.attachment_uses,
+            || {
+                create_multisampled_framebuffer(
+                    &self.device,
+                    texture,
+                    self.sample_count,
+                    &self.attachment_uses,
+                )
+            },
+        )
+        .map(|(samples, color)| {
+            self.multisampled_target = color.into();
+            samples
         });
-        color + self.stencil_renderer.attachment_bytes()
+    }
+
+    // Only a full retained surface redraw can initialize a borrowed stencil.
+    // Captures, mirrors and later passes keep their existing clip state.
+    fn retained_stencil_load_op(&mut self) -> wgpu::LoadOp<u32> {
+        if self.share_surface_samples
+            && self.pending_clear
+            && self.source_domain.is_none()
+            && self
+                .retained_surfaces
+                .as_ref()
+                .is_none_or(|s| s.stack.is_empty())
+            && !self.should_render_capture_target()
+            && self
+                .stencil_renderer
+                .borrow_samples(&self.context.surface_samples)
+        {
+            wgpu::LoadOp::Clear(0)
+        } else {
+            wgpu::LoadOp::Load
+        }
     }
 
     pub(crate) fn try_release_surface_scratch(&mut self) -> SurfaceScratchRelease {
@@ -2198,8 +2313,9 @@ impl<'w> RenderBackend<'w> {
         // dirty flush replays all retained nodes from a clear. Low-level partial
         // draws can load previous samples and must keep their attachments.
         let color = self.multisampled_target.take().is_some();
+        let shared = self.shared_samples.take().is_some();
         let stencil = self.stencil_renderer.release_attachment();
-        if color || stencil {
+        if color || shared || stencil {
             SurfaceScratchRelease::Released
         } else {
             SurfaceScratchRelease::AlreadyReleased
@@ -2252,6 +2368,7 @@ impl<'w> RenderBackend<'w> {
         self.stencil_renderer.resize(&self.device, width, height);
         self.target.configure(&self.device, &self.surface_config);
         self.multisampled_target.take();
+        self.shared_samples.take();
     }
 
     /// Update logical viewport uniforms without reallocating the surface.
@@ -2302,6 +2419,37 @@ impl<'w> RenderBackend<'w> {
         self.finish_retained_encoding();
         self.attachment_uses
             .take(std::mem::take(&mut self.pending_command_buffers))
+    }
+
+    // Only the retained tile loop can promise there is no further partial paint.
+    // The ordered batch now owns the writes and resolve. The drawable stays private
+    // and unpresented, and the slot stays resident for the next full clear.
+    pub(crate) fn release_resolved_surface_samples(&mut self) {
+        if self.share_surface_samples
+            && !self.pending_clear
+            && self.source_domain.is_none()
+            && self
+                .retained_surfaces
+                .as_ref()
+                .is_none_or(|s| s.stack.is_empty())
+            && self
+                .active_frame
+                .as_ref()
+                .is_some_and(|frame| !frame.color_resolve.needs_resolve())
+        {
+            self.finish_shared_surface_samples();
+        }
+    }
+
+    fn finish_shared_surface_samples(&mut self) {
+        self.stencil_renderer.finish_shared_samples();
+        if self
+            .shared_samples
+            .as_mut()
+            .is_some_and(SurfaceSamples::finish)
+        {
+            self.multisampled_target.take();
+        }
     }
 
     pub(crate) fn has_pending_submission_cleanup(&self) -> bool {
@@ -2497,6 +2645,23 @@ impl<'w> RenderBackend<'w> {
             layout,
             entries: &entries,
             label: Some("retained_bind_group"),
+        })
+    }
+
+    // Surface format and sample count stay fixed across resizes. Cache one
+    // handle per tier here to avoid a context lookup for each vector draw.
+    fn color_vector_pipeline(&self, capacity: VectorUniformCapacity) -> &RenderPipeline {
+        let slot = match capacity {
+            VectorUniformCapacity::Compact => &self.compact_color_pipeline,
+            VectorUniformCapacity::Full => &self.full_color_pipeline,
+        };
+        slot.get_or_init(|| {
+            self.context.vector_pipeline_for_pass(
+                self.surface_config.format,
+                self.sample_count,
+                capacity,
+                VectorPass::ColorOnly,
+            )
         })
     }
 
@@ -3111,6 +3276,25 @@ impl<'w> RenderBackend<'w> {
         });
         #[cfg(not(feature = "3d"))]
         let solid_depth = false;
+        // A fresh stencil contains zero everywhere. Defer its allocation until a
+        // clip or another pipeline needs it, including inside bounded captures.
+        let color_only = self.config.reduce_attachment_memory
+            && !self.stencil_renderer.has_attachment()
+            && self.stencil_renderer.clip_depth() == 0
+            && !self.should_render_capture_target()
+            && syncs.iter().all(stencil::PreparedStencilSync::is_empty)
+            && runs.iter().all(|run| {
+                run.stencil_index == 0
+                    && run
+                        .draws
+                        .iter()
+                        .all(|d| matches!(d, RetainedDraw::Vector(_)))
+            });
+        let stencil_load = if color_only || solid_depth {
+            wgpu::LoadOp::Load
+        } else {
+            self.retained_stencil_load_op()
+        };
         let load_op = self.take_color_load_op();
         self.ensure_active_frame();
         let mut encoder = self.take_retained_encoder();
@@ -3129,18 +3313,19 @@ impl<'w> RenderBackend<'w> {
             } else {
                 None
             };
-            let stencil_texture = self.stencil_renderer.stencil_view_clone();
-            let depth_stencil_attachment = Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &stencil_texture,
-                depth_ops: solid_depth.then_some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Store,
-                }),
-            });
+            let stencil = (!color_only).then(|| self.stencil_renderer.get_stencil().0);
+            let depth_stencil_attachment =
+                stencil.map(|view| wgpu::RenderPassDepthStencilAttachment {
+                    view,
+                    depth_ops: solid_depth.then_some(wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: Some(wgpu::Operations {
+                        load: stencil_load,
+                        store: wgpu::StoreOp::Store,
+                    }),
+                });
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Retained Batch Runs Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3172,7 +3357,9 @@ impl<'w> RenderBackend<'w> {
                 if run.draws.is_empty() {
                     continue;
                 }
-                render_pass.set_stencil_reference(run.stencil_index);
+                if !color_only {
+                    render_pass.set_stencil_reference(run.stencil_index);
+                }
                 render_pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
                 render_pass.set_bind_group(1, self.alpha_masks.bind_group(run.alpha_mask), &[]);
                 for draw in &run.draws {
@@ -3194,7 +3381,11 @@ impl<'w> RenderBackend<'w> {
                             if !resource.is_drawable() {
                                 continue;
                             }
-                            render_pass.set_pipeline(resource.pipeline.as_ref());
+                            render_pass.set_pipeline(if color_only {
+                                self.color_vector_pipeline(resource.shared.uniform_capacity)
+                            } else {
+                                resource.pipeline.as_ref()
+                            });
                             render_pass.set_bind_group(0, &resource.bind_group, &[]);
                             render_pass.set_bind_group(
                                 2,
@@ -3927,13 +4118,16 @@ impl<'w> RenderBackend<'w> {
                 texture,
                 surface,
                 color_resolve: ColorResolve::default(),
-                #[cfg(any(test, target_arch = "wasm32"))]
                 transparent_clear: Cell::new(false),
             });
         }
     }
 
     fn take_color_load_op(&mut self) -> wgpu::LoadOp<wgpu::Color> {
+        self.color_load_op(true)
+    }
+
+    fn color_load_op(&mut self, drawing: bool) -> wgpu::LoadOp<wgpu::Color> {
         if let Some(target) = self
             .retained_surfaces
             .as_mut()
@@ -3944,6 +4138,17 @@ impl<'w> RenderBackend<'w> {
             } else {
                 wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
             };
+        }
+        if self.share_surface_samples && self.multisampled_target.get().is_none() {
+            if self.pending_clear && self.source_domain.is_none() {
+                if drawing || self.clear_color != wgpu::Color::TRANSPARENT {
+                    self.acquire_surface_samples();
+                }
+            } else {
+                // A partial draw after a transparent clear must start with
+                // fresh zeroed storage, never a prior user's stale samples.
+                self.shared_samples.take();
+            }
         }
         if std::mem::take(&mut self.pending_clear) {
             wgpu::LoadOp::Clear(self.clear_color)
@@ -4013,20 +4218,21 @@ impl<'w> RenderBackend<'w> {
 
     pub(crate) fn finish_frame(&mut self) {
         if self.pending_clear {
-            let load_op = self.take_color_load_op();
+            let load_op = self.color_load_op(false);
             self.ensure_active_frame();
             let transparent = load_op == wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT);
             // A fresh multisampled attachment loads as transparent zero. Clearing the
             // resolved destination directly preserves that agreement for the first
             // real draw, including another draw before this frame is presented.
+            let frame = self.active_frame.as_ref().unwrap();
             let screen_texture = if transparent && self.multisampled_target.get().is_none() {
-                let frame = self.active_frame.as_ref().unwrap();
-                #[cfg(any(test, target_arch = "wasm32"))]
-                frame.transparent_clear.set(true);
                 &frame.view
             } else {
                 self.surface_color_write_view()
             };
+            // A clear through resident samples also resolves to an empty tile.
+            // Any later surface draw resets this flag before presentation.
+            frame.transparent_clear.set(transparent);
             let mut encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -4166,6 +4372,7 @@ impl<'w> RenderBackend<'w> {
 
     pub(crate) fn present_queued_frame(&mut self) {
         if let Some(screen_surface) = self.active_frame.take() {
+            self.last_output_clear = screen_surface.transparent_clear.get();
             self.output_revision = self
                 .output_revision
                 .checked_add(1)
@@ -4174,6 +4381,7 @@ impl<'w> RenderBackend<'w> {
                 self.multisampled_target.get().is_none() || !screen_surface.color_resolve.needs_resolve(),
                 "presentation must follow the frame's color resolve"
             );
+            self.finish_shared_surface_samples();
             if let Some(surface) = screen_surface.surface {
                 surface.present();
                 #[cfg(target_arch = "wasm32")]
@@ -4238,7 +4446,6 @@ impl<'w> RenderBackend<'w> {
             .as_ref()
             .expect("active frame should exist after acquisition");
         // A draw can follow finish_frame before this drawable is presented.
-        #[cfg(any(test, target_arch = "wasm32"))]
         frame.transparent_clear.set(false);
         // A prepared tile can go its entire lifetime without a color pass.
         // A nested capture may have changed the logical domain; match the actual output.

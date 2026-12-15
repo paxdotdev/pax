@@ -129,6 +129,10 @@ pub enum LoaderRepaint {
     Disabled,
     Any,
     OffscreenLead,
+    InitialRow {
+        max_pixels: u64,
+        latest_start_ms: u32,
+    },
 }
 
 /// Per-display-frame accounting for cooperative rendering. This is not a scene
@@ -141,6 +145,8 @@ pub struct RenderWorkState {
     incoming_attempted: bool,
     pub(super) loader_repaint: LoaderRepaint,
     pub(super) loader_repainted: bool,
+    // A single repair for the whole loader hold, across display epochs.
+    pub(super) initial_row_repainted: bool,
     pub(super) setup_complete: bool,
     // Backend initialization can defer a removal while application ticks are
     // held. Retry that reconciliation in the next display epoch.

@@ -470,6 +470,47 @@ pub struct SurfaceSchedule {
     pub borrowed_other_pixels: u64,
 }
 
+// A retained trailing band can free space for a neighboring row on
+// the same scroller. During a pause preserve existing tiles only.
+fn can_share_reversal_buffer(
+    candidates: &[SurfaceCandidate],
+    admitted: &[usize],
+    next: &SurfaceCandidate,
+    used: u64,
+    allowance: u64,
+    viewport: u64,
+) -> bool {
+    if next.coverage != Coverage::MovingAhead
+        && !(next.retained && next.coverage == Coverage::StationaryNear)
+    {
+        return false;
+    }
+    let cost = used.saturating_add(next.backing_pixels);
+    let max_cost = allowance.saturating_mul(2);
+    if cost > max_cost {
+        return false;
+    }
+    let mut reverse = 0;
+    let mut visible = 0u64;
+    for &i in admitted {
+        let tile = &candidates[i];
+        if tile.branch != next.branch {
+            continue;
+        }
+        match tile.coverage {
+            Coverage::Visible if !tile.retained => return false,
+            Coverage::ReversalNear if tile.retained => reverse += tile.backing_pixels,
+            Coverage::Visible => visible += tile.backing_pixels,
+            _ => {}
+        }
+    }
+    // A partially visible row already extends past the viewport.
+    // Charge this overhang before creating additional backing.
+    reverse > 0
+        && cost.saturating_sub(allowance) <= reverse
+        && (next.retained || visible.saturating_sub(viewport) <= max_cost - cost)
+}
+
 impl SurfaceSchedule {
     /// Fund one cold tile from otherwise unused capacity after every ordinary
     /// admission has displayed pixels. Its first draw uses the existing slot.
@@ -562,6 +603,35 @@ pub fn schedule_surfaces_with_reserve(
     budget: SurfaceBudget,
     demand: Option<&[(u8, u64)]>,
     reserve_incoming: bool,
+) -> SurfaceSchedule {
+    schedule_residency(candidates, budget, demand, reserve_incoming, None)
+}
+
+// A narrow optional allowance can be smaller than the two rows either
+// side of a viewport. When one visible row leaves just before another
+// enters, account for the trailing band against available viewport space.
+#[doc(hidden)]
+pub fn schedule_with_retained_neighbors(
+    candidates: &[SurfaceCandidate],
+    budget: &mut SurfaceBudget,
+    demand: Option<&[(u8, u64)]>,
+    viewport_pixels: u64,
+) -> SurfaceSchedule {
+    let headroom = budget
+        .borrowing_limit
+        .take()
+        .map(|(slots, pixels)| (slots, pixels, viewport_pixels));
+    let result = schedule_residency(candidates, *budget, demand, false, headroom);
+    budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
+    result
+}
+
+fn schedule_residency(
+    candidates: &[SurfaceCandidate],
+    budget: SurfaceBudget,
+    demand: Option<&[(u8, u64)]>,
+    reserve_incoming: bool,
+    neighbor_limit: Option<(usize, u64, u64)>,
 ) -> SurfaceSchedule {
     debug_assert!(demand.is_none_or(|ranks| ranks.len() == candidates.len()));
     let mut required_count = 0usize;
@@ -672,11 +742,24 @@ pub fn schedule_surfaces_with_reserve(
                 && candidates[i].backing_pixels <= budget.optional_pixels - first.backing_pixels
         })
     });
-    admission_order.sort_by_key(|&i| match candidates[i].coverage {
-        Coverage::Visible => 0,
-        _ if Some(i) == incoming || Some(i) == paired => 1,
-        Coverage::ReversalNear => 2,
-        _ => 3,
+    admission_order.sort_by_key(|&i| {
+        let c = &candidates[i];
+        match c.coverage {
+            Coverage::Visible => 0,
+            _ if Some(i) == incoming || Some(i) == paired => 1,
+            // Keep a recently exited tile for an immediate reversal. Once
+            // it lies beyond the first quarter of the reverse sweep, let
+            // velocity-predicted arrivals claim the ordinary allowance.
+            Coverage::ReversalNear
+                if neighbor_limit.is_none() || (c.retained && c.distance <= 0.25) =>
+            {
+                2
+            }
+            Coverage::MovingAhead if neighbor_limit.is_some() => 3,
+            Coverage::StationaryNear if neighbor_limit.is_some() && c.retained => 4,
+            Coverage::ReversalNear => 5,
+            _ => 6,
+        }
     });
     let mut returns = Vec::new();
     for &index in &admission_order {
@@ -717,7 +800,10 @@ pub fn schedule_surfaces_with_reserve(
     // residency order for every otherwise eligible denial, so expiring scroll
     // intent cannot evict prepared near pixels while farther work borrows.
     // Unaffordable candidates may still be skipped for smaller safety tiles.
-    if let Some((surfaces, pixels)) = budget.borrowing_limit.filter(|_| !overloaded) {
+    let extra = budget
+        .borrowing_limit
+        .or(neighbor_limit.map(|(slots, pixels, _)| (slots, pixels)));
+    if let Some((surfaces, pixels)) = extra.filter(|_| !overloaded) {
         out.denied.retain(|&(index, reason)| {
             let c = &candidates[index];
             let forward = matches!(c.coverage, Coverage::MovingAhead | Coverage::ForwardReserve);
@@ -731,10 +817,25 @@ pub fn schedule_surfaces_with_reserve(
             {
                 return true;
             }
+            if let Some((_, _, viewport)) = neighbor_limit {
+                if !can_share_reversal_buffer(
+                    candidates,
+                    &out.admitted,
+                    c,
+                    out.optional_pixels,
+                    budget.optional_pixels,
+                    viewport,
+                ) {
+                    return true;
+                }
+            }
             out.admitted.push(index);
-            out.borrowed.push(index);
             out.backing_pixels += c.backing_pixels;
             out.optional_pixels += c.backing_pixels;
+            if neighbor_limit.is_some() {
+                return false;
+            }
+            out.borrowed.push(index);
             if reverse {
                 out.borrowed_reverse_pixels += c.backing_pixels;
             } else if forward {
@@ -944,6 +1045,168 @@ mod tests {
             ready: false,
             backing_pixels: 20_000,
         }
+    }
+
+    #[test]
+    fn existing_neighbors_can_span_a_boundary_without_funding_new_tiles() {
+        let mut tiles = [
+            candidate("visible", 1, Coverage::Visible),
+            candidate("previous", 1, Coverage::ReversalNear),
+            candidate("next", 1, Coverage::MovingAhead),
+            candidate("edge", 1, Coverage::MovingAhead),
+            candidate("far", 1, Coverage::MovingAhead),
+        ];
+        for tile in &mut tiles[..4] {
+            tile.retained = true;
+            tile.ready = true;
+        }
+        tiles[1].distance = 0.25;
+        tiles[2].backing_pixels = 15_000;
+        tiles[3].backing_pixels = 5_000;
+        tiles[3].ready = false;
+        tiles[4].distance = 200.;
+        let decide = |tiles: &[SurfaceCandidate], slots, pixels| {
+            let mut budget = SurfaceBudget {
+                surfaces: 8,
+                backing_pixels: 100_000,
+                optional_pixels: 20_000,
+                borrowing_limit: Some((slots, pixels)),
+            };
+            let result = schedule_with_retained_neighbors(tiles, &mut budget, None, 20_000);
+            assert!(budget.borrowing_limit.is_none());
+            assert!(result.borrowed.is_empty());
+            assert!(result.optional_pixels <= budget.optional_pixels);
+            result
+        };
+
+        let result = decide(&tiles, 4, 60_000);
+        assert_eq!(result.optional_pixels, 40_000);
+        assert_eq!(result.admitted, [0, 2, 3, 1]);
+        assert_eq!(result.denied, [(4, DenialReason::OptionalPixels)]);
+        assert_eq!(decide(&tiles, 3, 60_000).optional_pixels, 35_000);
+        assert_eq!(decide(&tiles, 4, 59_999).optional_pixels, 35_000);
+        tiles[1].distance = 0.26;
+        assert_eq!(decide(&tiles, 4, 60_000).admitted, [0, 2, 3]);
+        tiles[1].distance = 0.25;
+        tiles[0].retained = false;
+        assert_eq!(decide(&tiles, 4, 60_000).optional_pixels, 20_000);
+        tiles[0].retained = true;
+
+        let mut nested = tiles.to_vec();
+        let mut navigation = candidate("nav", 2, Coverage::Visible);
+        navigation.backing_pixels = 1_000;
+        nested.push(navigation);
+        let result = decide(&nested, 5, 61_000);
+        assert_eq!(result.backing_pixels, 61_000);
+        assert_eq!(result.optional_pixels, 40_000);
+        assert_eq!(decide(&nested, 5, 60_999).optional_pixels, 35_000);
+
+        // A cold row behind a reversal cannot evict the two installed
+        // tiles ahead, even with one of them still awaiting its first draw.
+        tiles[1].retained = false;
+        tiles[1].ready = false;
+        assert_eq!(decide(&tiles, 4, 60_000).admitted, [0, 2, 3]);
+
+        // During a turn, mount demand can still put the cold trailing
+        // row first. Preserve that execution order for funded work, but
+        // keep both incoming halves ahead of the unallocated row.
+        let mut budget = SurfaceBudget {
+            surfaces: 8,
+            backing_pixels: 100_000,
+            optional_pixels: 20_000,
+            borrowing_limit: Some((4, 60_000)),
+        };
+        let demand = [(0, 0), (2, 150), (2, 300), (2, 300), (5, 400)];
+        let turn = schedule_with_retained_neighbors(&tiles, &mut budget, Some(&demand), 20_000);
+        assert_eq!(turn.admitted, [0, 2, 3]);
+        tiles[1].coverage = Coverage::Visible;
+        assert_eq!(decide(&tiles, 4, 60_000).admitted, [0, 1, 2, 3]);
+
+        // Retention must not reorder two competing forward arrivals.
+        tiles[4].distance = 15.;
+        tiles[4].branch = 2;
+        tiles[2].distance = 190.;
+        tiles[3].distance = 190.;
+        assert_eq!(decide(&tiles, 4, 60_000).admitted, [0, 1, 4]);
+    }
+
+    #[test]
+    fn cold_lead_can_use_the_seam_after_a_pause_or_change_of_direction() {
+        let mut tiles = [
+            candidate("visible", 1, Coverage::Visible),
+            candidate("navigation", 2, Coverage::ReversalNear),
+            candidate("behind", 1, Coverage::ReversalNear),
+            candidate("incoming", 1, Coverage::MovingAhead),
+            candidate("right-edge", 1, Coverage::MovingAhead),
+        ];
+        for tile in &mut tiles[..3] {
+            tile.retained = true;
+            tile.ready = true;
+        }
+        tiles[1].backing_pixels = 1_000;
+        tiles[2].backing_pixels = 18_000;
+        tiles[2].distance = 0.1;
+        tiles[3].backing_pixels = 14_000;
+        tiles[4].backing_pixels = 4_000;
+        let decide = |tiles: &[SurfaceCandidate], viewport| {
+            let mut budget = SurfaceBudget {
+                surfaces: 9,
+                backing_pixels: 100_000,
+                optional_pixels: 20_000,
+                borrowing_limit: Some((5, 60_000)),
+            };
+            schedule_with_retained_neighbors(tiles, &mut budget, None, viewport)
+        };
+        // A narrower sibling wins its own reversal. It must neither donate
+        // to nor disqualify the existing coverage on the parent.
+        assert_eq!(decide(&tiles, 18_000).admitted, [0, 3, 4, 1, 2]);
+        tiles[2].branch = 2;
+        assert_eq!(decide(&tiles, 18_000).admitted, [0, 1, 2]);
+        tiles[2].branch = 1;
+        // A partially visible tile already occupies the extra room.
+        assert_eq!(decide(&tiles, 2_000).admitted, [0, 1, 2]);
+        tiles[3].coverage = Coverage::StationaryNear;
+        tiles[4].coverage = Coverage::StationaryNear;
+        assert_eq!(decide(&tiles, 18_000).admitted, [0, 1, 2]);
+        // Between turns an installed lead survives a pause even when the
+        // competing rear would itself need a new lease.
+        tiles[2].retained = false;
+        tiles[2].ready = false;
+        tiles[3].retained = true;
+        tiles[4].retained = true;
+        assert_eq!(decide(&tiles, 18_000).admitted, [0, 1, 3, 4]);
+    }
+
+    #[test]
+    fn cheaper_cold_rear_cannot_evict_a_partly_installed_lead() {
+        let mut cells = Vec::new();
+        let row = (2048 + 704) * 768;
+        for r in 0..=5 {
+            for (col, pixels) in [(0, 2048 * 768), (1, 704 * 768)] {
+                let coverage = match r {
+                    0 | 1 => Coverage::ReversalNear,
+                    5 => Coverage::MovingAhead,
+                    _ => Coverage::Visible,
+                };
+                let mut c = candidate(&format!("{col}:{r}"), 1, coverage);
+                c.backing_pixels = pixels;
+                c.distance = if r == 0 { 0.5 } else { 0. };
+                c.retained = r != 0 && (r != 5 || col == 0);
+                c.ready = c.retained && r != 5;
+                cells.push(c);
+            }
+        }
+        let pixels = 1376 * 946 * 4;
+        let mut budget = ResidencyPolicy::default().available(64, pixels, 0);
+        budget.optional_pixels = 3 * 1024 * 1024;
+        let result = schedule_with_retained_neighbors(&cells, &mut budget, None, pixels);
+        assert!(
+            result.admitted.contains(&10) && result.admitted.contains(&11),
+            "missing the next row in {:?}",
+            result.admitted
+        );
+        assert!(result.admitted.contains(&2) && result.admitted.contains(&3));
+        assert!(result.backing_pixels >= 5 * row);
     }
 
     #[test]

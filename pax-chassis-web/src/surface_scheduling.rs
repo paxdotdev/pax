@@ -32,6 +32,8 @@ pub(crate) struct Resources {
     unreleased_pixels: u64,
     #[serde(default)]
     pub unavailable_surfaces: usize,
+    #[serde(skip)]
+    pub optional_pixel_limit: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -1025,10 +1027,22 @@ pub(crate) fn schedule(
         candidates.push(candidate);
     }
     let policy = shared::ResidencyPolicy::default();
-    let budget = match &snapshot.resources {
+    let neighbor_viewport = snapshot.resources.as_ref().and_then(|r| {
+        (r.optional_pixel_limit.is_some()
+            && snapshot.version == 2
+            && prepared.is_some_and(|p| p.disjoint_scrolls.is_empty()))
+        .then_some(r.viewport_pixels)
+    });
+    let mut budget = match &snapshot.resources {
         Some(r) => {
             let mut budget =
                 policy.available(snapshot.capacity, r.viewport_pixels, r.unreleased_pixels);
+            if let Some(limit) = r.optional_pixel_limit {
+                budget.optional_pixels = budget.optional_pixels.min(limit);
+                if neighbor_viewport.is_none() {
+                    budget.borrowing_limit = None;
+                }
+            }
             if limit_speculation {
                 // Backing pixels undercount tile cost: each can also retain a
                 // stencil, effect textures and a browser presentation buffer.
@@ -1053,6 +1067,7 @@ pub(crate) fn schedule(
     // The shared history pass sorts by cost, so a cheap short return
     // must also stand aside when a jump return is competing.
     if !overlap_returns.is_empty()
+        && neighbor_viewport.is_none()
         && budget.borrowing_limit.is_some()
         && !candidates
             .iter()
@@ -1062,12 +1077,21 @@ pub(crate) fn schedule(
             candidates[i].coverage = Coverage::ReadyReturn;
         }
     }
-    let mut result = shared::schedule_surfaces_with_reserve(
-        &candidates,
-        budget,
-        priorities.as_deref(),
-        reserve_incoming && limit_speculation && snapshot.resources.is_some(),
-    );
+    let mut result = if let Some(viewport) = neighbor_viewport {
+        shared::schedule_with_retained_neighbors(
+            &candidates,
+            &mut budget,
+            priorities.as_deref(),
+            viewport,
+        )
+    } else {
+        shared::schedule_surfaces_with_reserve(
+            &candidates,
+            budget,
+            priorities.as_deref(),
+            reserve_incoming && limit_speculation && snapshot.resources.is_some(),
+        )
+    };
     let mut unready = result
         .admitted
         .iter()
@@ -1389,7 +1413,122 @@ mod overlap_return_tests {
                 viewport_pixels: 10_000,
                 unreleased_pixels: 0,
                 unavailable_surfaces: 0,
+                optional_pixel_limit: None,
             }),
+        }
+    }
+
+    #[test]
+    fn tablet_loader_limit_caps_only_speculation_and_disables_borrowing() {
+        let p = Sequence::default().step(None, view(0., 0.));
+        let mut snapshot = request(&p, tile(false, false, false));
+        let resources = snapshot.resources.as_mut().unwrap();
+        resources.viewport_pixels = 6_000_000;
+        resources.optional_pixel_limit = Some(3_145_728);
+        let result = decide(&p, snapshot);
+        assert_eq!(result.optional_limit, 3_145_728);
+        assert_eq!(result.borrowing_limit, None);
+    }
+
+    fn tablet_view(now: f64, y: f64) -> PreparationSnapshot {
+        let screen = [0., 0., 1376., 946.];
+        let mut plan = view(now, y);
+        plan.viewport = screen;
+        plan.hosts = vec![host(PARENT, None, screen, y, [1376., 9000.])];
+        plan
+    }
+
+    fn tablet_decision(p: &PreparedTransaction, status: impl Fn(usize) -> Candidate) -> Decision {
+        let mut snapshot = request(p, tile(false, false, false));
+        let resources = snapshot.resources.as_mut().unwrap();
+        resources.viewport_pixels = 1376 * 946 * 4;
+        resources.optional_pixel_limit = Some(3_145_728);
+        snapshot.candidates.clear();
+        for i in 0..12 {
+            let (left, right) = if i % 2 == 0 {
+                (0., 1024.)
+            } else {
+                (1024., 1376.)
+            };
+            let top = (i / 2) as f64 * 512.;
+            snapshot.candidates.push(Candidate {
+                id: format!("{}:{}", i % 2, i / 2),
+                owner: Some(PARENT),
+                rect: [left, top, right, top + 512.],
+                pixels: ((right - left) * 512. * 4.) as u64,
+                ..status(i)
+            });
+        }
+        decide(p, snapshot)
+    }
+
+    #[test]
+    fn tablet_crossing_keeps_an_unfinished_lead_selected_through_a_reversal() {
+        for (start, y, incoming, pause) in [
+            (470., 512., 3, false),
+            (510., 550., 3, false),
+            (510., 550., 3, true),
+            (549., 550., 3, false),
+            (550., 590., 3, false),
+            (630., 590., 0, false),
+            (590., 550., 0, false),
+            (590., 550., 0, true),
+            (550., 512., 0, false),
+        ] {
+            let mut seq = Sequence::default();
+            let first = seq.step(None, tablet_view(0., start));
+            let mut p = seq.step(Some(&first), tablet_view(16., y));
+            if pause {
+                p = seq.step(Some(&p), tablet_view(500., y));
+            }
+            let result =
+                tablet_decision(&p, |i| tile(i < 8, i < 8 && i != incoming * 2 + 1, false));
+            let mut indices = result.admitted;
+            indices.sort_unstable();
+            assert_eq!(indices, (0..8).collect::<Vec<_>>(), "{start} -> {y}");
+            assert_eq!(result.incoming_first_draw, Some(incoming * 2 + 1));
+            assert_eq!(result.backing_pixels, 4 * 1376 * 512 * 4);
+            assert_eq!(result.optional_pixels, 2 * 1376 * 512 * 4);
+            assert!(result.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn tablet_motion_prepares_both_halves_before_entry_and_on_return() {
+        // The viewport straddles three rows for most of the route. At the
+        // narrower seam it sees just two. Carry installed leases through
+        // each decision so an eviction costs the whole first draw again.
+        for step in [10., 50.] {
+            let mut seq = Sequence::default();
+            let mut previous = None;
+            let mut admitted_at = [None; 12];
+            let steps = (1250. / step) as usize;
+            for frame in 0..=steps * 2 {
+                let y = frame.min(steps * 2 - frame) as f64 * step;
+                let now = frame as f64 * 25.;
+                let p = seq.step(previous.as_ref(), tablet_view(now, y));
+                let result = tablet_decision(&p, |i| {
+                    let start = admitted_at[i];
+                    let ready = start.is_some_and(|at| now - at >= 100.);
+                    tile(start.is_some(), ready, false)
+                });
+                assert!(result.backing_pixels <= 4 * 1376 * 512 * 4);
+                for (i, start) in admitted_at.iter_mut().enumerate() {
+                    if result.admitted.contains(&i) {
+                        start.get_or_insert(if frame == 0 { -100. } else { now });
+                    } else {
+                        *start = None;
+                    }
+                    let top = (i / 2) as f64 * 512.;
+                    if top < y + 946. && top + 512. > y {
+                        assert!(
+                            start.is_some_and(|at| now - at >= 100.),
+                            "step {step} frame {frame} y={y}: tile {i} admitted at {start:?}"
+                        );
+                    }
+                }
+                previous = Some(p);
+            }
         }
     }
 

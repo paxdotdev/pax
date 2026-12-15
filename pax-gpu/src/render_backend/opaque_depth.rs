@@ -56,11 +56,11 @@ impl RenderBackend<'_> {
                 paint_buffer: shared._primitive_buffer.clone(),
                 uniform,
                 last: plane,
-                pipeline: self.context.vector_pipeline_with_depth(
+                pipeline: self.context.vector_pipeline_for_pass(
                     self.surface_config.format,
                     self.sample_count,
                     shared.uniform_capacity,
-                    true,
+                    VectorPass::DepthStencil,
                 ),
                 bind_group,
             });

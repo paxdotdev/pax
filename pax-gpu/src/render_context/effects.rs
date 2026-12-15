@@ -145,19 +145,33 @@ impl WgpuRenderer<'_> {
         // A private, culled root can move with its source, or its children can
         // animate beyond a fixed layout. Check the full sampling domain at the end.
         let check_damage_after_replay = !self.scene_dirty
-            && old.is_some_and(|old| {
-                (old.projection != projection || (!redraw && !old.sampled_children().is_empty()))
-                    && old.children == children
-                    && !old.shared_sources
-            })
-            && matches!(self.scene.get(&id), Some(RetainedNode::Effect(node)) if !node.visible)
             && self.effect_recordings.is_empty()
             && !self.effect_nodes.contains_key(&id)
             && !self.source_nodes.contains_key(&id)
-            && children.iter().all(|child| {
-                self.effect_nodes.get(child) == Some(&id)
-                    && !self.effect_captures.contains_key(child)
-            });
+            && match (old, self.scene.get(&id)) {
+                // A newly mounted filter may have no children until the
+                // next tick. Only defer brand-new, privately owned content.
+                (None, None) => self.can_defer_new_effect_sources(id, children),
+                (Some(old), Some(RetainedNode::Effect(node)))
+                    if !node.visible && !old.shared_sources =>
+                {
+                    if old.children != children {
+                        // Mount can enumerate children before their first
+                        // drawing. Do not hide a change in ownership of ink
+                        // that has already been recorded.
+                        self.can_defer_new_effect_sources(id, &old.children)
+                            && self.can_defer_new_effect_sources(id, children)
+                    } else {
+                        (old.projection != projection
+                            || (!redraw && !old.sampled_children().is_empty()))
+                            && children.iter().all(|child| {
+                                self.effect_nodes.get(child) == Some(&id)
+                                    && !self.effect_captures.contains_key(child)
+                            })
+                    }
+                }
+                _ => false,
+            };
         let mut shared_sources = old.is_some_and(|capture| capture.shared_sources);
         if old.is_none_or(|capture| capture.children != children)
             || children
@@ -183,6 +197,7 @@ impl WgpuRenderer<'_> {
                 }
             }
         }
+        let check_damage_after_replay = check_damage_after_replay && !shared_sources;
         self.lighting_dependencies = None;
         self.effect_captures.insert(
             id,
@@ -239,8 +254,12 @@ impl WgpuRenderer<'_> {
         if saved.check_damage_after_replay && !self.scene_dirty {
             let support = self.effect_support(saved.owner);
             let bounds = self.effect_output_bounds(saved.owner, support);
-            let (viewport, _) = self.effect_sampling_domain(support + self.effect_guard());
-            self.scene_dirty = boxes_intersect(&bounds, &viewport);
+            // Normal replay can skip an empty clip or singular projection
+            // without allocating the full sampling domain. Defer to it if
+            // the conservative bounds check cannot prove the tile is clear.
+            self.scene_dirty = self
+                .effect_sampling_domain(support + self.effect_guard())
+                .is_none_or(|(viewport, _)| boxes_intersect(&bounds, &viewport));
             if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&saved.owner) {
                 node.bounds = bounds;
             }
@@ -254,6 +273,28 @@ impl WgpuRenderer<'_> {
         }
         self.clip_stack = saved.clips;
         self.saves = saved.saves;
+    }
+
+    fn can_defer_new_effect_sources(&self, owner: u32, children: &[u32]) -> bool {
+        self.output_revision() != 0
+            && children.iter().all(|id| {
+                !self.scene.contains_key(id)
+                    && self
+                        .effect_nodes
+                        .get(id)
+                        .is_none_or(|previous| *previous == owner)
+                    && !self.effect_captures.contains_key(id)
+                    && !self.source_nodes.contains_key(id)
+                    && !self.clip_owner_keys.contains_key(id)
+            })
+    }
+
+    pub(super) fn checks_new_effect_vector(&self, id: u32) -> bool {
+        self.effect_recordings.last().is_some_and(|recording| {
+            recording.check_damage_after_replay
+                && self.effect_nodes.get(&id) == Some(&recording.owner)
+                && !self.source_nodes.contains_key(&id)
+        })
     }
 
     pub(super) fn culled_effect_contains_source(
@@ -393,11 +434,8 @@ impl WgpuRenderer<'_> {
     fn effect_sampling_domain(
         &self,
         margin: f32,
-    ) -> (Box2D, crate::render_backend::data::GpuGlobals) {
-        let (globals, _) = self
-            .render_backend
-            .source_domain_geometry(margin)
-            .expect("shader effect sampling support exceeds GPU texture limits");
+    ) -> Option<(Box2D, crate::render_backend::data::GpuGlobals)> {
+        let (globals, _) = self.render_backend.source_domain_geometry(margin)?;
         let viewport = Box2D::new(
             point(globals.origin[0], globals.origin[1]),
             point(
@@ -405,7 +443,7 @@ impl WgpuRenderer<'_> {
                 globals.origin[1] + globals.resolution[1],
             ),
         );
-        (viewport, globals)
+        Some((viewport, globals))
     }
 
     pub(super) fn render_effects(&mut self) -> HashSet<CaptureKey> {
@@ -480,7 +518,9 @@ impl WgpuRenderer<'_> {
             }
         }
         let margin = margins[&id];
-        let (viewport, globals) = self.effect_sampling_domain(margin);
+        let (viewport, globals) = self
+            .effect_sampling_domain(margin)
+            .expect("shader effect sampling support exceeds GPU texture limits");
         if !boxes_intersect(&bounds, &viewport) {
             return;
         }

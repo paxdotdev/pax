@@ -1,4 +1,4 @@
-use super::attachments::{Attachment, AttachmentUses};
+use super::attachments::{Attachment, AttachmentUses, SurfaceSampleCache, SurfaceSamples};
 use super::data::{GpuGlobals, GpuTransform};
 use super::transform_pages::{self, TransformPages, TRANSFORMS_PER_PAGE};
 use super::{physical_scissor_rect, ScissorRect};
@@ -61,6 +61,7 @@ pub struct StencilRenderer {
     device: Device,
     attachment: OnceCell<StencilAttachment>,
     attachment_uses: Option<AttachmentUses>,
+    shared_samples: RefCell<Option<SurfaceSamples>>,
     stencil_layer: u32,
     stencil_geometry_stack: Vec<StencilStackEntry>,
     cached_geometry: HashMap<u64, CachedStencilGeometry>,
@@ -194,6 +195,7 @@ impl StencilRenderer {
             device: device.clone(),
             attachment: OnceCell::new(),
             attachment_uses,
+            shared_samples: RefCell::new(None),
             width,
             height,
             sample_count,
@@ -389,10 +391,9 @@ impl StencilRenderer {
     }
 
     pub fn resize(&mut self, device: &Device, width: u32, height: u32) {
-        if width == self.width && height == self.height {
-            return;
-        }
-
+        // Resize discards pending commands, including a clear that may
+        // already have reset the CPU clip stack. Discard the old stencil
+        // too, even when a logical resize kept the same physical extent.
         self.release_attachment();
         self.device = device.clone();
         self.width = width;
@@ -400,10 +401,57 @@ impl StencilRenderer {
     }
 
     pub(super) fn release_attachment(&mut self) -> bool {
+        let shared = self.shared_samples.get_mut().take().is_some();
+        self.detach_attachment() || shared
+    }
+
+    fn detach_attachment(&mut self) -> bool {
         // The replacement attachment has no increments to undo.
         self.stencil_geometry_stack.clear();
         self.stencil_layer = 0;
         self.attachment.take().is_some()
+    }
+
+    // The calling pass clears the borrowed stencil before applying its
+    // already prepared clip operations. Keep the local stack intact here.
+    pub(super) fn borrow_samples(&mut self, cache: &SurfaceSampleCache) -> bool {
+        if self.has_attachment() {
+            return false;
+        }
+        let Some(uses) = &self.attachment_uses else {
+            return false;
+        };
+        let key = (
+            self.width,
+            self.height,
+            super::STENCIL_FORMAT,
+            self.sample_count,
+        );
+        let Some((samples, attachment)) = SurfaceSamples::acquire(cache, key, uses, || {
+            let (texture, view) = Self::create_stencil_texture(
+                &self.device,
+                self.width,
+                self.height,
+                self.sample_count,
+            );
+            Attachment::new(texture, view, uses)
+        }) else {
+            return false;
+        };
+        *self.shared_samples.get_mut() = Some(samples);
+        self.attachment = StencilAttachment::Batched(attachment).into();
+        true
+    }
+
+    pub(super) fn finish_shared_samples(&mut self) {
+        if self
+            .shared_samples
+            .get_mut()
+            .as_mut()
+            .is_some_and(SurfaceSamples::finish)
+        {
+            self.detach_attachment();
+        }
     }
 
     fn create_cached_geometry<I: Pod + Into<u32>>(
@@ -705,6 +753,9 @@ impl StencilRenderer {
     }
 
     pub(super) fn attachment_bytes(&self) -> u64 {
+        if let Some(samples) = self.shared_samples.borrow().as_ref() {
+            return samples.resident_bytes();
+        }
         if self.attachment.get().is_none() {
             return 0;
         }
@@ -718,7 +769,19 @@ impl StencilRenderer {
         u64::from(self.width) * u64::from(self.height) * u64::from(self.sample_count) * bytes
     }
 
-    #[cfg(test)]
+    pub(super) fn exclusive_attachment_bytes(&self) -> u64 {
+        if self
+            .shared_samples
+            .borrow()
+            .as_ref()
+            .is_some_and(SurfaceSamples::has_other_owners)
+        {
+            0
+        } else {
+            self.attachment_bytes()
+        }
+    }
+
     pub(super) fn has_attachment(&self) -> bool {
         self.attachment.get().is_some()
     }
@@ -731,8 +794,15 @@ impl StencilRenderer {
         // The backend supplies a batch lifetime. Standalone low-level users keep
         // wgpu's normal handle lifetime because they own their own submission API.
         match self.attachment.get_or_init(|| {
-            let (texture, view) =
-                Self::create_stencil_texture(&self.device, self.width, self.height, self.sample_count);
+            // Standalone clip passes and overlapping tiles use private storage.
+            // Retire any idle reference left from a previous shared redraw.
+            self.shared_samples.borrow_mut().take();
+            let (texture, view) = Self::create_stencil_texture(
+                &self.device,
+                self.width,
+                self.height,
+                self.sample_count,
+            );
             match &self.attachment_uses {
                 Some(uses) => StencilAttachment::Batched(Attachment::new(texture, view, uses)),
                 None => StencilAttachment::Standalone(view),

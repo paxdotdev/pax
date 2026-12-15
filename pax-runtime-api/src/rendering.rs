@@ -499,6 +499,20 @@ pub trait RenderContext {
         false
     }
 
+    /// Refresh one cleared neighbor and its adjoining row segment, if
+    /// present, within the supplied physical pixel limit.
+    #[doc(hidden)]
+    fn submit_initial_row_repaint(&mut self, _max_pixels: u64) -> bool {
+        false
+    }
+
+    /// Opportunistically refresh a previously visible neighbor after new
+    /// local content has settled. Hosts without visibility history decline.
+    #[doc(hidden)]
+    fn submit_return_repaint(&mut self) -> bool {
+        false
+    }
+
     /// Resizes the render surface.
     fn resize(&mut self, width: usize, height: usize);
     /// Requests refresh of specific layers.

@@ -454,10 +454,13 @@ adds another visible boundary.
 
 Large or frequently changing native masks can be expensive. On Apple targets,
 native and rendered content update together. Safari and iOS WebKit apply
-simple opaque rectangular coverage immediately. When WebKit supports named
-CSS canvases, Pax can also paint a cropped mask in the same update as its
-moving shape. This keeps text, controls and nested scrollers covered as
-the shape moves.
+simple opaque rectangular coverage immediately. For native text and controls,
+Pax can also combine translucent rectangles that each cover the whole element
+into one uniform mask. Their clips must cover the element too, and the mask
+must span whole raster pixels. This leaves more room for moving shapes in
+WebKit's pool of named CSS canvases. Where available, these canvases let Pax
+paint a cropped mask in the same update as its moving shape, including over
+nested scrollers.
 
 Large masks and scenes with many overlapping surfaces can exceed the canvas
 budget. Pax then prepares a bitmap and keeps the previous coverage until the

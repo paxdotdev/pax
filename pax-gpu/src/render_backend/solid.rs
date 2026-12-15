@@ -472,6 +472,7 @@ impl super::RenderBackend<'_> {
         }
     }
     pub(crate) fn clear_solid_depth(&mut self) {
+        let stencil_load = self.retained_stencil_load_op();
         let mut encoder = self.take_retained_encoder();
         let view = self.stencil_renderer.stencil_view_clone();
         {
@@ -485,7 +486,7 @@ impl super::RenderBackend<'_> {
                         store: wgpu::StoreOp::Store,
                     }),
                     stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
+                        load: stencil_load,
                         store: wgpu::StoreOp::Store,
                     }),
                 }),

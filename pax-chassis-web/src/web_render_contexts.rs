@@ -420,6 +420,7 @@ fn get_gpu_render_context(
                         target.surface.dpr,
                     )
                     .with_multisampling(surface_policy.allow_multisampling())
+                    .with_reduced_attachment_memory(surface_policy.ipad_safari_webgpu())
                     .with_browser_premultiplied_alpha(true),
                     shared_context.clone(),
                 )
@@ -450,6 +451,13 @@ fn get_gpu_render_context(
 
                 mark_canvas_configured(&target.canvas);
                 let mut renderer = WgpuRenderer::new(backend);
+                let private_front = surface_policy.ipad_safari_webgpu()
+                    && target.canvas.has_attribute("data-pax-bitmap-front");
+                let scroller =
+                    private_front && layer != 0 && target.host_signature.starts_with("scroller:");
+                if scroller {
+                    renderer.enable_shared_surface_samples();
+                }
                 renderer.set_surface_transform(Transform2D::from_array([
                     1.0,
                     0.0,
@@ -460,7 +468,7 @@ fn get_gpu_render_context(
                 ]));
                 backend_limit = backend_limit.min(renderer.max_surface_dimension());
                 policy.observe_backend_limit(backend_limit);
-                renderers.push(LayerRenderer::new(
+                let mut tile = LayerRenderer::new(
                     target.key.clone(),
                     target.host_signature.clone(),
                     renderer,
@@ -471,7 +479,21 @@ fn get_gpu_render_context(
                     target.surface.surface_width,
                     target.surface.surface_height,
                     target.surface.dpr,
-                ));
+                );
+                // Keep direct canvases (including the loader) and visible
+                // scroller tiles funded through their first animation.
+                if scroller {
+                    tile.track_return_repaints(target.replay_priority <= 0);
+                }
+                if release_first_draw(
+                    layer,
+                    target.replay_priority,
+                    &target.host_signature,
+                    private_front,
+                ) {
+                    tile.release_initial_scratch(layer != 0);
+                }
+                renderers.push(tile);
             }
             drop(browser_context);
 
@@ -724,6 +746,12 @@ fn canvas_assignment_signature(canvas: &HtmlCanvasElement, owner: &str, lease: &
     format!("{owner}|surface:{generation}|lease:{lease}")
 }
 
+fn release_first_draw(layer: usize, rank: i32, assignment: &str, bitmap_front: bool) -> bool {
+    bitmap_front
+        && ((layer == 0 && assignment.starts_with("root|surface:"))
+            || (layer > 0 && rank > 0 && assignment.starts_with("scroller:")))
+}
+
 fn canvas_host_owner_signature(canvas: &HtmlCanvasElement) -> String {
     let parent = canvas.parent_element();
     let role = parent.as_ref().and_then(|p| p.get_attribute("data-role"));
@@ -759,6 +787,18 @@ fn canvas_host_owner_signature(canvas: &HtmlCanvasElement) -> String {
 #[cfg(test)]
 mod density_tests {
     use super::*;
+
+    #[test]
+    fn initial_release_requires_a_private_root_or_offscreen_scroller_tile() {
+        let root = "root|surface:12|lease:7";
+        let scroll = "scroller:42|surface:13|lease:9";
+        assert!(release_first_draw(0, -1, root, true));
+        assert!(!release_first_draw(0, -1, root, false));
+        assert!(!release_first_draw(1, 1, root, true));
+        assert!(release_first_draw(1, 1, scroll, true));
+        assert!(!release_first_draw(1, 0, scroll, true));
+        assert!(!release_first_draw(1, 1, scroll, false));
+    }
 
     #[test]
     fn initial_backing_reconciliation_uses_physical_not_logical_geometry() {

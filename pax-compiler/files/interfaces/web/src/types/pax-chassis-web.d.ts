@@ -105,7 +105,7 @@ export class PaxChassisWeb {
   prepare_background_mounting(at: number): void;
   begin_background_mounting(): boolean;
   service_background_mounts(budget_ms: number): boolean;
-  begin_loader_preparation(): number;
+  begin_loader_preparation(remainingMs: number): number;
   service_loader_mounts(budget_ms: number, nearby_only: boolean, before_exit: boolean): boolean;
   admission_can_continue(): boolean;
   background_counts(): number[];
@@ -146,6 +146,8 @@ export class PaxChassisWeb {
   request_publication_boundary(gpu_copy: boolean, promoted_bitmap: boolean): void;
   supports_scroll_work_extension(): boolean;
   supports_early_scroll_mounts(): boolean;
+  supports_return_repaint?(): boolean;
+  submit_return_repaint?(): boolean;
   prefer_canvas_snapshots(): boolean;
   can_prepare_incoming_surface(): boolean;
   continue_render_work(epoch: number): void;

@@ -136,6 +136,285 @@ fn assert_scratch_pixel(tile: &mut LayerRenderer, id: u32, expected: [u8; 4], co
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn initial_scratch_release_preserves_the_first_frame_and_funds_redraws() {
+    let mut fixture = scratch_tile(false);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 0;
+    with_target(renderer, |t| t.renderers[0].release_initial_scratch(false));
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 0));
+    renderer.clear(0);
+    record_scratch_tile(renderer, pax_runtime_api::Color::WHITE);
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(71)
+    });
+    renderer.flush(0, Rc::clone(&dirty));
+    let first = with_target(renderer, |t| {
+        let tile = &t.renderers[0];
+        assert!(tile.renderer.surface_scratch_bytes() > 0);
+        assert!(tile.publication_revision() > 0);
+        tile.publication_revision()
+    });
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert_eq!(tile.renderer.surface_scratch_bytes(), 0);
+        assert_eq!(tile.publication_revision(), first);
+        assert_scratch_pixel(tile, 71, [255, 255, 255, 255], "initial release");
+    });
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(2, 0));
+    record_scratch_tile(renderer, pax_runtime_api::Color::BLACK);
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(72)
+    });
+    renderer.flush(0, dirty);
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(tile.renderer.surface_scratch_bytes() > 0);
+        assert!(tile.publication_revision() > first);
+        assert_scratch_pixel(tile, 72, [0, 0, 0, 255], "funded redraw");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn warm_scratch_release_observes_promotion_after_a_clear() {
+    for promote in [false, true] {
+        let mut fixture = scratch_tile(false);
+        let renderer = &mut fixture.renderer;
+        let dirty = Rc::new(RefCell::new(vec![true]));
+        with_target(renderer, |t| t.renderers[0].release_initial_scratch(true));
+        renderer.clear(0);
+        renderer.prepare_canvas_replay(0, &[]);
+        renderer.flush(0, Rc::clone(&dirty));
+        assert!(renderer.begin_render_turn(1, 0));
+        renderer.end_render_turn();
+        with_target(renderer, |t| {
+            let tile = &t.renderers[0];
+            assert!(tile.publication_ready);
+            assert_eq!(tile.renderer.surface_scratch_bytes(), 0);
+        });
+        if promote {
+            fixture.layout.borrow_mut().surfaces[0].replay_priority = 0;
+        }
+        renderer.refresh_layers(&[0]);
+        for (frame, color) in [
+            (2, pax_runtime_api::Color::WHITE),
+            (3, pax_runtime_api::Color::BLACK),
+        ] {
+            assert!(renderer.begin_render_turn(frame, 0));
+            record_scratch_tile(renderer, color);
+            renderer.flush(0, Rc::clone(&dirty));
+            renderer.end_render_turn();
+            with_target(renderer, |t| {
+                let tile = &t.renderers[0];
+                assert_eq!(
+                    tile.renderer.surface_scratch_bytes() > 0,
+                    promote || frame == 3
+                );
+            });
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
+    let second = MetalLayer::new();
+    let mut fixture = scratch_tile(false);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    let shared = with_target(renderer, |t| t.renderers[0].renderer.shared_gpu_context());
+    let (backend, _) = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer_with_context(
+            second.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+            Some(shared),
+        )
+    })
+    .expect("Metal backend");
+    let mut gpu = WgpuRenderer::new(backend);
+    gpu.set_surface_transform(Transform2D::translation(-32., 0.));
+    let mut right = entry("b", "lease2", 32.);
+    right.replay_priority = 6;
+    with_target(renderer, |t| {
+        t.renderers.push(LayerRenderer::new(
+            right.key.clone(),
+            right.host_signature.clone(),
+            gpu,
+            32.,
+            0.,
+            32.,
+            32.,
+            32,
+            32,
+            [1., 1.],
+        ));
+    });
+    fixture.layout.borrow_mut().surfaces.push(right);
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 1));
+    // The two warm ranks have separate first-draw turns.
+    for _ in 0..2 {
+        renderer.clear(0);
+        renderer.prepare_canvas_replay(0, &[]);
+        renderer.flush(0, Rc::clone(&dirty));
+        if renderer.replay_region_bounds(0).is_none() {
+            break;
+        }
+    }
+    with_target(renderer, |target| {
+        for tile in &target.renderers {
+            assert!(
+                tile.publication_revision() > 0,
+                "first draw for {}",
+                tile.key
+            );
+        }
+    });
+    renderer.end_render_turn();
+    assert!(renderer.begin_render_turn(1, 2));
+    let bounds = Rect::new(1., 1., 63., 31.);
+    assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
+    renderer.fill(
+        0,
+        bounds.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::WHITE),
+    );
+    renderer.end_node(0, 1);
+    renderer.retain_layer_submission(0, dirty);
+    let pair = 2 * 32 * 32;
+    assert!(
+        !renderer.submit_initial_row_repaint(pair),
+        "no visible sibling"
+    );
+    fixture
+        .layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("above", "lease3", 64.));
+    assert!(!renderer.submit_initial_row_repaint(1023));
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            assert!(tile.deferred_submission, "retained {}", tile.key);
+            assert!(
+                tile.renderer.pending_after_clear(),
+                "ink after clear {}",
+                tile.key
+            );
+            tile.renderer.request_screenshot_capture(91);
+        }
+    });
+    assert!(renderer.submit_initial_row_repaint(pair));
+    assert!(!renderer.submit_initial_row_repaint(pair));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            assert!(!tile.deferred_submission && !tile.renderer.pending_after_clear());
+            assert_scratch_pixel(tile, 91, [255; 4], "complete initial row");
+        }
+    });
+}
+
+#[test]
+fn return_repaint_requires_exposure_growth_and_a_pause_in_local_edits() {
+    let mut history = ReturnRepaint::default();
+    history.submitted(1);
+    history.last_edit = Some(3);
+    assert!(!history.ready(5, 2), "never visible");
+    history.on_layout(true, false);
+    history.on_layout(false, false);
+    assert!(!history.ready(4, 2), "still changing");
+    assert!(!history.ready(5, 1), "only an animation update");
+    assert!(history.ready(5, 2));
+    history.on_layout(false, true);
+    assert!(!history.ready(6, 2), "different backing");
+    history.on_layout(true, false);
+    assert!(
+        !history.ready(7, 2),
+        "old edit must not survive reassignment"
+    );
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn return_repaint_observes_current_rank_and_lease_and_consumes_one_edit() {
+    let mut fixture = scratch_tile(false);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 0;
+    with_target(renderer, |t| t.renderers[0].track_return_repaints(true));
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 1));
+    renderer.clear(0);
+    record_scratch_tile(renderer, pax_runtime_api::Color::WHITE);
+    renderer.flush(0, Rc::clone(&dirty));
+    renderer.end_render_turn();
+    let first = with_target(renderer, |t| t.renderers[0].publication_revision());
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 5;
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 2));
+    let bounds = Rect::new(4., 4., 29., 29.);
+    assert!(renderer.begin_node_with_bounds(0, 2, 1, bounds, 0));
+    renderer.fill(
+        0,
+        bounds.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::BLACK),
+    );
+    renderer.end_node(0, 2);
+    renderer.retain_layer_submission(0, dirty);
+    renderer.end_render_turn();
+    // The host can change ranks between scene recording and deferred submission.
+    let layout = &fixture.layout;
+    layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("visible", "lease2", 32.));
+    assert!(renderer.begin_render_turn(1, 3));
+    assert!(
+        !renderer.submit_return_repaint(),
+        "local content still changing"
+    );
+    renderer.end_render_turn();
+    assert!(renderer.begin_render_turn(1, 4));
+    for rank in [0, 1, i32::MAX] {
+        layout.borrow_mut().surfaces[0].replay_priority = rank;
+        assert!(!renderer.submit_return_repaint());
+    }
+    layout.borrow_mut().surfaces[0].replay_priority = 5;
+    layout.borrow_mut().surfaces[1].replay_priority = 4;
+    assert!(
+        !renderer.submit_return_repaint(),
+        "layer entirely offscreen"
+    );
+    layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("visible2", "lease3", 64.));
+    assert!(!renderer.submit_return_repaint(), "closer warm neighbor");
+    layout.borrow_mut().surfaces[1].replay_priority = 6;
+    layout.borrow_mut().surfaces[0].host_signature = "replaced".into();
+    assert!(!renderer.submit_return_repaint(), "host reused");
+    layout.borrow_mut().surfaces[0].host_signature = "lease1".into();
+    with_target(renderer, |t| {
+        assert_eq!(t.renderers[0].publication_revision(), first);
+        t.renderers[0].renderer.request_screenshot_capture(83);
+    });
+    assert!(renderer.submit_return_repaint());
+    assert!(!renderer.submit_return_repaint());
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(tile.publication_revision() > first);
+        assert_scratch_pixel(tile, 83, [0, 0, 0, 255], "return edit");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn borrowed_scratch_preserves_a_submitted_tile_and_its_deferred_edit() {
     use pax_gpu::render_backend::SurfaceScratchRelease::{AlreadyReleased, Released};
     let mut fixture = scratch_tile(true);

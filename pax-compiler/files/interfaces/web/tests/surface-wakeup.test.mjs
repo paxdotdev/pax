@@ -7,7 +7,7 @@ import {transformSync} from 'esbuild';
 // Run the real host attachment and frame paths, with fake chassis/DOM endpoints.
 // The schedulers are real: this catches accidentally routing surface completions
 // through requestFrameFlush even when each scheduler's unit tests pass.
-function harness(search = "", webGpu = false, sessionOptions, view) {
+function harness(search = "", webGpu = false, sessionOptions, view, chassisOverrides) {
     let gpuReady = true, publications = 0;
     const admissionSetup = [];
     const tasks = [], microtasks = [], frames = [], calls = {tick: 0, layout: 0, render: 0};
@@ -129,6 +129,7 @@ function harness(search = "", webGpu = false, sessionOptions, view) {
     const mount = Object.assign(new EventTarget(), {ownerDocument: Object.assign(document, {defaultView: view}),
         setAttribute: (key, value) => attributes.set(key, value), removeAttribute: key => attributes.delete(key)});
     const target = new Scroller();
+    Object.assign(chassis, chassisOverrides);
     const controls = host.testAttach(chassis, mount, sessionOptions);
     if (!sessionOptions?.holdPresentation) controls.frame();
     Object.assign(calls, {tick: 0, layout: 0, render: 0});
@@ -1051,6 +1052,47 @@ test('a paint-protected refresh can finish a carried draw without publishing ove
     assert.equal(h.publications(), 2, 'the sealed successor waits through paint');
     h.drain();
     assert.equal(h.publications(), 3);
+});
+
+test('return repaint waits for publication, charges its overrun and joins the next ordinary fence', () => {
+    let fence = 1n, complete = 0n;
+    const attempts = [];
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, undefined, {
+        supports_scroll_work_extension: () => false, supports_return_repaint: () => true,
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        service_background_mounts: () => true,
+        web_submission_fence: () => fence, web_submission_complete: serial => serial <= complete,
+        submit_return_repaint() {
+            attempts.push(h.publications());
+            fence++;
+            h.elapse(6);
+            return true;
+        },
+    });
+    const refresh = () => {h.nextFrame(); h.controls.refresh();};
+    h.controls.startDrain();
+    h.controls.enableInput();
+    refresh();
+    const initial = h.publications();
+    h.pool.onScrollMotion(7, 0, -40);
+    refresh();
+    h.elapse(300);
+    refresh();
+    assert.deepEqual(attempts, [], 'a held frame cannot fund the repaint');
+    const renders = h.calls.render;
+    complete = 1n;
+    refresh();
+    assert.deepEqual(attempts, [initial + 1], 'publication comes first');
+    assert.equal(h.calls.render, renders, 'the indivisible repaint used this refresh’s remaining budget');
+    refresh();
+    assert.equal(h.calls.render, renders + 1);
+    refresh();
+    assert.equal(h.publications(), initial + 1, 'the successor still needs its own fence');
+    complete = 2n;
+    refresh();
+    assert.equal(h.publications(), initial + 2);
+    assert.equal(attempts.length, 1);
 });
 
 test('page motion renews late retries and rest restores ordinary refreshes during mounting', () => {

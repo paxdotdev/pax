@@ -734,6 +734,19 @@ takes priority. Otherwise, Pax can keep a nearby tile it has already
 drawn before starting a new one behind the viewport. A rapid reversal
 can still expose a tile before it finishes drawing.
 
+On iPad Safari with WebGPU, Pax normally prepares up to 3,145,728
+offscreen backing pixels. As a row leaves the viewport, Pax keeps its tiles
+nearby for an immediate reversal. Farther into the scroll, tiles likely to
+enter next take priority over more distant return tiles. This prediction
+uses measured scroll speed and direction.
+
+At a tile boundary, a row can leave the view just before the next one
+enters. When capacity permits, Pax can keep the previous row and prepare
+the next one on the same scroller within twice the usual offscreen
+allowance. The visible tiles must already be installed. A pause can
+preserve a nearby tile still waiting for its first draw. Fast motion can
+expose a tile before it is ready.
+
 When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
 capacity can keep its last exposed strip for up to 250 ms. This only
 preserves matching submitted tiles. New work for the current view takes
@@ -784,14 +797,40 @@ current view a chance to appear before more offscreen drawing. The visible
 tiles, native elements and hit geometry still have to agree. A tile that
 has not finished drawing can still appear late.
 
+On iPad Safari with WebGPU and `first_viewport` loading, a pause after
+scrolling can give a previously visible tile time to refresh. If new
+drawings have settled on that tile, Pax can use spare time after a visible
+update to submit one nearby repaint. A reversal before the pause still
+relies on the ordinary visible drawing path.
+
 WebGPU allocates multisample color storage on the first color write and
-depth/stencil storage on the first pass that needs it. A tile can release
-this working storage while keeping its displayed texture. Desktop Chrome
-and Firefox use a 256 MiB soft target for these attachments. Under pressure,
-an idle scroller tile can release them once after 72 ms, then uses the usual
-two-second idle threshold if it redraws. On iPad Safari the soft target
-is 512 MiB and the idle threshold is two seconds. These targets apply
-only to working storage. Total GPU memory can be higher.
+depth/stencil storage on the first pass that needs it. Resizing a backing
+resets its clip state even when the pixel dimensions stay the same.
+
+On iPad Safari, unclipped vector drawing can start without a stencil
+attachment. A later clip still uses the usual stencil and antialiasing.
+A full-size group such as a fading loader can reuse the surface’s
+multisample storage when it paints first. Scroller tiles of matching size
+and format can take turns using the same multisample color and depth/stencil
+storage. Each tile keeps its own image and clipping geometry. A tile clears
+the shared storage before drawing, and overlapping draws use separate
+storage.
+
+On iPad Safari, WebGPU limits each prepared scroller tile to 2,097,152
+backing pixels. It splits larger areas into more tiles and keeps the
+display density and antialiasing.
+
+A tile can release this working storage while keeping its displayed texture.
+Desktop Chrome and Firefox use a 256 MiB soft target for these attachments.
+Under pressure, an idle scroller tile can release them once after 72 ms,
+then uses the usual two-second idle threshold if it redraws.
+On iPad Safari the soft target is 512 MiB and the idle threshold is two
+seconds. When the application displays the root layer through a separate
+canvas, iPad Safari can release that layer's working storage after its
+first complete draw. A newly prepared scroller tile can do the same while
+it remains offscreen. A later redraw recreates the attachments and keeps
+them under the normal idle policy.
+These targets apply only to working storage. Total GPU memory can be higher.
 
 A change to a shelf’s layer number can also reuse its scroller and tile
 cell’s bitmap if placement and raster size still match.

@@ -3,7 +3,7 @@ import { prepareNativeMaskRaster } from './native-mask-raster';
 import type { MaskBounds, MaskPreparation, MaskRasterRequest, PreparedMask } from './native-mask-raster';
 import { paintWebkitMask } from './webkit-mask-canvas';
 import type { WebkitMaskCanvas } from './webkit-mask-canvas';
-import { rectangularNativeMaskCoverage } from './rectangular-native-mask';
+import { rectangularNativeMaskCoverage, uniformNativeMaskAlpha } from './rectangular-native-mask';
 
 // One displayed mask, at most one bitmap job, and the latest requested geometry.
 // Ready coverage is not discarded until its replacement can be presented.
@@ -26,8 +26,10 @@ export class PreparedMaskImage {
         this.desired = {entries: snapshot, width, height, scale,
             key: JSON.stringify([width, height, scale, snapshot])};
         const rectangle = rectangularNativeMaskCoverage(this.desired);
-        const live = rectangle ? undefined : paintWebkitMask(this.element, this.desired);
-        if (rectangle || live) {
+        // A delegated scroller's cutout moves relative to its repeated base.
+        const alpha = rectangle || this.scroller ? undefined : uniformNativeMaskAlpha(this.desired);
+        const live = rectangle || alpha !== undefined ? undefined : paintWebkitMask(this.element, this.desired);
+        if (rectangle || alpha !== undefined || live) {
             // Move coverage with the occluder in this update. No completion
             // for an earlier pose may subsequently overwrite it.
             const obsolete = this.pending;
@@ -35,7 +37,7 @@ export class PreparedMaskImage {
             obsolete?.dispose();
             const image = rectangle ? 'linear-gradient(white, white)'
                 : live?.surface ? `-webkit-canvas(${live.surface.name})` : undefined;
-            this.applyCoverage(image, live?.bounds ?? rectangle, this.desired);
+            this.applyCoverage(image, live?.bounds ?? rectangle, this.desired, alpha);
             this.releaseCanvas();
             this.canvas = live?.surface;
             this.applied = this.desired;
@@ -116,10 +118,11 @@ export class PreparedMaskImage {
         this.applyCoverage(ready.url ? `url("${ready.url}")` : undefined, ready.bounds, request);
     }
 
-    private applyCoverage(image: string | undefined, bounds: MaskBounds | undefined, request: MaskRasterRequest) {
+    private applyCoverage(image: string | undefined, bounds: MaskBounds | undefined, request: MaskRasterRequest, alpha = 1) {
         const style = this.element.style;
         const cropped = image && bounds;
-        style.webkitMaskImage = 'linear-gradient(white, white)' + (cropped ? `, ${image}` : '');
+        const color = alpha === 1 ? 'white' : `rgba(255,255,255,${alpha})`;
+        style.webkitMaskImage = `linear-gradient(${color}, ${color})` + (cropped ? `, ${image}` : '');
         // A delegated vertical scroller paints in document space, but its
         // occluders are reported in viewport space. Tile the solid base, not
         // the cutout; neither mask image has to be rendered at document size.

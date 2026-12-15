@@ -12,6 +12,24 @@ const entry = (path, opacity = 1, clips = []) => ({path, opacity, clips});
 const request = entries => ({entries, width: 200, height: 100, scale: 2, key: ''});
 const plain = value => value && {...value};
 
+test('a whole-leaf mask needs exact rectangular paths and clips at the raster size', () => {
+    const alpha = entries => module.exports.uniformNativeMaskAlpha(request(entries));
+    const face = rect(0, 0, 200, 100);
+    const wash = entry(rect(-9, -9, 210, 110), 0.25, [face, rect(-1, 0, 201, 100)]);
+    assert.equal(alpha([wash, wash]), 0.5625);
+    assert.equal(alpha([wash, entry('ignored', -1)]), 0.75);
+    const solid = entry(face, 1, [face]);
+    for (const path of [rect(0, 0, 199.999, 100), 'M0,0L200,0L199,100L0,100Z',
+        face + rect(70, 20, 100, 80), 'M0,0L200,0Q200,100 0,100Z', 'unknown']) {
+        assert.equal(alpha([wash, entry(path)]), undefined);
+        assert.equal(alpha([entry(face, 1, [face, path])]), undefined);
+        assert.equal(alpha([entry(path), solid]), 0);
+        assert.equal(alpha([solid, entry(path)]), 0);
+    }
+    assert.equal(module.exports.uniformNativeMaskAlpha({...request([wash]), width: 199.75}), undefined);
+    assert.equal(module.exports.uniformNativeMaskAlpha({...request([wash]), scale: 0}), undefined);
+});
+
 test('recognizes exact rectangular outlines including zero-radius Pax corners and reversed winding', () => {
     for (const path of [rect(0, -12.5, 200, 80),
         'M0,-12.5C0,-12.5 0,-12.5 0,-12.5L200,-12.5C200,-12.5 200,-12.5 200,-12.5L200,80C200,80 200,80 200,80L0,80C0,80 0,80 0,80Z',

@@ -363,6 +363,10 @@ impl WgpuRenderer<'_> {
         self.render_backend.has_capture_resources_for_test()
     }
 
+    pub(crate) fn capture_attachments_for_test(&self) -> (bool, bool) {
+        self.render_backend.capture_attachments_for_test()
+    }
+
     pub(crate) fn alpha_target_size_for_test(&self, id: u32) -> [u32; 2] {
         self.render_backend.alpha_masks.size_for_test(id)
     }

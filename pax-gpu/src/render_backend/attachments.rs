@@ -1,7 +1,11 @@
 //! Attachment ownership is separate from command ownership. A retired texture
 //! stays valid until every encoded user has been submitted or discarded.
 
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::{Rc, Weak},
+};
 
 struct OwnedTexture(wgpu::Texture);
 
@@ -64,6 +68,87 @@ impl Attachment {
 
     pub(super) fn texture(&self) -> &wgpu::Texture {
         &self.texture.0
+    }
+}
+
+type SampleKey = (u32, u32, wgpu::TextureFormat, u32);
+
+// Only retained surfaces that replay from a clear may share these samples.
+// The context owns a weak index, so the last tile's release retires storage.
+#[derive(Default)]
+pub(super) struct SurfaceSampleCache {
+    slots: RefCell<HashMap<SampleKey, Weak<SampleSlot>>>,
+}
+
+struct SampleSlot {
+    texture: Rc<OwnedTexture>,
+    view: wgpu::TextureView,
+    busy: Cell<bool>,
+}
+
+// Keep the slot alive between frames, but hold it exclusively only while drawing.
+// A tile can disappear before presentation, including during a resize.
+pub(super) struct SurfaceSamples {
+    slot: Rc<SampleSlot>,
+    active: bool,
+}
+
+impl SurfaceSamples {
+    pub(super) fn acquire(
+        cache: &SurfaceSampleCache,
+        key: SampleKey,
+        uses: &AttachmentUses,
+        create: impl FnOnce() -> Attachment,
+    ) -> Option<(Self, Attachment)> {
+        let mut slots = cache.slots.borrow_mut();
+        let slot = match slots.get(&key).and_then(Weak::upgrade) {
+            Some(slot) => slot,
+            None => {
+                slots.retain(|_, slot| slot.strong_count() != 0);
+                let attachment = create();
+                let slot = Rc::new(SampleSlot {
+                    texture: attachment.texture,
+                    view: attachment.view,
+                    busy: Cell::new(false),
+                });
+                slots.insert(key, Rc::downgrade(&slot));
+                slot
+            }
+        };
+        if slot.busy.replace(true) {
+            return None;
+        }
+        // The backing is shared, never the encoder's command lifetime.
+        let attachment = Attachment {
+            texture: Rc::clone(&slot.texture),
+            view: slot.view.clone(),
+            uses: uses.clone(),
+        };
+        Some((Self { slot, active: true }, attachment))
+    }
+
+    pub(super) fn finish(&mut self) -> bool {
+        let held = std::mem::take(&mut self.active);
+        if held {
+            self.slot.busy.set(false);
+        }
+        held
+    }
+
+    pub(super) fn has_other_owners(&self) -> bool {
+        Rc::strong_count(&self.slot) > 1
+    }
+
+    pub(super) fn resident_bytes(&self) -> u64 {
+        let t = &self.slot.texture.0;
+        super::texture_storage_bytes(t.size(), t.sample_count(), t.format())
+            .div_ceil(Rc::strong_count(&self.slot) as u64)
+    }
+}
+
+impl Drop for SurfaceSamples {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 

@@ -397,6 +397,269 @@ fn push_test_clip(tile: &mut RenderBackend, left: f32, right: f32) {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn retained_tiles_share_color_samples_only_between_complete_frames() {
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(true);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let tile = || {
+        let mut t = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            config(),
+        )
+        .unwrap();
+        t.enable_shared_surface_samples();
+        t
+    };
+    let capture = |tile: &mut RenderBackend, id| {
+        tile.request_screenshot_capture(id);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        tile.take_screenshot_capture(id).unwrap()
+    };
+    let samples = |t: &RenderBackend| t.multisampled_target.get().unwrap().texture().clone();
+    let mut a = tile();
+    let mut b = tile();
+    a.clear();
+    // Start the retained draw before the standalone clip sync. Both
+    // attachments must stay exclusive through all subsequent partial work.
+    draw_test_patch(&mut a, 20., [255; 4]);
+    push_test_clip(&mut a, 7., 27.);
+    draw_test_patch(&mut a, 4., [255, 0, 0, 255]);
+    a.finish_frame();
+    let shared = samples(&a);
+    assert_eq!(shared.sample_count(), 4);
+    assert_eq!(a.try_release_surface_scratch(), SurfaceScratchRelease::Busy);
+
+    // Even after resolve and submission, the drawable can receive partial paint.
+    a.submit_pending_commands();
+    b.clear();
+    draw_test_patch(&mut b, 1., [0, 255, 0, 255]);
+    let private = samples(&b);
+    assert_ne!(private, shared);
+    let color = 32 * 32 * 4 * 4;
+    let stencil = 32 * 32 * 4 * if cfg!(feature = "3d") { 4 } else { 1 };
+    assert_eq!(b.exclusive_surface_scratch_bytes(), color + stencil);
+    assert_pixel(&capture(&mut b, 1), 3, 6, [0, 255, 0, 255]);
+
+    // A busy shared slot left b with private samples. Clearing those samples
+    // must publish the same empty tile as a clear with no resident samples.
+    b.clear();
+    let cleared = capture(&mut b, 7);
+    assert_eq!(samples(&b), private);
+    assert!(cleared.rgba.iter().all(|&byte| byte == 0));
+    assert!(b.last_output_clear);
+
+    // A partial draw can still replace the clear before presentation.
+    b.clear();
+    b.finish_frame();
+    assert!(b.active_frame.as_ref().unwrap().transparent_clear.get());
+    draw_test_patch(&mut b, 11., [255, 255, 0, 255]);
+    let repainted = capture(&mut b, 8);
+    assert!(!b.last_output_clear);
+    assert_pixel(&repainted, 3, 6, [0; 4]);
+    assert_pixel(&repainted, 14, 6, [255, 255, 0, 255]);
+
+    draw_test_patch(&mut a, 16., [0, 0, 255, 255]);
+    let first = capture(&mut a, 2);
+    assert_pixel(&first, 5, 6, [0; 4]);
+    assert_pixel(&first, 8, 6, [255, 0, 0, 255]);
+    assert_pixel(&first, 18, 6, [0, 0, 255, 255]);
+    assert_eq!(samples(&b), private);
+    assert_eq!(
+        b.try_release_surface_scratch(),
+        SurfaceScratchRelease::Released
+    );
+
+    b.clear();
+    draw_test_patch(&mut b, 22., [255, 0, 255, 255]);
+    assert_eq!(samples(&b), shared);
+    let second = capture(&mut b, 3);
+    assert_pixel(&second, 8, 6, [0; 4]);
+    assert_pixel(&second, 18, 6, [0; 4]);
+    assert_pixel(&second, 29, 6, [255, 0, 255, 255]);
+    assert_eq!(
+        a.surface_scratch_bytes() + b.surface_scratch_bytes(),
+        color + stencil
+    );
+    assert_eq!(a.exclusive_surface_scratch_bytes(), 0);
+    assert_eq!(b.exclusive_surface_scratch_bytes(), 0);
+
+    // A transparent clear must not load a previous borrower's samples.
+    a.clear();
+    a.finish_frame();
+    assert!(a.multisampled_target.get().is_none());
+    draw_test_patch(&mut a, 2., [0, 255, 255, 255]);
+    let partial = capture(&mut a, 4);
+    assert_pixel(&partial, 5, 6, [0, 255, 255, 255]);
+    assert_pixel(&partial, 29, 6, [0; 4]);
+    assert_eq!(
+        a.try_release_surface_scratch(),
+        SurfaceScratchRelease::Released
+    );
+
+    assert_eq!(b.exclusive_surface_scratch_bytes(), color + stencil);
+
+    // The first group after a promotion can draw into the borrowed samples,
+    // then hand them back to the clearing parent for its composite.
+    let bounds = ScissorRect {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 32.,
+        max_y: 32.,
+    };
+    let key = capture::CaptureKey::Opacity(1, 0);
+    a.clear();
+    assert!(a.begin_bounded_capture(bounds));
+    draw_test_patch(&mut a, 12., [255, 0, 0, 255]);
+    a.end_capture(key, 1, bounds);
+    assert_eq!(samples(&a), shared);
+    assert!(!a.capture_attachments_for_test().0);
+    a.draw_capture(key, 0.5);
+    let faded = capture(&mut a, 5);
+    assert_pixel(&faded, 14, 6, [128, 0, 0, 128]);
+    assert_pixel(&faded, 29, 6, [0; 4]);
+
+    // Lose the lease before submitting. The queued draw must retain the
+    // backing even after the final renderer has retired its slot.
+    b.clear();
+    draw_test_patch(&mut b, 10., [255, 255, 0, 255]);
+    assert_eq!(samples(&b), shared);
+    b.finish_frame();
+    let detached = b.take_pending_command_buffers();
+    assert!(!detached.is_empty());
+    // Resize can abandon the current frame without changing its dimensions.
+    b.resize_surface(32, 32);
+    assert_eq!(b.surface_scratch_bytes(), 0);
+    assert!(!b.stencil_renderer.has_attachment());
+    b.resize(40, 32);
+    drop(a);
+    b.submit_command_buffers(detached);
+    b.clear();
+    draw_test_patch(&mut b, 14., [255, 255, 255, 255]);
+    assert_eq!(samples(&b).width(), 40);
+    assert_pixel(&capture(&mut b, 6), 16, 6, [255; 4]);
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retained_vectors_defer_stencil_until_a_clip_in_the_surface_or_capture() {
+    use pax_runtime_api::OpacityScope;
+
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let render = |config: RenderConfig, mirror: bool| {
+        let deferred = config.reduce_attachment_memory;
+        let mut tile =
+            RenderBackend::to_texture(surface.shared_context(), TextureFormat::Rgba8Unorm, config)
+                .unwrap();
+        assert_eq!(tile.sample_count, 4);
+        if mirror {
+            tile.surface_config.usage.remove(TextureUsages::COPY_SRC);
+        }
+        let mut renderer = WgpuRenderer::new(tile);
+        let mut frames = Vec::new();
+        for frame in 0..5 {
+            let fading = (1..=3).contains(&frame);
+            let clipped = frame >= 2;
+            let sibling = frame >= 3;
+            if frame == 3 {
+                // This time the group must leave its painted sibling intact.
+                // Move the red edge as well to force a fresh capture.
+                renderer.begin_node(3, 0, 0);
+                renderer.fill_path(
+                    rect(20., 20., 12., 12.),
+                    Fill::Solid(Color::rgba(0., 0., 1., 1.)),
+                );
+                renderer.end_node(3);
+            }
+            renderer.begin_node(1, 1, 0);
+            let fade = [OpacityScope {
+                node_id: 2,
+                opacity: 0.5,
+            }];
+            renderer.set_node_opacity_scopes(1, if fading { &fade } else { &[] });
+            renderer.save();
+            if clipped {
+                let mut clip = Path::builder();
+                clip.begin(point(0., 0.));
+                clip.line_to(point(32., 0.));
+                clip.line_to(point(0., 32.));
+                clip.close();
+                renderer.clip(clip.build());
+            }
+            renderer.fill_path(
+                rect(0., 0., if sibling { 28.5 } else { 29.5 }, 32.),
+                Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+            );
+            renderer.restore();
+            renderer.end_node(1);
+            renderer.request_screenshot_capture(frame);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let image = renderer.take_screenshot_capture(frame).unwrap();
+            let a = if fading { 128 } else { 255 };
+            let red = [a, 0, 0, a];
+            assert_pixel(&image, 8, 8, red);
+            let corner = match (sibling, clipped) {
+                (true, _) => [0, 0, 255, 255],
+                (_, true) => [0; 4],
+                _ => red,
+            };
+            assert_pixel(&image, 25, 22, corner);
+            if frame == 0 {
+                let edge_alpha = image.rgba[(8 * 32 + 29) * 4 + 3];
+                assert!(edge_alpha.abs_diff(128) <= 1);
+            }
+            // The mirror needs the original pipeline from the first draw.
+            let color_bytes = 32 * 32 * 4 * 4;
+            if !deferred || mirror || frame == 4 {
+                assert!(renderer.surface_scratch_bytes() > color_bytes);
+            } else {
+                assert_eq!(renderer.surface_scratch_bytes(), color_bytes);
+            }
+            if fading {
+                assert!(!renderer.capture_scratch_sizes_for_test().is_empty());
+                let (color, stencil) = renderer.capture_attachments_for_test();
+                assert_eq!(
+                    color,
+                    !deferred || sibling,
+                    "frame {frame}, mirror {mirror}"
+                );
+                assert_eq!(stencil, !deferred || clipped);
+            }
+            frames.push(image.rgba);
+        }
+        frames
+    };
+    let reference = render(config(), false);
+    assert!(surface
+        .context
+        .vector_pipelines
+        .borrow()
+        .keys()
+        .all(|key| key.2 != VectorPass::ColorOnly));
+    for mirror in [false, true] {
+        let actual = render(config().with_reduced_attachment_memory(true), mirror);
+        assert_eq!(actual, reference);
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn cold_transparent_clear_preserves_output_and_first_clipped_draws_without_scratch() {
     let layer = MetalLayer::new();
     let context = pollster::block_on(unsafe {
@@ -585,6 +848,21 @@ fn prepared_tile_allocates_attachments_on_first_partial_paint_after_resize() {
     let resized = capture(&mut tile, 3);
     assert_pixel(&resized, 6, 6, [0; 4]);
     assert_pixel(&resized, 26, 6, [0, 255, 0, 255]);
+
+    // A logical resize can keep the same physical extent. Abandoning a
+    // queued clear must not let the last submitted clip mask the new frame.
+    tile.clear();
+    push_test_clip(&mut tile, 7., 27.);
+    draw_test_patch(&mut tile, 4., [255; 4]);
+    let clipped = capture(&mut tile, 4);
+    assert_pixel(&clipped, 5, 6, [0; 4]);
+    assert_pixel(&clipped, 8, 6, [255; 4]);
+    tile.clear();
+    tile.resize_surface(40, 32);
+    draw_test_patch(&mut tile, 4., [0, 0, 255, 255]);
+    let unmasked = capture(&mut tile, 5);
+    assert_pixel(&unmasked, 5, 6, [0, 0, 255, 255]);
+    assert_pixel(&unmasked, 8, 6, [0, 0, 255, 255]);
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
@@ -4945,6 +5223,8 @@ fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
         lighting: None,
         outset: 0.,
     };
+    renderer.clear();
+    renderer.flush();
     for (frame, exposed) in [false, true, false, true].into_iter().enumerate() {
         renderer.begin_node(9, 9, 0);
         renderer.save();
@@ -4957,7 +5237,16 @@ fn solid_effect_skips_empty_stencil_and_returns_on_first_exposed_frame() {
         }
         renderer.clip(path.build());
         renderer.end_node(9);
-        renderer.begin_shader_effect(1, 2, &effect, Transform2D::identity(), (32., 32.), &[], &[]);
+        // A new pass over a completed clear would exceed texture limits,
+        // but the empty stencil excludes its entire output.
+        if frame == 0 {
+            assert!(!renderer.pending_repaint());
+        }
+        let pass = ShaderEffect {
+            outset: if frame == 0 { 100_000. } else { 0. },
+            ..effect.clone()
+        };
+        renderer.begin_shader_effect(1, 2, &pass, Transform2D::identity(), (32., 32.), &[], &[]);
         renderer.end_shader_effect();
         renderer.restore();
         submit_changed_scene(&mut renderer);
@@ -5284,6 +5573,85 @@ fn shader_source_repaints_only_the_tiles_its_capture_can_reach() {
                 assert_pixel(&pixels, x, 3, expected);
             }
         }
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn culled_effect_mount_waits_for_its_source_and_preserves_visible_damage() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "new row",
+        passes: &[ShaderPass {
+            label: "offset ink",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p - vec2<f32>(8., 0.)); }",
+            parameters: &[],
+            inputs: [ShaderInput::Subtree; 2],
+            downsample: 1,
+        }],
+    };
+    let effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 8.,
+    };
+    for staged in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(staged);
+        let paint = |renderer: &mut WgpuRenderer, id, x| {
+            renderer.begin_node(id, 1, 0);
+            renderer.fill_path(
+                rect(x, 0., 6., 8.),
+                Fill::Solid(Color::rgba(1., 0., 0., 1.)),
+            );
+            renderer.end_node(id);
+        };
+        renderer.clear();
+        renderer.flush();
+        let transform = Transform2D::translation(-128., 0.);
+        if staged {
+            // Mount can report several source lists before any ink arrives.
+            for children in [&[][..], &[2, 7][..]] {
+                renderer.begin_shader_effect(1, 0, &effect, transform, (6., 8.), &[], children);
+                renderer.end_shader_effect();
+                renderer.flush_deferred();
+                assert!(renderer.take_pending_command_buffers().is_empty());
+            }
+        }
+        renderer.begin_shader_effect(1, 0, &effect, transform, (6., 8.), &[], &[2]);
+        paint(&mut renderer, 2, -128.);
+        renderer.end_shader_effect();
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+        // An overflowing first draw can reach this surface through the
+        // filter's sampling halo even with owner and source both outside.
+        renderer.begin_shader_effect(3, 1, &effect, transform, (6., 8.), &[], &[4]);
+        paint(&mut renderer, 4, -7.);
+        renderer.end_shader_effect();
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(1);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(1).unwrap(),
+            4,
+            4,
+            [255, 0, 0, 255],
+        );
+
+        // Adopting a previously independent visible draw must remove its
+        // old ink even when the new filter output lies entirely offscreen.
+        paint(&mut renderer, 6, 24.);
+        submit_changed_scene(&mut renderer);
+        renderer.begin_shader_effect(5, 2, &effect, transform, (6., 8.), &[], &[6]);
+        paint(&mut renderer, 6, -128.);
+        renderer.end_shader_effect();
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(2);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(&renderer.take_screenshot_capture(2).unwrap(), 27, 4, [0; 4]);
     }
 }
 
@@ -12054,4 +12422,119 @@ fn retiring_a_mask_keeps_shared_and_reused_drawing_ids() {
     renderer.restore();
     renderer.end_node(A);
     check(&mut renderer, GREEN, GREEN);
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retained_tiles_reuse_resolved_samples_in_one_ordered_submission() {
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]).with_reduced_attachment_memory(true);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let mut tiles = [0, 1].map(|_| {
+        let backend = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            config(),
+        )
+        .unwrap();
+        let mut tile = WgpuRenderer::new(backend);
+        tile.enable_shared_surface_samples();
+        tile
+    });
+    let frames = if cfg!(feature = "3d") { 6 } else { 4 };
+    for frame in 0usize..frames {
+        let clipped = frame >= 2;
+        let mut batch = CommandBatch::default();
+        for side in 0usize..2 {
+            let tile = &mut tiles[side ^ (frame % 2)];
+            let red = side == 0;
+            tile.begin_node(1, 0, 0);
+            #[cfg(feature = "3d")]
+            if frame >= 4 {
+                tile.set_node_depth_plane(1, Some(pax_runtime_api::DepthPlane::default()));
+            }
+            tile.save();
+            if clipped {
+                // A full-width fill tests both nested stencil increments.
+                // Any leftover values from the opposite tile affect the
+                // second draw even though the color buffer was cleared.
+                for width in [32., 16.] {
+                    let mut path = Path::builder();
+                    let (edge, tip) = if red { (0., width) } else { (32., 32. - width) };
+                    path.begin(point(edge, 0.));
+                    path.line_to(point(tip, 0.));
+                    path.line_to(point(edge, width));
+                    path.end(true);
+                    tile.clip(path.build());
+                }
+            }
+            tile.fill_path(
+                if clipped {
+                    rect(0., 0., 32., 32.)
+                } else {
+                    rect(if red { 0. } else { 24. }, 0., 8., 32.)
+                },
+                Fill::Solid(if red {
+                    Color::rgba(1., 0., 0., 1.)
+                } else {
+                    Color::rgba(0., 1., 0., 1.)
+                }),
+            );
+            tile.restore();
+            tile.end_node(1);
+            tile.request_screenshot_capture(frame as u32);
+            tile.flush_deferred();
+            assert!(tile.append_completed_tile(&mut batch));
+            assert!(!tile.append_completed_tile(&mut batch));
+            assert_eq!(
+                tile.try_release_surface_scratch(),
+                SurfaceScratchRelease::Busy
+            );
+        }
+        // Both resolves are queued, neither drawable has been submitted or presented.
+        assert_ne!(
+            tiles[0].output_texture().unwrap(),
+            tiles[1].output_texture().unwrap()
+        );
+        let stencil_bytes = if cfg!(feature = "3d") { 4 } else { 1 };
+        let bytes_per_sample = 4 + if clipped { stencil_bytes } else { 0 };
+        for tile in &tiles {
+            assert_eq!(tile.output_revision(), frame as u64);
+            assert_eq!(tile.exclusive_surface_scratch_bytes(), 0);
+            assert_eq!(
+                tile.surface_scratch_bytes(),
+                32 * 32 * 4 * bytes_per_sample / 2
+            );
+        }
+        tiles[0].submit_command_buffers(batch);
+        for tile in &mut tiles {
+            tile.complete_submitted_work();
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        for side in 0usize..2 {
+            let tile = &mut tiles[side ^ (frame % 2)];
+            tile.present_deferred_frame();
+            let pixels = tile.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(&pixels, 13, 7, [0; 4]);
+            assert_pixel(&pixels, 18, 7, [0; 4]);
+            assert_pixel(
+                &pixels,
+                4,
+                8,
+                if side == 0 { [255, 0, 0, 255] } else { [0; 4] },
+            );
+            assert_pixel(
+                &pixels,
+                28,
+                8,
+                if side == 1 { [0, 255, 0, 255] } else { [0; 4] },
+            );
+        }
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

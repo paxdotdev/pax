@@ -1021,10 +1021,24 @@ impl<'w> WgpuRenderer<'w> {
         self.render_backend.shared_context()
     }
 
+    /// Allow complete retained redraws to borrow idle color and stencil attachments.
+    /// This tile keeps its own resolved output and clipping geometry.
+    #[doc(hidden)]
+    pub fn enable_shared_surface_samples(&mut self) {
+        self.render_backend.enable_shared_surface_samples();
+    }
+
     /// Nominal bytes in this tile's primary color samples and depth/stencil attachment.
+    /// Tiles sharing an attachment divide its bytes equally for residency estimates.
     /// A displayed image and retained scene can survive release of these attachments.
     pub fn surface_scratch_bytes(&self) -> u64 {
         self.render_backend.surface_scratch_bytes()
+    }
+
+    /// Bytes that a successful release would free at the current owner count.
+    #[doc(hidden)]
+    pub fn exclusive_surface_scratch_bytes(&self) -> u64 {
+        self.render_backend.exclusive_surface_scratch_bytes()
     }
 
     /// Release a quiescent tile's primary color samples and depth/stencil storage.
@@ -1037,14 +1051,18 @@ impl<'w> WgpuRenderer<'w> {
 
         // Completed retained edits replay the whole surface on the next flush.
         // Their dirty bit must survive the release along with their recordings.
-        if self.current_node.is_some() || !self.source_recordings.is_empty() {
-            return SurfaceScratchRelease::Busy;
-        }
-        #[cfg(feature = "shaders")]
-        if !self.effect_recordings.is_empty() {
+        if self.has_open_recording() {
             return SurfaceScratchRelease::Busy;
         }
         self.render_backend.try_release_surface_scratch()
+    }
+
+    fn has_open_recording(&self) -> bool {
+        #[cfg(feature = "shaders")]
+        if !self.effect_recordings.is_empty() {
+            return true;
+        }
+        self.current_node.is_some() || !self.source_recordings.is_empty()
     }
 
     /// Return and reset accumulated resource churn counters.
@@ -2077,6 +2095,19 @@ impl<'w> WgpuRenderer<'w> {
         self.render_backend.max_surface_dimension()
     }
 
+    /// Whether a spare redraw would submit a complete changed scene.
+    #[doc(hidden)]
+    pub fn pending_repaint(&self) -> bool {
+        self.scene_dirty && !self.has_open_recording()
+    }
+
+    /// A previously submitted clear can have new retained content waiting
+    /// for its first nonempty submission.
+    #[doc(hidden)]
+    pub fn pending_after_clear(&self) -> bool {
+        self.render_backend.last_output_clear && self.pending_repaint() && !self.scene.is_empty()
+    }
+
     pub fn scene_len(&self) -> usize {
         self.scene.len()
     }
@@ -2490,9 +2521,16 @@ impl<'w> WgpuRenderer<'w> {
                     || !previous_owned_clip_keys.is_empty()
                     || pending_clip_count != 0
                     || !matches!(node, RetainedNode::Vector(_) | RetainedNode::Image(_))
-                    || !previous_source_bounds.is_some_and(|previous| {
-                        self.culled_effect_contains_source(node_id, previous, node.bounds())
-                    });
+                    || !match previous_source_bounds {
+                        Some(previous) => {
+                            self.culled_effect_contains_source(node_id, previous, node.bounds())
+                        }
+                        None => {
+                            prev_z.is_none()
+                                && matches!(node, RetainedNode::Vector(_))
+                                && self.checks_new_effect_vector(node_id)
+                        }
+                    };
                 #[cfg(not(feature = "shaders"))]
                 let needs_redraw = true;
                 self.scene.insert(node_id, node);
@@ -2932,6 +2970,25 @@ impl<'w> WgpuRenderer<'w> {
     /// Detach encoded work together with the attachment leases needed to submit it.
     pub fn take_pending_command_buffers(&mut self) -> crate::render_backend::CommandBatch {
         self.render_backend.take_pending_command_buffers()
+    }
+
+    /// Append a complete retained tile after `flush_deferred`, returning whether it added work.
+    /// Submit this batch in order before presenting the tiles. Each subsequent tile starts
+    /// with a full clear and may reuse the preceding tile's working attachments.
+    #[doc(hidden)]
+    pub fn append_completed_tile(
+        &mut self,
+        batch: &mut crate::render_backend::CommandBatch,
+    ) -> bool {
+        let mut commands = self.take_pending_command_buffers();
+        if commands.is_empty() {
+            return false;
+        }
+        batch.append(&mut commands);
+        if !self.scene_dirty && !self.has_open_recording() {
+            self.render_backend.release_resolved_surface_samples();
+        }
+        true
     }
 
     /// Submit a batch from this GPU context, then release its retired attachments.

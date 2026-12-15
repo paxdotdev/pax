@@ -7,6 +7,8 @@ const heldCopyLimit = 8;
 const scrollingCopyLimit = 12;
 const pageSettleMs = 120;
 const scrollWorkMs = 100;
+const returnPauseMs = 250;
+const returnExpiryMs = 1200;
 const minimumSlack = 0.25;
 
 function inputPending() {
@@ -42,6 +44,7 @@ export class BackgroundAdmission {
     private readonly gestureHosts = new Set<number>();
     private gestureAt = -Infinity;
     private scrollWorkUntil = -Infinity;
+    private returnMotionAt?: number;
     readonly observeScrollMotion?: (id: number, dx: number, dy: number) => void;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
@@ -97,6 +100,14 @@ export class BackgroundAdmission {
             root.ownerDocument.addEventListener('visibilitychange', () => {
                 this.scrollWorkUntil = scrollIntentUntil = -Infinity;
             }, options);
+        } else if (chassis.supports_return_repaint?.() && chassis.submit_return_repaint) {
+            // This observer follows measured motion through inertia and remains
+            // active after mounting. Gesture intent alone cannot earn a repaint.
+            this.observeScrollMotion = (_id, dx, dy) => {
+                if (this.input && !document.hidden && (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1)) {
+                    this.returnMotionAt = performance.now();
+                }
+            };
         }
         let touch: [number, number] | undefined;
         root.addEventListener('touchstart', e => {
@@ -108,7 +119,11 @@ export class BackgroundAdmission {
             if (t && touch) { intent(e, touch[0] - t.clientX, touch[1] - t.clientY); touch = [t.clientX,t.clientY]; }
         }, options);
         for (const type of ['wheel','scroll','pointerdown','pointermove','pointerup','touchstart','touchmove','keydown','input','resize','visibilitychange']) {
-            window.addEventListener(type, () => this.interrupt++, options);
+            window.addEventListener(type, () => {
+                this.interrupt++;
+                // A native scroll event may follow the offset we already sampled.
+                if (type !== 'scroll' && this.returnMotionAt !== undefined) this.returnMotionAt = undefined;
+            }, options);
         }
     }
 
@@ -155,6 +170,22 @@ export class BackgroundAdmission {
             (this.previouslyServed === this.epoch || this.heldPreparationMs > 0);
     }
     enableInput() { this.input = true; }
+    get returnRepaintPending() { return this.returnMotionAt !== undefined; }
+    afterPublication() {
+        if (this.returnMotionAt === undefined || !this.input || document.hidden) return;
+        const elapsed = performance.now() - this.returnMotionAt;
+        if (elapsed >= returnExpiryMs) {
+            this.returnMotionAt = undefined;
+            return;
+        }
+        if (elapsed < returnPauseMs || sharedWorkBudget.remaining < 1 || inputPending()
+            || this.chassis.startup_input_pending()) return;
+        // A busy renderer can decline. Only an actual submission consumes
+        // this pause, and a later ordinary publication is the only retry.
+        if (sharedWorkBudget.run(1, () => this.chassis.submit_return_repaint?.())) {
+            this.returnMotionAt = undefined;
+        }
+    }
     /** Programmatic movement updates demand without claiming an interactive grant. */
     observedScroll(id: number, foreground: boolean): boolean {
         if (!this.input || this.phase !== 'draining') return false;
@@ -188,7 +219,7 @@ export class BackgroundAdmission {
         if (!this.preparingLoader) return;
         if (this.beforeExitDeadline) {
             if (this.beforeExitDeadline - performance.now() <= minimumSlack || !this.chassis.admission_can_continue()) return;
-            this.beforeExitAllowance ??= this.chassis.begin_loader_preparation();
+            this.beforeExitAllowance ??= this.chassis.begin_loader_preparation(this.beforeExitDeadline - performance.now());
             const remaining = Math.min(this.beforeExitAllowance, this.beforeExitDeadline - performance.now());
             if (remaining <= minimumSlack) return;
             // The opted-in loader still covers this document. Keep the normal
