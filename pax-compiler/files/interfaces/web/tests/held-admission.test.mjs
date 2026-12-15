@@ -337,6 +337,81 @@ test('a measured scroll pause can fund one return repaint after reveal, includin
     assert.equal(grants.length, 3);
 });
 
+test('desktop repairs share a frame with first entry and wait for a measured pause on return', () => {
+    const module = {exports: {}}, grants = [], window = new EventTarget(), document = new EventTarget();
+    const root = Object.assign(new EventTarget(), {ownerDocument: document});
+    let now = 0, incoming = true, busy = false, submitted = false;
+    class Scroller {
+        classList = {contains: name => name === 'scroller-container'};
+        closest() { return this; }
+        getAttribute() { return '17'; }
+    }
+    const sharedWorkBudget = {remaining: 4, run(cap, work) { grants.push([now, cap]); return work(cap); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document, window, AbortController,
+        navigator: {scheduling: {isInputPending: () => busy}}, HTMLElement: Scroller,
+    });
+    const host = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, startup_input_pending: () => false, mount_scroll_intent() {},
+        supports_scroll_work_extension: () => true, supports_return_repaint: () => true,
+        can_prepare_incoming_surface: () => incoming, submit_return_repaint: () => submitted,
+    }, root, () => {});
+    const publish = (at, elapsed = 0, recheck) => {
+        now = at;
+        host.frame(at, at - elapsed);
+        host.afterPublication(recheck);
+    };
+    publish(0);
+    host.enableInput();
+    publish(10);
+    incoming = false;
+    busy = true; publish(20); busy = false;
+    publish(30, 7);
+    assert.deepEqual(grants, [], 'loader, incoming first draw, input and deadline take precedence');
+    publish(40);
+    submitted = true; publish(50);
+    host.enableInput(); publish(60);
+    assert.deepEqual(grants, [[40, 3], [50, 3]], 'repeated handoff cannot refill the first grant');
+
+    host.observeScrollMotion(7, 8, 0, false);
+    publish(400);
+    assert.equal(grants.length, 2, 'autoplay cannot earn a pause');
+    assert.equal(host.followScrollEdge, false);
+    host.observeScrollMotion(8, 0, 30, true);
+    publish(600);
+    assert.equal(host.followScrollEdge, true);
+    busy = true;
+    assert.equal(host.followScrollEdge, false, 'pending input keeps its turn');
+    busy = false;
+    host.observeScrollMotion(8, 0, -20, true);
+    publish(899);
+    assert.equal(host.followScrollEdge, true);
+    incoming = true; publish(900); incoming = false;
+    assert.equal(host.followScrollEdge, false, 'adjacent and paused draws never overlap');
+    publish(910, 0, () => false);
+    assert.equal(grants.length, 2);
+    publish(920, 0, () => true); publish(950);
+    assert.deepEqual(grants.slice(2), [[920, 1]], 'one repair after delegated scrolling settles');
+
+    root.dispatchEvent(Object.assign(new Event('wheel'), {
+        deltaX: 0, deltaY: 30, composedPath: () => [new Scroller()],
+    }));
+    host.observeScrollMotion(17, 0, 30, false);
+    publish(1100);
+    host.observeScrollMotion(17, 0, 8, false);
+    publish(1250);
+    host.observeScrollMotion(19, 0, 4, false);
+    publish(1400);
+    assert.deepEqual(grants.slice(3), [[1400, 1]], 'follow inertia without tracking another shelf');
+    host.observeScrollMotion(8, 0, 5, true);
+    window.dispatchEvent(new Event('pointerdown'));
+    assert.equal(host.followScrollEdge, false);
+    publish(1800);
+    assert.equal(grants.length, 4, 'new input cancels a pending return');
+    host.dispose();
+});
+
 test('a nested gesture preserves its target and can wake a consuming ancestor', () => {
     const module = {exports: {}}, root = new EventTarget(), intents = [];
     const document = {scrollingElement: {scrollTop: 900, scrollHeight: 3000, clientHeight: 600}};

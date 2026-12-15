@@ -1870,7 +1870,8 @@ impl PaxChassisWeb {
 
     #[doc(hidden)]
     pub fn supports_return_repaint(&self) -> bool {
-        self.surface_policy.browser.ipad_safari_webgpu()
+        let browser = self.surface_policy.browser;
+        browser.ipad_safari_webgpu() || browser.desktop_chrome_webgpu()
     }
 
     #[doc(hidden)]
@@ -2009,6 +2010,24 @@ impl PaxChassisWeb {
     #[doc(hidden)]
     pub fn settle_render_feedback(&self) -> JsValue {
         js_value_serde::to_value(&self.engine.borrow().settle_render_feedback())
+    }
+
+    /// A normal draw during a scroll may include one recently exposed edge.
+    /// A first draw anywhere on the page takes priority over that extension.
+    #[doc(hidden)]
+    pub fn service_scroll_render_work(&mut self, slice_ms: f64) -> JsValue {
+        let allow = self.surface_policy.browser.desktop_chrome_webgpu()
+            && !self.startup_hold_input
+            && !self.startup_input_pending()
+            && slice_ms >= 2.0
+            && {
+                let plan = self.installed_surfaces.borrow();
+                !plan.updating && !plan.has_incoming_first_draw && plan.pending.is_empty()
+            };
+        self.render_context.allow_scroll_edge(allow);
+        let report = self.service_render_work(slice_ms);
+        self.render_context.allow_scroll_edge(false);
+        report
     }
 
     /// Opt-in synchronous rendering slice. Returning releases engine/graph

@@ -9,10 +9,12 @@ test('the selected heading scrolls with the page independently of the canvas seq
         const page = await browser.newPage({viewport: {width: 720, height: 820}, reducedMotion: 'reduce'});
         await page.goto(new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL).href);
         const heading = page.locator('.native-leaf').filter({hasText: /^Exquisitely steerable$/}).first();
-        await page.waitForFunction(() => [...document.querySelectorAll('.scroller-container')]
-            .some(el => el.scrollHeight - el.clientHeight > 2000));
-        const scroller = await page.evaluateHandle(() => [...document.querySelectorAll('.scroller-container')]
-            .sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0]);
+        // The home Scroller delegates to the document. Its inner container
+        // still has the page height but setting its scrollTop has no effect.
+        const scroller = await page.waitForFunction(() => {
+            const root = document.scrollingElement;
+            return root && root.scrollHeight - root.clientHeight > 2000 && root;
+        });
         const advance = async delta => {
             await scroller.evaluate((el, delta) => { el.scrollTop += delta; }, delta);
             await page.waitForTimeout(360);

@@ -8,6 +8,7 @@ const scrollingCopyLimit = 12;
 const pageSettleMs = 120;
 const scrollWorkMs = 100;
 const returnPauseMs = 250;
+const desktopPauseMs = 300;
 const returnExpiryMs = 1200;
 const minimumSlack = 0.25;
 
@@ -45,7 +46,9 @@ export class BackgroundAdmission {
     private gestureAt = -Infinity;
     private scrollWorkUntil = -Infinity;
     private returnMotionAt?: number;
-    readonly observeScrollMotion?: (id: number, dx: number, dy: number) => void;
+    private firstRepaintUntil?: number;
+    private readonly desktopRepaints: boolean;
+    readonly observeScrollMotion?: (id: number, dx: number, dy: number, delegated: boolean) => void;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
         private runContinuation: (job: () => void) => void,
@@ -53,8 +56,11 @@ export class BackgroundAdmission {
         chassis.prepare_background_mounting(performance.now());
         this.allowEarlyMounts = !gpuTileCopies && chassis.supports_early_scroll_mounts?.() === true;
         const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
+        const canRepaint = chassis.supports_return_repaint?.() === true && !!chassis.submit_return_repaint;
+        this.desktopRepaints = extendScrollWork && canRepaint;
         const options = {capture: true, passive: true, signal: this.listeners.signal};
         let scrollIntentUntil = -Infinity;
+        let consumingHost: number | undefined;
         let horizontal = false;
         const intent = (event: Event, x: number, y: number) => {
             if (!x && !y) return;
@@ -93,14 +99,27 @@ export class BackgroundAdmission {
         if (extendScrollWork) {
             // At a clamped page edge the shelf under the pointer might still
             // autoplay. Require movement on the gesture path and its axis.
-            this.observeScrollMotion = (id, dx, dy) => {
-                if (scrollIntentUntil > this.scrollWorkUntil && Math.abs(horizontal ? dx : dy) > 0.1
-                    && this.gestureHosts.has(id)) this.scrollWorkUntil = scrollIntentUntil;
+            this.observeScrollMotion = (id, dx, dy, delegated) => {
+                if (!this.desktopRepaints && scrollIntentUntil <= this.scrollWorkUntil) return;
+                const consumed = Math.abs(horizontal ? dx : dy) > 0.1 && this.gestureHosts.has(id);
+                if (consumed && scrollIntentUntil > this.scrollWorkUntil) this.scrollWorkUntil = scrollIntentUntil;
+                if (!this.desktopRepaints || !this.input || document.hidden) return;
+                // Page movement can continue outside the gesture path. For a
+                // nested scroller follow only the consuming host through inertia.
+                const page = delegated && (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1);
+                if (!page && !consumed) return;
+                const now = performance.now();
+                if (page || scrollIntentUntil > now || (this.returnMotionAt !== undefined && consumingHost === id)) {
+                    consumingHost = id;
+                    this.returnMotionAt = now;
+                }
             };
             root.ownerDocument.addEventListener('visibilitychange', () => {
                 this.scrollWorkUntil = scrollIntentUntil = -Infinity;
+                this.returnMotionAt = undefined;
+                this.firstRepaintUntil = undefined;
             }, options);
-        } else if (chassis.supports_return_repaint?.() && chassis.submit_return_repaint) {
+        } else if (canRepaint) {
             // This observer follows measured motion through inertia and remains
             // active after mounting. Gesture intent alone cannot earn a repaint.
             this.observeScrollMotion = (_id, dx, dy) => {
@@ -169,21 +188,38 @@ export class BackgroundAdmission {
             (this.pageMotionUntil === undefined || performance.now() < this.pageMotionUntil) &&
             (this.previouslyServed === this.epoch || this.heldPreparationMs > 0);
     }
-    enableInput() { this.input = true; }
-    get returnRepaintPending() { return this.returnMotionAt !== undefined; }
-    afterPublication() {
-        if (this.returnMotionAt === undefined || !this.input || document.hidden) return;
-        const elapsed = performance.now() - this.returnMotionAt;
-        if (elapsed >= returnExpiryMs) {
-            this.returnMotionAt = undefined;
-            return;
+    enableInput() {
+        if (!this.input && this.desktopRepaints) this.firstRepaintUntil = performance.now() + desktopPauseMs;
+        this.input = true;
+    }
+    get returnRepaintPending() { return this.firstRepaintUntil !== undefined || this.returnMotionAt !== undefined; }
+    get followScrollEdge() {
+        return this.desktopRepaints && this.returnMotionAt !== undefined
+            && performance.now() - this.returnMotionAt < desktopPauseMs && !document.hidden && !inputPending();
+    }
+    afterPublication(recheckCoverage?: () => boolean) {
+        if (!this.input || document.hidden) return;
+        const now = performance.now();
+        if (this.firstRepaintUntil !== undefined && now >= this.firstRepaintUntil) this.firstRepaintUntil = undefined;
+        const first = this.firstRepaintUntil !== undefined;
+        if (!first) {
+            const pause = this.desktopRepaints ? desktopPauseMs : returnPauseMs;
+            if (this.returnMotionAt === undefined || now - this.returnMotionAt < pause) return;
+            if (now - this.returnMotionAt >= returnExpiryMs) {
+                this.returnMotionAt = undefined;
+                return;
+            }
         }
-        if (elapsed < returnPauseMs || sharedWorkBudget.remaining < 1 || inputPending()
-            || this.chassis.startup_input_pending()) return;
+        const budget = first ? 3 : 1;
+        if ((this.desktopRepaints ? this.slack() : sharedWorkBudget.remaining) < budget
+            || inputPending() || this.chassis.startup_input_pending()
+            || (this.desktopRepaints && this.chassis.can_prepare_incoming_surface())
+            || (recheckCoverage && !recheckCoverage())) return;
         // A busy renderer can decline. Only an actual submission consumes
         // this pause, and a later ordinary publication is the only retry.
-        if (sharedWorkBudget.run(1, () => this.chassis.submit_return_repaint?.())) {
-            this.returnMotionAt = undefined;
+        if (sharedWorkBudget.run(budget, () => this.chassis.submit_return_repaint?.())) {
+            if (first) this.firstRepaintUntil = undefined;
+            else this.returnMotionAt = undefined;
         }
     }
     /** Programmatic movement updates demand without claiming an interactive grant. */

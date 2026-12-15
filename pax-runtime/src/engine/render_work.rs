@@ -278,7 +278,7 @@ impl PaxEngine {
         true
     }
 
-    /// Give one returning tile a spare submission after visible publication.
+    /// Give one retained neighbor a spare submission after visible publication.
     #[doc(hidden)]
     pub fn submit_return_repaint(&self, rcs: &mut dyn RenderContext) -> bool {
         let Ok(turn) = RenderTurn::begin(rcs, &self.runtime_context) else {

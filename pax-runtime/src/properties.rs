@@ -1495,12 +1495,23 @@ impl RuntimeContext {
         {
             return;
         }
-        self.visual_viewport_state.set(Some(state));
-        if let Some(id) = self.root_scroller_id.get() {
-            self.invalidate_scroll_input(id);
-        }
+        let previous = self.visual_viewport_state.replace(Some(state));
         self.invalidate_viewport_presentation();
         self.mark_layer_canvas_plans_dirty();
+        if let Some(id) = self.root_scroller_id.get() {
+            self.invalidate_scroll_input(id);
+            // A delegated page scroll moves the existing presentation. Its
+            // document-space geometry and event routes are still valid.
+            if previous.is_some_and(|old| {
+                old.width == state.width
+                    && old.height == state.height
+                    && old.offset_x == state.offset_x
+                    && old.offset_y == state.offset_y
+            }) {
+                self.mark_occlusion_presentation_dirty(id);
+                return;
+            }
+        }
         self.mark_occlusion_dirty();
     }
 

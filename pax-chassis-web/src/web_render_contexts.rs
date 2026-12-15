@@ -451,11 +451,12 @@ fn get_gpu_render_context(
 
                 mark_canvas_configured(&target.canvas);
                 let mut renderer = WgpuRenderer::new(backend);
-                let private_front = surface_policy.ipad_safari_webgpu()
+                let ipad = surface_policy.ipad_safari_webgpu();
+                let bitmap_front = (ipad || surface_policy.desktop_chrome_webgpu())
                     && target.canvas.has_attribute("data-pax-bitmap-front");
                 let scroller =
-                    private_front && layer != 0 && target.host_signature.starts_with("scroller:");
-                if scroller {
+                    bitmap_front && layer != 0 && target.host_signature.starts_with("scroller:");
+                if ipad && scroller {
                     renderer.enable_shared_surface_samples();
                 }
                 renderer.set_surface_transform(Transform2D::from_array([
@@ -480,16 +481,18 @@ fn get_gpu_render_context(
                     target.surface.surface_height,
                     target.surface.dpr,
                 );
+                if ipad && scroller {
+                    tile.track_return_repaints(target.replay_priority <= 0);
+                } else if scroller {
+                    tile.track_neighbor_repaints(target.replay_priority <= 0);
+                }
                 // Keep direct canvases (including the loader) and visible
                 // scroller tiles funded through their first animation.
-                if scroller {
-                    tile.track_return_repaints(target.replay_priority <= 0);
-                }
                 if release_first_draw(
                     layer,
                     target.replay_priority,
                     &target.host_signature,
-                    private_front,
+                    ipad && bitmap_front,
                 ) {
                     tile.release_initial_scratch(layer != 0);
                 }

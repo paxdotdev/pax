@@ -200,6 +200,8 @@ fn native_scroll(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
 
 #[test]
 fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
+    use crate::properties::input_capture::InputPublisher;
+
     let calls = Rc::new(Cell::new(0));
     let leaf = HitNode::new(vec![], true, false, None, calls.clone());
     let mut host = HitNode::new(vec![leaf], true, true, None, calls.clone());
@@ -214,20 +216,37 @@ fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
     place(&fixed, 10., 10., 60., 60.);
     let ctx = engine.runtime_context.clone();
     ctx.set_root_scroller_id(Some(host.id.to_u32()));
-    ctx.set_visual_viewport_state(crate::VisualViewportState {
-        width: 400.,
-        height: 500.,
-        page_scroll_x: 35.,
-        page_scroll_y: 4000.,
-        ..Default::default()
-    });
-    native_scroll(&ctx, &host, 4000.);
-    engine.tick();
-    for point in [(50., 155.), (20., 20.), (50., 4155.)] {
-        let hits = query(&ctx, None, point, false);
-        assert_eq!(hits, oracle(&ctx, None, point, false));
-        assert_eq!(hits.contains(&content.id), point.1 == 155.);
-        assert_eq!(hits.contains(&fixed.id), point.1 == 20.);
+    let mut publisher = InputPublisher::default();
+    let mut scroll_to = |y| {
+        ctx.set_visual_viewport_state(crate::VisualViewportState {
+            width: 400.,
+            height: 500.,
+            page_scroll_x: 35.,
+            page_scroll_y: y,
+            ..Default::default()
+        });
+        native_scroll(&ctx, &host, y);
+        engine.tick();
+        publisher.capture(&ctx).unwrap()
+    };
+    let mut held = scroll_to(4000.);
+    for y in [3900., 4000.] {
+        let current = scroll_to(y);
+        assert!(current.shares_record(&held, content.id));
+        assert!(current.shares_record(&held, fixed.id));
+        let fresh = InputPublisher::default().capture(&ctx).unwrap();
+        let observed = HashMap::from([(host.id.to_u32(), (35., y))]);
+        for point in [(50., 155.), (50., 255.), (20., 20.), (50., 4155.)] {
+            let hits = oracle(&ctx, None, point, false);
+            assert_eq!(query(&ctx, None, point, false), hits);
+            assert_eq!(hits.contains(&content.id), point.1 == 4155. - y);
+            assert_eq!(hits.contains(&fixed.id), point.1 == 20.);
+            for view in [&held, &current, &fresh] {
+                let _scope = view.enter(&ctx, &observed).unwrap();
+                assert_eq!(query(&ctx, None, point, false), hits);
+            }
+        }
+        held = current;
     }
     let p = kurbo::Point::new(50., 155.);
     assert_eq!(
@@ -241,6 +260,28 @@ fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
         .local_point(Point2::new(p.x, p.y));
     assert!((local.x - 15. / 120.).abs() < 1e-8);
     assert!((local.y - 15. / 60.).abs() < 1e-8);
+
+    // A scroll and a real edit can land in the same tick. Both snapshots
+    // follow the browser, but only the new one should see the moved child.
+    place(&content, 240., 4140., 120., 60.);
+    let moved = scroll_to(3900.);
+    assert!(!moved.shares_record(&held, content.id));
+    assert!(moved.shares_record(&held, fixed.id));
+    let observed = HashMap::from([(host.id.to_u32(), (35., 3900.))]);
+    for x in [50., 220.] {
+        let point = (x, 255.);
+        let hits = oracle(&ctx, None, point, false);
+        assert_eq!(hits.contains(&content.id), x == 220.);
+        {
+            let _scope = moved.enter(&ctx, &observed).unwrap();
+            assert_eq!(query(&ctx, None, point, false), hits);
+        }
+        let _scope = held.enter(&ctx, &observed).unwrap();
+        assert_eq!(
+            query(&ctx, None, point, false).contains(&content.id),
+            x == 50.
+        );
+    }
 }
 
 #[test]

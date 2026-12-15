@@ -220,10 +220,7 @@ fn warm_scratch_release_observes_promotion_after_a_clear() {
     }
 }
 
-#[test]
-#[ignore = "requires a macOS Metal device"]
-fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
-    let second = MetalLayer::new();
+fn cleared_scratch_pair(second: &MetalLayer) -> ScratchTile {
     let mut fixture = scratch_tile(false);
     let renderer = &mut fixture.renderer;
     let dirty = Rc::new(RefCell::new(vec![true]));
@@ -276,6 +273,16 @@ fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
         }
     });
     renderer.end_render_turn();
+    fixture
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
     assert!(renderer.begin_render_turn(1, 2));
     let bounds = Rect::new(1., 1., 63., 31.);
     assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
@@ -316,6 +323,166 @@ fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
             assert!(!tile.deferred_submission && !tile.renderer.pending_after_clear());
             assert_scratch_pixel(tile, 91, [255; 4], "complete initial row");
         }
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn moving_artwork_crosses_a_recent_tile_edge_without_changing_coverage() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    renderer.prepare_surface_content = true;
+    for surface in &mut fixture.layout.borrow_mut().surfaces {
+        surface.replay_priority = 0;
+    }
+    renderer.refresh_layers(&[0]);
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            tile.track_neighbor_repaints(true);
+        }
+    });
+    let bounds = Rect::new(1., 1., 63., 31.);
+    let draw = |renderer: &mut PaxGpuRenderer, frame, color| {
+        let dirty = Rc::new(RefCell::new(vec![true]));
+        assert!(renderer.begin_render_turn(1, frame));
+        assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
+        renderer.fill(
+            0,
+            bounds.to_path(0.1),
+            &pax_runtime_api::Paint::Solid(color),
+        );
+        renderer.end_node(0, 1);
+        renderer.flush_visible_first(0, dirty);
+        renderer.end_render_turn();
+        renderer.flushed_surfaces.borrow().len()
+    };
+    assert_eq!(draw(renderer, 2, pax_runtime_api::Color::WHITE), 2);
+    fixture.layout.borrow_mut().surfaces[1].replay_priority = 5;
+    renderer.refresh_layers(&[0]);
+    renderer.allow_scroll_edge(true);
+    assert_eq!(draw(renderer, 3, pax_runtime_api::Color::BLACK), 2);
+    assert_eq!(
+        draw(renderer, 3, pax_runtime_api::Color::WHITE),
+        1,
+        "one extra tile per sample"
+    );
+    renderer.allow_scroll_edge(false);
+    assert_eq!(draw(renderer, 4, pax_runtime_api::Color::BLACK), 1);
+    renderer.allow_scroll_edge(true);
+    with_target(renderer, |t| {
+        t.renderers[1].scratch_residency = ScratchResidency::Released;
+    });
+    assert_eq!(
+        draw(renderer, 5, pax_runtime_api::Color::WHITE),
+        1,
+        "a demoted tile cannot reacquire scratch"
+    );
+    with_target(renderer, |t| {
+        t.renderers[1].scratch_residency = ScratchResidency::Funded;
+    });
+    assert_eq!(
+        draw(renderer, 40, pax_runtime_api::Color::BLACK),
+        1,
+        "no ongoing redraw grant"
+    );
+    assert_eq!(fixture.layout.borrow().surfaces[1].replay_priority, 5);
+}
+
+#[test]
+fn neighbor_repaint_requires_growth_before_first_exposure() {
+    let mut history = ReturnRepaint {
+        policy: RepaintPolicy::NearbyChanges,
+        ..Default::default()
+    };
+    history.submitted(1);
+    history.last_edit = Some(3);
+    assert!(!history.ready(4, 2), "still changing");
+    assert!(!history.ready(5, 1), "no new content");
+    assert!(history.ready(5, 2));
+    history.on_layout(true, false);
+    history.on_layout(false, false);
+    assert!(
+        history.ready(5, 1),
+        "a moved drawing can keep the same node count"
+    );
+    history.submitted(2);
+    history.last_edit = Some(6);
+    assert!(history.ready(6, 1), "removal after an offscreen repaint");
+    history.on_layout(false, true);
+    assert!(!history.ready(8, 2), "different backing");
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn neighbor_repaint_removes_a_departed_overlay_after_visible_work() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    for surface in &mut fixture.layout.borrow_mut().surfaces {
+        surface.replay_priority = 0;
+    }
+    renderer.refresh_layers(&[0]);
+    with_target(renderer, |t| {
+        for tile in &mut t.renderers {
+            tile.track_neighbor_repaints(true);
+        }
+    });
+    assert!(renderer.begin_render_turn(1, 2));
+    record_scratch_tile(renderer, pax_runtime_api::Color::WHITE);
+    let bounds = Rect::new(4., 4., 61., 29.);
+    assert!(renderer.begin_node_with_bounds(0, 2, 1, bounds, 0));
+    renderer.fill(
+        0,
+        bounds.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::BLACK),
+    );
+    renderer.end_node(0, 2);
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(91)
+    });
+    renderer.flush(0, Rc::clone(&dirty));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        assert_scratch_pixel(&mut t.renderers[0], 91, [0, 0, 0, 255], "visible overlay");
+    });
+
+    // The overlay spans both tiles. Only the left tile has left the viewport.
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 5;
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 3));
+    assert!(renderer.remove_node(0, 2));
+    renderer.retain_layer_submission(0, dirty);
+    renderer.end_render_turn();
+    assert!(renderer.begin_render_turn(1, 4));
+    assert!(
+        !renderer.visible_submissions_drained(),
+        "visible tile still owed"
+    );
+    assert!(renderer.submit_deferred_surface(true));
+    assert!(renderer.visible_submissions_drained());
+    {
+        let mut layout = fixture.layout.borrow_mut();
+        layout.surfaces.push(entry("visible", "lease3", 64.));
+        layout.surfaces[1].replay_priority = 4;
+        layout.surfaces[1].origin_x += 1.;
+    }
+    assert!(!renderer.submit_return_repaint(), "closer backing moved");
+    fixture.layout.borrow_mut().surfaces[1].origin_x -= 1.;
+    with_target(renderer, |t| {
+        let tile = &mut t.renderers[0];
+        assert!(tile.renderer.pending_repaint());
+        tile.renderer.request_screenshot_capture(92);
+    });
+    assert!(
+        renderer.submit_return_repaint(),
+        "closer tile already ready"
+    );
+    assert!(!renderer.submit_return_repaint(), "already submitted");
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        assert_scratch_pixel(&mut t.renderers[0], 92, [255; 4], "overlay removed");
     });
 }
 

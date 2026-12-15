@@ -713,7 +713,10 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 const drawLimit = (!admission?.mounting || scrolling) && workBudget.remaining > 3
                     && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies))
                     ? workBudget.remaining : 3;
-                const report = workBudget.run(drawLimit, budget => chassis.service_render_work(budget));
+                const report = workBudget.run(drawLimit, budget =>
+                    budget >= 2 && admission?.followScrollEdge && chassis.service_scroll_render_work
+                        ? chassis.service_scroll_render_work(budget)
+                        : chassis.service_render_work(budget));
                 ordinaryRenderPending = report.visible_pending && (!report.blocked || !!presentation);
                 if (ordinaryRenderPending && presentation && !report.blocker && !retainOnInterruption) {
                     // If this settled draw is dirty on re-entry, it changed between host turns.
@@ -1139,6 +1142,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
             nativePool.observeFrameInputs();
             // Publication itself can apply a scroll command after this sample.
             const canRepaintReturn = admission?.returnRepaintPending && !presentation.hasQueuedScrollCommands;
+            const alreadyPublished = presentation.awaitingPaint;
             const fence = presentation.pendingFence;
             // Only detached, previously submitted work. Recheck live surface layouts
             // and all publication conditions after any mounting hooks have run.
@@ -1176,7 +1180,9 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 // the next ordinary draw and shares its fence and input checks.
                 if (canRepaintReturn && refresh && !fromFence && !ordinaryRenderPending
                     && !pendingViewportResize && !pendingAsyncInterruptFlush && !presentation.hasPendingFrame) {
-                    admission?.afterPublication();
+                    // An immediate publication predates this refresh's layout
+                    // sync. A new tile may now be waiting on its first draw.
+                    admission?.afterPublication(alreadyPublished ? () => nativePool.startupSurfacesReady() : undefined);
                 }
                 if (fromFence) paintPending = true;
                 // Chaining visible-only snapshots can starve nearby decoded

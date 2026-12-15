@@ -56,20 +56,31 @@ pub struct LayerRenderer {
     return_repaint: Option<ReturnRepaint>,
 }
 
-// An exposed tile can acquire newly mounted drawing while the user is away.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RepaintPolicy {
+    #[default]
+    GrowthAfterExposure,
+    NearbyChanges,
+}
+
 // Track bounded edits separately from layer-wide animation invalidations.
 #[derive(Default)]
 struct ReturnRepaint {
+    policy: RepaintPolicy,
     visible: bool,
     exposed: bool,
     submitted_nodes: usize,
+    last_visible_draw: Option<u64>,
     last_edit: Option<u64>,
 }
 
 impl ReturnRepaint {
     fn on_layout(&mut self, visible: bool, reassigned: bool) {
         if reassigned {
-            *self = Self::default();
+            *self = Self {
+                policy: self.policy,
+                ..Default::default()
+            };
         }
         self.visible = visible;
         self.exposed |= visible;
@@ -78,12 +89,20 @@ impl ReturnRepaint {
     fn submitted(&mut self, nodes: usize) {
         self.submitted_nodes = nodes;
         self.last_edit = None;
-        self.exposed = self.visible;
+        if self.policy == RepaintPolicy::GrowthAfterExposure {
+            self.exposed = self.visible;
+        }
     }
 
     fn ready(&self, frame: u64, nodes: usize) -> bool {
-        self.exposed
-            && nodes > self.submitted_nodes
+        // After exposure even a move or removal can leave an old animation
+        // pose on the front. Before entry, wait for stable new content.
+        match self.policy {
+            RepaintPolicy::NearbyChanges if self.exposed => return self.last_edit.is_some(),
+            RepaintPolicy::GrowthAfterExposure if !self.exposed => return false,
+            _ => {}
+        }
+        nodes > self.submitted_nodes
             && self
                 .last_edit
                 .is_some_and(|edit| frame.saturating_sub(edit) >= 2)
@@ -370,16 +389,31 @@ impl LayerRenderer {
         });
     }
 
+    /// Also track settled growth before first exposure and local edits on return.
+    #[doc(hidden)]
+    pub fn track_neighbor_repaints(&mut self, visible: bool) {
+        self.return_repaint = Some(ReturnRepaint {
+            visible,
+            exposed: visible,
+            policy: RepaintPolicy::NearbyChanges,
+            ..Default::default()
+        });
+    }
+
     // A host can promote or reassign a tile after recording. Restrict spare
-    // work to the exact published geometry, never a pending first draw.
+    // work to the exact submitted geometry, never a pending first draw.
     fn warm_neighbor(&self, surface: &LayerSurfaceEntry) -> bool {
         self.deferred_submission
-            && self.presentation_ready
+            && surface.replay_priority > super::surface_work::INCOMING_FIRST_DRAW_RANK
+            && surface.replay_priority < i32::MAX
+            && self.submitted_at(surface)
+    }
+
+    fn submitted_at(&self, surface: &LayerSurfaceEntry) -> bool {
+        self.presentation_ready
             && self.publication_ready
             && !self.needs_initial_replay
             && !self.pending_backing_resize
-            && surface.replay_priority > super::surface_work::INCOMING_FIRST_DRAW_RANK
-            && surface.replay_priority < i32::MAX
             && self.origin_x == surface.origin_x
             && self.origin_y == surface.origin_y
             && self.logical_width == surface.surface.logical_width
@@ -398,6 +432,14 @@ impl LayerRenderer {
             && self.logical_height == other.logical_height
             && ((self.origin_x + self.logical_width - other.origin_x).abs() < 0.01
                 || (other.origin_x + other.logical_width - self.origin_x).abs() < 0.01)
+    }
+
+    fn shares_edge(&self, other: &Self) -> bool {
+        self.adjoins(other)
+            || (self.origin_x == other.origin_x
+                && self.logical_width == other.logical_width
+                && ((self.origin_y + self.logical_height - other.origin_y).abs() < 0.01
+                    || (other.origin_y + other.logical_height - self.origin_y).abs() < 0.01))
     }
 
     fn note_local_edit(&mut self, epoch: Option<(u64, u64)>) {
@@ -560,6 +602,77 @@ impl LayerRenderer {
 }
 
 impl LayerTarget {
+    // A reversal can expose the other half of an animation before the next
+    // draw. Keep one recently visible, already funded tile in the same batch
+    // without adding it to the viewport's required coverage.
+    fn animated_neighbor(
+        &self,
+        layout: &LayerSurfaceLayout,
+        dirty: &[usize],
+        frame: u64,
+    ) -> Option<usize> {
+        if dirty.len() < 2 || self.failed_layout.is_some() || !layout.active {
+            return None;
+        }
+        let current = |tile: &LayerRenderer| {
+            layout
+                .surfaces
+                .iter()
+                .find(|s| tile.matches_surface(s) && tile.submitted_at(s))
+        };
+        dirty.iter().copied().find(|&i| {
+            let tile = &self.renderers[i];
+            let Some(history) = &tile.return_repaint else {
+                return false;
+            };
+            history.policy == RepaintPolicy::NearbyChanges
+                && !history.visible
+                && history.last_edit == Some(frame)
+                && history
+                    .last_visible_draw
+                    .is_some_and(|last| frame.saturating_sub(last) <= 10)
+                && tile.scratch_residency == ScratchResidency::Funded
+                && tile.renderer.pending_repaint()
+                && current(tile).is_some_and(|s| {
+                    s.replay_priority > super::surface_work::INCOMING_FIRST_DRAW_RANK
+                        && s.replay_priority < i32::MAX
+                })
+                && dirty.iter().any(|&j| {
+                    let other = &self.renderers[j];
+                    other
+                        .return_repaint
+                        .as_ref()
+                        .is_some_and(|h| h.visible && h.last_edit == Some(frame))
+                        && other.shares_edge(tile)
+                        && current(other).is_some_and(|s| s.replay_priority <= 0)
+                })
+        })
+    }
+
+    // Pass a closer neighbor only after a complete submission at its current
+    // geometry. The presenter still checks the bitmap and fence separately.
+    fn repaint_rank_limit(&self, surfaces: &[LayerSurfaceEntry]) -> i32 {
+        if !surfaces.iter().any(|s| s.replay_priority <= 0) {
+            return 0;
+        }
+        surfaces
+            .iter()
+            .filter(|s| s.replay_priority > super::surface_work::INCOMING_FIRST_DRAW_RANK)
+            .filter(|s| {
+                !self.renderers.iter().any(|tile| {
+                    tile.matches_surface(s)
+                        && tile.submitted_at(s)
+                        && tile
+                            .return_repaint
+                            .as_ref()
+                            .is_some_and(|history| history.policy == RepaintPolicy::NearbyChanges)
+                })
+            })
+            .map(|s| s.replay_priority)
+            .min()
+            .unwrap_or(i32::MAX)
+    }
+
     // Cold or resized leases need real first paint. Screenshots of already
     // displayed content also require an explicit GPU submission.
     fn needs_unscoped_replay(&self) -> bool {
@@ -951,6 +1064,8 @@ pub struct PaxGpuRenderer {
     work_observer: Option<pax_runtime_api::RenderWorkObserver>,
     render_turn_depth: usize,
     render_epoch: Option<(u64, u64)>,
+    allow_scroll_edge: bool,
+    refreshed_edge: Cell<bool>,
     render_frame: pax_gpu::render_backend::RenderFrame,
     render_turn_contexts: Vec<SharedGpuContext>,
     backends: Rc<RefCell<Vec<RenderLayerState>>>,
@@ -1079,6 +1194,8 @@ impl PaxGpuRenderer {
             render_turn_depth: 0,
             work_observer: None,
             render_epoch: None,
+            allow_scroll_edge: false,
+            refreshed_edge: Cell::new(false),
             render_frame: Default::default(),
             render_turn_contexts: Vec::new(),
             backends: Default::default(),
@@ -1662,6 +1779,7 @@ impl PaxGpuRenderer {
             if !layout.active {
                 continue;
             }
+            let mut repaint_limit = None;
             for (index, renderer) in target.renderers.iter().enumerate() {
                 if !renderer.deferred_submission || !renderer.presentation_ready {
                     continue;
@@ -1680,22 +1798,19 @@ impl PaxGpuRenderer {
                                 && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
                         }
                         DeferredSelection::Return => {
-                            let rank = candidate.0;
-                            let incoming = super::surface_work::INCOMING_FIRST_DRAW_RANK;
+                            let Some((history, (_, frame))) =
+                                renderer.return_repaint.as_ref().zip(self.render_epoch)
+                            else {
+                                continue;
+                            };
                             target.failed_layout.is_none()
                                 && renderer.warm_neighbor(surface)
                                 && renderer.renderer.pending_repaint()
-                                && renderer
-                                    .return_repaint
-                                    .as_ref()
-                                    .zip(self.render_epoch)
-                                    .is_some_and(|(history, (_, frame))| {
-                                        history.ready(frame, renderer.renderer.scene_len())
+                                && history.ready(frame, renderer.renderer.scene_len())
+                                && candidate.0
+                                    <= *repaint_limit.get_or_insert_with(|| {
+                                        target.repaint_rank_limit(&layout.surfaces)
                                     })
-                                && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
-                                && layout.surfaces.iter().all(|s| {
-                                    s.replay_priority <= incoming || s.replay_priority >= rank
-                                })
                         }
                         DeferredSelection::OffscreenLead => {
                             renderer.publication_ready
@@ -1818,6 +1933,19 @@ impl PaxGpuRenderer {
             }
             SurfaceFlush::VisibleFirst => {
                 let layout = provider();
+                let edge = self.render_epoch.and_then(|(_, frame)| {
+                    if self.allow_scroll_edge
+                        && !self.refreshed_edge.get()
+                        && targeted_indices.is_none()
+                    {
+                        target.animated_neighbor(&layout, &indices, frame)
+                    } else {
+                        None
+                    }
+                });
+                if edge.is_some() {
+                    self.refreshed_edge.set(true);
+                }
                 indices.retain(|&index| {
                     let renderer = &mut target.renderers[index];
                     let warm = layout
@@ -1826,6 +1954,7 @@ impl PaxGpuRenderer {
                         .find(|s| renderer.matches_surface(s))
                         .is_some_and(|s| s.replay_priority > 0);
                     if warm
+                        && edge != Some(index)
                         && !targeted_indices
                             .as_ref()
                             .is_some_and(|batch| batch.contains(&index))
@@ -1877,6 +2006,9 @@ impl PaxGpuRenderer {
                         .map(|_| web_time::Instant::now());
                     renderer.renderer.flush_deferred();
                     if let Some(history) = &mut renderer.return_repaint {
+                        if history.visible {
+                            history.last_visible_draw = self.render_epoch.map(|(_, frame)| frame);
+                        }
                         history.submitted(renderer.renderer.scene_len());
                     }
                     renderer.deferred_submission = false;
@@ -2643,6 +2775,7 @@ impl RenderContext for PaxGpuRenderer {
         if self.render_turn_depth == 0 {
             if self.render_epoch != Some(epoch) {
                 self.render_epoch = Some(epoch);
+                self.refreshed_edge.set(false);
                 self.render_frame = Default::default();
             }
             let contexts = self.gpu_contexts();
@@ -3258,6 +3391,10 @@ impl RenderContext for PaxGpuRenderer {
 
     fn flush(&mut self, layer: usize, dirty_canvases: Rc<RefCell<Vec<bool>>>) {
         self.flush_layer(layer, dirty_canvases, SurfaceFlush::All);
+    }
+
+    fn allow_scroll_edge(&mut self, allow: bool) {
+        self.allow_scroll_edge = allow;
     }
 
     fn flush_visible_first(&mut self, layer: usize, dirty_canvases: Rc<RefCell<Vec<bool>>>) {

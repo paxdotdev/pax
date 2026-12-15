@@ -85,6 +85,11 @@ document two viewport heights of travel. Bind
 [`scroll_pos_y`](#read-and-set-the-scroll-position) as usual. Siblings
 outside the Scroller stay in viewport space.
 
+When only the document scroll position changes, Pax can reuse the hit
+regions of unchanged elements. It applies the current scroll offset when
+testing a pointer against the document. A fixed sibling still receives
+input at its position in the window.
+
 For a scroll-driven animation, place the stage before an empty sibling
 Scroller and bind the timeline to `scroll_pos_y`. This keeps the stage under
 the [root camera](2d-and-3d.md#controlling-the-root-camera) while the browser
@@ -796,6 +801,23 @@ a layout check first. After repeated changes, a completed submission gives the
 current view a chance to appear before more offscreen drawing. The visible
 tiles, native elements and hit geometry still have to agree. A tile that
 has not finished drawing can still appear late.
+
+On desktop Chrome with WebGPU and `first_viewport` loading, Pax can use
+spare time just after reveal to refresh one nearby tile without extending
+the loader. This helps when new drawings have settled on a tile before
+its first appearance.
+
+During scrolling and briefly afterward, Pax can redraw one recently
+visible neighbor alongside a visible tile when both change in the same
+animation step. This helps an animation stay in sync across a tile
+boundary. The neighbor must fit within its existing rendering budget.
+An incoming first draw takes priority. The neighbor stays optional for
+presentation.
+
+After about 300 ms without scrolling, Pax can also
+refresh one nearby tile before a reversal. For example, an animation may
+have moved or removed artwork on a tile that just left the viewport.
+A quick reversal can still expose the previous artwork until the next draw.
 
 On iPad Safari with WebGPU and `first_viewport` loading, a pause after
 scrolling can give a previously visible tile time to refresh. If new

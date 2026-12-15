@@ -405,7 +405,7 @@ export class NativeElementPool {
 
     onAdmissionScroll?: (id: number, foreground: boolean) => void;
     onPageMotion?: () => void;
-    onScrollMotion?: (id: number, dx: number, dy: number) => void;
+    onScrollMotion?: (id: number, dx: number, dy: number, delegated: boolean) => void;
 
     nativeScrollerForTarget(target: EventTarget | null): number | undefined {
         const leaf = target instanceof Element ? target.closest(`.${SCROLLER_CONTAINER}`) : null;
@@ -444,7 +444,7 @@ export class NativeElementPool {
                 || Math.abs(measurement.scrollY - state.lastMeasuredScrollY) > 0.1
                 || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1;
 
-            if (moved) this.onScrollMotion?.(id, dx, dy);
+            if (moved) this.onScrollMotion?.(id, dx, dy, state.delegatesToPageScroll);
             if (moved) this.surfaceTrace?.observeScroll(id, measurement.presentationScrollX, measurement.presentationScrollY,
                 [state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY]);
             if (moved && (this.onAdmissionScroll || this.onPageMotion)) {

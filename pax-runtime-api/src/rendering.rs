@@ -452,6 +452,11 @@ pub trait RenderContext {
     /// Flushes a layer to its presentation target.
     fn flush(&mut self, layer: usize, dirty_canvases: Rc<RefCell<Vec<bool>>>);
 
+    /// Permit an already funded neighbor to follow a visible animation in
+    /// this draw slice. No new surface or independent work is requested.
+    #[doc(hidden)]
+    fn allow_scroll_edge(&mut self, _allow: bool) {}
+
     /// Flush an ordinary cooperative draw. A tiled backend may retain completed
     /// offscreen drawing until a later submission opportunity.
     fn flush_visible_first(&mut self, layer: usize, dirty_canvases: Rc<RefCell<Vec<bool>>>) {
@@ -506,8 +511,8 @@ pub trait RenderContext {
         false
     }
 
-    /// Opportunistically refresh a previously visible neighbor after new
-    /// local content has settled. Hosts without visibility history decline.
+    /// Opportunistically refresh a submitted neighbor after local drawing
+    /// changes. Hosts without visibility history decline.
     #[doc(hidden)]
     fn submit_return_repaint(&mut self) -> bool {
         false

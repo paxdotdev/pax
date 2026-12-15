@@ -1466,6 +1466,7 @@ fn delegated_page_footprint_keeps_its_document_coordinates() {
         Kind::Scroller,
         vec![probe(Kind::Canvas, vec![])],
     )]);
+    ctx.edit_globals(|g| g.platform = Platform::Web);
     let host = root.children.get()[0].children.get()[0].clone();
     let owner = host.children.get()[0].clone();
     owner
@@ -1474,7 +1475,8 @@ fn delegated_page_footprint_keeps_its_document_coordinates() {
         .y
         .set(Some(Size::Pixels(460.0.into())));
     ctx.set_root_scroller_id(Some(host.id.to_u32()));
-    for y in [0., 400., 160.] {
+    for (index, y) in [0., 400., 160., 0.].into_iter().enumerate() {
+        let before = ctx.occlusion_stats();
         ctx.set_visual_viewport_state(crate::VisualViewportState {
             width: 300.,
             height: 200.,
@@ -1482,12 +1484,37 @@ fn delegated_page_footprint_keeps_its_document_coordinates() {
             page_scroll_y: y,
             ..Default::default()
         });
-        scroll_surface(&ctx, &host, y);
+        // The last browser sample arrives ahead of the native scroll patch.
+        if index != 3 {
+            scroll_surface(&ctx, &host, y);
+        }
         settle(&root, &ctx);
+        if index != 0 {
+            let after = ctx.occlusion_stats();
+            assert_eq!(after.rebuilds, before.rebuilds);
+            assert_eq!(
+                after.structural_reconciliations,
+                before.structural_reconciliations
+            );
+        }
         let sample = footprint(&ctx, &owner);
         assert_eq!(sample.host, Some(host.id.to_u32()));
         assert_eq!(sample.host_bounds().unwrap().y0, 460.);
+        assert_full_rebuild_matches(&root, &ctx);
     }
+    let before = ctx.occlusion_stats();
+    ctx.set_visual_viewport_state(crate::VisualViewportState {
+        offset_y: 0.,
+        ..ctx.get_visual_viewport_state().unwrap()
+    });
+    settle(&root, &ctx);
+    let after = ctx.occlusion_stats();
+    assert!(
+        after.rebuilds > before.rebuilds
+            || after.structural_reconciliations > before.structural_reconciliations,
+        "a change to the viewport itself still invalidates geometry"
+    );
+    assert_full_rebuild_matches(&root, &ctx);
 }
 
 #[test]
