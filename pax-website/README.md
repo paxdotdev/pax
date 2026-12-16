@@ -11,9 +11,9 @@ Wasm splitter and matching wasm-bindgen CLI described in
 [loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
 before running; both the bootstrap and application Wasm are emitted by the same build.
 The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
-On a direct WebGPU load of `/`, the loader can stay opaque for up to 440 ms
-of nearby preparation after the hero is ready. The hero can animate during
-the fade while lower sections continue mounting.
+On a direct WebGPU load of `/`, the loader can stay opaque for up to 880 ms
+after the hero is ready so nearby sections can mount. The hero can animate
+during the fade while lower sections continue mounting.
 
 ## Local development
 
@@ -182,10 +182,10 @@ group opacity. A centered, island-sized Scroller with no scroll range clips the
 slide at the island’s top edge and keeps the logo, pill-shaped Get Started action,
 and links together. The page stays visible and interactive in the gutters.
 Only the top safe-area inset receives a separate native backplate for Safari’s status icons.
-Hero and nav each retain a separate `SiteLogo`, coordinated by
-one reversible 800ms portal clock (described below). The hidden clip is parked
-outside the viewport so it cannot intercept clicks. Reversals continue from the
-current pose. Both logos stay mounted in their own rendering contexts. The homepage
+The hero and nav each keep a `SiteLogo` mounted in their own rendering contexts.
+The full transition between them takes 360 ms. Reversing midway retraces
+the same motion from the current pose. The hidden clip is parked
+outside the viewport so it cannot intercept clicks. The homepage
 includes the parked navigation in its initial mount so its links and Get Started
 action are ready for the first scroll. The native Updates button mounts only as the
 bar slides into view, keeping it out of the tab order while the bar is hidden.
@@ -309,8 +309,14 @@ In dark mode the View Source tabs use a pool surface at density 1.70.
 In light mode they use a solid fill. Both themes leave the rim disabled.
 
 The website supplies the pointer light and one shared 30 Hz wave clock.
-Visible water faces follow that clock. Reduced motion freezes the waves
-while the pointer light can still move. Each water face uses one half-resolution
+During page scrolling, vertical scrolling in the live Paxflix tablet,
+or a manual swipe through the feature gallery, the water faces, sticky
+logo light, animated gallery studies, acrostic's idle light and footer
+curtain hold their current phase. They resume from that phase 150 ms
+after motion stops. This leaves drawing time for arriving tiles.
+The gallery's automatic movement does not pause them.
+Reduced motion freezes the waves while the pointer light can still move.
+Each water face uses one half-resolution
 GPU pass. The projected rectangle or path
 supplies the shape, with labels and hit targets above it. The Get Started
 and GitHub labels and icon pass pointer hits through to the link inside
@@ -357,9 +363,9 @@ and rewinds the hero logo. After 100 ms of stable frames
 the headline writes “creative” again. A switch from the footer or embedded Paxflix
 waits until the hero is back in view; repeated switches queue only one replay. The nav twin uses the completed logo and the
 same slow 12-second Radiance sweep as the hero, without replaying its intro.
-It samples the runtime clock independently of the offscreen hero's paused
-playhead; its light updates run only while the nav twin is entering, docked, or
-leaving on GPU. Hidden navigation and CPU rendering do not run this light tick.
+Its light follows the site's idle clock independently of the offscreen hero.
+On GPU, it updates only while the nav twin is entering, docked or leaving.
+Hidden navigation and CPU rendering do not run this light tick.
 This is a website
 motion-design workaround, not a fix for the deferred foreground-compositing
 limitation in PAX-1041.
@@ -386,9 +392,11 @@ visible section. Existing preview links can drop `pax_mount_policy` and
 hero pose until mounting completes.
 
 On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
-nearby sections up to 440 ms to mount before the fade starts. Preparation
-can finish early, and a single unit of work can overrun the deadline. Input
-opens when the fade ends. Routes without an override use the Web loader's
+nearby sections up to 880 ms to mount before the fade starts. Preparation
+can finish early, and a single unit of work can overrun the deadline.
+During the fade, desktop Chrome can spend up to 4 ms of the shared refresh
+budget on mounting even when tiles are waiting for their first draw.
+Input opens when the fade ends. Routes without an override use the Web loader's
 default of up to 200 ms of nearby preparation after the fade.
 See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
 
@@ -484,7 +492,8 @@ On web, a loop recenter changes the finite native pane's origin and scroll
 position together; the content-space viewport, cards, and painted tile coordinates
 stay put. This avoids replacing the whole visible band at a loop boundary.
 The marquee advances at 34.5px/s, keeping fractional progress between frames
-even when the browser reports whole pixels. Wheel and touch input anywhere
+even when the browser rounds or truncates the requested offset to whole
+pixels. Wheel and touch input anywhere
 on the rail, including its gutters, pause automatic motion. Native scrolling
 and momentum run without recentering; after the offset settles, the marquee
 resumes from the browser's position.
@@ -688,8 +697,12 @@ visitors who prefer reduced motion go straight to the centered tablet.
 
 With at least 760px of section width, one interactive Paxflix instance stays
 mounted throughout the turn. The homepage sets `shelf_limit=21` to put all
-35 films within reach while mounting 210 cards. **Full Window** and
-the standalone benchmark retain all 84 shelves and 840 cards.
+35 films within reach. On Web, the tablet also sets `window_cards=true`.
+Each shelf starts with three full cards, a partial fourth card and one
+offscreen neighbor. Scrolling sideways mounts nearby cards and releases
+distant ones. [Paxflix keys the cards by column](../examples/paxflix/README.md#embedding-the-live-app)
+so cards that stay in range keep their state. **Full Window** and the standalone
+benchmark retain all 84 shelves and 840 card positions.
 On iPhone Web, **Full Window** keeps the 84 horizontal scrollers mounted and
 uses `window_cards=true` to mount only the visible and nearby columns in each
 row. Each row keeps its horizontal position across vertical reversals.
@@ -1017,6 +1030,78 @@ references for visible defects. Animated content can legitimately differ,
 and a present tile can still be stale or transparent. The check excludes nested
 carousels. Capture cadence and callback intervals do not measure display FPS.
 
+## Desktop Chrome wheel comparison
+
+Serve the website from this checkout on loopback. Use Chrome with hardware
+WebGPU and make Playwright with `routeWebSocket` available to Node.
+Run one fixture and speed per invocation from the repository root.
+
+```sh
+export PAX_SITE_URL=http://127.0.0.1:8080/
+node pax-website/tools/wheel-scroll.cjs home extreme
+node pax-website/tools/wheel-scroll.cjs gallery moderate
+node pax-website/tools/wheel-scroll.cjs paxflix extreme --eager
+node pax-website/tools/wheel-scroll.cjs paxflix extreme --settled
+node --test pax-website/tests/wheel-scroll.test.cjs
+```
+
+Each run opens a fresh 1040×888 headless Chrome page at 1× and approaches
+the fixture once the loader releases input. For either nested fixture, use
+`--eager` to cross the opening sections in one burst, then align the target using
+the usual landmarks. This can expose late cards on first entry. Use
+`--settled` for three seconds of idle time at the target before the sweep.
+Offscreen mounting can still be in progress. Compare `startMs` (navigation
+to first sample), `loadingAtStart` and `nativeLeavesAtStart` across runs.
+Landmarks can appear at different times. Match `approachDeltas` (requested
+vertical wheel steps before the sweep) and `releaseToWheelMs` (observed input
+release to first trusted wheel event in the sweep) when comparing cold runs.
+`home` scrolls the document, `gallery` travels 8,200 CSS px across the feature
+cards, and `paxflix` scrolls vertically inside the live tablet.
+
+Playwright sends wheel steps of up to 70 CSS px for `moderate` or 205 for
+`extreme` and immediately reverses. The tablet turns half a step before
+the bottom and reserves a step at the top to avoid passing wheel input to
+the outer page. Compare measured `pxPerSecond` and `wheelEventsPerSecond`
+in both directions on the same machine and build profile. The latter counts
+trusted input events delivered to the page. The browser may combine steps.
+`wheelTurnMs` measures the gap between the last forward and first reverse
+wheel events. `motionTurnMs` measures the gap from the first sample at the
+turn to the first sample moving back. Check both for pauses at the reversal.
+
+The tool prints JSON to stdout and exits nonzero for an incomplete gesture,
+a jump across the whole scoring region, a skipped title band, a page error,
+or movement of the outer page by more than two CSS px during a nested sweep.
+The homepage sweep must reach the bottom even if the page grows on return.
+A valid run can still reveal gaps. Check `first` and `return` separately.
+`missingFraction` averages
+the target's uncovered canvas area by distance traveled. Native leaf counts
+include offscreen elements. Each leg reports its starting view separately
+in `cards.initialUnready` or `shelves.initialUncovered` and
+`shelves.initialMissingTitles`. The return leg starts at the turn.
+
+In the gallery, `cards.entries` counts card centers entering the area between
+the two 12% edge fades. The tool reads the expected title order from
+`src/feature_gallery/gallery.pax`. At entry, `missingTitles` counts absent
+or hidden titles and `misplacedTitles` counts titles displaced horizontally
+by more than two CSS px. `unreadyObservations` counts either problem across
+all moving samples, including after entry. A correctly placed title cannot
+establish whether the illustration or other card content has painted.
+
+In the tablet, `shelves` uses the final row layout to identify absent shelves.
+It assumes ten cards with 16 px gaps per shelf and three full columns in
+view. Each crop covers the middle 70% of a poster's width, from 12 px below
+its top to 86 px above its bottom. The tool excludes gutters and the partial
+fourth column. `uncoveredEntries` counts a row once if any crop lacks canvas
+coverage when at least 26 CSS px of its height first appear.
+
+`titleEntries` counts rows as their title band clears the viewport edges
+and button area. Each full column needs a visible catalog title centered
+inside its crop horizontally and its title band vertically. `incompleteTitles`
+counts entries with a missing column, and `missingTitles` totals the missing
+titles at entry. `incompleteTitleObservations` counts affected rows across
+all moving samples. These DOM checks cannot verify the film assigned to
+each column, poster pixels, transparency, stale artwork or display FPS.
+
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
@@ -1273,8 +1358,10 @@ The section and its lettering are inspectable through their own ExampleHost.
 `Acrostic` uses four retained cyclic tapes containing MAKE, PLAY, OPEN, FREE,
 and CODE. A deterministic solver chooses matching letter occurrences for each
 row's direction, then aligns the word vertically at one of five horizontal
-columns. Rows ease independently over at most 2.3 seconds; the aligned word
+columns. Rows ease independently over at most 2.3 seconds. The aligned word
 brightens to warm white during a 3.2-second reading hold and dims before travel.
+Scrolling pauses the hold. A tap still starts a spin immediately, and
+scrolling through an active spin lets the rows finish moving.
 The field sizes its four rows against the viewport height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
@@ -1383,16 +1470,15 @@ font resolver selects its ExtraBold named instance (weight 800).
 The selection box is clipped to enable the existing iOS/iPadOS text-view path;
 the independently animated glyphs retain their original clipping behavior.
 
-Headline motion stops while offscreen. The website has no pause button or
-automatic OS reduced-motion handling yet. The logo plays once on mount and
+Headline motion stops while offscreen. The logo plays once on mount and
 replays when it returns home from the nav.
 The hero owns one playhead for the 1440ms reveal and Radiance lighting, including
 the return replay. At 2100ms the light returns to (28, 233) in the
 920.72 × 463.95 artwork and dims to 1.70. Its 12-second idle sweep reaches
-(952, 177) halfway through the cycle. The nav twin uses the same path and brightness,
-but its own visibility-gated clock, so it keeps panning while the hero is paused
-offscreen. Each logo keeps its own Radiance capture through the portal transition,
-with the light volume scaling alongside that instance.
+(952, 177) halfway through the cycle. The nav twin follows the same path and
+brightness on the site's idle clock. It can resume its sweep after scrolling
+while the hero remains paused offscreen. Each logo keeps its own Radiance
+capture through the transition, with the light volume scaling alongside it.
 Set `HeroSection.radiance_enabled=false` for the plain logo;
 CPU also renders the plain children.
 

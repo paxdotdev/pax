@@ -84,12 +84,19 @@ include all 84 shelves. The standalone example and its scrolling benchmark
 keep all 840 cards. In animated mode, helper components own the mount
 subscriptions and proximity bindings for scheduled text entrances.
 
-For a memory-constrained embed, set `window_cards=true` together with
-`disable_card_entrances=true`. Every shelf keeps its title, scroll position
-and full width. Only the visible cards and nearby columns stay mounted.
-Scrolling vertically leaves those columns in place. Swiping a row sideways
-mounts incoming cards at their original indices and releases distant ones.
-The full-window website demo uses this option on iPhone.
+To reduce the number of mounted cards, add `window_cards=true` to the
+example above. This requires `disable_card_entrances=true`. Each shelf keeps
+its title, scroll position and full width. At the left edge it mounts the
+visible cards and one neighbor. Away from that edge it keeps two extra
+card widths, including gaps, on each side for the arrow controls.
+
+[`MovieShelf`](src/movie_shelf.pax) uses `for column in self.columns key column`.
+As the window moves sideways, cards that stay in range keep their bindings
+and hover state. Distant cards unmount and get fresh local state on return.
+The selection lives outside the cards. Scrolling vertically leaves each
+shelf's column window in place.
+The website uses this option in its live Web tablet and in the full-window
+demo on iPhone.
 
 The homepage mounts 21 live shelves in the desktop tablet with card
 entrances disabled. Full Window opens all 84 shelves. Both website embeds set `inherit_pointer_light=true`,

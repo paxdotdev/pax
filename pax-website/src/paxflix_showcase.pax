@@ -19,7 +19,7 @@
                         scale={(10000 / (self.tablet_zoom * self.stage_scale))%} corner_radius=20 @button_click=self.launch>Full Window ↗</Button>
                     <DeviceFrame light_mode={self.light_mode} width=100% height=100% kind="tablet">
                         <Paxflix light_mode=bind:self.light_mode id=live_paxflix width=100% height=100% embedded=true disable_keyboard=true disable_card_entrances=true
-                            inherit_pointer_light=true shelf_limit=21/>
+                            inherit_pointer_light=true shelf_limit=21 window_cards={@target.web} scroll_y=bind:self.catalog_scroll_y/>
                     </DeviceFrame>
                 }
             </Group>

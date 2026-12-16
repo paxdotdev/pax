@@ -6686,13 +6686,19 @@ fn moving_culled_effect_preserves_outset_and_independent_damage() {
         outset: 8.,
     };
     let (_layer, mut renderer, device) = retained_update_renderer(false);
-    for (frame, (x, expect_submit)) in [
-        (-128., true),
-        (-126., false),
-        (-124., true), // An unrelated writer changes the destination during replay.
-        (-6., true),   // Only the shadow reaches the tile.
-        (-128., true), // Its old pixels need to clear on reversal.
-        (-126., false),
+    for (frame, (x, width, expect_submit)) in [
+        (-128., 4., true),
+        (-126., 4., false),
+        (-124., 4., true), // An unrelated writer changes the destination during replay.
+        (-6., 4., true),   // Only the shadow reaches the tile.
+        (-128., 4., true), // Its old pixels need to clear on reversal.
+        (-126., 4., false),
+        // Resize in place, without a projection change to trigger the bounds check.
+        (-126., 1., false),
+        (-126., 32., false),
+        (-126., 64., true),  // Remove the independent drawing.
+        (-126., 124., true), // Only the shadow reaches the tile again.
+        (-126., 1., true),   // Shrinking must clear the old shadow.
     ]
     .into_iter()
     .enumerate()
@@ -6702,13 +6708,13 @@ fn moving_culled_effect_preserves_outset_and_independent_damage() {
             0,
             &effect,
             Transform2D::translation(x, 0.),
-            (4., 8.),
+            (f64::from(width), 8.),
             &[],
             &[2],
         );
         renderer.begin_node(2, 1, 0);
         renderer.fill_path(
-            rect(x, 0., 4., 8.),
+            rect(x, 0., width, 8.),
             Fill::Solid(Color::rgba(1., 0., 0., 1.)),
         );
         renderer.end_node(2);
@@ -6719,6 +6725,8 @@ fn moving_culled_effect_preserves_outset_and_independent_damage() {
                 Fill::Solid(Color::rgba(0., 1., 0., 1.)),
             );
             renderer.end_node(3);
+        } else if frame == 8 {
+            assert!(renderer.remove_node(3));
         }
         renderer.end_shader_effect();
         renderer.flush_deferred();
@@ -6737,13 +6745,21 @@ fn moving_culled_effect_preserves_outset_and_independent_damage() {
             &pixels,
             3,
             3,
-            if frame == 3 { [255, 0, 0, 255] } else { [0; 4] },
+            if matches!(frame, 3 | 9) {
+                [255, 0, 0, 255]
+            } else {
+                [0; 4]
+            },
         );
         assert_pixel(
             &pixels,
             12,
             12,
-            if frame >= 2 { [0, 255, 0, 255] } else { [0; 4] },
+            if (2..8).contains(&frame) {
+                [0, 255, 0, 255]
+            } else {
+                [0; 4]
+            },
         );
     }
 }

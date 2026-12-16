@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
+const films = require('../../examples/paxflix/catalog.json');
 
 const videos = 'video[src*="assets/devices/"]';
 
@@ -62,6 +63,29 @@ async function checkLiveTablet(page, outer) {
     await page.mouse.move(width / 2, height / 2);
     await page.mouse.wheel(0, 144);
     await page.waitForFunction(el => el.scrollTop >= 140, catalog);
+    // The embedded catalog mounts nearby columns only. The far end must
+    // still be reachable, including after leaving and returning to the row.
+    const shelf = await page.waitForFunction(el => [...el.querySelectorAll('.scroller-container')]
+        .find(row => row.scrollWidth > row.clientWidth), catalog);
+    const checkEnd = end => page.waitForFunction(({shelf, first, last, end}) => {
+        const titles = [...shelf.querySelectorAll('.native-leaf')].map(e => e.textContent.trim());
+        const x = end ? shelf.scrollWidth - shelf.clientWidth : 0;
+        return Math.abs(shelf.scrollLeft - x) < 2 && titles.includes(end ? last : first)
+            && !titles.includes(end ? first : last);
+    }, {shelf, first: films[0].title, last: films[9].title, end});
+    await checkEnd(false);
+    const span = await shelf.evaluate(el => el.scrollWidth - el.clientWidth);
+    const row = await shelf.asElement().boundingBox();
+    await page.mouse.move(width / 2, row.y + row.height / 2);
+    await page.mouse.wheel(span, 0);
+    await checkEnd(true);
+    await page.mouse.wheel(0, 950);
+    await page.waitForFunction(el => el.scrollTop > 1000, catalog);
+    await page.mouse.wheel(0, -950);
+    await page.waitForFunction(el => Math.abs(el.scrollTop - 144) < 2, catalog);
+    await checkEnd(true);
+    await page.mouse.wheel(-span, 0);
+    await checkEnd(false);
     await page.mouse.wheel(0, -72);
     await page.waitForFunction(el => Math.abs(el.scrollTop - 72) < 2, catalog);
     assert.equal(await offset(), landing, 'the embedded catalog consumes its own wheel gestures');

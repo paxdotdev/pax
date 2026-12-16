@@ -159,6 +159,8 @@ pub struct RenderWorkState {
     // work. Give the host that opportunity before submitting offscreen pixels.
     pub(super) yield_after_visible_draw: bool,
     pub(super) yield_after_visible_replay: bool,
+    // A cheap initialization may leave time for its selected first draw.
+    pub(super) finish_incoming: bool,
     // A frame boundary must not repeatedly put animation redraws ahead of
     // admitted incoming tiles. This is a turn, not a saved surface selection.
     pub(super) prefer_preparation: bool,
@@ -185,6 +187,11 @@ impl RenderWorkState {
     #[doc(hidden)]
     pub fn set_incoming_surface_selected(&mut self, selected: bool) {
         self.incoming_selected = selected;
+    }
+
+    #[doc(hidden)]
+    pub fn set_finish_incoming(&mut self, enabled: bool) {
+        self.finish_incoming = enabled;
     }
 
     #[doc(hidden)]

@@ -76,11 +76,11 @@ test('automatic motion keeps its pace without yielding to its own scroll updates
             let now = begin, lastMove = begin;
             while (now - begin < 5000) {
                 now = await frame();
+                longestHold = Math.max(longestHold, now - lastMove);
                 if (e.scrollLeft !== lastX) {
                     lastX = e.scrollLeft;
                     lastMove = now;
                 }
-                longestHold = Math.max(longestHold, now - lastMove);
             }
             return {speed: (lastX - x) * 1000 / (now - begin), longestHold};
         });

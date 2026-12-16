@@ -877,10 +877,11 @@ Use a static ready state because a larger batch can delay loader updates.
 A timed exit starts when the host requests it. Work between the last
 loader frame and that request does not count toward the animation's
 duration. Work during the animation can still delay individual frames.
-The exit animation and interactive scrolling keep their usual budgets.
-On desktop Chrome with WebGPU, the exit animation gives newly admitted
-tiles a chance to draw before mounting more rows. This does not extend
-the exit animation or consume any configured post-exit preparation time.
+On desktop Chrome with WebGPU, a route with a positive `before_exit_ms`
+can keep mounting rows during the exit even when tiles are waiting for
+their first draw. Mounting can use up to 4 ms of the current refresh's
+remaining shared budget. This adds no separate wait and leaves any
+configured post-exit preparation time available.
 
 After input opens, applying native updates on desktop Safari can leave
 no time to mount nearby content during a scroll. With WebGPU, Pax can

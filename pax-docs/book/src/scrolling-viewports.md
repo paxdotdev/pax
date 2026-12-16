@@ -119,8 +119,13 @@ resolution. Backend surface limits can still force a resolution fallback,
 reported by a console warning and `data-pax-resolution-fallback` on the canvas.
 
 When a projected Web surface shrinks, Pax normally waits for its scale
-to stay steady for 500 ms before allocating fewer pixels. On iPhone
-Safari with WebGPU, a scroller can return at the current scale sooner if
+to stay steady for 500 ms before allocating fewer pixels. On desktop
+Chrome with WebGPU, a nested scroller can keep its existing grid for up
+to 750 ms while an ancestor is scrolling.
+This helps a pane that zooms back in as it approaches the viewport.
+An increase in resolution takes effect immediately.
+
+On iPhone Safari with WebGPU, a scroller can return at the current scale sooner if
 it gave up all drawing surfaces and reusable images. A parked canvas, a
 new allocation or a displayed sibling keeps the usual delay. If the visible
 area cannot fit, Pax can release the extra resolution and retry on the
@@ -670,6 +675,13 @@ refreshes those bounds for the next scheduling decision. Paging across the
 exposed part of a shelf gives new content the foreground mount allowance,
 normally up to 2 ms per grant.
 
+On iPad Safari with WebGPU, Pax can use a pause after a page scroll to
+mount more cards. After 120 ms without page motion or a new scroll gesture,
+mounting can use up to 3 ms before drawing or up to 4 ms while waiting for
+a submission. These grants use the time left in the same refresh budget.
+Continued movement along the gesture axis keeps the usual allowance during
+momentum.
+
 When a new nested scroller can use its own WebGPU layer without moving
 existing layers, adding the empty host leaves the page's painted tiles in
 place. Its artwork still needs a first draw. Changes to a drawing or its
@@ -774,11 +786,30 @@ A narrow strip, such as a tab bar inside a nested scroller, can share
 that space with the approaching page tile. Both must fit the available
 surface and pixel budgets.
 
+When you scroll vertically toward a stationary horizontal shelf, several
+cards can enter view at once. With spare capacity, Pax on iPhone Safari
+can prepare up to two tile columns for one aligned shelf directly
+inside the page. Only columns within the shelf's current horizontal
+viewport qualify. Pax starts one at a time and keeps space for visible work.
+If the page's own next tile is less than 35 ms away at the measured
+speed, that tile keeps its turn to draw first.
+
+When a single tile spans the page width, spare capacity can also cover
+one more row once the nearest row has submitted its pixels. On the
+return side, only tiles already prepared can use that extra space.
+
 If you stop scrolling the page and swipe a visible shelf sideways, the
 page’s previous speed can still predict another vertical tile. After about
 33 ms without page movement, Pax can give the next tile along the shelf
 that reserved space. This applies to an aligned horizontal shelf directly
 inside the page scroller. When both are moving, the usual order applies.
+
+On a stationary page, a fast swipe can also keep one prepared column
+behind the shelf’s viewport for a reversal. Once the nearest approaching
+column has submitted its pixels, Pax can start the next column if it is
+due within 125 ms at the measured speed. This requires a single tile
+per column spanning the shelf’s height, no other offscreen work admitted
+and room under the shared surface and pixel limits.
 
 During a pause, a ready return takes priority.
 When no tile is approaching and the visible tiles have been drawn, Pax
@@ -791,6 +822,11 @@ offscreen backing pixels. As a row leaves the viewport, Pax keeps its tiles
 nearby for an immediate reversal. Farther into the scroll, tiles likely to
 enter next take priority over more distant return tiles. This prediction
 uses measured scroll speed and direction.
+
+Once the page stops, an aligned horizontal shelf directly inside it can
+use that space for its next column ahead of tiles kept for a page return.
+An immediate reversal on the shelf itself still has priority. Moving the
+page and the shelf together keeps the usual order.
 
 At a tile boundary, a row can leave the view just before the next one
 enters. When capacity permits, Pax can keep the previous row and prepare
@@ -831,6 +867,14 @@ short pause. During motion, a quarter second of predicted travel can
 extend it farther. A tile beside the visible part of a shelf can take the first
 optional draw ahead of a page tile more than a quarter second away.
 
+A visible vertical pane inside that page can start scrolling independently.
+While the pane is still, Pax can use an optional draw to prepare its next
+row, including the part of a horizontal shelf that would enter with it.
+An approaching page tile within half the usual prediction interval
+keeps its turn. Once the pane itself moves vertically, its next tile can
+draw before a stationary shelf inside it if that tile will enter view
+sooner. A simultaneous swipe on the shelf keeps its own priority.
+
 Once a full-height strip is visible, a slow horizontal drift can be
 covered by the usual one-viewport margin. In that case Chrome can skip
 starting more distant tiles along the strip. A faster sideways gesture
@@ -845,8 +889,12 @@ On desktop Chrome and Firefox with WebGPU and `first_viewport` loading,
 a wheel or touch gesture can give drawing more time once a scroller under
 the pointer or touch moves on the gesture’s main axis. For up to 100 ms
 after that input, the app can use a 6 ms shared allowance per refresh
-instead of the usual 4 ms. Firefox’s GPU copy path waits for background
-mounting to finish before using the larger allowance.
+instead of the usual 4 ms. During that gesture on Chrome, mounting can
+use up to 3 ms before drawing or up to 4 ms while waiting for a submission.
+Repeated checks on the same scene share that 4 ms until the next foreground
+update.
+Firefox’s GPU copy path waits for background mounting to finish before
+using the larger allowance.
 Work already done by other apps and background mounting
 counts toward that allowance. Reversing direction does not refill it.
 These are scheduling targets. An individual operation can take longer.
@@ -942,8 +990,13 @@ cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
 and hit geometry.
 
-On iPhone Safari with WebGPU, a first draw can use up the remaining
-drawing time. If it completes the visible set, Pax can submit that frame
+On desktop Chrome and iPhone Safari with WebGPU, Pax can set up an
+approaching tile and use the remaining time in the same turn to draw it
+before repainting an animation. Visible tiles that still need their first
+draw take priority. Setup that has to wait for the GPU yields the turn.
+
+On iPhone Safari, a first draw can use up the remaining drawing time.
+If it completes the visible set, Pax can submit that frame
 for display before starting optional work. If scrolling repeatedly changes
 which tiles are visible, a finished offscreen bitmap may become necessary
 while its frame is waiting for display. Pax can then check the new visible
@@ -1086,6 +1139,16 @@ For a smaller live preview, embed the example with
 `<Paxflix width=100% height=100% embedded=true shelf_limit=4/>`. Paxflix
 reads `shelf_limit` at mount and builds only the first four shelves in this
 example. Omit the limit or use zero for the complete 84-shelf catalog.
+
+To keep the full width of each shelf while mounting fewer cards, combine
+`window_cards=true` with `disable_card_entrances=true`. For example,
+`<Paxflix width=100% height=100% embedded=true disable_card_entrances=true window_cards=true/>`
+keeps all shelves and their scroll positions. Each shelf mounts visible and
+nearby cards as you scroll sideways. The repeat uses the original column
+as its key so a card that stays in range keeps its local state. Distant
+cards can unmount, so keep selection and other lasting state outside the
+cards. With entrance animations enabled, Paxflix mounts every card in
+each included shelf.
 
 Run it with `pax-cli run --path examples/paxflix --target web`.
 

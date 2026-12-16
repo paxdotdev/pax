@@ -6,6 +6,71 @@ import {transformSync} from 'esbuild';
 
 const source = readFileSync(new URL('../src/utils/background-admission.ts', import.meta.url), 'utf8');
 
+test('extra mounting after a page pause uses the current refresh and yields to gestures', () => {
+    for (const enabled of [true, false]) {
+        const grants = [], module = {exports: {}}, root = new EventTarget();
+        let now = 0;
+        class Shelf {
+            classList = {contains: name => name === 'scroller-container'};
+            closest() { return this; }
+            getAttribute() { return '17'; }
+        }
+        const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+        vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+            module, exports: module.exports, require: () => ({sharedWorkBudget}),
+            performance: {now: () => now}, document: {hidden: false}, window: new EventTarget(),
+            navigator: {}, AbortController, HTMLElement: Shelf,
+        });
+        const chassis = {
+            prepare_background_mounting() {}, mount_scroll_intent() {}, has_pending_properties: () => false,
+            supports_return_repaint: () => true, submit_return_repaint: () => false,
+            supports_idle_mount_extension: () => enabled,
+            web_submission_complete: () => false,
+            begin_background_mounting: () => true, admission_can_continue: () => true,
+            service_background_mounts(n) { grants.push(n); now += n; return true; },
+        };
+        const a = new module.exports.BackgroundAdmission(chassis, root, () => {});
+        a.begin(); a.enableInput(); a.observedScroll(4, true);
+        const wait = epoch => { a.frame(epoch, now); a.waitingForSubmission(); };
+        wait(1);
+        a.afterTick(1); a.observePageMotion();
+        now += 119;
+        wait(2);
+        a.afterTick(2);
+        sharedWorkBudget.remaining = 3;
+        wait(3);
+        sharedWorkBudget.remaining = 4;
+        wait(4);
+        a.afterTick(3);
+        root.dispatchEvent(Object.assign(new Event('wheel'), {
+            deltaX: 15, deltaY: 0, composedPath: () => [new Shelf()],
+        }));
+        wait(5);
+        a.afterTick(4); now += 80;
+        a.observeScrollMotion(17, 18, 0, false);
+        now += 45;
+        wait(6);
+        a.afterTick(5); now += 125;
+        a.observeScrollMotion(17, 1, 0, false);
+        wait(7);
+        a.afterTick(6);
+        a.frame(8, now); a.beforeTick();
+        a.afterTick(7); a.observePageMotion();
+        wait(9);
+        assert.deepEqual(grants, enabled ? [2, 2, 3, 1, 2, 2, 4, 3, 2] : [2, 2, 2, 2, 2, 2, 2, 2]);
+        if (enabled) {
+            a.afterTick(8);
+            now += 125;
+            grants.length = 0;
+            a.frame(10, now);
+            a.afterSubmission(100n, () => 100n);
+            wait(11);
+            assert.deepEqual(grants, [4]);
+        }
+        a.dispose();
+    }
+});
+
 test('a held submission lends bounded time across refreshes and settlement repays the debt', () => {
     const grants = [], module = {exports: {}};
     let now = 0, pendingInput = false, legal = true, extra = 0, begins = 0;
@@ -266,6 +331,65 @@ test('drawing needs recent intent and motion on the same revealed desktop scroll
         assert.equal(empty.scrollingAfterMount, supported);
         empty.dispose();
     }
+});
+
+test('Chrome mounts can use scroll time only during measured motion and leave room for drawing', () => {
+    const module = {exports: {}}, document = new EventTarget(), grants = [];
+    const root = Object.assign(new EventTarget(), {ownerDocument: document});
+    let now = 0;
+    class Shelf {
+        classList = {contains: name => name === 'scroller-container'};
+        closest() { return this; }
+        getAttribute() { return '17'; }
+    }
+    const sharedWorkBudget = {remaining: 6, run: (n, work) => work(n)};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document, window: new EventTarget(),
+        navigator: {}, AbortController, HTMLElement: Shelf,
+    });
+    const host = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, mount_scroll_intent() {}, has_pending_properties: () => false,
+        supports_scroll_work_extension: () => true, supports_return_repaint: () => true,
+        web_submission_complete: () => false,
+        submit_return_repaint() {}, begin_background_mounting: () => true, admission_can_continue: () => true,
+        service_background_mounts(n) { grants.push(n); now += n; return true; },
+    }, root, () => {});
+    host.begin(); host.enableInput(); host.observedScroll(17, true);
+    host.observePageMotion();
+    now = 150;
+    root.dispatchEvent(Object.assign(new Event('wheel'), {
+        deltaX: 0, deltaY: 50, composedPath: () => [new Shelf()],
+    }));
+    const tick = (epoch, remaining) => {
+        sharedWorkBudget.remaining = remaining;
+        host.frame(epoch, now);
+        host.beforeTick();
+    };
+    tick(1, 4);
+    assert.equal(host.canRetrySubmission, false, 'an old page movement and intent are insufficient');
+    host.observeScrollMotion(17, 0, 30);
+    assert.equal(host.canRetrySubmission, true, 'a nested scroll can expose the pending tile');
+    tick(2, 4);
+    tick(3, 4);
+    tick(4, 1);
+    // A fresh submission and the wait on the same scene share one grant,
+    // even across refreshes. There is no foreground tick between them.
+    sharedWorkBudget.remaining = 1.5;
+    host.frame(5, now);
+    host.afterSubmission(9n, () => 9n);
+    sharedWorkBudget.remaining = 4;
+    host.frame(6, now);
+    host.waitingForSubmission();
+    host.frame(7, now);
+    host.waitingForSubmission();
+    assert.deepEqual(grants, [2, 3, 3, 1, 1.5, 2.5]);
+    host.afterTick(1);
+    now = 350;
+    tick(8, 4);
+    assert.equal(host.canRetrySubmission, false, 'the measured gesture expired');
+    assert.deepEqual(grants, [2, 3, 3, 1, 1.5, 2.5, 2]);
+    host.dispose();
 });
 
 test('a measured scroll pause can fund one return repaint after reveal, including after mounting', () => {
@@ -642,6 +766,42 @@ test('an opted-in exit image borrows one spare publication before input', () => 
         assert.equal(calls, 2);
         assert.equal(admission.loaderRepaintPending, false);
     }
+});
+
+test('desktop Chrome shares the opted-in fade with mounts even through a queue of incoming tiles', () => {
+    const module = {exports: {}}, grants = [], document = new EventTarget();
+    const root = Object.assign(new EventTarget(), {ownerDocument: document});
+    const sharedWorkBudget = {remaining: 5, run(n, work) { return work(n); }};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => 0}, document, window: new EventTarget(),
+        navigator: {}, AbortController,
+    });
+    const admission = new module.exports.BackgroundAdmission({
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        supports_scroll_work_extension: () => true, supports_return_repaint: () => true,
+        submit_return_repaint() {}, admission_can_continue: () => true,
+        can_prepare_incoming_surface: () => true, begin_loader_preparation: () => 40,
+        service_loader_mounts(n, nearby, covered) { grants.push([n, nearby, covered]); return true; },
+    }, root, () => {});
+    const prepare = epoch => { admission.frame(epoch, 0); admission.prepareLoaderFrame(); };
+    admission.begin();
+    prepare(1);
+    admission.prepareLoaderExit(100);
+    prepare(2);
+    admission.prepareLoaderExit(0);
+    prepare(3);
+    sharedWorkBudget.remaining = 0.2;
+    prepare(4);
+    sharedWorkBudget.remaining = 1.25;
+    prepare(5);
+    admission.prepareLoaderHandoff();
+    sharedWorkBudget.remaining = 5;
+    prepare(6);
+    assert.deepEqual(grants, [
+        [2, false, false], [40, false, true], [4, false, false],
+        [1.25, false, false], [2, true, false],
+    ]);
 });
 
 for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {

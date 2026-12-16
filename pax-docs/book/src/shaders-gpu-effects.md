@@ -764,9 +764,9 @@ Parameter-only changes can reuse source pixels. Pax retains changes to
 parameters and source paint outside a tile’s effect domain. When a source
 crosses a tile edge or a glow reaches its neighbor, the affected tiles redraw
 with their current paint. If a standalone effect and its private sources
-stay outside a tile’s sampling area, changing the opacity of the effect
-or its private children can skip that tile’s redraw. The same applies to
-lighting and the depth order of those children.
+stay outside a tile’s sampling area, resizing the effect or changing its
+opacity can skip that tile’s redraw. The same applies to changes in the
+opacity, lighting and depth order of its private children.
 Pax keeps those changes for when the effect comes back into view.
 
 When an enclosing group has zero opacity, WGPU can also skip a standalone

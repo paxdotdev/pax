@@ -1,4 +1,7 @@
-use crate::{site_theme::ReducedMotion, DeviceFrame, SiteTheme};
+use crate::{
+    site_theme::{IdleMotion, ReducedMotion},
+    DeviceFrame, SiteTheme,
+};
 use pax_kit::*;
 use paxflix::Paxflix;
 
@@ -18,6 +21,7 @@ pub struct PaxflixShowcase {
     pub landing_zoom: Property<f64>,
     pub landing: Property<f64>,
     pub tablet_zoom: Property<f64>,
+    pub catalog_scroll_y: Property<f64>,
 }
 
 // The four 30 fps captures share the film's 60 fps playhead. The last
@@ -28,6 +32,11 @@ fn recording_time(frame: f64) -> f64 {
 
 impl PaxflixShowcase {
     pub fn mount(&mut self, ctx: &NodeContext) {
+        // The page stays put while the tablet consumes vertical scrolling.
+        // Let its incoming posters share the page's decorative motion pause.
+        if let Ok(idle) = ctx.with_store(|idle: &mut IdleMotion| idle.clone()) {
+            idle.observe_scroll(ctx, &self.catalog_scroll_y);
+        }
         let web = ctx.platform.is_web();
         let reduced = ctx
             .with_store(|motion: &mut ReducedMotion| motion.0.clone())
@@ -86,6 +95,8 @@ mod tests {
         assert!(tablet.contains("embedded=true disable_keyboard=true disable_card_entrances=true"));
         assert!(tablet.contains("inherit_pointer_light=true"));
         assert!(tablet.contains("shelf_limit=21"));
+        assert!(tablet.contains("window_cards={@target.web}"));
+        assert!(tablet.contains("scroll_y=bind:self.catalog_scroll_y"));
         let demo = include_str!("paxflix_page.pax");
         assert!(demo.contains("<Paxflix "));
         assert!(!demo.contains("shelf_limit"));

@@ -165,9 +165,9 @@ impl SiteShell {
     }
 
     pub fn advance_nav_light(&mut self, ctx: &NodeContext) {
-        // The hero clock pauses offscreen. Sample the runtime clock here instead;
-        // a visibility-gated tick drives only the nav twin's shader uniforms.
-        let (x, y) = crate::site_logo::idle_light_position(ctx.elapsed_time_millis() as f64);
+        // The hero clock stops offscreen. Keep the sticky logo on the same
+        // clock as its button so an incoming card can use the next draw.
+        let (x, y) = crate::site_logo::idle_light_position(crate::site_theme::idle_millis(ctx));
         self.nav_light_x.local().set_if_neq(x);
         self.nav_light_y.local().set_if_neq(y);
     }

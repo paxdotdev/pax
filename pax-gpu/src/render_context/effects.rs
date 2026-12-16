@@ -142,8 +142,8 @@ impl WgpuRenderer<'_> {
             }
             _ => true,
         };
-        // A private, culled root can move with its source, or its children can
-        // animate beyond a fixed layout. Check the full sampling domain at the end.
+        // A private, culled root can move or resize, and its children can animate
+        // beyond the layout. Check the full sampling domain at the end.
         let check_damage_after_replay = !self.scene_dirty
             && self.effect_recordings.is_empty()
             && !self.effect_nodes.contains_key(&id)
@@ -163,6 +163,7 @@ impl WgpuRenderer<'_> {
                             && self.can_defer_new_effect_sources(id, children)
                     } else {
                         (old.projection != projection
+                            || old.local_bounds != local
                             || (!redraw && !old.sampled_children().is_empty()))
                             && children.iter().all(|child| {
                                 self.effect_nodes.get(child) == Some(&id)

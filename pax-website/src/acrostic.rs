@@ -115,13 +115,30 @@ impl Acrostic {
 
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {
         self.layout(ctx);
-        self.advance_to(ctx.elapsed_time_millis() as f64);
+        self.sample(ctx);
     }
 
     pub fn spin(&mut self, ctx: &NodeContext, _: Event<ButtonClick>) {
-        self.advance_to(ctx.elapsed_time_millis() as f64);
+        self.sample(ctx);
         if self.ready.get() {
             self.wind();
+        }
+    }
+
+    fn sample(&mut self, ctx: &NodeContext) {
+        self.sample_at(
+            ctx.elapsed_time_millis() as f64,
+            crate::site_theme::idle_paused(ctx),
+        );
+    }
+
+    fn sample_at(&mut self, now: f64, paused: bool) {
+        // Hold the idle light while scrolling. Always finish a spin or
+        // honour a queued tap, even during the scroll's settling period.
+        if paused && !self.moving.get() && self.queued_taps == 0 {
+            self._last_ms.set(now);
+        } else {
+            self.advance_to(now);
         }
     }
 
@@ -369,6 +386,20 @@ mod tests {
                 assert_eq!(AcrosticRow::position(slot, grid.phases.get()[row]), landing_column(1, columns) as f64);
             }
         }
+    }
+
+    #[test]
+    fn scroll_holds_idle_light_but_does_not_delay_a_tap() {
+        let mut grid = mounted_grid(4);
+        grid.sample_at(180., false);
+        grid.sample_at(HOLD_MS, true);
+        assert_eq!(grid.phase_ms.get(), 180.);
+        grid.sample_at(HOLD_MS + 20., false);
+        assert_eq!(grid.phase_ms.get(), 200.);
+        grid.wind();
+        grid.sample_at(HOLD_MS + 60., true);
+        assert_eq!(grid.phase_ms.get(), 40.);
+        assert!(grid.moving.get());
     }
 
     #[test]

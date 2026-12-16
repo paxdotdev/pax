@@ -24,7 +24,7 @@ social_image = "assets/branding/pax-logo.png"
 social_image_alt = "Pax logo"
 
 [package.metadata.pax.web.loader_prep_by_route]
-"/" = { before_exit_ms = 440, after_exit_ms = 0 }
+"/" = { before_exit_ms = 880, after_exit_ms = 0 }
 "/paxflix" = { before_exit_ms = 640, after_exit_ms = 0 }
 
 [features]

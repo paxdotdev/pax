@@ -25,7 +25,7 @@ const TITLE_GAP: f64 = 24.0;
 const DESKTOP_RAIL_HEIGHT: f64 = 483.48 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
 const COMPACT_RAIL_HEIGHT: f64 = 507.96 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
 const NATIVE_SCROLL_SETTLE_MILLIS: f64 = 600.0;
-const OUTER_SCROLL_SETTLE_MILLIS: f64 = 150.0;
+const OUTER_SCROLL_SETTLE_MILLIS: f64 = crate::site_theme::SCROLL_SETTLE_MS as f64;
 
 // Nearby artboards receive geometry samples as the rail moves. Only crossing
 // the visibility boundary starts a fresh clock interval.
@@ -236,19 +236,28 @@ impl MarqueeCarousel {
             || outer_scroll_paused
             || self.hover_paused.get()
             || self.touch_paused.get();
-        self.advance_marquee(now, paused, content_width);
+        if self.advance_marquee(now, paused, content_width) {
+            let _ = ctx.with_store(|idle: &mut crate::site_theme::IdleMotion| {
+                idle.hold(ctx.elapsed_millis.get());
+            });
+        }
     }
 
-    fn advance_marquee(&mut self, now: f64, paused: bool, content_width: f64) {
+    // Only measured movement from outside the marquee should pause idle effects.
+    fn advance_marquee(&mut self, now: f64, paused: bool, content_width: f64) -> bool {
         let previous = self._last_frame_millis.get();
         self._last_frame_millis.set(now);
         let scroll_x = self._scroll_pos_x.get();
         let expected = self._expected_scroll_x.get();
-        // A native sample can describe the last presented frame while its
-        // successor is still in flight. Neither echo is a new gesture.
-        if (scroll_x - expected).abs() > 0.5
-            && (scroll_x - self._previous_scroll_x.get()).abs() > 0.5
-        {
+        // Either request can still be on screen. Safari truncates scrollLeft,
+        // while Chrome can round a near-half pixel at single precision.
+        let echoed = |x: f64| {
+            (scroll_x - x).abs() <= 0.5
+                || scroll_x == x.trunc()
+                || scroll_x == f64::from((x as f32).round())
+        };
+        let moved = !echoed(expected) && !echoed(self._previous_scroll_x.get());
+        if moved {
             self._resume_after_millis
                 .set(now + NATIVE_SCROLL_SETTLE_MILLIS);
         }
@@ -257,7 +266,7 @@ impl MarqueeCarousel {
             self._previous_scroll_x.set_if_neq(scroll_x);
             self._expected_scroll_x.set_if_neq(scroll_x);
             self.sync_window_for_scroll(scroll_x + self._content_origin_x.get());
-            return;
+            return moved;
         }
 
         // The browser can echo a rounded scrollLeft. Integrate from the full
@@ -281,6 +290,7 @@ impl MarqueeCarousel {
         self._previous_scroll_x.set_if_neq(expected);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
         self.sync_window_for_scroll(next_scroll_x + self._content_origin_x.get());
+        false
     }
 
     fn outer_scroll_paused(&mut self, now: f64) -> bool {
@@ -805,18 +815,45 @@ mod tests {
     }
 
     #[test]
-    fn marquee_keeps_its_pace_through_rounded_native_offsets() {
-        let mut rail = MarqueeCarousel::default();
-        rail._scroll_pos_x.set(PERIOD);
-        rail._expected_scroll_x.set(PERIOD);
-        for frame in 1..=240 {
-            let now = (frame as f64 * 1000.0 / 120.0).round();
-            rail.advance_marquee(now, false, PERIOD);
-            let target = rail._scroll_pos_x.get();
-            assert!((target - (PERIOD + 34.5 * now / 1000.0)).abs() < 1e-6);
-            rail._scroll_pos_x.set(target.round());
+    fn marquee_keeps_its_pace_through_whole_pixel_native_offsets() {
+        for quantize in [f64::round, f64::trunc] {
+            let mut rail = MarqueeCarousel::default();
+            rail._scroll_pos_x.set(PERIOD);
+            rail._expected_scroll_x.set(PERIOD);
+            for frame in 1..=240 {
+                let now = (frame as f64 * 1000.0 / 120.0).round();
+                assert!(!rail.advance_marquee(now, false, PERIOD));
+                let target = rail._scroll_pos_x.get();
+                assert!((target - (PERIOD + 34.5 * now / 1000.0)).abs() < 1e-6);
+                rail._scroll_pos_x.set(quantize(target));
+            }
+            assert_eq!(rail._resume_after_millis.get(), 0.0);
         }
-        assert_eq!(rail._resume_after_millis.get(), 0.0);
+    }
+
+    #[test]
+    fn marquee_accepts_browser_rounding_at_a_half_pixel() {
+        let mut rail = MarqueeCarousel::default();
+        let requested = 21325.499999999996;
+        rail._expected_scroll_x.set(requested);
+        rail._scroll_pos_x.set(21326.);
+        rail.advance_marquee(16., false, PERIOD);
+        assert_eq!(rail._resume_after_millis.get(), 0.);
+        assert_eq!(rail._scroll_pos_x.get(), requested + 34.5 * 0.016);
+    }
+
+    #[test]
+    fn marquee_still_yields_to_a_single_pixel_of_native_motion() {
+        let mut rail = MarqueeCarousel::default();
+        rail._scroll_pos_x.set(PERIOD - 1.);
+        rail._expected_scroll_x.set(PERIOD);
+        rail._previous_scroll_x.set(PERIOD);
+        assert!(rail.advance_marquee(17., false, PERIOD));
+        assert_eq!(rail._scroll_pos_x.get(), PERIOD - 1.);
+        assert_eq!(
+            rail._resume_after_millis.get(),
+            17. + NATIVE_SCROLL_SETTLE_MILLIS
+        );
     }
 
     #[test]
@@ -824,10 +861,10 @@ mod tests {
         let mut rail = MarqueeCarousel::default();
         rail._scroll_pos_x.set(PERIOD);
         rail._expected_scroll_x.set(PERIOD);
-        rail.advance_marquee(33.0, false, PERIOD);
+        rail.advance_marquee(25.0, false, PERIOD);
         let first = rail._scroll_pos_x.get();
         rail.advance_marquee(67.0, false, PERIOD);
-        rail._scroll_pos_x.set(first.round());
+        rail._scroll_pos_x.set(first.trunc());
         rail.advance_marquee(134.0, false, PERIOD);
         assert_eq!(rail._resume_after_millis.get(), 0.0);
         assert!((rail._scroll_pos_x.get() - (PERIOD + 34.5 * 0.134)).abs() < 1e-6);

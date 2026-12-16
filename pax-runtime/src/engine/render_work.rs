@@ -31,6 +31,13 @@ impl Drop for RenderTurn<'_> {
     }
 }
 
+#[derive(PartialEq)]
+enum PreparationTurn {
+    Idle,
+    Advanced,
+    InitializedIncoming,
+}
+
 impl PaxEngine {
     // Both ordinary drawing and first-paint prerequisites must update surviving
     // tiles, preserve failed removals, and let the backend retain failed flushes.
@@ -364,7 +371,7 @@ impl PaxEngine {
         deadline: f64,
         report: &mut RenderWorkReport,
         allow_repaint: bool,
-    ) -> bool {
+    ) -> PreparationTurn {
         let has_time = deadline - now_ms() >= 0.5;
         // During loading, decoded images can already have been drawn into
         // warm tiles but still need a submission. Let one finish per refresh
@@ -388,7 +395,7 @@ impl PaxEngine {
             }
         {
             state.loader_repainted = true;
-            return true;
+            return PreparationTurn::Advanced;
         }
         let mut cutoff = if has_time && state.take_incoming_turn() {
             INCOMING_FIRST_DRAW_RANK + 1
@@ -399,14 +406,20 @@ impl PaxEngine {
             // A selected first draw gets one chance before an optional repaint.
             // If it cannot advance, retain the usual ordering for the rest.
             if cutoff == i32::MAX && allow_repaint && rcs.submit_deferred_surface(false) {
-                return true;
+                return PreparationTurn::Advanced;
             }
             let next = self.present_surfaces(rcs, budget, now_ms, cutoff, &state.preparation, true);
-            let advanced = next.initializations + next.submitted > 0;
+            let progress = if cutoff == INCOMING_FIRST_DRAW_RANK + 1 && next.initializations != 0 {
+                PreparationTurn::InitializedIncoming
+            } else if next.initializations + next.submitted > 0 {
+                PreparationTurn::Advanced
+            } else {
+                PreparationTurn::Idle
+            };
             report.preparation.accumulate(next.clone());
             state.preparation.accumulate(next);
-            if advanced || cutoff == i32::MAX {
-                return advanced;
+            if progress != PreparationTurn::Idle || cutoff == i32::MAX {
+                return progress;
             }
             cutoff = i32::MAX;
         }
@@ -478,6 +491,7 @@ impl PaxEngine {
         if publish {
             state.urgent_complete = false;
         }
+        let mut finish_incoming = false;
         loop {
             if let Some(blocker) = self.runtime_context.settled_surface_blocker() {
                 report.blocked = true;
@@ -499,6 +513,34 @@ impl PaxEngine {
             let visible_needs_draw = next.dirty_layers > 0 || next.unfiltered_layers > 0;
             report.preparation.accumulate(next.clone());
             state.preparation.accumulate(next);
+            // Configuration alone cannot cover the approaching edge.
+            // Recheck urgent work before replaying the sole selected rank.
+            // A pending initializer must yield to the competing redraw.
+            if std::mem::take(&mut finish_incoming)
+                && !prepared
+                && !visible_wait
+                && !visible_needs_draw
+                && rcs.visible_submissions_drained()
+                && start + slice_ms - now_ms() >= 0.5
+                && budget.admits(
+                    state.preparation.initializations
+                        + state.preparation.recorded
+                        + state.preparation.submitted,
+                    state.preparation.elapsed_ms,
+                )
+            {
+                let next = self.present_surfaces(
+                    rcs,
+                    budget,
+                    &now_ms,
+                    INCOMING_FIRST_DRAW_RANK + 1,
+                    &state.preparation,
+                    true,
+                );
+                prepared = next.initializations + next.submitted > 0;
+                report.preparation.accumulate(next.clone());
+                state.preparation.accumulate(next);
+            }
             let tried_preparation = !prepared
                 && !visible_needs_draw
                 && !publish
@@ -511,7 +553,7 @@ impl PaxEngine {
                 // even if a new tick has dirtied that animation again. Only do
                 // this at a service boundary: cheap visible layers can still
                 // share a slice. Reselect current demand, not a saved job.
-                prepared = self.service_preparation_turn(
+                let turn = self.service_preparation_turn(
                     rcs,
                     state,
                     budget,
@@ -520,6 +562,9 @@ impl PaxEngine {
                     &mut report,
                     false,
                 );
+                prepared = turn != PreparationTurn::Idle;
+                finish_incoming =
+                    state.finish_incoming && turn == PreparationTurn::InitializedIncoming;
                 if prepared {
                     state.prefer_preparation = false;
                 }
@@ -646,7 +691,7 @@ impl PaxEngine {
                     let prepared = if tried_preparation {
                         rcs.submit_deferred_surface(false)
                     } else {
-                        self.service_preparation_turn(
+                        let turn = self.service_preparation_turn(
                             rcs,
                             state,
                             budget,
@@ -654,7 +699,15 @@ impl PaxEngine {
                             start + slice_ms,
                             &mut report,
                             true,
-                        )
+                        );
+                        // An initializer can also win after ordinary work drains.
+                        // Recheck its first draw before unrelated warm repaints,
+                        // unless initialization exposed ordinary work again.
+                        finish_incoming = state.finish_incoming
+                            && turn == PreparationTurn::InitializedIncoming
+                            && !self.runtime_context.has_dirty_canvas_layers()
+                            && state.pending_lighting_flushes.is_empty();
+                        turn != PreparationTurn::Idle
                     };
                     if !prepared {
                         let completed = state.preparation.initializations

@@ -2069,6 +2069,11 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn supports_idle_mount_extension(&self) -> bool {
+        self.surface_policy.browser.ipad_safari_webgpu()
+    }
+
+    #[doc(hidden)]
     pub fn prefer_canvas_snapshots(&self) -> bool {
         self.surface_policy.browser.prefer_canvas_snapshots()
     }
@@ -2158,6 +2163,10 @@ impl PaxChassisWeb {
         );
         self.render_work
             .set_yield_after_visible_replay(self.surface_policy.browser.iphone_safari_webgpu());
+        self.render_work.set_finish_incoming(
+            self.surface_policy.browser.iphone_safari_webgpu()
+                || self.surface_policy.browser.desktop_chrome_webgpu(),
+        );
         self.render_work.set_loader_repaint(
             if self.startup_hold_input && !plan.updating && slice_ms >= 1.0 {
                 // Newly mounted content lands over several ticks. Spend one
@@ -2752,12 +2761,21 @@ impl PaxChassisWeb {
                 surfaces: Vec::new(),
             });
         };
-        let (density, density_pending) = self.surface_density.borrow_mut().observe(
+        let owner_id = ctx
+            .get_layer_scroller_owner(layer)
+            .map(|owner| owner.to_u32());
+        let defer_shrink = self.surface_policy.browser.desktop_chrome_webgpu()
+            && owner_id.is_some_and(|id| {
+                self.surface_preparation.borrow().as_ref().is_some_and(|p| {
+                    p.now == now && p.defer_nested_shrink(id, &self.surface_activity.borrow())
+                })
+            });
+        let (density, density_pending) = self.surface_density.borrow_mut().observe_during_scroll(
             layer,
-            ctx.get_layer_scroller_owner(layer)
-                .map(|owner| owner.to_u32()),
+            owner_id,
             density,
             now,
+            defer_shrink,
         );
         // The legacy square tile grid uses the conservative axis; actual
         // backings retain independent X/Y density under orthogonal transforms.

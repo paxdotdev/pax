@@ -69,7 +69,7 @@ impl WebSurfacePolicy {
 const NESTED_SURFACE_DIMENSION_CAP: u32 = 2048;
 // Smaller preparation units bound backing and effect work without resampling
 // visible mobile content. The independent per-axis cap still applies.
-const MOBILE_TILE_PIXELS: f64 = 2.0 * 1024.0 * 1024.0;
+const MOBILE_TILE_PIXELS: f64 = crate::surface_scheduling::MOBILE_TILE_PIXELS as f64;
 const CPU_TARGET_TILE_BACKING_DIMENSION: f64 = 2048.0;
 const CPU_TOTAL_CANVAS_BUDGET: usize = 56;
 const CPU_PREWARM_VIEWPORT_PAD_X_MULTIPLIER: f64 = 2.0;
