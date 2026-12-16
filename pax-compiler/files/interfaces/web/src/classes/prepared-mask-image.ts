@@ -3,7 +3,7 @@ import { prepareNativeMaskRaster } from './native-mask-raster';
 import type { MaskBounds, MaskPreparation, MaskRasterRequest, PreparedMask } from './native-mask-raster';
 import { paintWebkitMask } from './webkit-mask-canvas';
 import type { WebkitMaskCanvas } from './webkit-mask-canvas';
-import { rectangularNativeMaskCoverage, uniformNativeMaskAlpha } from './rectangular-native-mask';
+import { nativeMaskCoverage, uniformNativeMaskAlpha } from './rectangular-native-mask';
 
 // One displayed mask, at most one bitmap job, and the latest requested geometry.
 // Ready coverage is not discarded until its replacement can be presented.
@@ -23,9 +23,17 @@ export class PreparedMaskImage {
         if (this.disposed) return;
         // Patch objects are pooled; an asynchronous job owns its snapshot.
         const snapshot = entries.map(entry => ({...entry, clips: [...entry.clips]}));
-        this.desired = {entries: snapshot, width, height, scale,
-            key: JSON.stringify([width, height, scale, snapshot])};
-        const rectangle = rectangularNativeMaskCoverage(this.desired);
+        const request = {entries: snapshot, width, height, scale};
+        const {rectangle, contributors} = nativeMaskCoverage(request, this.scroller);
+        // The key describes coverage at this scale. Keep the full geometry for
+        // the rasterizer and for a later pixel ratio with a different edge inset.
+        this.desired = {...request, key: JSON.stringify([width, height, scale, contributors])};
+        if (contributors.length < snapshot.length && this.applied?.key === this.desired.key
+            && !this.canvas?.context.isContextLost?.()) {
+            this.pending?.dispose();
+            this.pending = undefined;
+            return;
+        }
         // A delegated scroller's cutout moves relative to its repeated base.
         const alpha = rectangle || this.scroller ? undefined : uniformNativeMaskAlpha(this.desired);
         const live = rectangle || alpha !== undefined ? undefined : paintWebkitMask(this.element, this.desired);

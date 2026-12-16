@@ -6,7 +6,8 @@ import {buildSync} from 'esbuild';
 const module = {exports: {}};
 vm.runInNewContext(buildSync({entryPoints: [new URL('../src/classes/rectangular-native-mask.ts', import.meta.url).pathname],
     bundle: true, write: false, format: 'cjs', platform: 'node'}).outputFiles[0].text, {module, exports: module.exports});
-const {nativeMaskRectangle: rectangle, rectangularNativeMaskCoverage: coverage} = module.exports;
+const {nativeMaskRectangle: rectangle, nativeMaskCoverage} = module.exports;
+const coverage = request => nativeMaskCoverage(request, false).rectangle;
 const rect = (l, t, r, b) => `M${l},${t}L${r},${t}L${r},${b}L${l},${b}Z`;
 const entry = (path, opacity = 1, clips = []) => ({path, opacity, clips});
 const request = entries => ({entries, width: 200, height: 100, scale: 2, key: ''});
@@ -73,4 +74,17 @@ test('only opaque, unclipped candidates qualify; bounds are cropped without roun
             assert.equal(coverage({...request([entry(rect(0, 0, 200, 80))]), [key]: value}), undefined);
         }
     }
+});
+
+test('a scroller may reuse a self-clipped face without replacing its antialiased edges with CSS', () => {
+    const path = rect(0, 0.25, 180, 80.25);
+    const panel = entry(path, 1, [path]);
+    const field = entry(rect(20, 10, 160, 60));
+    const unknown = entry('unknown');
+    const input = request([panel, field, unknown]);
+    const result = nativeMaskCoverage(input, true);
+    assert.equal(result.rectangle, undefined);
+    assert.deepEqual(result.contributors, [panel, unknown]);
+    assert.equal(nativeMaskCoverage(request([panel, field]), true).rectangle, undefined);
+    assert.equal(nativeMaskCoverage(input, false).contributors, input.entries);
 });

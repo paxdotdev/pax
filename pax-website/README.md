@@ -208,11 +208,10 @@ secondary tab.
 template with its live result and explaining the Rust/Pax boundary. The
 [device carousel](#paxflix-showcase) follows “Native to the metal” and
 zooms in on Paxflix as the visitor scrolls. The toolkit
-carousel precedes the reusable-component section. The live oscilloscope
-follows the Get started CTA at every width.
+carousel precedes the reusable-component section.
 “A love letter to the pixel” pairs the acrostic with the project's open-source
-mission and design influences. The closing CTA links to setup and
-examples, followed by the oscilloscope, then docs, GitHub, blog, community, and platform support.
+mission. The closing CTA offers setup instructions and links to the docs,
+GitHub, blog, community and platform support.
 
 The [black sateen curtain](../examples/fixtures/curtain-panel/README.md) fills
 the hero behind the logo, headline, actions and install snippet, down to the
@@ -233,10 +232,10 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
 for the scroll-open spread and compact layout.
-“Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the canvas while the heading
-is in view. Eight handles select the target before each edit. A simulated message
-field travels in front of the artwork. It sits beside the target on desktop
-and above the heading on phones, leaving the color picker accessible.
+“Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the
+canvas while the heading or prompt area is in view. Eight handles select the
+target before each edit. The message field stays between the three paragraphs
+and the starter, leaving the heading and color picker accessible on phones.
 The field grows upward as its text wraps, keeping the arrow at the bottom
 and the same line breaks as the blue bubble lifts away. The heading grows,
 takes on the hero’s Signac pigment and catches a gold foil reflection. Between heading
@@ -250,7 +249,8 @@ you edit the material. “Back to the original.” restores the ink, size, backg
 and near-black tint and removes both added elements. The heading stays selectable through
 every material change. The layout reserves the enlarged heading and a double
 paragraph gap for the Japanese subtitle and picker, so the copy stays still.
-The same 68px gap sits above and below the starter block. The page scrolls freely.
+The message field reserves room for the sent bubble and has a 34px gap to
+the starter. The page scrolls freely.
 Software rendering uses solid background paint. Reduced motion shows the finished
 canvas with stationary foil, the sent picker command and an operable picker.
 
@@ -266,7 +266,9 @@ from the start. On GPU, “Add some glass bricks and lights.” reveals the
 roaming backlights. “Encourage engagement” fades away with the composer.
 Peeking eyes, a ringing bell and an orbiting comet keep cycling around the
 fixed, tappable button. The comet crosses its upper-left edge and passes
-behind its lower-right edge. The entrance runs once and motion pauses out
+behind its lower-right edge. A single GPU pass draws the star, fading trail
+and pill cutout. The software renderer uses vector shapes and a mask.
+The entrance runs once and motion pauses out
 of view or while the dialog is open. Reduced motion shows the completed
 scene with stationary lights and no composer or moving accents.
 
@@ -277,7 +279,7 @@ the main site at `/?updates`. Close dismisses it. Keyboard focus management is d
 “Native to the metal” and the Paxflix showcase show the page shell’s solid
 background in both light and dark mode. Keep the section transparent so an
 empty area can clear without copying another full tile.
-The links below the oscilloscope reuse the hero’s sateen curtain and idle strip
+The footer links reuse the hero’s sateen curtain and idle strip
 light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
@@ -362,14 +364,6 @@ This is a website
 motion-design workaround, not a fix for the deferred foreground-compositing
 limitation in PAX-1041.
 
-The footer embeds a live oscilloscope. `FramedStudy` spans the content gutters,
-with no rotation or simulated window chrome. A wide host gives the matrix more
-columns, up to 1600×600 before scaling; a phone gets a taller cabinet with
-upright letters marching upward and the control pairs below the screen.
-The homepage mounts it on first approach and pauses its animation offscreen
-without discarding the visitor's settings. System reduced-motion integration is tracked
-in PAX-1048.
-
 The HTML background uses `package.metadata.pax.web.background_color` to match
 the loader's black backdrop, including under translucent mobile browser chrome.
 The hero logo holds its
@@ -378,7 +372,9 @@ runs the usual reveal. Long startup frames restart that settling interval;
 a five-second ceiling prevents a persistently slow frame rate from suppressing
 the logo indefinitely. There is no fixed delay added to every page load.
 
-The website enables `package.metadata.pax.loader` and sets
+On the generated Web page, the inline Pax logo and bar appear while the
+bootstrap module loads. The built-in loader takes over at 15% when its first
+frame is ready. The website enables `package.metadata.pax.loader` and sets
 `loader_exit = "first_viewport"`. The main application prepares its initial
 viewport behind the opaque loading screen. Required content, native measurements,
 and visible surface submissions must be ready before the 250 ms fade.
@@ -420,8 +416,8 @@ yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
 the standalone Paxflix desktop route mounts the full 84-shelf catalogue.
-The homepage includes a 21-shelf Paxflix preview (a capture on compact layouts) and,
-on first approach, a responsive live oscilloscope. Opening an example's route mounts a
+The homepage includes a 21-shelf Paxflix preview (a capture on compact layouts).
+Opening an example's route mounts a
 single example without the homepage. See
 [resumable startup](../pax-docs/book/src/how-pax-runs.md#resumable-startup-on-web).
 
@@ -490,6 +486,19 @@ This preserves local demo state. The animated gallery studies mount their
 clock only while visible and motion is enabled. Their illustrations stay
 mounted when the clock stops. This is a bounded gallery policy, not a general-purpose
 virtualization or memory-eviction policy.
+
+With `PAX_SITE_URL` set to a local homepage preview, Playwright available
+and Chrome installed, run this WebGPU check from the repository root.
+
+```sh
+node --test --test-name-pattern='the iPhone WebGPU policy' pax-website/tests/feature-gallery-smoke.cjs
+```
+
+Chrome runs the iPhone policy and counts how often successive gallery tiles
+reuse a private canvas. To check Safari itself, scroll sideways quickly in
+one direction on an iPhone through several repeats of the gallery, then
+reverse. Check that the tab stays open and the illustrations match their
+titles when you stop.
 
 The opening cards are monochrome, self-playing illustrations. A sailboat
 and a quay clock borrow one reactive tide level from a component store.
@@ -672,6 +681,9 @@ With at least 760px of section width, one interactive Paxflix instance stays
 mounted throughout the turn. The homepage sets `shelf_limit=21` to put all
 35 films within reach while mounting 210 cards. **Full Window** and
 the standalone benchmark retain all 84 shelves and 840 cards.
+On iPhone Web, **Full Window** keeps the 84 horizontal scrollers mounted and
+uses `window_cards=true` to mount only the visible and nearby columns in each
+row. Each row keeps its horizontal position across vertical reversals.
 The live tablet uses `embedded=true`,
 `disable_keyboard=true`, and `disable_card_entrances=true`. It omits
 standalone safe-area UI and global keyboard
@@ -946,6 +958,36 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py --rescore /tm
 
 The raw film, reference images, timestamps and surface trace can be reused across scorer changes. Captures made before the entrance label was introduced report `unknown`. Compare multiple runs on the same hardware, browser version and entrance setting. Include incomplete recordings alongside scores.
 
+## Fast homepage scroll check
+
+Serve an optimized website locally. From the repository root with Playwright
+and Chrome available, use a fresh output directory for each run.
+
+```sh
+NODE_PATH=pax-film/node_modules node pax-website/tools/home-scroll.cjs http://127.0.0.1:8080/ /tmp/pax-home-pass 1200 --return --capture
+node --test pax-website/tests/home-scroll.test.cjs
+```
+
+The runner opens a fresh phone-sized Chrome context (440×796 at 3×), waits
+for reveal and drives three consecutive decelerating flicks over 1200 ms.
+It samples the end for 650 ms. Leave off `--return` to stop there. Leave off
+`--capture` to measure without recording. This approximates phone geometry
+and scroll offsets. It does not exercise iOS momentum or Safari's compositor.
+
+For Safari, inject [home-scroll.js](tools/home-scroll.js) in the test page,
+then run `await homeScroll({duration: 1200, reverse: true})` at reveal.
+Use `await homeScroll({manual: true, duration: 5000})` for an actual top-to-bottom
+swipe. The probe writes no scroll positions in manual mode.
+
+In `report.json`, inspect `complete`, `sparse` and each phase separately.
+An incomplete pass or a jump of a viewport or more leaves gaps in the evidence.
+`uncovered` counts callbacks where the main canvas layer did not cover the
+vertical centerline. `maxFullWidthPx` measures the largest gap spanning the
+whole viewport width. Inspect the corresponding images and same-offset settled
+references for visible defects. Animated content can legitimately differ,
+and a present tile can still be stale or transparent. The check excludes nested
+carousels. Capture cadence and callback intervals do not measure display FPS.
+
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
@@ -953,8 +995,7 @@ and **Native to the metal**, followed by the device carousel and Paxflix.
 **Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**,
 then the Pax Portal announcement and the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
-buttons, then the oscilloscope and footer links. The section reserves 1.5
-viewports and grows when the content needs more room.
+buttons, then the footer links. The section follows the measured height of its contents.
 
 The carousel shows a recording of the calculator. For the live example, open
 `/calculator/`. Like `/paxflix/`, it uses a generated document entry with
@@ -965,9 +1006,8 @@ Capture provenance and refresh commands live in `assets/calculator/README.md`.
 
 ## Live creative example
 
-The oscilloscope fills the Get started content gutter below the CTA actions and
-above the footer links. It is playable inline on phones and desktops. The caption
-opens the full-screen route. The Get started source drawer includes its wrapper and application sources.
+The laptop in the device carousel shows a recording. To play the instrument
+or read its source, visit the standalone example.
 
 `/oscilloscope/` is a generated document entry, with the same server-owned
 navigation policy as the other examples. It mounts only the oscilloscope,
@@ -978,7 +1018,7 @@ dependencies; its canonical standalone fixture remains in `examples/fixtures/spa
 All three routed examples still share the website's Wasm bundle. Using a
 screenshot for compact Paxflix removes its homepage nodes, timers and nested
 scrollers; it does **not** split the initial download.
-Desktop Paxflix and the oscilloscope retain one live homepage instance each. Independent example
+Desktop Paxflix retains one live homepage instance. Independent example
 bundles would be a separate packaging improvement. Returning to the homepage
 does not retain the abandoned example's application state, except where the
 browser itself restores a document from its back/forward cache.
@@ -1004,7 +1044,7 @@ On web, the same-origin preference is restored on reload and on the blog and dem
 A new browser profile starts dark even if the operating system uses light mode;
 returning to the same local preview also restores a previously chosen appearance.
 The compact tablet swaps between light and dark captures. Movie photography,
-the four device recordings and the live oscilloscope keep their original colors.
+the four device recordings and the standalone oscilloscope keep their original colors.
 
 With a local build running and Playwright available, run
 `PAX_SITE_URL=http://127.0.0.1:<port> node --test pax-website/tests/theme-smoke.cjs`
@@ -1056,30 +1096,36 @@ scrolls with the document. The measured copy, opening space, pages and margins
 determine the section height independently of the book’s pose.
 
 [BookSpread](src/book_spread.pax) leaves a gap in the upper row for the
-moving volume XII, which uses the film’s [spine artwork](../pax-film/src/book_spine.pax).
-The stationary books share one [six-spine texture](assets/branding/book-bindings.png)
-across both rows. This keeps the browser from mounting a separate tree of
-paths and rectangles for each book during the first scroll. The rows stay
-mounted through reversals. [BookSpread](src/book_spread.rs) computes the
-Roman numerals from the full shelf positions and places live text only on
-visible columns. XII and XXXV stay centered as the viewport changes.
+moving volume XII. The upper row and XII share a single spine texture per theme,
+with [black leather](assets/branding/book-bindings-dark.png) in dark mode
+and [ivory leather](assets/branding/book-bindings.png) in light mode.
+The rows stay mounted through reversals. The upper shelf and the moving
+volume have separate transparent numeral textures, centered in the bands.
+They draw with the books on the GPU, keeping the labels out of the native
+text layer. Plain leather gradients on the lower shelf omit both logos and numerals.
 The shadow on XII fades by changing the alpha of a single black fill.
 The binding stays opaque underneath it, so this effect can run without
 capturing the library with and without the shadow on every frame.
 
 The [texture generator](tools/render-book-bindings.cjs) reads the Pax logo
-SVG and mirrors the leather, rules and foil in `book_spine.pax`. Keep those
-values in sync when changing the artwork. To regenerate the 2× PNG from the
-repository root with Chrome, Playwright and ImageMagick installed, run
+SVG and follows the geometry of the film’s [spine artwork](../pax-film/src/book_spine.pax).
+The rules, logos and numerals use satin silver on black and soft gold on ivory. Keep
+the foil gradient in sync with the [cover stamp](src/book_stamp.pax).
+To regenerate the six 2× PNGs from
+the repository root with Chrome, Georgia, Playwright and ImageMagick installed, run
 `NODE_PATH=pax-film/node_modules node pax-website/tools/render-book-bindings.cjs`.
 
 The film’s [window-light shader](../pax-film/src/book_light.wgsl) casts
-light across both rows as the lower shelf fades to black. Its origin follows
+light across both rows as the lower shelf fades to black or warm white.
+Each pass covers only the visible width of the shelf. Its origin follows
 the visible left edge and the measured text. The beam passes from in front of
 the book to behind it as the volume leaves the shelf. The resting light
 starts within one viewport below the fold so a prepared shelf includes
 the beam on first entry. It turns off once the section is above the viewport.
-The book and dust follow the same reversible scroll motion, with a 90 ms
+Both light passes run at half resolution. The dust settles as the pages
+start to turn. The covers stay opaque throughout the motion, and the
+spread finishes opening when its center reaches 59% of the viewport height.
+The book follows the reversible scroll motion with a 90 ms
 ease and a minimum of 400 ms for a full turn. Reduced motion on the web
 and CPU rendering skip the library and show the interactive spread already open.
 
@@ -1096,13 +1142,13 @@ through the background's depth. **Expand source** opens
 the full-screen reader on desktop and mobile with the current file selected.
 Selecting another file starts it at the beginning.
 
-Oscilloscope sources live in the Get started section's View Source panel;
-the cube viewer shares the page's Solarized theme.
+The cube viewer shares the page's Solarized theme.
 
 `IncrementCube` mounts the canonical `examples/increment-cube` component.
 Clicking or tapping the cube accumulates
 randomized three-axis turns and settles one second after the latest activation.
-The cube starts with a pink “Click Me” or “Tap Me” tag hanging from its top edge. The first
+The cube starts with a pink “Click Me” tag hanging from its top edge. On mobile
+the larger “Tap Me” tag scales around the same punched hole. The first
 activation rolls to 1, the second to 2; from 7 onward the new number replaces
 the oldest. The cube remains centered across responsive remounts. Pressing
 compresses it and releasing briefly expands it. The six GPU faces each have
@@ -1199,14 +1245,16 @@ and CODE. A deterministic solver chooses matching letter occurrences for each
 row's direction, then aligns the word vertically at one of five horizontal
 columns. Rows ease independently over at most 2.3 seconds; the aligned word
 brightens to warm white during a 3.2-second reading hold and dims before travel.
-The field sizes its four rows to fill the section height, then fits as many
+The field sizes its four rows against the viewport height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
 width, so the row tapes reach both edges. The centered copy card is at least
 as wide as the floating nav, unless its own pane is narrower.
 If even three full-height columns would overflow, the field fits three to the
-width and centers the shorter artwork vertically. It has 80 retained individual Path letters,
-including clipped wrap overscan. Letter geometry does not change during playback.
+width. The section hugs the resulting grid with a full letter gutter above and
+below. If the copy needs more space, the rows grow vertically together.
+Each tape has four strips of five retained Path letters. A strip wraps only
+after all five letters leave the clip. Letter geometry stays fixed during playback.
 
 The graphic pauses its clock offscreen. There is no visible vocabulary legend
 or playback control; these are decorative outlines, not selectable vector text

@@ -39,7 +39,9 @@ fn motes(p: vec2<f32>, t: f32, spacing: f32, radius: f32, pixel: f32) -> f32 {
 
 fn effect(p: vec2<f32>) -> vec4<f32> {
     let t = parameters.seconds;
-    let pos = p + vec2<f32>(0.0, 145.0 * parameters.shelf);
+    // The site renders the visible strip starting at window_origin.x.
+    // The full-width film passes zero. Keep noise and binding indices shelf-local.
+    let pos = p + vec2<f32>(parameters.window_origin.x, 145.0 * parameters.shelf);
     // The website crops the row around XII. Move the window to the visible
     // left edge without changing the size or angle of a shaft or dust mote.
     let beam = pos - parameters.window_origin;
@@ -71,14 +73,16 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
                 + pane(pos.y, 1019.0, 1813.0, 6.0);
     let reflected = shaft * leather * shoulder;
 
-    let pixel = input0_pixel_size().x;
+    // Solid inputs report full backing density even on a reduced output.
+    let pixel = light_divisor * input0_pixel_size().x;
     let flecks = 0.67 * motes(air, t, 21.0, 0.80, pixel)
                + 0.87 * motes(pos - vec2<f32>(-10.0, 15.0)*t, t, 57.0, 1.72, pixel)
                + 0.25 * motes(pos - vec2<f32>(32.0, 9.0)*t, t, 127.0, 5.1, pixel);
     let dust = flecks * min(1.0, 2.6 * shaft + 0.51 * halo);
-    let mist = 0.34 * shaft + 0.19 * halo + 0.22 * reflected;
+    let mist = 0.34 * shaft + 0.19 * halo + select(0.11, 0.22, warm_window) * reflected;
     let warm = mix(vec3<f32>(1.0, 0.56, 0.16), vec3<f32>(1.0, 0.81, 0.43), halo);
-    let rgb = warm * mist + vec3<f32>(1.0, 0.91, 0.70) * dust;
+    let rgb = select(vec3<f32>(1.0, 0.985, 0.96), warm, warm_window) * mist
+            + select(vec3<f32>(1.0), vec3<f32>(1.0, 0.91, 0.70), warm_window) * dust;
     let alpha = mist + dust;
     let fade = 1.0 - smoothstep(0.79, 1.0, parameters.shelf);
     let light_color = vec4<f32>(rgb, alpha) * (fade / max(1.0, alpha));

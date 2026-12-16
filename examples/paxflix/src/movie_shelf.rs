@@ -45,9 +45,12 @@ fn schedule_entrances(entries: &mut [CardEntrance], now: u64) {
 }
 
 #[pax]
+#[has_helpers]
 #[file("movie_shelf.pax")]
 pub struct MovieShelf {
     pub disable_card_entrances: Property<bool>,
+    pub window_cards: Property<bool>,
+    pub view_width: Property<f64>,
     pub light_mode: Property<bool>,
     pub shelf: Property<Shelf>,
     pub selected_id: Property<usize>,
@@ -56,6 +59,20 @@ pub struct MovieShelf {
     pub gutter: Property<f64>,
     pub scroll_x: Property<f64>,
     pub entrances: Property<Vec<CardEntrance>>,
+}
+
+#[helpers]
+impl MovieShelf {
+    pub fn keep_card(index: usize, scroll: f64, viewport: f64, width: f64, gutter: f64) -> bool {
+        // Keep one neighboring card at rest. Once the rail moves, allow a
+        // two-card arrow step in either direction, including during bounce.
+        let stride = width + 16.0;
+        let max = (stride * 10.0 - 16.0 + gutter * 2.0 - viewport).max(0.0);
+        let offset = scroll.clamp(0.0, max);
+        let lead = if offset > 0.0 { stride * 2.0 } else { stride };
+        let left = gutter + index as f64 * stride;
+        left + width > offset - lead && left < offset + viewport + lead
+    }
 }
 
 // Conditional ownership removes the scheduling subscription altogether when a
@@ -129,10 +146,30 @@ mod entrance_tests {
     use super::*;
 
     #[test]
-    fn cards_mount_with_the_shelf_not_with_scroll_preparation() {
+    fn card_window_is_opt_in_and_independent_of_vertical_scroll() {
         let template = include_str!("movie_shelf.pax");
         assert!(template.contains("for (movie, index) in shelf.movies"));
+        assert!(template.contains("if !window_cards || MovieShelf::keep_card(index, scroll_x, view_width, card_width, gutter)"));
+        assert!(include_str!("lib.pax")
+            .contains("window_cards={window_cards && disable_card_entrances}"));
         assert!(!template.contains("if loaded"));
+    }
+
+    #[test]
+    fn horizontal_window_covers_every_card_and_survives_edge_bounce() {
+        let columns = |x, viewport| {
+            (0..10)
+                .filter(|&i| MovieShelf::keep_card(i, x, viewport, 236.0, 20.0))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(columns(0.0, 440.0), vec![0, 1, 2]);
+        assert_eq!(columns(-500.0, 440.0), columns(0.0, 440.0));
+        assert_eq!(columns(3000.0, 440.0), vec![6, 7, 8, 9]);
+        for i in 0..10 {
+            let x = (i * 252) as f64;
+            assert!(columns(x, 375.0).contains(&i));
+            assert!(columns(x, 850.0).contains(&i));
+        }
     }
 
     #[test]

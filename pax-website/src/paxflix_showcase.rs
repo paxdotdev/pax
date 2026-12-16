@@ -89,6 +89,7 @@ mod tests {
         let demo = include_str!("paxflix_page.pax");
         assert!(demo.contains("<Paxflix "));
         assert!(!demo.contains("shelf_limit"));
+        assert!(demo.contains("window_cards={@target.web && @target.iphone}"));
         assert!(tablet.contains("assets/paxflix/tablet-light.jpg"));
         assert!(tablet.contains("assets/paxflix/tablet.jpg"));
         assert!(tablet.contains("url=\"/paxflix/\""));

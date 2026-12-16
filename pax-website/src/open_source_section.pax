@@ -7,18 +7,14 @@
             ///@reader.h2
             <Text class="editorial_title" width=100%>A love letter to the pixel</Text>
             <Text class="editorial_lead" width=100%>Pax is free and open source. Its grammar, compiler, and rendering engine were designed to empower your imagination.</Text>
-            <Stacker width=100% autosize=true gutter=4px>
-                <Text class="editorial_body" width=100%>Pax’s goal is twofold:</Text>
-                <Text class="mission_goal" width=100%>To empower more of humanity to create software.</Text>
-                <Text class="mission_goal" width=100%>To unlock digital interactivity as a medium for art.</Text>
-            </Stacker>
+            <Text class="mission_goal" width=100%>Pax's goal is to unlock digital interactivity as a medium for art.</Text>
             <Text class="editorial_body" width=100% markdown=true>[Check out Pax on GitHub.](https://github.com/paxdotdev/pax)</Text>
         </Stacker>
         <Rectangle width=100% height=100% corner_radius=15 layout_role=LayoutRole::Breakout
             fill={paint: rgba(0, 0, 0, 204), material: {Material::unlit()}}/>
     </Group>
     ///@reader.ignore
-    <Acrostic light_mode={self.light_mode} x=50% y=50% anchor=50% scale_x={(self.artwork_scale_x)%} width={(self.artwork_width)px}
+    <Acrostic light_mode={self.light_mode} x=50% y=50% anchor=50% scale_x={(self.artwork_scale_x)%} scale_y={(self.artwork_scale_y)%} width={(self.artwork_width)px}
         height={(self.artwork_height)px} columns={self.columns}/>
     <Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
 </Group>

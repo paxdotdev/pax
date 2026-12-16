@@ -152,6 +152,7 @@ export class PaxChassisWeb {
   submit_return_repaint?(): boolean;
   submit_loader_repaint?(): boolean;
   prefer_canvas_snapshots(): boolean;
+  reuse_canvas_sources?(): boolean;
   retire_bitmap_sources?(): boolean;
   can_prepare_incoming_surface(): boolean;
   continue_render_work(epoch: number): void;

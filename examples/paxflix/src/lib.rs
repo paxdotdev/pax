@@ -26,6 +26,8 @@ pub struct Paxflix {
     /// Show cards fully opaque with their captions in place, without viewport observers or entrance scheduling.
     /// Defaults to false; hosts can disable decorative reveals independently of embedding.
     pub disable_card_entrances: Property<bool>,
+    /// Keep only nearby columns mounted in each horizontal rail. Requires disabled entrances.
+    pub window_cards: Property<bool>,
     /// Use the host's pointer light instead of creating one inside Paxflix.
     pub inherit_pointer_light: Property<bool>,
     /// Maximum shelves to build at mount. Omit this or use zero for all shelves.

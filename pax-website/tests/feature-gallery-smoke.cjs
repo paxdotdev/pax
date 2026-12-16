@@ -1,7 +1,7 @@
 // Run with PAX_SITE_URL pointing at a built website and Playwright available.
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
-const {chromium} = require('playwright');
+const {chromium, devices} = require('playwright');
 
 const text = (page, value) => page.locator('.native-leaf').filter({hasText: value}).first();
 async function enterGallery(page) {
@@ -80,6 +80,45 @@ test('horizontal input owns the gallery gutter through momentum', async () => {
             assert.deepEqual(writes, [], 'no automatic offsets during the wheel burst or its quiet period');
             await page.waitForFunction(({rail, after}) => rail.scrollLeft > after + 3, {rail, after});
         }
+    } finally { await browser.close(); }
+});
+
+// Exercise the Rust/JS handoff using the phone policy in Chrome. Safari's
+// actual memory behavior still needs a physical device check.
+test('the iPhone WebGPU policy reuses private canvases across successive gallery tiles', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({...devices['iPhone 13'], viewport: {width: 440, height: 796}});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        const counts = await rail.evaluate(async e => {
+            const leases = new WeakMap();
+            let distinct = 0, assignments = 0, longest = 0;
+            function submitted({target, detail}) {
+                if (target.dataset.paxBitmapFront !== 'recycle' ||
+                    !target.dataset.hostSignature?.startsWith('scroller:')) return;
+                let lease = leases.get(detail);
+                if (!lease) {
+                    lease = {inUse: false, count: 0};
+                    leases.set(detail, lease);
+                    distinct++;
+                }
+                if (lease.inUse) return;
+                lease.inUse = true;
+                assignments++;
+                longest = Math.max(longest, ++lease.count);
+                target.addEventListener('pax-surface-released', () => { lease.inUse = false; }, {once: true});
+            }
+            document.addEventListener('pax-tile-submission', submitted, true);
+            for (let i = 0; i < 240; i++) {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+                e.scrollLeft += 117;
+            }
+            document.removeEventListener('pax-tile-submission', submitted, true);
+            return {distinct, assignments, longest};
+        });
+        assert(counts.longest >= 3 && counts.assignments > 2 * counts.distinct,
+            'private sources keep returning after the second lease ' + JSON.stringify(counts));
     } finally { await browser.close(); }
 });
 

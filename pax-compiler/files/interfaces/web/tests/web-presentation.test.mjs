@@ -6,13 +6,15 @@ import {buildSync} from 'esbuild';
 const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
     bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
-function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument, retireBitmapSources = false) {
+function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument, retireBitmapSources = false,
+    reuseSources = false) {
     const log = [];
     const warnings = [];
     const listeners = new Map();
     const root = {
         ownerDocument: snapshotDocument,
-        setAttribute() {}, removeAttribute() {},
+        setAttribute(key, value) { if (key === 'data-pax-private-tiles') this.presentation = value; },
+        removeAttribute() {},
         addEventListener: (name, fn, capture) => {
             if (name === 'contextlost') assert.equal(capture, true);
             listeners.set(name, fn);
@@ -76,6 +78,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
         prefer_canvas_snapshots: () => !!snapshotDocument,
+        reuse_canvas_sources: () => reuseSources,
         ...(retireBitmapSources ? {retire_bitmap_sources: () => true} : {}),
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
         retain_visible_frame: () => state.resident,
@@ -91,6 +94,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     if (arm) owner.settled();
     log.length = 0;
     const canvas = new Canvas();
+    canvas.dataset.paxBitmapFront = root.presentation;
     const submit = (detail, paxTransparentClear = false) =>
         listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear});
     return {canvas, submit, owner, chassis, state, log, applied, warnings,
@@ -396,6 +400,7 @@ test('a private source outlives submission and is unconfigured once at final lea
     assert.deepEqual(freed, []);
     canvas.release();
     assert.deepEqual(freed, ['webgpu']);
+    assert.equal(canvas.paxReusableSource, undefined);
     assert.deepEqual([front.width, front.height], [80, 40], 'the visible copy is independent');
     // The same DOM slot can get another private backing.
     canvas.dataset.surfaceGeneration = '2';
@@ -405,15 +410,37 @@ test('a private source outlives submission and is unconfigured once at final lea
     owner.dispose();
 });
 
+test('a pooled tile can return the same private source after every detached lease', async () => {
+    const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
+        getContext: () => ({drawImage() {}})})};
+    const {canvas, owner, submit} = harness(undefined, undefined, true, undefined, doc, false, true);
+    let releases = 0;
+    const source = {width: 80, height: 40, getContext: () => ({unconfigure() { releases++; }})};
+    for (let generation = 1; generation <= 4; generation++) {
+        canvas.dataset.surfaceGeneration = String(generation);
+        canvas.dataset.paxSurfaceOwners = '1';
+        submit(source);
+        submit(source, generation === 3);
+        assert.equal(canvas.paxReusableSource, undefined);
+        canvas.release();
+        assert.equal(releases, generation);
+        assert.equal(canvas.paxReusableSource, source);
+        // The next Rust lease consumes the spare before reconfiguring it.
+        delete canvas.paxReusableSource;
+        await Promise.resolve();
+    }
+    owner.dispose();
+});
+
 test('fallback snapshots, concurrent ownership and ordinary bitmap sources keep browser retirement', async () => {
-    for (const scenario of ['fallback', 'other owner', 'bitmap']) {
+    for (const scenario of ['fallback', 'other owner', 'bitmap', 'no unconfigure']) {
         let available = true, freed = 0;
         const doc = {createElement: () => ({dataset: {}, style: {}, remove() {},
             getContext: () => available ? {drawImage() {}} : null})};
         const {canvas, owner, submit} = harness(undefined, undefined, true, undefined,
-            scenario === 'bitmap' ? undefined : doc);
+            scenario === 'bitmap' ? undefined : doc, false, true);
         const source = {width: 80, height: 40, snapshot: Promise.resolve(null),
-            getContext: () => ({unconfigure() { freed++; }})};
+            getContext: () => scenario === 'no unconfigure' ? {} : {unconfigure() { freed++; }}};
         submit(source);
         if (scenario === 'fallback') {
             available = false;
@@ -424,6 +451,7 @@ test('fallback snapshots, concurrent ownership and ordinary bitmap sources keep 
         canvas.release(scenario === 'other owner' ? '1' : '0');
         await Promise.resolve();
         assert.equal(freed, 0, scenario);
+        assert.equal(canvas.paxReusableSource, undefined, scenario);
         owner.dispose();
     }
 });

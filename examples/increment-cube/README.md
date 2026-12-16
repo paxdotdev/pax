@@ -3,7 +3,9 @@
 The centered cube starts with a pink **Click Me** tag on desktop or **Tap Me**
 on mobile (`@mobile`, independent of window width). The tag hangs from the
 top edge, one fifth of the way across from the left. Its punched paper and knotted
-string are drawn in `src/invitation_tag.pax`. The lettering uses the bundled
+string are drawn in `src/invitation_tag.pax`. On mobile the paper scales to 120%
+around the eyelet, with 37px lettering before scaling. The desktop tag keeps
+its original dimensions and 33px lettering. Both use the bundled
 [Great Vibes](https://github.com/google/fonts/tree/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/greatvibes)
 script face (license: `assets/fonts/OFL-GreatVibes.txt`). The count starts at zero. The first
 activation turns the tagged face away and lands on **1**. The tag gives way to

@@ -323,7 +323,9 @@ See [CloudGlass](shaders-gpu-effects.md#cloudglass) for the cloud surface.
 CPU rendering retains the face paint without its lighting.
 
 To show source full-screen, place `ExampleSourceViewer` above and outside the
-page's Scroller. Disable the host's inline drawer and bind both views to the
+page's Scroller. On the web its solid code background moves with the native
+text so the page underneath stays covered as the viewer slides into place.
+Disable the host's inline drawer and bind both views to the
 same open, selection, and theme properties:
 
 ```pax
@@ -773,9 +775,18 @@ The optional Binaryen optimizer follows `PAX_WASM_OPT`, then `WASM_OPT`, then
 `PATH`, then wasm-pack caches. A missing explicitly selected file is an error;
 unset the variable to resume discovery. If Binaryen fails, the diagnostic names
 the selected executable; choose a compatible version with `PAX_WASM_OPT`.
-Normal builds without a loader retain their existing packaging path. The bootstrap
-must finish loading before a Pax component can render; progress covers the
-second Wasm download. Append `?pax_loader_ms=5000` to a preview URL to artificially
+With `loader = true`, the generated Web page immediately displays the Pax
+logo and bar in HTML, before JavaScript or Wasm is ready. The bar eases from
+1% toward 15% to show activity. With reduced motion it starts at 15%. The page
+keeps this preview until the Pax loading screen publishes its first frame.
+The preview never delays a fast load. The Pax bar starts at 15% and advances to
+67% as the second Wasm module downloads. Preparation and the exit animation
+use the remaining space.
+
+Custom loaders start after the bootstrap Wasm loads. They receive the same
+download measurements as before and show no built-in HTML preview. Applications
+with the loader disabled also skip the preview and retain their single module.
+Append `?pax_loader_ms=5000` to a preview URL to artificially
 slow that stream for inspection. Remove it to observe real loading behavior.
 
 The loader remains active while the application downloads and mounts. Download

@@ -3,11 +3,29 @@
 #[cfg(target_arch = "wasm32")]
 use web_sys::HtmlCanvasElement;
 
+// A pooled DOM slot can hold one unconfigured source between leases.
+// web-presentation.ts returns submitted sources only after synchronous copies.
+#[cfg(target_arch = "wasm32")]
+const REUSABLE_SOURCE: &str = "paxReusableSource";
+
+#[cfg(target_arch = "wasm32")]
+fn take_source(canvas: &HtmlCanvasElement) -> Option<web_sys::OffscreenCanvas> {
+    use js_sys::wasm_bindgen::JsCast;
+    let key = REUSABLE_SOURCE.into();
+    let source = js_sys::Reflect::get(canvas, &key).ok()?;
+    if source.is_undefined() || !js_sys::Reflect::delete_property(canvas, &key).ok()? {
+        return None;
+    }
+    source.dyn_into().ok()
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(super) struct BrowserCanvasLease {
     pub canvas: HtmlCanvasElement,
     presentation: CanvasPresentation,
     private: Option<web_sys::OffscreenCanvas>,
+    configured: bool,
+    recycle: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -17,13 +35,24 @@ impl BrowserCanvasLease {
         width: u32,
         height: u32,
     ) -> Result<Self, anyhow::Error> {
-        let private = if canvas.has_attribute("data-pax-bitmap-front") {
+        let owners = owner_count(&canvas);
+        let front = canvas.get_attribute("data-pax-bitmap-front");
+        let recycle = front.as_deref() == Some("recycle");
+        let private = if front.is_some() {
             let output = canvas
                 .get_context("bitmaprenderer")
                 .map_err(|error| anyhow::anyhow!("bitmap presentation context: {error:?}"))?;
             anyhow::ensure!(output.is_some(), "bitmap presentation context unavailable");
-            let target = web_sys::OffscreenCanvas::new(width, height)
-                .map_err(|error| anyhow::anyhow!("private WebGPU canvas: {error:?}"))?;
+            let spare = if recycle && owners == 0 {
+                take_source(&canvas)
+            } else {
+                None
+            };
+            let target = match spare {
+                Some(source) => source,
+                None => web_sys::OffscreenCanvas::new(width, height)
+                    .map_err(|error| anyhow::anyhow!("private WebGPU canvas: {error:?}"))?,
+            };
             anyhow::ensure!(
                 js_sys::Reflect::get(&js_sys::global(), &"createImageBitmap".into())
                     .is_ok_and(|method| method.is_function()),
@@ -38,14 +67,20 @@ impl BrowserCanvasLease {
         if private.is_none() {
             let _ = canvas.style().set_property("visibility", "hidden");
         }
-        let owners = owner_count(&canvas);
         let _ = canvas.set_attribute("data-pax-surface-owners", &(owners + 1).to_string());
         super::record_browser_surface_event(&canvas, "initialization-start");
         Ok(Self {
             canvas,
             presentation,
             private,
+            configured: false,
+            recycle,
         })
+    }
+
+    pub fn configured(mut self) -> Self {
+        self.configured = true;
+        self
     }
 
     pub fn target(&self) -> wgpu::SurfaceTarget<'static> {
@@ -78,10 +113,12 @@ impl BrowserCanvasLease {
 
     pub fn present(&mut self, transparent_clear: bool) {
         if let Some(private) = &self.private {
-            if self.canvas.id() != self.presentation.id
-                || self.canvas.get_attribute("data-surface-generation")
-                    != self.presentation.generation
-            {
+            if !self.presentation.handoff(
+                &self.canvas.id(),
+                self.canvas
+                    .get_attribute("data-surface-generation")
+                    .as_deref(),
+            ) {
                 return;
             }
             // The owning web host starts its snapshot during dispatch, before
@@ -129,6 +166,16 @@ fn owner_count(canvas: &HtmlCanvasElement) -> u32 {
 impl Drop for BrowserCanvasLease {
     fn drop(&mut self) {
         let remaining = owner_count(&self.canvas).saturating_sub(1);
+        // A quick reversal can retire a prepared target before the host sees
+        // its first submission. Only that target has no snapshot readers.
+        // Once handed off, the host owns the asynchronous bitmap lifetime.
+        if self.configured && self.presentation.pending {
+            if let Some(source) = &self.private {
+                if release_unsubmitted_source(source) && self.recycle && remaining == 0 {
+                    let _ = js_sys::Reflect::set(&self.canvas, &REUSABLE_SOURCE.into(), source);
+                }
+            }
+        }
         let _ = self
             .canvas
             .set_attribute("data-pax-surface-owners", &remaining.to_string());
@@ -143,6 +190,20 @@ impl Drop for BrowserCanvasLease {
             }
         }
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn release_unsubmitted_source(source: &web_sys::OffscreenCanvas) -> bool {
+    use js_sys::wasm_bindgen::JsCast;
+    let Ok(Some(context)) = source.get_context("webgpu") else {
+        return false;
+    };
+    let Ok(method) = js_sys::Reflect::get(&context, &"unconfigure".into()) else {
+        return false;
+    };
+    method
+        .dyn_ref::<js_sys::Function>()
+        .is_some_and(|unconfigure| unconfigure.call0(&context).is_ok())
 }
 
 // The owner identity is captured before async initialization, not at completion.
@@ -163,7 +224,11 @@ impl CanvasPresentation {
     }
 
     fn submit(&mut self, id: &str, generation: Option<&str>) -> bool {
-        if !self.pending || self.id != id || self.generation.as_deref() != generation {
+        self.pending && self.handoff(id, generation)
+    }
+
+    fn handoff(&mut self, id: &str, generation: Option<&str>) -> bool {
+        if self.id != id || self.generation.as_deref() != generation {
             return false;
         }
         self.pending = false;
@@ -174,6 +239,24 @@ impl CanvasPresentation {
 #[cfg(test)]
 mod tests {
     use super::CanvasPresentation;
+
+    #[test]
+    fn only_a_matching_private_submission_transfers_snapshot_ownership() {
+        let mut owner = CanvasPresentation::new("tile".into(), Some("1".into()));
+        assert!(!owner.handoff("tile", Some("2")));
+        assert!(owner.pending);
+        assert!(owner.handoff("tile", Some("1")));
+        assert!(!owner.pending);
+        assert!(
+            owner.handoff("tile", Some("1")),
+            "later snapshots still dispatch"
+        );
+        assert!(!owner.handoff("", None));
+        assert!(
+            !owner.pending,
+            "retirement cannot revoke a pending bitmap read"
+        );
+    }
 
     #[test]
     fn reveal_once_after_current_owner_submits() {

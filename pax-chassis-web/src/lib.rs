@@ -2074,6 +2074,11 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn reuse_canvas_sources(&self) -> bool {
+        self.surface_policy.browser.iphone_safari_webgpu()
+    }
+
+    #[doc(hidden)]
     pub fn retire_bitmap_sources(&self) -> bool {
         self.surface_policy.browser.desktop_chrome_webgpu()
     }

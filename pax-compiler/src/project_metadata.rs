@@ -723,6 +723,7 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
         html = set_or_insert_favicon_link(&html, &favicon_href);
     }
     html = set_web_background_color(&html, metadata.web.background_color.as_deref())?;
+    html = set_default_loader_preview(&html, metadata.loader() == Some(&LoaderComponent::Default))?;
     let wheel_events = metadata.web.wheel_events.as_deref().unwrap_or("passive");
     let loader_exit = metadata.web.loader_exit.as_deref().unwrap_or("full_mount");
     let yield_mount = metadata.web.yield_mount.unwrap_or(true);
@@ -786,6 +787,30 @@ fn set_web_background_color(html: &str, color: Option<&str>) -> Result<String, e
         .unwrap_or(0);
     let block = format!("{START}<style>html,body,#mount{{background-color:{color}}}</style>{END}");
     html.insert_str(position, &block);
+    Ok(html)
+}
+
+// Only the stock entry page has this mount point. Keep project-supplied hosts
+// in control of their own markup and remove stale previews on a cached rebuild.
+fn set_default_loader_preview(html: &str, enabled: bool) -> Result<String, eyre::Report> {
+    const START: &str = "<!-- pax-default-loader:start -->";
+    const END: &str = "<!-- pax-default-loader:end -->";
+    const MOUNT: &str = r#"<div id="mount">"#;
+    let mut html = html.to_owned();
+    if let Some(start) = html.find(START) {
+        let end = html[start..]
+            .find(END)
+            .ok_or_else(|| eyre!("Unclosed Pax default loader block"))?
+            + start
+            + END.len();
+        html.replace_range(start..end, "");
+    }
+    if enabled {
+        if let Some(start) = html.find(MOUNT) {
+            let preview = include_str!("../files/default-loader.html");
+            html.insert_str(start + MOUNT.len(), &format!("{START}{preview}{END}"));
+        }
+    }
     Ok(html)
 }
 
@@ -1407,6 +1432,30 @@ mod tests {
         assert!(!fs::read_to_string(interface.join("index.html"))
             .unwrap()
             .contains("/blog"));
+    }
+
+    #[test]
+    fn only_the_default_loader_gets_an_inline_preview_before_the_interface() {
+        let dir = tempfile::tempdir().unwrap();
+        let interface = dir.path().join(INTERFACE_DIR_NAME).join("web");
+        fs::create_dir_all(&interface).unwrap();
+        let path = interface.join("index.html");
+        fs::write(
+            &path,
+            include_str!("../files/interfaces/web/public/index.html"),
+        )
+        .unwrap();
+        for loader in ["true", "true", "\"crate::Splash\"", "true", "false"] {
+            let manifest = format!("[package.metadata.pax]\nloader = {loader}");
+            apply_web_metadata(dir.path(), &load(&manifest)).unwrap();
+            let html = fs::read_to_string(&path).unwrap();
+            let previews = html.matches("<!-- pax-default-loader:start -->").count();
+            assert_eq!(previews, usize::from(loader == "true"));
+            if loader == "true" {
+                let preview = html.find("<!-- pax-default-loader:start -->").unwrap();
+                assert!(preview < html.find("pax-interface-web.js").unwrap());
+            }
+        }
     }
 
     #[test]

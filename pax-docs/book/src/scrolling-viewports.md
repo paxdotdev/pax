@@ -772,7 +772,15 @@ On iPhone Safari with WebGPU, visible tiles come first. Pax can reserve
 offscreen space for an approaching tile before preparing for a reversal.
 A narrow strip, such as a tab bar inside a nested scroller, can share
 that space with the approaching page tile. Both must fit the available
-surface and pixel budgets. During a pause, a ready return takes priority.
+surface and pixel budgets.
+
+If you stop scrolling the page and swipe a visible shelf sideways, the
+page’s previous speed can still predict another vertical tile. After about
+33 ms without page movement, Pax can give the next tile along the shelf
+that reserved space. This applies to an aligned horizontal shelf directly
+inside the page scroller. When both are moving, the usual order applies.
+
+During a pause, a ready return takes priority.
 When no tile is approaching and the visible tiles have been drawn, Pax
 can use the existing first-draw slot to finish a blank tile it kept
 behind the viewport. A rapid reversal can still expose a tile before
@@ -924,6 +932,11 @@ it remains offscreen. A later redraw recreates the attachments and keeps
 them under the normal idle policy.
 These targets apply only to working storage. Total GPU memory can be higher.
 
+Rapid changes of direction can retire a WebGPU tile before its first draw.
+Pax releases the private drawing buffer for an abandoned tile without waiting
+for garbage collection. A buffer already used for a snapshot stays available
+until the browser finishes reading it.
+
 A change to a shelf’s layer number can also reuse its scroller and tile
 cell’s bitmap if placement and raster size still match.
 Later drawing recreates the working storage and publishes with native placement
@@ -954,6 +967,13 @@ Once the renderer releases a tile that used only synchronous 2D copies,
 Pax can release its private WebGPU drawing buffer while the separate
 image stays on screen. If a bitmap request might still be reading that
 buffer, Safari manages its lifetime.
+
+On iPhone Safari, a pooled tile can also reuse its private canvas on
+the next assignment. This limits how many new WebGPU canvases a long
+horizontal or vertical scroll creates. Pax releases the drawing buffer
+before returning the canvas to the pool and configures it for the new
+tile before drawing. A canvas with a possible bitmap reader stays out
+of reuse. The displayed copy keeps its own pixels throughout.
 
 If Safari reports that a 2D canvas lost its context, Pax discards the
 damaged copy. For a tile that is still assigned, Pax requests a fresh

@@ -1,0 +1,51 @@
+
+<!-- Match the 200×160 group and 920.72×463.95 StaticPaxLogo artboard in
+     pax-std/src/loading_screen/default_loading_screen.pax. No external assets. -->
+<div data-pax-default-loader role="status" aria-label="Loading">
+    <style>
+        [data-pax-default-loader] {
+            position:absolute; inset:0; z-index:1; overflow:hidden;
+            background:#000; color:#eee; font:13px Arial,sans-serif;
+            display:grid; place-items:center;
+        }
+        [data-pax-default-loader] svg {
+            display:block; width:200px; height:160px;
+        }
+        [data-pax-default-loader] .pax-track {
+            position:absolute; left:8px; top:134px; width:184px; height:5px;
+            border-radius:2.5px; background:#313131;
+        }
+        [data-pax-default-loader] .pax-track::before {
+            /* Clip at 15% so the 27.6px fill keeps its fractional edge on high-DPI screens. */
+            content:""; display:block; height:100%;
+            clip-path:inset(0 85% 0 0 round 2.5px);
+            background:#e8e8e8; animation:pax-bootstrap 4s ease-out both;
+        }
+        @keyframes pax-bootstrap { from { clip-path:inset(0 99% 0 0 round 2.5px) } }
+        @media (prefers-reduced-motion: reduce) {
+            [data-pax-default-loader] .pax-track::before { animation:none }
+        }
+    </style>
+    <noscript><style>[data-pax-default-loader] { display:none }</style></noscript>
+    <div style="position:relative;width:200px;height:160px">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 160" fill="#eee" aria-hidden="true">
+            <!-- Keep the fractional origin inside SVG. Draw the settled banner and
+                 post in the paint order of static_pax_logo.pax (dark mode). -->
+            <g shape-rendering="crispEdges" transform="translate(25.8 0) scale(0.172039273612)">
+                <path d="M137.23,23.34L789.81,23.34L892.72,168.57C858.416667,216.78 824.113333,264.99 789.81,313.2C717.301111,313.2 644.792222,313.2 572.283333,313.2C499.774444,313.2 427.265556,313.2 354.756667,313.2C282.247778,313.2 209.738889,313.2 137.23,313.2Z"/>
+                <path fill="#000" d="M766.09,283.72L691.83,283.72L649.52,221.72L603.67,283.72L530.59,283.72L613.08,170.44L533.3,55.25L606.94,55.25L650.44,118.18L692.06,55.25L766.08,55.25L686.44,170.44L766.09,283.72Z"/>
+                <path fill="#000" d="M297.93,152.39C306.34,97.33 356.34,55.03 413.6,55.03C432.29,55.03 450.09,62.38 465.49,74.32L465.49,55.03L530.43,55.03L530.43,283.94L465.49,283.94L465.49,263.22C452.01,275.65 432.29,282.51 413.6,282.51C356.69,282.51 306.95,240.72 298.08,186.16C295.4,180.2 295.25,158.2 297.93,152.39Z"/>
+                <path d="M467.07,168.76C467.07,198.92027 442.62027,223.37 412.46,223.37C382.29973,223.37 357.85,198.92027 357.85,168.76C357.85,138.59973 382.29973,114.15 412.46,114.15C442.62027,114.15 467.07,138.59973 467.07,168.76Z"/>
+                <path fill="#000" d="M298.51,168.305C298.51,230.671755 249.48518,281.23 189.01,281.23C128.53482,281.23 79.51,230.671755 79.51,168.305C79.51,105.938245 128.53482,55.38 189.01,55.38C249.48518,55.38 298.51,105.938245 298.51,168.305Z"/>
+                <path d="M242.52,169.47C242.52,199.022757 218.562757,222.98 189.01,222.98C159.457243,222.98 135.5,199.022757 135.5,169.47C135.5,139.917243 159.457243,115.96 189.01,115.96C218.562757,115.96 242.52,139.917243 242.52,169.47Z"/>
+                <path fill="#000" d="M68.720393,46.680199L137.23,23.340322L137.23,422.052123L68.720393,445.392Z"/>
+                <path d="M0,25.039938C0,46.740599 0,111.842583 0,155.243905C0,198.645228 0,242.04655 0,285.447873C0,328.849195 0,393.951179 0,415.65184C22.906798,425.565227 45.813595,435.478613 68.720393,445.392C68.720393,423.241344 68.720393,356.789378 68.720393,312.488066C68.720393,268.186755 68.720393,223.885444 68.720393,179.584133C68.720393,135.282822 68.720393,68.830855 68.720393,46.680199Z"/>
+                <path d="M68.720393,0L137.23,23.340322L68.720393,46.680199L0,25.039938Z"/>
+                <path d="M69.420393,445.392C69.420393,445.778599 69.106992,446.092 68.720393,446.092C68.333793,446.092 68.020393,445.778599 68.020393,445.392C68.020393,445.005401 68.333793,444.692 68.720393,444.692C69.106992,444.692 69.420393,445.005401 69.420393,445.392Z"/>
+                <path d="M-0.278021,416.294261L68.442372,446.034421L68.998413,444.749579L0.278021,415.009419Z"/>
+                <path d="M0.7,415.65184C0.7,416.038439 0.386599,416.35184 0,416.35184C-0.386599,416.35184 -0.7,416.038439 -0.7,415.65184C-0.7,415.265241 -0.386599,414.95184 0,414.95184C0.386599,414.95184 0.7,415.265241 0.7,415.65184Z"/>
+            </g>
+        </svg>
+        <div class="pax-track"></div>
+    </div>
+</div>

@@ -8,6 +8,7 @@ test('the selected heading scrolls with the page independently of the canvas seq
     try {
         const page = await browser.newPage({viewport: {width: 720, height: 820}, reducedMotion: 'reduce'});
         await page.goto(new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL).href);
+        await page.locator('.native-leaf').filter({hasText: /^This website is a Pax app\.$/}).first().waitFor();
         const heading = page.locator('.native-leaf').filter({hasText: /^Exquisitely steerable$/}).first();
         // The home Scroller delegates to the document. Its inner container
         // still has the page height but setting its scrollTop has no effect.
@@ -33,8 +34,11 @@ test('the selected heading scrolls with the page independently of the canvas seq
         await picker.waitFor();
         const copy = page.locator('.native-leaf').filter({hasText: /^Pax has grown up alongside AI\.$/}).first();
         const aim = page.locator('.native-leaf').filter({hasText: /^We aim to make Pax the best possible substrate for crafting pixels with AI\.$/}).first();
-        const [first, second, label, swatch] = await Promise.all(
-            [copy, aim, snippet, picker].map(node => node.boundingBox()));
+        const audience = page.locator('.native-leaf').filter({hasText: /^For designers, developers, and anyone with a vision\.$/}).first();
+        const sent = page.locator('.native-leaf').filter({hasText: /^Add a color picker for the snakeskin$/}).first();
+        const prompt = page.locator('.native-leaf').filter({hasText: /^Prompt$/}).first();
+        const [first, second, third, message, field, label, swatch] = await Promise.all(
+            [copy, aim, audience, sent, prompt, snippet, picker].map(node => node.boundingBox()));
         // The native selection run includes the E’s 0.07em left side bearing.
         const title = await page.waitForFunction(node => {
             const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
@@ -45,7 +49,10 @@ test('the selected heading scrolls with the page independently of the canvas seq
         const paragraphGap = second.y - first.y - first.height;
         assert.ok(swatch.y + swatch.height < first.y);
         assert.ok(Math.abs(paragraphGap - 34) < 1);
-        assert.ok(Math.abs(label.y - second.y - second.height - 2 * paragraphGap) < 1);
+        assert.ok(Math.abs(third.y - second.y - second.height - paragraphGap) < 1);
+        assert.ok(third.y + third.height < message.y && message.y + message.height < field.y);
+        assert.ok(Math.abs(field.x - label.x - 19) < 1);
+        assert.ok(Math.abs(label.y - field.y - field.height - paragraphGap) < 1);
         const idea = page.getByRole('button', {name: 'New Idea', exact: true}).first();
         const clipboard = page.getByRole('button', {name: 'Copy to Clipboard', exact: true});
         const [refresh, buttons] = await Promise.all([idea.boundingBox(), clipboard.evaluateAll(nodes =>
@@ -54,6 +61,7 @@ test('the selected heading scrolls with the page independently of the canvas seq
         assert.ok(buttons.some(b => Math.abs(b.y - refresh.y) < 1 && Math.abs(b.x - refresh.x - refresh.width - 8) < 1));
         const sample = async () => ({
             top: (await heading.boundingBox()).y,
+            prompt: (await prompt.boundingBox()).y,
             scroll: await scroller.evaluate(el => el.scrollTop),
         });
         const start = await sample();
@@ -67,6 +75,7 @@ test('the selected heading scrolls with the page independently of the canvas seq
             const after = await sample();
             assert.equal(after.scroll - before.scroll, delta);
             assert(Math.abs(after.top - before.top + after.scroll - before.scroll) < 3);
+            assert(Math.abs(after.prompt - before.prompt + after.scroll - before.scroll) < 3);
         }
         assert(Math.abs((await sample()).top - start.top) < 3);
     } finally {

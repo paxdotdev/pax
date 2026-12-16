@@ -58,7 +58,8 @@ if !embedded {
             for shelf in shelves {
                 <MovieShelf anchor=0% y={(hero_height + 20 + shelf.id * row_height)px} width=100% height={(row_height)px} shelf={shelf}
                     selected_id=bind:selected_id modal_open=bind:modal_open card_width={card_width} gutter={gutter} light_mode={light_mode}
-                    disable_card_entrances={disable_card_entrances}/>
+                    disable_card_entrances={disable_card_entrances} window_cards={window_cards && disable_card_entrances}
+                    view_width={view_width}/>
             }
             <Text class="muted" anchor=0% x={(gutter)px} y={(hero_height + row_height * shelf_count + 40)px} width={100% - (gutter * 2)px}
                 height=32px>Paxflix  /  Original stories. An imaginary cinema. Built with Pax.</Text>

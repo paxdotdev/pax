@@ -87,13 +87,13 @@
                 height={(Math::max(self.portal_stack_height + (@viewport.width < 1211 ? 300 : 124), @viewport.height * (@viewport.width < 760 ? 0.67 : 0.5)))px}
                 stack_height=bind:self.portal_stack_height light_mode={self.light_mode}
                 paused={self.updates_open} @button_click=self.notify/>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(@viewport.height, self.open_source_height))px} title="A love letter to the pixel"
+            <ExampleHost class="site_source_tab" width=100% height={(self.open_source_height > 0 ? self.open_source_height : @viewport.height)px} title="A love letter to the pixel"
                 sources={self.open_source_sources} drawer_open=bind:self.open_source_source_open
                 inline_source_viewer={!self.compact_sources} selected_source=bind:self.open_source_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <OpenSourceSection light_mode={self.light_mode} content_height=bind:self.open_source_height/>
             </ExampleHost>
-            <ExampleHost class="site_source_tab" width=100% height={(Math::max(1.5 * @viewport.height, self.resource_height))px} title="Get started" sources={self.resource_sources}
+            <ExampleHost class="site_source_tab" width=100% height={(self.resource_height > 0 ? self.resource_height : @viewport.height)px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height/>

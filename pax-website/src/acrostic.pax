@@ -6,13 +6,13 @@
         for row in 0..4 {
             // Compact, normalized artboards keep Radiance's capture padding
             // proportional to a letter, rather than filtering the whole grid.
-            <Group x={(AcrosticRow::position(self.selected[row], self.phases[row]) * self.cell_px)px}
+            <Group x={(self.moving ? 0 : AcrosticRow::position(self.selected[row], self.phases[row]) * self.cell_px)px}
                 y={(row * self.row_height)px} anchor=0px width=1000px height=875px
                 scale={((self.cell_px / 1000) * 100)%} opacity={self.moving ? 0 : 1}
                 layout_role=LayoutRole::Breakout>
                 <Radiance width=100% height=100% foreground={AcrosticRow::ink(self.light, false, 0)} background={AcrosticRow::ink(0, false, 0)}
                     light_color={AcrosticRow::radiance_tint(self.light)} light_x=200
-                    light_y={AcrosticRow::radiance_light_y(self.phase_ms, row)} light_depth=900
+                    light_y={self.moving ? 0 : AcrosticRow::radiance_light_y(self.phase_ms, row)} light_depth=900
                     brightness={self.light > 0 ? 4.0 : 0} reach={AcrosticRow::radiance_reach(self.cell_px)}
                     falloff=1.0 transmission=0 polish=0>
                     <Path x=40px y=40px width=920px height=795px elements={self.glyphs[self.selected[row]].elements}
@@ -41,7 +41,7 @@
         }
     </Frame>
     // The four letters share a landing column while lit. Only that narrow strip
-    // needs the oscilloscope's two-pass glow, never the whole scrolling tape.
+    // needs the two-pass glow, never the whole scrolling tape.
     if self.ready && @gpu && self.light_mode && !self.moving && self._visible {
         <Glow x={(AcrosticRow::position(self.selected[0], self.phases[0]) * self.cell_px)px}
             anchor=0% width={(self.cell_px)px} height={(4 * self.row_height)px}

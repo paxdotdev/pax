@@ -94,7 +94,10 @@ static LIBRARY_LIGHT: ShaderProgram = ShaderProgram {
     label: "LibraryLight",
     passes: &[ShaderPass {
         label: "Window light",
-        source: include_str!("book_light.wgsl"),
+        source: concat!(
+            "const warm_window = true; const light_divisor = 1.0;\n",
+            include_str!("book_light.wgsl"),
+        ),
         parameters: &[
             ShaderParameter {
                 name: "seconds",

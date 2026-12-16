@@ -298,6 +298,32 @@ impl PreparedTransaction {
             && activity.get(child.geometry.id, self.now).direction == [0., 0.]
     }
 
+    // The page's velocity tail can still predict a vertical crossing after
+    // the user starts moving a shelf sideways. Give a simultaneous pan its
+    // normal deadline order for at least two 60 Hz refreshes.
+    fn sideways_turn(
+        &self,
+        child: &PreparationHost,
+        cell: CoverageRect,
+        activity: &ScrollActivityTracker,
+    ) -> bool {
+        const RECENT_MS: f64 = 1000. / 30.;
+        let g = &child.geometry;
+        let Some(id) = g.parent else { return false };
+        let parent = &self.hosts[&id].geometry;
+        let required = self.plans[&g.id].required;
+        let dx = activity.recent(g.id, self.now, RECENT_MS).direction[0];
+        parent.parent.is_none()
+            && self.single_cross_axis(parent, child, 1)
+            && required.has_area()
+            && cell.top < required.bottom
+            && cell.bottom > required.top
+            && ((dx > 0. && cell.left >= required.right)
+                || (dx < 0. && cell.right <= required.left))
+            && activity.get(id, self.now).direction[1] != 0.
+            && activity.recent(id, self.now, RECENT_MS).direction == [0., 0.]
+    }
+
     // At a content edge the stationary plan normally lends the unused reach
     // to the other side. A moving parent can defer that extra reach. During
     // startup, a fast sweep can also outrun mounting along the parent's axis.
@@ -1241,6 +1267,27 @@ pub(crate) fn schedule(
             candidates[i].coverage = Coverage::ReadyReturn;
         }
     }
+    let phone_reserve = iphone_webgpu && limit_speculation && snapshot.resources.is_some();
+    if phone_reserve && snapshot.version == 2 && !snapshot.idle_before_scroll {
+        let p = prepared.unwrap();
+        let lead = candidates
+            .iter()
+            .enumerate()
+            .filter(|(i, tile)| {
+                let c = &snapshot.candidates[*i];
+                tile.coverage == Coverage::MovingAhead
+                    && tile.backing_pixels <= budget.optional_pixels
+                    && c.owner
+                        .is_some_and(|id| p.sideways_turn(&p.hosts[&id], rect(c.rect), activity))
+            })
+            .min_by(|(_, a), (_, b)| a.distance.total_cmp(&b.distance));
+        if let Some((index, _)) = lead {
+            // Only optional candidates compare these priorities. Keep the
+            // shared demand, measured deadlines and pixel budget unchanged.
+            let order = priorities.get_or_insert_with(|| vec![(1, 0); candidates.len()]);
+            order[index] = (0, 0);
+        }
+    }
     let mut result = if let Some(viewport) = neighbor_viewport {
         shared::schedule_with_retained_neighbors(
             &candidates,
@@ -1253,7 +1300,7 @@ pub(crate) fn schedule(
             &candidates,
             budget,
             priorities.as_deref(),
-            iphone_webgpu && limit_speculation && snapshot.resources.is_some(),
+            phone_reserve,
         )
     };
     let mut unready = result
@@ -1859,6 +1906,122 @@ mod overlap_return_tests {
             })
             .collect();
         s
+    }
+
+    #[test]
+    fn phone_turn_funds_the_moving_strip_while_the_page_prediction_lingers() {
+        // At 3x density the reserve fits either the approaching page row or
+        // one more column of the strip. The last page move was 48 ms ago.
+        for mode in [
+            "turn",
+            "ready-page",
+            "reverse",
+            "both",
+            "rest",
+            "same-axis",
+            "startup",
+            "other",
+            "tablet",
+        ] {
+            let mut seq = Sequence::default();
+            let mut previous = None;
+            let vertical = mode == "same-axis";
+            for i in 0..=8usize {
+                let step = i.saturating_sub(5);
+                let y = if mode == "both" {
+                    3400. - (8 - i) as f64 * 16.
+                } else {
+                    3400. - 5usize.saturating_sub(i) as f64 * 36.8
+                };
+                let mut s = phone_view(i as f64 * 16., y);
+                let top = 3671. - y;
+                let mut strip = host(
+                    SHELF,
+                    Some(PARENT),
+                    [0., top, 440., top + 556.],
+                    0.,
+                    if vertical {
+                        [440., 4800.]
+                    } else {
+                        [4800., 556.]
+                    },
+                );
+                let dx = step as f64 * 19.2;
+                strip.offset = match mode {
+                    "rest" => [686.5, 0.],
+                    "reverse" => [[686.5, 705.7, 665., 615.][step], 0.],
+                    "same-axis" => [0., 360. + dx],
+                    _ => [686.5 + dx, 0.],
+                };
+                strip.observed = strip.offset;
+                s.hosts.push(strip);
+                previous = Some(
+                    prepare(
+                        s,
+                        &mut seq.activity,
+                        &mut seq.latency,
+                        previous.as_ref(),
+                        false,
+                    )
+                    .unwrap(),
+                );
+            }
+            let p = previous.unwrap();
+            let mut s = phone_rows(&p, 6..=8);
+            s.candidates[2].retained = mode == "ready-page";
+            s.candidates[2].ready = mode == "ready-page";
+            s.idle_before_scroll = mode == "startup";
+            if mode == "tablet" {
+                s.resources.as_mut().unwrap().optional_pixel_limit = Some(3 * 1024 * 1024);
+            }
+            for i in 0..4 {
+                let start = i as f64 * if vertical { 529. } else { 419. };
+                let ready = if vertical { i <= 1 } else { i == 1 || i == 2 };
+                s.candidates.push(Candidate {
+                    id: format!("strip-{i}"),
+                    layer_id: Some(2),
+                    rect: if vertical {
+                        [0., start, 440., start + 529.]
+                    } else {
+                        [start, 0., start + 419., 556.]
+                    },
+                    pixels: if vertical {
+                        440 * 529 * 9
+                    } else {
+                        419 * 556 * 9
+                    },
+                    ..tile(ready, ready, false)
+                });
+            }
+            let d = schedule(
+                s,
+                &mut seq.activity,
+                Some(&p),
+                mode != "tablet",
+                !matches!(mode, "tablet" | "other"),
+            )
+            .unwrap();
+            for (i, rank) in d.ranks.iter().enumerate() {
+                if rank.coverage == Coverage::Visible as u8 {
+                    assert!(d.admitted.contains(&i), "{mode}");
+                }
+            }
+            let expected = match mode {
+                "turn" | "ready-page" => Some(6),
+                "reverse" => Some(3),
+                "other" => None, // Both tiles exceed the smaller optional limit.
+                _ => Some(2),
+            };
+            assert_eq!(d.incoming_first_draw, expected, "{mode}");
+            if let Some(i @ (3 | 6)) = expected {
+                assert_eq!(d.ranks[2].coverage, Coverage::MovingAhead as u8);
+                assert!(d.ranks[2].distance < d.ranks[i].distance);
+                assert!(!d.admitted.contains(&2));
+                assert_eq!(d.optional_pixels, 419 * 556 * 9);
+                assert_eq!(d.optional_limit, 2 * 1024 * 1024 + 128 * 1024);
+                assert!(d.borrowed.is_empty());
+            }
+        }
     }
 
     #[test]

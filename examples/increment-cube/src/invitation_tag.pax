@@ -7,7 +7,8 @@
     PathElement::Cubic(41px, 4px, 45px, 11px), PathElement::Point(41px, 13px),
     PathElement::Cubic(44px, 12px, 48px, 12px), PathElement::Point(50px, 16px)
 ]}/>
-<Group x=42px y=39px width=146px height=52px anchor_x=134px anchor_y=26px rotate=-90deg _raycastable=false>
+<Group x=42px y=39px width=146px height=52px anchor_x=134px anchor_y=26px rotate=-90deg
+    scale={@mobile ? 120% : 100%} _raycastable=false>
     <Text class="invitation">{@mobile ? "Tap Me" : "Click Me"}</Text>
     // The reverse-wound inner contour is a real hole, with the steel visible through it.
     <Path width=100% height=100% _raycastable=false fill=rgb(230, 146, 189)
@@ -31,7 +32,7 @@
         x: 4px  width: 122px  height: 52px  wrap: false  selectable: false  _raycastable: false
         style: {
             font: Font::Web("Great Vibes", "assets/fonts/GreatVibes-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: 33px  fill: rgb(22, 12, 18)
+            font_size: {@mobile ? 37px : 33px}  fill: rgb(22, 12, 18)
             align_horizontal: TextAlignHorizontal::Center  align_vertical: TextAlignVertical::Center
         }
     }

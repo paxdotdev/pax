@@ -190,9 +190,8 @@ mod tests {
         assert!(!runtime.contains("<CalculatorPreview"));
         let authoring = include_str!("authoring_section.pax");
         assert!(!authoring.contains("<CalculatorPreview"));
-        let demos = include_str!("framework_section.pax");
-        assert!(!demos.contains("<CalculatorPreview"));
-        assert_eq!(demos.matches("<LedOscilloscope").count(), 1);
+        assert!(include_str!("playground_page.pax").contains("<LedOscilloscope"));
+        assert!(!include_str!("resource_section.pax").contains("<LedOscilloscope"));
         assert!(!include_str!("resource_section.pax").contains("<CalculatorPreview"));
         // The homepage uses a recording of the calculator.
         assert!(include_str!("paxflix_showcase.pax").contains("assets/devices/calculator.mp4"));

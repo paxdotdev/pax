@@ -12,9 +12,10 @@ export async function readImageToByteBuffer(imagePath: string, signal?: AbortSig
             }
             const blob = await response.blob();
             const img = await createImageBitmap(blob);
+            let canvas: OffscreenCanvas | undefined;
             try {
                 signal?.throwIfAborted();
-                const canvas = new OffscreenCanvas(img.width, img.height);
+                canvas = new OffscreenCanvas(img.width, img.height);
                 const ctx = canvas.getContext('2d');
                 if (ctx == null) {
                     throw new Error("unable to create image decode canvas");
@@ -24,6 +25,9 @@ export async function readImageToByteBuffer(imagePath: string, signal?: AbortSig
                 return { pixels: imageData.data, width: img.width, height: img.height };
             } finally {
                 img.close();
+                // getImageData owns its pixels. Release the extra decode backing
+                // now so a burst of images needn't wait for canvas collection.
+                if (canvas) canvas.width = canvas.height = 1;
             }
         } catch (error) {
             signal?.throwIfAborted();

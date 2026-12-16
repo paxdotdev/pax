@@ -68,21 +68,28 @@ defaults and native safe-area behavior are unchanged.
 and metadata in place. The optional per-card proximity observers and per-shelf
 entrance scheduling subscriptions are not mounted in this mode. It does not
 disable scrolling, hover, dialogs, or image preparation. The default is `false`,
-so the standalone example plays the card fade and staggered text entrances. Changing the
-option dynamically mounts/unmounts only those animation helpers, not the cards.
+so the standalone example plays the card fade and staggered text entrances. With
+the default card lifetime, changing this option affects only the animation helpers.
 
 On desktop Firefox with WebGPU, the decorative badge and outline appear
 after the pointer stays on a card for 100 ms. Leaving the card cancels the
 highlight immediately. The cursor and click target respond from entry.
 Other renderers show the highlight immediately.
 
-Paxflix reads `shelf_limit` at mount time. Each included shelf mounts all
+Paxflix reads `shelf_limit` at mount time. By default, each included shelf mounts all
 ten cards, even for rows the viewer never visits. The example above mounts
 the first 21 shelves and 210 cards, including all 35 films. Movie details
 still use the complete catalog. The default of `0` and values of 84 or more
 include all 84 shelves. The standalone example and its scrolling benchmark
 keep all 840 cards. In animated mode, helper components own the mount
 subscriptions and proximity bindings for scheduled text entrances.
+
+For a memory-constrained embed, set `window_cards=true` together with
+`disable_card_entrances=true`. Every shelf keeps its title, scroll position
+and full width. Only the visible cards and nearby columns stay mounted.
+Scrolling vertically leaves those columns in place. Swiping a row sideways
+mounts incoming cards at their original indices and releases distant ones.
+The full-window website demo uses this option on iPhone.
 
 The homepage mounts 21 live shelves in the desktop tablet with card
 entrances disabled. Full Window opens all 84 shelves. Both website embeds set `inherit_pointer_light=true`,

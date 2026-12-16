@@ -14,7 +14,6 @@ const ROW_ASPECT: f64 = 0.875; // 875-high artboard per 1000-wide cell
 
 #[pax]
 pub struct AcrosticGlyph {
-    pub slot: usize,
     pub elements: Vec<PathElement>,
 }
 
@@ -59,14 +58,12 @@ impl Acrostic {
         let alphabet = crate::hero_outlines::acrostic_glyphs();
         self.glyphs.set(
             TAPE.chars()
-                .enumerate()
-                .map(|(slot, letter)| {
+                .map(|letter| {
                     let (_, elements) = alphabet
                         .iter()
                         .find(|g| g.0 == letter)
                         .expect("the baked alphabet must cover the acrostic tape");
                     AcrosticGlyph {
-                        slot,
                         elements: elements.clone(),
                     }
                 })
@@ -247,6 +244,12 @@ impl AcrosticRow {
     pub fn position(slot: usize, phase: f64) -> f64 {
         // Recycle only in the clipped overscan, never at a visible cell boundary.
         wrap(slot as f64 + phase + 1.0) - 1.0
+    }
+
+    pub fn strip_position(strip: usize, phase: f64) -> f64 {
+        // At wrap the entire five-letter strip jumps from x=15 to x=-5.
+        // Even the widest field has only twelve columns.
+        wrap((strip + 1) as f64 * 5.0 + phase) - 5.0
     }
 
     pub fn ink(light: f64, light_mode: bool, hue: usize) -> Color {
@@ -499,6 +502,20 @@ mod tests {
         assert_eq!(ease(-1.0), 0.0);
         assert_eq!(ease(1.0), 1.0);
         assert_eq!(TAPE.len() * 4, 80);
+    }
+
+    #[test]
+    fn strips_keep_each_visible_letter_in_place_through_both_wraps() {
+        for step in -400..=400 {
+            let phase = step as f64 / 20.;
+            for slot in 0..TAPE.len() {
+                let single = AcrosticRow::position(slot, phase);
+                let strip = AcrosticRow::strip_position(slot / 5, phase) + (slot % 5) as f64;
+                if (-1.0..12.).contains(&single) || (-1.0..12.).contains(&strip) {
+                    assert!((single - strip).abs() < 1e-8);
+                }
+            }
+        }
     }
 
     #[test]

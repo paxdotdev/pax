@@ -459,6 +459,8 @@ node. Set width and height for the area the image should occupy.
 Images load asynchronously on most targets. Linux currently decodes local
 canvas images on its UI thread, so large files can stall the interface.
 Use appropriately sized assets even when their display bounds are small.
+On the Web, Pax releases temporary canvas storage after reading an image's
+pixels. The decoded pixels can still occupy memory while the image is in use.
 On WebGPU, a decoded image stays eligible for drawing if its tile cannot
 record the first paint. A later draw can use the decoded pixels.
 

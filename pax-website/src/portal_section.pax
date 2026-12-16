@@ -97,36 +97,41 @@
                         }>
                         ///@reader.ignore
                         if self.accent == 3 {
-                            <Mask x=50% y=50% width=260px height=130px _raycastable=false opacity={(self.reveal * 100)%}>
-                                <Group x=50% y=50% width=0px height=0px _raycastable=false>
-                                    <Path _raycastable=false x={(PortalSection::orbit_x(self.orbit))px} y={(PortalSection::orbit_y(self.orbit))px}
-                                        width=21px height=21px anchor=50% fill={SiteTheme::ink(self.light_mode)}
-                                        stroke={paint: rgb(255,83,167), width: 2.5px, join: StrokeJoin::Round}
-                                        elements=[PathElement::Point(50%,0%),PathElement::Line,PathElement::Point(64%,34%),
-                                            PathElement::Line,PathElement::Point(100%,38%),PathElement::Line,PathElement::Point(72%,62%),
-                                            PathElement::Line,PathElement::Point(80%,100%),PathElement::Line,PathElement::Point(50%,79%),
-                                            PathElement::Line,PathElement::Point(20%,100%),PathElement::Line,PathElement::Point(28%,62%),
-                                            PathElement::Line,PathElement::Point(0%,38%),PathElement::Line,PathElement::Point(36%,34%),PathElement::Close]/>
-                                    for i in 0..30 {
-                                        <Ellipse _raycastable=false x={(PortalSection::orbit_x(self.orbit - 0.05 * i))px} y={(PortalSection::orbit_y(self.orbit - 0.05 * i))px}
-                                            anchor=50% width={(6 - i * 0.15)px} height={(6 - i * 0.15)px}
-                                            opacity={(100 - i * 3)%} fill=rgb(255,83,167)/>
-                                    }
-                                </Group>
-                                // Cut the right half of the pill out of the orbit. Opposite winding
-                                // keeps the star and each trailing dot in front on the left.
-                                <Path x=50% y=50% width=177.1px height=50.6px fill=WHITE _raycastable=false
-                                    elements={[
-                                        PathElement::Point(-50%,-100%), PathElement::Line, PathElement::Point(150%,-100%),
-                                        PathElement::Line, PathElement::Point(150%,200%), PathElement::Line,
-                                        PathElement::Point(-50%,200%), PathElement::Close,
-                                        PathElement::Point(50%,0%), PathElement::Line, PathElement::Point(50%,100%),
-                                        PathElement::Line, PathElement::Point(100% - 25.3px,100%),
-                                        PathElement::Cubic(100% - 11.33px,100%,100%,100% - 11.33px), PathElement::Point(100%,50%),
-                                        PathElement::Cubic(100%,11.33px,100% - 11.33px,0%), PathElement::Point(100% - 25.3px,0%),
-                                        PathElement::Close
-                                    ]}/>
-                            </Mask>
+                            if self.gpu {
+                                <PortalComet x=50% y=50% width=260px height=130px _raycastable=false
+                                    angle={self.orbit} light_mode={self.light_mode} opacity={(self.reveal * 100)%}/>
+                            } else {
+                                <Mask x=50% y=50% width=260px height=130px _raycastable=false opacity={(self.reveal * 100)%}>
+                                    <Group x=50% y=50% width=0px height=0px _raycastable=false>
+                                        <Path _raycastable=false x={(PortalSection::orbit_x(self.orbit))px} y={(PortalSection::orbit_y(self.orbit))px}
+                                            width=21px height=21px anchor=50% fill={SiteTheme::ink(self.light_mode)}
+                                            stroke={paint: rgb(255,83,167), width: 2.5px, join: StrokeJoin::Round}
+                                            elements=[PathElement::Point(50%,0%),PathElement::Line,PathElement::Point(64%,34%),
+                                                PathElement::Line,PathElement::Point(100%,38%),PathElement::Line,PathElement::Point(72%,62%),
+                                                PathElement::Line,PathElement::Point(80%,100%),PathElement::Line,PathElement::Point(50%,79%),
+                                                PathElement::Line,PathElement::Point(20%,100%),PathElement::Line,PathElement::Point(28%,62%),
+                                                PathElement::Line,PathElement::Point(0%,38%),PathElement::Line,PathElement::Point(36%,34%),PathElement::Close]/>
+                                        for i in 0..30 {
+                                            <Ellipse _raycastable=false x={(PortalSection::orbit_x(self.orbit - 0.05 * i))px} y={(PortalSection::orbit_y(self.orbit - 0.05 * i))px}
+                                                anchor=50% width={(6 - i * 0.15)px} height={(6 - i * 0.15)px}
+                                                opacity={(100 - i * 3)%} fill=rgb(255,83,167)/>
+                                        }
+                                    </Group>
+                                    // Cut the right half of the pill out of the orbit. Opposite winding
+                                    // keeps the star and each trailing dot in front on the left.
+                                    <Path x=50% y=50% width=177.1px height=50.6px fill=WHITE _raycastable=false
+                                        elements={[
+                                            PathElement::Point(-50%,-100%), PathElement::Line, PathElement::Point(150%,-100%),
+                                            PathElement::Line, PathElement::Point(150%,200%), PathElement::Line,
+                                            PathElement::Point(-50%,200%), PathElement::Close,
+                                            PathElement::Point(50%,0%), PathElement::Line, PathElement::Point(50%,100%),
+                                            PathElement::Line, PathElement::Point(100% - 25.3px,100%),
+                                            PathElement::Cubic(100% - 11.33px,100%,100%,100% - 11.33px), PathElement::Point(100%,50%),
+                                            PathElement::Cubic(100%,11.33px,100% - 11.33px,0%), PathElement::Point(100% - 25.3px,0%),
+                                            PathElement::Close
+                                        ]}/>
+                                </Mask>
+                            }
                         }
                     </WaveAction>
                     ///@reader.ignore

@@ -106,11 +106,13 @@ function removeFront(front: DisplayedTile) {
 
 // Each lease has its own drawing buffer. The DOM canvas can be reassigned
 // while an earlier bitmap request still reads its original private source.
-function releaseDrawingBuffer(source: OffscreenCanvas) {
+function releaseDrawingBuffer(source: OffscreenCanvas): boolean {
     const context = source.getContext('webgpu');
     if (context && 'unconfigure' in context && typeof context.unconfigure === 'function') {
         context.unconfigure();
+        return true;
     }
+    return false;
 }
 
 // On Chrome a resolved bitmap is independent of the GPU source. Count every
@@ -152,7 +154,13 @@ function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, d
     canvas.addEventListener('pax-surface-released', event => {
         if (event.target !== canvas || canvas.dataset.paxSurfaceOwners !== '0'
             || privateSources.get(source) !== 'detached') return;
-        releaseDrawingBuffer(source);
+        if (!releaseDrawingBuffer(source)) return;
+        privateSources.delete(source);
+        if (canvas.dataset.paxBitmapFront === 'recycle') {
+            // BrowserCanvasLease takes this once, before configuring the next
+            // surface. Only the unconfigured source follows the pooled slot.
+            (canvas as HTMLCanvasElement & {paxReusableSource?: OffscreenCanvas}).paxReusableSource = source;
+        }
     }, {once: true});
 }
 
@@ -464,7 +472,8 @@ export class WebPresentation {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
         this.retireBitmapSources = chassis.retire_bitmap_sources?.() === true;
-        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : '');
+        const recycle = this.canvasSnapshots && chassis.reuse_canvas_sources?.();
+        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : recycle ? 'recycle' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         // Context loss does not bubble. Detached snapshots are checked before publication.
         if (this.canvasSnapshots) root.addEventListener('contextlost', this.snapshotLost, true);

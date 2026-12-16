@@ -3,6 +3,7 @@ use crate::{
     steerable_section::{ease, Prompt, TRAVEL_MS},
     PromptBubble, SelectionBox, SiteTheme, WaveAction,
 };
+use crate::portal_comet::PortalComet;
 use glass_bricks::{GlassBricks, RoamingLight};
 use pax_kit::*;
 use std::f64::consts::TAU;

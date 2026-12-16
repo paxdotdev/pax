@@ -1,6 +1,7 @@
 use pax_kit::pax_engine::pax_runtime::{
     BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
 };
+use crate::SiteTheme;
 use pax_kit::*;
 use std::rc::Rc;
 
@@ -14,7 +15,8 @@ pub struct BookSpread {
     pub pose: Property<BookPose>,
     pub page: Property<BookPageSize>,
     pub library_visible: Property<bool>,
-    pub spines: Property<Vec<ShelfColumn>>,
+    pub spines: Property<Vec<usize>>,
+    pub window_frame: Property<f64>,
 }
 
 #[pax]
@@ -23,7 +25,6 @@ pub struct BookLeaf {
     pub left: Property<bool>,
     pub show_print: Property<bool>,
     pub page: Property<BookPageSize>,
-    pub show_paper: Property<bool>,
     pub light_mode: Property<bool>,
 }
 
@@ -33,14 +34,7 @@ pub struct BookFoil {
     pub fill: Property<Vec<Fill>>,
 }
 
-#[pax]
-#[file("../pax-film/src/book_spine.pax")]
-pub struct BookSpine {
-    pub numeral: Property<String>,
-}
-
-// Solid inputs skip subtree capture, so the spines keep their native text.
-// Only the rear pass is occluded by the moving book.
+// Solid inputs skip subtree capture. Only the rear pass is occluded by the book.
 #[pax]
 #[primitive("pax_website::book_spread::LibraryLightInstance")]
 pub struct LibraryLight {
@@ -54,7 +48,10 @@ static LIBRARY_LIGHT: ShaderProgram = ShaderProgram {
     label: "LibraryLight",
     passes: &[ShaderPass {
         label: "Window light",
-        source: include_str!("../../pax-film/src/book_light.wgsl"),
+        source: concat!(
+            "const warm_window = false; const light_divisor = 2.0;\n",
+            include_str!("../../pax-film/src/book_light.wgsl"),
+        ),
         parameters: &[
             ShaderParameter {
                 name: "seconds",
@@ -74,7 +71,7 @@ static LIBRARY_LIGHT: ShaderProgram = ShaderProgram {
             },
         ],
         inputs: [ShaderInput::SolidColor([0; 4]); 2],
-        downsample: 1,
+        downsample: 2,
     }],
 };
 
@@ -134,7 +131,9 @@ impl InstanceNode for LibraryLightInstance {
 
 #[pax]
 #[file("book_stamp.pax")]
-pub struct BookStamp {}
+pub struct BookStamp {
+    pub light_mode: Property<bool>,
+}
 
 #[pax]
 #[derive(PartialEq)]
@@ -148,14 +147,6 @@ pub struct BookPageSize {
     pub shelf_scale: f64,
     pub window_x: f64,
     pub window_y: f64,
-}
-
-#[pax]
-#[derive(PartialEq)]
-pub struct ShelfColumn {
-    pub x: f64,
-    pub upper: String,
-    pub lower: String,
 }
 
 #[pax]
@@ -185,12 +176,7 @@ const VOLUMES_PER_ROW: usize = 23;
 const BOARD: f64 = 4.;
 const HALF_GUTTER: f64 = 5.;
 
-// Number the full library before cropping, so a resize never renumbers a spine.
-fn volume_number(n: usize) -> String {
-    const TENS: [&str; 5] = ["", "X", "XX", "XXX", "XL"];
-    const UNITS: [&str; 10] = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX"];
-    format!("{}{}", TENS[n / 10], UNITS[n % 10])
-}
+const OPEN_END: f64 = 104.;
 
 struct SpreadSize {
     page_width: f64,
@@ -256,16 +242,12 @@ impl SpreadSize {
         self.library_scale() * SPINE_HEIGHT / self.page_height.max(1.)
     }
 
-    fn visible_columns(&self) -> Vec<ShelfColumn> {
+    fn visible_columns(&self) -> Vec<usize> {
         let half_width = self.section_width / (2. * self.library_scale());
         (0..VOLUMES_PER_ROW)
-            .filter_map(|i| {
+            .filter(|&i| {
                 let center = (i as f64 - (VOLUMES_PER_ROW / 2) as f64) * SPINE_PITCH;
-                (center.abs() < half_width + SPINE_PITCH / 2.).then(|| ShelfColumn {
-                    x: 960. + center - SPINE_WIDTH / 2.,
-                    upper: volume_number(i + 1),
-                    lower: volume_number(i + 1 + VOLUMES_PER_ROW),
-                })
+                center.abs() < half_width + SPINE_PITCH / 2.
             })
             .collect()
     }
@@ -291,10 +273,11 @@ impl SpreadSize {
     }
 
     fn scroll_progress(&self, top: f64, section_height: f64) -> f64 {
-        let start = 0.58 * self.viewport_height - self.shelf_center();
-        let finish = 0.52 * self.viewport_height
-            - self.reading_top(section_height)
-            - self.reading_height / 2.;
+        // Finish as the lower edge enters, leaving room for the gutter
+        // even on a short phone where the pages stack vertically.
+        let center = 0.59 * self.viewport_height;
+        let start = center - self.shelf_center();
+        let finish = center - self.reading_top(section_height) - self.reading_height / 2.;
         ((start - top) / (start - finish).max(1.)).clamp(0., 1.)
     }
 
@@ -368,6 +351,14 @@ impl BookSpread {
 }
 
 impl BookSpread {
+    // The moving volume has cleared the beam by frame 36. Ease the air
+    // to rest before the pages turn so the rear texture can be reused.
+    fn window_frame(progress: f64) -> f64 {
+        let frame = progress * OPEN_END;
+        let settle = (frame - 36.).clamp(0., 10.);
+        frame.min(36.) + settle * (1. - settle / 20.)
+    }
+
     // A warm tile can already contain the resting shelf before any of it is
     // visible, especially in short windows. Give it the same light as the
     // first visible frame, then stop when the section has passed above us.
@@ -428,6 +419,13 @@ impl BookSpread {
             self.animate.local(),
             "book scroll playhead",
         );
+        let light = playhead.clone();
+        self.window_frame
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || Self::window_frame(light.get()),
+                &[playhead.untyped()],
+                PartialEq::eq,
+            ));
 
         let bounds = ctx.bounds_self.clone();
         let viewport = ctx.viewport.clone();
@@ -489,16 +487,17 @@ impl BookPose {
         };
         // The live spread must be at its final document position on the
         // first flat frame. Only the film needs a hold after the turn.
-        const OPEN_END: f64 = 104.;
         let frame = progress * OPEN_END;
         let draw = ease((frame - 7.) / 39.);
-        let open_start = 62.;
+        // Begin opening at the end of the lift. The extra travel for the
+        // turn reduces angular steps near the edge-on pose in both directions.
+        let open_start = 46.;
         let open = ease((frame - open_start) / (OPEN_END - open_start));
         let yaw = (180. - 55. * ease((frame - 9.) / 36.)) * (1. - open);
         let fold = 90. * (1. - open);
-        let wrist = ease((frame - 6.) / 15.) * (1. - ease((frame - 21.) / 27.));
+        let wrist = ease((frame - 6.) / 15.) * (1. - ease((frame - 21.) / (open_start - 21.)));
         let roll = if size.portrait {
-            90. * ease((frame - 10.) / 46.) - 4. * wrist
+            90. * ease((frame - 10.) / (open_start - 10.)) - 4. * wrist
         } else {
             -4. * wrist
         };
@@ -562,7 +561,7 @@ impl BookPose {
             reading_top - BookSpread::opening_gap(size.section_width, size.viewport_height);
         let clear = ease((frame - 7.) / (open_start - 7.));
         let top_limit = shelf_top + (copy_bottom + 0.04 * size.viewport_height - shelf_top) * clear;
-        // Leave at least 2% below the cover once it has left the shelf.
+        // Keep the fore-edge in view once the cover has left the shelf.
         // A very wide or short viewport can start with a taller binding.
         let half_height = (0.40 * size.viewport_height).max(0.5 * size.reading_height);
         let overhang = (shelf_y - shelf_top - half_height).max(0.) * (1. - draw);
@@ -624,6 +623,24 @@ mod tests {
     }
 
     #[test]
+    fn dust_stops_after_the_lift_and_retraces_on_return() {
+        for frame in [0., 7., 8., 21., 28., 36.] {
+            assert!((BookSpread::window_frame(frame / OPEN_END) - frame).abs() < 1e-8);
+        }
+        let at = |step: usize| BookSpread::window_frame(step as f64 / 1040.);
+        let mut last = at(0);
+        for step in 1..=1040 {
+            let frame = at(step);
+            assert!((0.0..=0.1000001).contains(&(frame - last)));
+            if step >= 460 {
+                assert_eq!(frame, 41.);
+            }
+            last = frame;
+        }
+        assert_eq!(LIBRARY_LIGHT.passes[0].downsample, 2);
+    }
+
+    #[test]
     fn the_library_crops_about_xii_and_stays_mounted_on_reversal() {
         let mut last_count = 0;
         for width in [320., 390., 844., 1280., 1800., 2560.] {
@@ -631,9 +648,8 @@ mod tests {
             let scale = size.library_scale();
             let columns = size.visible_columns();
             assert!(scale * 1920. >= width);
-            assert!((columns[0].x - 960.) * scale <= -width / 2. + 1.);
-            assert_eq!(columns[columns.len() / 2].upper, "XII");
-            assert_eq!(columns[columns.len() / 2].lower, "XXXV");
+            assert!((columns[0] as f64 * 84. - 966.) * scale <= -width / 2.);
+            assert_eq!(columns[columns.len() / 2], 11);
             assert!(columns.len() >= last_count);
             last_count = columns.len();
             if width < 900. {
@@ -646,11 +662,14 @@ mod tests {
         let (clip, light) = book.split_once("if self.library_visible").unwrap();
         assert!(clip.contains("BookSpread::foreground_z"));
         assert!(light.contains("foreground=true"));
-        assert!(book.contains("numeral=\"XII\"") && !book.contains("if self.pose.yaw"));
+        assert!(book.contains("book-xii.png") && !book.contains("if self.pose.yaw"));
         assert!(book.contains("slot(0)") && book.contains("slot(1)"));
         assert!(shelf.contains("in self.spines"));
-        assert!(!shelf.contains("<BookSpine"));
-        assert!(shelf.contains("{column.upper}") && shelf.contains("{column.lower}"));
+        assert!(shelf.contains("if column != 11"));
+        assert_eq!(shelf.matches("book-numerals.png").count(), 1);
+        assert!(shelf.contains("<Rectangle class=\"lower_binding\""));
+        assert_eq!(shelf.matches("<Image class=\"binding\"").count(), 1);
+        assert!(!template.contains("<Text"));
         assert_eq!(template.matches("if self.library_visible").count(), 2);
     }
 
@@ -658,12 +677,9 @@ mod tests {
     fn the_same_volumes_line_up_with_the_bindings_at_every_crop() {
         let full = SpreadSize::new(1920., 1000.).visible_columns();
         assert_eq!(full.len(), 23);
-        assert_eq!((&*full[0].upper, &*full[0].lower), ("I", "XXIV"));
-        assert_eq!((&*full[22].upper, &*full[22].lower), ("XXIII", "XLVI"));
-        assert_eq!(full[16].lower, "XL");
-        for (i, column) in full.iter().enumerate() {
-            let center = column.x + SPINE_WIDTH / 2.;
-            assert_eq!(center, -6. + 84. * i as f64 + 42.);
+        for &column in &full {
+            let center = 960. + (column as f64 - 11.) * SPINE_PITCH;
+            assert_eq!(center, -6. + 84. * column as f64 + 42.);
         }
         let phone = SpreadSize::new(390., 844.).visible_columns();
         let start = (full.len() - phone.len()) / 2;
@@ -690,8 +706,8 @@ mod tests {
             let reading_y = reading_top + size.reading_height / 2.;
             let section = reading_top + size.reading_height + BookSpread::reading_margin(width);
             assert!((size.reading_top(section) - reading_top).abs() < 1e-8);
-            assert!(size.scroll_progress(0.58 * height - size.shelf_center(), section) < 1e-8);
-            assert!(size.scroll_progress(0.52 * height - reading_y, section) > 1. - 1e-8);
+            assert!(size.scroll_progress(0.59 * height - size.shelf_center(), section) < 1e-8);
+            assert!(size.scroll_progress(0.59 * height - reading_y, section) > 1. - 1e-8);
             let stock = size.binding_depth() - BOARD;
             let shelf_y = size.shelf_center();
             for step in 0..=100 {
@@ -780,8 +796,8 @@ mod tests {
                     assert!(top > copy_bottom, "{width}×{height}, step {step}");
                 }
                 if pose.frame >= 46. {
-                    let start = 0.58 * height - shelf_y;
-                    let finish = 0.52 * height - reading_y;
+                    let start = 0.59 * height - shelf_y;
+                    let finish = 0.59 * height - reading_y;
                     let section_top = start + (finish - start) * step as f64 / 100.;
                     assert!(
                         bottom + section_top <= height,

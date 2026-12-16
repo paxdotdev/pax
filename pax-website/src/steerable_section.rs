@@ -81,15 +81,6 @@ impl Edit {
         Prompt(self.prompt()).apply_ms()
     }
 
-    fn destination(self) -> Option<&'static str> {
-        match self {
-            Self::Skin => Some("#skin_composer"),
-            Self::Subtitle => Some("#subtitle_composer"),
-            Self::Picker => Some("#picker_composer"),
-            _ => None,
-        }
-    }
-
     // Manrope SemiBold advances at 18.2px, plus the two bubble insets.
     fn bubble_width(self) -> f64 {
         match self {
@@ -142,7 +133,6 @@ pub(crate) fn ease(t: f64) -> f64 {
 }
 
 #[pax]
-#[has_helpers]
 #[file("steerable_section.pax")]
 pub struct SteerableSection {
     pub light_mode: Property<bool>,
@@ -158,9 +148,6 @@ pub struct SteerableSection {
     pub subtitle: Property<bool>,
     pub picker: Property<bool>,
     pub picker_open: Property<bool>,
-    pub title_width: Property<f64>,
-    pub title_height: Property<f64>,
-    pub grown_width: Property<f64>,
     pub grown_height: Property<f64>,
     pub title_selected: Property<bool>,
     pub canvas_selected: Property<bool>,
@@ -170,9 +157,6 @@ pub struct SteerableSection {
     pub send_time: Property<f64>,
     pub bubble_width: Property<f64>,
     pub bubble_opacity: Property<f64>,
-    pub panel_opacity: Property<f64>,
-    #[pax(rust)]
-    destination: Option<&'static str>,
     pub count: Property<usize>,
     pub mode: Property<usize>,
     pub enlargement: Property<f64>,
@@ -185,24 +169,6 @@ pub struct SteerableSection {
     elapsed: f64,
     #[pax(rust)]
     last: f64,
-}
-
-#[helpers]
-impl SteerableSection {
-    pub fn row_sizes(grown_height: f64, compact: bool) -> Vec<Option<Size>> {
-        let composer = if compact { 116.0 } else { 0.0 };
-        vec![Some(Size::Pixels((composer + 8.0 + grown_height).into()))]
-    }
-
-    pub fn composer_width(width: f64, ideal: f64) -> f64 {
-        let column = if width < 760.0 {
-            width - 48.0
-        } else {
-            width * 0.88
-        };
-        let left = if width < 760.0 { 0.0 } else { 372.0 };
-        ideal.min(column - left - 8.0).max(0.0)
-    }
 }
 
 impl SteerableSection {
@@ -226,54 +192,6 @@ impl SteerableSection {
 
     pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
         self.visible = event.current.is_in_viewport();
-    }
-
-    fn move_composer(
-        &mut self,
-        ctx: &NodeContext,
-        edit: Edit,
-        still: bool,
-    ) -> Result<(), NodeError> {
-        let target = edit.destination();
-        if self.destination == target {
-            return Ok(());
-        }
-        let root = ctx.app_root()?;
-        let panel = root.query("#steerable_composer").one()?;
-        let travel = panel.animated(
-            Duration::Milliseconds(TRAVEL_MS.into()),
-            EasingCurve::InOutQuad,
-        );
-        match target {
-            Some(id) => {
-                let host = root.query(id).one()?;
-                if still {
-                    panel.move_to_append_child(&host)?;
-                } else {
-                    travel.move_to_append_child(&host)?;
-                }
-            }
-            None => travel.move_to_home()?,
-        }
-        self.destination = target;
-        Ok(())
-    }
-
-    fn compose(&mut self, ctx: &NodeContext, edit: Edit, within: f64, still: bool) {
-        // Hosts can still be mounting on the first frame of reduced motion.
-        if self.move_composer(ctx, edit, still).is_err() || edit == Edit::Type {
-            self.panel_opacity.set_if_neq(0.0);
-            return;
-        }
-        self.panel_opacity.set_if_neq(if still {
-            1.0
-        } else {
-            ease((self.elapsed - TYPE_MS) / 240.0)
-        });
-        Prompt(edit.prompt()).compose(within, &self.message, &self.send_time);
-        self.bubble_width.set_if_neq(edit.bubble_width());
-        self.bubble_opacity
-            .set_if_neq(ease((edit.duration() - within) / 190.0));
     }
 
     pub fn update(&mut self, ctx: &NodeContext) {
@@ -316,7 +234,10 @@ impl SteerableSection {
             .set_if_neq(edit == Edit::Subtitle && applied);
         self.picker_selected
             .set_if_neq(edit == Edit::Picker && applied);
-        self.compose(ctx, edit, within, still);
+        Prompt(edit.prompt()).compose(within, &self.message, &self.send_time);
+        self.bubble_width.set_if_neq(edit.bubble_width());
+        self.bubble_opacity
+            .set_if_neq(ease((edit.duration() - within) / 190.0));
 
         if reset && self.skin.get() {
             self.restore_tint();
@@ -373,7 +294,6 @@ pub struct SelectionBox {}
 pub struct PromptBubble {
     pub message: Property<String>,
     pub light_mode: Property<bool>,
-    pub still: Property<bool>,
     pub send_time: Property<f64>,
     pub bubble_width: Property<f64>,
     pub bubble_opacity: Property<f64>,
@@ -460,7 +380,6 @@ pub struct SteerableTitle {
     pub face_transform: Property<Transform2D>,
     pub box_width: Property<f64>,
     pub box_height: Property<f64>,
-    pub grown_width: Property<f64>,
     pub grown_height: Property<f64>,
     pub wrap_origin: Property<f64>,
     pub mode: Property<usize>,
@@ -518,16 +437,9 @@ impl SteerableTitle {
         } else {
             self.advances.last().copied().unwrap_or(1.0)
         };
-        // Apply the display scale after fitting so it also reaches narrow columns.
-        // Reserve space for the adjacent composer at full enlargement.
-        let type_width = if compact {
-            available
-        } else {
-            (available - 268.0).max(1.0)
-        };
-        let grown_font = ((if compact { 42.0_f64 } else { 58.0_f64 }) * (1.0 + TITLE_GROWTH))
-            .min(type_width / ems)
-            * TITLE_SCALE;
+        // The full heading can use the column, including the space the field once occupied.
+        let max_font = if compact { 42.0 } else { 58.0 };
+        let grown_font = (max_font * (1.0 + TITLE_GROWTH) * TITLE_SCALE).min(available / ems);
         let base_font = grown_font / (1.0 + TITLE_GROWTH);
         let font = base_font * (1.0 + self.enlargement.get());
         // Keep the copy fixed even before the second line has been typed.
@@ -553,9 +465,6 @@ impl SteerableTitle {
             })
             .fold(0.0, f64::max);
         self.font_px.set_if_neq(font);
-        // Keep the same prompt measure during growth and reset so a sent
-        // message does not change line breaks as it follows the title.
-        self.grown_width.set_if_neq(18.0 + width * grown_font);
         self.box_width.set_if_neq(18.0 + width * font);
         self.box_height.set_if_neq(
             (TITLE_LINE_BOX

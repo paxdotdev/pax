@@ -12,9 +12,6 @@
                 <GlassAction light_mode={self.light_mode} width=100% height=100% label="Get Started" url="https://docs.pax.dev/getting-started/" primary=true/>
                 <GlassAction light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
             </Stacker>
-            ///@reader.ignore
-            <FrameworkSection light_mode={self.light_mode} width=100% height={(self.oscilloscope_height)px}
-                content_height=bind:self.oscilloscope_height/>
         </Stacker>
         <Group id=footer_panel width=100% autosize=true>
             <Rectangle class="footer_column site_rule" height=1px layout_role=LayoutRole::Breakout/>

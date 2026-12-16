@@ -1573,7 +1573,7 @@ impl<'w> RenderBackend<'w> {
             Rc::clone(&context),
             config,
         )?;
-        backend.browser_canvas = Some(lease);
+        backend.browser_canvas = Some(lease.configured());
         Ok((backend, context))
     }
 

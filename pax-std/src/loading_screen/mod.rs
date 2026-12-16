@@ -7,10 +7,11 @@ use pax_engine::*;
 
 /// A still Pax logo and an unlabeled progress bar on a black background.
 ///
-/// Requires a loading scope supplying `@loading`. The first 67% of the bar
-/// reports decoded download progress. With an unknown download size, or during
-/// preparation, the same fill advances monotonically toward a reserved limit;
-/// this is visual activity, not a measured initialization percentage.
+/// Requires a loading scope supplying `@loading`. The first 15% is reserved
+/// for the built-in Web page's static preview. Decoded download progress
+/// advances the fill from 15% to 67%. When the download size is unknown
+/// or the application is preparing, the fill advances to show activity
+/// and leaves room for the next phase.
 /// A 250 ms exit transition fills the remaining bar while fading the screen
 /// over the prepared application. Retrying starts a new progress cycle.
 /// Failure/cancellation offers retry only when supported.
@@ -73,12 +74,15 @@ struct LoadingBarProgress {
 
 impl LoadingBarProgress {
     fn advance(&mut self, state: &LoadingState, millis: u64) -> f64 {
+        // Match the maximum fill in the compiler's default-loader.html. A
+        // cached bootstrap can hand off early without delaying the download.
+        const BOOTSTRAP: f64 = 0.15;
         const DOWNLOAD_SHARE: f64 = 0.67;
         const ACTIVITY_HEADROOM: f64 = 0.05;
         if self.phase != Some(state.phase) {
             self.phase_started_ms = millis;
             if state.phase == LoadingPhase::Downloading {
-                self.fraction = 0.0;
+                self.fraction = BOOTSTRAP;
             }
             self.phase = Some(state.phase);
         }
@@ -88,8 +92,8 @@ impl LoadingBarProgress {
             LoadingPhase::Downloading => state
                 .download
                 .fraction()
-                .map(|fraction| DOWNLOAD_SHARE * fraction)
-                .unwrap_or((DOWNLOAD_SHARE - ACTIVITY_HEADROOM) * activity),
+                .map(|fraction| BOOTSTRAP + (DOWNLOAD_SHARE - BOOTSTRAP) * fraction)
+                .unwrap_or(BOOTSTRAP + (DOWNLOAD_SHARE - BOOTSTRAP - ACTIVITY_HEADROOM) * activity),
             LoadingPhase::Preparing => {
                 DOWNLOAD_SHARE + (1.0 - ACTIVITY_HEADROOM - DOWNLOAD_SHARE) * activity
             }
@@ -112,8 +116,9 @@ mod tests {
         let mut bar = LoadingBarProgress::default();
         let mut state = LoadingState::default();
         state.download.total_bytes = Some(100);
+        assert_eq!(bar.advance(&state, 0), 0.15);
         state.download.received_bytes = 50;
-        assert_eq!(bar.advance(&state, 0), 0.335);
+        assert!((bar.advance(&state, 0) - 0.41).abs() < f64::EPSILON);
         state.download.received_bytes = 100;
         assert_eq!(bar.advance(&state, 100), 0.67);
         state.phase = LoadingPhase::Preparing;
@@ -128,15 +133,17 @@ mod tests {
             state.phase = phase;
             assert_eq!(bar.advance(&state, 700000), previous);
         }
+        state.phase = LoadingPhase::Active;
+        assert_eq!(bar.advance(&state, 700250), 1.0);
     }
 
     #[test]
     fn unknown_download_never_recedes_when_a_total_arrives_and_retry_resets() {
         let mut bar = LoadingBarProgress::default();
         let mut state = LoadingState::default();
-        assert_eq!(bar.advance(&state, 0), 0.0);
+        assert_eq!(bar.advance(&state, 0), 0.15);
         let activity = bar.advance(&state, 3000);
-        assert!(activity > 0.0 && activity < 0.67);
+        assert!(activity > 0.15 && activity < 0.67);
         state.download.total_bytes = Some(100);
         state.download.received_bytes = 1;
         assert_eq!(bar.advance(&state, 3001), activity);
@@ -144,6 +151,6 @@ mod tests {
         assert_eq!(bar.advance(&state, 9000), activity);
         state.phase = LoadingPhase::Downloading;
         state.download.received_bytes = 0;
-        assert_eq!(bar.advance(&state, 10000), 0.0);
+        assert_eq!(bar.advance(&state, 10000), 0.15);
     }
 }

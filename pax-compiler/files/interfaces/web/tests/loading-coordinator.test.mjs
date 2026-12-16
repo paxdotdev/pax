@@ -10,7 +10,7 @@ const source = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8
     .replace("import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href)", 'getSplit()');
 const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false} = {}) {
+function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false, preview, loaderReady = true} = {}) {
     const jobs = new Map(), phases = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
@@ -19,7 +19,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     const timers = new Map();
     const controller = new AbortController();
     const exitedLoaders = new Set();
-    const makeLoader = () => ({id: loaders, closed: Promise.resolve(), publish() { return !exitedLoaders.has(this.id); },
+    const makeLoader = () => ({id: loaders, closed: Promise.resolve(), publish() { return loaderReady && !exitedLoaders.has(this.id); },
         finishLoaderExit() {
             assert.equal(elements[2].hidden, true);
             assert.equal(exitedLoaders.has(this.id), false);
@@ -47,7 +47,10 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             let released = false; return () => { if (!released) { released = true; retired++; } };
         }}),
     });
-    const pending = module.exports.startLoadingApplication({element: {appendChild() {}}, cartridgeUrl: '/app', signal: controller.signal,
+    const pending = module.exports.startLoadingApplication({element: {appendChild() {}, querySelector(selector) {
+        assert.equal(selector, ':scope > [data-pax-default-loader]');
+        return preview;
+    }}, cartridgeUrl: '/app', signal: controller.signal,
         startupData: new Uint8Array([7]), loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
         if (options.loader) {
             assert.equal(elements[2].hidden, false, 'loader preparation needs a slot that participates in layout');
@@ -76,6 +79,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
     }}));
     return {pending, controller, phases, applications, exitedLoaders, request(value) { action = value; },
         loaderHidden: () => elements[2].hidden,
+        publishLoader() { loaderReady = true; },
         exitDeadlines, setHidden(value) { hidden = value; },
         setNearby(value) { nearby = value; },
         async advance(ms) {
@@ -88,6 +92,22 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         async frame() { const callbacks = [...jobs.values()]; jobs.clear(); for (const callback of callbacks) { callback(); await flush(); } },
     };
 }
+
+test('the static preview stays until the loader publishes and is retired once', async () => {
+    let removed = 0;
+    const h = harness({loaderReady: false, preview: {remove() { removed++; }}});
+    await flush();
+    await h.frame();
+    assert.equal(removed, 0);
+    assert.deepEqual(h.phases, []);
+    h.publishLoader();
+    await h.frame();
+    assert.equal(removed, 1);
+    assert.ok(h.phases.includes('downloading'));
+    for (let i = 0; i < 5; i++) await h.frame();
+    await h.pending;
+    assert.equal(removed, 1);
+});
 
 test('a cancel queued at mount completion reaches cancelled, then retries without publishing the retired app', async () => {
     const h = harness({cancelOnFirstMount: true});

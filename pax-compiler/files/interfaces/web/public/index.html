@@ -23,6 +23,14 @@
         </div>
         <script src="pax-interface-web.js" ></script>
         <script>
+            function reportPaxStartupFailure(message, error) {
+                const preview = document.querySelector("#mount > [data-pax-default-loader]");
+                if (preview) {
+                    preview.setAttribute("aria-label", "Unable to load application");
+                    preview.lastElementChild.replaceWith("Unable to load application. Reload to try again.");
+                }
+                console.error(message, error);
+            }
             if (window.Pax && typeof window.Pax.init_web === 'function') {
                 const cartridgeUrl = new URL("pax-cartridge", document.baseURI);
                 const lifetime = new AbortController();
@@ -33,11 +41,11 @@
                     .then(app => { window.paxApp = app; })
                     .catch(error => {
                         if (!lifetime.signal.aborted || error !== lifetime.signal.reason) {
-                            console.error("Pax initialization failed", error);
+                            reportPaxStartupFailure("Pax initialization failed", error);
                         }
                     });
             } else {
-                console.error("Pax cartridge failed to load or was malformed.");
+                reportPaxStartupFailure("Pax cartridge failed to load or was malformed.");
             }
         </script>
     </body>

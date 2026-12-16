@@ -70,6 +70,9 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
     };
     try {
         while (!loader.publish()) { await waitFrame(); options.signal?.throwIfAborted(); }
+        // Keep the HTML preview through renderer setup, including any frames
+        // spent waiting for the loader's first visible surface.
+        options.element.querySelector(':scope > [data-pax-default-loader]')?.remove();
         for (;;) {
             options.signal?.throwIfAborted();
             attempt = new AbortController();

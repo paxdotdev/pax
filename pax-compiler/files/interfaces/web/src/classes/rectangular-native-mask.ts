@@ -84,12 +84,19 @@ export function uniformNativeMaskAlpha(request: MaskRasterRequest): number | und
 // One opaque rectangle may subsume other occluders (e.g. a panel's lettering).
 // Interior contributors cannot change its coverage. Leave an AA-sized margin
 // so overlapping edges cannot strengthen fractional coverage at the boundary.
-export function rectangularNativeMaskCoverage(request: MaskRasterRequest): MaskBounds | undefined {
-    if (![request.width, request.height, request.scale].every(v => Number.isFinite(v) && v > 0)) return;
+export function nativeMaskCoverage(request: Omit<MaskRasterRequest, 'key'>, scroller: boolean):
+    {rectangle?: MaskBounds; contributors: MaskRasterRequest['entries']} {
+    const full = {contributors: request.entries};
+    if (![request.width, request.height, request.scale].every(v => Number.isFinite(v) && v > 0)) return full;
     const surface = {left: 0, top: 0, right: request.width, bottom: request.height};
-    const candidates = request.entries.map(entry =>
-        maskOpacity(entry.opacity) === 1 && entry.clips.length === 0 ? nativeMaskRectangle(entry.path) : undefined);
-    if (!candidates.some(Boolean)) return;
+    const candidates = request.entries.map(entry => {
+        if (maskOpacity(entry.opacity) !== 1) return;
+        // A path clipped to itself stays opaque in its interior. Its fractional
+        // edges can differ, so it still needs the original raster below.
+        if (entry.clips.length && !(scroller && entry.clips.length === 1 && entry.clips[0] === entry.path)) return;
+        return nativeMaskRectangle(entry.path);
+    });
+    if (!candidates.some(Boolean)) return full;
     const bounds = request.entries.map(entry => {
         if (maskOpacity(entry.opacity) === 0) return null;
         let bound = nativeMaskPathBounds(entry.path);
@@ -103,13 +110,30 @@ export function rectangularNativeMaskCoverage(request: MaskRasterRequest): MaskB
         return bound.right > bound.left && bound.bottom > bound.top ? bound : null;
     });
     const margin = 1 / request.scale;
+    const inside = (bound: MaskBounds, rect: MaskBounds) =>
+        bound.left >= rect.left + margin && bound.right <= rect.right - margin
+        && bound.top >= rect.top + margin && bound.bottom <= rect.bottom - margin;
+    let largest: MaskBounds | undefined;
+    let area = 0;
     for (let n = 0; n < candidates.length; n++) {
         const candidate = candidates[n];
         if (!candidate) continue;
-        if (!bounds.every((bound, i) => i === n || bound === null || (bound !== undefined
-            && bound.left >= candidate.left + margin && bound.right <= candidate.right - margin
-            && bound.top >= candidate.top + margin && bound.bottom <= candidate.bottom - margin))) continue;
+        const size = (candidate.right - candidate.left) * (candidate.bottom - candidate.top);
+        if (size > area) {
+            largest = candidate;
+            area = size;
+        }
+        if (request.entries[n].clips.length) continue;
+        if (!bounds.every((bound, i) => i === n || bound === null || (bound && inside(bound, candidate)))) continue;
         const clipped = intersect(candidate, surface);
-        if (clipped.right > clipped.left && clipped.bottom > clipped.top) return clipped;
+        if (clipped.right > clipped.left && clipped.bottom > clipped.top) return {...full, rectangle: clipped};
     }
+    // A scroller can have a complex cutout even when only an interior mark moves.
+    // Check one opaque panel to keep the extra work linear in the number of entries.
+    if (!scroller || !largest) return full;
+    const panel = largest;
+    return {contributors: request.entries.filter((_, i) => {
+        const bound = bounds[i];
+        return !bound || candidates[i] === panel || !inside(bound, panel);
+    })};
 }

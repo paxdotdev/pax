@@ -42,8 +42,6 @@ pub mod device_frame;
 #[cfg(feature = "app")]
 pub mod feature_gallery;
 #[cfg(feature = "app")]
-pub mod framework_section;
-#[cfg(feature = "app")]
 pub mod glass_action;
 #[cfg(feature = "app")]
 pub mod get_started;
@@ -62,6 +60,8 @@ mod logo_portal;
 #[cfg(feature = "app")]
 pub mod mobile_source_sheet;
 #[cfg(feature = "app")]
+pub mod portal_comet;
+#[cfg(feature = "app")]
 pub mod portal_section;
 #[cfg(feature = "app")]
 pub mod steerable_section;
@@ -78,8 +78,6 @@ pub mod rotating_headline;
 pub mod route_pages;
 #[cfg(feature = "app")]
 pub mod runtime_section;
-#[cfg(feature = "app")]
-pub mod framed_study;
 #[cfg(feature = "app")]
 mod section_layout;
 #[cfg(feature = "app")]
@@ -109,8 +107,6 @@ pub use device_frame::DeviceFrame;
 pub use feature_gallery::{FeatureCard, FeatureGallery};
 #[cfg(feature = "app")]
 pub use feature_gallery::instruments::FeaturePoster;
-#[cfg(feature = "app")]
-pub use framework_section::FrameworkSection;
 #[cfg(feature = "app")]
 pub use glass_action::GlassAction;
 #[cfg(feature = "app")]
@@ -142,8 +138,6 @@ pub use rotating_headline::{NativePigment, RotatingHeadline};
 pub use route_pages::{CalculatorPage, NotFoundPage, PaxflixPage, PlaygroundPage};
 #[cfg(feature = "app")]
 pub use runtime_section::RuntimeSection;
-#[cfg(feature = "app")]
-pub use framed_study::FramedStudy;
 #[cfg(feature = "app")]
 pub use site_logo::SiteLogo;
 pub use site_header::SiteHeader;

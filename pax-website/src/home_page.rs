@@ -324,87 +324,6 @@ impl HomePage {
         resource_sources.extend(get_started_sources());
         resource_sources.extend(wave_action_sources());
         resource_sources.extend(section_sources(
-            "framework_section.pax",
-            include_str!("framework_section.pax"),
-            "framework_section.rs",
-            include_str!("framework_section.rs"),
-        ));
-        resource_sources.extend(section_sources(
-            "src/framed_study.pax",
-            include_str!("framed_study.pax"),
-            "src/framed_study.rs",
-            include_str!("framed_study.rs"),
-        ));
-        for (label, code) in [
-            (
-                "led-oscilloscope/lib.pax",
-                include_str!("../../examples/led-oscilloscope/src/lib.pax"),
-            ),
-            (
-                "led-oscilloscope/lib.rs",
-                include_str!("../../examples/led-oscilloscope/src/lib.rs"),
-            ),
-            (
-                "led-oscilloscope/knob.pax",
-                include_str!("../../examples/led-oscilloscope/src/knob.pax"),
-            ),
-            (
-                "led-oscilloscope/knob.rs",
-                include_str!("../../examples/led-oscilloscope/src/knob.rs"),
-            ),
-            (
-                "led-oscilloscope/display.rs",
-                include_str!("../../examples/led-oscilloscope/src/display.rs"),
-            ),
-            (
-                "led-oscilloscope/message_editor.pax",
-                include_str!("../../examples/led-oscilloscope/src/message_editor.pax"),
-            ),
-            (
-                "led-oscilloscope/message_editor.rs",
-                include_str!("../../examples/led-oscilloscope/src/message_editor.rs"),
-            ),
-            (
-                "led-oscilloscope/signature_pad.pax",
-                include_str!("../../examples/led-oscilloscope/src/signature_pad.pax"),
-            ),
-            (
-                "led-oscilloscope/signature_pad.rs",
-                include_str!("../../examples/led-oscilloscope/src/signature_pad.rs"),
-            ),
-            (
-                "led-oscilloscope/ink.rs",
-                include_str!("../../examples/led-oscilloscope/src/ink.rs"),
-            ),
-            (
-                "led-oscilloscope/font.rs",
-                include_str!("../../examples/led-oscilloscope/src/font.rs"),
-            ),
-            (
-                "led-oscilloscope/geometry.rs",
-                include_str!("../../examples/led-oscilloscope/src/geometry.rs"),
-            ),
-            (
-                "pax-std/src/shaders/glow.rs",
-                include_str!("../../pax-std/src/shaders/glow.rs"),
-            ),
-            (
-                "led-oscilloscope/foreground.rs",
-                include_str!("../../examples/led-oscilloscope/src/foreground.rs"),
-            ),
-        ] {
-            resource_sources.push(ExampleSource {
-                label: label.into(),
-                code: code.into(),
-                language: if label.ends_with(".rs") {
-                    "rust"
-                } else {
-                    "pax"
-                }
-                .into(),
-            });
-        }
-        resource_sources.extend(section_sources(
             "src/hero_curtain.pax",
             include_str!("hero_curtain.pax"),
             "src/hero_curtain.rs",
@@ -691,17 +610,16 @@ mod content_tests {
     }
 
     #[test]
-    fn oscilloscope_follows_the_get_started_actions_and_precedes_the_footer() {
+    fn get_started_actions_lead_directly_to_the_footer() {
         let resources = include_str!("resource_section.pax");
-        assert_eq!(resources.matches("<FrameworkSection").count(), 1);
-        let scope = resources.find("<FrameworkSection").unwrap();
+        assert!(!resources.contains("<FrameworkSection"));
+        let links = resources.find("[Docs](https://docs.pax.dev/)").unwrap();
         let snippet = resources.find("<GetStarted").unwrap();
         for label in ["Get Started", "GitHub"] {
             let action = resources.find(&format!("label=\"{label}\"")).unwrap();
-            assert!(snippet < action && action < scope);
+            assert!(snippet < action && action < links);
         }
         assert!(!resources.contains("Browse examples"));
-        assert!(scope < resources.find("[Docs](https://docs.pax.dev/)").unwrap());
     }
 
     #[test]
@@ -715,7 +633,6 @@ mod content_tests {
         assert!(!hero.contains("(alpha)"));
         assert!(!hero.contains("Other targets are in beta."));
         assert!(!hero.contains("This website was built in Pax"));
-        assert!(!include_str!("framework_section.pax").contains("Dream it. Build it."));
         assert!(!include_str!("authoring_section.pax").contains("artificial minds"));
     }
 }

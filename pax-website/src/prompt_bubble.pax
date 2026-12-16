@@ -20,37 +20,35 @@
             }
         </Group>
     }
-    if !self.still {
-        <Group width=100% y=100% height={self.message == "" ? 44px : (44 + self.extra_height * (1 - self.shrink))px}>
-            if self.message == "" || self.send_time >= 0 {
-                <Group width=100% height=100% opacity={self.message == "" ? 100% : (self.shrink * 100)%}>
-                    <Rectangle x=14px y=50% width=2px height=22px corner_radius=1 fill=rgb(10,132,255)/>
-                    <Text x=19px width={100% - 60px} height=100% selectable=false _raycastable=false style={
-                        font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
-                        font_size: 17px fill: {SiteTheme::muted(self.light_mode)}
-                        align_horizontal: TextAlignHorizontal::Left align_vertical: TextAlignVertical::Center
-                    }>Prompt</Text>
-                    <Group x={100% - 14px} anchor_x=100% y=50% width=20px height=20px>
-                        for i in 0..5 {
-                            <Rectangle x={(i * 4.5)px} y=50% width=2.2px height={i == 2 ? 19px : (i == 0 || i == 4 ? 6px : 12px)}
-                                corner_radius=1 fill={SiteTheme::muted(self.light_mode)}/>
-                        }
-                    </Group>
+    <Group width=100% y=100% height={self.message == "" ? 44px : (44 + self.extra_height * (1 - self.shrink))px}>
+        if self.message == "" || self.send_time >= 0 {
+            <Group width=100% height=100% opacity={self.message == "" ? 100% : (self.shrink * 100)%}>
+                <Rectangle x=14px y=50% width=2px height=22px corner_radius=1 fill=rgb(10,132,255)/>
+                <Text x=19px width={100% - 60px} height=100% selectable=false _raycastable=false style={
+                    font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+                    font_size: 17px fill: {SiteTheme::muted(self.light_mode)}
+                    align_horizontal: TextAlignHorizontal::Left align_vertical: TextAlignVertical::Center
+                }>Prompt</Text>
+                <Group x={100% - 14px} anchor_x=100% y=50% width=20px height=20px>
+                    for i in 0..5 {
+                        <Rectangle x={(i * 4.5)px} y=50% width=2.2px height={i == 2 ? 19px : (i == 0 || i == 4 ? 6px : 12px)}
+                            corner_radius=1 fill={SiteTheme::muted(self.light_mode)}/>
+                    }
                 </Group>
-            } else {
-                <Group x={100% - 7px} y={100% - 7px} anchor=100% width=30px height=30px>
-                    <Path x=50% y=50% width=14px height=16px fill=TRANSPARENT stroke={paint: WHITE, width: 2.4px}
-                        elements=[PathElement::Point(0%,48%),PathElement::Line,PathElement::Point(50%,5%),
-                            PathElement::Line,PathElement::Point(100%,48%),PathElement::Empty,PathElement::Point(50%,5%),
-                            PathElement::Line,PathElement::Point(50%,100%)]/>
-                    <Ellipse width=100% height=100% fill=rgb(0,122,255)/>
-                </Group>
-            }
-            // Pax uses the lower of fill and stroke alpha to mask native labels during travel.
-            <Rectangle width=100% height=100% corner_radius=15 fill={SiteTheme::surface(self.light_mode)}
-                stroke={paint: {self.light_mode ? rgb(190,188,182) : rgb(75,75,75)}, width: 1px}/>
-        </Group>
-    }
+            </Group>
+        } else {
+            <Group x={100% - 7px} y={100% - 7px} anchor=100% width=30px height=30px>
+                <Path x=50% y=50% width=14px height=16px fill=TRANSPARENT stroke={paint: WHITE, width: 2.4px}
+                    elements=[PathElement::Point(0%,48%),PathElement::Line,PathElement::Point(50%,5%),
+                        PathElement::Line,PathElement::Point(100%,48%),PathElement::Empty,PathElement::Point(50%,5%),
+                        PathElement::Line,PathElement::Point(50%,100%)]/>
+                <Ellipse width=100% height=100% fill=rgb(0,122,255)/>
+            </Group>
+        }
+        // Pax uses the lower of fill and stroke alpha to mask native labels during travel.
+        <Rectangle width=100% height=100% corner_radius=15 fill={SiteTheme::surface(self.light_mode)}
+            stroke={paint: {self.light_mode ? rgb(190,188,182) : rgb(75,75,75)}, width: 1px}/>
+    </Group>
 </Group>
 @settings {
     @pre_render: sample

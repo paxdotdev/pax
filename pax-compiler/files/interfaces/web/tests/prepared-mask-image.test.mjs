@@ -225,6 +225,112 @@ const canvasName = element => element.style.webkitMaskImage.match(/-webkit-canva
 const coverage = entries('M0,0L2048,2048L0,2048Z');
 const released = ({canvas}) => canvas.width === 0 && canvas.height === 0;
 
+// A rounded panel keeps the page mask on the raster path. An opaque palette
+// inside it covers the moving marker even when the whole mask is not a rectangle.
+const palette = {path: 'M6,6L304,6L304,190L6,190Z', clips: [], opacity: 1};
+function picker(x, field = palette, bottom = 300) {
+    return [
+        {path: `M6,0L304,0Q310,0 310,6L310,${bottom}L0,${bottom}L0,6Q0,0 6,0Z`, clips: []},
+        field,
+        {path: `M${x},20Q${x + 6},8 ${x + 12},20Q${x + 6},32 ${x},20Z`, clips: []},
+    ];
+}
+
+test('a moving marker inside an opaque palette reuses the page mask through preparation and publication', async () => {
+    const {handoff, requests} = fixture(webkitDocument(), true);
+    const move = x => handoff.update(picker(x), 440, 860, 3);
+    move(25);
+    move(110);
+    requests[0].resolve(); await drain();
+    move(284);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].disposed, false);
+    // Only the key may ignore interior paths. Reevaluate the latest geometry at a new scale.
+    handoff.setPixelRatio(4);
+    assert.equal(requests[1].request.entries[2].path, picker(284)[2].path);
+    assert.equal(requests[1].request.scale, 4);
+    requests[1].resolve(); await drain();
+    assert.equal(requests[0].disposed, true);
+});
+
+test('a self-clipped palette keeps its raster while a clipped ring changes position and path order', async () => {
+    const {handoff, requests} = fixture(undefined, true);
+    const field = {...palette, clips: [palette.path]};
+    function move(x, first = false) {
+        const [panel, background, marker] = picker(x, field);
+        marker.clips = [`M${x},8L${x + 12},8L${x + 12},32L${x},32Z`];
+        handoff.update(first ? [marker, panel, background] : [panel, background, marker], 412, 850, 3);
+    }
+    move(40);
+    requests[0].resolve(); await drain();
+    move(215, true);
+    assert.equal(requests.length, 1);
+    move(292);
+    assert.equal(requests.length, 2);
+});
+
+test('WebKit keeps the same live mask canvas until the marker crosses an edge or the context is lost', () => {
+    const doc = webkitDocument();
+    const {handoff, element, requests} = fixture(doc, true);
+    const move = x => handoff.update(picker(x), 440, 860, 2);
+    move(12);
+    const first = doc.contexts.get(canvasName(element));
+    move(100);
+    assert.equal(doc.contexts.get(canvasName(element)), first);
+    first.isContextLost = () => true;
+    move(110);
+    assert.ok(released(first));
+    const next = doc.contexts.get(canvasName(element));
+    first.isContextLost = () => false;
+    move(300);
+    assert.ok(released(next));
+    assert.equal(requests.length, 0);
+    handoff.dispose();
+});
+
+test('the one-pixel inset follows device scale, and a return cancels an obsolete outside marker', async () => {
+    const {handoff, requests} = fixture(undefined, true);
+    const move = (x, scale) => handoff.update(picker(x), 440, 860, scale);
+    move(20, 2);
+    requests[0].resolve(); await drain();
+    move(6.5, 2);
+    assert.equal(requests.length, 1);
+    handoff.setPixelRatio(1);
+    requests[1].resolve(); await drain();
+    move(20, 1);
+    assert.equal(requests.length, 3);
+    requests[2].resolve(); await drain();
+    move(4, 1);
+    move(48, 1);
+    requests[3].resolve(); await drain();
+    assert.equal(requests.length, 4);
+    assert.ok(requests[3].disposed);
+    assert.equal(handoff.retained, requests[2]);
+});
+
+test('changes outside the palette, clipping, alpha and non-rectangular transforms still require new masks', async () => {
+    for (const field of [
+        {...palette, opacity: 0.99},
+        {...palette, clips: ['M6,6L40,6L40,190L6,190Z']},
+        {...palette, clips: [palette.path, 'M6,6L40,6L40,190L6,190Z']},
+        {...palette, path: 'M6,6L304,16L294,190L6,180Z'},
+    ]) {
+        const {handoff, requests} = fixture(undefined, true);
+        handoff.update(picker(12, field), 440, 860, 3);
+        requests[0].resolve(); await drain();
+        handoff.update(picker(70, field), 440, 860, 3);
+        assert.equal(requests.length, 2);
+    }
+    const {handoff, requests} = fixture(undefined, true);
+    handoff.update(picker(12), 440, 860, 3);
+    requests[0].resolve(); await drain();
+    handoff.update(picker(25, palette, 310), 440, 860, 3);
+    assert.equal(requests.length, 2);
+    requests[1].resolve(); await drain();
+    handoff.update(picker(45, {...palette, path: 'M16,6L314,6L314,190L16,190Z'}, 310), 440, 860, 3);
+    assert.equal(requests.length, 3);
+});
+
 test('full translucent layers leave WebKit mask slots free for moving foreground shapes', () => {
     const doc = webkitDocument();
     const wash = {path: 'M-10,-20L130,-20L130,90L-10,90Z', clips: ['M0,0L83,0L83,48L0,48Z'], opacity: 0.5};

@@ -7,9 +7,11 @@ pub struct OpenSourceSection {
     pub light_mode: Property<bool>,
     pub content_height: Property<f64>,
     pub compact: Property<bool>,
+    pub panel_height: Property<f64>,
     pub columns: Property<usize>,
     pub artwork_width: Property<f64>,
     pub artwork_scale_x: Property<f64>,
+    pub artwork_scale_y: Property<f64>,
     pub artwork_height: Property<f64>,
     pub panel_width: Property<f64>,
     pub _height_bound: Property<bool>,
@@ -21,19 +23,28 @@ impl OpenSourceSection {
         let bounds = ctx.bounds_self.clone();
         let nav_width = ctx.with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
             .unwrap_or_else(|_| LocalProperty::new(0.0));
-        let deps = [bounds.untyped(), nav_width.untyped()];
+        // Fit against the viewport, never the height we publish to the parent.
+        let viewport = ctx.viewport.clone();
+        let panel_height = self.panel_height.local();
+        let deps = [bounds.untyped(), nav_width.untyped(), viewport.untyped(), panel_height.untyped()];
+        let content_height = self.content_height.local();
+        let art_scale_y = self.artwork_scale_y.local();
         let columns = self.columns.local();
         let panel_width = self.panel_width.local();
         let art_width = self.artwork_width.local();
         let art_scale_x = self.artwork_scale_x.local();
         let art_height = self.artwork_height.local();
         let update = move || {
-            let section = bounds.get();
+            let section = (bounds.get().0, viewport.get().height);
             let (count, width, panel) = mission_layout(section, nav_width.get());
             columns.set_if_neq(count);
             art_width.set_if_neq(width);
             art_scale_x.set_if_neq(if width > 0.0 { 100.0 * section.0 / width } else { 100.0 });
-            art_height.set_if_neq(Acrostic::height(width, count));
+            let height = Acrostic::height(width, count);
+            let (scale_y, extent) = mission_height(height, panel_height.get());
+            art_height.set_if_neq(height);
+            art_scale_y.set_if_neq(scale_y);
+            content_height.set_if_neq(extent);
             panel_width.set_if_neq(panel);
         };
         update();
@@ -42,13 +53,23 @@ impl OpenSourceSection {
 
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {
         if !self._height_bound.get() {
-            self._height_bound.set(crate::section_layout::bind_height(
+            self._height_bound.set(crate::section_layout::bind_height_with_padding(
                 ctx,
                 "open_source_content",
-                &self.content_height,
+                &self.panel_height,
+                &Property::new(0.),
             ));
         }
     }
+}
+
+fn mission_height(art: f64, panel: f64) -> (f64, f64) {
+    // A 40-unit inset less half the 25-unit stroke leaves half a gutter
+    // inside each outside edge. Add the other half above and below.
+    const GUTTER: f64 = 55. / 3500.;
+    let height = art.max(panel / (1. - GUTTER));
+    let scale = if art > 0. { 100. * height / art } else { 100. };
+    (scale, height * (1. + GUTTER))
 }
 
 fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f64) {
@@ -71,6 +92,18 @@ fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vertical_margins_match_the_gutter_even_with_tall_copy() {
+        for (art, panel) in [(455., 320.), (900., 440.), (350., 415.)] {
+            let (scale, extent) = mission_height(art, panel);
+            let cell = art * scale / 350.;
+            let edge = (extent - cell * 3.5) / 2. + cell * 0.0275;
+            assert!((edge - cell * 0.055).abs() < 1e-8);
+            assert!(extent - 2. * edge >= panel - 1e-8);
+        }
+        assert_eq!(mission_height(455., 320.).0, 100.);
+    }
 
     #[test]
     fn four_rows_fit_the_section_without_squeezing_the_copy() {

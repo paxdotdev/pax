@@ -5,10 +5,6 @@ pub const SECTION_EDGE_PX: f64 = 80.0;
 // The content stack is unconditional in each section. Bind its measurement as
 // soon as it exists, so later mounting/resize can settle without a lifecycle tick.
 // The outer ExampleHost needs this concrete extent for its percentage-sized preview.
-pub fn bind_height(ctx: &NodeContext, id: &str, output: &Property<f64>) -> bool {
-    bind_height_with_padding(ctx, id, output, &Property::new(2.0 * SECTION_EDGE_PX))
-}
-
 pub fn bind_height_with_padding(
     ctx: &NodeContext,
     id: &str,

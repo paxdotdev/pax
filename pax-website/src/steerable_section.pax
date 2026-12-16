@@ -1,74 +1,51 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    // Reserve the grown title even during typing. On compact layouts the
-    // composer sits above it, clear of the subtitle, swatch and paragraphs.
     <Stacker id=steerable_content x={self.section_width < 760 ? 24px : 6%} anchor_x=0% y=80px
-        width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=68px
-        sizes={SteerableSection::row_sizes(self.grown_height, self.section_width < 760)}>
-        <Group width=100% y=100% height={(self.grown_height + 8)px} @viewport_proximity_change=self.visibility>
-            // Animated moves take the destination's stacking order. Keep every host
-            // ahead of the title, including its selectable text and raised 3D faces.
-            ///@reader.ignore
-            <Group width=100% height=100% z=100px _raycastable=false>
-                <Group class="title_origin" width={(self.title_width)px} height={(self.title_height)px}>
-                    // Above the title, keep the field inside the page gutters. Beside
-                    // it, leave 16px at the screen edge even at full enlargement.
-                    <Group x={self.section_width < 668 ? (Math::min(self.section_width - 34, Math::max(self.title_width, 258)))px : (100% + 24px)}
-                        y={self.section_width < 668 ? -62px :
-                            (Math::max(50, self.title_height * 0.5 + 6))px}
-                        anchor_x={self.section_width < 668 ? 100% : 0%} anchor_y=0% height=44px
-                        width={self.section_width < 760 ? 244px : (Math::min(244, self.section_width * 0.94 - self.grown_width - 26))px}>
-                        <Group id=steerable_composer width=100% height=100% opacity={(self.panel_opacity * 100)%} _raycastable=false>
-                            <PromptBubble width=100% height=100% message={self.message} light_mode={self.light_mode}
-                                still={self.reduced_motion} send_time={self.send_time} bubble_width={self.bubble_width}
-                                bubble_opacity={self.bubble_opacity}/>
+        width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=34px>
+        // On short screens the field can still be visible after the heading scrolls away.
+        <Stacker width=100% autosize=true gutter=68px @viewport_proximity_change=self.visibility>
+            // Reserve the enlarged heading during typing. The subtitle and swatch use the gutter.
+            <Group width=100% height={(self.grown_height + 8)px}>
+                <SteerableTitle class="title_origin" width=100% height=100% compact={self.section_width < 760}
+                    grown_height=bind:self.grown_height
+                    selected={self.title_selected} count={self.count} cursor={self.cursor}
+                    enlargement={self.enlargement} mode={self.mode} time={self.material_time} sweep={self.sweep}
+                    light_mode={self.light_mode}/>
+                ///@reader.ignore
+                <Group class="subtitle_row">
+                    if self.subtitle {
+                        <Group y=50% autosize=true autosize_y=false height=34px>
+                            if self.subtitle_selected {
+                                <SelectionBox x=-4px y=-2px width={100% + 8px} height={100% + 4px} layout_role=LayoutRole::Breakout _raycastable=false/>
+                            }
+                            <Text class="editorial_lead" wrap=false height=100%>こだわり</Text>
                         </Group>
-                    </Group>
-                </Group>
-                <Group class="subtitle_row" y={self.section_width < 760 ? -50px : 100% + 12px}>
-                    <Group id=skin_composer class="composer_host" x={100% - 8px} anchor_x=100%
-                        width={(SteerableSection::composer_width(self.section_width, 464))px}/>
-                    <Group id=subtitle_composer class="composer_host" width={(SteerableSection::composer_width(self.section_width, 354))px}/>
-                    <Group id=picker_composer class="composer_host" x={self.section_width < 760 ? (100% - 8px) : 372px}
-                        anchor_x={self.section_width < 760 ? 100% : 0%}
-                        width={(SteerableSection::composer_width(self.section_width, 382))px}/>
+                    }
+                    if self.picker {
+                        <Group x={self.section_width < 760 ? (100% - 6px) : 192px} anchor_x={self.section_width < 760 ? 100% : 0%}
+                            y=50% width={self.section_width < 390 ? 44px : 154px} height=44px>
+                            if self.picker_selected {
+                                <SelectionBox x=-4px y=-4px width=52px height=52px _raycastable=false/>
+                            }
+                            <ColorPickerSwatch width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
+                            if self.section_width >= 390 {
+                                <Text class="editorial_note" x=56px y=50% width=104px height=24px>Snakeskin color</Text>
+                            }
+                        </Group>
+                    }
                 </Group>
             </Group>
-            <SteerableTitle class="title_origin" width=100% height=100% compact={self.section_width < 760}
-                box_width=bind:self.title_width box_height=bind:self.title_height
-                grown_width=bind:self.grown_width grown_height=bind:self.grown_height
-                selected={self.title_selected} count={self.count} cursor={self.cursor}
-                enlargement={self.enlargement} mode={self.mode} time={self.material_time} sweep={self.sweep}
-                light_mode={self.light_mode}/>
-            ///@reader.ignore
-            <Group class="subtitle_row">
-                if self.subtitle {
-                    <Group y=50% autosize=true autosize_y=false height=34px>
-                        if self.subtitle_selected {
-                            <SelectionBox x=-4px y=-2px width={100% + 8px} height={100% + 4px} layout_role=LayoutRole::Breakout _raycastable=false/>
-                        }
-                        <Text class="editorial_lead" wrap=false height=100%>こだわり</Text>
-                    </Group>
-                }
-                if self.picker {
-                    <Group x={self.section_width < 760 ? (100% - 6px) : 192px} anchor_x={self.section_width < 760 ? 100% : 0%}
-                        y=50% width={self.section_width < 390 ? 44px : 154px} height=44px>
-                        if self.picker_selected {
-                            <SelectionBox x=-4px y=-4px width=52px height=52px _raycastable=false/>
-                        }
-                        <ColorPickerSwatch width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
-                        if self.section_width >= 390 {
-                            <Text class="editorial_note" x=56px y=50% width=104px height=24px>Snakeskin color</Text>
-                        }
-                    </Group>
-                }
-            </Group>
-        </Group>
-        // Keep the closing phrase together when the full sentence needs two lines.
-        <Stacker autosize=true gutter=34px
-            width={self.section_width < 600 ? 100% : (self.section_width < 960 ? 536px : 820px)}>
-            <Text class="canvas_copy" width=100%>Pax has grown up alongside AI.</Text>
-            <Text class="canvas_copy" width=100%>We aim to make Pax the best possible substrate for crafting pixels with AI.</Text>
+            <Stacker autosize=true gutter=34px
+                width={self.section_width < 600 ? 100% : (self.section_width < 960 ? 536px : 820px)}>
+                <Text class="canvas_copy" width=100%>Pax has grown up alongside AI.</Text>
+                <Text class="canvas_copy" width=100%>We aim to make Pax the best possible substrate for crafting pixels with AI.</Text>
+                <Text class="canvas_copy" width=100%>For designers, developers, and anyone with a vision.</Text>
+                // Reserve the field and the lifted message, including a second line on phones.
+                ///@reader.ignore
+                <PromptBubble width={self.section_width < 512 ? 100% : 464px} height={self.section_width < 512 ? 132px : 104px}
+                    message={self.message} light_mode={self.light_mode} send_time={self.send_time}
+                    bubble_width={self.bubble_width} bubble_opacity={self.bubble_opacity} _raycastable=false/>
+            </Stacker>
         </Stacker>
         <Stacker width=100% autosize=true gutter=24px>
             ///@reader.ignore
@@ -129,16 +106,6 @@
         anchor_y: 0%
         width: 100%
         height: 44px
-    }
-    // Beside the first sentence, allow a second line for longer messages.
-    .composer_host {
-        x: {self.section_width < 760 ? 0px : 372px}
-        anchor: 0%
-        height: 44px
-        y: {self.section_width < 760 ? 0px : (self.section_width < 874 ? 80px : 56px)}
-    }
-    #skin_composer {
-        y: {self.section_width < 760 ? 0px : (self.section_width < 976 ? 80px : 56px)}
     }
     @mount: mount
     @pre_render: update
