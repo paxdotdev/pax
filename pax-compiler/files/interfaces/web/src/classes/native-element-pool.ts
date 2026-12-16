@@ -2381,6 +2381,7 @@ export class NativeElementPool {
     }
 
     get tileObserver() { return this.surfaceTrace?.observeTile; }
+    get publicationCapture() { return this.surfaceTrace?.publicationCapture; }
     beginTraceFrame(epoch: number) { this.surfaceTrace?.beginFrame(epoch); }
 
     recordSurfaceFramePhase(phase: string, duration: number) {

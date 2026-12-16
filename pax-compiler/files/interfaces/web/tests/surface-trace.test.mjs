@@ -320,12 +320,14 @@ test('extended recording doubles both rings for one capture and still reports ov
     const trace = new SurfaceTrace(mount);
     mount.ownerDocument = {defaultView: {navigator:{}, location:{}}, hasFocus: () => true};
     try {
-        for (const [options, scale] of [[{extended:true}, 2], [undefined, 1]]) {
+        for (const [options, scale] of [[{extended:true, publication:true}, 2], [undefined, 1]]) {
             mount.paxCapture.start(options);
+            assert.equal(trace.publicationCapture, options?.publication ? trace.capture : undefined);
             // capture-start already occupies one event slot.
             for (let i=0; i<8192*scale; i++) trace.capture.event(i, 'probe');
             for (let i=0; i<=2048*scale; i++) trace.capture.observe(i, {layers:[], surfaces:[]});
             const result = mount.paxCapture.stop();
+            assert.equal(trace.publicationCapture, undefined);
             assert.equal(result.events.length, 8192*scale);
             assert.equal(result.observations.length, 2048*scale);
             assert.equal(result.overwritten.events, 1);

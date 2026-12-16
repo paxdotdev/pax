@@ -77,6 +77,18 @@ pub(crate) fn follow_scroll(
     animate: LocalProperty<bool>,
     name: &str,
 ) -> LocalProperty<f64> {
+    follow_reveal(clock, target, animate, name, 1.)
+}
+
+// A heading can cross the viewport faster than a complete drawing. Bound
+// how far it can trail on entry, retaining the full ease on the way back.
+pub(crate) fn follow_reveal(
+    clock: LocalProperty<u64>,
+    target: LocalProperty<f64>,
+    animate: LocalProperty<bool>,
+    name: &str,
+    max_lag: f64,
+) -> LocalProperty<f64> {
     let smoother = RefCell::new(ScrollPlayhead::new(target.get()));
     LocalProperty::computed_with_optional_inputs_and_cutoff(
         &[target.untyped(), animate.untyped()],
@@ -94,7 +106,14 @@ pub(crate) fn follow_scroll(
                 return next;
             }
             follow_clock(true);
-            let position = smoother.sample(clock.get(), next);
+            let now = clock.get();
+            let mut position = smoother.sample(now, next);
+            if next - position > max_lag {
+                // Restart the ease here so a reversal cannot replay the
+                // skipped strokes or jump back to the earlier position.
+                *smoother = ScrollPlayhead::new(next - max_lag);
+                position = smoother.sample(now, next);
+            }
             if smoother.is_settled_at(next) {
                 follow_clock(false);
             }
@@ -106,7 +125,7 @@ pub(crate) fn follow_scroll(
 }
 
 const SCROLL_EASE_MS: u64 = 90;
-const FULL_TRAVEL_MS: u64 = 400;
+pub(crate) const FULL_TRAVEL_MS: u64 = 400;
 const MAX_STEP_MS: u64 = 50;
 
 struct ScrollPlayhead {
@@ -172,6 +191,47 @@ impl ScrollPlayhead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_reveal_keeps_ordinary_easing_and_reverses_from_the_visible_ink() {
+        let clock = LocalProperty::new(0_u64);
+        let target = LocalProperty::new(0.);
+        let animate = LocalProperty::new(true);
+        let reveal = follow_reveal(
+            clock.clone(),
+            target.clone(),
+            animate.clone(),
+            "heading",
+            0.2,
+        );
+        let ordinary = follow_scroll(clock.clone(), target.clone(), animate.clone(), "ordinary");
+        for i in 0..10 {
+            clock.set(i * 16);
+            target.set(i as f64 * 0.01);
+            assert_eq!(reveal.get(), ordinary.get());
+        }
+        target.set(1.);
+        assert_eq!(reveal.get(), 0.8);
+        target.set(0.);
+        assert_eq!(reveal.get(), 0.8);
+        let mut previous = reveal.get();
+        for i in 10..42 {
+            clock.set(i * 16);
+            assert!(reveal.get() <= previous);
+            previous = reveal.get();
+        }
+        assert_eq!(previous, 0.);
+        target.set(1.);
+        assert_eq!(reveal.get(), 0.8);
+        for i in 42..56 {
+            clock.set(i * 16);
+            assert!(reveal.get() >= 0.8);
+        }
+        assert_eq!(reveal.get(), 1.);
+        animate.set(false);
+        target.set(0.);
+        assert_eq!(reveal.get(), 1.);
+    }
 
     #[test]
     fn scroll_playback_wakes_on_a_jump_and_reduced_motion_finishes_immediately() {

@@ -1,4 +1,4 @@
-// node tools/home-scroll.cjs URL NEW_OUTPUT_DIR [milliseconds] [--return] [--capture]
+// node tools/home-scroll.cjs URL NEW_OUTPUT_DIR [milliseconds] [--return] [--capture] [--trace]
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium, devices} = require('playwright');
@@ -14,10 +14,14 @@ async function run([url, dir, ...args]) {
             deviceScaleFactor: 3, colorScheme: 'dark'});
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        await page.goto(url, {waitUntil: 'commit'});
+        const trace = args.includes('--trace');
+        const target = new URL(url);
+        if (trace) target.searchParams.set('pax_surface_trace', '1');
+        await page.goto(target.href, {waitUntil: 'commit'});
         await page.waitForFunction(() => (document.querySelector('.pax-loading-overlay')?.hidden ||
             document.querySelector('[data-pax-loading="active"]')) &&
             document.querySelector('[data-role="scroller-canvas-host"] > canvas[data-pax-displayed-tile]'));
+        if (trace) await page.addStyleTag({content: '[data-pax-surface-inspector] {display: none !important}'});
         const frames = [];
         const client = await page.context().newCDPSession(page);
         if (args.includes('--capture')) {
@@ -27,8 +31,12 @@ async function run([url, dir, ...args]) {
             });
             await client.send('Page.startScreencast', {format: 'jpeg', quality: 85, maxWidth: 440, maxHeight: 796});
         }
-        const result = await page.evaluate(homeScroll, {duration, reverse: args.includes('--return')});
+        const result = await page.evaluate(homeScroll, {duration, reverse: args.includes('--return'), trace});
         if (args.includes('--capture')) await client.send('Page.stopScreencast');
+        if (trace) {
+            fs.writeFileSync(path.join(dir, 'trace.json'), JSON.stringify(result.trace));
+            delete result.trace;
+        }
         result.errors = errors;
         result.frames = frames.map(({timestamp, y, data}, i) => {
             const file = 'frame-' + String(i).padStart(4, '0') + '.jpg';
@@ -38,20 +46,21 @@ async function run([url, dir, ...args]) {
         const save = () => fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(result, null, 2));
         save();
         console.log({complete: result.complete, sparse: result.sparse, summary: result.summary,
-            captures: frames.length, errors});
+            captures: frames.length, traceComplete: result.traceComplete, errors});
         // Seek only after the cold pass. Pair by the compositor's own scroll
         // offset, never by assuming a captured image for every callback.
         const seen = [];
         const size = s => Math.max(0, ...s.gaps.map(([a, b]) => b - a));
         const candidates = result.samples.filter(s => s.gaps.length).sort((a, b) => size(b) - size(a));
         for (const sample of candidates) {
-            const frame = result.frames.filter(f => Math.abs(f.ms - sample.ms) < 80 && Math.abs(f.y - sample.y) < 2)
-                .sort((a, b) => Math.abs(a.ms - sample.ms) - Math.abs(b.ms - sample.ms))[0];
+            const frame = result.frames.filter(f => Math.abs(f.ms - sample.sampledMs) < 80 && Math.abs(f.y - sample.y) < 2)
+                .sort((a, b) => Math.abs(a.ms - sample.sampledMs) - Math.abs(b.ms - sample.sampledMs))[0];
             const nearby = seen.filter(s => s.phase === sample.phase);
             if (!frame || frame.reference || nearby.length >= 2 ||
                 nearby.some(s => Math.abs(frame.y - s.y) < 200)) continue;
             seen.push(sample);
             frame.sampleMs = sample.ms;
+            frame.sampledMs = sample.sampledMs;
             frame.phase = sample.phase;
             await page.evaluate(y => scrollTo(0, y), frame.y);
             await page.waitForTimeout(900);
@@ -62,7 +71,7 @@ async function run([url, dir, ...args]) {
             }
         }
         save();
-        if (!result.complete || errors.length) process.exitCode = 1;
+        if (!result.complete || result.sparse || result.traceComplete === false || errors.length) process.exitCode = 1;
     } finally {
         await browser.close();
     }

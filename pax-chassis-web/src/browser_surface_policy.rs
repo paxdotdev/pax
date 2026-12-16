@@ -262,6 +262,10 @@ impl BrowserSurfacePolicy {
         !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari || self.iphone_safari)
     }
 
+    pub(crate) fn reuse_canvas_sources(self) -> bool {
+        self.iphone_safari_webgpu() || self.ipad_safari_webgpu()
+    }
+
     pub(crate) fn iphone_safari_webgpu(self) -> bool {
         self.iphone_safari && self.limit_speculation()
     }
@@ -776,6 +780,8 @@ mod tests {
             assert!(!gpu.local_scroller_layers());
             assert!(gpu.retain_startup_layers());
             assert!(gpu.prefer_canvas_snapshots());
+            assert!(gpu.reuse_canvas_sources());
+            assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).reuse_canvas_sources());
             assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).retain_startup_layers());
             assert!(!gpu.limit_speculation());
             assert!(gpu.allow_multisampling());
@@ -797,6 +803,11 @@ mod tests {
             assert!(BrowserSurfacePolicy::for_navigator(ua, 5, false).use_cpu_fallback());
         }
         assert!(!BrowserSurfacePolicy::for_navigator(DESKTOP, 0, true).ipad_safari_webgpu());
+        assert!(!BrowserSurfacePolicy::for_navigator(DESKTOP, 0, true).reuse_canvas_sources());
+        assert!(
+            BrowserSurfacePolicy::for_navigator(IOS_SAFARI_USER_AGENT, 5, true)
+                .reuse_canvas_sources()
+        );
         assert!(
             !BrowserSurfacePolicy::for_navigator(IOS_SAFARI_USER_AGENT, 5, true)
                 .ipad_safari_webgpu()

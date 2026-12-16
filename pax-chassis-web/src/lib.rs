@@ -2075,7 +2075,7 @@ impl PaxChassisWeb {
 
     #[doc(hidden)]
     pub fn reuse_canvas_sources(&self) -> bool {
-        self.surface_policy.browser.iphone_safari_webgpu()
+        self.surface_policy.browser.reuse_canvas_sources()
     }
 
     #[doc(hidden)]

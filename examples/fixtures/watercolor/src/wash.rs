@@ -57,17 +57,28 @@ static PROGRAM: ShaderProgram = ShaderProgram {
     passes: &[PASS],
 };
 
+// The runoff branch returns before sampling the lettering. Asking for the
+// empty subtree still allocates a capture and multisample target per tile.
+static RUNOFF: ShaderProgram = ShaderProgram {
+    label: "Confluence runoff",
+    passes: &[ShaderPass {
+        inputs: [ShaderInput::SolidColor([0; 4]); 2],
+        ..PASS
+    }],
+};
+
 impl Wash {
     fn recipe(&self, bounds: (f64, f64)) -> ShaderEffect {
+        let clear_at = self.clear_at.get() as f32;
         ShaderEffect {
-            program: &PROGRAM,
+            program: if clear_at > 0. { &RUNOFF } else { &PROGRAM },
             parameters: vec![vec![
                 ShaderValue::Vec2([bounds.0 as f32, bounds.1 as f32]),
                 ShaderValue::Float(self.progress.get().clamp(0., 1.) as f32),
                 ShaderValue::Float(if self.light.get() { 1. } else { 0. }),
                 ShaderValue::Float(if self.single.get() { 1. } else { 0. }),
                 ShaderValue::Float(if self.portrait.get() { 1. } else { 0. }),
-                ShaderValue::Float(self.clear_at.get() as f32),
+                ShaderValue::Float(clear_at),
             ]],
             outset: 0.,
             lighting: None,
@@ -116,6 +127,17 @@ impl InstanceNode for WashInstance {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_trailing_wash_skips_its_mask() {
+        let wash = Wash::default();
+        for clear_at in [600., 0., -1.] {
+            wash.clear_at.set(clear_at);
+            let effect = wash.recipe((1376., 800.));
+            effect.encode_parameters().unwrap();
+            assert_eq!(effect.program.samples_subtree(), clear_at <= 0.);
+        }
+    }
 
     #[test]
     fn validate_watercolor_pass_and_uniform_layout() {

@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::scroll_story::follow_scroll;
+use crate::scroll_story::{follow_reveal, follow_scroll, FULL_TRAVEL_MS};
 use crate::section_layout::SECTION_EDGE_PX;
 use crate::SiteTheme;
 use pax_kit::math::Point2;
@@ -581,15 +581,60 @@ impl GalleryLayout {
     }
 }
 
-fn wash_timing(offset: f64, viewport: f64, height: f64, top: f64, title: f64) -> (f64, f64, f64) {
+const LETTERING_TRAVEL: f64 = 0.70;
+
+fn wash_timing(
+    offset: f64,
+    viewport: f64,
+    height: f64,
+    top: f64,
+    title: f64,
+    lead: f64,
+) -> (f64, f64, f64) {
     let viewport = viewport.max(1.0);
     let start = top + title;
     let length = (height - start).max(0.0);
-    let lettering = (offset + viewport * 0.78 - top) / (viewport * 0.70);
+    let lettering = (offset + viewport * 0.78 + lead - top) / (viewport * LETTERING_TRAVEL);
     // Catch the top of the rail as it enters view. The last pools reach the
     // lower edge when the next section has risen into the lower third.
     let tail = (offset + viewport * 0.82 - start) / (length + viewport * 0.20);
     (length, lettering.clamp(0., 1.), tail.clamp(0., 1.))
+}
+
+// A flick can carry the heading through the screen in less than one
+// drawing cycle. Start the pen early by the extra distance travelled
+// during a sweep. A layout change alone must never start the wash.
+#[derive(Default)]
+struct TitleApproach {
+    last: Option<(f64, u64)>,
+    lead: f64,
+}
+
+impl TitleApproach {
+    fn sample(&mut self, y: f64, now: u64, viewport: f64) -> f64 {
+        let Some((previous, at)) = self.last else {
+            self.last = Some((y, now));
+            return 0.;
+        };
+        let delta = y - previous;
+        // The subscription also fires for layout changes. Restarting the
+        // interval there would turn the next slow step into a fast flick.
+        if delta != 0. {
+            self.last = Some((y, now));
+        }
+        if delta < 0. {
+            self.lead = 0.;
+        } else if delta > 0. {
+            // Easing out of a fling must not erase already revealed lettering.
+            self.lead -= delta;
+            if now > at {
+                let travel = delta * FULL_TRAVEL_MS as f64 / (now - at) as f64;
+                self.lead = self.lead.max(travel - viewport * LETTERING_TRAVEL);
+            }
+        }
+        self.lead = self.lead.clamp(0., 2. * viewport.max(0.));
+        self.lead
+    }
 }
 
 #[helpers]
@@ -692,11 +737,12 @@ impl FeatureGallery {
         );
         let title_target = LocalProperty::new(0.);
         let tail_target = LocalProperty::new(0.);
-        self.title_progress.replace_with(follow_scroll(
+        self.title_progress.replace_with(follow_reveal(
             ctx.elapsed_millis.clone(),
             title_target.clone(),
             animate.clone(),
             "watercolor title",
+            0.2,
         ));
         self.tail_progress.replace_with(follow_scroll(
             ctx.elapsed_millis.clone(),
@@ -704,13 +750,21 @@ impl FeatureGallery {
             animate,
             "watercolor tail",
         ));
+        let clock = ctx.elapsed_millis.clone();
+        let scroll = self.outer_scroll_y.local();
+        let approach = std::cell::RefCell::new(TitleApproach::default());
         let update = move || {
+            let lead =
+                approach
+                    .borrow_mut()
+                    .sample(scroll.get(), clock.get(), viewport.get().height);
             let (length, pen, tail) = wash_timing(
                 offset.get(),
                 viewport.get().height,
                 bounds.get().1,
                 top.get(),
                 title.get(),
+                lead,
             );
             tail_height.set_if_neq(length);
             title_target.set_if_neq(pen);
@@ -824,13 +878,42 @@ mod tests {
     }
 
     #[test]
+    fn gallery_pen_uses_scroll_time_not_layout_notifications() {
+        let mut title = TitleApproach::default();
+        assert_eq!(title.sample(0., 0, 800.), 0.);
+        assert_eq!(title.sample(100., 100, 800.), 0.);
+        assert_eq!(title.sample(100., 199, 800.), 0.);
+        assert_eq!(title.sample(200., 200, 800.), 0.);
+        assert_eq!(title.sample(600., 216, 800.), 1600.);
+        assert_eq!(title.sample(600., 217, 400.), 800.);
+        assert_eq!(title.sample(500., 217, 400.), 0.);
+    }
+
+    #[test]
+    fn gallery_pen_only_leads_a_fast_descent_and_resets_on_return() {
+        let mut title = TitleApproach::default();
+        let mut sample =
+            |y, t, offset| wash_timing(offset, 800., 1200., 0., 400., title.sample(y, t, 800.)).1;
+        assert_eq!(sample(0., 0, -1200.), 0.);
+        assert_eq!(sample(0., 20, -900.), 0.);
+        let fast = sample(120., 40, -840.);
+        assert!(fast > 0.7 && fast < 0.8);
+        assert_eq!(sample(123., 56, -837.), fast);
+        assert_eq!(sample(30., 72, -870.), 0.);
+        assert_eq!(
+            sample(340., 400, -560.),
+            wash_timing(-560., 800., 1200., 0., 400., 0.).1
+        );
+    }
+
+    #[test]
     fn wash_follows_the_rail_to_the_section_edge() {
         for (top, title, rail, viewport) in [
             (-22., 454., DESKTOP_RAIL_HEIGHT, 900.),
             (-11., 442., COMPACT_RAIL_HEIGHT, 844.),
         ] {
             let height = top + title + rail + TITLE_GAP + SECTION_EDGE_PX;
-            let sample = |offset| wash_timing(offset, viewport, height, top, title);
+            let sample = |offset| wash_timing(offset, viewport, height, top, title, 0.);
             let (length, pen, tail) = sample(top - 0.78 * viewport);
             assert!((length - (rail + TITLE_GAP + SECTION_EDGE_PX)).abs() < 1e-6);
             assert!(pen.abs() < 1e-6 && tail == 0.);

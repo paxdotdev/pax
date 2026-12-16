@@ -467,7 +467,7 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'
-            | 'synchronousFrameMasks' | 'requeueLostSurface'>,
+            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture'>,
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
@@ -522,6 +522,7 @@ export class WebPresentation {
                     image = detachedBitmap(canvas.ownerDocument, image);
                 }
                 tile.image = image;
+                this.native?.publicationCapture?.tile('tile-snapshot-ready', tile);
                 // Firefox can deliver the render fence one task before its canvas copy.
                 // Only a blocked revision can request another normal coverage check.
                 if (this.sealed?.waitingCopy === tile && current(tile)) {
@@ -662,6 +663,7 @@ export class WebPresentation {
     private seal(coverage: PresentationCoverage, fence?: bigint) {
         this.sealed = {batch: this.working, retained: fence === undefined, fence, coverage,
             hidden: this.groups?.snapshot(this.working.messages), textFeedbackRevision: this.settledTextFeedbackRevision};
+        this.native?.publicationCapture?.publication('sealed', this.sealed);
         this.working = revision();
     }
 
@@ -720,6 +722,7 @@ export class WebPresentation {
     }
 
     private reopenForRepair(sealed: NonNullable<WebPresentation['sealed']>) {
+        this.native?.publicationCapture?.publication('reopened', sealed);
         this.repairingSubmission = !sealed.retained;
         const later = this.working;
         this.sealed = undefined;
@@ -741,6 +744,7 @@ export class WebPresentation {
         if (sealed.fence === undefined && this.coverage()?.signature === sealed.coverage.signature) {
             if (!submitRetained?.()) return false;
             sealed.fence = this.chassis.web_submission_fence();
+            this.native?.publicationCapture?.publication('retained-submit', sealed);
         }
         // Browser scrolling can change demand while the GPU is busy. Start the
         // replacement with the original native prefix and keep the display intact.
@@ -748,6 +752,7 @@ export class WebPresentation {
         const live = sealed.fence === undefined ? undefined : this.coverage();
         if (sealed.fence === undefined || live?.signature !== sealed.coverage.signature
             || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
+            this.native?.publicationCapture?.publication('coverage-changed', sealed);
             if (!allowRepair) return false;
             // A pan can invalidate coverage faster than Firefox completes GPU
             // copies. Seal the next visible set before adding more offscreen
@@ -770,10 +775,14 @@ export class WebPresentation {
             this.reopenForRepair(sealed);
             return false;
         }
-        if (!this.chassis.web_submission_complete(sealed.fence)) return false;
+        if (!this.chassis.web_submission_complete(sealed.fence)) {
+            this.native?.publicationCapture?.publication('waiting-fence', sealed);
+            return false;
+        }
         let waiting: Tile | undefined;
         for (const tile of sealed.batch.tiles.values()) {
             if (this.canvasSnapshots && lostSnapshot(tile)) {
+                this.native?.publicationCapture?.publication('lost-snapshot', sealed, tile);
                 if (!allowRepair) return false;
                 this.rejectSnapshot(sealed.batch, tile);
                 if (required.has(tile.id)) {
@@ -783,6 +792,7 @@ export class WebPresentation {
                 continue;
             }
             if (!required.has(tile.id) || captured(tile)) continue;
+            this.native?.publicationCapture?.publication('waiting-snapshot', sealed, tile);
             if (!tile.gpuCopy) return false;
             waiting = tile;
         }
@@ -828,6 +838,7 @@ export class WebPresentation {
         // checked again after applying the ordered native patches above.
         this.native?.publishInitialText(sealed.textFeedbackRevision);
         this.chassis.publish_displayed_input();
+        this.native?.publicationCapture?.publication('published', sealed);
         this.sealed = undefined;
         this.repairingSubmission = false;
         this.publishedInTurn = true;

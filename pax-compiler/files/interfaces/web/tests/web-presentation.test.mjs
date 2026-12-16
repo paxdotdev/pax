@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import vm from 'node:vm';
 import {buildSync} from 'esbuild';
+import {surfaceRequire} from './surface-test-loader.mjs';
 
+const {SurfaceCapture} = surfaceRequire('./surface-capture');
 const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
     bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
@@ -112,6 +114,60 @@ test('only synchronous hosts can suppress hidden masks after bootstrap becomes a
         owner.settled();
         assert.deepEqual(log, enabled ? ['input', 'masks true'] : ['input']);
     }
+});
+
+test('publication capture separates snapshot, fence and coverage waits across a repair', async () => {
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    const {canvas, owner, state, log} = harness(undefined, undefined, true, {
+        publicationCapture: capture, publishInitialText() {},
+    });
+    owner.observeTile = (event, tile) => capture.tile(event, tile);
+    state.fence = 2n ** 60n + 1n;
+    let deliver;
+    canvas.submit('gallery', new Promise(resolve => { deliver = resolve; }));
+    assert.ok(owner.settled());
+    state.complete = state.fence;
+    assert.equal(owner.publish(), false);
+    deliver();
+    await Promise.resolve();
+    await Promise.resolve();
+    state.coverage = 'B';
+    assert.equal(owner.tryPublishSubmitted(), false);
+    assert.equal(owner.publish(), false);
+    assert.deepEqual(log, []);
+    assert.ok(owner.settled());
+    assert.deepEqual(log, ['draw gallery', 'input']);
+
+    // The two seals share a fence and a submission. The failed probe left
+    // the batch intact until an ordinary turn could repair its coverage.
+    const {events} = JSON.parse(JSON.stringify(capture.snapshot()));
+    assert.deepEqual(events.map(e => e.phase ?? e.event), [
+        'tile-submitted', 'sealed', 'waiting-fence', 'waiting-snapshot', 'tile-snapshot-ready',
+        'coverage-changed', 'coverage-changed', 'reopened', 'sealed', 'tile-published', 'published',
+    ]);
+    assert.deepEqual(events.filter(e => e.event === 'publication').map(e => e.batch), [1,1,1,1,1,1,2,2]);
+    assert.deepEqual(events.filter(e => e.id).map(e => e.submission), [1,1,1,1]);
+    for (const e of events.filter(e => e.phase === 'sealed')) {
+        assert.equal(e.fence, state.fence.toString());
+        assert.deepEqual(e.required, ['tile']);
+        assert.deepEqual(e.submissions, [{id: 'tile', submission: 1}]);
+    }
+});
+
+test('a capture starting after retention sees submitted tiles without inventing a seal', () => {
+    const native = {publishInitialText() {}};
+    const {canvas, owner, state} = harness(undefined, undefined, true, native);
+    assert.equal(owner.retain(), true);
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    native.publicationCapture = capture;
+    owner.observeTile = (event, tile) => capture.tile(event, tile);
+    state.complete = state.fence;
+    assert.equal(owner.publish(() => { canvas.submit('retained'); return true; }), true);
+    const {events} = JSON.parse(JSON.stringify(capture.snapshot()));
+    const decisions = events.filter(e => e.event === 'publication');
+    assert.deepEqual(decisions.map(e => e.phase), ['retained-submit', 'published']);
+    assert.ok(decisions.every(e => !('batch' in e)));
+    assert.deepEqual(decisions[0].submissions, [{id: 'tile', submission: 1}]);
 });
 
 test('a ready ordinary frame publishes at seal and gives the foreground its fence exactly once', () => {

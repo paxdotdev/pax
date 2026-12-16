@@ -83,12 +83,15 @@ test('horizontal input owns the gallery gutter through momentum', async () => {
     } finally { await browser.close(); }
 });
 
-// Exercise the Rust/JS handoff using the phone policy in Chrome. Safari's
+// Exercise the Rust/JS handoff using the mobile policies in Chrome. Safari's
 // actual memory behavior still needs a physical device check.
-test('the iPhone WebGPU policy reuses private canvases across successive gallery tiles', async () => {
+for (const [name, device, width, height] of [
+    ['iPhone', 'iPhone 13', 440, 796],
+    ['iPad', 'iPad Pro 11 landscape', 1376, 946],
+]) test(`the ${name} WebGPU policy reuses private canvases across successive gallery tiles`, async () => {
     const browser = await chromium.launch({channel: 'chrome'});
     try {
-        const page = await browser.newPage({...devices['iPhone 13'], viewport: {width: 440, height: 796}});
+        const page = await browser.newPage({...devices[device], viewport: {width, height}});
         await page.goto(process.env.PAX_SITE_URL);
         const rail = await enterGallery(page);
         const counts = await rail.evaluate(async e => {

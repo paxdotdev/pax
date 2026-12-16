@@ -968,7 +968,7 @@ Pax can release its private WebGPU drawing buffer while the separate
 image stays on screen. If a bitmap request might still be reading that
 buffer, Safari manages its lifetime.
 
-On iPhone Safari, a pooled tile can also reuse its private canvas on
+On iPhone and iPad Safari, a pooled tile can also reuse its private canvas on
 the next assignment. This limits how many new WebGPU canvases a long
 horizontal or vertical scroll creates. Pax releases the drawing buffer
 before returning the canvas to the pool and configures it for the new

@@ -1,6 +1,6 @@
 // This function is also injected as-is into a Safari WebDriver session.
 // Keep DOM reads together, before the next scroll request.
-async function homeScroll({duration = 1200, settle = 650, reverse = false, manual = false,
+async function homeScroll({duration = 1200, settle = 650, reverse = false, manual = false, trace = false,
     shouldStop = () => false} = {}) {
     if (![duration, settle].every(ms => Number.isFinite(ms) && ms > 0)) throw Error('Invalid timing');
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
@@ -46,7 +46,9 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
                 if (bottom < innerHeight - 1) gaps.push([bottom, innerHeight]);
                 return gaps;
             }
-            samples.push({phase, ms: now - start, y, end, height: innerHeight,
+            // A frame timestamp can predate an expensive draw in an earlier
+            // callback. Use the observation time to join these reads to a trace.
+            samples.push({phase, ms: now - start, sampledMs: performance.now() - start, y, end, height: innerHeight,
                 gaps: intervals(true), fullWidth: intervals(false),
                 approvedY: Number(host.dataset.approvedScrollY)});
             const t = (now - begin) / ms;
@@ -64,19 +66,42 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
             now = await frame();
         }
     }
-    await leg(manual ? 'manual' : 'first', duration, manual ? null : end => end);
-    await leg('bottom', settle);
-    if (reverse && !manual) {
-        await leg('return', duration, () => 0);
-        await leg('top', settle);
+    let capture, recording;
+    if (trace) {
+        let owner = host;
+        while (owner && !owner.paxCapture) owner = owner.parentElement;
+        if (!owner) throw Error('Load the homepage with ?pax_surface_trace=1');
+        capture = owner.paxCapture;
+        capture.start({extended: true, publication: true});
+    }
+    try {
+        await leg(manual ? 'manual' : 'first', duration, manual ? null : end => end);
+        await leg('bottom', settle);
+        if (reverse && !manual) {
+            await leg('return', duration, () => 0);
+            await leg('top', settle);
+        }
+    } finally {
+        recording = capture?.stop();
     }
     const summary = {};
     for (const phase of new Set(samples.map(s => s.phase))) {
         const rows = samples.filter(s => s.phase === phase);
         const gaps = rows.filter(s => s.gaps.length);
         const intervals = rows.slice(1).map((s, i) => s.ms - rows[i].ms);
+        // Integrate the fraction missing over distance so extra callbacks
+        // near rest don't dilute a gap during the fastest part of a flick.
+        const missing = rows.map(s => s.fullWidth.reduce((sum, [a, b]) => sum + b - a, 0) / s.height);
+        let distance = 0, uncoveredDistance = 0;
+        for (let i = 1; i < rows.length; i++) {
+            const step = Math.abs(rows[i].y - rows[i - 1].y);
+            distance += step;
+            uncoveredDistance += step * (missing[i - 1] + missing[i]) / 2;
+        }
         summary[phase] = {
             callbacks: rows.length, maxIntervalMs: Math.max(0, ...intervals),
+            emptyViewportSamples: missing.filter(m => m >= 1).length,
+            fullWidthMissingFraction: distance ? uncoveredDistance / distance : null,
             uncovered: gaps.length, maxGapPx: Math.max(0, ...gaps.flatMap(s => s.gaps.map(([a, b]) => b - a))),
             maxFullWidthPx: Math.max(0, ...gaps.flatMap(s => s.fullWidth.map(([a, b]) => b - a))),
             lastY: rows.at(-1).y,
@@ -86,8 +111,19 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
     const complete = bottom.end > 0 && Math.abs(bottom.y - bottom.end) < 2 &&
         (!summary.top || Math.abs(summary.top.lastY) < 2);
     const sparse = samples.some((s, i) => i && Math.abs(s.y - samples[i - 1].y) >= s.height);
-    return {startTime: performance.timeOrigin + start, height, layer, duration, settle,
+    const report = {startTime: performance.timeOrigin + start, height, layer, duration, settle,
         complete, sparse, summary, samples};
+    if (trace) {
+        if (!recording) throw Error('Surface capture unavailable');
+        delete recording.metadata.url;
+        report.trace = recording;
+        report.traceComplete = !!recording.events.length && !!recording.observations.length
+            && Number.isFinite(recording.startedAt) && recording.startedAt <= start + samples[0].sampledMs
+            && recording.endedAt >= start + samples.at(-1).sampledMs
+            && !Object.values(recording.overwritten).some(Boolean)
+            && !recording.admission?.dropped;
+    }
+    return report;
 }
 
 if (typeof module !== 'undefined') module.exports = homeScroll;

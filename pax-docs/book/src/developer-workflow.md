@@ -281,6 +281,23 @@ Publication records the update to the displayed canvas. Use a screen recording
 to measure the first frame in which the visitor actually sees the image, and
 repeat the interaction with capture off for frame timings.
 
+If a tile was submitted on time but appeared late, start a Web recording
+with `mount.paxCapture.start({extended: true, publication: true})`. This adds
+events to the same bounded ring. Follow a `submission` to
+`tile-snapshot-ready` when the presenter receives the image or clear, then
+look for it in the `submissions` of a `publication` event with phase `sealed`
+or `retained-submit`. Compare its tile ID with the batch's `required` IDs.
+An already displayed tile can be required without a new submission.
+
+Follow the `batch` number through `waiting-fence`, `waiting-snapshot`,
+`coverage-changed` or `lost-snapshot` to see what held up publication.
+A probe can report changed coverage without discarding the batch.
+`reopened` means the presenter started a repair. A new batch can reuse
+the same submission and fence. `published` records the handoff of the
+batch and input geometry. These timestamps mark main-thread checks.
+They cannot time GPU completion or display refresh directly. A batch
+sealed before recording began has no capture-local number.
+
 For the repository's Paxflix benchmark, use `--gesture sustained` for the
 original route or `--gesture sustained-full` to reach all 84 shelves. To check
 eager scrolling just after the loader disappears, use `--gesture sustained-eager`

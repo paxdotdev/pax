@@ -14,7 +14,7 @@ function fixture() {
     };
     const env = {
         document: {scrollingElement: root, querySelectorAll: () => [host]},
-        performance: {timeOrigin: 1000},
+        performance: {timeOrigin: 1000, now: () => time + 3},
         innerWidth: 100, innerHeight: 100, scrollY: 0,
         getComputedStyle: c => c,
         scrollTo: (_, y) => { env.scrollY = y; },
@@ -31,8 +31,31 @@ function fixture() {
             return {left: 0, right: 100, top, bottom: top + 100};
         },
     }));
-    return {tiles, env, probe: vm.runInNewContext('(' + homeScroll.toString() + ')', env)};
+    return {tiles, env, host, probe: vm.runInNewContext('(' + homeScroll.toString() + ')', env)};
 }
+
+test('trace coverage requires the entire gesture and a complete ring', async () => {
+    for (const [endedAt, events, clean] of [[5000, 0, true], [1800, 0, false], [5000, 1, false]]) {
+        const {host, probe} = fixture();
+        host.parentElement = {paxCapture: {
+            start: options => assert.ok(options.extended && options.publication),
+            stop: () => ({startedAt: 10, endedAt, metadata: {url: 'local'}, events: [{}], observations: [{}],
+                overwritten: {events, observations: 0}}),
+        }};
+        const result = await probe({trace: true, reverse: true});
+        assert.equal(result.traceComplete, clean);
+        assert.equal('url' in result.trace.metadata, false);
+    }
+});
+
+test('an interrupted pass closes its surface capture', async () => {
+    const {host, probe} = fixture();
+    await assert.rejects(probe({trace: true}), /pax_surface_trace/);
+    let stopped = false;
+    host.paxCapture = {start() {}, stop() { stopped = true; }};
+    await assert.rejects(probe({trace: true, shouldStop: () => true}), /interrupted/);
+    assert.equal(stopped, true);
+});
 
 test('a covered pass reaches the new end and records return separately', async () => {
     const {probe} = fixture();
@@ -69,4 +92,17 @@ test('a narrow visible tile rules out full-width gaps but not center gaps', asyn
     const {summary} = await probe();
     assert.ok(summary.first.maxGapPx > 90);
     assert.equal(summary.first.maxFullWidthPx, 0);
+    assert.equal(summary.first.fullWidthMissingFraction, 0);
+});
+
+test('empty viewports are measured over travel separately from settling and callbacks', async () => {
+    const {probe, tiles} = fixture();
+    for (const tile of tiles) tile.visibility = 'hidden';
+    const {summary, samples} = await probe({reverse: true});
+    for (const phase of ['first', 'return']) {
+        assert.equal(summary[phase].emptyViewportSamples, summary[phase].callbacks);
+        assert.equal(summary[phase].fullWidthMissingFraction, 1);
+    }
+    assert.equal(summary.top.fullWidthMissingFraction, null);
+    assert.ok(samples.every(s => s.sampledMs === s.ms + 3));
 });

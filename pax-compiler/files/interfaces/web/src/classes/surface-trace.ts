@@ -110,7 +110,8 @@ export class SurfaceTrace {
         Object.defineProperty(mount, 'paxSurfaceTrace', {configurable: true, get: () => this.snapshot()});
         Object.defineProperty(mount, 'paxSurfaceCapture', {configurable: true, get: () => this.capture?.snapshot()});
         Object.defineProperty(mount, 'paxCapture', {configurable: true, value: {
-            start: (options?: {extended?: boolean}) => this.startCapture(undefined, options?.extended === true),
+            start: (options?: {extended?: boolean; publication?: boolean}) =>
+                this.startCapture(undefined, options?.extended === true, options?.publication === true),
             stop: () => {this.stopCapture(); return this.capture?.snapshot();},
         }});
         // An explicit snapshot avoids per-frame DOM serialization while making
@@ -247,7 +248,11 @@ export class SurfaceTrace {
 
     observeTile: TileObserver = (event, tile) => this.capture?.tile(event, tile, this.frame);
 
-    private startCapture(onStop?: () => void, extended = false) {
+    get publicationCapture() {
+        return this.capture?.active && this.capture.publicationEnabled ? this.capture : undefined;
+    }
+
+    private startCapture(onStop?: () => void, extended = false, publication = false) {
         if (this.disposed) return;
         this.stopCapture();
         const win = this.mount.ownerDocument.defaultView!;
@@ -257,7 +262,7 @@ export class SurfaceTrace {
             viewport:[win.innerWidth,win.innerHeight], dpr:win.devicePixelRatio,
             hidden:this.mount.ownerDocument.hidden, focused:this.mount.ownerDocument.hasFocus(),
             admissionProfiling: !!this.admissionProfile, startFrame:this.frame},
-            extended ? {events: 16384, observations: 4096} : undefined);
+            extended ? {events: 16384, observations: 4096} : undefined, publication);
         this.admissionProfile?.start(now);
         this.admissionProfile?.frame(this.frame ?? 0);
         this.stopBudgetObservation = sharedWorkBudget.observe(({at,event,...detail}) =>

@@ -442,9 +442,15 @@ artboard resolution. The heading and card layout stay in place as the
 paint changes size.
 
 A second wash follows the scroll behind the cards, brightens below them
-and runs to the section edge. Both the title and trailing wash use the
-book's scroll timing. A full sweep takes at least 400 ms in either
-direction, even on a sudden jump. Reduced motion shows the finished
+and runs to the section edge. Only the title captures the lettering mask.
+The trailing wash uses solid shader inputs so WebGPU can skip allocating
+and drawing an empty mask on each tile. Both washes use the book's
+scroll easing. A full sweep normally takes at least 400 ms. If a flick
+would carry the title through its reveal in less time, the pen starts
+early by the extra distance the page would travel in 400 ms, capped at
+two viewport heights. It can skip ahead to within 20 percentage points
+of that target, then ease through the remaining strokes. The trailing
+wash and reverse motion keep the full timing. Reduced motion shows the finished
 artwork immediately. The card surfaces are 85% opaque and their
 illustration frames stay opaque in both themes. The native heading
 remains available for selection and reader text, and is visible on the
@@ -491,12 +497,12 @@ With `PAX_SITE_URL` set to a local homepage preview, Playwright available
 and Chrome installed, run this WebGPU check from the repository root.
 
 ```sh
-node --test --test-name-pattern='the iPhone WebGPU policy' pax-website/tests/feature-gallery-smoke.cjs
+node --test --test-name-pattern='the i(Phone|Pad) WebGPU policy' pax-website/tests/feature-gallery-smoke.cjs
 ```
 
-Chrome runs the iPhone policy and counts how often successive gallery tiles
-reuse a private canvas. To check Safari itself, scroll sideways quickly in
-one direction on an iPhone through several repeats of the gallery, then
+Chrome emulates iPhone and iPad and counts how often successive gallery
+tiles reuse a private canvas. To check Safari itself, scroll sideways quickly
+in one direction on an iPhone or iPad through several repeats of the gallery, then
 reverse. Check that the tab stays open and the illustrations match their
 titles when you stop.
 
@@ -974,8 +980,18 @@ It samples the end for 650 ms. Leave off `--return` to stop there. Leave off
 `--capture` to measure without recording. This approximates phone geometry
 and scroll offsets. It does not exercise iOS momentum or Safari's compositor.
 
+Add `--trace` to save the engine's surface assignments, snapshot receipts,
+publication waits and repairs in `trace.json` during the gesture.
+See [Developer Workflow & Tools](../pax-docs/book/src/developer-workflow.md)
+for how to follow a submission across batches. Tracing can run alongside
+`--capture`. The runner saves the report and exits with a failure status
+for an incomplete or sparse run, a truncated trace or a page error.
+A successful run can still have visible gaps.
+
 For Safari, inject [home-scroll.js](tools/home-scroll.js) in the test page,
 then run `await homeScroll({duration: 1200, reverse: true})` at reveal.
+For the same diagnostic events, load the page with `?pax_surface_trace=1`,
+pass `trace: true` and save the returned `trace` alongside the other fields.
 Use `await homeScroll({manual: true, duration: 5000})` for an actual top-to-bottom
 swipe. The probe writes no scroll positions in manual mode.
 
@@ -983,7 +999,17 @@ In `report.json`, inspect `complete`, `sparse` and each phase separately.
 An incomplete pass or a jump of a viewport or more leaves gaps in the evidence.
 `uncovered` counts callbacks where the main canvas layer did not cover the
 vertical centerline. `maxFullWidthPx` measures the largest gap spanning the
-whole viewport width. Inspect the corresponding images and same-offset settled
+whole viewport width. `emptyViewportSamples` counts observations with no
+main tile in view. `fullWidthMissingFraction` averages the fraction of viewport
+height missing across the full width, weighted by scroll distance between
+samples. It is `null` without movement. Both `ms` (animation frame timestamp)
+and `sampledMs` (DOM observation time) are relative to `startTime`. Use the
+latter to compare a sample with a tile submission or publication in a trace.
+Subtract `trace.metadata.timeOrigin` from `report.startTime + sample.sampledMs`
+to get the time on the trace clock. Check `traceComplete` before matching
+events. A submission alone does not establish that a tile reached the screen.
+
+Inspect the corresponding images and same-offset settled
 references for visible defects. Animated content can legitimately differ,
 and a present tile can still be stale or transparent. The check excludes nested
 carousels. Capture cadence and callback intervals do not measure display FPS.

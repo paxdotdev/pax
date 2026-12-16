@@ -69,6 +69,8 @@ export function observeSurfaceReadiness(candidates: SurfaceCandidate[], denied: 
 export class SurfaceCapture {
     private submissionIds = new WeakMap<object, number>();
     private nextSubmission = 0;
+    private batches = new WeakMap<object, number>();
+    private nextBatch = 0;
     private admission?: unknown;
     private events: TraceRing<Record<string, unknown>>;
     private observations: TraceRing<Record<string, unknown>>;
@@ -84,7 +86,7 @@ export class SurfaceCapture {
     private unsubmittedObservations = 0;
 
     constructor(readonly startedAt: number, private metadata: Record<string, unknown>,
-                limits = {events: 8192, observations: 2048}) {
+                limits = {events: 8192, observations: 2048}, readonly publicationEnabled = false) {
         this.events = new TraceRing(limits.events);
         this.observations = new TraceRing(limits.observations);
     }
@@ -126,6 +128,24 @@ export class SurfaceCapture {
         // A submission made before recording can publish inside this window.
         this.event(performance.now(), event, {id: tile.id, generation: tile.generation,
             contentRevision: tile.content, submission: this.submissionIds.get(tile), frame});
+    }
+    // A repair can reuse the same tiles and even the same fence. Number
+    // the seal, and keep only scalar receipts in the recording.
+    publication(phase: 'sealed' | 'retained-submit' | 'coverage-changed' | 'waiting-fence'
+        | 'waiting-snapshot' | 'lost-snapshot' | 'reopened' | 'published', sealed: {
+            fence?: bigint; coverage: {required: ReadonlySet<string>};
+            batch: {tiles: {values(): IterableIterator<{id: string}>}};
+        }, tile?: {id: string}) {
+        if (!this.active || !this.publicationEnabled) return;
+        if (phase === 'sealed') this.batches.set(sealed, ++this.nextBatch);
+        const membership = phase === 'sealed' || phase === 'retained-submit';
+        this.event(performance.now(), 'publication', {
+            phase, batch: this.batches.get(sealed), fence: sealed.fence?.toString(),
+            required: membership ? [...sealed.coverage.required] : undefined,
+            submissions: membership ? Array.from(sealed.batch.tiles.values(),
+                t => ({id: t.id, submission: this.submissionIds.get(t)})) : undefined,
+            id: tile?.id, submission: tile && this.submissionIds.get(tile),
+        });
     }
     stop(at: number, admission?: unknown) {
         if (!this.active) return;
