@@ -331,6 +331,13 @@ Before commits, the user may ask for a cleanup pass.  Follow this protocol at th
 - If a partial implementation must stay, make the boundary explicit with a short comment or follow-up issue reference.
 - Choose the narrowest check that verifies the change. Follow the [Rust test guidance](#running-rust-tests) for package checks and include broader validation for shared compiler/runtime changes.
 - When we're ready to merge and close out the ticket, run `scripts/clean-temp-files.sh` from the monorepo root to remove generated temp directories (`target`, `examples/**/target`, and relevant `.pax` dirs). These cost gigabytes per worktree and are best to remove when we are about to wrap up work on a branch, as this workstation's 1TB drive fills up surprisingly quickly.
+- Check this task's output under `~/.codex/visualizations/` separately. During
+  long capture or benchmark runs, keep representative frames and summaries
+  and prune superseded frame sequences, traces, and duplicate builds as you go.
+  At close-out, remove remaining disposable output after verifying the exact
+  paths belong to this task. Preserve deliverables, unique source or patches,
+  and evidence still needed for review or handoff. Ask Zack before removing
+  anything of uncertain value. Never sweep the shared directory or other tasks.
 
 ## Comments
 
