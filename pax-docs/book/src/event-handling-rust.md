@@ -776,6 +776,13 @@ on focus loss or a missed release. Apple hosts do not yet emit equivalent
 focus-loss cancellation. Capture routes delivered coordinates; it does not
 lock the cursor or provide movement beyond screen edges.
 
+For a diagonal resize handle, import `pax_kit::cursor::CursorStyle`. Call
+`ctx.set_cursor(CursorStyle::NwseResize)` for the top-left or bottom-right
+corner and use `CursorStyle::NeswResize` for the other diagonal. Restore
+`CursorStyle::Auto` when the pointer leaves the handle or a captured drag ends.
+On macOS 15 and later, AppKit supplies the diagonal resize cursors. Earlier
+macOS versions show the arrow for both styles.
+
 ### Touch sequences and capture
 
 Use `@touch_start`, `@touch_move`, `@touch_end`, and `@touch_cancel` for custom

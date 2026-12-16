@@ -354,11 +354,16 @@ impl InstanceNode for ScrollerHostInstance {
                 if delta[i] == 0.0 || content <= viewport {
                     continue;
                 }
-                let current = position.local().get();
                 let origin = surface.content_origin[i];
-                let next = clamp_offset(current + origin + delta[i], content, viewport) - origin;
-                position.set_if_neq(next);
-                delta[i] -= next - current;
+                // A resize can leave the saved position beyond the visible edge.
+                // Read the last publication so successive wheel events accumulate
+                // even before the local graph imports the first movement.
+                let current = clamp_offset(position.get() + origin, content, viewport);
+                let next = clamp_offset(current + delta[i], content, viewport);
+                if next != current {
+                    position.set_if_neq(next - origin);
+                    delta[i] -= next - current;
+                }
             }
         });
         delta
@@ -425,11 +430,13 @@ impl InstanceNode for ScrollerHostInstance {
         }));
         let last_presentation_scroll = Rc::new(RefCell::new((0.0, 0.0)));
         let native_observations = self.native_observations.clone();
+        let target = context.globals().target;
+        let appkit = target.native && target.macos;
         native_observations.borrow_mut().insert(
             id,
             NativeScrollObservation {
                 property_revisions: [None; 2],
-                input_revisions: [context.globals().platform.is_web().then_some(0); 2],
+                input_revisions: [target.web.then_some(0); 2],
             },
         );
 
@@ -495,8 +502,8 @@ impl InstanceNode for ScrollerHostInstance {
                         // native observation. Move presentation by the same delta, preserving
                         // any host-relative offset. Before the first observation, start at the
                         // authored position so native hosts and tile plans agree on the viewport.
-                        let presentation_scroll = context
-                            .get_scroller_surface_state(id)
+                        let previous = context.get_scroller_surface_state(id);
+                        let mut presentation_scroll = previous
                             .map(|previous| {
                                 let advance = |requested: f64, logical: f64, presented: f64| {
                                     if presented.is_finite() {
@@ -524,6 +531,27 @@ impl InstanceNode for ScrollerHostInstance {
                                 logical_scroll.0 + content_origin[0],
                                 logical_scroll.1 + content_origin[1],
                             ));
+                        // AppKit clamps its clip view during layout without reporting scroll
+                        // input. Recompute from the saved request when the range changes in
+                        // either direction. Leave live native bounce on unchanged axes alone.
+                        if appkit {
+                            if previous.is_none_or(|p| {
+                                p.scroll_x != logical_scroll.0
+                                    || p.content_width != scroll_width
+                                    || p.viewport_width != width
+                            }) {
+                                presentation_scroll.0 =
+                                    clamp_offset(logical_scroll.0, scroll_width, width);
+                            }
+                            if previous.is_none_or(|p| {
+                                p.scroll_y != logical_scroll.1
+                                    || p.content_height != scroll_height
+                                    || p.viewport_height != height
+                            }) {
+                                presentation_scroll.1 =
+                                    clamp_offset(logical_scroll.1, scroll_height, height);
+                            }
+                        }
                         properties
                             ._presentation_scroll_x
                             .local()

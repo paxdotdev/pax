@@ -577,6 +577,20 @@ impl Default for WindowOptions {
     }
 }
 impl PreparedApp {
+    /// Draw the standalone macOS window under a transparent title bar.
+    /// A positive height in logical points reserves the top strip for native
+    /// window dragging and hides the title text. Zero restores the default.
+    /// Call before `run` or `run_with`. Embedded mounts ignore this setting.
+    #[cfg(target_os = "macos")]
+    pub fn set_titlebar_overlay(&self, height: f64) -> Result<(), Error> {
+        let set_overlay = titlebar_overlay_api()?;
+        if unsafe { set_overlay(self.session.as_ptr(), height) } == 0 {
+            Ok(())
+        } else {
+            Err(last_error())
+        }
+    }
+
     /// Allow frames to mount CLI guest descriptors from a trusted, host-owned directory.
     /// A frame named `preview-1` reads `preview-1.json` on mount. Give each live
     /// guest its own name and keep its CLI session alive for the mount lifetime.
@@ -684,6 +698,19 @@ impl PreparedApp {
         })
     }
 }
+
+// Resolve only on opt-in so existing launchers can still use an older v2 host.
+#[cfg(target_os = "macos")]
+fn titlebar_overlay_api() -> Result<unsafe extern "C" fn(*mut c_void, f64) -> i32, Error> {
+    unsafe {
+        symbol(
+            native_api()?._handle as *mut c_void,
+            b"pax_host_set_titlebar_overlay\0",
+        )
+    }
+    .map_err(Error)
+}
+
 impl Drop for PreparedApp {
     fn drop(&mut self) {
         unsafe {
@@ -812,6 +839,14 @@ impl Future for Request {
 mod package_tests {
     use super::*;
     use serde_json::json;
+
+    #[cfg(all(target_os = "macos", feature = "native"))]
+    #[test]
+    fn macos_sdk_keeps_v2_window_options_and_optional_titlebar_overlay() {
+        let api = native_api().expect("load the v2 host including pax_host_window_options");
+        assert_eq!(unsafe { (api.pax_host_version)() }, 2);
+        titlebar_overlay_api().expect("load the standalone title bar extension");
+    }
 
     #[test]
     fn native_exports_require_explicit_valid_metadata() {

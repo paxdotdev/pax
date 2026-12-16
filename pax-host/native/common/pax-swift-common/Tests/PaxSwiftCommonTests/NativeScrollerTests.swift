@@ -239,7 +239,17 @@ final class NativeScrollerTests: XCTestCase {
     }
 
     @MainActor
-    private func assertWheelCancellation(_ makeEvents: (CGPoint) -> [NSEvent]) throws {
+    func testTwoAxisScrollerPublishesHorizontalTrackpadMotion() throws {
+        try assertWheelCancellation(axis: \.x) { point in
+            [makePaxTestWheel(x: 0, y: 0, phase: .began, location: point),
+             makePaxTestWheel(x: -80, y: 0, phase: .changed, location: point),
+             makePaxTestWheel(x: 0, y: 0, phase: .ended, location: point)]
+        }
+    }
+
+    @MainActor
+    private func assertWheelCancellation(axis: KeyPath<CGPoint, CGFloat> = \.y,
+                                         _ makeEvents: (CGPoint) -> [NSEvent]) throws {
         let dispatcher = NativeInterruptDispatcher.shared
         let previousSend = dispatcher.wheelInterrupt
         let previousConversion = dispatcher.convertWindowPointToPax
@@ -272,11 +282,13 @@ final class NativeScrollerTests: XCTestCase {
             // AppKit applies wheel motion asynchronously; wait for position
             // feedback instead of assuming it arrives within one frame.
             let deadline = Date(timeIntervalSinceNow: 3)
+            let initial = before[keyPath: axis]
             repeat { flush(host) } while
-                (scroll.contentView.bounds.origin.y <= before.y || positions().isEmpty) && Date() < deadline
+                (scroll.contentView.bounds.origin[keyPath: axis] <= initial ||
+                 (positions().last?[keyPath: axis] ?? initial) <= initial) && Date() < deadline
             XCTAssertEqual(deliveries, consumed.count + unconsumed.count)
-            XCTAssertGreaterThan(scroll.contentView.bounds.origin.y, before.y)
-            XCTAssertFalse(positions().isEmpty, "Unconsumed input still uses AppKit scrolling and position feedback")
+            XCTAssertGreaterThan(scroll.contentView.bounds.origin[keyPath: axis], initial)
+            XCTAssertGreaterThan(try XCTUnwrap(positions().last)[keyPath: axis], initial)
         }
     }
 }

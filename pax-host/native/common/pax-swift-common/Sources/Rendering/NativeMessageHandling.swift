@@ -157,6 +157,15 @@ public extension NativeMessageHandling {
             cursor = .resizeLeftRight
         case "row-resize", "n-resize", "s-resize", "ns-resize":
             cursor = .resizeUpDown
+        case "nwse-resize", "nesw-resize":
+            if #available(macOS 15.0, *) {
+                cursor = .frameResize(
+                    position: patch.cursor == "nwse-resize" ? .topLeft : .topRight,
+                    directions: .all
+                )
+            } else {
+                cursor = .arrow
+            }
         default:
             cursor = .arrow
         }

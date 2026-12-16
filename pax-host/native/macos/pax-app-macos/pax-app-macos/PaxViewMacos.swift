@@ -913,6 +913,7 @@ struct PaxViewMacos: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             NativeRenderingLayer(state: session.nativeState)
         }
+        .ignoresSafeArea(.container, edges: session.overlaysTitlebar ? .top : [])
         .onAppear { registerFonts() }
     }
 

@@ -12,15 +12,16 @@ pax_message::use_RefCell!();
 
 use pax_runtime::api::Layer;
 
-/// A bounded viewport for an independently built application registered by the host.
-/// Named guest sessions currently mount on macOS.
+/// A bounded viewport for a macOS guest or a separate local Web preview.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[primitive("pax_std::core::inline_frame::InlineFrameInstance")]
 pub struct InlineFrame {
-    /// Name registered by the launcher or published in its trusted CLI descriptor directory.
+    /// On macOS, a name registered by the launcher or published in its trusted CLI descriptor directory.
+    /// A Web host on http://127.0.0.1 uses a preview URL on a different loopback port.
+    /// An empty session detaches the guest.
     pub session: Property<String>,
-    /// Let the surrounding macOS app receive stage input while the guest keeps rendering.
+    /// Let the surrounding app receive stage input while the guest keeps rendering.
     pub input_passthrough: Property<bool>,
 }
 
@@ -30,7 +31,7 @@ pub struct InlineFrameInstance {
 }
 
 impl InstanceNode for InlineFrameInstance {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_arch = "wasm32"))]
     fn materializes_native_surface(&self, node: &ExpandedNode) -> bool {
         node.with_properties_unwrapped(|frame: &mut InlineFrame| !frame.session.get().is_empty())
     }

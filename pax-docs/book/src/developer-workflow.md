@@ -68,17 +68,36 @@ reveals the Rust default. A caller that sets its own amplitude keeps that value.
 
 Select an element to edit the assignment in the containing template. Entering
 `=outer_amp` on a selected instance writes `amplitude={outer_amp}` on that
-tag. **Reset** removes the assignment so the instance inherits its value again.
+tag. **Reset** (↺) removes the assignment so the instance inherits its value again.
 Both editors support **Undo**. A saved file-backed Pax template reloads in
 connected development previews. Changes to an inline template or a primitive’s
 Rust property declaration take effect after a rebuild.
 
 **Moving and resizing in Design mode**
 
+With the Design canvas focused, press Tab to hide the project tabs, tools,
+selection outlines and bottom bar. Press Tab again to restore the same
+workspace. The top toolbar stays visible. Use **Hide UI** and **Show UI**
+there when the running app or a text field handles Tab.
+
+On Mac, hold Space and drag to pan the canvas, or scroll with two fingers
+over the stage. Use ⌘+ and ⌘− to zoom around the center. Press ⌘0 or
+click the zoom percentage to recenter at 100%. These controls leave the
+project layout and undo history alone. **Play** shows the app at its
+normal scale. Return to **Design** to resume the same view. To scroll
+inside the project while designing, hold Option as you scroll.
+
 Click an element on the canvas or in **Layers**. The tree shows mounted
 elements in the active component. Expand a parent to reach an element hidden
 behind another. Double-click a component to enter it, or use **Back** to return.
 Toggle **Layers** to make more room for the canvas.
+
+The inspector pairs X and Y under **Position** and width and height under
+**Layout** when there is room. Click a value to edit it across the full
+row. Use **ƒx** beside the value for a formula or click a color swatch
+for the picker. **More properties** reveals additional transform, sizing
+and input settings. The available controls depend on the element and its
+source.
 
 In a Mac editor with **Commands**, hold Shift and click to add or remove an
 element on the canvas or in Layers. The inspector shows the last element

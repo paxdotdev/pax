@@ -76,6 +76,14 @@ before calling this; cartridge-local services belong in its initializer.
 
 Enter the standalone desktop loop with an explicit window policy.
 
+##### `set_titlebar_overlay`
+<pre><code class="api-signature language-rust ignore">pub fn set_titlebar_overlay(&amp;self, height: f64) -&gt; Result&lt;(), <a href="../../api/pax-host/index.md#error">Error</a>&gt;</code></pre>
+
+Draw the standalone macOS window under a transparent title bar.
+A positive height in logical points reserves the top strip for native
+window dragging and hides the title text. Zero restores the default.
+Call before `run` or `run_with`. Embedded mounts ignore this setting.
+
 ---
 
 ### `Request`

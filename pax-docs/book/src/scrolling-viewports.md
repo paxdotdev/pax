@@ -273,9 +273,14 @@ This doesn't prevent your code from issuing a new command during the gesture.
 
 Content shrinkage and viewport resizing can constrain the position. On Apple
 hosts, a requested offset can become visible again when content regrows, unless
-user scrolling or another write replaces it. Linux reports the clamped offset
-after layout. If autosized content later grows, Linux does not restore a saved
-offset that was already clamped.
+user scrolling or another write replaces it. On macOS, enlarging the viewport
+also preserves that request. For example, if the notes above are scrolled to
+480 and the viewport grows to 600 pixels, the visible offset becomes 120.
+Hit testing and selection outlines follow the visible notes. Shrinking the
+viewport back to 240 pixels restores the 480-pixel offset.
+
+Linux reports the clamped offset after layout. If autosized content later grows,
+Linux does not restore a saved offset that was already clamped.
 
 ### Position versus scroll events
 
@@ -372,8 +377,9 @@ for continuous scrolling.
 Web uses CSS scroll snapping; Apple and Windows use native snap endpoints.
 Linux preserves GTK momentum, then snaps after a short settling period;
 new input interrupts the snap. You can replace or remove snap positions and
-resize the viewport. Bound offsets report the actual native position, which
-can differ from a requested offset after snapping or range clamping.
+resize the viewport. After a native snap, bound offsets report the new
+position. A [resize that limits the scroll range](#read-and-set-the-scroll-position)
+can temporarily leave the saved offset outside the visible range on Apple hosts.
 Test momentum and settling on the platforms you support.
 
 On web, a wheel, touch, or scrollbar movement can reach the viewport while a

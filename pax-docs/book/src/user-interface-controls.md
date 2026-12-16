@@ -223,6 +223,34 @@ vertically. For exact values, commit a number from 0 to 255 in a channel field.
 An out-of-range entry shows the accepted range below its field and keeps
 the selected color.
 
+To theme a picker, give it an [`ImportSettings` child](template-language.md#imported-settings).
+The picker has its own settings scope, so an import beside it styles the
+surrounding form only.
+
+```pax
+<ColorPicker width=310px height=300px color=bind:paint>
+    <ImportSettings>
+        <PaperTheme/>
+    </ImportSettings>
+</ColorPicker>
+```
+
+For example, add these rules to the provider's `@settings` block to change
+the picker surface and the RGBA fields.
+
+```pax
+.color_picker_surface { fill: rgb(42, 62, 61) }
+.color_picker_channel {
+    background: rgb(234, 245, 232)
+    style: {font_size: 14px, fill: rgb(20, 49, 42)}
+}
+```
+
+Use `.color_picker_label` for the Hue and Opacity captions and
+`.color_picker_channel`'s `caption_style` for the letters beside the fields.
+The [picker API](api/pax-std/forms/color_picker.md#colorpicker) lists the
+remaining selectors. Native slider appearance varies by platform.
+
 For a compact form, use `ColorPickerSwatch` with the same binding.
 
 ```pax

@@ -122,7 +122,26 @@ before initialization. Reusing components from another runnable library does
 not launch that library's application.
 
 On macOS, `app.run_with(WindowOptions { ... })` accepts window geometry and a
-title. For a separate workspace UI library, configure
+title. To draw a custom title bar in Pax, opt in before running the standalone
+window.
+
+```rust,ignore
+let app = pax_kit::init!()?;
+#[cfg(target_os = "macos")]
+app.set_titlebar_overlay(32.0)?;
+app.run_with(pax_kit::host::WindowOptions {
+    title: Some("Studio".into()),
+    ..Default::default()
+})?;
+```
+
+The canvas extends to the top of the window. macOS hides the system title text
+and keeps the native window buttons. In this example, draw the background
+and caption in the top 32 logical pixels and place interactive controls below
+that strip. AppKit handles dragging there. Omit the call or use zero for the
+standard title bar. Embedded views always use their parent’s bounds.
+
+For a separate workspace UI library, configure
 [cartridge selection](components-composition.md#use-a-separate-ui-package).
 The UI package supplies components and assets; the host package owns platform
 metadata, `public/`, and `.pax/` output. Rebuild the launcher, UI library, and
@@ -191,6 +210,34 @@ native wheel scrolling; see [wheel input policy](scrolling-viewports.md#wheel-in
 Hidden or zero-size regions retain state. To pause frame work, use
 [suspension](#suspend-an-embedded-web-app); closing ends the instance.
 Native controls retain their [platform limits](user-interface-controls.md#current-support).
+
+#### Host a local Web preview
+
+For local development, serve the host app on `http://127.0.0.1` and run a
+second Pax project on another port. Bind the guest's preview URL to
+`InlineFrame.session`. For example, if the guest runs on port 8081, use
+
+```pax
+<Frame width=100% height=100%>
+    <InlineFrame session="http://127.0.0.1:8081/" width=100% height=100%/>
+</Frame>
+```
+
+Only a root URL on a different `http://127.0.0.1` port is accepted. Use a
+trusted preview that allows framing. The browser loads it in a sandboxed
+iframe with its own origin, scripts and reload connection. The host does
+not get access to the guest's scene or files. Popups, downloads and
+top-level navigation are disabled.
+
+Set `input_passthrough=true` to route input to the host. Moving, scaling
+or changing input ownership keeps the same guest running. Changing the
+URL loads a new page. Clearing the session or removing the frame detaches
+the guest. To open the app independently, visit the guest URL directly.
+
+Inside a `Scroller`, position the preview in the scrollable content like
+any other child. The browser moves the frame with that content, including
+when the viewport starts below a toolbar. Leave the viewport offset and
+current scroll position out of the frame's `x` and `y` values.
 
 #### Host a macOS development session
 

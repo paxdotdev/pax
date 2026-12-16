@@ -1,5 +1,7 @@
 export class FrameUpdatePatch {
     public id?: number;
+    public inlineSession?: string;
+    public inputPassthrough?: boolean;
     public parentFrame?: number;
     public zIndex?: number;
     public sizeX?: number;
@@ -17,6 +19,8 @@ export class FrameUpdatePatch {
     fromPatch(jsonMessage: any) {
         if(jsonMessage != null) {
             this.id = jsonMessage["id"];
+            this.inlineSession = jsonMessage["inline_session"];
+            this.inputPassthrough = jsonMessage["input_passthrough"];
             this.parentFrame = jsonMessage["parent_frame"];
             this.zIndex = jsonMessage["z_index"];
             this.sizeX = jsonMessage["size_x"];
@@ -35,6 +39,8 @@ export class FrameUpdatePatch {
 
     cleanUp(){
         this.id = undefined;
+        this.inlineSession = undefined;
+        this.inputPassthrough = undefined;
         this.parentFrame = undefined;
         this.zIndex = undefined;
         this.sizeX = 0;

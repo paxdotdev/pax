@@ -54,3 +54,11 @@ Enter the native application loop in the calling process.
 <pre><code class="api-signature language-rust ignore">pub fn run_with(self, options: <a href="../../api/pax-host/native.md#windowoptions">WindowOptions</a>) -&gt; Result&lt;(), <a href="../../api/pax-host/index.md#error">Error</a>&gt;</code></pre>
 
 Run a native desktop application with explicit window options.
+
+##### `set_titlebar_overlay`
+<pre><code class="api-signature language-rust ignore">pub fn set_titlebar_overlay(&amp;self, height: f64) -&gt; Result&lt;(), <a href="../../api/pax-host/index.md#error">Error</a>&gt;</code></pre>
+
+Let Pax draw behind the standalone macOS title bar. A positive height
+in logical points reserves the top strip for native dragging and hides
+the system title text. Zero restores the default. Call before `run` or
+`run_with`. The window buttons stay native and embedded views are unaffected.

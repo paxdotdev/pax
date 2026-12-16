@@ -1,16 +1,22 @@
 #[allow(unused_imports)] // Components referenced by the Pax template.
-use crate::{
-    Button, Ellipse, Group, Image, Overlay, Rectangle, Slider, Text, Textbox,
-};
+use crate::{Button, Ellipse, Group, Image, Overlay, Rectangle, Slider, Text, TextStyle, Textbox};
 use pax_engine::api::*;
 use pax_engine::*;
 use pax_runtime::api::NodeContext;
 
 /// Edits a color with a saturation/lightness palette, hue and opacity sliders,
 /// and four numeric RGBA fields. Bind `color` to share edits with the parent.
+///
+/// Supply an `ImportSettings` child to style this picker. The selectors
+/// `.color_picker_surface`, `.color_picker_plane`, `.color_picker_cursor`,
+/// `.color_picker_label`, `.color_picker_track`, `.color_picker_rail` and
+/// `.color_picker_channel` address its controls. The channel forwards
+/// `style`, `background`, `stroke`, `outline` and `corner_radius` to its
+/// Textbox and uses `caption_style` and `error_style` for its labels.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[file("forms/color_picker.pax")]
+#[pax_document(children)]
 pub struct ColorPicker {
     /// Selected color. External changes update all controls. Defaults to SLATE.
     pub color: Property<Color>,
@@ -179,6 +185,13 @@ impl ColorPicker {
 pub struct ColorPickerChannel {
     pub color: Property<Color>,
     pub index: Property<usize>,
+    pub caption_style: Property<TextStyle>,
+    pub error_style: Property<TextStyle>,
+    pub style: Property<TextStyle>,
+    pub background: Property<Color>,
+    pub stroke: Property<Stroke>,
+    pub outline: Property<Stroke>,
+    pub corner_radius: Property<f64>,
     pub _draft: Property<String>,
     pub _caption: Property<String>,
     pub _valid: Property<bool>,
@@ -278,4 +291,128 @@ fn from_hsla([h, s, l, a]: [f64; 4]) -> Color {
         ColorChannel::Percent((l * 100.0).into()),
         ColorChannel::Percent((a * 100.0).into()),
     )
+}
+
+#[cfg(all(test, feature = "designtime"))]
+mod tests {
+    use super::*;
+    use pax_language::{parse_pax_str, Rule};
+    use pax_manifest::parsing::{
+        parse_template_from_component_definition_string, TemplateNodeParseContext,
+    };
+    use pax_manifest::{ComponentTemplate, SettingElement, TypeId, ValueDefinition};
+    use pax_runtime::{apply_component_property, RuntimePropertiesStackFrame};
+    use std::collections::HashMap;
+
+    fn template(source: &str) -> ComponentTemplate {
+        let ty = |name: &str| TypeId::build_singleton(name, Some(name));
+        let mut ctx = TemplateNodeParseContext {
+            template: ComponentTemplate::new(ty("Picker"), None),
+            pascal_identifier_to_type_id_map: [
+                "Group",
+                "Rectangle",
+                "Ellipse",
+                "Text",
+                "Textbox",
+                "Slider",
+                "Image",
+                "ColorPickerChannel",
+            ]
+            .into_iter()
+            .map(|name| (name.to_owned(), ty(name)))
+            .collect(),
+            route_branch_descriptors: HashMap::new(),
+            content_properties: HashMap::from([(ty("Text"), "text".to_owned())]),
+        };
+        let ast = parse_pax_str(Rule::pax_component_definition, source).unwrap();
+        parse_template_from_component_definition_string(&mut ctx, source, ast);
+        ctx.template
+    }
+
+    #[test]
+    fn picker_projects_a_theme_and_keeps_all_four_channels_bound() {
+        let picker = template(include_str!("color_picker.pax"));
+        let nodes = picker.get_nodes();
+        assert!(nodes.iter().any(|n| n.type_id == TypeId::build_slot()));
+        let channels: Vec<_> = nodes
+            .iter()
+            .filter(|n| n.type_id.get_pascal_identifier().as_deref() == Some("ColorPickerChannel"))
+            .collect();
+        assert_eq!(channels.len(), 4);
+        for channel in channels {
+            assert!(channel
+                .selector_info
+                .literal_classes()
+                .iter()
+                .any(|s| s == "color_picker_channel"));
+            assert!(channel
+                .settings
+                .iter()
+                .flatten()
+                .any(|setting| matches!(setting,
+                SettingElement::Setting(key, ValueDefinition::DoubleBinding(id))
+                    if key.token_value == "color" && id.name == "color")));
+        }
+    }
+
+    #[test]
+    fn channel_textbox_theme_changes_preserve_the_two_way_draft() {
+        let channel = template(include_str!("color_picker_channel.pax"));
+        let input = channel
+            .get_nodes()
+            .into_iter()
+            .find(|n| n.type_id.get_pascal_identifier().as_deref() == Some("Textbox"))
+            .unwrap();
+        let value = |key: &str| {
+            input
+                .settings
+                .iter()
+                .flatten()
+                .find_map(|s| match s {
+                    SettingElement::Setting(name, definition) if name.token_value == key => {
+                        Some(definition)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let graph = pax_engine::api::properties::PropertyGraph::new(|| {});
+        let _entered = graph.enter();
+        let state = ColorPickerChannel::default();
+        let stack = RuntimePropertiesStackFrame::new(HashMap::from([
+            (
+                "background".into(),
+                Variable::new_from_typed_property(state.background.clone()),
+            ),
+            (
+                "_draft".into(),
+                Variable::new_from_typed_property(state._draft.clone()),
+            ),
+        ]));
+        let mut textbox = Textbox::default();
+        apply_component_property(
+            &mut textbox.background,
+            "background",
+            value("background"),
+            &stack,
+            stack.clone(),
+            |_, _| unreachable!(),
+        );
+        apply_component_property(
+            &mut textbox.text,
+            "text",
+            value("text"),
+            &stack,
+            stack.clone(),
+            |_, _| unreachable!(),
+        );
+        state.background.local().set(Color::WHITE);
+        assert_eq!(textbox.background.local().get(), Color::WHITE);
+        textbox.text.local().set("999".into());
+        state.background.local().set(Color::BLACK);
+        assert_eq!(textbox.background.local().get(), Color::BLACK);
+        assert_eq!(state._draft.local().get(), "999");
+        state._draft.local().set("127".into());
+        assert_eq!(textbox.text.local().get(), "127");
+    }
 }

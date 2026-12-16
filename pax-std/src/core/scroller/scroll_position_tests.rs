@@ -543,6 +543,110 @@ mod hit_testing {
     }
 
     #[test]
+    fn mac_resize_projects_and_hits_at_the_visible_scroll_position() {
+        let context = Rc::new(crate::test_support::runtime_context_with_target(
+            (1304., 984.),
+            Platform::Native,
+            OS::Mac,
+        ));
+        let props = ScrollerHost {
+            scroll_width: Property::new(Size::Pixels(1500.into())),
+            scroll_height: Property::new(Size::Pixels(710.into())),
+            ..Default::default()
+        };
+        let mut host = args(props.clone());
+        host.children = Some(RefCell::new(vec![HitLeaf::instantiate(args(
+            ScrollerHost::default(),
+        ))]));
+        let mut owner = args(ScrollerHost::default());
+        owner.component_template =
+            Some(RefCell::new(vec![ScrollerHostInstance::instantiate(host)]));
+        let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(owner), &context);
+        root.recurse_update(&context);
+        let host = root.children.get()[0].clone();
+        let leaf = host.children.get()[0].clone();
+        let resize = |height| {
+            geometry(&host, (1304., height), Affine::IDENTITY);
+            geometry(&leaf, (436., 119.), Affine::translate((121., 151.5)));
+            context.drain_node_effects();
+        };
+        resize(574.);
+        observe(&context, &root, 40., 136.);
+        context.drain_node_effects();
+        let hits_leaf = |y| {
+            context
+                .get_elements_beneath_ray(
+                    Some(root.clone()),
+                    Point2::new(300., y),
+                    false,
+                    vec![],
+                    false,
+                )
+                .iter()
+                .any(|node| node.id == leaf.id)
+        };
+        let check = |offset| {
+            let projected = context
+                .presented_projection_for_node(&leaf)
+                .unwrap()
+                .mapping()
+                .as_affine()
+                .unwrap();
+            assert_eq!(projected, Affine::translate((81., 151.5 - offset)));
+            assert!(hits_leaf(211. - offset), "visible offset {offset}");
+            assert_eq!(
+                effective_presentation_scroll(&host, &context),
+                (40., offset)
+            );
+            assert_eq!(props.scroll_pos_y.get(), 136.);
+        };
+        check(136.);
+        resize(650.);
+        check(60.);
+        resize(984.);
+        check(0.);
+        assert!(!hits_leaf(75.));
+        resize(574.);
+        check(136.);
+
+        // A native bounce is a real observation. Changing the other axis must
+        // not clamp it, even when the content becomes narrower than the viewport.
+        observe(&context, &root, 40., -8.);
+        props.scroll_width.set(Size::Pixels(1200.into()));
+        context.drain_node_effects();
+        assert_eq!(effective_presentation_scroll(&host, &context), (0., -8.));
+        props.scroll_width.set(Size::Pixels(1500.into()));
+        props.scroll_pos_y.set(250.);
+        context.drain_node_effects();
+        assert_eq!(effective_presentation_scroll(&host, &context), (40., 136.));
+        props.scroll_pos_y.set(75.);
+        context.drain_node_effects();
+        assert_eq!(effective_presentation_scroll(&host, &context), (40., 75.));
+    }
+
+    #[cfg(feature = "designtime")]
+    #[test]
+    fn design_scroll_consumes_only_travel_from_the_resized_edge() {
+        let (context, root, props) = mount();
+        let host = root.children.get()[0].clone();
+        props.scroll_height.set(Size::Pixels(180.into()));
+        context.drain_node_effects();
+        let scroll = |dy| {
+            host.instance_node
+                .borrow()
+                .scroll_design_viewport(&host, &context, [0., dy])[1]
+        };
+        // The saved offset exceeds the new 60px range. Outward input bubbles
+        // unchanged. Reversing direction should move immediately.
+        assert_eq!(scroll(15.), 15.);
+        assert_eq!(props.scroll_pos_y.get(), 4036.);
+        assert_eq!(scroll(-10.), 0.);
+        assert_eq!(props.scroll_pos_y.get(), 50.);
+        assert_eq!(scroll(-80.), -30.);
+        assert_eq!(props.scroll_pos_y.get(), 0.);
+    }
+
+    #[test]
     fn nested_scrolled_hit_testing_respects_rounded_clip_and_unclippable_escape() {
         let context = Rc::new(crate::test_support::runtime_context_with_target(
             (800.0, 800.0),

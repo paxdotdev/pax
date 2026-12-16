@@ -85,13 +85,24 @@ final class PaxMacosAppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+@MainActor
+private func standaloneWindow() -> some Scene {
+    WindowGroup {
+        PaxStandaloneView()
+    }
+    .commands { CommandGroup(replacing: .newItem) {} }
+}
+
 struct pax_app_macosApp: App {
     @NSApplicationDelegateAdaptor(PaxMacosAppDelegate.self) var appDelegate
 
-    var body: some Scene {
-        WindowGroup {
-            PaxStandaloneView()
-        }
-        .commands { CommandGroup(replacing: .newItem) {} }
-    }
+    var body: some Scene { standaloneWindow() }
+}
+
+// SwiftUI owns the window style for the lifetime of a scene. Configuring
+// only the NSWindow on attachment lets later updates restore an opaque bar.
+struct PaxOverlayApp: App {
+    @NSApplicationDelegateAdaptor(PaxMacosAppDelegate.self) var appDelegate
+
+    var body: some Scene { standaloneWindow().windowStyle(.hiddenTitleBar) }
 }

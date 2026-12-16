@@ -8,6 +8,7 @@ import {AnyCreatePatch} from "./messages/any-create-patch";
 import snarkdown from 'snarkdown';
 import {TextUpdatePatch} from "./messages/text-update-patch";
 import {FrameUpdatePatch} from "./messages/frame-update-patch";
+import {createInlineFrame, localPreview, presentInlineFrame} from "./inline-frame";
 import {ScrollerUpdatePatch} from "./messages/scroller-update-patch";
 import {ButtonUpdatePatch} from "./messages/button-update-patch";
 import {PhotoPickerUpdatePatch} from "./messages/photo-picker-update-patch";
@@ -1794,6 +1795,32 @@ export class NativeElementPool {
             patch.presentedBounds,
             patch.presentedClipBounds,
         );
+        if (patch.inlineSession != null) {
+            // InlineFrame publishes a complete placement with every session
+            // update. It is a native leaf clipped by its enclosing Frames.
+            const id = patch.id!;
+            const url = localPreview(patch.inlineSession, window.location);
+            if (!url) {
+                this.detachInlineFrame(id);
+                return;
+            }
+            let leaf = this.nodesLookup.get(id);
+            if (!leaf) {
+                leaf = document.createElement("div");
+                leaf.className = NATIVE_LEAF_CLASS;
+                leaf.setAttribute("pax_id", String(id));
+                leaf.appendChild(createInlineFrame());
+                this.nodesLookup.set(id, leaf);
+            }
+            this.applyLeafPlacement(leaf, patch);
+            updateCommonProps(leaf, {
+                size_x: patch.sizeX, size_y: patch.sizeY,
+                transform: patch.transform, transform_scroller: patch.transformScroller,
+                opacity: patch.opacity,
+            });
+            presentInlineFrame(leaf, url, !!patch.inputPassthrough || patch.opacity === 0);
+            return;
+        }
         // defer debug overlay until after layout updates
         this.applyContainerPlacement(patch.id!, patch);
 
@@ -1825,7 +1852,16 @@ export class NativeElementPool {
         this.layers.updateContainer(patch.id!, styles);
     }
 
+    private detachInlineFrame(id: number) {
+        const leaf = this.nodesLookup.get(id);
+        if (leaf) {
+            leaf.remove();
+            this.forgetNativeElement(id);
+        }
+    }
+
     frameDelete(id: number) {
+        this.detachInlineFrame(id);
         this.presentationRecords.delete(id);
         this.layers.removeContainer(id);
     }
@@ -5647,9 +5683,12 @@ function updateCommonProps(leaf: HTMLElement, patch: any) {
     if (patch.size_y != null) {
         elem!.style.height = patch.size_y + "px";
     }
-    // Handle transform
+    // InlineFrame sends a complete placement. A matrix relative to the
+    // scroller already shares the native content host's coordinate space.
     if (patch.transform != null) {
-        leaf!.style.transform = nativeWorldTransform(patch.transform);
+        leaf.style.transform = patch.transform_scroller != null
+            ? packAffineCoeffsIntoMatrix3DString(patch.transform)
+            : nativeWorldTransform(patch.transform);
     }
     if (patch.opacity != null) {
         setLeafLocalOpacity(leaf, patch.opacity);

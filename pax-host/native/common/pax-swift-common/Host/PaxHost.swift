@@ -238,7 +238,16 @@ final class PaxHostSession {
     var windowSize = NSSize(width: 900, height: 450)
     var windowMinimum = NSSize.zero
     var windowResizable = true
+    var titlebarOverlayHeight: CGFloat = 0
+    var overlaysTitlebar: Bool { isStandalone && titlebarOverlayHeight > 0 }
+
     func configureWindow(_ window: NSWindow) {
+        if overlaysTitlebar {
+            window.styleMask.insert(.fullSizeContentView)
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+        }
         window.title = windowTitle ?? (Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String) ?? "Pax"
         window.contentMinSize = windowMinimum
         window.setContentSize(windowSize)
@@ -510,7 +519,11 @@ private func session(_ pointer: UnsafeMutableRawPointer) -> PaxHostSession {
     }
     session(pointer).isStandalone = true
     #if os(macOS)
-    pax_app_macosApp.main()
+    if session(pointer).overlaysTitlebar {
+        PaxOverlayApp.main()
+    } else {
+        pax_app_macosApp.main()
+    }
     #else
     pax_app_iosApp.main()
     #endif
@@ -567,18 +580,61 @@ private func session(_ pointer: UnsafeMutableRawPointer) -> PaxHostSession {
     app.windowResizable = resizable
     return 0
 }
+
+@_cdecl("pax_host_set_titlebar_overlay") public func paxHostSetTitlebarOverlay(
+    _ pointer: UnsafeMutableRawPointer, _ height: Double
+) -> Int32 {
+    guard Thread.isMainThread, session(pointer).status == 0 else {
+        return PaxHostSession.fail("Configure a fresh application on the main thread")
+    }
+    guard height.isFinite, height >= 0 else {
+        return PaxHostSession.fail("Invalid title bar overlay height")
+    }
+    session(pointer).titlebarOverlayHeight = height
+    return 0
+}
+
 private final class PaxStandaloneContainer: NSView {
     weak var session: PaxHostSession?
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window { session?.configureWindow(window) }
     }
+
+    // Transparent title bars pass clicks through to the content view. Reserve
+    // just the requested strip above the canvas, leaving the window buttons
+    // in AppKit's title bar and all other input in the embedded hierarchy.
+    private func inTitlebar(_ point: NSPoint, from view: NSView?) -> Bool {
+        guard let session, session.overlaysTitlebar else { return false }
+        let local = convert(point, from: view)
+        let fromTop = isFlipped ? local.y - bounds.minY : bounds.maxY - local.y
+        return bounds.contains(local) && fromTop < session.titlebarOverlayHeight
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        inTitlebar(point, from: superview) ? self : super.hitTest(point)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard inTitlebar(event.locationInWindow, from: nil), let window else {
+            super.mouseDown(with: event)
+            return
+        }
+        window.performDrag(with: event)
+    }
 }
 #endif
 
 // Standalone uses exactly the same child hierarchy and containment as embedding.
 #if os(macOS)
-struct PaxStandaloneView: NSViewRepresentable {
+struct PaxStandaloneView: View {
+    var body: some View {
+        PaxStandaloneSurface()
+            .ignoresSafeArea(.container, edges: PaxHostSession.active?.overlaysTitlebar == true ? .top : [])
+    }
+}
+
+private struct PaxStandaloneSurface: NSViewRepresentable {
     final class Coordinator { weak var session: PaxHostSession? }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSView {

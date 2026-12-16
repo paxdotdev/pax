@@ -50,7 +50,18 @@ final class LifecycleProbe {
             Unmanaged<LifecycleProbe>.fromOpaque(context!).takeUnretainedValue().phase(phase)
         }, { _ in })
         let owner = controller.map { Unmanaged.passUnretained($0).toOpaque() }
+        #if os(macOS)
+        let style = region.window?.styleMask
+        for height in [-1.0, .infinity, .nan] {
+            require(pax_host_set_titlebar_overlay(prepared, height) != 0, "invalid title bar height accepted")
+        }
+        require(pax_host_set_titlebar_overlay(prepared, 28) == 0, "could not request a title bar overlay")
+        #endif
         require(pax_host_mount(prepared, Unmanaged.passUnretained(region).toOpaque(), owner) == 0, "mount failed")
+        #if os(macOS)
+        require(region.window?.styleMask == style, "standalone title bar settings affected an embedded view")
+        require(pax_host_set_titlebar_overlay(prepared, 0) != 0, "changed title bar settings after mounting")
+        #endif
         require(pax_host_prepare() == nil, "duplicate prepare was accepted")
     }
 

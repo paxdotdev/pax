@@ -63,6 +63,17 @@ impl Application {
         }
     }
 
+    /// Let Pax draw behind the standalone macOS title bar. A positive height
+    /// in logical points reserves the top strip for native dragging and hides
+    /// the system title text. Zero restores the default. Call before `run` or
+    /// `run_with`. The window buttons stay native and embedded views are unaffected.
+    #[cfg(target_os = "macos")]
+    pub fn set_titlebar_overlay(&self, height: f64) -> Result<(), Error> {
+        match &self.0 {
+            Entry::Native(app) => app.set_titlebar_overlay(height),
+        }
+    }
+
     /// Run a native desktop application with explicit window options.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub fn run_with(self, options: WindowOptions) -> Result<(), Error> {
