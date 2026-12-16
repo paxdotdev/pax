@@ -50,6 +50,7 @@ export class BackgroundAdmission {
     private returnHoverTick?: number;
     private firstRepaintUntil?: number;
     private readonly desktopRepaints: boolean;
+    private readonly extendIdleMounts: boolean;
     readonly observeScrollMotion?: (id: number, dx: number, dy: number, delegated: boolean) => void;
 
     constructor(private chassis: PaxChassisWeb, root: Element,
@@ -57,6 +58,7 @@ export class BackgroundAdmission {
         private readonly gpuTileCopies = false) {
         chassis.prepare_background_mounting(performance.now());
         this.allowEarlyMounts = !gpuTileCopies && chassis.supports_early_scroll_mounts?.() === true;
+        this.extendIdleMounts = chassis.supports_idle_mount_extension?.() === true;
         const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
         const canRepaint = chassis.supports_return_repaint?.() === true && !!chassis.submit_return_repaint;
         this.desktopRepaints = extendScrollWork && canRepaint;
@@ -79,7 +81,7 @@ export class BackgroundAdmission {
                 const host = Number(id);
                 target ??= host;
                 if (this.hasScrollInput || this.phase !== 'draining') {
-                    if (!followGesture) break;
+                    if (!followGesture && !(this.extendIdleMounts && this.phase === 'draining')) break;
                     // The next measured offset identifies the consuming ancestor.
                     // Avoid forcing layout on every subsequent wheel packet.
                     this.gestureHosts.add(host);
@@ -128,9 +130,16 @@ export class BackgroundAdmission {
         } else if (canRepaint) {
             // This observer follows measured motion through inertia and remains
             // active after mounting. Gesture intent alone cannot earn a repaint.
-            this.observeScrollMotion = (_id, dx, dy) => {
+            this.observeScrollMotion = (id, dx, dy) => {
                 if (this.input && !document.hidden && (Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1)) {
                     this.returnMotionAt = performance.now();
+                    // Keep the normal slice through native momentum. A shelf
+                    // playing on its own must not restart a settled gesture.
+                    if (this.extendIdleMounts && this.phase === 'draining' && this.hasScrollInput
+                        && this.returnMotionAt - this.gestureAt < pageSettleMs
+                        && this.gestureHosts.has(id) && Math.abs(horizontal ? dx : dy) > 0.1) {
+                        this.gestureAt = this.returnMotionAt;
+                    }
                 }
             };
         }
@@ -205,8 +214,11 @@ export class BackgroundAdmission {
             !this.activeScroll && !inputPending()) {
             return this.previouslyServed !== -1 && this.ticks - this.lastGrantTick <= 1;
         }
+        // The page's pause can outlast a whole gesture inside a nested
+        // scroller. Use Chrome's measured motion without renewing a grant.
         return this.phase === 'draining' && this.hasScrollInput &&
-            (this.pageMotionUntil === undefined || performance.now() < this.pageMotionUntil) &&
+            (this.pageMotionUntil === undefined || performance.now() < this.pageMotionUntil ||
+                (this.desktopRepaints && this.activeScroll)) &&
             (this.previouslyServed === this.epoch || this.heldPreparationMs > 0);
     }
     enableInput() {
@@ -307,11 +319,13 @@ export class BackgroundAdmission {
             this.previouslyServed = this.epoch;
             return;
         }
-        // Repeated attachments can interrupt every draw of the new tiles.
-        // During exit let admitted artwork finish before adding more nodes.
-        if (this.beforeExitDeadline === 0 && !this.inLoaderHeadroom &&
-            this.chassis.can_prepare_incoming_surface()) return;
-        const allowance = Math.min(mountAllowance, sharedWorkBudget.remaining);
+        // On desktop Chrome a queue of incoming tiles can last the entire
+        // fade. Their first draws need the content too. Share the current
+        // refresh with mounting, using no more time than the host has left.
+        const fading = this.beforeExitDeadline === 0 && !this.inLoaderHeadroom;
+        if (fading && !this.desktopRepaints && this.chassis.can_prepare_incoming_surface()) return;
+        const allowance = Math.min(fading && this.desktopRepaints ? 4 : mountAllowance,
+            sharedWorkBudget.remaining);
         if (allowance <= minimumSlack || !this.chassis.admission_can_continue()) return;
         // The loader and main app share this refresh. Give the normal foreground
         // tick the resulting attachments to settle before it publishes anything.
@@ -320,6 +334,16 @@ export class BackgroundAdmission {
         this.previouslyServed = this.epoch;
     }
     private slack() { return Math.min(sharedWorkBudget.remaining, this.deadline - performance.now()); }
+    // A resting page can still have a long queue of cards to mount. Reuse
+    // this refresh's unspent time without extending the frame or loader.
+    private get mountSlice() {
+        // During measured motion in desktop Chrome the same refresh also
+        // has a scroll allowance. Keep a share for newly entering content.
+        if (this.hasScrollInput && this.desktopRepaints && this.activeScroll) return 4;
+        return this.extendIdleMounts && this.pageMotionUntil !== undefined && !document.hidden
+            && performance.now() >= Math.max(this.pageMotionUntil, this.gestureAt + pageSettleMs)
+            ? 4 : mountAllowance;
+    }
     private grant(cap: number) {
         const allowance = Math.min(cap, this.slack());
         if (allowance <= minimumSlack) return false;
@@ -344,7 +368,10 @@ export class BackgroundAdmission {
         }
         if (!this.hasScrollInput && this.ticks - this.lastGrantTick < 8) return;
         if (!this.chassis.has_pending_properties() || this.chassis.admission_can_continue()) {
-            this.grant(this.hasScrollInput ? mountAllowance : 0.5);
+            // Keep a millisecond for drawing when extending a foreground
+            // grant. A sealed submission can lend its entire remaining time.
+            const cap = Math.min(this.mountSlice, Math.max(mountAllowance, sharedWorkBudget.remaining - 1));
+            this.grant(this.hasScrollInput ? cap : 0.5);
             // Applying native updates can exhaust the deadline before any mounts run.
             this.missedScrollGrant = this.allowEarlyMounts && this.hasScrollInput && publishedFence !== undefined
                 && this.previouslyServed !== this.epoch && this.heldPreparationMs === 0 && !document.hidden
@@ -376,8 +403,9 @@ export class BackgroundAdmission {
         // During measured motion, use the ordinary refresh's remaining time
         // here. Polling and reversals cannot replenish the held scene's budget.
         const scrollingCopy = this.gpuTileCopies && this.activeScroll;
-        const heldLimit = scrollingCopy ? scrollingCopyLimit : this.gpuTileCopies ? heldCopyLimit : mountAllowance;
-        const slice = scrollingCopy ? sharedWorkBudget.remaining : mountAllowance;
+        const allowance = this.mountSlice;
+        const heldLimit = scrollingCopy ? scrollingCopyLimit : this.gpuTileCopies ? heldCopyLimit : allowance;
+        const slice = scrollingCopy ? sharedWorkBudget.remaining : allowance;
         const cap = Math.min(slice, heldLimit - this.heldPreparationMs, this.slack());
         if (cap <= minimumSlack) return;
         const start = performance.now();
@@ -404,10 +432,12 @@ export class BackgroundAdmission {
             }
             return;
         }
-        // Finishing a partial submission doesn't start a new scene. On the
-        // GPU-copy path count the first grant here as well, so a continuation
-        // sealing a fresh frame cannot spend outside the held limit.
-        if (this.hasScrollInput && (retained || this.gpuTileCopies || (this.allowEarlyMounts && this.heldPreparationMs > 0))) {
+        // Finishing a partial submission doesn't start a new scene. Count
+        // the first grant too, even if the page settles during the wait.
+        if (this.hasScrollInput && (retained || this.gpuTileCopies ||
+            (this.extendIdleMounts && this.pageMotionUntil !== undefined) ||
+            (this.desktopRepaints && this.activeScroll) ||
+            (this.allowEarlyMounts && this.heldPreparationMs > 0))) {
             this.waitingForSubmission();
             return;
         }

@@ -1,6 +1,6 @@
 // One reversible clock for two stationary owners. The small overlap happens at
 // viewport edges, never by transferring a shader capture between render layers.
-pub(crate) const DURATION_MS: f64 = 800.0;
+pub(crate) const DURATION_MS: f64 = 360.0;
 
 fn segment(progress: f64, start: f64, end: f64) -> f64 {
     let t = ((progress - start) / (end - start)).clamp(0.0, 1.0);

@@ -179,7 +179,7 @@ pub struct Example {
 impl Example {
     pub fn mount(&mut self, ctx: &NodeContext) {
         site_theme::connect_preference(ctx, &self.light_mode);
-        site_theme::connect_motion(ctx);
+        site_theme::connect_motion(ctx, &self.page_scroll_y);
         #[cfg(target_arch = "wasm32")]
         if web_sys::window()
             .and_then(|window| window.location().search().ok())

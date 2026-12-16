@@ -58,6 +58,7 @@ pub struct MovieShelf {
     pub card_width: Property<f64>,
     pub gutter: Property<f64>,
     pub scroll_x: Property<f64>,
+    pub columns: Property<Vec<usize>>,
     pub entrances: Property<Vec<CardEntrance>>,
 }
 
@@ -102,6 +103,40 @@ impl ShelfEntranceScheduler {
 }
 
 impl MovieShelf {
+    pub fn mount(&mut self, _: &NodeContext) {
+        let shelf = self.shelf.local();
+        let window = self.window_cards.local();
+        let scroll = self.scroll_x.local();
+        let viewport = self.view_width.local();
+        let width = self.card_width.local();
+        let gutter = self.gutter.local();
+        // Key by the original column, so shifting the window keeps each
+        // surviving card's hover state and bindings. Only a boundary crossing
+        // should invalidate the repeat during horizontal motion.
+        self.columns
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || {
+                    let count = shelf.read(|s| s.movies.len());
+                    if !window.get() {
+                        return (0..count).collect();
+                    }
+                    let (x, view, w, g) = (scroll.get(), viewport.get(), width.get(), gutter.get());
+                    (0..count)
+                        .filter(|&i| Self::keep_card(i, x, view, w, g))
+                        .collect()
+                },
+                &[
+                    self.shelf.untyped(),
+                    self.window_cards.untyped(),
+                    self.scroll_x.untyped(),
+                    self.view_width.untyped(),
+                    self.card_width.untyped(),
+                    self.gutter.untyped(),
+                ],
+                PartialEq::eq,
+            ));
+    }
+
     pub fn button_over(&mut self, ctx: &NodeContext, _event: Event<MouseOver>) {
         ctx.set_cursor(CursorStyle::Pointer);
     }
@@ -148,8 +183,8 @@ mod entrance_tests {
     #[test]
     fn card_window_is_opt_in_and_independent_of_vertical_scroll() {
         let template = include_str!("movie_shelf.pax");
-        assert!(template.contains("for (movie, index) in shelf.movies"));
-        assert!(template.contains("if !window_cards || MovieShelf::keep_card(index, scroll_x, view_width, card_width, gutter)"));
+        assert!(template.contains("for column in self.columns key column"));
+        assert!(template.contains("movie={shelf.movies[column]}"));
         assert!(include_str!("lib.pax")
             .contains("window_cards={window_cards && disable_card_entrances}"));
         assert!(!template.contains("if loaded"));

@@ -604,7 +604,7 @@ pub fn schedule_surfaces_with_reserve(
     demand: Option<&[(u8, u64)]>,
     reserve_incoming: bool,
 ) -> SurfaceSchedule {
-    schedule_residency(candidates, budget, demand, reserve_incoming, None)
+    schedule_residency(candidates, budget, demand, reserve_incoming, None, None)
 }
 
 // A narrow optional allowance can be smaller than the two rows either
@@ -617,11 +617,24 @@ pub fn schedule_with_retained_neighbors(
     demand: Option<&[(u8, u64)]>,
     viewport_pixels: u64,
 ) -> SurfaceSchedule {
+    schedule_with_neighbor_lead(candidates, budget, demand, viewport_pixels, None)
+}
+
+/// Prefer one approaching tile over returns on other scrollers. Its own
+/// scroller still has first claim on space for an immediate reversal.
+#[doc(hidden)]
+pub fn schedule_with_neighbor_lead(
+    candidates: &[SurfaceCandidate],
+    budget: &mut SurfaceBudget,
+    demand: Option<&[(u8, u64)]>,
+    viewport_pixels: u64,
+    lead: Option<usize>,
+) -> SurfaceSchedule {
     let headroom = budget
         .borrowing_limit
         .take()
         .map(|(slots, pixels)| (slots, pixels, viewport_pixels));
-    let result = schedule_residency(candidates, *budget, demand, false, headroom);
+    let result = schedule_residency(candidates, *budget, demand, false, headroom, lead);
     budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
     result
 }
@@ -632,6 +645,7 @@ fn schedule_residency(
     demand: Option<&[(u8, u64)]>,
     reserve_incoming: bool,
     neighbor_limit: Option<(usize, u64, u64)>,
+    neighbor_lead: Option<usize>,
 ) -> SurfaceSchedule {
     debug_assert!(demand.is_none_or(|ranks| ranks.len() == candidates.len()));
     let mut required_count = 0usize;
@@ -742,23 +756,34 @@ fn schedule_residency(
                 && candidates[i].backing_pixels <= budget.optional_pixels - first.backing_pixels
         })
     });
+    let lead = neighbor_lead.filter(|&i| {
+        neighbor_limit.is_some()
+            && candidates.get(i).is_some_and(|c| {
+                c.coverage == Coverage::MovingAhead && c.backing_pixels <= budget.optional_pixels
+            })
+    });
     admission_order.sort_by_key(|&i| {
         let c = &candidates[i];
         match c.coverage {
             Coverage::Visible => 0,
             _ if Some(i) == incoming || Some(i) == paired => 1,
+            _ if Some(i) == lead => 2,
             // Keep a recently exited tile for an immediate reversal. Once
             // it lies beyond the first quarter of the reverse sweep, let
             // velocity-predicted arrivals claim the ordinary allowance.
             Coverage::ReversalNear
                 if neighbor_limit.is_none() || (c.retained && c.distance <= 0.25) =>
             {
-                2
+                if lead.is_some_and(|l| candidates[l].branch == c.branch) {
+                    1
+                } else {
+                    3
+                }
             }
-            Coverage::MovingAhead if neighbor_limit.is_some() => 3,
-            Coverage::StationaryNear if neighbor_limit.is_some() && c.retained => 4,
-            Coverage::ReversalNear => 5,
-            _ => 6,
+            Coverage::MovingAhead if neighbor_limit.is_some() => 4,
+            Coverage::StationaryNear if neighbor_limit.is_some() && c.retained => 5,
+            Coverage::ReversalNear => 6,
+            _ => 7,
         }
     });
     let mut returns = Vec::new();
@@ -1045,6 +1070,33 @@ mod tests {
             ready: false,
             backing_pixels: 20_000,
         }
+    }
+
+    #[test]
+    fn neighbor_lead_only_displaces_another_scrollers_return() {
+        let mut tiles = [
+            candidate("visible", 1, Coverage::Visible),
+            candidate("page", 2, Coverage::ReversalNear),
+            candidate("next", 1, Coverage::MovingAhead),
+        ];
+        for tile in &mut tiles[..2] {
+            tile.ready = true;
+            tile.retained = true;
+        }
+        let decide = |tiles: &[SurfaceCandidate], lead, slots| {
+            let mut budget = SurfaceBudget {
+                surfaces: 8,
+                backing_pixels: 100_000,
+                optional_pixels: 20_000,
+                borrowing_limit: Some((slots, 60_000)),
+            };
+            schedule_with_neighbor_lead(tiles, &mut budget, None, 20_000, lead).admitted
+        };
+        assert_eq!(decide(&tiles, None, 3), [0, 1]);
+        assert_eq!(decide(&tiles, Some(2), 3), [0, 2]);
+        tiles[1].branch = 1;
+        assert_eq!(decide(&tiles, Some(2), 2), [0, 1]);
+        assert_eq!(decide(&tiles, Some(2), 3), [0, 2, 1]);
     }
 
     #[test]

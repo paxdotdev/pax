@@ -28,9 +28,13 @@ impl HeroCurtain {
     }
 
     pub fn animate(&mut self, ctx: &NodeContext) {
+        if self.idle_sweep.get() && crate::site_theme::idle_paused(ctx) {
+            self.reset_clock(ctx);
+            return;
+        }
         Sateen::advance_draft(ctx, &self.last_ms, &self.phase, Sateen::DEFAULT_DRAFT_SPEED);
         if self.idle_sweep.get() {
-            let (x, y) = crate::site_logo::idle_light_position(ctx.elapsed_time_millis() as f64);
+            let (x, y) = crate::site_logo::idle_light_position(crate::site_theme::idle_millis(ctx));
             self.light_x.set_if_neq(x);
             self.light_y.set_if_neq(y);
         }

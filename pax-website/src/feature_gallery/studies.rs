@@ -58,7 +58,7 @@ impl FeatureStudy {
                 &deps,
             ));
         }
-        self._last_ms.set(ctx.elapsed_time_millis() as f64);
+        self._last_ms.set(crate::site_theme::idle_millis(ctx));
         if self.kind.get() == "hot" {
             self.score.set(7);
         }
@@ -67,15 +67,21 @@ impl FeatureStudy {
     }
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        super::sync_clock_visibility(&self._visible, &self._last_ms, event.current.is_in_viewport(), || {
-            ctx.elapsed_time_millis() as f64
-        });
+        super::sync_clock_visibility(
+            &self._visible,
+            &self._last_ms,
+            event.current.is_in_viewport(),
+            || crate::site_theme::idle_millis(ctx),
+        );
     }
 
     pub fn advance_study(&mut self, ctx: &NodeContext) {
-        let now = ctx.elapsed_time_millis() as f64;
+        let now = crate::site_theme::idle_millis(ctx);
         let dt = ((now - self._last_ms.get()) / 1000.0).clamp(0.0, 0.05);
-        self._last_ms.set(now);
+        self._last_ms.set_if_neq(now);
+        if dt == 0.0 {
+            return;
+        }
         self.phase
             .set((self.phase.get() + dt).rem_euclid(study_period(&self.kind.get())));
         self.update_picture();

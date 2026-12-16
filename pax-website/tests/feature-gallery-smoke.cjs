@@ -82,12 +82,12 @@ test('automatic motion keeps its pace without yielding to its own scroll updates
                 const previous = now;
                 now = await frame();
                 if (pixel(now) !== pixel(previous)) possible++;
+                longestHold = Math.max(longestHold, now - lastMove);
                 if (e.scrollLeft !== lastX) {
                     moves++;
                     lastX = e.scrollLeft;
                     lastMove = now;
                 }
-                longestHold = Math.max(longestHold, now - lastMove);
             }
             return {speed: (lastX - x) * 1000 / (now - begin), longestHold, moves, possible};
         });

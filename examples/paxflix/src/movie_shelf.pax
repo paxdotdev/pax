@@ -20,13 +20,15 @@
     <Scroller anchor=0% id=film_shelf x=0px y=46px width=100% height={(card_width * 0.75 + 36)px} scroll_height=100%
         scroll_width={((card_width + 16) * 10 - 16 + gutter * 2)px} scroll_pos_x=bind:scroll_x>
         <Group anchor=0% width={((card_width + 16) * 10 - 16 + gutter * 2)px} height=100%>
-            for (movie, index) in shelf.movies {
-                if !window_cards || MovieShelf::keep_card(index, scroll_x, view_width, card_width, gutter) {
-                    <MovieCard anchor=0% x={(gutter + index * (card_width + 16))px} y=0px width={(card_width)px} height=100% movie={movie}
-                        index={index} entrances=bind:entrances selected_id=bind:selected_id modal_open=bind:modal_open light_mode={light_mode}
-                        disable_card_entrances={disable_card_entrances}/>
-                }
+            for column in self.columns key column {
+                <MovieCard anchor=0% x={(gutter + column * (card_width + 16))px} y=0px width={(card_width)px} height=100% movie={shelf.movies[column]}
+                    index={column} entrances=bind:entrances selected_id=bind:selected_id modal_open=bind:modal_open light_mode={light_mode}
+                    disable_card_entrances={disable_card_entrances}/>
             }
         </Group>
     </Scroller>
 </Group>
+
+@settings {
+    @mount: mount
+}

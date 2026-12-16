@@ -28,6 +28,7 @@ struct RecordingRenderer {
     priorities: HashMap<usize, i32>,
     initializations: Vec<usize>,
     async_initialization: bool,
+    after_initialization: Option<fn(&mut Self)>,
     in_flight: Vec<usize>,
     events: Vec<(&'static str, usize)>,
     ordinary_priorities: HashMap<usize, i32>,
@@ -241,6 +242,9 @@ impl RenderContext for RecordingRenderer {
             self.in_flight.push(layer);
         } else {
             self.jobs.push(replay_job(layer));
+        }
+        if let Some(complete) = self.after_initialization.take() {
+            complete(self);
         }
         true
     }
@@ -1412,6 +1416,165 @@ fn preferred_optional_initialization_can_use_the_remaining_slice_for_first_draw(
     assert_eq!(renderer.events, [("initialize", 1), ("submit", 1)]);
     assert_eq!(report.units, 2);
     assert!(!report.visible_pending);
+}
+
+#[test]
+fn a_selected_initialization_can_finish_before_a_competing_redraw() {
+    for (enabled, asynchronous, allowance, urgent, first) in [
+        (true, false, 4.0, false, 1),
+        (false, false, 4.0, false, 0),
+        (true, true, 4.0, false, 0),
+        (true, false, 0.0, false, 0),
+        (true, false, 4.0, true, 2),
+    ] {
+        let mut engine = engine();
+        engine.tick();
+        engine.runtime_context.layer_count.set(3);
+        let mut renderer = RecordingRenderer::default();
+        engine.render(&mut renderer);
+        renderer.events.clear();
+        renderer.cached = true;
+        renderer.ordinary_priorities.insert(0, 0);
+        renderer
+            .priorities
+            .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+        renderer.priorities.insert(2, if urgent { -1 } else { 2 });
+        renderer.async_initialization = asynchronous;
+        renderer.initializations.push(1);
+        if urgent {
+            renderer.jobs.push(replay_job(2));
+        } else {
+            renderer.initializations.push(2);
+        }
+        engine.runtime_context.set_canvas_dirty(0);
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.begin(1);
+        state.prefer_preparation = true;
+        state.set_incoming_surface_selected(true);
+        state.set_finish_incoming(enabled);
+        let mut budget = surface_work::SurfaceWorkBudget::new(allowance);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        if urgent {
+            assert_eq!(renderer.events, [("submit", 2)]);
+            assert_eq!(renderer.initializations, [1]);
+        } else {
+            assert_eq!(renderer.events, [("initialize", 1), ("submit", first)]);
+            assert_eq!(renderer.initializations, [2]);
+            assert_eq!(report.units, 2);
+        }
+        if first == 1 {
+            assert!(report.visible_pending);
+            assert!(engine.runtime_context.is_canvas_dirty(&0));
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+            assert_eq!(renderer.events.last(), Some(&("submit", 0)));
+        }
+    }
+}
+
+#[test]
+fn tail_initialization_can_finish_before_unrelated_warm_repaints() {
+    let ready = |_: &mut RecordingRenderer| {};
+    let urgent = |r: &mut RecordingRenderer| r.jobs.push(replay_job(0));
+    let late = |r: &mut RecordingRenderer| r.submission_clock.as_ref().unwrap().set(2.75);
+    let overrun = |r: &mut RecordingRenderer| r.submission_clock.as_ref().unwrap().set(3.5);
+    for (enabled, asynchronous, allowance, complete, first) in [
+        (true, false, 4., ready as fn(&mut RecordingRenderer), 1),
+        (false, false, 4., ready, 2),
+        (true, true, 4., ready, 2),
+        (true, false, 0., ready, 2),
+        (true, false, 4., urgent, 0),
+        (true, false, 4., late, 2),
+        (true, false, 4., overrun, 2),
+    ] {
+        let mut engine = engine();
+        engine.tick();
+        engine.runtime_context.layer_count.set(3);
+        let mut renderer = RecordingRenderer::default();
+        engine.render(&mut renderer);
+        renderer.events.clear();
+        renderer.cached = true;
+        renderer
+            .priorities
+            .insert(1, surface_work::INCOMING_FIRST_DRAW_RANK);
+        renderer.priorities.insert(2, 34);
+        renderer.initializations.push(1);
+        renderer.async_initialization = asynchronous;
+        renderer.after_initialization = Some(complete);
+        renderer.retained_submissions.push(2);
+        let clock = Rc::new(std::cell::Cell::new(0.));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.begin(1);
+        state.set_incoming_surface_selected(true);
+        state.set_finish_incoming(enabled);
+        let mut budget = surface_work::SurfaceWorkBudget::new(allowance);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || clock.get());
+        assert_eq!(renderer.events[0], ("initialize", 1));
+        if renderer.events.len() == 1 {
+            // The turn is confined to this slice even when the initializer
+            // used up the host deadline but left preparation time.
+            assert!(report.pending && clock.get() >= 3.);
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || clock.get());
+        }
+        assert_eq!(renderer.events[1], ("submit", first));
+        if first == 1 {
+            assert_eq!(renderer.retained_submissions, [2]);
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || clock.get());
+            assert_eq!(renderer.events.last(), Some(&("submit", 2)));
+        }
+    }
+}
+
+#[test]
+fn a_selected_initialization_rechecks_visible_work_and_the_host_deadline() {
+    let visible = |r: &mut RecordingRenderer| r.jobs.push(replay_job(2));
+    let little_time = |r: &mut RecordingRenderer| r.submission_clock.as_ref().unwrap().set(2.75);
+    let overrun = |r: &mut RecordingRenderer| r.submission_clock.as_ref().unwrap().set(3.5);
+    for (complete, first, deferred) in [
+        (visible as fn(&mut RecordingRenderer), 2, false),
+        (little_time, 0, false),
+        (overrun, 0, true),
+    ] {
+        let mut engine = engine();
+        engine.tick();
+        engine.runtime_context.layer_count.set(3);
+        let mut renderer = RecordingRenderer::default();
+        engine.render(&mut renderer);
+        renderer.events.clear();
+        renderer.cached = true;
+        renderer.ordinary_priorities.insert(0, 0);
+        renderer.priorities = HashMap::from([(1, surface_work::INCOMING_FIRST_DRAW_RANK), (2, -1)]);
+        renderer.initializations.push(1);
+        renderer.after_initialization = Some(complete);
+        engine.runtime_context.set_canvas_dirty(0);
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.begin(1);
+        state.prefer_preparation = true;
+        state.set_incoming_surface_selected(true);
+        state.set_finish_incoming(true);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        if deferred {
+            // The host slice ended before the preparation allowance. A
+            // reversal must not carry the first draw into the next slice.
+            assert!(report.pending);
+            assert_eq!(renderer.events, [("initialize", 1)]);
+            renderer.priorities.insert(1, 4);
+            renderer
+                .priorities
+                .insert(2, surface_work::INCOMING_FIRST_DRAW_RANK);
+            renderer.jobs.push(replay_job(2));
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        }
+        assert_eq!(renderer.events, [("initialize", 1), ("submit", first)]);
+    }
 }
 
 #[test]

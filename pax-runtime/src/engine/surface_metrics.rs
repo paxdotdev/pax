@@ -10,8 +10,9 @@ struct DensityState {
     since: f64,
 }
 
-/// Grow immediately at display-quality density, but shrink only after 500 ms
-/// at a stable scale. Logarithmic upward quantization bounds extra density to
+/// Grow immediately at display-quality density, but wait for a stable scale
+/// before shrinking (normally 500 ms, up to 750 ms during scroll preparation).
+/// Logarithmic upward quantization bounds extra density to
 /// about 4.5% and makes rotation/floating-point noise allocation-inert.
 #[derive(Default)]
 pub struct RasterDensityTracker {
@@ -25,6 +26,18 @@ impl RasterDensityTracker {
         owner: Option<u32>,
         density: [f64; 2],
         now: f64,
+    ) -> ([f64; 2], bool) {
+        self.observe_during_scroll(layer, owner, density, now, false)
+    }
+
+    #[doc(hidden)]
+    pub fn observe_during_scroll(
+        &mut self,
+        layer: usize,
+        owner: Option<u32>,
+        density: [f64; 2],
+        now: f64,
+        defer_shrink: bool,
     ) -> ([f64; 2], bool) {
         // Include whole display densities in the upward buckets. Otherwise an
         // unscaled 3× surface rasterizes at ~3.084× and the browser resamples
@@ -54,7 +67,11 @@ impl RasterDensityTracker {
         for axis in 0..2 {
             s.density[axis] = s.density[axis].max(target[axis]);
         }
-        if now - s.since >= 500.0 {
+        // A scroll-driven zoom can start just as the initial shrink falls
+        // due. Keep the grid for at most one extra motion tail, without
+        // restarting the timer or delaying higher resolution.
+        let wait_ms = if defer_shrink { 750.0 } else { 500.0 };
+        if now - s.since >= wait_ms {
             s.density = target;
         }
         (s.density, s.density != target)
@@ -134,6 +151,27 @@ pub fn installed_surface_metrics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_ancestor_can_delay_only_a_due_shrink() {
+        let mut tracker = RasterDensityTracker::default();
+        let mut sample =
+            |now, moving, density| tracker.observe_during_scroll(0, Some(1), density, now, moving);
+        sample(0., false, [1.; 2]);
+        sample(1., false, [0.5; 2]);
+        assert_eq!(sample(501., true, [0.5; 2]), ([1.; 2], true));
+        assert_eq!(sample(502., false, [0.5; 2]), ([0.5; 2], false));
+        assert_eq!(sample(503., true, [2.; 2]), ([2.; 2], false));
+        sample(504., true, [1.; 2]);
+        assert_eq!(sample(1253., true, [1.; 2]), ([2.; 2], true));
+        assert_eq!(sample(1254., true, [1.; 2]), ([1.; 2], false));
+        sample(1255., true, [0.5; 2]);
+        assert!(tracker.release_excess_density());
+        assert_eq!(
+            tracker.observe_during_scroll(0, Some(1), [0.5; 2], 1256., true),
+            ([0.5; 2], false)
+        );
+    }
 
     #[test]
     fn minification_is_not_a_quality_fallback() {

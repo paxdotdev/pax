@@ -225,6 +225,19 @@ fn polished_paint(stops: [(f64, (u8, u8, u8)); 5]) -> Paint {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "app")]
+    #[test]
+    fn idle_effects_resume_without_replaying_scrolled_time() {
+        let mut clock = IdleClock::default();
+        clock.hold(100);
+        assert_eq!(clock.elapsed(220), 100);
+        clock.hold(220);
+        assert_eq!(clock.elapsed(370), 100);
+        assert_eq!(clock.elapsed(405), 135);
+        clock.hold(410);
+        assert_eq!(clock.elapsed(500), 140);
+    }
+
     fn luminance(color: Color) -> f64 {
         let rgba = color.to_rgba_0_1();
         let linear = |c: f64| {
@@ -303,12 +316,90 @@ pub(crate) struct ReducedMotion(pub LocalProperty<bool>);
 #[cfg(feature = "app")]
 impl Store for ReducedMotion {}
 
+// Animating a button can force a full tile copy. Freeze decorative motion
+// across overlapping scroll samples and resume without jumping ahead.
+#[cfg(feature = "app")]
+pub(crate) const SCROLL_SETTLE_MS: u64 = 150;
+
+#[cfg(feature = "app")]
+#[derive(Default)]
+struct IdleClock {
+    until: u64,
+    paused: u64,
+}
+
+#[cfg(feature = "app")]
+impl IdleClock {
+    fn hold(&mut self, now: u64) {
+        let end = now + SCROLL_SETTLE_MS;
+        self.paused += end.saturating_sub(self.until.max(now));
+        self.until = self.until.max(end);
+    }
+
+    fn elapsed(&self, now: u64) -> u64 {
+        self.until.max(now).saturating_sub(self.paused)
+    }
+}
+
+#[cfg(feature = "app")]
+#[derive(Default, Clone)]
+pub(crate) struct IdleMotion(std::rc::Rc<std::cell::RefCell<IdleClock>>);
+
+#[cfg(feature = "app")]
+impl IdleMotion {
+    pub(crate) fn hold(&self, now: u64) {
+        self.0.borrow_mut().hold(now);
+    }
+
+    pub(crate) fn observe_scroll(&self, ctx: &NodeContext, offset: &Property<f64>) {
+        let motion = self.clone();
+        let now = ctx.elapsed_millis.clone();
+        // A subscription also runs on registration. Mounting a stationary
+        // scroller in the background must not interrupt visible animations.
+        let position = offset.local();
+        let previous = std::cell::Cell::new(position.get());
+        ctx.subscribe(&[offset.untyped()], move || {
+            let current = position.get();
+            if previous.replace(current) != current {
+                motion.hold(now.get());
+            }
+        });
+    }
+
+    fn elapsed(&self, now: u64) -> u64 {
+        self.0.borrow().elapsed(now)
+    }
+}
+
+#[cfg(feature = "app")]
+impl Store for IdleMotion {}
+
+// Read the same frame time for all visible consumers. Standalone components
+// outside the website root have no shared pause.
+#[cfg(feature = "app")]
+pub(crate) fn idle_millis(ctx: &NodeContext) -> f64 {
+    let now = ctx.elapsed_millis.get();
+    ctx.with_store(|clock: &mut IdleMotion| clock.elapsed(now))
+        .unwrap_or(now) as f64
+}
+
+#[cfg(feature = "app")]
+pub(crate) fn idle_paused(ctx: &NodeContext) -> bool {
+    let now = ctx.elapsed_millis.get();
+    ctx.with_store(|clock: &mut IdleMotion| now < clock.0.borrow().until)
+        .unwrap_or(false)
+}
+
 /// Share the OS motion preference and a 30 Hz phase across visible pool-floor buttons. An OS preference change
 /// disconnects the runtime clock so a frozen face can reuse its retained output.
 #[cfg(feature = "app")]
-pub(crate) fn connect_motion(ctx: &NodeContext) {
+pub(crate) fn connect_motion(ctx: &NodeContext, scroll_y: &Property<f64>) {
     let phase = LocalProperty::new(0.);
     let millis = ctx.elapsed_millis.clone();
+    let idle = IdleMotion::default();
+    ctx.provide_store(idle.clone())
+        .expect("website owns its idle motion");
+    idle.observe_scroll(ctx, scroll_y);
     let reduced_motion = LocalProperty::new(false);
     ctx.provide_store(ReducedMotion(reduced_motion.clone()))
         .expect("website owns its motion preference");
@@ -321,13 +412,14 @@ pub(crate) fn connect_motion(ctx: &NodeContext) {
                 phase.replace_with(LocalProperty::new(held));
             } else {
                 let millis = millis.clone();
-                let start = millis.get();
+                let clock = idle.clone();
+                let start = clock.elapsed(millis.get());
                 let deps = [millis.untyped()];
                 // A plain computed phase is lazy while there are no visible consumers.
                 phase.replace_with(LocalProperty::computed(
                     move || {
-                        held + (millis.get().saturating_sub(start) * 30 / 1000) as f64
-                            * (1.25 / 30.)
+                        let elapsed = clock.elapsed(millis.get());
+                        held + (elapsed.saturating_sub(start) * 30 / 1000) as f64 * (1.25 / 30.)
                     },
                     &deps,
                 ));
