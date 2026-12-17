@@ -1105,6 +1105,7 @@ pub struct PaxGpuRenderer {
     pending_drawings: HashMap<usize, HashMap<u32, Rc<Drawing>>>,
     prepare_surface_content: bool,
     resumable_tile_submissions: bool,
+    first_loader_row_images: bool,
     recording_layer: Option<usize>,
     recording_evictions: u64,
     direct_surface_layer: Option<usize>,
@@ -1236,6 +1237,7 @@ impl PaxGpuRenderer {
             pending_drawings: HashMap::new(),
             prepare_surface_content: false,
             resumable_tile_submissions: false,
+            first_loader_row_images: false,
             recording_layer: None,
             recording_evictions: 0,
             direct_surface_layer: None,
@@ -1261,6 +1263,14 @@ impl PaxGpuRenderer {
     #[doc(hidden)]
     pub fn with_resumable_tile_submissions(mut self, enabled: bool) -> Self {
         self.resumable_tile_submissions = enabled;
+        self
+    }
+
+    /// Let newly bound images compete in replay order with clears on the
+    /// first successful loader row. Later grants stay reserved for clears.
+    #[doc(hidden)]
+    pub fn with_first_loader_row_images(mut self, enabled: bool) -> Self {
+        self.first_loader_row_images = enabled;
         self
     }
 
@@ -1581,6 +1591,10 @@ impl PaxGpuRenderer {
     }
 
     fn with_layer_context(&self, layer: usize, mut f: impl FnMut(&mut WgpuRenderer)) {
+        self.with_layer_renderer(layer, |tile| f(&mut tile.renderer));
+    }
+
+    fn with_layer_renderer(&self, layer: usize, mut f: impl FnMut(&mut LayerRenderer)) {
         if self.recording_layer.is_some()
             || self
                 .direct_surface_layer
@@ -1614,13 +1628,13 @@ impl PaxGpuRenderer {
                     if let Some(indices) = scoped_indices {
                         for index in indices {
                             if let Some(renderer) = target.renderers.get_mut(index) {
-                                f(&mut renderer.renderer);
+                                f(renderer);
                             }
                         }
                     } else {
                         for renderer in &mut target.renderers {
                             if !self.prepare_surface_content || renderer.presentation_ready {
-                                f(&mut renderer.renderer);
+                                f(renderer);
                             }
                         }
                     }
@@ -1768,6 +1782,15 @@ impl PaxGpuRenderer {
         self.direct_surface_layer = None;
     }
 
+    fn loader_tile_pending(&self, tile: &LayerRenderer, selection: DeferredSelection) -> bool {
+        if matches!(selection, DeferredSelection::InitialRow(_)) {
+            tile.renderer.pending_after_clear()
+                || (self.first_loader_row_images && tile.renderer.pending_image_repaint())
+        } else {
+            tile.renderer.pending_image_repaint()
+        }
+    }
+
     fn next_deferred_surface(
         &self,
         backends: &[RenderLayerState],
@@ -1792,6 +1815,16 @@ impl PaxGpuRenderer {
             if !layout.active {
                 continue;
             }
+            if matches!(
+                selection,
+                DeferredSelection::InitialRow(_)
+                    | DeferredSelection::LoaderImage(_)
+                    | DeferredSelection::LoaderImageRow(_)
+            ) && (target.failed_layout.is_some()
+                || !layout.surfaces.iter().any(|s| s.replay_priority <= 0))
+            {
+                continue;
+            }
             let mut repaint_limit = None;
             for (index, renderer) in target.renderers.iter().enumerate() {
                 if !renderer.deferred_submission || !renderer.presentation_ready {
@@ -1803,20 +1836,12 @@ impl PaxGpuRenderer {
                     let eligible = match selection {
                         DeferredSelection::Visible => candidate.0 <= 0,
                         DeferredSelection::Any => true,
-                        DeferredSelection::InitialRow(max_pixels) => {
-                            target.failed_layout.is_none()
-                                && renderer.warm_neighbor(surface)
-                                && renderer.backing_pixels() <= max_pixels
-                                && renderer.renderer.pending_after_clear()
-                                && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
-                        }
-                        DeferredSelection::LoaderImage(max_pixels)
+                        DeferredSelection::InitialRow(max_pixels)
+                        | DeferredSelection::LoaderImage(max_pixels)
                         | DeferredSelection::LoaderImageRow(max_pixels) => {
-                            target.failed_layout.is_none()
-                                && renderer.warm_neighbor(surface)
+                            renderer.warm_neighbor(surface)
                                 && renderer.backing_pixels() <= max_pixels
-                                && renderer.renderer.pending_image_repaint()
-                                && layout.surfaces.iter().any(|s| s.replay_priority <= 0)
+                                && self.loader_tile_pending(renderer, selection)
                         }
                         DeferredSelection::Return => {
                             let Some((history, (_, frame))) =
@@ -1889,11 +1914,8 @@ impl PaxGpuRenderer {
                         return None;
                     }
                     let s = layout.surfaces.iter().find(|s| tile.matches_surface(s))?;
-                    let pending = match selection {
-                        DeferredSelection::InitialRow(_) => tile.renderer.pending_after_clear(),
-                        _ => tile.renderer.pending_image_repaint(),
-                    };
-                    (tile.warm_neighbor(s) && pending).then_some((s.replay_priority, i))
+                    (tile.warm_neighbor(s) && self.loader_tile_pending(tile, selection))
+                        .then_some((s.replay_priority, i))
                 })
                 .min()
                 .map(|(_, i)| i)
@@ -3540,7 +3562,11 @@ impl RenderContext for PaxGpuRenderer {
     }
 
     fn submit_initial_row_repaint(&mut self, max_pixels: u64) -> bool {
-        self.submit_next_deferred(DeferredSelection::InitialRow(max_pixels))
+        let submitted = self.submit_next_deferred(DeferredSelection::InitialRow(max_pixels));
+        if submitted {
+            self.first_loader_row_images = false;
+        }
+        submitted
     }
 
     fn submit_loader_image_repaint(&mut self, max_pixels: u64) -> bool {
@@ -3836,7 +3862,23 @@ impl RenderContext for PaxGpuRenderer {
 
     #[cfg(feature = "shaders")]
     fn end_shader_effect(&mut self, layer: usize, _id: u32) {
-        self.with_layer_context(layer, |context| context.end_shader_effect());
+        // Captured paths bypass bounded node selection. Only the outer filter
+        // can report a new local drawing to an unseen neighbor after capture.
+        let ordinary_root =
+            self.direct_surface_layer.is_none() && self.shader_effect_scopes.len() == 1;
+        self.with_layer_renderer(layer, |tile| {
+            if ordinary_root
+                && tile.return_repaint.as_ref().is_some_and(|history| {
+                    history.policy == RepaintPolicy::NearbyChanges && !history.exposed
+                })
+            {
+                if tile.renderer.end_shader_effect_for_neighbor() {
+                    tile.note_local_edit(self.render_epoch);
+                }
+            } else {
+                tile.renderer.end_shader_effect();
+            }
+        });
         assert_eq!(self.shader_effect_scopes.pop().map(|s| s.0), Some(layer));
         self.pop_render_scope(layer);
     }

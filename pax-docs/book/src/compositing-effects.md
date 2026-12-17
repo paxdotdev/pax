@@ -176,6 +176,11 @@ to a property to move the visible window, or animate those values with a
 [timeline](animation-motion.md#timelines). Moving the source changes the
 window without moving the content underneath it.
 
+When the renderer applies a geometric mask directly, it tracks subpixel
+edits to the path. Native clips, including those around browser-owned
+scrollers, can round two paths to the same coordinates. Switching between
+opaque fill colors preserves the outline.
+
 ### Use a path or a subtree
 
 For a custom silhouette, replace the second child with a filled, closed

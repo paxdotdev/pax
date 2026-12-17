@@ -312,9 +312,32 @@ function observe({root, fixture, titles}) {
 
 // Both nested fixtures sit below sections whose heights depend on mounting.
 // Keep wheel input over the page gutter until the target is in position.
-async function approach(page, fixture, eager, approachDeltas = []) {
+async function approach(page, fixture, eager, approachDeltas = [], direct = false) {
+    async function enter(root) {
+        const box = await root.asElement().boundingBox();
+        assert(box, 'nested scroller not visible');
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        return root;
+    }
     await page.mouse.move(8, 660);
     if (fixture === 'home') return page.waitForFunction(() => document.querySelector('[data-page-scroll-delegated]'));
+    if (direct) {
+        // Calibrated for the live tablet on the 1040 × 888 homepage. Corrective
+        // wheel steps would give the cold shelves additional mounting time.
+        const landing = 2781;
+        approachDeltas.push(landing);
+        await page.mouse.wheel(0, landing);
+        const root = await page.waitForFunction(y => scrollY === y &&
+            [...document.querySelectorAll('.scroller-container')].find(el => {
+                if (el.offsetWidth !== 1024 || el.offsetHeight !== 700 || el.scrollHeight <= el.clientHeight) return false;
+                const box = el.getBoundingClientRect();
+                // The same wheel offset lands at 107 px in background Chrome
+                // and 109 px in Playwright's headless Chrome on macOS.
+                return Math.abs(box.top - 108) <= 2 && box.width > 0 && box.height > 0 &&
+                    box.left >= 0 && box.right <= innerWidth && box.bottom <= innerHeight;
+            }), landing, {timeout: 5000});
+        return enter(root);
+    }
     if (eager) {
         // Cover the hero and book with one wheel burst, then use the same
         // landmarks as the regular approach while offscreen mounting continues.
@@ -343,10 +366,7 @@ async function approach(page, fixture, eager, approachDeltas = []) {
             const root = await page.waitForFunction(which => [...document.querySelectorAll('.scroller-container')]
                 .find(el => which === 'gallery' ? el.clientHeight > 240 && el.scrollWidth > el.clientWidth * 10
                     : el.offsetWidth === 1024 && el.offsetHeight === 700 && el.scrollHeight > el.clientHeight), fixture);
-            const box = await root.asElement().boundingBox();
-            assert(box, 'nested scroller not visible');
-            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-            return root;
+            return enter(root);
         }
         approachDeltas.push(delta);
         await page.mouse.wheel(0, delta);
@@ -358,8 +378,9 @@ async function approach(page, fixture, eager, approachDeltas = []) {
 async function run([fixture, pace, ...args]) {
     assert(['home', 'gallery', 'paxflix'].includes(fixture) && ['moderate', 'extreme'].includes(pace)
         && (!args.length || args.length === 1 &&
-            (args[0] === '--settled' || fixture !== 'home' && args[0] === '--eager')),
-        'Usage: wheel-scroll.cjs home|gallery|paxflix moderate|extreme [--settled | --eager (nested only)]');
+            (args[0] === '--settled' || fixture !== 'home' && args[0] === '--eager' ||
+                fixture === 'paxflix' && args[0] === '--direct')),
+        'Usage: wheel-scroll.cjs home|gallery|paxflix moderate|extreme [--settled | --eager (nested only) | --direct (paxflix only)]');
     const url = localSite(process.env.PAX_SITE_URL);
     const browser = await require('playwright').chromium.launch({channel: 'chrome', headless: true});
     try {
@@ -382,8 +403,9 @@ async function run([fixture, pace, ...args]) {
         assert(adapter && !adapter.isFallbackAdapter && !/swiftshader|llvmpipe/i.test(adapter.architecture),
             'Requires hardware WebGPU');
         const eager = args.includes('--eager');
+        const direct = args.includes('--direct');
         const approachDeltas = [];
-        const root = await approach(page, fixture, eager, approachDeltas);
+        const root = await approach(page, fixture, eager, approachDeltas, direct);
         // Offscreen work can remain deferred until the user approaches.
         // Give the chosen fixture an equal idle window in every build.
         if (settled) await page.waitForTimeout(3000);
@@ -416,7 +438,7 @@ async function run([fixture, pace, ...args]) {
         const releaseToWheelMs = data.wheel.forward.length ? Math.round(data.wheel.forward[0] - releaseMs) : null;
         data.issues.push(...errors);
         const summary = summarize({...data, inset}, fixture);
-        console.log(JSON.stringify({fixture, pace, settled, eager, loadingAtStart: data.loadingAtStart,
+        console.log(JSON.stringify({fixture, pace, settled, eager, direct, loadingAtStart: data.loadingAtStart,
             startMs: Math.round(data.samples[0].at), approachDeltas, releaseToWheelMs,
             chrome: browser.version(), adapter, ...summary}, null, 2));
         if (!summary.valid) process.exitCode = 1;

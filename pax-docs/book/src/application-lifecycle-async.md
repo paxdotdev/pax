@@ -69,6 +69,10 @@ finishes. Rust destructors must return promptly; Pax cannot make a blocking
 `Drop` asynchronous. See [Managed shutdown](api/pax-runtime-api/application_shutdown.md)
 for shutdown integration.
 
+On the Web, the host stops observing text sizes before it removes the
+mounted elements. A late font or text measurement from a closing
+application cannot send a resize event to the next application in that region.
+
 ## Asynchronous work
 
 Event handlers start work and return so input and rendering can continue. Pax

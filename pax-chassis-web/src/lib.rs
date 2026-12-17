@@ -283,21 +283,30 @@ impl LoaderRepaintWindow {
         }
     }
 
-    fn grant(&self, now: Instant) -> Option<pax_runtime::engine::surface_work::LoaderRepaint> {
-        if self.exiting {
+    fn latest_start_ms(&self, now: Instant, early: bool) -> Option<u32> {
+        if self.exiting || self.binding != LoaderBinding::Ready {
             return None;
         }
         let elapsed = now.duration_since(self.began).as_secs_f64() * 1000.;
         let remaining = self.duration_ms - elapsed - DEFAULT_LOADER_GRANT_MS;
-        (self.binding == LoaderBinding::Ready
-            && elapsed >= self.duration_ms * 2. / 3.
-            && remaining > 0.)
-            .then_some(
-                pax_runtime::engine::surface_work::LoaderRepaint::InitialRow {
-                    max_pixels: self.max_pixels,
-                    latest_start_ms: remaining as u32,
-                },
-            )
+        // Leave room for later decodes on browsers that can prepare several rows.
+        let earliest = if early { 1. } else { 2. };
+        (elapsed >= self.duration_ms * earliest / 3. && remaining > 0.).then_some(remaining as u32)
+    }
+
+    fn grant(
+        &self,
+        now: Instant,
+        chrome: bool,
+    ) -> Option<pax_runtime::engine::surface_work::LoaderRepaint> {
+        let latest_start_ms = self.latest_start_ms(now, chrome)?;
+        Some(
+            pax_runtime::engine::surface_work::LoaderRepaint::InitialRow {
+                max_pixels: self.max_pixels,
+                latest_start_ms,
+                fallback_to_any: chrome,
+            },
+        )
     }
 }
 
@@ -525,7 +534,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if hold && loading.is_none() && surface_policy.browser.mac_safari_webgpu() {
+            if hold && loading.is_none() && surface_policy.browser.prepare_loader_shaders() {
                 engine.runtime_context.collect_loader_pipelines(true);
             }
             if surface_policy.browser.retain_startup_layers() {
@@ -628,7 +637,7 @@ impl PaxChassisWeb {
         }
         if yield_mount {
             engine.enable_resumable_startup();
-            if hold && loading.is_none() && surface_policy.browser.mac_safari_webgpu() {
+            if hold && loading.is_none() && surface_policy.browser.prepare_loader_shaders() {
                 engine.runtime_context.collect_loader_pipelines(true);
             }
             if surface_policy.browser.retain_startup_layers() {
@@ -1951,7 +1960,7 @@ impl PaxChassisWeb {
     // A publication during the hold can precede a long mounting tick. Use
     // only a spare grant with the already drawn scene and the same row cap.
     #[doc(hidden)]
-    pub fn submit_loader_repaint(&mut self) -> bool {
+    pub fn submit_loader_repaint(&mut self, epoch: u32) -> bool {
         if !self.startup_hold_input || self.installed_surfaces.borrow().updating {
             return false;
         }
@@ -1982,13 +1991,21 @@ impl PaxChassisWeb {
         }
         // An iPad row can take longer than the remaining hold. Leave it
         // to the ordinary draw or the exit opportunity.
-        !tablet
-            && window.grant(Instant::now()).is_some()
-            && self.engine.borrow().submit_loader_repaint(
-                self.render_context.as_mut(),
-                &mut self.render_work,
-                window.max_pixels,
-            )
+        let firefox = self.surface_policy.browser.desktop_firefox_webgpu();
+        if tablet
+            || self.surface_policy.browser.desktop_chrome_webgpu()
+            || window.latest_start_ms(Instant::now(), firefox).is_none()
+        {
+            return false;
+        }
+        if firefox {
+            self.render_work.advance_loader_epoch(epoch);
+        }
+        self.engine.borrow().submit_loader_repaint(
+            self.render_context.as_mut(),
+            &mut self.render_work,
+            window.max_pixels,
+        )
     }
 
     #[doc(hidden)]
@@ -2064,6 +2081,12 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn supports_first_bitmap_publication(&self) -> bool {
+        let browser = self.surface_policy.browser;
+        browser.prefer_canvas_snapshots() && browser.allow_publication_boundary(false, true)
+    }
+
+    #[doc(hidden)]
     pub fn supports_early_scroll_mounts(&self) -> bool {
         self.surface_policy.browser.mac_safari_webgpu()
     }
@@ -2089,14 +2112,15 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
-    pub fn request_publication_boundary(&mut self, gpu_copy: bool, promoted_bitmap: bool) {
-        if self
+    pub fn request_publication_boundary(&mut self, gpu_copy: bool, first_bitmap: bool) -> bool {
+        let allowed = self
             .surface_policy
             .browser
-            .allow_publication_boundary(gpu_copy, promoted_bitmap)
-        {
+            .allow_publication_boundary(gpu_copy, first_bitmap);
+        if allowed {
             self.render_work.request_publication_boundary();
         }
+        allowed
     }
 
     // The host can use spare time on an admitted first draw. The installed
@@ -2203,13 +2227,13 @@ impl PaxChassisWeb {
         );
         self.render_work.set_loader_repaint(
             if self.startup_hold_input && !plan.updating && slice_ms >= 1.0 {
-                // Newly mounted content lands over several ticks. Spend one
-                // preparation opportunity in the final third of the authored
-                // hold, without extending the deadline or running a new timer.
+                // Chrome spends its ordinary loader turn on cleared rows first.
+                // Firefox can also use the post-publication turn earlier in the hold.
+                let browser = self.surface_policy.browser;
                 self.loader_repaint_window
                     .as_ref()
-                    .and_then(|window| window.grant(start))
-                    .unwrap_or_else(|| self.surface_policy.browser.loader_repaint())
+                    .and_then(|window| window.grant(start, browser.desktop_chrome_webgpu()))
+                    .unwrap_or_else(|| browser.loader_repaint())
             } else {
                 Default::default()
             },
@@ -2315,7 +2339,7 @@ impl PaxChassisWeb {
     /// With WebGPU first-viewport startup, `publish_application` can already
     /// have started the animation clock while mounting continues.
     pub fn finish_startup_presentation(&mut self) {
-        if self.startup_hold_input && self.surface_policy.browser.mac_safari_webgpu() {
+        if self.startup_hold_input && self.surface_policy.browser.prepare_loader_shaders() {
             self.engine
                 .borrow()
                 .runtime_context
@@ -2375,20 +2399,22 @@ impl PaxChassisWeb {
     // Return the per-grant limit in milliseconds. The host owns the deadline.
     #[doc(hidden)]
     pub fn begin_loader_preparation(&mut self, remaining_ms: f64) -> f64 {
+        let browser = self.surface_policy.browser;
         if remaining_ms.is_finite() && remaining_ms > 0. {
-            self.loader_repaint_window = self
-                .surface_policy
-                .browser
-                .initial_row_repaint_pixels()
-                .map(|max_pixels| LoaderRepaintWindow {
-                    began: Instant::now(),
-                    duration_ms: remaining_ms,
-                    max_pixels,
-                    binding: LoaderBinding::Ready,
-                    exiting: false,
-                });
+            self.render_work
+                .set_initial_row_repaint_limit(browser.initial_row_repaint_limit());
+            self.loader_repaint_window =
+                browser
+                    .initial_row_repaint_pixels()
+                    .map(|max_pixels| LoaderRepaintWindow {
+                        began: Instant::now(),
+                        duration_ms: remaining_ms,
+                        max_pixels,
+                        binding: LoaderBinding::Ready,
+                        exiting: false,
+                    });
         }
-        if self.surface_policy.browser.desktop_chrome_webgpu() {
+        if browser.desktop_chrome_webgpu() {
             self.engine.borrow().extend_loader_mount_lead();
             40.
         } else {
@@ -2428,7 +2454,7 @@ impl PaxChassisWeb {
             && !nearby_only
             && self.startup_hold_input
             && budget_ms >= DEFAULT_LOADER_GRANT_MS
-            && self.surface_policy.browser.mac_safari_webgpu()
+            && self.surface_policy.browser.prepare_loader_shaders()
         {
             self._renderer_host.prepare_loader_pipeline(engine);
             remaining -= start.elapsed().as_secs_f64() * 1000.;

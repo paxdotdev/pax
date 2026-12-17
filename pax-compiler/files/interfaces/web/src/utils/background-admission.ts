@@ -34,6 +34,7 @@ export class BackgroundAdmission {
     private ticks = 0;
     private lastGrantTick = 0;
     private readonly allowEarlyMounts: boolean;
+    private readonly publishFirstBitmap: boolean;
     private missedScrollGrant = false;
     private foregroundLate = false;
     private lastSubmittedFence?: bigint;
@@ -58,6 +59,7 @@ export class BackgroundAdmission {
         private readonly gpuTileCopies = false) {
         chassis.prepare_background_mounting(performance.now());
         this.allowEarlyMounts = !gpuTileCopies && chassis.supports_early_scroll_mounts?.() === true;
+        this.publishFirstBitmap = chassis.supports_first_bitmap_publication?.() === true;
         this.extendIdleMounts = chassis.supports_idle_mount_extension?.() === true;
         const extendScrollWork = chassis.supports_scroll_work_extension?.() === true;
         const canRepaint = chassis.supports_return_repaint?.() === true && !!chassis.submit_return_repaint;
@@ -192,6 +194,9 @@ export class BackgroundAdmission {
         return this.gpuTileCopies && (this.phase === 'draining' && this.hasScrollInput || this.scrollingAfterMount)
             && !document.hidden && !inputPending();
     }
+    get canPublishFirst() {
+        return this.publishFirstBitmap && this.input && !document.hidden && !inputPending();
+    }
     get idleBeforeScroll() {
         return this.input && this.phase === 'draining' && !this.hasScrollInput && this.gestureAt === -Infinity;
     }
@@ -236,8 +241,8 @@ export class BackgroundAdmission {
             if (this.loaderRepaintPending && (!recheckCoverage || recheckCoverage())) {
                 if (this.exitImagePending) {
                     if (sharedWorkBudget.remaining >= 1 && !inputPending() && !this.chassis.startup_input_pending() &&
-                        sharedWorkBudget.run(1, () => this.chassis.submit_loader_repaint?.())) this.exitImagePending = false;
-                } else this.chassis.submit_loader_repaint?.();
+                        sharedWorkBudget.run(1, () => this.chassis.submit_loader_repaint?.(this.epoch))) this.exitImagePending = false;
+                } else this.chassis.submit_loader_repaint?.(this.epoch);
             }
             return;
         }

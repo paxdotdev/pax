@@ -3,6 +3,36 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
 
+test('typing and enlarging the heading leaves the copy in place', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1040, height: 888}, reducedMotion: 'no-preference'});
+        await page.goto(new URL('/?pax_renderer=gpu', process.env.PAX_SITE_URL).href);
+        await page.waitForFunction(() => document.querySelector('[data-pax-loading="active"]') ||
+            document.querySelector('.pax-loading-overlay')?.hidden);
+        const heading = page.locator('.native-leaf').filter({hasText: /^Exquisitely steerable$/}).first();
+        const copy = page.locator('.native-leaf').filter({hasText: /^Pax has grown up alongside AI\.$/}).first();
+        const nodes = {heading: await heading.elementHandle(), copy: await copy.elementHandle()};
+        // Move the heading into view before the first letter appears. The
+        // transparent selection run grows with the typed and enlarged text.
+        const start = await page.evaluate(({heading, copy}) => {
+            const title = heading.getBoundingClientRect();
+            const top = copy.getBoundingClientRect().top + scrollY;
+            scrollBy(0, title.top - 90);
+            return {top, width: title.width};
+        }, nodes);
+        assert.ok(start.width < 20);
+        for (const width of [100, 800]) {
+            const top = await page.waitForFunction(({heading, copy, width}) =>
+                heading.getBoundingClientRect().width > width && copy.getBoundingClientRect().top + scrollY,
+                {...nodes, width}, {timeout: 15000}).then(handle => handle.jsonValue());
+            assert.ok(Math.abs(top - start.top) < 1, `copy moved from ${start.top} to ${top}`);
+        }
+    } finally {
+        await browser.close();
+    }
+});
+
 test('the selected heading scrolls with the page independently of the canvas sequence', async () => {
     const browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader']});
     try {

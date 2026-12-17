@@ -4,15 +4,16 @@
         width={self.section_width < 760 ? (100% - 48px) : 88%} autosize=true gutter=34px>
         // On short screens the field can still be visible after the heading scrolls away.
         <Stacker width=100% autosize=true gutter=68px @viewport_proximity_change=self.visibility>
-            // Reserve the enlarged heading during typing. The subtitle and swatch use the gutter.
+            // Only the enlarged heading sets the row height. Glyph boxes extend below
+            // their baselines, and the subtitle and swatch sit in the reserved gutter.
             <Group width=100% height={(self.grown_height + 8)px}>
                 <SteerableTitle class="title_origin" width=100% height=100% compact={self.section_width < 760}
-                    grown_height=bind:self.grown_height
+                    layout_role=LayoutRole::Breakout grown_height=bind:self.grown_height
                     selected={self.title_selected} count={self.count} cursor={self.cursor}
                     enlargement={self.enlargement} mode={self.mode} time={self.material_time} sweep={self.sweep}
                     light_mode={self.light_mode}/>
                 ///@reader.ignore
-                <Group class="subtitle_row">
+                <Group class="subtitle_row" layout_role=LayoutRole::Breakout>
                     if self.subtitle {
                         <Group y=50% autosize=true autosize_y=false height=34px>
                             if self.subtitle_selected {

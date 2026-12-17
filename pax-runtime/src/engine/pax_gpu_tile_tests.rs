@@ -373,6 +373,96 @@ fn loader_image_repaint_requires_a_live_new_binding_on_a_settled_neighbor() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn first_loader_row_shares_the_pixel_limit_and_reserves_later_turns_for_clears() {
+    check_first_loader_row(true, 1);
+    check_first_loader_row(false, 1);
+    check_first_loader_row(false, 2);
+}
+
+fn check_first_loader_row(image_nearer: bool, tile_limit: u64) {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    fixture.renderer = fixture.renderer.with_first_loader_row_images(true);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    let pixels = 32 * 32;
+    let draw = |renderer: &mut PaxGpuRenderer, path: &str, color: &[u8]| {
+        let left = Rect::new(1., 1., 31., 31.);
+        renderer.load_image(path, color, 1, 1);
+        assert!(renderer.begin_node_with_bounds(0, 1, 0, left, 0));
+        renderer.draw_image_with_opacity(0, path, left, 1.);
+        renderer.end_node(0, 1);
+    };
+    assert!(renderer.begin_render_turn(1, 2));
+    draw(renderer, "placeholder", &[0, 0, 255, 255]);
+    renderer.flush(0, Rc::clone(&dirty));
+
+    // The left tile already has content. The other half is still clear.
+    draw(renderer, "cover", &[255, 0, 0, 255]);
+    let right = Rect::new(33., 1., 63., 31.);
+    assert!(renderer.begin_node_with_bounds(0, 2, 0, right, 0));
+    renderer.fill(
+        0,
+        right.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::WHITE),
+    );
+    renderer.end_node(0, 2);
+    renderer.retain_layer_submission(0, Rc::clone(&dirty));
+    assert!(
+        !renderer.submit_initial_row_repaint(pixels),
+        "no visible sibling"
+    );
+    fixture
+        .layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("above", "lease3", 64.));
+    assert!(!renderer.submit_initial_row_repaint(pixels - 1));
+    with_target(renderer, |t| {
+        assert!(t.renderers[0].renderer.pending_image_repaint());
+        assert!(!t.renderers[0].renderer.pending_after_clear());
+        assert!(t.renderers[1].renderer.pending_after_clear());
+    });
+    if !image_nearer {
+        fixture.layout.borrow_mut().surfaces[0].replay_priority = 7;
+        assert!(renderer.submit_initial_row_repaint(tile_limit * pixels));
+        with_target(renderer, |t| {
+            assert_eq!(t.renderers[0].deferred_submission, tile_limit == 1);
+            assert!(!t.renderers[1].deferred_submission);
+        });
+        assert!(!renderer.submit_initial_row_repaint(pixels));
+        assert_eq!(renderer.submit_deferred_surface(false), tile_limit == 1);
+        renderer.end_render_turn();
+        return;
+    }
+    assert!(renderer.submit_initial_row_repaint(pixels));
+    with_target(renderer, |t| {
+        assert!(!t.renderers[0].deferred_submission);
+        assert!(t.renderers[1].deferred_submission);
+    });
+    renderer.end_render_turn();
+
+    // A later image version stays dirty until its own ordinary submission.
+    assert!(renderer.begin_render_turn(1, 3));
+    draw(renderer, "cover", &[0, 255, 0, 255]);
+    renderer.retain_layer_submission(0, dirty);
+    assert!(renderer.submit_initial_row_repaint(pixels));
+    assert!(!renderer.submit_initial_row_repaint(pixels));
+    with_target(renderer, |t| {
+        assert!(t.renderers[0].deferred_submission);
+        assert!(t.renderers[0].renderer.pending_image_repaint());
+        assert!(!t.renderers[1].deferred_submission);
+        t.renderers[0].renderer.request_screenshot_capture(95);
+    });
+    assert!(renderer.submit_deferred_surface(false));
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        assert_scratch_pixel(&mut t.renderers[0], 95, [0, 255, 0, 255], "later cover");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn loader_image_row_rechecks_each_binding_and_the_combined_budget() {
     let second = MetalLayer::new();
     let mut fixture = cleared_scratch_pair(&second);
@@ -1222,13 +1312,10 @@ fn paint(renderer: &mut PaxGpuRenderer, dirty: Rc<RefCell<Vec<bool>>>) {
 }
 
 #[cfg(feature = "shaders")]
-#[test]
-#[ignore = "requires a macOS Metal device"]
-fn shader_palette_updates_reach_warm_tiles_during_cold_replay() {
-    use kurbo::Affine;
-    use pax_runtime_api::{Color, Paint, ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+fn identity_effect() -> pax_runtime_api::ShaderEffect {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
     static PROGRAM: ShaderProgram = ShaderProgram {
-        label: "palette update probe",
+        label: "tile capture probe",
         passes: &[ShaderPass {
             label: "identity",
             source: "fn effect(p: vec2<f32>) -> vec4<f32> {return sample_input0(p);}",
@@ -1237,6 +1324,239 @@ fn shader_palette_updates_reach_warm_tiles_during_cold_replay() {
             downsample: 1,
         }],
     };
+    ShaderEffect {
+        lighting: None,
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        outset: 0.0,
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn neighbor_repaint_reaches_new_shader_ink_only_on_its_own_tile() {
+    use kurbo::Affine;
+    use pax_runtime_api::{Color, Paint};
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    renderer.prepare_surface_content = true;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    with_target(renderer, |target| {
+        for tile in &mut target.renderers {
+            tile.track_neighbor_repaints(false);
+        }
+    });
+
+    // Both unseen tiles already have a nonempty submission. The only new
+    // drawing before entry will be a path inside a shader on the right.
+    assert!(renderer.begin_render_turn(1, 2));
+    let strip = Rect::new(1., 1., 63., 3.);
+    assert!(renderer.begin_node_with_bounds(0, 1, 0, strip, 0));
+    renderer.fill(0, strip.to_path(0.1), &Paint::Solid(Color::BLACK));
+    renderer.end_node(0, 1);
+    renderer.flush(0, Rc::clone(&dirty));
+    renderer.end_render_turn();
+
+    assert!(renderer.begin_render_turn(1, 3));
+    let face = Rect::new(38., 6., 58., 26.);
+    assert!(renderer.begin_shader_effect(
+        0,
+        2,
+        1,
+        &identity_effect(),
+        Affine::translate((face.x0, face.y0)),
+        (face.width(), face.height()),
+        &[],
+        &[3],
+    ));
+    assert!(renderer.begin_node_with_bounds(0, 3, 2, face, 0));
+    renderer.fill(0, face.to_path(0.1), &Paint::Solid(Color::WHITE));
+    renderer.end_node(0, 3);
+    renderer.end_shader_effect(0, 2);
+    renderer.retain_layer_submission(0, dirty);
+    renderer.end_render_turn();
+
+    // A visible sibling permits a spare repaint. The nearer left tile can
+    // retain the shader for sampling but its output does not cover that tile.
+    fixture
+        .layout
+        .borrow_mut()
+        .surfaces
+        .push(entry("above", "lease3", 64.));
+    with_target(renderer, |target| {
+        let right = &target.renderers[1];
+        assert!(right.deferred_submission && right.renderer.pending_repaint());
+        assert!(!right.renderer.pending_after_clear());
+    });
+    assert!(renderer.begin_render_turn(1, 4));
+    assert!(!renderer.submit_return_repaint(), "still settling");
+    renderer.end_render_turn();
+    assert!(renderer.begin_render_turn(1, 5));
+    assert_eq!(
+        renderer.next_deferred_surface(&renderer.backends.borrow(), DeferredSelection::Return),
+        Some((0, 1)),
+        "only the right tile gained ink"
+    );
+    with_target(renderer, |target| {
+        target.renderers[1]
+            .renderer
+            .request_screenshot_capture(1054);
+    });
+    assert!(renderer.submit_return_repaint());
+    assert!(
+        !renderer.submit_return_repaint(),
+        "left tile has no new ink"
+    );
+    renderer.end_render_turn();
+    with_target(renderer, |target| {
+        assert_scratch_pixel(&mut target.renderers[1], 1054, [255; 4], "warm shader");
+    });
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn neighbor_repaint_ignores_hidden_captures_and_animation_of_existing_ink() {
+    use kurbo::Affine;
+    use pax_runtime_api::{Color, OpacityScope, Paint};
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    let renderer = &mut fixture.renderer;
+    with_target(renderer, |target| {
+        target.renderers[0].track_neighbor_repaints(false);
+    });
+    let last_edit = |renderer: &mut PaxGpuRenderer| {
+        with_target(renderer, |target| {
+            target.renderers[0]
+                .return_repaint
+                .as_ref()
+                .unwrap()
+                .last_edit
+        })
+    };
+    let effect = identity_effect();
+    let size = (32., 32.);
+    let hidden = [OpacityScope {
+        node_id: 100,
+        opacity: 0.,
+    }];
+    let local = Rect::new(2., 2., 30., 30.);
+    let path = |renderer: &mut PaxGpuRenderer, id, bounds: Rect| {
+        assert!(renderer.begin_node_with_bounds(0, id, 2, bounds, 0));
+        renderer.fill(0, bounds.to_path(0.1), &Paint::Solid(Color::WHITE));
+        renderer.end_node(0, id);
+    };
+    assert!(renderer.begin_render_turn(1, 2));
+    renderer.begin_shader_effect(0, 1, 0, &effect, Affine::IDENTITY, size, &hidden, &[2]);
+    path(renderer, 2, local);
+    renderer.end_shader_effect(0, 1);
+    assert_eq!(last_edit(renderer), None, "transparent filter");
+
+    // The inner filter has no local opacity of its own. Its ink is private
+    // to the transparent outer capture.
+    renderer.begin_shader_effect(0, 3, 0, &effect, Affine::IDENTITY, size, &hidden, &[4]);
+    renderer.begin_shader_effect(0, 4, 1, &effect, Affine::IDENTITY, size, &hidden, &[5]);
+    path(renderer, 5, local);
+    renderer.end_shader_effect(0, 4);
+    renderer.end_shader_effect(0, 3);
+    assert_eq!(last_edit(renderer), None, "hidden nested source");
+
+    // The solid's color is opaque, but the shader applies fill opacity
+    // separately through the primitive's transform.
+    renderer.begin_shader_effect(0, 12, 0, &effect, Affine::IDENTITY, size, &[], &[13]);
+    assert!(renderer.begin_node_with_bounds(0, 13, 1, local, 0));
+    renderer.fill_with_opacity(0, local.to_path(0.1), &Paint::Solid(Color::WHITE), 0.);
+    renderer.end_node(0, 13);
+    renderer.end_shader_effect(0, 12);
+    assert_eq!(last_edit(renderer), None, "transparent fill");
+
+    let mut stroke = pax_runtime_api::Stroke::default().snapshot();
+    stroke.paint = Paint::Solid(Color::WHITE);
+    stroke.width = pax_runtime_api::Size::Pixels(2.into());
+    renderer.begin_shader_effect(0, 14, 0, &effect, Affine::IDENTITY, size, &[], &[15]);
+    assert!(renderer.begin_node_with_bounds(0, 15, 1, local, 0));
+    renderer.stroke_with_draw_range_and_material_and_opacity(
+        0,
+        local.to_path(0.1),
+        &stroke,
+        &stroke.material,
+        1.,
+        0.5,
+        0.5,
+    );
+    renderer.end_node(0, 15);
+    renderer.end_shader_effect(0, 14);
+    assert_eq!(last_edit(renderer), None, "empty stroke range");
+
+    // Only the transparent gradient overlaps this tile. The separate solid
+    // lives outside it, even though the node's combined bounds intersect.
+    {
+        use pax_runtime_api::{GradientStop, LinearGradient, Size};
+        let x = |n: i32| Size::Percent(n.into());
+        let gradient = Paint::LinearGradient(LinearGradient {
+            start: (x(0), x(0)),
+            end: (x(100), x(0)),
+            stops: vec![
+                GradientStop::get(Color::TRANSPARENT, x(0)),
+                GradientStop::get(Color::TRANSPARENT, x(100)),
+            ],
+        });
+        renderer.begin_shader_effect(0, 18, 0, &effect, Affine::IDENTITY, (64., 32.), &[], &[19]);
+        let remote = Rect::new(38., 6., 58., 26.);
+        assert!(renderer.begin_node_with_bounds(0, 19, 1, local.union(remote), 0));
+        renderer.fill(0, remote.to_path(0.1), &Paint::Solid(Color::WHITE));
+        renderer.fill(0, local.to_path(0.1), &gradient);
+        renderer.end_node(0, 19);
+        renderer.end_shader_effect(0, 18);
+        assert_eq!(last_edit(renderer), None, "mixed paint bounds");
+    }
+
+    renderer.begin_shader_effect(0, 6, 0, &effect, Affine::IDENTITY, size, &[], &[7]);
+    path(renderer, 7, local);
+    renderer.end_shader_effect(0, 6);
+    assert_eq!(last_edit(renderer), Some(2));
+    renderer.end_render_turn();
+
+    assert!(renderer.begin_render_turn(1, 3));
+    let fade = [OpacityScope {
+        node_id: 101,
+        opacity: 0.5,
+    }];
+    renderer.begin_shader_effect(0, 6, 0, &effect, Affine::IDENTITY, size, &fade, &[7]);
+    path(renderer, 7, local);
+    renderer.end_shader_effect(0, 6);
+    assert_eq!(
+        last_edit(renderer),
+        Some(2),
+        "animation should not restart the wait"
+    );
+    renderer.end_render_turn();
+
+    // Both tiles see this filter before it gains children. The first and
+    // last additions draw only on the other tile, even during full replay.
+    let remote = Rect::new(38., 6., 58., 26.);
+    let children = [9, 10, 11];
+    for (frame, count, last) in [(4, 0, 2), (5, 1, 2), (6, 2, 6), (7, 3, 6)] {
+        assert!(renderer.begin_render_turn(1, frame));
+        let ids = &children[..count];
+        renderer.begin_shader_effect(0, 8, 0, &effect, Affine::IDENTITY, (64., 32.), &[], ids);
+        for &id in ids {
+            path(renderer, id, if id == 10 { local } else { remote });
+        }
+        renderer.end_shader_effect(0, 8);
+        assert_eq!(last_edit(renderer), Some(last), "frame {frame}");
+        renderer.end_render_turn();
+    }
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn shader_palette_updates_reach_warm_tiles_during_cold_replay() {
+    use kurbo::Affine;
+    use pax_runtime_api::{Color, Paint};
     let native = [MetalLayer::new(), MetalLayer::new()];
     let mut renderer = PaxGpuRenderer::new(|_, _| unreachable!("prebuilt targets"));
     let mut context = None;
@@ -1287,12 +1607,7 @@ fn shader_palette_updates_reach_warm_tiles_during_cold_replay() {
             tile.presentation_ready = true;
         }
     });
-    let effect = ShaderEffect {
-        lighting: None,
-        program: &PROGRAM,
-        parameters: vec![vec![]],
-        outset: 0.0,
-    };
+    let effect = identity_effect();
     let dirty = Rc::new(RefCell::new(vec![true]));
     let draw = |renderer: &mut PaxGpuRenderer, color| {
         renderer.begin_shader_effect(0, 1, 0, &effect, Affine::IDENTITY, (64.0, 32.0), &[], &[2]);

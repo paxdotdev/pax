@@ -84,7 +84,10 @@ impl WebRendererFamily {
         let Some(gpu) = self.gpu.try_lock().and_then(|slot| slot.clone()) else {
             return;
         };
-        if !self.solids_prepared.get() && engine.runtime_context.saw_opaque_mesh() {
+        if self.policy.browser.mac_safari_webgpu()
+            && !self.solids_prepared.get()
+            && engine.runtime_context.saw_opaque_mesh()
+        {
             self.solids_prepared.set(gpu.warm_solid_pipelines());
         } else {
             engine.warm_loader_pass(&gpu);
@@ -561,6 +564,7 @@ fn get_gpu_render_context(
         })
     })
     .with_surface_content_preparation()
+    .with_first_loader_row_images(surface_policy.desktop_firefox_webgpu())
     .with_idle_surface_scratch_budget(surface_policy.idle_surface_scratch_budget())
     .with_borrowed_surface_scratch_policy(move |layer, key| {
         scratch_plan.borrow().surface_borrows_scratch(layer, key)

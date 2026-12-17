@@ -208,6 +208,35 @@ test('visible native-only scrollers need no canvas allocation to remain visible'
     assert.equal(h.pool.admittedPlans.has(22), false);
 });
 
+test('a nearby native pane can own a layer without competing for a canvas', () => {
+    for (const ios of [true, false]) {
+        const h = harness(ios);
+        h.pool.canvasOwners = new Map([[0, null], ...Array.from(h.candidates.keys(), id => [id, id])]);
+        const pane = h.candidates.get(2);
+        pane.surfaceCost = 0;
+        pane.intent = 'cold';
+        h.pool.syncWarmScrollerHosts();
+        assert.equal(pane.hosts.contentHost.style.visibility, 'hidden');
+        pane.intent = 'prewarm';
+        h.pool.layerCanvasPlanCache.set(2, null);
+        h.pool.syncWarmScrollerHosts();
+        assert.equal(pane.hosts.parked, true, 'a pending plan is not an empty plan');
+        h.pool.layerCanvasPlanCache.delete(2);
+        h.pool.syncWarmScrollerHosts();
+        assert.equal(pane.hosts.contentHost.style.visibility, '');
+        assert.equal(h.pool.admittedPlans.has(2), false);
+        pane.intent = 'cold';
+        h.pool.syncWarmScrollerHosts();
+        assert.equal(pane.hosts.parked, true);
+        pane.intent = 'prewarm';
+        pane.surfaceCost = 3;
+        h.pool.layerCanvasPlanCache.delete(2);
+        h.pool.syncWarmScrollerHosts();
+        assert.equal(h.pool.admittedPlans.has(2), false, 'the farthest row exceeds capacity');
+        assert.equal(pane.hosts.parked, true, 'denied canvas demand still parks the host');
+    }
+});
+
 test('admitted warm rows stay presentable without waiting for a visibility tick', () => {
     const h = harness(false);
     const host = h.candidates.get(21);

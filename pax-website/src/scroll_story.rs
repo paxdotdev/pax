@@ -108,10 +108,13 @@ pub(crate) fn follow_reveal(
             follow_clock(true);
             let now = clock.get();
             let mut position = smoother.sample(now, next);
-            if next - position > max_lag {
+            // Compare with the restart position directly. Subtracting it
+            // from next can round above max_lag and restart every frame.
+            let minimum = next - max_lag;
+            if position < minimum {
                 // Restart the ease here so a reversal cannot replay the
                 // skipped strokes or jump back to the earlier position.
-                *smoother = ScrollPlayhead::new(next - max_lag);
+                *smoother = ScrollPlayhead::new(minimum);
                 position = smoother.sample(now, next);
             }
             if smoother.is_settled_at(next) {
@@ -191,6 +194,27 @@ impl ScrollPlayhead {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reveal_settles_after_a_fractional_jump() {
+        let clock = LocalProperty::new(0_u64);
+        let target = LocalProperty::new(0.);
+        let reveal = follow_reveal(
+            clock.clone(),
+            target.clone(),
+            LocalProperty::new(true),
+            "heading",
+            0.2,
+        );
+        assert_eq!(reveal.get(), 0.);
+        target.set(0.85);
+        assert_eq!(reveal.get(), 0.85 - 0.2);
+        for i in 1..=16 {
+            clock.set(i * 16);
+            reveal.get();
+        }
+        assert_eq!(reveal.get(), 0.85);
+    }
 
     #[test]
     fn quick_reveal_keeps_ordinary_easing_and_reverses_from_the_visible_ink() {

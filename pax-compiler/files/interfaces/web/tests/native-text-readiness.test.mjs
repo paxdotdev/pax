@@ -31,9 +31,14 @@ function harness() {
             : name.endsWith('native-placement') ? placement : name.endsWith('utils/helpers') ? helpers
             : name.endsWith('supported-objects') ? {DIV: 'div', RENDER_LAYER_MANAGER: 'layers'} : {},
         console, setTimeout, queueMicrotask,
-        window: {getSelection: () => ({removeAllRanges() {}, addRange() {}})},
+        window: {removeEventListener() {}, getSelection: () => ({removeAllRanges() {}, addRange() {}})},
         document: {createRange: () => ({selectNodeContents() {}})},
-        ResizeObserver: class {constructor(cb) {callback=cb;} observe(n) {observed.add(n);} unobserve(n) {observed.delete(n);}},
+        ResizeObserver: class {
+            constructor(cb) {callback=cb;}
+            observe(n) {observed.add(n);}
+            unobserve(n) {observed.delete(n);}
+            disconnect() {observed.clear();}
+        },
     });
     const pool = new NativeElementPool({getFromPool: kind => kind === 'layers' ? layers : makeDiv()});
     pool.chassis = {interrupt: m => messages.push(JSON.parse(JSON.stringify(m)))};
@@ -71,6 +76,27 @@ test('pooled text patches distinguish unchanged, local and world placement', () 
     assert.equal(patch.transform_scroller, undefined);
     patch.fromPatch({id: 2, transform_scroller: null}, new Set());
     assert.equal(patch.transform_scroller, null);
+});
+
+test('a late measurement cannot reach a freed chassis if another disposer throws', async () => {
+    const h = harness();
+    h.pool.textUpdate({id:1, size_x:100, size_y:-1, style:{font:font(Promise.resolve())}});
+    h.measure();
+    assert.equal(h.messages.length, 1);
+    assert.ok(h.observed.has(h.leaf));
+    let traceStopped = false;
+    h.pool.surfaceTrace = {dispose() {traceStopped = true;}};
+    h.pool.pageScrollActivityListenersInstalled = true;
+    h.pool.layers.disposeMaskImages = () => { throw new Error('mask disposal failed'); };
+    assert.throws(() => h.pool.dispose(), /mask disposal failed/);
+    assert.ok(traceStopped);
+    assert.equal(h.pool.pageScrollActivityListenersInstalled, false);
+    // The host proceeds to chassis.free() even after an error in a disposer.
+    h.measure(100, 30);
+    await drain();
+    assert.equal(h.messages.length, 1);
+    assert.equal(h.observed.size, 0);
+    assert.equal(h.flushes(), 0);
 });
 
 test('fallback metrics size hidden layout and loaded metrics acknowledge the request', async () => {

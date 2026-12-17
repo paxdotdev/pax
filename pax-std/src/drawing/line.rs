@@ -115,9 +115,7 @@ impl InstanceNode for LineInstance {
             .replace_with(LocalProperty::computed(
                 move || {
                     appearance.get();
-                    cloned_context.mark_canvas_node_dirty(cloned_expanded_node.id);
-                    cloned_context
-                        .set_canvas_dirty(cloned_expanded_node.occlusion.get().render_layer_id)
+                    crate::common::invalidate_shape(&cloned_expanded_node, &cloned_context);
                 },
                 &deps,
             ));

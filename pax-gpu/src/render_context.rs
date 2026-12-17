@@ -2517,7 +2517,7 @@ impl<'w> WgpuRenderer<'w> {
                         );
                         let retained_primitives =
                             build_retained_primitives(&buffers_out.primitives, &transform_ids);
-                        Some(RetainedNode::Vector(RetainedVectorNode {
+                        let node = RetainedVectorNode {
                             local_op: buffers.local_key.zip(buffers.ops.pop()),
                             lighting_dependencies,
                             mesh_page: None,
@@ -2545,7 +2545,12 @@ impl<'w> WgpuRenderer<'w> {
                             transform_layout_signature,
                             resource_key,
                             active_resource_key: None,
-                        }))
+                        };
+                        #[cfg(feature = "shaders")]
+                        if self.effect_recordings.len() == 1 {
+                            self.note_new_effect_source(node_id, &node);
+                        }
+                        Some(RetainedNode::Vector(node))
                     }
                 }
             }

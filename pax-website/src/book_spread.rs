@@ -366,6 +366,11 @@ impl BookSpread {
         viewport > 0. && top < 2. * viewport && top + height > 0.
     }
 
+    fn ease_turn(top: f64, height: f64) -> bool {
+        // Wait for layout before deciding the reader has passed the book.
+        height <= 0. || top + height > 0.
+    }
+
     pub(crate) fn reading_margin(width: f64) -> f64 {
         (2. * SpreadSize::shelf_clearance(width)).round()
     }
@@ -400,6 +405,21 @@ impl BookSpread {
                 &deps,
                 PartialEq::eq,
             ));
+        // A quick jump can leave the book turning on a tile shared with
+        // the next section. Finish the turn only once the whole spread
+        // is above the viewport. On return start from the open pages.
+        let turn_geometry = geometry.clone();
+        let turn_scroll = scroll.clone();
+        let turn_animate = animate.clone();
+        let easing = LocalProperty::computed_with_cutoff(
+            move || {
+                let stage = turn_geometry.get();
+                turn_animate.get()
+                    && Self::ease_turn(stage.corners()[0].y - turn_scroll.get(), stage.bounds.1)
+            },
+            &[geometry.untyped(), scroll.untyped(), animate.untyped()],
+            PartialEq::eq,
+        );
         let target = LocalProperty::computed_with_cutoff(
             move || {
                 if !animate.get() {
@@ -416,7 +436,7 @@ impl BookSpread {
         let playhead = crate::scroll_story::follow_scroll(
             ctx.elapsed_millis.clone(),
             target,
-            self.animate.local(),
+            easing,
             "book scroll playhead",
         );
         let light = playhead.clone();
@@ -608,6 +628,15 @@ mod tests {
             assert_eq!([r, g, b], [0.; 3]);
             assert!((255. * a - level).abs() < 1e-10);
         }
+    }
+
+    #[test]
+    fn turn_eases_until_the_whole_spread_is_above_the_viewport() {
+        assert!(BookSpread::ease_turn(0., 0.));
+        assert!(BookSpread::ease_turn(2000., 1600.));
+        assert!(BookSpread::ease_turn(-1599.5, 1600.));
+        assert!(!BookSpread::ease_turn(-1600., 1600.));
+        assert!(!BookSpread::ease_turn(-2000., 1600.));
     }
 
     #[test]

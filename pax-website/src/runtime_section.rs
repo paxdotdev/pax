@@ -20,6 +20,7 @@ pub struct RuntimeSection {
     pub showcase_scale: Property<f64>,
     pub scene_progress: Property<f64>,
     pub device_progress: Property<f64>,
+    pub _recordings_near: Property<bool>,
 }
 
 // The section allocates the stage and its Stacker row from the same width.
@@ -187,6 +188,8 @@ mod tests {
     fn paxflix_has_its_own_row_and_the_live_calculator_keeps_its_own_route() {
         let runtime = include_str!("runtime_section.pax");
         assert_eq!(runtime.matches("<PaxflixShowcase").count(), 1);
+        assert!(runtime.contains("@viewport_proximity_change=self.prepare_recordings"));
+        assert!(runtime.contains("self.compact ? (self.scene_progress > 0 && self.scene_progress < 100) : self._recordings_near"));
         assert!(!runtime.contains("<CalculatorPreview"));
         let authoring = include_str!("authoring_section.pax");
         assert!(!authoring.contains("<CalculatorPreview"));
@@ -211,6 +214,12 @@ mod tests {
 }
 
 impl RuntimeSection {
+    // Give the browser time to load the posters before the first seek.
+    // The section stays in place while the devices move within it.
+    pub fn prepare_recordings(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
+        self._recordings_near.set_if_neq(event.current.in_proximity);
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
         self._height_bound.set(false);
         let bounds = ctx.bounds_self.clone();

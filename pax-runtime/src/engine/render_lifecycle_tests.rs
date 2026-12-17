@@ -1295,6 +1295,78 @@ fn a_loader_publication_waits_for_visible_submissions_and_shares_the_row_limit()
 }
 
 #[test]
+fn loader_clear_repairs_share_three_rows_and_one_turn_per_epoch() {
+    let mut engine = engine();
+    engine.tick();
+    engine.runtime_context.layer_count.set(3);
+    let mut renderer = RecordingRenderer::default();
+    engine.render(&mut renderer);
+    renderer.cached = true;
+    renderer.priorities.insert(2, 4);
+    renderer.events.clear();
+    renderer.retained_submissions = vec![2];
+    let mut state = surface_work::RenderWorkState::default();
+    state.set_initial_row_repaint_limit(3);
+    state.begin(1);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 99));
+    assert!(engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+
+    renderer.retained_submissions.push(2);
+    state.begin(1);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    state.begin(2);
+    state.set_loader_repaint(surface_work::LoaderRepaint::InitialRow {
+        max_pixels: 100,
+        latest_start_ms: 10,
+        fallback_to_any: false,
+    });
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.);
+    engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+    assert!(state.loader_repainted);
+    renderer.retained_submissions.push(2);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+
+    state.begin(3);
+    assert!(engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    renderer.retained_submissions.push(2);
+    state.set_initial_row_repaint_limit(3);
+    state.begin(4);
+    assert!(!engine.submit_loader_repaint(&mut renderer, &mut state, 100));
+    assert_eq!(renderer.events, [("submit", 2); 3]);
+}
+
+#[test]
+fn loader_repaints_prefer_new_images_after_clears_while_time_remains() {
+    let mut engine = engine();
+    engine.tick();
+    engine.runtime_context.layer_count.set(3);
+    let mut renderer = RecordingRenderer::default();
+    engine.render(&mut renderer);
+    renderer.cached = true;
+    renderer.priorities.insert(2, 4);
+    renderer.events.clear();
+    let mut state = surface_work::RenderWorkState::default();
+    state.set_initial_row_repaint_limit(2);
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.);
+    for (epoch, latest_start_ms) in [(1, 10), (2, 10), (3, 10), (4, 0)] {
+        state.begin(epoch);
+        state.set_loader_repaint(surface_work::LoaderRepaint::InitialRow {
+            max_pixels: 100,
+            latest_start_ms,
+            fallback_to_any: true,
+        });
+        renderer.retained_submissions.push(2);
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3., || 0.);
+        assert!(state.loader_repainted);
+        assert_eq!(state.initial_row_available(), epoch < 2);
+    }
+    assert_eq!(
+        renderer.events,
+        [("submit", 2), ("submit", 2), ("image", 2), ("submit", 2)]
+    );
+}
+
+#[test]
 fn loader_exit_row_spends_an_unused_row_or_repairs_an_image_after_visible_work() {
     let mut engine = engine();
     engine.tick();
@@ -1330,7 +1402,7 @@ fn loader_exit_during_another_decode_requires_a_local_image_binding() {
     assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 99, false));
     assert!(engine.submit_loader_exit_row(&mut renderer, &mut state, 100, false));
     assert_eq!(renderer.events, [("image", 2)]);
-    assert!(!state.initial_row_repainted);
+    assert!(state.initial_row_available());
     renderer.retained_submissions.push(2);
     assert!(!engine.submit_loader_exit_row(&mut renderer, &mut state, 100, true));
 }

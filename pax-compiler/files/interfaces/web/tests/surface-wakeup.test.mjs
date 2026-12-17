@@ -148,6 +148,7 @@ function harness(search = "", webGpu = false, sessionOptions, view, chassisOverr
         },
         spend: ms => budget.sharedWorkBudget.run(ms, granted => {time += granted;}),
         elapse: ms => {time += ms;},
+        inputPending(value) { globals.navigator.scheduling = {isInputPending: () => value}; },
         hidden(value) { document.hidden = value; document.dispatchEvent(new Event('visibilitychange')); },
         gpuReady: ready => gpuReady = ready, publications: () => publications,
         settled: value => settled = value,
@@ -353,8 +354,8 @@ const desktopFirefox = {navigator: {userAgent: 'Gecko Firefox/161.0'},
 const desktopSafari = {...desktopFirefox, navigator: {
     userAgent: 'Macintosh AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15', maxTouchPoints: 0}};
 
-function copyHost(view, scroll = true) {
-    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view);
+function copyHost(view, scroll = true, chassisOverrides) {
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, view, chassisOverrides);
     const grants = [], draws = [], draw = h.chassis.service_render_work;
     Object.assign(h.chassis, {
         ready_visible_groups: () => [], hidden_native_group_members: () => [],
@@ -370,6 +371,48 @@ function copyHost(view, scroll = true) {
     if (scroll) h.pool.onAdmissionScroll(7, true);
     return {...h, grants, draws};
 }
+
+test('a carried iPhone draw can spend the remaining grant once after first publication', () => {
+    for (const scenario of ['ready', 'unsupported', 'declined', 'waiting', 'input before', 'input during',
+        'queued input', 'resize', 'low budget']) {
+        const h = copyHost(undefined, true, {
+            prefer_canvas_snapshots: () => true, supports_scroll_work_extension: () => false,
+            supports_first_bitmap_publication: () => scenario !== 'unsupported',
+        });
+        h.exhausted(true);
+        h.controls.refresh(); // Carry visible drawing into the next refresh.
+        h.nextFrame();
+        h.exhausted(false);
+        h.warm(true);
+        h.draws.length = 0;
+        const ticks = h.calls.tick, publications = h.publications();
+        // The presenter tests cover tile eligibility. Here a ready copy
+        // requests its boundary before ordinary continuation service.
+        const requests = [];
+        h.pool.presentation.requestFirstPublication = () => {
+            requests.push(h.draws.length);
+            return scenario !== 'declined';
+        };
+        if (scenario === 'input before') h.inputPending(true);
+        if (scenario === 'input during') h.duringRender(() => h.inputPending(true));
+        if (scenario === 'queued input') h.duringRender(() => { h.chassis.startup_input_pending = () => true; });
+        if (scenario === 'resize') h.duringRender(() => h.controls.queueResize(() => true));
+        if (scenario === 'waiting') h.duringRender(() => h.gpuReady(false));
+        h.spend(0.5);
+        h.renderCost(scenario === 'low budget' ? 2.75 : 1.25);
+        h.controls.refresh();
+        assert.deepEqual(requests, ['unsupported', 'input before'].includes(scenario) ? [] : [0], scenario);
+        const expected = scenario === 'ready' ? [3, 2.25] : [3];
+        assert.deepEqual(h.draws, expected, scenario);
+        assert.equal(h.tasks.length, scenario === 'waiting' ? 2 : 1,
+            'only a pending fence adds a mount task to the ordinary continuation');
+        h.drain();
+        assert.deepEqual(h.draws, expected, 'the queued task cannot spend the grant again');
+        assert.equal(h.calls.tick, ticks);
+        assert.equal(h.publications(), publications + Number(scenario !== 'waiting'));
+        assert.equal(h.chassis.wakes.length, 0);
+    }
+});
 
 test('only polled Firefox copies share eight milliseconds of mounting across a held submission', () => {
     for (const [view, polling] of [

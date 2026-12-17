@@ -86,14 +86,16 @@ impl InstanceNode for CountingSource {
 
 #[derive(Default)]
 struct RecordingRenderer {
+    layer_count: usize,
     saves: usize,
     restores: usize,
     clips: usize,
+    last_clip: Option<BezPath>,
     alpha_clips: Vec<Vec<AlphaMaskPaint>>,
     capture_enabled: bool,
     capture_stack: Vec<usize>,
     captures: Vec<(usize, Affine, usize)>,
-    fills: usize,
+    fills: Vec<BezPath>,
     #[cfg(feature = "3d")]
     solid_materials: Vec<ResolvedMaterial>,
 }
@@ -376,18 +378,19 @@ impl RenderContext for RecordingRenderer {
     fn restore(&mut self, _: usize) {
         self.restores += 1;
     }
-    fn clip(&mut self, _: usize, _: BezPath) {
+    fn clip(&mut self, _: usize, path: BezPath) {
         self.clips += 1;
+        self.last_clip = Some(path);
     }
     fn clip_alpha(&mut self, _: usize, paints: &[AlphaMaskPaint], _: f64) {
         self.alpha_clips.push(paints.to_vec());
     }
     fn layers(&self) -> usize {
-        1
+        self.layer_count.max(1)
     }
-    fn fill_with_opacity(&mut self, layer: usize, _: BezPath, _: &Paint, _: f64) {
+    fn fill_with_opacity(&mut self, layer: usize, path: BezPath, _: &Paint, _: f64) {
         assert_eq!(self.alpha_source_layer(), Some(layer));
-        self.fills += 1;
+        self.fills.push(path);
     }
     fn stroke_with_opacity(&mut self, _: usize, _: BezPath, _: &ResolvedStroke, _: f64) {
         unreachable!()
@@ -771,7 +774,8 @@ fn captured_source_uses_vector_render_hooks_and_source_frame_clips() {
     mask.handle_pre_render(&node, &context, &mut renderer);
     mask.handle_post_render(&node, &context, &mut renderer);
     assert_eq!(
-        renderer.fills, 1,
+        renderer.fills.len(),
+        1,
         "source renders even without a visible-scene dirty flag"
     );
     assert_eq!(
@@ -785,6 +789,139 @@ fn captured_source_uses_vector_render_hooks_and_source_frame_clips() {
     );
     assert!(renderer.capture_stack.is_empty());
     assert_eq!(renderer.saves, renderer.restores);
+    root.recurse_unmount(&context);
+}
+
+fn triangle(width: f64) -> Vec<pax_runtime_api::PathElement> {
+    use pax_runtime_api::{PathElement, Size};
+    let px = |n: f64| Size::Pixels(n.into());
+    vec![
+        PathElement::Point(px(0.), px(0.)),
+        PathElement::Line,
+        PathElement::Point(px(width), px(0.)),
+        PathElement::Line,
+        PathElement::Point(px(0.), px(12.)),
+        PathElement::Close,
+    ]
+}
+
+fn path_mask(alpha: bool, width: f64) -> (Rc<ComponentInstance>, Rc<MaskInstance>) {
+    use crate::drawing::path::{Path, PathInstance};
+    use pax_runtime_api::Color;
+
+    let mut path_args = args();
+    path_args.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, _| {
+        let path = Path::default();
+        path.elements.set(triangle(width));
+        path.fill.set(vec![Color::WHITE.into()]);
+        Some(Rc::new(RefCell::new(path.to_pax_any())))
+    }));
+    let mut mask_args = args();
+    mask_args.prototypical_properties = PropertiesInit::Factory(Box::new(move |_, _| {
+        let mask = Mask::default();
+        mask.alpha.set(alpha);
+        Some(Rc::new(RefCell::new(mask.to_pax_any())))
+    }));
+    mask_args.children = Some(RefCell::new(vec![
+        CountingSource::instantiate(args()),
+        PathInstance::instantiate(path_args),
+    ]));
+    let mask = MaskInstance::instantiate(mask_args);
+    let mut root_args = args();
+    root_args.component_template = Some(RefCell::new(vec![mask.clone()]));
+    (ComponentInstance::instantiate(root_args), mask)
+}
+
+#[test]
+fn hard_mask_repaints_when_only_the_unrounded_clip_changes() {
+    use crate::drawing::path::Path;
+
+    let (component, _) = path_mask(false, 20.4998);
+    let mut engine = pax_runtime::PaxEngine {
+        runtime_context: context(),
+        root_expanded_node: None,
+        scroller_tiling_policy: Default::default(),
+    };
+    let root = engine.mount_root_component(component);
+    let mut renderer = RecordingRenderer::default();
+    engine.tick();
+    engine.render(&mut renderer);
+    let before = renderer.last_clip.take().unwrap();
+    let mask = root.children.get()[0].clone();
+    let source = mask.sidecar_children.borrow()[0].clone();
+    // CountingSource has no draw hook to retire its own initial dirty flag.
+    let consumer = mask.children.get()[0].clone();
+    engine.runtime_context.clear_canvas_node_dirty(&consumer.id);
+    source.with_properties_unwrapped(|p: &mut Path| {
+        p.fill.set(vec![pax_runtime_api::Color::BLUE.into()]);
+    });
+    engine.tick();
+    engine.render(&mut renderer);
+    assert!(
+        renderer.last_clip.is_none(),
+        "color leaves coverage unchanged"
+    );
+
+    source.with_properties_unwrapped(|p: &mut Path| p.elements.set(triangle(20.5002)));
+    let messages = engine.tick();
+    assert!(!messages.iter().any(|message| matches!(
+        message,
+        pax_message::NativeMessage::FrameUpdate(patch) if patch.id == mask.id.to_u32()
+    )));
+    let after = MaskInstance::resolve_mask_path(&mask).unwrap();
+    assert_ne!(before, after);
+    assert_eq!(
+        bez_path_to_svg_path_data(&before),
+        bez_path_to_svg_path_data(&after)
+    );
+    engine.render(&mut renderer);
+    assert_eq!(renderer.last_clip, Some(after));
+    engine.unmount();
+}
+
+#[test]
+fn detached_path_edit_repaints_only_the_mask_consumer_layer() {
+    use crate::drawing::path::Path;
+
+    let context = context();
+    let (component, mask) = path_mask(true, 20.);
+    let root = ExpandedNode::initialize_root(component, &context);
+    root.recurse_update(&context);
+    let node = root.children.get()[0].clone();
+    let consumer = node.children.get()[0].clone();
+    let source = node.sidecar_children.borrow()[0].clone();
+    assert!(source.is_render_source());
+    assert_eq!(source.occlusion.get().render_layer_id, 0);
+    // Detached sources keep the default layer even when a scroller owns the content.
+    node.occlusion.update(|o| o.render_layer_id = 1);
+    consumer.occlusion.update(|o| o.render_layer_id = 1);
+    context.dirty_canvases.borrow_mut().resize(2, true);
+    context.drain_node_effects();
+    let capture = || {
+        let mut renderer = RecordingRenderer {
+            layer_count: 2,
+            capture_enabled: true,
+            ..Default::default()
+        };
+        mask.handle_pre_render(&node, &context, &mut renderer);
+        mask.handle_post_render(&node, &context, &mut renderer);
+        assert_eq!(renderer.captures.len(), 1);
+        assert_eq!(renderer.captures[0].0, 1);
+        assert_eq!(renderer.fills.len(), 1);
+        renderer.fills[0].bounding_box().width()
+    };
+    context.clear_all_dirty_canvases();
+    context.set_canvas_dirty(1);
+    assert_eq!(capture(), 20.);
+    context.clear_canvas_node_dirty(&consumer.id);
+    context.clear_all_dirty_canvases();
+
+    source.with_properties_unwrapped(|p: &mut Path| p.elements.set(triangle(40.)));
+    context.drain_node_effects();
+    assert!(context.is_canvas_node_dirty(&consumer.id));
+    assert!(context.is_canvas_dirty(&1));
+    assert!(!context.is_canvas_dirty(&0));
+    assert_eq!(capture(), 40.);
     root.recurse_unmount(&context);
 }
 
@@ -828,12 +965,24 @@ fn nested_source_changes_invalidate_the_visible_mask_consumer() {
     root_args.component_template = Some(RefCell::new(vec![MaskInstance::instantiate(outer)]));
     let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(root_args), &context);
     root.recurse_update(&context);
+    let outer = root.children.get()[0].clone();
+    let consumer = outer.children.get()[0].clone();
+    let inner = outer.sidecar_children.borrow()[0].clone();
+    let inner_content = inner.children.get()[0].clone();
+    assert!(inner_content.is_render_source());
+    assert_eq!(inner_content.occlusion.get().render_layer_id, 0);
+    outer.occlusion.update(|o| o.render_layer_id = 1);
+    consumer.occlusion.update(|o| o.render_layer_id = 1);
+    context.dirty_canvases.borrow_mut().resize(2, true);
     context.drain_node_effects();
-    let consumer = root.children.get()[0].children.get()[0].clone();
     context.clear_canvas_node_dirty(&consumer.id);
+    context.clear_all_dirty_canvases();
+
     opacity.set(Some(0.25.into()));
     context.drain_node_effects();
     assert!(context.is_canvas_node_dirty(&consumer.id));
+    assert!(context.is_canvas_dirty(&1));
+    assert!(!context.is_canvas_dirty(&0));
     root.recurse_unmount(&context);
 }
 

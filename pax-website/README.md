@@ -11,7 +11,7 @@ Wasm splitter and matching wasm-bindgen CLI described in
 [loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
 before running; both the bootstrap and application Wasm are emitted by the same build.
 The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
-On a direct WebGPU load of `/`, the loader can stay opaque for up to 880 ms
+On a direct WebGPU load of `/`, the loader can stay opaque for up to 1,280 ms
 after the hero is ready so nearby sections can mount. The hero can animate
 during the fade while lower sections continue mounting.
 
@@ -236,6 +236,8 @@ for the scroll-open spread and compact layout.
 canvas while the heading or prompt area is in view. Eight handles select the
 target before each edit. The message field stays between the three paragraphs
 and the starter, leaving the heading and color picker accessible on phones.
+The layout reserves room for the enlarged heading and its subtitle so the
+paragraphs and controls stay in place as the letters appear and grow.
 The field grows upward as its text wraps, keeping the arrow at the bottom
 and the same line breaks as the blue bubble lifts away. The heading grows,
 takes on the hero’s Signac pigment and catches a gold foil reflection. Between heading
@@ -293,7 +295,9 @@ The device carousel uses the measured height of the introductory copy to
 time its turn. It starts when the center of the device row enters the viewport
 and settles when it reaches the middle. The same timeline runs in reverse on
 the way back up. The row stays in document flow and its animation leaves the
-chapter height unchanged.
+chapter height unchanged. Wide layouts prepare the four recorded screens
+when the section comes within one viewport. Compact layouts wait until the
+chapter begins to avoid competing with the book for rendering time.
 
 The hero, footer, navigation and Pax Portal CTAs have pill-shaped pool-floor
 faces without a refractive rim. The centered GET NOTIFIED button keeps its
@@ -392,8 +396,10 @@ visible section. Existing preview links can drop `pax_mount_policy` and
 hero pose until mounting completes.
 
 On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
-nearby sections up to 880 ms to mount before the fade starts. Preparation
-can finish early, and a single unit of work can overrun the deadline.
+nearby sections up to 1,280 ms to mount before the fade starts. This gives
+the live tablet time to prepare its shelves before a fast scroll from the
+hero. Preparation can finish early, and a single unit of work can overrun
+the deadline. A direct load of `/paxflix` has its own 640 ms budget.
 During the fade, desktop Chrome can spend up to 4 ms of the shared refresh
 budget on mounting even when tiles are waiting for their first draw.
 Input opens when the fade ends. Routes without an override use the Web loader's
@@ -457,7 +463,8 @@ scroll easing. A full sweep normally takes at least 400 ms. If a flick
 would carry the title through its reveal in less time, the pen starts
 early by the extra distance the page would travel in 400 ms, capped at
 two viewport heights. It can skip ahead to within 20 percentage points
-of that target, then ease through the remaining strokes. The trailing
+of that target, then ease through the remaining strokes. If you stop
+midway, the title settles at the current scroll position. The trailing
 wash and reverse motion keep the full timing. Reduced motion shows the finished
 artwork immediately. Card backgrounds are 80% opaque in both themes.
 The 8px gap between cards matches the inset of each opaque illustration
@@ -987,6 +994,7 @@ and Chrome available, use a fresh output directory for each run.
 
 ```sh
 NODE_PATH=pax-film/node_modules node pax-website/tools/home-scroll.cjs http://127.0.0.1:8080/ /tmp/pax-home-pass 1200 --return --capture
+NODE_PATH=pax-film/node_modules node pax-website/tools/home-scroll.cjs http://127.0.0.1:8080/ /tmp/pax-home-smooth --smooth-steps=3 --return
 node --test pax-website/tests/home-scroll.test.cjs
 ```
 
@@ -995,6 +1003,14 @@ for reveal and drives three consecutive decelerating flicks over 1200 ms.
 It samples the end for 650 ms. Leave off `--return` to stop there. Leave off
 `--capture` to measure without recording. This approximates phone geometry
 and scroll offsets. It does not exercise iOS momentum or Safari's compositor.
+
+For browser-driven smooth scrolling, replace the duration with
+`--smooth-steps=N` (1–7 waypoints per leg). The browser controls travel
+time. The probe requests the next waypoint when less than 12% of one
+step remains. It uses the latest document height for each new goal.
+With `--return` it observes the bottom for at least one animation callback,
+then reverses and observes the top for 400 ms. Each leg times out after
+4,750 ms. Try three and four steps on the same device.
 
 Add `--trace` to save the engine's surface assignments, snapshot receipts,
 publication waits and repairs in `trace.json` during the gesture.
@@ -1006,12 +1022,20 @@ A successful run can still have visible gaps.
 
 For Safari, inject [home-scroll.js](tools/home-scroll.js) in the test page,
 then run `await homeScroll({duration: 1200, reverse: true})` at reveal.
+Use `await homeScroll({smoothSteps: 3, reverse: true})` for the browser-driven
+pass. Omit `duration` and `manual` in this mode. Set `settle` in milliseconds
+to override both endpoint pauses.
 For the same diagnostic events, load the page with `?pax_surface_trace=1`,
 pass `trace: true` and save the returned `trace` alongside the other fields.
 Use `await homeScroll({manual: true, duration: 5000})` for an actual top-to-bottom
 swipe. The probe writes no scroll positions in manual mode.
 
 In `report.json`, inspect `complete`, `sparse` and each phase separately.
+Compare the same `mode` (`timed`, `smooth` or `manual`) and `smoothSteps`.
+The requested `duration` is `null` for smooth runs. Each phase's `durationMs`
+measures elapsed time from its first DOM observation through its last.
+The smooth probe also flags a pass as sparse if the page moves between
+observations at least 100 ms apart.
 An incomplete pass or a jump of a viewport or more leaves gaps in the evidence.
 `uncovered` counts callbacks where the main canvas layer did not cover the
 vertical centerline. `maxFullWidthPx` measures the largest gap spanning the
@@ -1062,6 +1086,7 @@ export PAX_SITE_URL=http://127.0.0.1:8080/
 node pax-website/tools/wheel-scroll.cjs home extreme
 node pax-website/tools/wheel-scroll.cjs gallery moderate
 node pax-website/tools/wheel-scroll.cjs paxflix extreme --eager
+node pax-website/tools/wheel-scroll.cjs paxflix extreme --direct
 node pax-website/tools/wheel-scroll.cjs paxflix extreme --settled
 node --test pax-website/tests/wheel-scroll.test.cjs
 ```
@@ -1078,6 +1103,15 @@ vertical wheel steps before the sweep) and `releaseToWheelMs` (observed input
 release to first trusted wheel event in the sweep) when comparing cold runs.
 `home` scrolls the document, `gallery` travels 8,200 CSS px across the feature
 cards, and `paxflix` scrolls vertically inside the live tablet.
+
+To hand off directly to the live tablet, choose `--direct` as the only
+flag for `paxflix`. Chrome sends one 2,781 CSS px wheel step over the page
+gutter. The nested sweep starts as soon as the page reaches that offset and
+the entire tablet scroller is in view with its top 106–110 CSS px below
+the viewport edge. The check times out after five seconds if the layout
+no longer matches. Compare runs with `direct: true` at the same pace.
+Check the artwork separately. Full canvas coverage and all three titles
+can still coincide with blank posters.
 
 Playwright sends wheel steps of up to 70 CSS px for `moderate` or 205 for
 `extreme` and immediately reverses. The tablet turns half a step before
@@ -1260,9 +1294,11 @@ the beam on first entry. It turns off once the section is above the viewport.
 Both light passes run at half resolution. The dust settles as the pages
 start to turn. The covers stay opaque throughout the motion, and the
 spread finishes opening when its center reaches 59% of the viewport height.
-The book follows the reversible scroll motion with a 90 ms
-ease and a minimum of 400 ms for a full turn. Reduced motion on the web
-and CPU rendering skip the library and show the interactive spread already open.
+While the book is visible, it follows the reversible scroll motion with a
+90 ms ease and a minimum of 400 ms for a full turn. If a fast scroll carries
+the entire book above the viewport, the turn finishes offscreen. Scrolling
+back starts from the open spread. Reduced motion on the web and CPU rendering
+skip the library and show the interactive spread already open.
 
 The live cube occupies the left page. The right page shows the complete
 `increment.pax` and `lib.rs` files from the example. The open spread aligns

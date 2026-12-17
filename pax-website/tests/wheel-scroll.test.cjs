@@ -25,6 +25,49 @@ test('eager approaches still line up with the live nested scroller before sendin
     }
 });
 
+test('direct handoff requires the whole tablet at the fixed landing without extra wheel steps or idle time', async () => {
+    const calls = [], deltas = [];
+    const box = {left: 70, top: 107.11, right: 970, bottom: 722, width: 900, height: 615};
+    const tablet = {offsetWidth: 1024, offsetHeight: 700, scrollHeight: 7772, clientHeight: 700,
+        getBoundingClientRect: () => box};
+    const root = {asElement: () => ({boundingBox: () => ({...box, x: box.left, y: box.top})})};
+    const page = {
+        mouse: {move: (x, y) => calls.push(['move', x, y]), wheel: (x, y) => calls.push(['wheel', x, y])},
+        waitForFunction(fn, y, options) {
+            assert.equal(options.timeout, 5000);
+            const context = {scrollY: 2750, innerWidth: 1040, innerHeight: 888,
+                document: {querySelectorAll: () => [tablet]}};
+            const find = vm.runInNewContext('(' + fn + ')', context);
+            assert.ok(!find(y));
+            context.scrollY = 2781;
+            box.bottom = 900;
+            assert.ok(!find(y));
+            box.bottom = 722;
+            box.top = 80;
+            assert.ok(!find(y));
+            box.top = 109.11;
+            assert.equal(find(y), tablet);
+            box.top = 107.11;
+            assert.equal(find(y), tablet);
+            return root;
+        },
+    };
+    assert.equal(await approach(page, 'paxflix', false, deltas, true), root);
+    assert.deepEqual(deltas, [2781]);
+    assert.deepEqual(calls, [['move', 8, 660], ['wheel', 0, 2781], ['move', 520, 414.61]]);
+});
+
+test('the direct flag is exclusive to the live tablet and cannot be combined with other approaches', () => {
+    const {spawnSync} = require('node:child_process');
+    const script = require.resolve('../tools/wheel-scroll.cjs');
+    for (const [fixture, ...extra] of [['home'], ['gallery'], ['paxflix', '--eager'], ['paxflix', '--settled']]) {
+        const result = spawnSync(process.execPath, [script, fixture, 'extreme', '--direct', ...extra],
+            {encoding: 'utf8', env: {PAX_SITE_URL: ''}});
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Usage: wheel-scroll/);
+    }
+});
+
 test('only local previews can be opened', () => {
     assert.equal(localSite('http://127.0.0.1:4300/').origin, 'http://127.0.0.1:4300');
     for (const url of ['https://example.org', 'file:///tmp/site', 'http://localhost.example.org', 'http://localhost@10.0.0.1']) {

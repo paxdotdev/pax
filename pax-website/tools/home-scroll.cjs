@@ -1,12 +1,26 @@
-// node tools/home-scroll.cjs URL NEW_OUTPUT_DIR [milliseconds] [--return] [--capture] [--trace]
+// node tools/home-scroll.cjs URL NEW_OUTPUT_DIR [milliseconds | --smooth-steps=N] [--return] [--capture] [--trace]
 const fs = require('node:fs');
 const path = require('node:path');
-const {chromium, devices} = require('playwright');
 const homeScroll = require('./home-scroll.js');
 
+function scrollOptions(args) {
+    const mode = args.filter(arg => !['--return', '--capture', '--trace'].includes(arg));
+    const options = {reverse: args.includes('--return'), trace: args.includes('--trace')};
+    if (!mode.length) return options;
+    const smooth = /^--smooth-steps=([1-7])$/.exec(mode[0]);
+    const duration = Number(mode[0]);
+    if (mode.length !== 1 || (!smooth && (!Number.isFinite(duration) || duration <= 0))) {
+        throw Error('Choose a positive duration in milliseconds or --smooth-steps=N with N from 1 to 7');
+    }
+    if (smooth) options.smoothSteps = Number(smooth[1]);
+    else options.duration = duration;
+    return options;
+}
+
 async function run([url, dir, ...args]) {
-    const duration = Number(args.find(s => !s.startsWith('--')) ?? 1200);
     if (!url || !dir) throw Error('Expected a website URL and a new output directory');
+    const options = scrollOptions(args);
+    const {chromium, devices} = require('playwright');
     fs.mkdirSync(dir);
     const browser = await chromium.launch({channel: 'chrome', headless: true});
     try {
@@ -14,7 +28,7 @@ async function run([url, dir, ...args]) {
             deviceScaleFactor: 3, colorScheme: 'dark'});
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
-        const trace = args.includes('--trace');
+        const {trace} = options;
         const target = new URL(url);
         if (trace) target.searchParams.set('pax_surface_trace', '1');
         await page.goto(target.href, {waitUntil: 'commit'});
@@ -31,7 +45,7 @@ async function run([url, dir, ...args]) {
             });
             await client.send('Page.startScreencast', {format: 'jpeg', quality: 85, maxWidth: 440, maxHeight: 796});
         }
-        const result = await page.evaluate(homeScroll, {duration, reverse: args.includes('--return'), trace});
+        const result = await page.evaluate(homeScroll, options);
         if (args.includes('--capture')) await client.send('Page.stopScreencast');
         if (trace) {
             fs.writeFileSync(path.join(dir, 'trace.json'), JSON.stringify(result.trace));
@@ -45,7 +59,8 @@ async function run([url, dir, ...args]) {
         });
         const save = () => fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(result, null, 2));
         save();
-        console.log({complete: result.complete, sparse: result.sparse, summary: result.summary,
+        console.log({mode: result.mode, smoothSteps: result.smoothSteps, complete: result.complete,
+            sparse: result.sparse, summary: result.summary,
             captures: frames.length, traceComplete: result.traceComplete, errors});
         // Seek only after the cold pass. Pair by the compositor's own scroll
         // offset, never by assuming a captured image for every callback.
@@ -77,4 +92,5 @@ async function run([url, dir, ...args]) {
     }
 }
 
-run(process.argv.slice(2)).catch(e => { console.error(e); process.exitCode = 1; });
+module.exports = {scrollOptions};
+if (require.main === module) run(process.argv.slice(2)).catch(e => { console.error(e); process.exitCode = 1; });

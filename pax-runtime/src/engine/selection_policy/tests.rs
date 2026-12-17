@@ -375,6 +375,62 @@ fn moving_page_replans_nearby_shelves_and_rebuilds_distant_ranks_on_demand() {
 }
 
 #[test]
+fn nested_pane_skips_distant_plans_without_changing_any_near_choice() {
+    let page = |offset: f64, dy: f64, left: f64| {
+        let mut scene = Scene::new(rect([0., 0., 1200., 900.]));
+        scene.active = Some(2);
+        scene.direction = [0, dy.signum() as i8];
+        let mut outer = h(1, None, scene.viewport, 0, 2000. - left);
+        outer.travel = [left - 80., 0.];
+        let bounds = rect([left, 100., left + 1024., 800.]);
+        let mut pane = h(2, Some(1), bounds, 1, offset);
+        pane.content[1] = 7772.;
+        pane.travel[1] = dy;
+        for host in [outer, pane] {
+            scene.hosts.insert(host.id, host);
+        }
+        for i in 0..21 {
+            let id = i + 3;
+            let y = 565. + f64::from(i) * 345. - offset;
+            let shelf = h(id, Some(2), rect([left, y, left + 1024., y + 255.]), 0, 0.);
+            scene.hosts.insert(id, shelf);
+        }
+        scene
+    };
+    let mut r = Rig::new(page(0., 1400., 80.));
+    for id in 3..24 {
+        r.entry(id, id, 128., r.scene.hosts[&id].bounds.y0 + 100.);
+        // A separate queue per owner also exposes a lost lower-priority ticket.
+        r.job(id + 100, &[id], id as Resource, Status::Runnable);
+    }
+    r.fast.settle(usize::MAX);
+    let before = r.fast.stats.plans;
+    for step in (1..=33).chain((0..33).rev()) {
+        let offset = 205. * step as f64;
+        let dy = (offset - r.scene.hosts[&2].offset[1]).signum() * 1400.;
+        // A moving ancestor can carry the entire pane through the viewport.
+        let left = [80., 1380., -1160.][step % 3];
+        r.observe(page(offset, dy, left));
+        r.fast.settle(usize::MAX);
+        let mut reference = Reference::new(&r.scene);
+        for id in 3..24 {
+            let resource = id as Resource;
+            let expected = reference
+                .enumerate(&r.jobs, &r.owners, resource, &r.meter)
+                .remove(&(id + 100))
+                .filter(|c| c.tier.near());
+            assert_eq!(
+                r.fast.next_near(resource, &r.meter),
+                Next::Selected(expected)
+            );
+        }
+        r.check(0);
+    }
+    let plans = r.fast.stats.plans - before;
+    assert!(plans < 66 * 16, "rebuilt {plans} shelf plans");
+}
+
+#[test]
 fn distant_shelf_reenters_only_on_the_measured_sweep_of_two_ancestors() {
     let scene = |travel: f64| {
         let mut s = Scene::new(rect([0., 0., 100., 100.]));

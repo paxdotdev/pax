@@ -823,7 +823,11 @@ for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms l
             starts++;
             return limit;
         },
-        submit_loader_repaint() { repaints++; return true; },
+        submit_loader_repaint(epoch) {
+            assert.equal(epoch, 4, 'publication uses the current refresh before the next ordinary tick');
+            repaints++;
+            return true;
+        },
         end_loader_preparation() { releases++; },
         service_loader_mounts(n, nearbyOnly, beforeExit) { grants.push([n, nearbyOnly, beforeExit]); return nearby; },
     }, new EventTarget(), () => {});

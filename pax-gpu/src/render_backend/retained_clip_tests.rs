@@ -6666,6 +6666,22 @@ fn culled_effect_keeps_root_and_private_child_fades_without_submitting_a_distant
         let pixels = renderer.take_screenshot_capture(frame as u32).unwrap();
         assert_pixel(&pixels, 27, 6, expected);
     }
+
+    // Fade on the tile, then move and edit the source while fully hidden.
+    // Revealing the new pose needs the retained edits without a source replay.
+    update(&mut renderer, 128., 0., 1.);
+    submit_changed_scene(&mut renderer);
+    update(&mut renderer, 48., 0., 0.5);
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+    update(&mut renderer, 48., 1., 0.5);
+    submit_changed_scene(&mut renderer);
+    renderer.request_screenshot_capture(3);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let pixels = renderer.take_screenshot_capture(3).unwrap();
+    assert_pixel(&pixels, 27, 6, [0; 4]);
+    assert_pixel(&pixels, 10, 6, [128, 0, 0, 128]);
 }
 
 #[cfg(feature = "shaders")]
@@ -6954,13 +6970,17 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
         renderer.clip(path.build());
         renderer.end_node(9);
     };
-    for (frame, (color, pixel)) in [
+    let colors = [
         (Color::rgba(1., 0., 0., 1.), [255, 0, 0, 255]),
         (Color::rgba(0., 0., 1., 1.), [0, 0, 255, 255]),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    // Repeat the same edits with the off-tile consumer also faded.
+    // Its sibling still samples node 3 in both cases.
+    let faded = [pax_runtime_api::OpacityScope {
+        node_id: 2,
+        opacity: 0.,
+    }];
+    for (frame, (color, pixel)) in colors.into_iter().cycle().take(4).enumerate() {
         renderer.begin_shader_effect(1, 0, &visible, Transform2D::identity(), (8., 8.), &[], &[3]);
         renderer.end_shader_effect();
         renderer.begin_shader_effect(
@@ -6969,7 +6989,7 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
             &culled,
             Transform2D::translation(64., 0.),
             (8., 8.),
-            &[],
+            if frame < 2 { &[] } else { &faded },
             &[3],
         );
         renderer.save();

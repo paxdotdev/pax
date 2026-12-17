@@ -305,11 +305,19 @@ export class NativeElementPool {
     }
 
     dispose() {
-        this.layers.disposeMaskImages();
-        for (const video of this.nativeVideos.values()) video.dispose();
-        this.nativeVideos.clear();
-        this.wheelRegions?.dispose();
-        this.wheelRegions = undefined;
+        // The host frees the chassis even if a DOM disposer throws. Revoke
+        // measurements and asynchronous callbacks before detaching any nodes.
+        this.chassis = undefined;
+        this.postAsyncInterruptFlush = undefined;
+        this.surfaceWorkWake = undefined;
+        this.textStates.clear();
+        this.resizeObserver.disconnect();
+        this.surfaceTrace?.dispose();
+        this.surfaceTrace = undefined;
+        this.imageLoader?.dispose();
+        this.imageLoader = undefined;
+        this.meshLoader?.dispose();
+        this.meshLoader = undefined;
         if (this.activePageScrollScrollerId != null) {
             let leaf = this.nodesLookup.get(this.activePageScrollScrollerId);
             let state = this.scrollerMeasurementStates.get(this.activePageScrollScrollerId);
@@ -335,7 +343,11 @@ export class NativeElementPool {
             this.setDocumentPageScrollMode(false);
         }
 
-        this.resizeObserver.disconnect();
+        this.layers.disposeMaskImages();
+        for (const video of this.nativeVideos.values()) video.dispose();
+        this.nativeVideos.clear();
+        this.wheelRegions?.dispose();
+        this.wheelRegions = undefined;
         if (this.mount != null) {
             this.mount.innerHTML = "";
         }
@@ -343,17 +355,12 @@ export class NativeElementPool {
         this.canvases.clear();
         this.presentation = undefined;
         this.onScrollMotion = undefined;
-        this.imageLoader?.dispose();
-        this.imageLoader = undefined;
         this.surfaceCoordinator = undefined;
-        this.surfaceTrace?.dispose();
-        this.surfaceTrace = undefined;
         this.admittedPlans.clear();
         this.lastAdmissionSignature = undefined;
         this.layerCanvasPlanCache.clear();
         this.nodesLookup.clear();
         this.textFlushQueued = false;
-        this.textStates.clear();
         this.pendingTextPresentation.clear();
         this.scrollerHosts.clear();
         this.scrollerMeasurementStates.clear();
@@ -373,11 +380,6 @@ export class NativeElementPool {
         this.activePageScrollScrollerId = undefined;
         this.pageSnapHost = undefined;
         this.pageSnapOwnerScrollerId = undefined;
-        this.meshLoader?.dispose();
-        this.meshLoader = undefined;
-        this.postAsyncInterruptFlush = undefined;
-        this.surfaceWorkWake = undefined;
-        this.chassis = undefined;
         this.mount = undefined;
         this.canvasPool = undefined;
     }
@@ -2247,6 +2249,7 @@ export class NativeElementPool {
             }
         }
         const pendingLayers = new Set<number>();
+        const canvasDemand = new Set<number>();
         const liveLayers = new Set(layerIds);
         this.layerCanvasBasisCache?.forEach((_basis, id) => {
             if (!liveLayers.has(id)) this.layerCanvasBasisCache.delete(id);
@@ -2256,6 +2259,7 @@ export class NativeElementPool {
             const plan = this.candidatePlan(layerId, host?.state.presentationProjection ?? host?.state.transform?.slice(0, 4) ?? [1, 0, 0, 1], now, host?.coverageKey);
             if (!plan) { pendingLayers.add(layerId); continue; }
             if (host?.intent === "cold") continue;
+            if (host && plan.surfaces.length) canvasDemand.add(host.id);
             for (const surface of plan.surfaces) {
                 const installed = this.canvases.get(surface.id);
                 const retained = installed?.dataset.hostSignature === surface.hostSignature
@@ -2343,9 +2347,10 @@ export class NativeElementPool {
                 : this.layers.estimateScrollerIslandOwnedLayers(host.id, host.state.contentLayerId)
                     .some(layer => pendingLayers.has(layer));
             if (pending) continue;
-            // Canvas admission must never hide a visible native-only scroller,
-            // or its controls when genuine GPU demand exceeds capacity.
-            if (selectedHosts.has(host.id) || host.mandatory || host.intent === "active") {
+            // Native text can own a layer without requesting a single canvas.
+            // Waiting for that layer to win a tile hides the text until entry.
+            const nativeOnly = host.intent === "prewarm" && !canvasDemand.has(host.id);
+            if (selectedHosts.has(host.id) || host.mandatory || host.intent === "active" || nativeOnly) {
                 this.promoteScrollerHosts(host.hosts);
                 // Warm pixels must already be presentable when the native
                 // compositor scrolls them into view, before the next JS tick.

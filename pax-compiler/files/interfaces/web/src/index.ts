@@ -710,6 +710,8 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 }
                 // Only a moving scroller can spend the extra time while
                 // mounting. An incoming draw still shares the same clock.
+                const firstPublication = fromFrame && !paintPending && ordinaryRenderPending
+                    && admission?.canPublishFirst && presentation?.requestFirstPublication();
                 const drawLimit = (!admission?.mounting || scrolling) && workBudget.remaining > 3
                     && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies))
                     ? workBudget.remaining : 3;
@@ -745,7 +747,11 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 // A loader tick or the next scroll position can replace a
                 // queued first draw. Once the visible batch owns its snapshots
                 // and fence, use this epoch's remaining allowance for its successor.
-                if (admission?.canPrepareAfterSnapshot && !ordinaryRenderPending && presentation?.pendingFence !== undefined
+                // A newly visible snapshot can publish synchronously. The next
+                // tile still has this grant's remaining time, once per epoch.
+                const afterFirst = firstPublication && presentation?.awaitingPaint && admission?.canPublishFirst
+                    && !pendingViewportResize && !chassis.startup_input_pending();
+                if ((admission?.canPrepareAfterSnapshot || afterFirst) && !ordinaryRenderPending && presentation?.pendingFence !== undefined
                     && report.pending && !report.blocked && !report.blocker && !report.allowance_exhausted
                     && preparedBehindEpoch !== renderEpoch && workBudget.remaining >= 1
                     && !chassis.has_pending_properties() && chassis.render_work_is_settled()) {
@@ -852,6 +858,7 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     // Resolve responsive control flow once per admitted scene. While its
     // pixels are pending, repeated viewport changes only replace the sample.
     const resizeHandler = () => {
+        if (chassis !== currentChassis || mount !== currentMount) return;
         // A collapsed layout can have no drawable tile to finish. Its first
         // positive size must be able to wake the renderer that admission awaits.
         if (lastViewportWidth > 0 && lastViewportHeight > 0

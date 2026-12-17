@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const vm = require('node:vm');
 const homeScroll = require('../tools/home-scroll.js');
+const {scrollOptions} = require('../tools/home-scroll.cjs');
 
 // A 100px viewport over six 100px tiles. Exercise the same self-contained
 // function passed to Playwright or Safari, including a changing document end.
@@ -33,6 +34,96 @@ function fixture() {
     }));
     return {tiles, env, host, probe: vm.runInNewContext('(' + homeScroll.toString() + ')', env)};
 }
+
+function smoothFixture(speed = 19) {
+    const f = fixture();
+    const {env} = f;
+    const frame = env.requestAnimationFrame;
+    const requests = [];
+    let goal = 0;
+    env.scrollTo = ({left, top, behavior}) => {
+        assert.equal(left, 0);
+        assert.equal(behavior, 'smooth');
+        requests.push({from: env.scrollY, top});
+        goal = top;
+    };
+    env.requestAnimationFrame = fn => frame(at => {
+        env.scrollY += Math.max(-speed, Math.min(speed, goal - env.scrollY));
+        fn(at);
+    });
+    return {...f, requests};
+}
+
+test('smooth travel retargets near each waypoint, follows a growing end and times each leg', async () => {
+    const {probe, requests} = smoothFixture();
+    const report = await probe({smoothSteps: 4, reverse: true});
+    assert.equal(report.mode, 'smooth');
+    assert.equal(report.duration, null);
+    assert.equal(report.smoothSteps, 4);
+    assert.deepEqual(requests.map(r => r.top), [100, 200, 300, 500, 375, 250, 125, 0]);
+    assert.equal(requests[1].from, 95);
+    assert.ok(report.complete && !report.sparse);
+    assert.equal(report.summary.bottom.durationMs, 10);
+    assert.equal(report.summary.top.durationMs, 400);
+    for (const phase of ['first', 'return']) {
+        const leg = report.samples.filter(s => s.phase === phase);
+        assert.equal(report.summary[phase].durationMs, leg.at(-1).sampledMs - leg[0].sampledMs);
+        assert.ok(report.summary[phase].durationMs > 0);
+    }
+});
+
+test('smooth travel rejects ambiguous timing and invalid step counts before writing', async () => {
+    const {probe, requests} = smoothFixture();
+    for (const smoothSteps of [0, 8, 1.5, NaN, null, '3']) {
+        await assert.rejects(probe({smoothSteps}), /smoothSteps/);
+    }
+    await assert.rejects(probe({smoothSteps: 3, duration: 1200}), /travel timing/);
+    await assert.rejects(probe({smoothSteps: 3, manual: true}), /travel timing/);
+    assert.equal(requests.length, 0);
+    assert.deepEqual(scrollOptions(['--return', '--smooth-steps=3', '--trace', '--capture']),
+        {reverse: true, trace: true, smoothSteps: 3});
+    assert.deepEqual(scrollOptions(['1200']), {reverse: false, trace: false, duration: 1200});
+    for (const args of [['--smooth-steps=0'], ['--smooth-steps=8'], ['--smooth-steps=2.5'],
+        ['--smooth-steps=3', '--smooth-steps=4'], ['1200', '--smooth-steps=3']]) {
+        assert.throws(() => scrollOptions(args), /smooth-steps/);
+    }
+});
+
+test('smooth travel waits at exactly 12 percent and checks both endpoints after settling', async () => {
+    const {probe, requests} = smoothFixture(22);
+    const report = await probe({smoothSteps: 4, reverse: true, settle: 30});
+    assert.ok(report.samples.some(s => s.y === 88));
+    assert.equal(requests[1].from, 100);
+    assert.equal(report.summary.bottom.durationMs, 30);
+    assert.equal(report.summary.top.durationMs, 30);
+    // The single waypoint is reached before the document grows during the pause.
+    const early = smoothFixture(50);
+    const partial = await early.probe({smoothSteps: 1, settle: 120});
+    assert.equal(partial.complete, false);
+
+    // Growing after the last request must not add an extra gesture or
+    // report a stall when the browser reached exactly what we requested.
+    const growing = smoothFixture(20);
+    await assert.rejects(growing.probe({smoothSteps: 1}), /endpoint changed/);
+    assert.equal(growing.requests.length, 1);
+});
+
+test('smooth passes flag sparse travel and reject stalls without leaking the capture', async () => {
+    const stalled = smoothFixture(0);
+    let stopped = false;
+    stalled.host.paxCapture = {start() {}, stop() { stopped = true; }};
+    await assert.rejects(stalled.probe({smoothSteps: 3, trace: true}), /timed out/);
+    assert.ok(stopped);
+    const skipped = smoothFixture(120);
+    assert.ok((await skipped.probe({smoothSteps: 1})).sparse);
+    const delayed = smoothFixture();
+    const now = delayed.env.performance.now;
+    delayed.env.performance.now = () => now() + (now() > 150 ? 100 : 0);
+    assert.ok((await delayed.probe({smoothSteps: 4})).sparse);
+    const frozen = smoothFixture();
+    frozen.env.requestAnimationFrame = fn => fn(0);
+    await assert.rejects(frozen.probe({smoothSteps: 3}), /timestamps/);
+});
 
 test('trace coverage requires the entire gesture and a complete ring', async () => {
     for (const [endedAt, events, clean] of [[5000, 0, true], [1800, 0, false], [5000, 1, false]]) {
@@ -96,7 +187,10 @@ test('an interrupted pass closes its surface capture', async () => {
 
 test('a covered pass reaches the new end and records return separately', async () => {
     const {probe} = fixture();
-    const {summary, complete, sparse} = await probe({duration: 600, reverse: true});
+    const {summary, complete, sparse, mode, settle, duration} = await probe({duration: 600, reverse: true});
+    assert.equal(mode, 'timed');
+    assert.equal(duration, 600);
+    assert.equal(settle, 650);
     assert.ok(complete && !sparse);
     assert.equal(summary.bottom.lastY, 500);
     assert.equal(summary.top.lastY, 0);

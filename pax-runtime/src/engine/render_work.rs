@@ -286,7 +286,7 @@ impl PaxEngine {
     }
 
     /// Finish an already drawn row immediately after publishing its visible
-    /// siblings. The ordinary loader service shares the same one-shot limit.
+    /// siblings. The ordinary loader service shares the same row budget.
     #[doc(hidden)]
     pub fn submit_loader_repaint(
         &self,
@@ -294,12 +294,14 @@ impl PaxEngine {
         state: &mut RenderWorkState,
         max_pixels: u64,
     ) -> bool {
-        if state.initial_row_repainted {
+        if !state.initial_row_available() {
             return false;
         }
         let submitted =
             self.try_loader_repaint(rcs, state, |c| c.submit_initial_row_repaint(max_pixels));
-        state.initial_row_repainted = submitted;
+        if submitted {
+            state.record_initial_row_repaint();
+        }
         submitted
     }
 
@@ -324,13 +326,15 @@ impl PaxEngine {
         max_pixels: u64,
         allow_clear_repair: bool,
     ) -> bool {
-        let clear = allow_clear_repair && !state.initial_row_repainted;
+        let clear = allow_clear_repair && state.initial_row_available();
         let mut repaired = false;
         let submitted = self.try_loader_repaint(rcs, state, |c| {
             repaired = clear && c.submit_initial_row_repaint(max_pixels);
             repaired || c.submit_loader_image_row(max_pixels)
         });
-        state.initial_row_repainted |= repaired;
+        if repaired {
+            state.record_initial_row_repaint();
+        }
         submitted
     }
 
@@ -385,12 +389,23 @@ impl PaxEngine {
                 LoaderRepaint::InitialRow {
                     max_pixels,
                     latest_start_ms,
+                    fallback_to_any,
                 } => {
-                    let submitted = !state.initial_row_repainted
-                        && now_ms() < f64::from(latest_start_ms)
-                        && rcs.submit_initial_row_repaint(max_pixels);
-                    state.initial_row_repainted |= submitted;
-                    submitted
+                    let latest = f64::from(latest_start_ms);
+                    if state.initial_row_available()
+                        && now_ms() < latest
+                        && rcs.submit_initial_row_repaint(max_pixels)
+                    {
+                        state.record_initial_row_repaint();
+                        true
+                    } else if fallback_to_any {
+                        // Preserve the ordinary loader turn. Prefer an image
+                        // that bound after its tile was first drawn.
+                        (now_ms() < latest && rcs.submit_loader_image_repaint(max_pixels))
+                            || rcs.submit_deferred_surface(false)
+                    } else {
+                        false
+                    }
                 }
             }
         {
