@@ -510,6 +510,66 @@ fn initial_row_repaint_preserves_the_pixel_limit_and_repairs_both_halves() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn resumable_tile_submissions_keep_the_first_draw_separate_from_visible_repairs() {
+    let second = MetalLayer::new();
+    let mut fixture = cleared_scratch_pair(&second);
+    fixture.renderer = fixture
+        .renderer
+        .with_surface_content_preparation()
+        .with_resumable_tile_submissions(true);
+    let renderer = &mut fixture.renderer;
+    let dirty = Rc::new(RefCell::new(vec![true]));
+    // The second tile needs a first draw at a new origin. The first is
+    // already visible and needs an edit from the same logical layer.
+    {
+        let mut layout = fixture.layout.borrow_mut();
+        layout.surfaces[0].replay_priority = 0;
+        layout.surfaces[1].replay_priority = 1;
+        layout.surfaces[1].origin_x = 64.;
+    }
+    renderer.refresh_layers(&[0]);
+    assert!(renderer.begin_render_turn(1, 2));
+    assert_eq!(renderer.take_settled_surface_replays().len(), 1);
+    assert_eq!(renderer.targeted_replay_scope(0), Some(vec![1]));
+    let bounds = Rect::new(1., 1., 95., 31.);
+    assert!(renderer.begin_node_with_bounds(0, 1, 0, bounds, 0));
+    renderer.fill(
+        0,
+        bounds.to_path(0.1),
+        &pax_runtime_api::Paint::Solid(pax_runtime_api::Color::WHITE),
+    );
+    renderer.end_node(0, 1);
+    renderer.flush_visible_first(0, Rc::clone(&dirty));
+    assert!(renderer.flushed_surfaces.borrow().is_empty());
+    assert!(!renderer.visible_submissions_drained());
+    assert!(renderer.prepare_settled_surface_replay(0, &[1]));
+    renderer.flush(0, dirty);
+    assert_eq!(renderer.flushed_surfaces.borrow().len(), 1);
+    assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 1);
+    assert!(!renderer.ordinary_surface_work_drained());
+    renderer.end_render_turn();
+
+    // Recheck the actual view on resumption. The first tile remains owed
+    // across a demotion and promotion and needs no second traversal.
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 3;
+    assert!(renderer.begin_render_turn(1, 2));
+    assert!(!renderer.submit_deferred_surface(true));
+    fixture.layout.borrow_mut().surfaces[0].replay_priority = 0;
+    with_target(renderer, |t| {
+        t.renderers[0].renderer.request_screenshot_capture(80)
+    });
+    assert!(renderer.submit_deferred_surface(true));
+    assert_eq!(renderer.flushed_surfaces.borrow()[0].1, 0);
+    assert!(!renderer.submit_deferred_surface(false));
+    assert!(renderer.ordinary_surface_work_drained());
+    renderer.end_render_turn();
+    with_target(renderer, |t| {
+        assert_scratch_pixel(&mut t.renderers[0], 80, [255; 4], "resumed repair");
+    });
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn moving_artwork_crosses_a_recent_tile_edge_without_changing_coverage() {
     let second = MetalLayer::new();
     let mut fixture = cleared_scratch_pair(&second);

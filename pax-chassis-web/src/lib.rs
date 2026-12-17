@@ -2109,6 +2109,40 @@ impl PaxChassisWeb {
             && plan.has_incoming_first_draw
     }
 
+    // A retained frame submits only visible surfaces. On a moving shelf,
+    // avoid chaining those frames past the selected column's first draw.
+    // Recheck the installed lease after the tick, including changes of axis.
+    #[doc(hidden)]
+    pub fn resume_shelf_drawing(&self) -> bool {
+        use pax_runtime::engine::surface_work::INCOMING_FIRST_DRAW_RANK;
+
+        if !self.surface_policy.browser.iphone_safari_webgpu() {
+            return false;
+        }
+        let plan = self.installed_surfaces.borrow();
+        if plan.updating || !plan.has_incoming_first_draw {
+            return false;
+        }
+        let prepared = self.surface_preparation.borrow();
+        let Some(view) = prepared.as_ref() else {
+            return false;
+        };
+        plan.surfaces.iter().any(|s| {
+            s.active
+                && s.replay_priority == INCOMING_FIRST_DRAW_RANK
+                && s.host_signature
+                    .strip_prefix("scroller:")
+                    .and_then(|id| id.parse().ok())
+                    .is_some_and(|owner| {
+                        view.moving_shelf_lead(
+                            owner,
+                            [s.left, s.top, s.left + s.width, s.top + s.height],
+                            &self.surface_activity.borrow(),
+                        )
+                    })
+        })
+    }
+
     /// Replenish a display allowance without restarting a held startup scene.
     pub fn continue_render_work(&mut self, epoch: u32) {
         self.render_work.continue_epoch(epoch);

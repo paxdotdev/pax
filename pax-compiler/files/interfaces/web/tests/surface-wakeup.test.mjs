@@ -518,6 +518,7 @@ test('ordinary draws resume after a retained snapshot when the new layout needs 
         [undefined, true, false, 'retain'],
         [undefined, true, true, 'retain'],
         [undefined, true, true, 'draw', 'arriving'],
+        [undefined, true, true, 'draw', 'shelf'],
         [undefined, true, true, 'retain', 'withdrawn'],
         [desktopSafari, true, true, 'retain'],
         [desktopFirefox, true, false, 'retain'],
@@ -550,10 +551,11 @@ test('ordinary draws resume after a retained snapshot when the new layout needs 
         assert.deepEqual(events, ['retain'], 'an interrupted visible frame still gets a snapshot');
         if (incoming) {
             let selected = incoming === 'withdrawn';
-            h.chassis.can_prepare_incoming_surface = () => selected;
+            if (incoming === 'shelf') h.chassis.resume_shelf_drawing = () => selected;
+            else h.chassis.can_prepare_incoming_surface = () => selected;
             const tick = h.chassis.tick.bind(h.chassis);
             h.chassis.tick = () => {
-                selected = incoming === 'arriving';
+                selected = incoming === 'arriving' || incoming === 'shelf';
                 return tick();
             };
         }
@@ -561,7 +563,7 @@ test('ordinary draws resume after a retained snapshot when the new layout needs 
         h.pending(true);
         h.controls.refresh();
         assert.deepEqual(events, ['retain', 'submit', expected]);
-        if (incoming === 'arriving') {
+        if (incoming === 'arriving' || incoming === 'shelf') {
             // Repeated feedback must still be able to finish the visible frame.
             h.exhausted(true);
             h.nextFrame();

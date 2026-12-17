@@ -44,8 +44,45 @@ test('trace coverage requires the entire gesture and a complete ring', async () 
         }};
         const result = await probe({trace: true, reverse: true});
         assert.equal(result.traceComplete, clean);
+        assert.equal('publication' in result.summary.first, clean);
+        assert.ok(result.samples.every(s => clean ? s.sincePublicationMs === null : !('sincePublicationMs' in s)));
         assert.equal('url' in result.trace.metadata, false);
     }
+});
+
+test('publication uses observation times and tracks the same snapshot through a reversal', async () => {
+    const {host, probe} = fixture();
+    // DOM reads span 23–123 ms on descent and 183–283 ms on return.
+    // The animation timestamps are 3 ms earlier.
+    const events = [
+        {at: 22, event: 'publication', phase: 'published'},
+        {at: 40, event: 'publication', phase: 'sealed'},
+        {at: 58, event: 'tile-snapshot-ready', submission: 7},
+        {at: 60, event: 'tile-snapshot-ready'},
+        {at: 68, event: 'tile-published'},
+        {at: 68, event: 'tile-cleared'},
+        {at: 68, event: 'publication', phase: 'published'},
+        {at: 90, event: 'tile-snapshot-ready', submission: 8},
+        {at: 122, event: 'publication', phase: 'reopened'},
+        // Between the final bottom observation and the first on return.
+        {at: 178, event: 'publication', phase: 'published'},
+        {at: 198, event: 'tile-published', submission: 7},
+        {at: 198, event: 'tile-published', submission: 8},
+        {at: 198, event: 'publication', phase: 'published'},
+        {at: 283, event: 'publication', phase: 'published'},
+    ];
+    host.paxCapture = {start() {}, stop: () => ({startedAt: 10, endedAt: 500, metadata: {},
+        events, observations: [{}], overwritten: {events: 0, observations: 0}})};
+    const {summary, samples} = await probe({duration: 100, settle: 40, reverse: true, trace: true});
+    assert.equal(samples[0].sincePublicationMs, 1);
+    assert.equal(samples.find(s => s.phase === 'return').sincePublicationMs, 5);
+    assert.equal(samples.findLast(s => s.phase === 'return').sincePublicationMs, 0);
+    assert.deepEqual({...summary.first.publication}, {durationMs: 100, batches: 1, tiles: 1,
+        reopened: 1, longestPauseMs: 55, maxReadyWaitMs: null});
+    assert.equal(summary.bottom.publication.longestPauseMs, 40);
+    assert.equal(summary.bottom.publication.batches, 0);
+    assert.deepEqual({...summary.return.publication}, {durationMs: 100, batches: 2, tiles: 2,
+        reopened: 0, longestPauseMs: 85, maxReadyWaitMs: 140});
 });
 
 test('an interrupted pass closes its surface capture', async () => {
@@ -64,6 +101,7 @@ test('a covered pass reaches the new end and records return separately', async (
     assert.equal(summary.bottom.lastY, 500);
     assert.equal(summary.top.lastY, 0);
     assert.equal(summary.first.uncovered + summary.return.uncovered, 0);
+    assert.equal('publication' in summary.first, false);
 });
 
 test('a recycled tile is uncovered only while crossing its document interval', async () => {

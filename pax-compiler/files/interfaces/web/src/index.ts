@@ -1299,7 +1299,9 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 // A retained frame submits visible tiles only. Recheck the newly
                 // installed layout so a chain of snapshots cannot starve an
                 // incoming tile. Repeated interruptions can still retain this pose.
-                if (retainNextPose && chassis.can_prepare_incoming_surface()) retainNextPose = false;
+                if (retainNextPose && (chassis.can_prepare_incoming_surface() || chassis.resume_shelf_drawing?.())) {
+                    retainNextPose = false;
+                }
                 retainOnInterruption = retainNextPose;
                 chassis.begin_render_work(renderEpoch);
                 if (!retainNextPose || !presentation || !retainVisibleFrame(presentation)) cooperativeRender!.beginFrame();

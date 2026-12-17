@@ -1104,6 +1104,7 @@ pub struct PaxGpuRenderer {
     recording_paint: Option<LocalPaint>,
     pending_drawings: HashMap<usize, HashMap<u32, Rc<Drawing>>>,
     prepare_surface_content: bool,
+    resumable_tile_submissions: bool,
     recording_layer: Option<usize>,
     recording_evictions: u64,
     direct_surface_layer: Option<usize>,
@@ -1234,6 +1235,7 @@ impl PaxGpuRenderer {
             recording_paint: None,
             pending_drawings: HashMap::new(),
             prepare_surface_content: false,
+            resumable_tile_submissions: false,
             recording_layer: None,
             recording_evictions: 0,
             direct_surface_layer: None,
@@ -1250,6 +1252,15 @@ impl PaxGpuRenderer {
     /// Native chassis retain ordinary first drawing unless they opt in explicitly.
     pub fn with_surface_content_preparation(mut self) -> Self {
         self.prepare_surface_content = true;
+        self
+    }
+
+    // Requires surface content preparation and a host that drains visible
+    // submissions before publication. Keep opt-in because waiting a refresh
+    // per copy can delay the complete viewport even when each turn is shorter.
+    #[doc(hidden)]
+    pub fn with_resumable_tile_submissions(mut self, enabled: bool) -> Self {
+        self.resumable_tile_submissions = enabled;
         self
     }
 
@@ -3424,10 +3435,16 @@ impl RenderContext for PaxGpuRenderer {
     }
 
     fn flush_visible_first(&mut self, layer: usize, dirty_canvases: Rc<RefCell<Vec<bool>>>) {
-        let scope = if self.prepare_surface_content {
-            SurfaceFlush::VisibleFirst
-        } else {
+        let scope = if !self.prepare_surface_content {
             SurfaceFlush::All
+        } else if self.resumable_tile_submissions {
+            // The host snapshots a submitted canvas synchronously. Keep each
+            // completed edit on its physical tile so the scheduler can recheck
+            // time and visibility between copies. A first draw still flushes
+            // its own target, even when this layer was its prerequisite.
+            SurfaceFlush::Retain
+        } else {
+            SurfaceFlush::VisibleFirst
         };
         self.flush_layer(layer, dirty_canvases, scope);
     }

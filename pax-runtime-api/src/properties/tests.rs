@@ -658,6 +658,27 @@ fn test_dropped_queued_cutoff_is_ignored() {
 }
 
 #[test]
+fn cutoff_survives_property_table_growth_during_a_read() {
+    let source = LocalProperty::new(7_u32);
+    let input = source.clone();
+    let derived =
+        LocalProperty::computed_with_cutoff(move || input.get() * 2, &[source.untyped()], u32::eq);
+    let capacity = || PROPERTY_TABLE.with(|t| t.property_map.borrow().capacity());
+    let previous = capacity();
+    derived.read(|value| {
+        // Mounting children can grow the table while a parent's payload
+        // is checked out. Both the read and the next wakeup must survive.
+        let children: Vec<_> = (0..=previous).map(|_| LocalProperty::new(0_u32)).collect();
+        assert!(capacity() > previous);
+        assert_eq!(*value, 14);
+        drop(children);
+    });
+    source.set(9);
+    assert_eq!(drain_effects(10), 1);
+    assert_eq!(derived.get(), 18);
+}
+
+#[test]
 fn queued_cutoff_can_lose_its_last_owner_while_settling() {
     for report in [false, true] {
         let changed = LocalProperty::new(false);

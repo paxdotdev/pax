@@ -4370,6 +4370,25 @@ fn detached_mask_stencil_changes_repaint_the_feathered_tile_edge() {
             assert_eq!(alpha, 0, "closed stencil left stale feather");
         }
     }
+
+    // An edit to the retained mask can reach the tile without a clip change.
+    for (id, opacity) in [(3, 0.), (4, 1.)] {
+        renderer.save();
+        stencil(&mut renderer, true);
+        renderer.begin_node(3, 0, 0);
+        renderer.fill_path(
+            rect(-8., 4., 6., 24.),
+            Fill::Solid(Color::rgba(1., 1., 1., opacity)),
+        );
+        renderer.end_node(3);
+        renderer.restore();
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(id);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let pixels = renderer.take_screenshot_capture(id).unwrap();
+        assert_eq!(pixels.rgba[16 * 32 * 4 + 3] > 5, opacity > 0.);
+    }
 }
 
 #[test]
@@ -6184,6 +6203,53 @@ fn submit_changed_scene(renderer: &mut WgpuRenderer) {
     renderer.present_deferred_frame();
 }
 
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn a_vector_moving_outside_a_tile_retains_its_latest_paint_without_submitting() {
+    for queued in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(queued);
+        let paint = |r: &mut WgpuRenderer, id, x, color| {
+            r.begin_node(id, id as i32, 0);
+            r.save();
+            r.transform(Transform2D::translation(x, 0.));
+            r.fill_path(rect(0., 0., 16., 16.), Fill::Solid(color));
+            r.restore();
+            r.end_node(id);
+        };
+        let red = Color::rgba(1., 0., 0., 1.);
+        let blue = Color::rgba(0., 0., 1., 1.);
+        paint(&mut renderer, 1, 0., red);
+        submit_changed_scene(&mut renderer);
+        // The old position still has visible ink to erase.
+        paint(&mut renderer, 1, 64., red);
+        submit_changed_scene(&mut renderer);
+        paint(&mut renderer, 1, 128., blue);
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+
+        // Expose the new position without replaying the vector.
+        renderer.set_viewport(160., 32., [0.2, 1.]);
+        submit_changed_scene(&mut renderer);
+        renderer.request_screenshot_capture(1);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let image = renderer.take_screenshot_capture(1).unwrap();
+        assert_pixel(&image, 27, 6, [0, 0, 255, 255]);
+        assert_pixel(&image, 1, 6, [0; 4]);
+
+        renderer.set_viewport(32., 32., [1., 1.]);
+        submit_changed_scene(&mut renderer);
+        paint(&mut renderer, 1, 8., red);
+        submit_changed_scene(&mut renderer);
+        paint(&mut renderer, 1, 64., red);
+        submit_changed_scene(&mut renderer);
+        // A culled update must not consume an unrelated visible change.
+        paint(&mut renderer, 2, 0., blue);
+        paint(&mut renderer, 1, 128., red);
+        submit_changed_scene(&mut renderer);
+    }
+}
+
 #[cfg(feature = "shaders")]
 fn identity_filter() -> pax_runtime_api::ShaderEffect {
     use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
@@ -6945,6 +7011,28 @@ fn editing_a_shared_shader_source_updates_the_visible_consumer() {
             if open { [0, 0, 255, 255] } else { [0; 4] },
         );
     }
+
+    // The visible filter still samples the same off-tile vector after
+    // the inverse mapping is gone. Change only the vector's paint.
+    renderer.save();
+    clip(&mut renderer, true);
+    renderer.begin_node(3, 0, 0);
+    renderer.fill_path(
+        rect(64., 0., 8., 8.),
+        Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+    );
+    renderer.end_node(3);
+    renderer.restore();
+    submit_changed_scene(&mut renderer);
+    renderer.request_screenshot_capture(4);
+    renderer.flush();
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert_pixel(
+        &renderer.take_screenshot_capture(4).unwrap(),
+        4,
+        4,
+        [0, 255, 0, 255],
+    );
 
     use crate::Material;
     for reused in [false, true] {

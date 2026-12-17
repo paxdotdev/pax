@@ -1025,6 +1025,27 @@ Subtract `trace.metadata.timeOrigin` from `report.startTime + sample.sampledMs`
 to get the time on the trace clock. Check `traceComplete` before matching
 events. A submission alone does not establish that a tile reached the screen.
 
+With a complete trace, each sample reports `sincePublicationMs`, the time
+since the last recorded Pax publication, or `null` before the first one.
+Tied timestamps count as published. A rounded browser clock can hide
+which happened first within the same millisecond.
+Compare this value on covered and uncovered samples to see whether gaps
+coincide with long waits.
+
+Each phase reports `publication` for events after its first DOM sample
+through its last sample. A publication between phases still resets the
+next sample’s age but belongs to neither phase’s count. Compare
+`batches` with the phase’s animation callbacks to spot a busy page that
+rarely publishes. Several tiles can appear in one batch. `tiles` counts
+published tiles across all layers, including offscreen work and excluding
+cleared tiles. `reopened`
+counts batches sent back for repair. `longestPauseMs` includes the waits
+at both ends of the observed interval and equals `durationMs` if nothing
+published. An idle scene can legitimately have a long pause.
+`maxReadyWaitMs` measures the longest wait from snapshot readiness to tile
+publication, even if the snapshot was ready in an earlier phase. It is
+`null` without a matching pair of events.
+
 Inspect the corresponding images and same-offset settled
 references for visible defects. Animated content can legitimately differ,
 and a present tile can still be stale or transparent. The check excludes nested

@@ -122,6 +122,45 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
             && recording.endedAt >= start + samples.at(-1).sampledMs
             && !Object.values(recording.overwritten).some(Boolean)
             && !recording.admission?.dropped;
+        // Use the DOM observation clock. A slow draw can finish and publish
+        // between the timestamp of a refresh and our callback on that refresh.
+        if (report.traceComplete) {
+            const ready = new Map(), published = [];
+            for (const event of recording.events) {
+                if (event.event === 'tile-snapshot-ready' && event.submission != null) {
+                    ready.set(event.submission, event.at);
+                }
+                if (event.event === 'publication' && event.phase === 'published') published.push(event.at);
+            }
+            // A publication before a reversal still sets the age at the turn.
+            let next = 0;
+            for (const sample of samples) {
+                const at = start + sample.sampledMs;
+                while (next < published.length && published[next] <= at) next++;
+                sample.sincePublicationMs = next ? at - published[next - 1] : null;
+            }
+            for (const [phase, leg] of Object.entries(summary)) {
+                const from = start + samples.find(s => s.phase === phase).sampledMs;
+                const to = start + samples.findLast(s => s.phase === phase).sampledMs;
+                let last = from, longest = 0, batches = 0, reopened = 0, tiles = 0, maxReadyWaitMs = null;
+                for (const event of recording.events) {
+                    if (!(event.at > from && event.at <= to)) continue;
+                    if (event.event === 'publication' && event.phase === 'published') {
+                        longest = Math.max(longest, event.at - last);
+                        last = event.at;
+                        batches++;
+                    } else if (event.event === 'publication' && event.phase === 'reopened') {
+                        reopened++;
+                    } else if (event.event === 'tile-published') {
+                        tiles++;
+                        const at = ready.get(event.submission);
+                        if (at != null) maxReadyWaitMs = Math.max(maxReadyWaitMs ?? 0, event.at - at);
+                    }
+                }
+                leg.publication = {durationMs: to - from, batches, tiles, reopened,
+                    longestPauseMs: Math.max(longest, to - last), maxReadyWaitMs};
+            }
+        }
     }
     return report;
 }

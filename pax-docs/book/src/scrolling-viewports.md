@@ -811,6 +811,14 @@ due within 125 ms at the measured speed. This requires a single tile
 per column spanning the shelf’s height, no other offscreen work admitted
 and room under the shared surface and pixel limits.
 
+As a swipe slows, the next column can slip outside the predicted path.
+Pax can keep that column alongside a prepared return column while the
+page stays still. If no tile is predicted to enter and the current work
+is ready, a moving shelf can also use spare capacity to start one column
+ahead. After displaying a frame of visible tiles, Pax gives the renderer
+a chance to draw that column before taking another visible-only snapshot.
+Scrolling the page again ends this preference.
+
 During a pause, a ready return takes priority.
 When no tile is approaching and the visible tiles have been drawn, Pax
 can use the existing first-draw slot to finish a blank tile it kept
@@ -828,12 +836,23 @@ use that space for its next column ahead of tiles kept for a page return.
 An immediate reversal on the shelf itself still has priority. Moving the
 page and the shelf together keeps the usual order.
 
+When you scroll a vertical pane inside a stationary page, a row about
+to leave the pane may soon need space for a reversal. Pax can leave
+that space free instead of drawing a distant page tile that would
+immediately lose its backing.
+
 At a tile boundary, a row can leave the view just before the next one
 enters. When capacity permits, Pax can keep the previous row and prepare
 the next one on the same scroller within twice the usual offscreen
 allowance. The visible tiles must already be installed. A pause can
 preserve a nearby tile still waiting for its first draw. Fast motion can
 expose a tile before it is ready.
+
+When a vertical pane is fully visible from top to bottom and preparing
+its next row, Pax can also keep one incoming horizontal shelf tile
+whose drawing has already been submitted. It must span the shelf
+viewport, fit within the same allowance and leave both the outgoing
+shelf and pane row available for an immediate reversal.
 
 When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
 capacity can keep its last exposed strip for up to 250 ms. This only
@@ -945,11 +964,16 @@ automatically does not reset the pause. If Safari rechecks hover under a
 stationary mouse, Pax waits for hover changes to settle first.
 A reversal before the pause still relies on the ordinary visible drawing path.
 
+A vector that moves or changes entirely outside a WebGPU tile can keep its
+latest drawing for the next reveal without repainting the tile. This applies
+when both the old and new bounds miss the tile. Stencils, masks and filters
+can still require a repaint if they carry the change into view.
+
 WebGPU allocates multisample color storage on the first color write and
 depth/stencil storage on the first pass that needs it. Resizing a backing
 resets its clip state even when the pixel dimensions stay the same.
 
-On desktop Chrome and on iPhone and iPad Safari with WebGPU, unclipped
+On desktop Chrome and on Mac, iPhone and iPad Safari with WebGPU, unclipped
 vectors can draw without a stencil attachment. A later clip still uses
 stencil. When multisampling is enabled, a full-size group such as a
 fading loader can reuse the surface’s multisample storage if it paints first.
@@ -957,7 +981,7 @@ On iPhone, a full-size opacity group can draw directly into the texture
 that Pax keeps for the next frame. A changing loader can reuse that
 texture throughout its fade.
 
-On desktop Chrome and Firefox and on iPhone and iPad Safari with WebGPU,
+On desktop Chrome and Firefox and on Mac, iPhone and iPad Safari with WebGPU,
 scroller tiles that display separate images can take turns using the same
 depth/stencil storage. With multisampling enabled they can also share
 multisample color storage. The size, format and sample count must match.
