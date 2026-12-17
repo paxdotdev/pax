@@ -1917,20 +1917,7 @@ impl<'w> WgpuRenderer<'w> {
                 if self.culled_effect_contains_source(*id, node.bounds(), node.bounds()) {
                     return false;
                 }
-                if self.source_nodes.contains_key(id) || node.intersects_bounds(&viewport) {
-                    return true;
-                }
-                // Multiple filters may sample one child. Retiring the most
-                // recent owner can remove the inverse entry for a live source.
-                #[cfg(feature = "shaders")]
-                if self
-                    .effect_captures
-                    .values()
-                    .any(|capture| capture.sampled_children().contains(id))
-                {
-                    return true;
-                }
-                false
+                node.intersects_bounds(&viewport) || self.sampled_outside_viewport(*id)
             });
         }
     }
@@ -2257,6 +2244,23 @@ impl<'w> WgpuRenderer<'w> {
         true
     }
 
+    // A filter or feathered mask can sample ink outside the tile. Multiple
+    // filters can share a child even after its most recent owner is removed.
+    fn sampled_outside_viewport(&self, id: u32) -> bool {
+        if self.source_nodes.contains_key(&id) {
+            return true;
+        }
+        #[cfg(feature = "shaders")]
+        if self
+            .effect_captures
+            .values()
+            .any(|capture| capture.sampled_children().contains(&id))
+        {
+            return true;
+        }
+        false
+    }
+
     pub fn end_node(&mut self, node_id: u32) -> bool {
         let Some(pending_node) = self.current_node.take() else {
             return true;
@@ -2277,11 +2281,11 @@ impl<'w> WgpuRenderer<'w> {
         let previous = self.scene.remove(&node_id);
         self.lighting_dependencies = None;
         let prev_z = previous.as_ref().map(|node| node.z_index());
-        #[cfg(feature = "shaders")]
         let previous_source_bounds = match (&previous, &pending_node.kind) {
             (Some(RetainedNode::Vector(old)), _) => Some(old.bounds),
             // Retiring an image key needs a flush to release its binding, even
             // when the replacement is already bound and both draws are culled.
+            #[cfg(feature = "shaders")]
             (Some(RetainedNode::Image(old)), PendingNodeKind::Image(next)) => next
                 .draw
                 .as_ref()
@@ -2576,23 +2580,35 @@ impl<'w> WgpuRenderer<'w> {
 
         match updated {
             Some(node) => {
-                #[cfg(feature = "shaders")]
+                // Keep the latest vector for a later reveal. It cannot change
+                // this tile if both placements miss it and no other drawing
+                // samples it. Stencils can still affect visible siblings.
                 let needs_redraw = self.scene_dirty
                     || !previous_owned_clip_keys.is_empty()
                     || pending_clip_count != 0
-                    || !matches!(node, RetainedNode::Vector(_) | RetainedNode::Image(_))
-                    || !match previous_source_bounds {
-                        Some(previous) => {
-                            self.culled_effect_contains_source(node_id, previous, node.bounds())
+                    || match (&node, previous_source_bounds) {
+                        (RetainedNode::Vector(new), Some(old)) => {
+                            #[cfg(feature = "shaders")]
+                            let culled_source =
+                                self.culled_effect_contains_source(node_id, old, new.bounds);
+                            #[cfg(not(feature = "shaders"))]
+                            let culled_source = false;
+                            let viewport = self.viewport_bounds();
+                            !culled_source
+                                && (boxes_intersect(&old, &viewport)
+                                    || boxes_intersect(&new.bounds, &viewport)
+                                    || self.sampled_outside_viewport(node_id))
                         }
-                        None => {
-                            prev_z.is_none()
-                                && matches!(node, RetainedNode::Vector(_))
-                                && self.defers_effect_source_damage(node_id)
+                        #[cfg(feature = "shaders")]
+                        (RetainedNode::Image(new), Some(old)) => {
+                            !self.culled_effect_contains_source(node_id, old, new.bounds)
                         }
+                        #[cfg(feature = "shaders")]
+                        (RetainedNode::Vector(_), None) => {
+                            prev_z.is_some() || !self.defers_effect_source_damage(node_id)
+                        }
+                        _ => true,
                     };
-                #[cfg(not(feature = "shaders"))]
-                let needs_redraw = true;
                 self.scene.insert(node_id, node);
                 if prev_z != Some(pending_z_index) {
                     self.order_dirty = true;

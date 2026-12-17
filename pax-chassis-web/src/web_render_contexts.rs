@@ -455,11 +455,7 @@ fn get_gpu_render_context(
                 let bitmap_front = target.canvas.has_attribute("data-pax-bitmap-front");
                 let scroller =
                     bitmap_front && layer != 0 && target.host_signature.starts_with("scroller:");
-                if scroller
-                    && (ipad
-                        || surface_policy.desktop_scroll_webgpu()
-                        || surface_policy.iphone_safari_webgpu())
-                {
+                if scroller && surface_policy.share_scroller_samples() {
                     renderer.enable_shared_surface_samples();
                 }
                 renderer.set_surface_transform(Transform2D::from_array([

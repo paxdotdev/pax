@@ -2387,7 +2387,15 @@ impl RuntimeContext {
                         masks.insert(id, mask)
                     }
                     .unwrap_or(0);
-                    if previous != mask {
+                    // Lights need canvas coordinates and a mask, but have no
+                    // drawing to clear a replay request. A detached mask source
+                    // also paints only through its owning node.
+                    if previous != mask
+                        && node_cache.eid_to_node.get(&id).is_some_and(|node| {
+                            !node.is_render_source()
+                                && borrow!(node.instance_node).has_canvas_drawing()
+                        })
+                    {
                         self.set_canvas_dirty(layer);
                         dirty_nodes.insert(id);
                         if let Some(ids) =
@@ -5029,6 +5037,47 @@ mod light_scope_tests {
         ctx.mark_all_canvas_nodes_dirty();
         check_replay();
         assert_eq!(ctx.collect_scene_lighting_for_layer(layer).lights.len(), 1);
+        check_replay();
+
+        light.set_enabled(false);
+        ctx.mark_scene_lighting_dirty();
+        assert!(ctx
+            .collect_scene_lighting_for_layer(layer)
+            .lights
+            .is_empty());
+        check_replay();
+    }
+
+    #[test]
+    fn light_mask_changes_do_not_schedule_detached_paths_as_standalone_drawings() {
+        let light = TestLightingNode::new(TestLightingRole::Light(1.0), Vec::new());
+        let surface = TestLightingNode::new(TestLightingRole::Surface, Vec::new());
+        let (ctx, root) = mount_test_tree(vec![light.as_instance(), surface.as_instance()]);
+        let owner = root.children.get()[1].clone();
+        let sources = owner.create_children_detached(
+            vec![(
+                TestLightingNode::new(TestLightingRole::Surface, Vec::new()).as_instance(),
+                owner.stack.clone(),
+            )],
+            &ctx,
+            &Rc::downgrade(&owner),
+        );
+        let source = owner
+            .attach_sidecar_children(sources, &ctx, &owner.parent_frame)
+            .remove(0);
+        source.mount_as_render_source(&owner, &ctx);
+        root.recurse_update(&ctx);
+        crate::engine::occlusion::update_node_occlusion(&root, &ctx);
+        let layer = owner.occlusion.get().render_layer_id;
+        for enabled in [true, false] {
+            clear_dirty_canvas_nodes(&ctx);
+            light.set_enabled(enabled);
+            ctx.mark_scene_lighting_dirty();
+            ctx.collect_scene_lighting_for_layer(layer);
+            assert_light_masks_match_full_recompute(&ctx);
+            assert!(!ctx.is_canvas_node_dirty(&source.id));
+            assert!(ctx.is_canvas_node_dirty(&owner.id));
+        }
     }
 
     #[test]

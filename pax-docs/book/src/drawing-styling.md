@@ -716,6 +716,8 @@ light stays beyond the entire tile’s bounds. Crossing the edge of a light’s
 radius redraws the tile, including when a highlight disappears. This
 optimization leaves the material’s ambient shading intact. Projected draws,
 detached mask sources and shader effects use the full lighting dependencies.
+When a light enters or leaves a drawing’s scope, Pax redraws the affected
+artwork. The light itself and any detached mask paths need no separate draw.
 When a conditional shape reappears, it picks up the lights in its current
 scope, even if it disappeared and returned between draws.
 

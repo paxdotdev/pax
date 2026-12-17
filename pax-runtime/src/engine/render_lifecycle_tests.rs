@@ -20,6 +20,7 @@ struct RecordingRenderer {
     jobs: Vec<pax_runtime_api::ReplayCanvasLayerUpdate>,
     deferred: Vec<usize>,
     retained_submissions: Vec<usize>,
+    repair_siblings: Vec<usize>,
     presented: Vec<usize>,
     prepared_tiles: Vec<usize>,
     cached: bool,
@@ -140,6 +141,13 @@ impl RenderContext for RecordingRenderer {
         });
         std::mem::take(&mut self.jobs)
     }
+    fn flush_visible_first(&mut self, layer: usize, dirty: Rc<RefCell<Vec<bool>>>) {
+        if self.repair_siblings.is_empty() {
+            self.flush(layer, dirty);
+        } else {
+            self.retained_submissions.append(&mut self.repair_siblings);
+        }
+    }
     fn surface_replay_priority(&self, layer: usize) -> i32 {
         self.priorities.get(&layer).copied().unwrap_or(0)
     }
@@ -188,6 +196,9 @@ impl RenderContext for RecordingRenderer {
         let Some(index) = next else { return false };
         let layer = self.retained_submissions.remove(index);
         self.events.push(("submit", layer));
+        if let Some(clock) = &self.submission_clock {
+            clock.set(clock.get() + 5.0);
+        }
         true
     }
     fn begin_node(&mut self, layer: usize, id: u32, _: i32, _: u32) -> bool {
@@ -1955,6 +1966,47 @@ fn cooperative_preparation_overrun_does_not_restart_at_the_next_host_task() {
         engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, &now);
     }
     assert_eq!(renderer.presented, [1, 2]);
+}
+
+#[test]
+fn resumable_tile_submissions_recheck_required_siblings_at_each_deadline() {
+    for rank in [0, surface_work::INCOMING_FIRST_DRAW_RANK] {
+        let (mut engine, mut renderer, _) = dirty_render_probe_with_layers(&[1]);
+        renderer.cold_preparation = true;
+        renderer.cold_records = Some(HashSet::new());
+        renderer.jobs = vec![replay_job(1)];
+        renderer.priorities.insert(1, rank);
+        // Distinct keys model three physical copies on the repaired layer.
+        renderer.repair_siblings = vec![2, 3, 4];
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.set_yield_after_visible_replay(true);
+        state.set_incoming_surface_selected(true);
+        state.prefer_preparation = true;
+        state.begin(1);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let mut run = |renderer: &mut RecordingRenderer, epoch| {
+            state.continue_epoch(epoch);
+            let report =
+                engine.service_render_work(renderer, &mut state, &mut budget, 2., || clock.get());
+            assert_eq!(report.units, 1);
+            assert_eq!(report.max_unit_ms, 5.);
+            assert!(report.pending);
+            report.visible_pending
+        };
+        assert!(run(&mut renderer, 1));
+        assert_eq!(renderer.retained_submissions, [2, 3, 4]);
+        assert_eq!(renderer.prepared_tiles, [1]);
+        let draws = renderer.events.len();
+        assert!(run(&mut renderer, 2));
+        // One sibling leaves before its turn. The remaining visible copy must
+        // finish before publication, and no traversal needs to run again.
+        renderer.priorities.insert(3, 7);
+        assert!(!run(&mut renderer, 3));
+        assert_eq!(&renderer.events[draws..], &[("submit", 2), ("submit", 4)]);
+        assert_eq!(renderer.retained_submissions, [3]);
+    }
 }
 
 #[test]

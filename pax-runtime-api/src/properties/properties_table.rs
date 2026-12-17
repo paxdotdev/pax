@@ -8,12 +8,12 @@ use crate::{LocalProperty, TransitionManager, TransitionQueueEntry};
 
 use super::{private::PropertyId, PropertyValue, UntypedProperty};
 
-// Growing the WebAssembly slot map can copy hundreds of MiB in one frame.
-// Move just the pointers there. Native targets retain inline entries.
+// Keep the WebAssembly slot map small on growth. Boxing the payload lets
+// an evaluator take and restore it by pointer while membership stays live.
 #[cfg(target_arch = "wasm32")]
-type StoredEntry = Box<Entry>;
+type StoredData = Box<PropertyData>;
 #[cfg(not(target_arch = "wasm32"))]
-type StoredEntry = Entry;
+type StoredData = PropertyData;
 
 #[derive(Clone, Debug, Default)]
 pub struct EffectDrainReport {
@@ -41,6 +41,10 @@ thread_local! {
     pub(crate) static PROPERTY_MILLIS: RefCell<LocalProperty<u64>> = RefCell::new(LocalProperty::new(0));
 }
 
+// Only the value type varies. The predicate and its captured state live
+// on the typed property, so settling a cutoff needs no separate allocation.
+type CutoffSettler = fn(&PropertyTable, PropertyId) -> CutoffEvaluation;
+
 // The main collection of data associated with a specific property id
 pub struct PropertyData {
     owner_graph: Option<NonZeroU64>,
@@ -63,7 +67,7 @@ pub struct PropertyData {
     presentation_listener: Option<PropertyId>,
     presentation_effect: bool,
     // Type-erased entry point used to settle cutoff properties from the worklist.
-    pub(super) cutoff_settler: Option<Rc<dyn Fn(&PropertyTable, PropertyId) -> CutoffEvaluation>>,
+    pub(super) cutoff_settler: Option<CutoffSettler>,
 }
 
 impl PropertyData {
@@ -128,7 +132,7 @@ impl<T: PropertyValue> PropertyType<T> {
         }
     }
 
-    fn cutoff_settler(&self) -> Option<Rc<dyn Fn(&PropertyTable, PropertyId) -> CutoffEvaluation>> {
+    fn cutoff_settler(&self) -> Option<CutoffSettler> {
         matches!(
             self,
             Self::Computed {
@@ -136,10 +140,7 @@ impl<T: PropertyValue> PropertyType<T> {
                 ..
             }
         )
-        .then(|| {
-            Rc::new(|table: &PropertyTable, id| table.update_value::<T>(id))
-                as Rc<dyn Fn(&PropertyTable, PropertyId) -> CutoffEvaluation>
-        })
+        .then_some(PropertyTable::update_value::<T>)
     }
 }
 
@@ -159,7 +160,7 @@ pub(super) enum CutoffEvaluation {
 
 #[derive(Default)]
 pub(crate) struct PropertyTable {
-    pub(crate) property_map: RefCell<SlotMap<PropertyId, StoredEntry>>,
+    pub(crate) property_map: RefCell<SlotMap<PropertyId, Entry>>,
     #[cfg(debug_assertions)]
     debug_names: RefCell<SparseSecondaryMap<PropertyId, String>>,
     effect_debug_names: RefCell<HashMap<PropertyId, String>>,
@@ -178,7 +179,7 @@ pub struct Entry {
     // Membership stays available while an evaluator temporarily owns the payload.
     registered_effect: bool,
     ref_count: usize,
-    data: Option<PropertyData>,
+    data: Option<StoredData>,
 }
 
 impl PropertyTable {
@@ -358,7 +359,7 @@ impl PropertyTable {
             let entry = Entry {
                 registered_effect: false,
                 ref_count: 1,
-                data: Some(PropertyData {
+                data: Some(StoredData::from(PropertyData {
                     invalidation_events: None,
                     owner_graph: super::shared_graph::current_graph_owner(),
                     owner_scope: super::shared_graph::current_binding_scope(),
@@ -377,10 +378,8 @@ impl PropertyTable {
                     presentation_listener: None,
                     presentation_effect: false,
                     cutoff_settler,
-                }),
+                })),
             };
-            #[cfg(target_arch = "wasm32")]
-            let entry = Box::new(entry);
             sm.insert(entry)
         };
         #[cfg(debug_assertions)]
@@ -638,7 +637,7 @@ impl PropertyTable {
                     } else {
                         None
                     };
-                source_property_data.cutoff_settler = target_property_data.cutoff_settler.clone();
+                source_property_data.cutoff_settler = target_property_data.cutoff_settler;
                 source_property_data.owner_graph = target_property_data.owner_graph;
                 source_property_data.owner_scope = target_property_data.owner_scope.clone();
                 let source_typed = source_property_data.typed_data::<T>();
@@ -1249,7 +1248,7 @@ impl PropertyTable {
     }
 
     fn work_enabled(&self, id: PropertyId) -> bool {
-        self.with_property_data(id, |data| {
+        self.read_metadata(id, |data| {
             data.owner_scope.as_ref().map_or(true, |scope| {
                 scope.upgrade().is_some_and(|scope| !scope.closed.get())
             })
@@ -1280,15 +1279,10 @@ impl PropertyTable {
         self.read_metadata(id, |data| data.dirty)
     }
 
-    fn cutoff_settler(
-        &self,
-        id: PropertyId,
-    ) -> Rc<dyn Fn(&PropertyTable, PropertyId) -> CutoffEvaluation> {
+    fn cutoff_settler(&self, id: PropertyId) -> CutoffSettler {
         self.read_metadata(id, |data| {
             data.cutoff_settler
-                .as_ref()
                 .expect("queued cutoff property must have a settler")
-                .clone()
         })
     }
 

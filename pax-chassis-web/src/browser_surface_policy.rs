@@ -165,7 +165,17 @@ impl BrowserSurfacePolicy {
     // The extra color-only pipeline pays off on these WebGPU paths. Keep
     // sampling quality independent of when an attachment is allocated.
     pub(crate) fn reduce_attachment_memory(self) -> bool {
-        self.ipad_safari_webgpu() || self.iphone_safari_webgpu() || self.desktop_chrome_webgpu()
+        self.ipad_safari_webgpu()
+            || self.iphone_safari_webgpu()
+            || self.mac_safari_webgpu()
+            || self.desktop_chrome_webgpu()
+    }
+
+    pub(crate) fn share_scroller_samples(self) -> bool {
+        self.desktop_scroll_webgpu()
+            || self.mac_safari_webgpu()
+            || self.ipad_safari_webgpu()
+            || self.iphone_safari_webgpu()
     }
 
     // A narrow viewport can repair one cleared tile within the existing
@@ -629,7 +639,8 @@ mod tests {
             assert!(policy.local_scroller_layers());
             assert!(policy.retain_startup_layers());
             assert_eq!(policy.prefer_canvas_snapshots(), canvas);
-            assert_eq!(policy.reduce_attachment_memory(), ua == DESKTOP_USER_AGENT);
+            assert_eq!(policy.reduce_attachment_memory(), ua != FIREFOX);
+            assert!(policy.share_scroller_samples());
             assert_eq!(policy.defer_sideways_startup(), defer_sideways);
             policy.select_cpu(true);
             assert!(!policy.defer_sideways_startup());
@@ -637,6 +648,7 @@ mod tests {
             assert!(!policy.retain_startup_layers());
             assert!(!policy.prefer_canvas_snapshots());
             assert!(!policy.reduce_attachment_memory());
+            assert!(!policy.share_scroller_samples());
         }
         for ua in [
             "Android Firefox/130",

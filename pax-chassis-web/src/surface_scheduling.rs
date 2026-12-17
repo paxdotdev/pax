@@ -318,6 +318,83 @@ impl PreparedTransaction {
             && activity.get(child.geometry.id, self.now).direction == [0., 0.]
     }
 
+    // A pane row stops counting against the iPad's optional allowance while
+    // visible. If it's about to leave, its return reservation can immediately
+    // evict a new page tile. Leave that temporary space unspent.
+    fn defer_transient_page_starts(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        activity: &ScrollActivityTracker,
+        limit: u64,
+    ) {
+        for slot in (0..result.admitted.len()).rev() {
+            let i = result.admitted[slot];
+            let tile = &candidates[i];
+            // Match the shared policy's immediate reversal band.
+            if !(tile.coverage == Coverage::ForwardReserve
+                || (tile.coverage == Coverage::ReversalNear && tile.distance > 0.25))
+                || tile.retained
+                || tile.ready
+                || input[i].displayed
+            {
+                continue;
+            }
+            let Some(page) = input[i].owner else { continue };
+            let root = &self.hosts[&page];
+            if root.geometry.parent.is_some()
+                || root.content[0] > root.geometry.viewport[0]
+                || activity.get(page, self.now).direction != [0., 0.]
+            {
+                continue;
+            }
+            let spare = limit.saturating_sub(result.optional_pixels);
+            let leaving = result.admitted.iter().any(|&j| {
+                let row = &input[j];
+                if candidates[j].coverage != Coverage::Visible
+                    || !row.retained
+                    || row.pixels <= spare
+                    || row.pixels > limit
+                {
+                    return false;
+                }
+                let Some(id) = row.owner else { return false };
+                let pane = &self.hosts[&id];
+                let g = &pane.geometry;
+                let view = self.plans[&id].required;
+                if g.parent != Some(page)
+                    || !self.single_cross_axis(&root.geometry, pane, 0)
+                    || row.rect[0] > view.left
+                    || row.rect[2] < view.right
+                {
+                    return false;
+                }
+                let motion = activity.get(id, self.now);
+                let offset = g.offset[1] - pane.content_origin[1];
+                let (distance, remaining) = if motion.direction[1] > 0. {
+                    (
+                        row.rect[3] - view.top,
+                        pane.content[1] - g.viewport[1] - offset,
+                    )
+                } else if motion.direction[1] < 0. {
+                    (view.bottom - row.rect[1], offset)
+                } else {
+                    return false;
+                };
+                distance > 0. && distance <= remaining.min(motion.speed[1] * self.policy.horizon_ms)
+            });
+            if leaving {
+                result.admitted.remove(slot);
+                result
+                    .denied
+                    .push((i, shared::DenialReason::OptionalPixels));
+                result.optional_pixels -= tile.backing_pixels;
+                result.backing_pixels -= tile.backing_pixels;
+            }
+        }
+    }
+
     // A simultaneous pan keeps normal deadline order. The phone can
     // redirect its reservation during the page velocity tail. Tablets only
     // cede another branch's return once that tail has expired.
@@ -616,13 +693,23 @@ impl PreparedTransaction {
         observation: &Candidate,
         activity: &ScrollActivityTracker,
     ) -> Option<u32> {
+        self.crossing_strip(observation, activity, false)
+            .filter(|id| self.hosts[id].geometry.parent.is_none())
+    }
+
+    fn crossing_strip(
+        &self,
+        observation: &Candidate,
+        activity: &ScrollActivityTracker,
+        trailing: bool,
+    ) -> Option<u32> {
         let child = &self.hosts[&observation.owner?];
         let g = &child.geometry;
         let page = &self.hosts[&g.parent?].geometry;
         let [x, y] = activity.get(page.id, self.now).direction;
         // Direction is local to the page. The clipped aperture is in the
         // viewport, where a reflected scroll axis reverses the approach.
-        let y = y * page.basis[3];
+        let y = y * page.basis[3] * if trailing { -1. } else { 1. };
         let cell = rect(observation.rect);
         // Use the same aperture as trajectory prediction. A scrollbar
         // clipped by an intermediate Frame can cross the page before any
@@ -631,8 +718,7 @@ impl PreparedTransaction {
         let top = g.bounds.top.max(clip.top);
         let bottom = g.bounds.bottom.min(clip.bottom);
         let visible = self.plans[&page.id].visible;
-        (page.parent.is_none()
-            && self.stationary_cross_axis(page, child, 1, activity)
+        (self.stationary_cross_axis(page, child, 1, activity)
             && !self.plans[&g.id].required.has_area()
             && x == 0.
             && bottom > top
@@ -641,6 +727,110 @@ impl PreparedTransaction {
             && cell.right > g.offset[0]
             && cell.left < g.offset[0] + g.viewport[0])
             .then_some(page.id)
+    }
+
+    // A moving pane can expose a strip and its own background on the same
+    // step. Keep one submitted strip only after the normal loans have settled.
+    fn keep_tablet_strip(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        activity: &ScrollActivityTracker,
+        budget: SurfaceBudget,
+    ) {
+        let Some((slots, pixels)) = budget.borrowing_limit else {
+            return;
+        };
+        if result.admitted.len() >= slots || result.optional_pixels <= budget.optional_pixels {
+            return;
+        }
+        let strip = |c: &Candidate, trailing| {
+            let pane = self.crossing_strip(c, activity, trailing)?;
+            let g = &self.hosts[&c.owner?].geometry;
+            let [x, y] = g.offset;
+            (c.rect[0] <= x
+                && c.rect[2] >= x + g.viewport[0]
+                && c.rect[1] <= y
+                && c.rect[3] >= y + g.viewport[1])
+                .then_some(pane)
+        };
+        for (pos, &(i, reason)) in result.denied.iter().enumerate() {
+            let next = &input[i];
+            let total = result.optional_pixels.saturating_add(next.pixels);
+            if reason != shared::DenialReason::OptionalPixels
+                || candidates[i].coverage != Coverage::MovingAhead
+                || !next.retained
+                || !next.ready
+                || next.pixels > pixels.saturating_sub(result.backing_pixels)
+                || total > budget.optional_pixels.saturating_mul(2)
+            {
+                continue;
+            }
+            let Some(id) = strip(next, false) else {
+                continue;
+            };
+            let pane = &self.hosts[&id];
+            let Some(page) = pane.geometry.parent else {
+                continue;
+            };
+            let root = &self.hosts[&page].geometry;
+            // A clipped pane can inherit a reversal rank from the outer
+            // page even when the pane cannot scroll back to that tile.
+            let visible = self.plans[&id].visible;
+            if root.parent.is_some()
+                || !self.single_cross_axis(root, pane, 0)
+                || activity.get(page, self.now).direction != [0., 0.]
+                || visible.top > pane.geometry.bounds.top
+                || visible.bottom < pane.geometry.bounds.bottom
+            {
+                continue;
+            }
+            let view = self.plans[&id].required;
+            let down = activity.get(id, self.now).direction[1] > 0.;
+            let mut pane_ahead = false;
+            let mut row_credit = 0;
+            let mut strip_credit = 0;
+            for &j in &result.admitted {
+                let c = &input[j];
+                let rank = &candidates[j];
+                // Another pane can have borrowed space on this frame. Only
+                // pair the strip with its own pane's prepared crossing.
+                if c.owner == Some(id) {
+                    if rank.coverage == Coverage::Visible && !c.retained {
+                        pane_ahead = false;
+                        break;
+                    }
+                    pane_ahead |= rank.coverage == Coverage::MovingAhead;
+                }
+                if rank.coverage != Coverage::ReversalNear
+                    || rank.distance > 0.25
+                    || !c.retained
+                    || !c.ready
+                {
+                    continue;
+                }
+                if c.owner == Some(id)
+                    && ((down && c.rect[3] <= view.top) || (!down && c.rect[1] >= view.bottom))
+                {
+                    row_credit = row_credit.max(c.pixels);
+                } else if strip(c, true) == Some(id) {
+                    strip_credit = strip_credit.max(c.pixels);
+                }
+            }
+            // Charge all prior loans too. Never remap branches or displace a winner.
+            if pane_ahead
+                && row_credit > 0
+                && strip_credit > 0
+                && total - budget.optional_pixels <= row_credit + strip_credit
+            {
+                result.denied.remove(pos);
+                result.admitted.push(i);
+                result.optional_pixels = total;
+                result.backing_pixels += next.pixels;
+                break;
+            }
+        }
     }
 
     // Keep the ordinary winners and the shared reserve for visible demand.
@@ -712,6 +902,83 @@ impl PreparedTransaction {
         None
     }
 
+    pub(crate) fn moving_shelf_lead(
+        &self,
+        owner: u32,
+        bounds: [f64; 4],
+        activity: &ScrollActivityTracker,
+    ) -> bool {
+        self.hosts
+            .get(&owner)
+            .is_some_and(|host| self.sideways_lead(host, rect(bounds), activity, false))
+    }
+
+    // An ancestor's last direction can also give a shelf cell a reverse
+    // rank. Only prefer whole columns behind the current horizontal swipe.
+    fn shelf_return(&self, input: &Candidate, activity: &ScrollActivityTracker) -> bool {
+        let Some(id) = input.owner else { return false };
+        let shelf = &self.hosts[&id];
+        let Some(page) = shelf.geometry.parent else {
+            return false;
+        };
+        let parent = &self.hosts[&page].geometry;
+        let required = self.plans[&id].required;
+        let dx = activity.recent(id, self.now, 1000. / 30.).direction[0];
+        let cell = rect(input.rect);
+        parent.parent.is_none()
+            && self.single_cross_axis(parent, shelf, 1)
+            && required.has_area()
+            && activity.get(page, self.now).direction == [0., 0.]
+            && cell.top <= shelf.content_origin[1]
+            && cell.bottom >= shelf.content_origin[1] + shelf.content[1]
+            && ((dx > 0. && cell.right <= required.left)
+                || (dx < 0. && cell.left >= required.right))
+    }
+
+    // At slow speeds the next column can be beyond the prediction horizon.
+    // Keep the ordinary grants and only start new work during actual motion.
+    fn extend_slow_shelf(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        activity: &ScrollActivityTracker,
+        available: SurfaceBudget,
+    ) {
+        if candidates
+            .iter()
+            .any(|c| c.coverage == Coverage::MovingAhead)
+            || result.admitted.iter().any(|&i| !candidates[i].ready)
+        {
+            return;
+        }
+        let next = result
+            .denied
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &(i, reason))| {
+                let c = &candidates[i];
+                let owner = input[i].owner?;
+                let host = &self.hosts[&owner];
+                let cell = rect(input[i].rect);
+                (reason == shared::DenialReason::OptionalPixels
+                    && c.coverage == Coverage::StationaryNear
+                    && (c.retained
+                        || activity.recent(owner, self.now, 1000. / 30.).direction[0] != 0.)
+                    && self.sideways_lead(host, cell, activity, false)
+                    && cell.top <= host.content_origin[1]
+                    && cell.bottom >= host.content_origin[1] + host.content[1]
+                    && !result.admitted.iter().any(|&j| {
+                        input[j].owner == Some(owner) && candidates[j].coverage != Coverage::Visible
+                    }))
+                .then_some((pos, i))
+            })
+            .min_by(|&(_, a), &(_, b)| candidates[a].distance.total_cmp(&candidates[b].distance));
+        if let Some((pos, i)) = next {
+            Self::fund_phone_cell(result, candidates, available, pos, i);
+        }
+    }
+
     // Once the nearest row or column has submitted, its next neighbor can
     // use spare pixels. A return must already have a complete image.
     fn extend_phone_run(
@@ -730,15 +997,22 @@ impl PreparedTransaction {
                     if host.geometry.parent.is_some() {
                         // Only a shelf moving on a stationary page gets extra
                         // space. During a handoff keep its ordinary slot.
-                        return c.coverage == Coverage::MovingAhead
-                            && self.sideways_lead(host, rect(input[i].rect), activity, false);
+                        return match c.coverage {
+                            Coverage::MovingAhead => {
+                                self.sideways_lead(host, rect(input[i].rect), activity, false)
+                            }
+                            _ => c.retained && c.ready && self.shelf_return(&input[i], activity),
+                        };
                     }
                     host.content[0] <= host.geometry.viewport[0]
                         && host.content[1] > host.geometry.viewport[1]
                         && activity.get(id, self.now).direction[1] != 0.
                 })
         });
-        let Some(lead) = leads.next() else { return };
+        let Some(lead) = leads.next() else {
+            self.extend_slow_shelf(result, candidates, input, activity, available);
+            return;
+        };
         let (Some(layer), Some(owner)) = (input[lead].layer_id, input[lead].owner) else {
             return;
         };
@@ -784,6 +1058,15 @@ impl PreparedTransaction {
                                 c.distance > candidates[lead].distance && c.distance <= horizon / 2.
                             }
                             Coverage::MovingAhead => c.distance <= horizon,
+                            Coverage::StationaryNear => {
+                                c.retained
+                                    && self.sideways_lead(
+                                        host,
+                                        rect(input[i].rect),
+                                        activity,
+                                        false,
+                                    )
+                            }
                             _ => c.retained && c.ready,
                         })
                     .then_some((pos, i))
@@ -795,11 +1078,17 @@ impl PreparedTransaction {
                 Self::fund_phone_cell(result, candidates, available, pos, i);
             }
         };
-        if candidates[lead].ready {
-            fund_nearest(candidates[lead].coverage);
-        }
-        if shelf {
-            fund_nearest(Coverage::ReversalNear);
+        if shelf && candidates[lead].coverage == Coverage::ReversalNear {
+            // The leading column can dip just outside the prediction horizon
+            // for a single refresh. Preserve a live lease, never start one.
+            fund_nearest(Coverage::StationaryNear);
+        } else {
+            if candidates[lead].ready {
+                fund_nearest(candidates[lead].coverage);
+            }
+            if shelf {
+                fund_nearest(Coverage::ReversalNear);
+            }
         }
     }
 
@@ -1664,14 +1953,46 @@ pub(crate) fn schedule(
         let order = priorities.get_or_insert_with(|| vec![(1, 0); candidates.len()]);
         order[index] = (0, 0);
     }
+    if let Some(p) = prepared.filter(|_| phone_headroom.is_some()) {
+        for (i, tile) in candidates.iter().enumerate() {
+            if tile.coverage == Coverage::ReversalNear
+                && tile.retained
+                && tile.ready
+                && p.shelf_return(&snapshot.candidates[i], activity)
+            {
+                let order = priorities.get_or_insert_with(|| vec![(1, 0); candidates.len()]);
+                order[i] = (0, 0);
+            }
+        }
+    }
     let mut result = if let Some(viewport) = neighbor_viewport {
-        shared::schedule_with_neighbor_lead(
+        let available = budget;
+        let mut result = shared::schedule_with_neighbor_lead(
             &candidates,
             &mut budget,
             priorities.as_deref(),
             viewport,
             sideways,
-        )
+        );
+        if let Some(plan) = prepared.filter(|_| !snapshot.idle_before_scroll && !result.overloaded)
+        {
+            plan.defer_transient_page_starts(
+                &mut result,
+                &candidates,
+                &snapshot.candidates,
+                activity,
+                available.optional_pixels,
+            );
+            plan.keep_tablet_strip(
+                &mut result,
+                &candidates,
+                &snapshot.candidates,
+                activity,
+                available,
+            );
+            budget.optional_pixels = available.optional_pixels.max(result.optional_pixels);
+        }
+        result
     } else {
         shared::schedule_surfaces_with_reserve(
             &candidates,
@@ -2199,6 +2520,253 @@ mod overlap_return_tests {
         plan.viewport = screen;
         plan.hosts = vec![host(PARENT, None, screen, y, [1376., 9000.])];
         plan
+    }
+
+    impl Sequence {
+        fn tablet_step(
+            &mut self,
+            previous: Option<&PreparedTransaction>,
+            next: PreparationSnapshot,
+        ) -> PreparedTransaction {
+            prepare(next, &mut self.activity, &mut self.latency, previous, false).unwrap()
+        }
+    }
+
+    fn tablet_pane(now: f64, page_y: f64, pane_y: f64) -> PreparationSnapshot {
+        let mut plan = tablet_view(now, page_y);
+        let top = 3051. - page_y;
+        plan.hosts.push(host(
+            SHELF,
+            Some(PARENT),
+            [176., top, 1200., top + 700.],
+            pane_y,
+            [1024., 7772.],
+        ));
+        plan
+    }
+
+    fn tablet_pane_request(p: &PreparedTransaction, row: f64) -> Snapshot {
+        let page = Candidate {
+            id: "page".into(),
+            owner: Some(PARENT),
+            rect: [0., 2048., 1024., 2560.],
+            pixels: MOBILE_TILE_PIXELS,
+            ..tile(false, false, false)
+        };
+        let mut s = request(p, page);
+        s.candidates.push(Candidate {
+            id: "pane".into(),
+            rect: [0., row, 1024., row + 512.],
+            pixels: MOBILE_TILE_PIXELS,
+            ..tile(true, true, true)
+        });
+        let r = s.resources.as_mut().unwrap();
+        r.viewport_pixels = 1376 * 946 * 4;
+        r.optional_pixel_limit = Some(crate::TABLET_PREPARATION_PIXELS);
+        s
+    }
+
+    fn tablet_strip_view(now: f64, page_y: f64, offset: f64) -> PreparationSnapshot {
+        let mut plan = tablet_pane(now, page_y, offset);
+        for (id, y) in [(3, 810.), (4, 1845.)] {
+            let top = 3051. - page_y + y - offset;
+            plan.hosts.push(host(
+                id,
+                Some(SHELF),
+                [176., top, 1200., top + 255.],
+                0.,
+                [4096., 255.],
+            ));
+        }
+        plan
+    }
+
+    fn tablet_strip_request(p: &PreparedTransaction) -> Snapshot {
+        let mut s = tablet_pane_request(p, 512.);
+        s.candidates.remove(0);
+        for y in [1024., 1536., 2048.] {
+            s.candidates.push(Candidate {
+                id: format!("pane-{y}"),
+                rect: [0., y, 1024., y + 512.],
+                pixels: MOBILE_TILE_PIXELS,
+                ..tile(true, y < 2048., y < 2048.)
+            });
+        }
+        for id in [3, 4] {
+            s.candidates.push(Candidate {
+                id: format!("shelf-{id}"),
+                owner: Some(id),
+                rect: [0., 0., 1024., 255.],
+                pixels: 1024 * 255 * 4,
+                ..tile(true, true, false)
+            });
+        }
+        s
+    }
+
+    #[test]
+    fn tablet_crossing_keeps_the_submitted_strip_and_both_return_tiles() {
+        // A 1024 × 700 pane scrolled from 1058 to 1083. The preceding shelf
+        // just left, while the next shelf is already on a prepared tile.
+        let mut seq = Sequence::default();
+        let a = seq.tablet_step(None, tablet_strip_view(0., 2931., 1058.));
+        let p = seq.tablet_step(Some(&a), tablet_strip_view(10., 2931., 1083.));
+        let strip = 1024 * 255 * 4;
+        let crossing = || tablet_strip_request(&p);
+        let mut run = |s| schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        let d = run(crossing());
+        for i in [0, 4] {
+            assert_eq!(d.ranks[i].coverage, Coverage::ReversalNear as u8);
+        }
+        for i in [3, 5] {
+            assert_eq!(d.ranks[i].coverage, Coverage::MovingAhead as u8);
+        }
+        assert_eq!(d.incoming_first_draw, Some(3));
+        assert!(d.denied.is_empty(), "{:?}", d.denied);
+        assert_eq!(d.optional_pixels, 2 * (MOBILE_TILE_PIXELS + strip));
+        assert_eq!(d.backing_pixels, 2 * MOBILE_TILE_PIXELS + d.optional_pixels);
+        assert!(d.optional_pixels <= 2 * crate::TABLET_PREPARATION_PIXELS);
+
+        let mut cold = crossing();
+        cold.candidates[5] = Candidate {
+            owner: Some(4),
+            rect: [0., 0., 1024., 255.],
+            pixels: strip,
+            ..tile(false, false, false)
+        };
+        assert_eq!(run(cold).denied, [(5, "optional-pixel-budget")]);
+        let mut tight = crossing();
+        tight.capacity = 9; // Leave four slots at the existing borrowing boundary.
+        assert_eq!(run(tight).denied, [(5, "optional-pixel-budget")]);
+        let mut busy = crossing();
+        busy.candidates[5].ready = false;
+        assert_eq!(run(busy).denied, [(5, "optional-pixel-budget")]);
+        let mut limited = crossing();
+        let r = limited.resources.as_mut().unwrap();
+        r.unreleased_pixels = shared::ResidencyPolicy::default().backing_pixels
+            - r.viewport_pixels
+            - d.backing_pixels
+            + 1;
+        assert_eq!(run(limited).denied, [(5, "optional-pixel-budget")]);
+
+        let back = seq.tablet_step(Some(&p), tablet_strip_view(20., 2931., 1058.));
+        let s = tablet_strip_request(&back);
+        let d = schedule(s, &mut seq.activity, Some(&back), false, false).unwrap();
+        assert_eq!(d.ranks[4].coverage, Coverage::Visible as u8);
+        assert_eq!(d.ranks[0].coverage, Coverage::MovingAhead as u8);
+        assert!(d.admitted.contains(&4) && d.admitted.contains(&0));
+        assert_ne!(d.incoming_first_draw, Some(3));
+    }
+
+    #[test]
+    fn tablet_crossing_needs_the_full_pane_and_its_own_forward_row() {
+        // The top of the pane sits just above the page aperture.
+        let mut seq = Sequence::default();
+        let start = seq.tablet_step(None, tablet_strip_view(0., 3052., 1058.));
+        let p = seq.tablet_step(Some(&start), tablet_strip_view(10., 3052., 1083.));
+        let s = tablet_strip_request(&p);
+        let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        assert!(d.admitted.contains(&3));
+        assert_eq!(d.denied, [(5, "optional-pixel-budget")]);
+
+        // A second pane can borrow for its own row. That loan alone must
+        // not let the first pane keep an extra shelf.
+        let paired = |now, offset| {
+            let mut plan = tablet_strip_view(now, 2931., offset);
+            plan.hosts.push(host(
+                5,
+                Some(PARENT),
+                [0., 120., 512., 820.],
+                offset,
+                [512., 7772.],
+            ));
+            plan
+        };
+        let mut seq = Sequence::default();
+        let start = seq.tablet_step(None, paired(0., 1058.));
+        let pair = seq.tablet_step(Some(&start), paired(10., 1083.));
+        let mut s = tablet_strip_request(&pair);
+        s.candidates[0].pixels = MOBILE_TILE_PIXELS / 2;
+        s.candidates[3].owner = Some(5);
+        s.candidates[3].rect[2] = 512.;
+        s.candidates[3].pixels = MOBILE_TILE_PIXELS / 2;
+        s.candidates.push(Candidate {
+            id: "other-return".into(),
+            owner: Some(5),
+            rect: [0., 512., 512., 1024.],
+            pixels: MOBILE_TILE_PIXELS / 2,
+            ..tile(true, true, true)
+        });
+        let d = schedule(s, &mut seq.activity, Some(&pair), false, false).unwrap();
+        assert!(d.admitted.contains(&3) && d.admitted.contains(&6));
+        assert_eq!(d.denied, [(5, "optional-pixel-budget")]);
+    }
+
+    #[test]
+    fn tablet_pane_crossing_leaves_room_for_the_row_it_will_release() {
+        let mut seq = Sequence::default();
+        let a = seq.tablet_step(None, tablet_pane(0., 2881., 4377.));
+        let b = seq.tablet_step(Some(&a), tablet_pane(16., 2931., 4377.));
+        let rest = seq.tablet_step(Some(&b), tablet_pane(500., 2931., 4377.));
+        let p = seq.tablet_step(Some(&rest), tablet_pane(516., 2931., 4441.));
+        let mut s = tablet_pane_request(&p, 4096.);
+        let strip = 1024 * 255 * 4;
+        s.candidates.push(Candidate {
+            id: "incoming".into(),
+            rect: [0., 5632., 1024., 5887.],
+            pixels: strip,
+            ..tile(false, false, false)
+        });
+        let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        assert_eq!(d.ranks[0].coverage, Coverage::ReversalNear as u8);
+        assert_eq!(d.admitted, [1, 2]);
+        assert_eq!(d.incoming_first_draw, Some(2));
+        assert_eq!(d.denied, [(0, "optional-pixel-budget")]);
+        assert_eq!(d.optional_pixels, strip);
+        assert_eq!(d.backing_pixels, strip + MOBILE_TILE_PIXELS);
+
+        let pause = seq.tablet_step(Some(&p), tablet_pane(900., 2931., 4441.));
+        let s = tablet_pane_request(&pause, 4096.);
+        let d = schedule(s, &mut seq.activity, Some(&pause), false, false).unwrap();
+        assert_eq!(d.admitted, [1, 0]);
+    }
+
+    #[test]
+    fn tablet_only_defers_distant_page_starts_during_a_predicted_pane_exit() {
+        for (from, to, row, mode, defer) in [
+            (4314., 4250., 4608., "reverse", true),
+            (4377., 4441., 4096., "far-forward", true),
+            (4440., 4441., 4096., "slow", false),
+            (4441., 4441., 4096., "still", false),
+            (6910., 6974., 6656., "content-end", false),
+            (4377., 4441., 4096., "page-moving", false),
+            (4377., 4441., 4096., "near", false),
+            (4377., 4441., 4096., "retained", false),
+            (4377., 4441., 4096., "displayed", false),
+            (4377., 4441., 4096., "spare", false),
+            (4377., 4441., 4096., "other-browser", false),
+        ] {
+            let mut seq = Sequence::default();
+            let y = if mode == "page-moving" { 2911. } else { 2931. };
+            let a = seq.tablet_step(None, tablet_pane(0., 2881., from));
+            let b = seq.tablet_step(Some(&a), tablet_pane(16., y, from));
+            let rest = seq.tablet_step(Some(&b), tablet_pane(500., y, from));
+            let p = seq.tablet_step(Some(&rest), tablet_pane(516., 2931., to));
+            let mut s = tablet_pane_request(&p, row);
+            match mode {
+                "near" => s.candidates[0].rect = [0., 2304., 1024., 2816.],
+                "far-forward" => s.candidates[0].rect = [0., 6656., 1024., 7168.],
+                "retained" => s.candidates[0].retained = true,
+                "displayed" => s.candidates[0].displayed = true,
+                "spare" => s.candidates[0].pixels = MOBILE_TILE_PIXELS / 2,
+                "other-browser" => s.resources.as_mut().unwrap().optional_pixel_limit = None,
+                _ => {}
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+            assert_eq!(d.ranks[1].coverage, Coverage::Visible as u8, "{mode}");
+            assert_eq!(d.admitted.contains(&0), !defer, "{mode}");
+            assert!(d.admitted.contains(&1), "{mode}");
+        }
     }
 
     fn tablet_decision(p: &PreparedTransaction, status: impl Fn(usize) -> Candidate) -> Decision {
@@ -2787,6 +3355,106 @@ mod overlap_return_tests {
             if mode == "fast" {
                 assert_eq!(d.incoming_first_draw, Some(6));
                 assert_eq!(d.optional_pixels, 3 * 410 * 568 * 9);
+            }
+        }
+    }
+
+    fn phone_shelf_view(now: f64, y: f64, x: f64) -> PreparationSnapshot {
+        let mut s = phone_view(now, y);
+        let top = 1250. - y;
+        let mut shelf = host(
+            SHELF,
+            Some(PARENT),
+            [0., top, 440., top + 568.],
+            0.,
+            [4800., 568.],
+        );
+        shelf.offset = [x, 0.];
+        shelf.observed = shelf.offset;
+        s.hosts.push(shelf);
+        s
+    }
+
+    fn phone_column(col: u32, ready: bool) -> Candidate {
+        let left = f64::from(col * 410);
+        Candidate {
+            id: format!("column-{col}"),
+            layer_id: Some(2),
+            rect: [left, 0., left + 410., 568.],
+            pixels: 410 * 568 * 9,
+            ..tile(ready, ready, false)
+        }
+    }
+
+    #[test]
+    fn slow_phone_swipe_uses_spare_room_after_ordinary_work() {
+        for (pause, ready, page_pending, pressure, expected) in [
+            (0., false, false, false, true),
+            (0., true, false, false, true),
+            (0., false, true, false, false),
+            (0., false, false, true, false),
+            (64., false, false, false, false),
+            (64., true, false, false, true),
+        ] {
+            let mut seq = Sequence::default();
+            let start = seq.step(None, phone_shelf_view(0., 1150., 974.));
+            let mut p = seq.step(Some(&start), phone_shelf_view(16., 1150., 980.));
+            if pause > 0. {
+                p = seq.step(Some(&p), phone_shelf_view(16. + pause, 1150., 980.));
+            }
+            let mut s = phone_rows(&p, 2..=4);
+            s.candidates[2].ready = !page_pending;
+            s.resources.as_mut().unwrap().unreleased_pixels = u64::from(pressure);
+            s.candidates
+                .extend((2..=5).map(|col| phone_column(col, col < 4 || ready)));
+            let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+            assert_eq!(d.ranks[5].coverage, Coverage::StationaryNear as u8);
+            assert!(d.admitted.contains(&2));
+            assert_eq!(
+                d.admitted.contains(&5),
+                expected,
+                "pause={pause} ready={ready} page_pending={page_pending} pressure={pressure}"
+            );
+            assert!(!d.admitted.contains(&6));
+            assert_eq!(d.incoming_first_draw == Some(5), expected && !ready);
+        }
+    }
+
+    #[test]
+    fn active_phone_shelf_keeps_both_neighbors_across_a_prediction_dip() {
+        let mut seq = Sequence::default();
+        let start = seq.step(None, phone_shelf_view(0., 1100., 942.));
+        let page = seq.step(Some(&start), phone_shelf_view(16., 1150., 942.));
+        let mut p = seq.step(Some(&page), phone_shelf_view(320., 1150., 942.));
+
+        // A slower sample puts the next column just beyond the 250 ms
+        // horizon. The closer page return should win only when the page moves.
+        for (now, y, x, expected) in [
+            (336., 1150., 974., Coverage::MovingAhead),
+            (352., 1150., 980., Coverage::StationaryNear),
+            (368., 1160., 980., Coverage::StationaryNear),
+        ] {
+            p = seq.step(Some(&p), phone_shelf_view(now, y, x));
+            for page_ready in [true, false] {
+                let mut s = phone_rows(&p, 1..=3);
+                s.candidates[0].retained = page_ready;
+                s.candidates[0].ready = page_ready;
+                s.candidates
+                    .extend((1..=4).map(|col| phone_column(col, true)));
+                let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+                assert_eq!(d.ranks[0].coverage, Coverage::ReversalNear as u8);
+                assert_eq!(d.ranks[3].coverage, Coverage::ReversalNear as u8);
+                assert!(d.ranks[0].distance < d.ranks[3].distance);
+                assert_eq!(d.ranks[6].coverage, expected as u8);
+                let page_moving = y != 1150.;
+                assert_eq!(
+                    p.moving_shelf_lead(SHELF, phone_column(4, false).rect, &seq.activity),
+                    !page_moving
+                );
+                assert!(!p.moving_shelf_lead(SHELF, phone_column(1, true).rect, &seq.activity));
+                assert_eq!(d.admitted.contains(&0), page_moving, "{now}");
+                assert_eq!(d.admitted.contains(&3), !page_moving, "{now}");
+                assert_eq!(d.admitted.contains(&6), !page_moving, "{now}");
             }
         }
     }
