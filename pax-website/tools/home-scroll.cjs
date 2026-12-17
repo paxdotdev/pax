@@ -17,6 +17,14 @@ function scrollOptions(args) {
     return options;
 }
 
+function referenceCandidates(samples) {
+    // Keep the centerline probe's one-pixel tolerance for reference seeks.
+    // Fractional edges at the page end still count in the area report.
+    const size = s => Math.max(0, ...s.gaps.map(([a, b]) => b - a));
+    return samples.filter(s => s.gaps.length || s.missingFraction * s.height > 1)
+        .sort((a, b) => size(b) - size(a) || b.missingFraction - a.missingFraction);
+}
+
 async function run([url, dir, ...args]) {
     if (!url || !dir) throw Error('Expected a website URL and a new output directory');
     const options = scrollOptions(args);
@@ -65,9 +73,7 @@ async function run([url, dir, ...args]) {
         // Seek only after the cold pass. Pair by the compositor's own scroll
         // offset, never by assuming a captured image for every callback.
         const seen = [];
-        const size = s => Math.max(0, ...s.gaps.map(([a, b]) => b - a));
-        const candidates = result.samples.filter(s => s.gaps.length).sort((a, b) => size(b) - size(a));
-        for (const sample of candidates) {
+        for (const sample of referenceCandidates(result.samples)) {
             const frame = result.frames.filter(f => Math.abs(f.ms - sample.sampledMs) < 80 && Math.abs(f.y - sample.y) < 2)
                 .sort((a, b) => Math.abs(a.ms - sample.sampledMs) - Math.abs(b.ms - sample.sampledMs))[0];
             const nearby = seen.filter(s => s.phase === sample.phase);
@@ -92,5 +98,5 @@ async function run([url, dir, ...args]) {
     }
 }
 
-module.exports = {scrollOptions};
+module.exports = {scrollOptions, referenceCandidates};
 if (require.main === module) run(process.argv.slice(2)).catch(e => { console.error(e); process.exitCode = 1; });

@@ -23,6 +23,7 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
     const layer = first.dataset.layerId;
     const selector = ':scope > canvas[data-pax-displayed-tile][data-layer-id="' + layer + '"]';
     const samples = [];
+    const views = [];
     const start = await frame();
     const height = innerHeight;
     async function leg(phase, ms, target) {
@@ -40,7 +41,8 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
             const tiles = [];
             for (const canvas of host.querySelectorAll(selector)) {
                 const r = canvas.getBoundingClientRect();
-                if (r.left >= innerWidth || r.right <= 0 || r.bottom <= 0 ||
+                if (r.left >= r.right || r.top >= r.bottom ||
+                    r.left >= innerWidth || r.right <= 0 || r.bottom <= 0 ||
                     r.top >= innerHeight || canvas.width < 2 || canvas.height < 2) continue;
                 const style = getComputedStyle(canvas);
                 if (style.visibility === 'visible' && style.opacity !== '0') tiles.push(r);
@@ -62,6 +64,7 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
             samples.push({phase, ms: now - start, sampledMs: performance.now() - start, y, end, height: innerHeight,
                 gaps: intervals(true), fullWidth: intervals(false),
                 approvedY: Number(host.dataset.approvedScrollY)});
+            views.push({tiles, width: innerWidth});
             if (smooth) {
                 const previous = samples.at(-2);
                 const sample = samples.at(-1);
@@ -120,6 +123,30 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
     } finally {
         recording = capture?.stop();
     }
+    // Score the captured rectangles after the gesture. A tile can cover
+    // the centerline while a side column is missing. Merge replacements
+    // in top-to-bottom order between each pair of horizontal edges.
+    for (const [i, {tiles, width}] of views.entries()) {
+        const {height} = samples[i];
+        const edges = new Set([0, width]);
+        for (const r of tiles) {
+            edges.add(Math.max(0, r.left));
+            edges.add(Math.min(width, r.right));
+        }
+        const xs = [...edges].sort((a, b) => a - b);
+        let missing = 0;
+        for (let j = 1; j < xs.length; j++) {
+            const x = xs[j - 1], dx = xs[j] - x;
+            let bottom = 0;
+            for (const r of tiles) {
+                if (r.left > x || r.right <= x) continue;
+                missing += dx * Math.max(0, r.top - bottom);
+                bottom = Math.max(bottom, Math.min(height, r.bottom));
+            }
+            missing += dx * (height - bottom);
+        }
+        samples[i].missingFraction = missing / (width * height);
+    }
     const summary = {};
     for (const phase of new Set(samples.map(s => s.phase))) {
         const rows = samples.filter(s => s.phase === phase);
@@ -128,17 +155,19 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
         // Integrate the fraction missing over distance so extra callbacks
         // near rest don't dilute a gap during the fastest part of a flick.
         const missing = rows.map(s => s.fullWidth.reduce((sum, [a, b]) => sum + b - a, 0) / s.height);
-        let distance = 0, uncoveredDistance = 0;
+        let distance = 0, uncoveredDistance = 0, missingAreaDistance = 0;
         for (let i = 1; i < rows.length; i++) {
             const step = Math.abs(rows[i].y - rows[i - 1].y);
             distance += step;
             uncoveredDistance += step * (missing[i - 1] + missing[i]) / 2;
+            missingAreaDistance += step * (rows[i - 1].missingFraction + rows[i].missingFraction) / 2;
         }
         summary[phase] = {
             durationMs: rows.at(-1).sampledMs - rows[0].sampledMs,
             callbacks: rows.length, maxIntervalMs: Math.max(0, ...intervals),
             emptyViewportSamples: missing.filter(m => m >= 1).length,
             fullWidthMissingFraction: distance ? uncoveredDistance / distance : null,
+            missingFraction: distance ? missingAreaDistance / distance : null,
             uncovered: gaps.length, maxGapPx: Math.max(0, ...gaps.flatMap(s => s.gaps.map(([a, b]) => b - a))),
             maxFullWidthPx: Math.max(0, ...gaps.flatMap(s => s.fullWidth.map(([a, b]) => b - a))),
             lastY: rows.at(-1).y,
