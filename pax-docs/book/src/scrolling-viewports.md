@@ -879,11 +879,13 @@ allowance. The visible tiles must already be installed. A pause can
 preserve a nearby tile still waiting for its first draw. Fast motion can
 expose a tile before it is ready.
 
-When a vertical pane is fully visible from top to bottom and preparing
-its next row, Pax can also keep one incoming horizontal shelf tile
-whose drawing has already been submitted. It must span the shelf
-viewport, fit within the same allowance and leave both the outgoing
-shelf and pane row available for an immediate reversal.
+When a vertical pane is fully visible from top to bottom, Pax can also
+keep one incoming horizontal shelf tile whose drawing has already been
+submitted. This can happen while the pane prepares its next row or
+when a visible row already has the background behind the incoming shelf.
+The tile must span the shelf viewport, fit within the same allowance
+and leave both the outgoing shelf and pane row available for an
+immediate reversal.
 
 When a shelf scrolls out of view on desktop Chrome with WebGPU, spare
 capacity can keep its last exposed strip for up to 250 ms. This only
@@ -1052,9 +1054,11 @@ draw take priority. Setup that has to wait for the GPU yields the turn.
 
 On iPhone Safari, a first draw can use up the remaining drawing time.
 If it completes the visible set, Pax can submit that frame
-for display before starting optional work. An approaching tile can also
-finish drawing just before it enters view. If that tile still needs its
-first publication, Pax can check the completed frame again before drawing
+for display before starting optional work.
+
+On iPhone and iPad Safari with WebGPU, a tile can finish drawing just
+before it enters view. If its snapshot is ready to appear for the first
+time, Pax can check whether the whole frame is ready before drawing
 another offscreen tile. When the frame appears immediately, the next
 tile can use the time left in the same refresh.
 

@@ -2680,7 +2680,11 @@ impl<'w> WgpuRenderer<'w> {
 
     /// Removes the drawing and every detached capture's reference to this ID.
     pub fn remove_node(&mut self, node_id: u32) -> bool {
-        self.remove_retained_node(node_id, true)
+        #[cfg(not(feature = "shaders"))]
+        let dirty_output = true;
+        #[cfg(feature = "shaders")]
+        let dirty_output = self.scene_dirty || !self.culled_leaf_effect(node_id);
+        self.remove_retained_node(node_id, dirty_output)
     }
 
     fn remove_retained_node(&mut self, node_id: u32, dirty_output: bool) -> bool {

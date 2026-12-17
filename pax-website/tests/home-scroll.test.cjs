@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const vm = require('node:vm');
 const homeScroll = require('../tools/home-scroll.js');
-const {scrollOptions} = require('../tools/home-scroll.cjs');
+const {scrollOptions, referenceCandidates} = require('../tools/home-scroll.cjs');
 
 // A 100px viewport over six 100px tiles. Exercise the same self-contained
 // function passed to Playwright or Safari, including a changing document end.
@@ -225,6 +225,50 @@ test('a narrow visible tile rules out full-width gaps but not center gaps', asyn
     assert.ok(summary.first.maxGapPx > 90);
     assert.equal(summary.first.maxFullWidthPx, 0);
     assert.equal(summary.first.fullWidthMissingFraction, 0);
+    assert.ok(summary.first.missingFraction > 0);
+});
+
+test('a missing side column counts once across overlapping and clipped fronts', async () => {
+    const {probe, tiles} = fixture();
+    const rects = [
+        [-10, -20, 75, 120],
+        [65, 0, 115, 30],
+        [65, 20, 115, 40],
+        [65, 80, 115, 120],
+    ];
+    tiles.splice(rects.length);
+    for (const [i, [left, top, right, bottom]] of rects.entries()) {
+        tiles[i].getBoundingClientRect = () => ({left, top, right, bottom});
+    }
+    const {summary, samples} = await probe({reverse: true});
+    // Only the rightmost 25 px between y=40 and y=80 are missing.
+    assert.ok(samples.every(s => s.missingFraction === 0.1));
+    for (const phase of ['first', 'return']) {
+        assert.equal(summary[phase].uncovered, 0);
+        assert.equal(summary[phase].fullWidthMissingFraction, 0);
+        assert.ok(Math.abs(summary[phase].missingFraction - 0.1) < 1e-9);
+    }
+    assert.equal(summary.bottom.missingFraction, null);
+});
+
+test('reference seeks include side gaps without chasing subpixel page edges', () => {
+    const side = {gaps: [], height: 796, missingFraction: 0.25};
+    const rounding = {...side, missingFraction: 0.375 / 796};
+    const center = {...side, gaps: [[25, 28]], missingFraction: 0.001};
+    assert.deepEqual(referenceCandidates([side, rounding, center]), [center, side]);
+});
+
+test('partial gaps are weighted by travel, ignoring extra callbacks at rest', async () => {
+    const {probe, env, tiles} = fixture();
+    tiles.splice(1);
+    tiles[0].getBoundingClientRect = () => ({
+        left: 0, top: 0, right: env.scrollY === 25 ? 60 : 100, bottom: 100,
+    });
+    const positions = [0, 25, 25, 25, 50, 100];
+    env.scrollTo = () => { env.scrollY = positions.shift() ?? 100; };
+    const {summary} = await probe({duration: 80, settle: 10});
+    // A 40% gap at y=25 contributes half of each adjacent 25px step.
+    assert.equal(summary.first.missingFraction, 0.1);
 });
 
 test('empty viewports are measured over travel separately from settling and callbacks', async () => {
@@ -234,6 +278,7 @@ test('empty viewports are measured over travel separately from settling and call
     for (const phase of ['first', 'return']) {
         assert.equal(summary[phase].emptyViewportSamples, summary[phase].callbacks);
         assert.equal(summary[phase].fullWidthMissingFraction, 1);
+        assert.equal(summary[phase].missingFraction, 1);
     }
     assert.equal(summary.top.fullWidthMissingFraction, null);
     assert.ok(samples.every(s => s.sampledMs === s.ms + 3));

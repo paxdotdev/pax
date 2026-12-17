@@ -261,7 +261,7 @@ impl BrowserSurfacePolicy {
         !self.use_cpu_fallback
             && (self.desktop_chrome
                 || (gpu_copy && self.desktop_firefox)
-                || (!gpu_copy && promoted_bitmap && self.iphone_safari))
+                || (!gpu_copy && promoted_bitmap && (self.iphone_safari || self.ipad_safari)))
     }
 
     // The DOM tracks inherited affine scroll offsets and stacks isolated
@@ -417,18 +417,28 @@ mod tests {
             let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
             assert_eq!(browser.prefer_hover_dwell(), dwell, "{ua}");
             assert_eq!(browser.iphone_safari_webgpu(), reserve, "{ua}");
-            if touch > 0 {
-                assert_eq!(
-                    browser.allow_publication_boundary(false, true),
-                    reserve,
-                    "{ua}"
-                );
-                assert!(!browser.allow_publication_boundary(false, false));
-                assert!(!browser.allow_publication_boundary(true, true));
-            }
             browser.select_cpu(true);
             assert!(!browser.prefer_hover_dwell());
             assert!(!browser.iphone_safari_webgpu());
+        }
+    }
+
+    #[test]
+    fn mobile_safari_checks_first_publication_only_for_a_promoted_canvas_snapshot() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, eligible) in [
+            (safari, 0, false),
+            (safari, 5, true),
+            ("Mozilla/5.0 (iPad) AppleWebKit/605.1.15 Version/26.6 Mobile/15E148 Safari/605.1.15", 5, true),
+            (IOS_SAFARI_USER_AGENT, 5, true),
+            ("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148", 5, false),
+            ("Mozilla/5.0 (Android; Mobile) Firefox/161.0", 5, false),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.allow_publication_boundary(false, true), eligible, "{ua}");
+            assert!(!browser.allow_publication_boundary(false, false));
+            assert!(!browser.allow_publication_boundary(true, true));
+            browser.select_cpu(true);
             assert!(!browser.allow_publication_boundary(false, true));
         }
     }

@@ -1109,12 +1109,27 @@ vertical centerline. `maxFullWidthPx` measures the largest gap spanning the
 whole viewport width. `emptyViewportSamples` counts observations with no
 main tile in view. `fullWidthMissingFraction` averages the fraction of viewport
 height missing across the full width, weighted by scroll distance between
-samples. It is `null` without movement. Both `ms` (animation frame timestamp)
-and `sampledMs` (DOM observation time) are relative to `startTime`. Use the
-latter to compare a sample with a tile submission or publication in a trace.
+samples.
+
+Use `missingFraction` to compare layouts with different tile widths. Each
+sample measures the fraction of the viewport outside all displayed main-layer
+canvas rectangles, counting overlapping tiles once. For example, if the right
+quarter alone is missing, `missingFraction` is 0.25 even though the centerline
+and full-width checks both report no gap. Each phase weights this area by
+distance traveled. Both phase fractions are `null` without movement. With
+`--capture`, the runner looks for settled references for centerline gaps
+first, then for side gaps larger in area than a one-CSS-pixel row across
+the viewport. The report still includes smaller gaps.
+
+Both `ms` (animation frame timestamp) and `sampledMs` (DOM observation
+time) are relative to `startTime`. Use the latter to compare a sample with
+a tile submission or publication in a trace.
 Subtract `trace.metadata.timeOrigin` from `report.startTime + sample.sampledMs`
 to get the time on the trace clock. Check `traceComplete` before matching
-events. A submission alone does not establish that a tile reached the screen.
+events. To check whether a tile was ready when the engine first needed it,
+use the matching scroller's `scroll-sample` event at the entering offset.
+The DOM observation can come one callback later. A submission alone does
+not establish that a tile reached the screen.
 
 With a complete trace, each sample reports `sincePublicationMs`, the time
 since the last recorded Pax publication, or `null` before the first one.

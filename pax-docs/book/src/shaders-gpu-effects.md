@@ -768,6 +768,10 @@ stay outside a tile’s sampling area, resizing the effect or changing its
 opacity can skip that tile’s redraw. The same applies to changes in the
 opacity, lighting and depth order of its private children.
 Pax keeps those changes for when the effect comes back into view.
+Removing a standalone effect with no children can also skip a redraw on
+tiles where it was already invisible. Tiles that showed the effect still
+redraw to clear it. A mask or stencil can require a redraw to release its
+GPU resources.
 
 When an enclosing group has zero opacity, WGPU can also skip a standalone
 effect’s shader passes and private source capture. Its first visible frame

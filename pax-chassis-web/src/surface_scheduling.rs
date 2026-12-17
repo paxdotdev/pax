@@ -696,6 +696,7 @@ impl PreparedTransaction {
         activity: &ScrollActivityTracker,
     ) -> Option<u32> {
         self.crossing_strip(observation, activity, false)
+            .map(|(id, _)| id)
             .filter(|id| self.hosts[id].geometry.parent.is_none())
     }
 
@@ -704,7 +705,7 @@ impl PreparedTransaction {
         observation: &Candidate,
         activity: &ScrollActivityTracker,
         trailing: bool,
-    ) -> Option<u32> {
+    ) -> Option<(u32, CoverageRect)> {
         let child = &self.hosts[&observation.owner?];
         let g = &child.geometry;
         let page = &self.hosts[&g.parent?].geometry;
@@ -728,7 +729,15 @@ impl PreparedTransaction {
             && ((y > 0. && top >= visible.bottom) || (y < 0. && bottom <= visible.top))
             && cell.right > g.offset[0]
             && cell.left < g.offset[0] + g.viewport[0])
-            .then_some(page.id)
+            .then_some((
+                page.id,
+                CoverageRect {
+                    left: g.bounds.left.max(clip.left),
+                    top,
+                    right: g.bounds.right.min(clip.right),
+                    bottom,
+                },
+            ))
     }
 
     // A moving pane can expose a strip and its own background on the same
@@ -744,18 +753,19 @@ impl PreparedTransaction {
         let Some((slots, pixels)) = budget.borrowing_limit else {
             return;
         };
-        if result.admitted.len() >= slots || result.optional_pixels <= budget.optional_pixels {
+        if result.admitted.len() >= slots {
             return;
         }
+        let borrowed = result.optional_pixels > budget.optional_pixels;
         let strip = |c: &Candidate, trailing| {
-            let pane = self.crossing_strip(c, activity, trailing)?;
+            let crossing = self.crossing_strip(c, activity, trailing)?;
             let g = &self.hosts[&c.owner?].geometry;
             let [x, y] = g.offset;
             (c.rect[0] <= x
                 && c.rect[2] >= x + g.viewport[0]
                 && c.rect[1] <= y
                 && c.rect[3] >= y + g.viewport[1])
-                .then_some(pane)
+                .then_some(crossing)
         };
         for (pos, &(i, reason)) in result.denied.iter().enumerate() {
             let next = &input[i];
@@ -769,7 +779,7 @@ impl PreparedTransaction {
             {
                 continue;
             }
-            let Some(id) = strip(next, false) else {
+            let Some((id, aperture)) = strip(next, false) else {
                 continue;
             };
             let pane = &self.hosts[&id];
@@ -790,7 +800,7 @@ impl PreparedTransaction {
             }
             let view = self.plans[&id].required;
             let down = activity.get(id, self.now).direction[1] > 0.;
-            let mut pane_ahead = false;
+            let mut paired_row = false;
             let mut row_credit = 0;
             let mut strip_credit = 0;
             for &j in &result.admitted {
@@ -800,10 +810,17 @@ impl PreparedTransaction {
                 // pair the strip with its own pane's prepared crossing.
                 if c.owner == Some(id) {
                     if rank.coverage == Coverage::Visible && !c.retained {
-                        pane_ahead = false;
+                        paired_row = false;
                         break;
                     }
-                    pane_ahead |= rank.coverage == Coverage::MovingAhead;
+                    // The row under the entering shelf can still be visible.
+                    // In that case keep the strip only without another loan.
+                    paired_row |= rank.coverage == Coverage::MovingAhead
+                        || (!borrowed
+                            && rank.coverage == Coverage::Visible
+                            && c.ready
+                            && shared::project_surface(rect(c.rect), &pane.geometry)
+                                .intersects(aperture));
                 }
                 if rank.coverage != Coverage::ReversalNear
                     || rank.distance > 0.25
@@ -816,15 +833,16 @@ impl PreparedTransaction {
                     && ((down && c.rect[3] <= view.top) || (!down && c.rect[1] >= view.bottom))
                 {
                     row_credit = row_credit.max(c.pixels);
-                } else if strip(c, true) == Some(id) {
+                } else if strip(c, true).is_some_and(|(owner, _)| owner == id) {
                     strip_credit = strip_credit.max(c.pixels);
                 }
             }
-            // Charge all prior loans too. Never remap branches or displace a winner.
-            if pane_ahead
-                && row_credit > 0
+            // The departing strip can cover the first loan by itself.
+            // Extending a loan also needs a retained row in this pane.
+            if paired_row
+                && (!borrowed || row_credit > 0)
                 && strip_credit > 0
-                && total - budget.optional_pixels <= row_credit + strip_credit
+                && total.saturating_sub(budget.optional_pixels) <= row_credit + strip_credit
             {
                 result.denied.remove(pos);
                 result.admitted.push(i);
@@ -2671,8 +2689,12 @@ mod overlap_return_tests {
     }
 
     fn tablet_strip_view(now: f64, page_y: f64, offset: f64) -> PreparationSnapshot {
+        tablet_strips(now, page_y, offset, [810., 1845.])
+    }
+
+    fn tablet_strips(now: f64, page_y: f64, offset: f64, tops: [f64; 2]) -> PreparationSnapshot {
         let mut plan = tablet_pane(now, page_y, offset);
-        for (id, y) in [(3, 810.), (4, 1845.)] {
+        for (id, y) in [(3, tops[0]), (4, tops[1])] {
             let top = 3051. - page_y + y - offset;
             plan.hosts.push(host(
                 id,
@@ -2760,6 +2782,99 @@ mod overlap_return_tests {
         assert_eq!(d.ranks[0].coverage, Coverage::MovingAhead as u8);
         assert!(d.admitted.contains(&4) && d.admitted.contains(&0));
         assert_ne!(d.incoming_first_draw, Some(3));
+    }
+
+    fn tablet_return_request(p: &PreparedTransaction) -> Snapshot {
+        let mut s = tablet_strip_request(p);
+        s.candidates.remove(3);
+        for (c, top) in s.candidates.iter_mut().zip([4608., 5120., 5632.]) {
+            c.rect = [0., top, 1024., top + 512.];
+        }
+        s
+    }
+
+    #[test]
+    fn tablet_crossing_can_use_the_departing_strip_alone() {
+        // Only the shelf has left the pane. Both background rows are
+        // still visible, so neither counts against the optional allowance.
+        let mut seq = Sequence::default();
+        let frame = |t, y| tablet_strips(t, 2931., y, [4605., 5985.]);
+        let mut p = seq.tablet_step(None, frame(0., 5270.));
+        for (t, y) in [(17., 5246.), (40., 5210.), (60., 5181.)] {
+            p = seq.tablet_step(Some(&p), frame(t, y));
+        }
+        let mut s = tablet_return_request(&p);
+        s.candidates[0].retained = false;
+        s.candidates[0].ready = false;
+        s.candidates[0].displayed = false;
+        let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        assert_eq!(d.ranks[4].coverage, Coverage::ReversalNear as u8);
+        assert_eq!(d.ranks[3].coverage, Coverage::MovingAhead as u8);
+        assert!(d.denied.is_empty(), "{:?}", d.denied);
+        assert_eq!(d.incoming_first_draw, Some(0));
+        assert_eq!(d.optional_pixels, MOBILE_TILE_PIXELS + 2 * 1024 * 255 * 4);
+    }
+
+    #[test]
+    fn tablet_keeps_a_submitted_strip_when_its_background_row_is_already_visible() {
+        // Scrolling back past a shelf ending at 4860, the pane row under
+        // that edge is still visible. Both trailing tiles have just left.
+        let frame = |time, offset| tablet_strips(time, 2931., offset, [4605., 5640.]);
+        let mut seq = Sequence::default();
+        let a = seq.tablet_step(None, frame(0., 4942.));
+        let p = seq.tablet_step(Some(&a), frame(17., 4925.));
+        let strip = 1024 * 255 * 4;
+        let crossing = tablet_return_request;
+        let mut run = |s| schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        let d = run(crossing(&p));
+        assert_eq!(d.ranks[0].coverage, Coverage::Visible as u8);
+        assert_eq!(d.ranks[3].coverage, Coverage::MovingAhead as u8);
+        for i in [2, 4] {
+            assert_eq!(d.ranks[i].coverage, Coverage::ReversalNear as u8);
+        }
+        assert!(d.denied.is_empty(), "{:?}", d.denied);
+        assert_eq!(d.incoming_first_draw, None);
+        assert_eq!(d.optional_pixels, MOBILE_TILE_PIXELS + 2 * strip);
+        assert_eq!(d.backing_pixels, 3 * MOBILE_TILE_PIXELS + 2 * strip);
+
+        let mut busy = crossing(&p);
+        busy.candidates[0].ready = false;
+        assert_eq!(run(busy).denied, [(3, "optional-pixel-budget")]);
+        let mut separate = crossing(&p);
+        separate.candidates[0].rect[1] = 4860.;
+        assert_eq!(run(separate).denied, [(3, "optional-pixel-budget")]);
+
+        let reverse = seq.tablet_step(Some(&p), frame(34., 4942.));
+        let d = schedule(
+            crossing(&reverse),
+            &mut seq.activity,
+            Some(&reverse),
+            false,
+            false,
+        )
+        .unwrap();
+        for i in [2, 4] {
+            assert_eq!(d.ranks[i].coverage, Coverage::Visible as u8);
+            assert!(d.admitted.contains(&i));
+        }
+
+        // The last ten pixels of the shelf are outside its enclosing Frame.
+        let mut seq = Sequence::default();
+        let clipped = |time, offset| {
+            let mut v = frame(time, offset);
+            let shelf = v.hosts.iter_mut().find(|h| h.id == 3).unwrap();
+            let mut clip = shelf.bounds;
+            clip[3] -= 10.;
+            shelf.intermediate_clip = Some(clip);
+            v
+        };
+        let a = seq.tablet_step(None, clipped(0., 4942.));
+        let p = seq.tablet_step(Some(&a), clipped(17., 4925.));
+        let mut s = crossing(&p);
+        s.candidates[0].rect[1] = 4850.;
+        let d = schedule(s, &mut seq.activity, Some(&p), false, false).unwrap();
+        assert_eq!(d.ranks[3].coverage, Coverage::MovingAhead as u8);
+        assert_eq!(d.denied, [(3, "optional-pixel-budget")]);
     }
 
     #[test]

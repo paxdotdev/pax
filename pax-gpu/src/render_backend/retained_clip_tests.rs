@@ -6091,6 +6091,108 @@ fn empty_stencil_changes_follow_the_tiles_its_draws_can_reach() {
 #[cfg(feature = "shaders")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn removing_a_culled_leaf_effect_preserves_visible_damage_and_reentry() {
+    use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
+    static PROGRAM: ShaderProgram = ShaderProgram {
+        label: "solid red",
+        passes: &[ShaderPass {
+            label: "solid red",
+            source: "fn effect(p: vec2<f32>) -> vec4<f32> { return sample_input0(p); }",
+            parameters: &[],
+            inputs: [ShaderInput::SolidColor([255, 0, 0, 255]); 2],
+            downsample: 1,
+        }],
+    };
+    let effect = ShaderEffect {
+        program: &PROGRAM,
+        parameters: vec![vec![]],
+        lighting: None,
+        outset: 0.,
+    };
+    let (_layer, mut renderer, device) = retained_update_renderer(false);
+    let paint = |renderer: &mut WgpuRenderer, x, children: &[u32]| {
+        renderer.begin_shader_effect(
+            1,
+            2,
+            &effect,
+            Transform2D::translation(x, 0.),
+            (16., 16.),
+            &[],
+            children,
+        );
+        renderer.end_shader_effect();
+    };
+    let check = |renderer: &mut WgpuRenderer, frame, color| {
+        renderer.request_screenshot_capture(frame);
+        renderer.flush();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        assert_pixel(
+            &renderer.take_screenshot_capture(frame).unwrap(),
+            4,
+            4,
+            color,
+        );
+    };
+
+    paint(&mut renderer, -128., &[]);
+    submit_changed_scene(&mut renderer);
+    assert!(renderer.remove_node(1));
+    renderer.flush_deferred();
+    assert!(renderer.take_pending_command_buffers().is_empty());
+    assert!(!renderer.remove_node(1));
+
+    // Reusing the ID must show current pixels. Removing those pixels must clear them.
+    paint(&mut renderer, 0., &[]);
+    submit_changed_scene(&mut renderer);
+    check(&mut renderer, 0, [255, 0, 0, 255]);
+    assert!(renderer.remove_node(1));
+    submit_changed_scene(&mut renderer);
+    check(&mut renderer, 1, [0; 4]);
+
+    // An unrelated edit still has to reach the screen.
+    paint(&mut renderer, -128., &[]);
+    renderer.begin_node(2, 1, 0);
+    renderer.fill_path(
+        rect(0., 0., 12., 12.),
+        Fill::Solid(Color::rgba(0., 1., 0., 1.)),
+    );
+    renderer.end_node(2);
+    assert!(renderer.remove_node(1));
+    submit_changed_scene(&mut renderer);
+    check(&mut renderer, 2, [0, 255, 0, 255]);
+
+    // A solid-only effect can own a child even though it never samples it.
+    paint(&mut renderer, -128., &[2]);
+    submit_changed_scene(&mut renderer);
+    check(&mut renderer, 3, [0; 4]);
+    assert!(renderer.remove_node(1));
+    submit_changed_scene(&mut renderer);
+    check(&mut renderer, 4, [0, 255, 0, 255]);
+
+    // Even a culled receiver can be the last reference to a mask texture.
+    renderer.begin_node(9, 5, 0);
+    renderer.save();
+    renderer.begin_alpha_source(Transform2D::identity(), 0.);
+    renderer.begin_node(8, 1, 0);
+    renderer.fill_path(
+        rect(0., 0., 16., 16.),
+        Fill::Solid(Color::rgba(1., 1., 1., 1.)),
+    );
+    renderer.end_node(8);
+    renderer.end_alpha_source();
+    renderer.end_node(9);
+    paint(&mut renderer, -128., &[]);
+    renderer.restore();
+    submit_changed_scene(&mut renderer);
+    assert_eq!(renderer.alpha_source_resource_counts(), (1, 1, 1));
+    assert!(renderer.remove_node(1));
+    renderer.flush();
+    assert_eq!(renderer.alpha_source_resource_counts(), (0, 0, 0));
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn retiring_effects_keeps_encoded_passes_and_cached_composites_alive() {
     use pax_runtime_api::{ShaderEffect, ShaderInput, ShaderPass, ShaderProgram};
     const PASS: ShaderPass = ShaderPass {

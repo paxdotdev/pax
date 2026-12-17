@@ -362,6 +362,29 @@ impl WgpuRenderer<'_> {
         local && self.pending_repaint()
     }
 
+    // The last flush excluded this output from the tile. Removing a filter
+    // with children can expose them as ordinary draws, even for a program
+    // that samples only solid colors. A final mask or stencil receiver
+    // also needs a flush to release the clip's GPU resources.
+    pub(super) fn culled_leaf_effect(&self, id: u32) -> bool {
+        let Some(RetainedNode::Effect(node)) = self.scene.get(&id) else {
+            return false;
+        };
+        !node.visible
+            && node
+                .clip_stack
+                .iter()
+                .all(|clip| matches!(clip, ClipReference::Scissor(_)))
+            && self
+                .effect_captures
+                .get(&id)
+                .is_some_and(|capture| capture.children.is_empty() && !capture.shared_sources)
+            && !self.effect_nodes.contains_key(&id)
+            && !self.clip_owner_keys.contains_key(&id)
+            && !self.source_captures.contains_key(&id)
+            && !self.sampled_outside_viewport(id)
+    }
+
     fn has_zero_opacity_scope(&self, id: u32) -> bool {
         self.opacity_scopes
             .get(&id)
