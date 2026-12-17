@@ -1,8 +1,17 @@
 // This function is also injected as-is into a Safari WebDriver session.
 // Keep DOM reads together, before the next scroll request.
-async function homeScroll({duration = 1200, settle = 650, reverse = false, manual = false, trace = false,
+async function homeScroll({smoothSteps, duration, settle, reverse = false, manual = false, trace = false,
     shouldStop = () => false} = {}) {
-    if (![duration, settle].every(ms => Number.isFinite(ms) && ms > 0)) throw Error('Invalid timing');
+    const smooth = smoothSteps !== undefined;
+    if (smooth && (!Number.isInteger(smoothSteps) || smoothSteps < 1 || smoothSteps > 7)) {
+        throw Error('Expected smoothSteps to be an integer from 1 to 7');
+    }
+    if (smooth && (manual || duration !== undefined)) throw Error('Smooth scrolling owns the travel timing');
+    if (duration === undefined) duration = smooth ? null : 1200;
+    const topSettle = settle === undefined ? (smooth ? 400 : 650) : settle;
+    if (settle === undefined) settle = smooth ? 1 : 650;
+    const validMs = ms => Number.isFinite(ms) && ms > 0;
+    if ((!smooth && !validMs(duration)) || !validMs(settle)) throw Error('Invalid timing');
     const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
     const root = document.scrollingElement;
     const host = [...document.querySelectorAll('[data-role="scroller-canvas-host"]')]
@@ -19,6 +28,8 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
     async function leg(phase, ms, target) {
         const begin = await frame();
         const from = scrollY;
+        const step = smooth && target ? (root.scrollHeight - innerHeight) / smoothSteps : 0;
+        let sent = 0, goal = from;
         let now = begin;
         for (;;) {
             if (!host.isConnected || document.hidden || shouldStop()) throw Error('Scroll pass interrupted');
@@ -51,14 +62,39 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
             samples.push({phase, ms: now - start, sampledMs: performance.now() - start, y, end, height: innerHeight,
                 gaps: intervals(true), fullWidth: intervals(false),
                 approvedY: Number(host.dataset.approvedScrollY)});
-            const t = (now - begin) / ms;
-            if (t >= 1) {
-                if (target) scrollTo(0, target(end));
-                break;
+            if (smooth) {
+                const previous = samples.at(-2);
+                const sample = samples.at(-1);
+                if (!Number.isFinite(sample.ms) || !Number.isFinite(sample.sampledMs) ||
+                    (previous && (sample.ms <= previous.ms || sample.sampledMs < previous.sampledMs))) {
+                    throw Error('Invalid smooth scroll timestamps');
+                }
+                if (!Number.isFinite(end) || end <= 1 || !Number.isFinite(y)) throw Error('Invalid smooth scroll range');
             }
-            if (target) {
+            if (!target) {
+                if (now - begin >= ms) break;
+            } else if (smooth) {
+                if (now - begin > 4750) throw Error('Smooth scroll timed out');
+                if (Math.abs(y - target(end)) <= 1) {
+                    if (sent !== smoothSteps) throw Error('Smooth scroll missed a waypoint');
+                    break;
+                }
+                if (sent === smoothSteps && Math.abs(goal - y) <= 1 && Math.abs(goal - target(end)) > 1) {
+                    throw Error('Smooth scroll endpoint changed after the last request');
+                }
+                // Let the browser advance each segment. Re-read the document
+                // end when retargeting since a cold page may still be growing.
+                if (!sent || (sent < smoothSteps && Math.abs(goal - y) < step * 0.12)) {
+                    sent++;
+                    goal = from + (target(end) - from) * sent / smoothSteps;
+                    scrollTo({left: 0, top: goal, behavior: 'smooth'});
+                }
+            } else if (now - begin >= ms) {
+                scrollTo(0, target(end));
+                break;
+            } else {
                 // Three successive flicks, each decelerating before the next.
-                const pulse = 3 * t;
+                const pulse = 3 * ((now - begin) / ms);
                 const u = pulse % 1;
                 const distance = (Math.floor(pulse) + u * (1.7 - 0.7 * u)) / 3;
                 scrollTo(0, from + (target(end) - from) * distance);
@@ -79,7 +115,7 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
         await leg('bottom', settle);
         if (reverse && !manual) {
             await leg('return', duration, () => 0);
-            await leg('top', settle);
+            await leg('top', topSettle);
         }
     } finally {
         recording = capture?.stop();
@@ -99,6 +135,7 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
             uncoveredDistance += step * (missing[i - 1] + missing[i]) / 2;
         }
         summary[phase] = {
+            durationMs: rows.at(-1).sampledMs - rows[0].sampledMs,
             callbacks: rows.length, maxIntervalMs: Math.max(0, ...intervals),
             emptyViewportSamples: missing.filter(m => m >= 1).length,
             fullWidthMissingFraction: distance ? uncoveredDistance / distance : null,
@@ -110,9 +147,11 @@ async function homeScroll({duration = 1200, settle = 650, reverse = false, manua
     const bottom = samples.filter(s => s.phase === 'bottom').at(-1);
     const complete = bottom.end > 0 && Math.abs(bottom.y - bottom.end) < 2 &&
         (!summary.top || Math.abs(summary.top.lastY) < 2);
-    const sparse = samples.some((s, i) => i && Math.abs(s.y - samples[i - 1].y) >= s.height);
-    const report = {startTime: performance.timeOrigin + start, height, layer, duration, settle,
-        complete, sparse, summary, samples};
+    const sparse = samples.some((s, i) => i && (Math.abs(s.y - samples[i - 1].y) >= s.height ||
+        (smooth && s.y !== samples[i - 1].y && s.sampledMs - samples[i - 1].sampledMs >= 100)));
+    const mode = smooth ? 'smooth' : manual ? 'manual' : 'timed';
+    const report = {startTime: performance.timeOrigin + start, height, layer, mode, smoothSteps,
+        duration, settle, topSettle, complete, sparse, summary, samples};
     if (trace) {
         if (!recording) throw Error('Surface capture unavailable');
         delete recording.metadata.url;

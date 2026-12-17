@@ -504,8 +504,9 @@ pub trait RenderContext {
         false
     }
 
-    /// Refresh one cleared neighbor and its adjoining row segment, if
-    /// present, within the supplied physical pixel limit.
+    /// Refresh one cleared neighbor and its adjoining row segment within
+    /// the physical pixel limit. An opted-in first row may also select a
+    /// nearer neighbor with a newly bound image.
     #[doc(hidden)]
     fn submit_initial_row_repaint(&mut self, _max_pixels: u64) -> bool {
         false

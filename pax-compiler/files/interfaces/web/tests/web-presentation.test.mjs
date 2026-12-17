@@ -92,7 +92,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     const owner = new module.exports.WebPresentation(root, chassis,
         messages => messages.forEach(msg => { applied.push(msg); log.push(Object.keys(msg)[0]); onApply(msg); }),
         () => state.coverage === undefined ? undefined : {signature: state.coverage, required: state.required}, () => [], groups, text,
-        () => state.scrollingAfterMount ? 'mounted' : undefined);
+        () => state.scrollPhase);
     if (arm) owner.settled();
     log.length = 0;
     const canvas = new Canvas();
@@ -1247,13 +1247,13 @@ test('repeated GPU copy repairs can reserve a boundary before completion without
         assert.deepEqual(log, []);
         state.fence++;
     };
-    state.scrollingAfterMount = true;
+    state.scrollPhase = 'mounted';
     change('A+B');
     assert.equal(requests, 0);
-    state.scrollingAfterMount = false;
+    state.scrollPhase = undefined;
     change('B');
     assert.equal(requests, 0);
-    state.scrollingAfterMount = true;
+    state.scrollPhase = 'mounted';
     change('A');
     assert.equal(requests, 1);
     assert.ok(owner.settled());
@@ -1271,7 +1271,7 @@ test('GPU copy support alone does not reserve a pending boundary for bitmap fall
         const {canvas, owner, chassis, state} = harness();
         owner.capture = {capture: () => undefined, dispose() {}};
         chassis.request_publication_boundary = () => assert.fail('unexpected boundary');
-        state.scrollingAfterMount = true;
+        state.scrollPhase = 'mounted';
         if (clear) canvas.submitClear();
         else canvas.submit('bitmap');
         for (const coverage of ['B', 'A', 'C']) {
@@ -1282,6 +1282,111 @@ test('GPU copy support alone does not reserve a pending boundary for bitmap fall
         }
         owner.dispose();
     }
+});
+
+test('a first canvas snapshot can request a boundary without a scroll allowance but cannot publish a new pose', async () => {
+    for (const phase of [undefined, 'mounting', 'mounted']) {
+        const {canvas, owner, chassis, state, log, submit} = webkitFront();
+        const requests = [];
+        let accepted = false;
+        chassis.request_publication_boundary = (...args) => { requests.push(args); return accepted; };
+        state.scrollPhase = phase;
+        state.complete = state.fence;
+        owner.receive([{ButtonUpdate: {id: 7}}]);
+        submit({width: 80, height: 40});
+        assert.equal(owner.requestFirstPublication(), false, 'the copy has not arrived');
+        await Promise.resolve();
+        assert.equal(owner.requestFirstPublication(), false, 'the engine declined the request');
+        accepted = true;
+        assert.equal(owner.requestFirstPublication(), true);
+        assert.deepEqual(requests, [[false, true], [false, true]]);
+        assert.equal(owner.hasPendingFrame, false);
+        assert.equal(canvas.front, undefined);
+        assert.deepEqual(log, []);
+
+        chassis.prepare_displayed_input = () => false;
+        assert.equal(owner.settled(), false);
+        chassis.prepare_displayed_input = () => true;
+        state.fence++;
+        assert.ok(owner.settled());
+        assert.equal(owner.publish(), false);
+        assert.equal(canvas.front, undefined);
+        assert.deepEqual(log, []);
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.ok(owner.hasPublished(canvas));
+        assert.deepEqual(log, ['ButtonUpdate', 'input']);
+        owner.dispose();
+    }
+});
+
+test('a first publication request requires a current, visible, intact canvas snapshot and a completed fence', async () => {
+    for (const kind of ['bootstrap', 'bitmap', 'clear', 'optional', 'unknown', 'fence', 'no fence',
+        'generation', 'content', 'retired', 'lost', 'superseded']) {
+        const h = kind === 'bitmap' ? harness() : webkitFront(kind !== 'bootstrap');
+        const {canvas, owner, chassis, state, submit, invalidateCopy, log} = h;
+        chassis.request_publication_boundary = () => assert.fail(kind);
+        if (kind !== 'fence') state.complete = state.fence;
+        if (kind === 'bitmap') canvas.submit('ready');
+        else if (kind === 'clear') canvas.submitClear();
+        else submit({width: 80, height: 40});
+        await Promise.resolve();
+        if (kind === 'optional') state.required.clear();
+        if (kind === 'unknown') state.coverage = undefined;
+        if (kind === 'no fence') state.fence = undefined;
+        if (kind === 'generation') canvas.dataset.surfaceGeneration = '2';
+        if (kind === 'content') canvas.dataset.surfaceContentRevision = '2';
+        if (kind === 'retired') canvas.isConnected = false;
+        if (kind === 'lost') invalidateCopy(true);
+        if (kind === 'superseded') submit({width: 80, height: 40});
+        assert.equal(owner.requestFirstPublication(), false, kind);
+        assert.deepEqual(log, []);
+        owner.dispose();
+    }
+});
+
+test('an image or clear receipt blocks first publication only for its own assignment', async () => {
+    for (const clear of [false, true]) {
+        const {canvas, owner, chassis, state, submit} = webkitFront();
+        state.scrollPhase = 'mounted';
+        state.complete = state.fence;
+        if (clear) canvas.submitClear();
+        else submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        assert.ok(owner.hasPublished(canvas));
+        chassis.request_publication_boundary = () => assert.fail('same assignment');
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        assert.equal(owner.requestFirstPublication(), false);
+        canvas.dataset.surfaceContentRevision = '2';
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        chassis.request_publication_boundary = () => true;
+        assert.equal(owner.requestFirstPublication(), true);
+        assert.equal(owner.hasPublished(canvas), false);
+        owner.dispose();
+    }
+});
+
+test('a ready working snapshot waits for the pending frame and the next turn', async () => {
+    const {owner, chassis, state, submit} = webkitFront();
+    state.scrollPhase = 'mounted';
+    state.complete = state.fence;
+    assert.ok(owner.settled(false));
+    submit({width: 80, height: 40});
+    await Promise.resolve();
+    chassis.request_publication_boundary = () => assert.fail('frame pending or already published this turn');
+    assert.equal(owner.requestFirstPublication(), false);
+    assert.ok(owner.publish());
+    assert.equal(owner.hasPendingFrame, false);
+    assert.equal(owner.requestFirstPublication(), false);
+    owner.finishTurn();
+    chassis.request_publication_boundary = () => true;
+    assert.equal(owner.requestFirstPublication(), true);
+    owner.dispose();
 });
 
 test('only a fresh optional bitmap becoming required can shorten a completed repair', () => {

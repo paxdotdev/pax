@@ -118,6 +118,11 @@ around the viewport. Becoming scrollable does not opt content into lower
 resolution. Backend surface limits can still force a resolution fallback,
 reported by a console warning and `data-pax-resolution-fallback` on the canvas.
 
+On the Web, a nearby nested Scroller containing only native elements, such
+as selectable text, can become ready before it enters view without taking
+a canvas slot. Its ancestor clips still apply. The browser controls when
+the text is painted.
+
 When a projected Web surface shrinks, Pax normally waits for its scale
 to stay steady for 500 ms before allocating fewer pixels. On desktop
 Chrome with WebGPU, a nested scroller can keep its existing grid for up
@@ -739,19 +744,27 @@ ahead of a new offscreen tile during loading. On Mac Safari with WebGPU,
 one repaint can take that turn when its entire layer is offscreen and the
 tile has the highest priority on that layer.
 
-During the last third of a
-[preparation hold](components-composition.md#loading-context-components-experimental),
-WebGPU can also finish one nearby row that previously showed a transparent
-clear. This gives an image that arrived during loading a chance to appear
-before the first scroll. A visible tile on the same layer must already be
-drawn. The row can use up to 2,097,152 backing pixels on desktop Firefox
-and on Safari for Mac and iPhone, or 3,145,728 on iPad Safari.
+During a [preparation hold](components-composition.md#loading-context-components-experimental),
+WebGPU can finish nearby rows that were still transparent when first
+drawn. The row must belong to a layer with a visible tile. The renderer
+can prioritize at most one row per refresh.
+
+- After the first third of the hold, desktop Chrome can give up to two
+  cleared rows priority. A later repaint can favor an image that arrived
+  after its tile was drawn.
+- Desktop Firefox can refresh up to three rows. It can start after the
+  first third when publishing a visible frame, or in the final third
+  during ordinary drawing. The first row can include a closer tile with
+  a newly bound image.
+- Safari can refresh one row in the final third.
+
+Each row can use up to 2,097,152 backing pixels, or 3,145,728 on iPad Safari.
 An image that finishes decoding after every consumer has unmounted or
 switched URLs can still enter the cache without delaying a ready row.
 
 When a page grows during loading, a resize notification can arrive even
 though the viewport stayed the same. On a delegated page, an exact match
-in size and pixel density can preserve the opportunity to finish that row.
+in size and pixel density can preserve the opportunity to finish a row.
 The renderer leaves the last 15 ms free of new row starts. A draw already
 underway can finish later. Once input opens, an incoming tile gets its
 usual first-draw priority.
@@ -801,9 +814,20 @@ viewport qualify. Pax starts one at a time and keeps space for visible work.
 If the page's own next tile is less than 35 ms away at the measured
 speed, that tile keeps its turn to draw first.
 
+When the page comes to rest with the shelf fully in view, Pax can
+prepare one neighboring column on the nearer side. This uses spare
+capacity while the page still predicts forward motion and requires
+all admitted tiles to have submitted their pixels. Once that prediction
+expires, Pax can keep the prepared column through the pause. New
+visible work and the shared surface and pixel limits still take priority.
+
 When a single tile spans the page width, spare capacity can also cover
 one more row once the nearest row has submitted its pixels. On the
 return side, only tiles already prepared can use that extra space.
+If you reverse direction, Pax can keep a prepared row just behind you
+while it draws the next row ahead. This preference ends when you move
+again or after 50 ms, whichever comes first. It helps with quick changes
+of direction and uses the same surface and pixel budgets.
 
 If you stop scrolling the page and swipe a visible shelf sideways, the
 page’s previous speed can still predict another vertical tile. After about
@@ -1028,7 +1052,13 @@ draw take priority. Setup that has to wait for the GPU yields the turn.
 
 On iPhone Safari, a first draw can use up the remaining drawing time.
 If it completes the visible set, Pax can submit that frame
-for display before starting optional work. If scrolling repeatedly changes
+for display before starting optional work. An approaching tile can also
+finish drawing just before it enters view. If that tile still needs its
+first publication, Pax can check the completed frame again before drawing
+another offscreen tile. When the frame appears immediately, the next
+tile can use the time left in the same refresh.
+
+If scrolling repeatedly changes
 which tiles are visible, a finished offscreen bitmap may become necessary
 while its frame is waiting for display. Pax can then check the new visible
 set before starting another offscreen tile. The bitmap must still match

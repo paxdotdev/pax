@@ -28,6 +28,7 @@ pub(super) struct EffectRecording {
     clips: Vec<ClipReference>,
     saves: Vec<SceneStateSave>,
     pub(super) owner: u32,
+    new_local_source: bool,
     pub(super) check_damage_after_replay: bool,
     #[cfg(feature = "3d")]
     pub(super) previous_depth: Option<pax_runtime_api::DepthPlane>,
@@ -234,6 +235,7 @@ impl WgpuRenderer<'_> {
             clips,
             saves: std::mem::take(&mut self.saves),
             owner: id,
+            new_local_source: false,
             check_damage_after_replay,
             #[cfg(feature = "3d")]
             previous_depth,
@@ -255,12 +257,13 @@ impl WgpuRenderer<'_> {
         if saved.check_damage_after_replay && !self.scene_dirty {
             let support = self.effect_support(saved.owner);
             let bounds = self.effect_output_bounds(saved.owner, support);
-            // Normal replay can skip an empty clip or singular projection
-            // without allocating the full sampling domain. Defer to it if
-            // the conservative bounds check cannot prove the tile is clear.
-            self.scene_dirty = self
-                .effect_sampling_domain(support + self.effect_guard())
-                .is_none_or(|(viewport, _)| boxes_intersect(&bounds, &viewport));
+            // Only a new or previously culled private root reaches this check.
+            // A visible root crossing zero must still clear its old pixels.
+            // If the sampling domain is unknown, leave culling to normal replay.
+            self.scene_dirty = !self.has_zero_opacity_scope(saved.owner)
+                && self
+                    .effect_sampling_domain(support + self.effect_guard())
+                    .is_none_or(|(viewport, _)| boxes_intersect(&bounds, &viewport));
             if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&saved.owner) {
                 node.bounds = bounds;
             }
@@ -274,6 +277,95 @@ impl WgpuRenderer<'_> {
         }
         self.clip_stack = saved.clips;
         self.saves = saved.saves;
+    }
+
+    // A filter can precede its children by several ticks. Latch the first
+    // local insertion during this replay, independent of enumeration order.
+    pub(super) fn note_new_effect_source(&mut self, source: u32, path: &RetainedVectorNode) {
+        let recording = &self.effect_recordings[0];
+        let owner = recording.owner;
+        if recording.new_local_source
+            || self.effect_nodes.get(&source) != Some(&owner)
+            || self.source_nodes.contains_key(&source)
+            || path.buffers.geometry.indices.is_empty()
+            || !matches!(path.buffers.colors.as_slice(), [paint] if paint.color[3] > 0.)
+        {
+            return;
+        }
+        // A gradient and a solid can share bounds but only the solid
+        // contributes a color entry. Require one unambiguous primitive.
+        let [primitive] = path.buffers.primitives.as_slice() else {
+            return;
+        };
+        let [start, end, enabled, _] = primitive.draw_range;
+        if (enabled > 0.5 && start >= end)
+            || path.buffers.transforms[primitive.transform_id as usize].opacity <= 0.
+        {
+            return;
+        }
+        let Some(capture) = self.effect_captures.get(&owner) else {
+            return;
+        };
+        if capture.sampled_children().is_empty() {
+            return;
+        }
+        // The sampling domain extends past the edge to avoid seams. Only
+        // output inside the actual viewport should earn a neighbor repaint.
+        let Some(mut ink) = self
+            .viewport_bounds()
+            .intersection(&capture.layout)
+            .and_then(|viewport| viewport.intersection(&path.bounds))
+        else {
+            return;
+        };
+        const LIMIT: usize = 8;
+        for (id, clips) in [(owner, &recording.clips), (source, &path.clip_stack)] {
+            if clips.len() > LIMIT
+                || self.opacity_scopes.get(&id).is_some_and(|scopes| {
+                    scopes.len() > LIMIT || scopes.iter().any(|scope| scope.opacity <= 0.)
+                })
+            {
+                return;
+            }
+            for clip in clips {
+                let ClipReference::Scissor(rect) = clip else {
+                    return;
+                };
+                let Some(clipped) = ink.intersection(&Box2D::new(
+                    point(rect.min_x, rect.min_y),
+                    point(rect.max_x, rect.max_y),
+                )) else {
+                    return;
+                };
+                ink = clipped;
+            }
+        }
+        self.effect_recordings[0].new_local_source = true;
+    }
+
+    /// Report new local ink for scheduling only. Normal rendering owns all culling.
+    #[doc(hidden)]
+    pub fn end_shader_effect_for_neighbor(&mut self) -> bool {
+        let recording = self
+            .effect_recordings
+            .last()
+            .expect("balanced shader effect");
+        let owner = recording.owner;
+        let local = recording.new_local_source
+            && !self.effect_nodes.contains_key(&owner)
+            && !self.source_nodes.contains_key(&owner)
+            && self
+                .effect_captures
+                .get(&owner)
+                .is_some_and(|capture| !capture.shared_sources);
+        self.end_shader_effect();
+        local && self.pending_repaint()
+    }
+
+    fn has_zero_opacity_scope(&self, id: u32) -> bool {
+        self.opacity_scopes
+            .get(&id)
+            .is_some_and(|scopes| scopes.iter().any(|scope| scope.opacity == 0.))
     }
 
     fn can_defer_new_effect_sources(&self, owner: u32, children: &[u32]) -> bool {
@@ -553,24 +645,20 @@ impl WgpuRenderer<'_> {
         nodes.sort_unstable();
         let nodes: Vec<_> = nodes.into_iter().map(|(_, id)| id).collect();
         let bounds = self.effect_output_bounds(id, self.effect_support(id));
+        let root = !self.effect_nodes.contains_key(&id) && !self.source_nodes.contains_key(&id);
+        let hidden = root && !capture.shared_sources && self.has_zero_opacity_scope(id);
         if let Some(RetainedNode::Effect(node)) = self.scene.get_mut(&id) {
             node.bounds = bounds;
             node.visible = false;
             // A private root contributes nothing through a fully transparent
             // group. Keep its recipe and source draws for the first nonzero
             // frame. Nested and detached consumers have their own scopes.
-            if !self.effect_nodes.contains_key(&id) && !self.source_nodes.contains_key(&id) {
-                let hidden = !capture.shared_sources
-                    && self
-                        .opacity_scopes
-                        .get(&id)
-                        .is_some_and(|scopes| scopes.iter().any(|scope| scope.opacity == 0.));
-                if hidden
-                    || (!program.samples_subtree()
-                        && self.clip_arena.has_empty_stencil(&node.clip_stack))
-                {
-                    return;
-                }
+            if hidden
+                || (root
+                    && !program.samples_subtree()
+                    && self.clip_arena.has_empty_stencil(&node.clip_stack))
+            {
+                return;
             }
         }
         let margin = margins[&id];
@@ -582,9 +670,8 @@ impl WgpuRenderer<'_> {
         }
         // Only the final private output is clipped here. A nested shader
         // may still supply off-tile pixels to its parent's sampling halo.
-        if !program.samples_subtree()
-            && !self.effect_nodes.contains_key(&id)
-            && !self.source_nodes.contains_key(&id)
+        if root
+            && !program.samples_subtree()
             && self
                 .scene
                 .get(&id)

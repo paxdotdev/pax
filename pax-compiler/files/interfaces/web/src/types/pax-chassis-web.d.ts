@@ -144,14 +144,15 @@ export class PaxChassisWeb {
   web_submission_fence(): bigint | undefined;
   web_submission_complete(serial: bigint): boolean;
   wake_on_web_submission(serial: bigint, callback: () => void): boolean;
-  request_publication_boundary(gpu_copy: boolean, promoted_bitmap: boolean): void;
+  request_publication_boundary(gpu_copy: boolean, first_bitmap: boolean): boolean;
   supports_scroll_work_extension(): boolean;
+  supports_first_bitmap_publication?(): boolean;
   supports_early_scroll_mounts(): boolean;
   supports_idle_mount_extension?(): boolean;
   supports_return_repaint?(): boolean;
   supports_stationary_hover_repaint?(): boolean;
   submit_return_repaint?(): boolean;
-  submit_loader_repaint?(): boolean;
+  submit_loader_repaint?(epoch: number): boolean;
   prefer_canvas_snapshots(): boolean;
   reuse_canvas_sources?(): boolean;
   retire_bitmap_sources?(): boolean;

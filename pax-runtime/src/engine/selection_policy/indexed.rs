@@ -42,25 +42,31 @@ pub(super) struct Indexed {
     pub stats: Counters,
 }
 impl Scene {
-    // A stationary cross-axis child can only narrow its parent's exposure.
-    // Bound both measured and predicted motion in window coordinates, before
-    // clips or local offsets. Nested parents can move with other ancestors.
-    fn outside_root_reach(&self, child: &Host, cached: &mut Option<Rect>) -> bool {
+    // Only stationary cross-axis children of the active host share this bound.
+    fn outside_parent_reach(&self, child: &Host, cached: &mut Option<Rect>) -> bool {
         if !self.skip_cross_axis_prediction(child) || !child.bounds.is_finite() {
             return false;
         }
-        let Some(root) = child.parent.and_then(|id| self.hosts.get(&id)) else {
+        let Some(parent) = child.parent.and_then(|id| self.hosts.get(&id)) else {
             return false;
         };
-        if root.parent.is_some() {
+        // An ancestor can sweep a nested pane through the viewport. It moves
+        // the pane and its child together, so only the pane's own scroll can
+        // bring the child into its aperture, even on a simultaneous sweep.
+        let aperture = if parent.parent.is_some() {
+            parent.bounds
+        } else {
+            self.viewport
+        };
+        if !aperture.is_finite() || !area(aperture) {
             return false;
         }
         let reach = cached.get_or_insert_with(|| {
-            let travel = root.project([0, 1].map(|i| root.clamp(i, root.travel[i])));
-            let mut reach = self.viewport.union(self.viewport + travel);
-            for motion in regions::motions(self, root, MOUNT_LEAD_VIEWPORTS) {
+            let travel = parent.project([0, 1].map(|i| parent.clamp(i, parent.travel[i])));
+            let mut reach = aperture.union(aperture + travel);
+            for motion in regions::motions(self, parent, MOUNT_LEAD_VIEWPORTS) {
                 if motion.tier.near() {
-                    reach = reach.union(self.viewport + motion.vector);
+                    reach = reach.union(aperture + motion.vector);
                 }
             }
             reach
@@ -195,7 +201,7 @@ impl Indexed {
         {
             affected.extend(self.domains.keys().copied());
         }
-        let mut root_reach = None;
+        let mut parent_reach = None;
         for &domain in &affected {
             let prior = self
                 .plans
@@ -205,7 +211,7 @@ impl Indexed {
             if prior.is_empty()
                 && domain
                     .and_then(|id| next.hosts.get(&id))
-                    .is_some_and(|child| next.outside_root_reach(child, &mut root_reach))
+                    .is_some_and(|child| next.outside_parent_reach(child, &mut parent_reach))
             {
                 self.plans.remove(&domain);
                 continue;

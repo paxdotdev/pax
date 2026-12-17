@@ -633,6 +633,26 @@ export class WebPresentation {
     get awaitingPaint() { return this.publishedFence !== undefined; }
     get tracksGroups() { return !!this.groups; }
 
+    // An approaching tile can spend the whole grant on its first draw.
+    // If it has since entered the viewport, ask the engine to finish visible
+    // work before another speculative draw. Only settled() can seal the pose.
+    requestFirstPublication(): boolean {
+        if (!this.canvasSnapshots || !this.armed || this.disposed || this.hasPendingFrame
+            || this.publishedInTurn || !this.working.tiles.size) return false;
+        let live: PresentationCoverage | undefined;
+        for (const tile of this.working.tiles.values()) {
+            if (tile.image == null || tile.discarded || tile.error || tile.gpuCopy || !current(tile)
+                || this.hasPublished(tile.canvas) || lostSnapshot(tile)) continue;
+            live ??= this.coverage();
+            if (!live) return false;
+            if (!live.required.has(tile.id)) continue;
+            const fence = this.chassis.web_submission_fence();
+            return fence !== undefined && this.chassis.web_submission_complete(fence)
+                && this.chassis.request_publication_boundary(false, true);
+        }
+        return false;
+    }
+
     finishTurn() { this.publishedInTurn = false; }
 
     advanceGroups(releasedText?: ReadonlySet<number>) {

@@ -136,7 +136,11 @@ impl MaskInstance {
         for child in children.iter().filter(|child| child.attached.get() > 0) {
             if borrow!(child.instance_node).base().flags().layer == Layer::Canvas {
                 context.mark_canvas_node_clip_dirty(child);
-                context.set_canvas_dirty(child.occlusion.get().render_layer_id);
+                // A nested source forwards clip damage to its owning mask.
+                // Its provisional layer has no independent pixels to redraw.
+                if !child.is_render_source() {
+                    context.set_canvas_dirty(child.occlusion.get().render_layer_id);
+                }
             }
             Self::mark_canvas_descendants_dirty(child, context);
         }
@@ -396,6 +400,7 @@ impl InstanceNode for MaskInstance {
         }
 
         let previous_alpha = Cell::new(false);
+        let previous_clip = Cell::new(None);
         expanded_node
             .changed_listener
             .replace_with_presentation_effect(
@@ -407,13 +412,14 @@ impl InstanceNode for MaskInstance {
                     Self::refresh_mask_source_layout(&expanded_node, &context);
                     let alpha = Self::alpha_settings(&expanded_node).0;
                     let was_alpha = previous_alpha.replace(alpha);
-                    let clip_path = if alpha {
-                        String::new()
+                    let clip = if alpha {
+                        None
                     } else {
                         Self::resolve_mask_path(&expanded_node)
-                            .map(|path| bez_path_to_svg_path_data(&path))
-                            .unwrap_or_default()
                     };
+                    // Native SVG rounds coordinates. The canvas can move across a
+                    // sample boundary even when the serialized clip stays identical.
+                    let clip_changed = previous_clip.take() != clip;
 
                     let mut old_state = borrow_mut!(last_patch);
                     let mut patch = FramePatch {
@@ -432,7 +438,7 @@ impl InstanceNode for MaskInstance {
                         patch_if_needed(
                             &mut old_state.clip_content,
                             &mut patch.clip_content,
-                            !clip_path.is_empty(),
+                            clip.is_some(),
                         ),
                         patch_if_needed(&mut old_state.size_x, &mut patch.size_x, width),
                         patch_if_needed(&mut old_state.size_y, &mut patch.size_y, height),
@@ -441,7 +447,14 @@ impl InstanceNode for MaskInstance {
                             &mut patch.transform,
                             context.native_presentation_matrix_for_node(&expanded_node),
                         ),
-                        patch_if_needed(&mut old_state.clip_path, &mut patch.clip_path, clip_path),
+                        (clip_changed || old_state.clip_path.is_none())
+                            && patch_if_needed(
+                                &mut old_state.clip_path,
+                                &mut patch.clip_path,
+                                clip.as_ref()
+                                    .map(bez_path_to_svg_path_data)
+                                    .unwrap_or_default(),
+                            ),
                         patch_if_needed(
                             &mut old_state.opacity,
                             &mut patch.opacity,
@@ -459,6 +472,7 @@ impl InstanceNode for MaskInstance {
                         ),
                     ];
 
+                    previous_clip.set(clip);
                     let changed = updates.into_iter().any(|updated| updated);
                     if changed && !expanded_node.is_render_source() {
                         context
@@ -466,7 +480,7 @@ impl InstanceNode for MaskInstance {
                     }
                     // Alpha source paint and leaving an empty alpha mask can change
                     // canvas coverage while the native clip path stays empty.
-                    if changed || alpha || was_alpha {
+                    if changed || clip_changed || alpha || was_alpha {
                         Self::mark_canvas_descendants_dirty(&expanded_node, &context);
                     }
                 },

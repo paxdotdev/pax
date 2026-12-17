@@ -20,6 +20,7 @@ function harness(getBoundingClientRect, ios = false) {
     const module = {exports: {}};
     vm.runInNewContext(transformSync(`
         let initializedChassis, pendingViewportResize, teardownResizeHandler, teardownRouteLocationSync, teardownEventListeners;
+        let currentChassis = chassis, currentMount = mount;
         const liveSession = null, perfTraceEnabled = false, ordinaryRenderPending = false;
         const cooperativeRender = {invalidate() {}};
         const browserRouteLocation = () => '/', serializeRouteLocation = () => ({});
@@ -31,7 +32,11 @@ function harness(getBoundingClientRect, ios = false) {
             pendingViewportResize = undefined;
             return result;
         };
-        export const dispose = () => teardownResizeHandler();
+        export const dispose = () => {
+            currentChassis = currentMount = null;
+            teardownResizeHandler();
+            chassis.interrupt = () => { throw new Error('resize reached a freed chassis'); };
+        };
     `, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, window, presentation, nativePool, isIOSWebKitBrowser: () => ios,
         chassis: {interrupt(message) { if (message.ViewportResize) sizes.push({...message.ViewportResize}); }},
@@ -81,6 +86,19 @@ test('mount observers coalesce at scene admission and detach on teardown', () =>
     assert.equal(sizes.length, 4);
     assert.equal(h.observer, undefined);
     assert.equal(listeners.has('resize'), false);
+});
+
+test('a late resize cannot interrupt a closed mount or queue a new measurement', () => {
+    for (const pending of [false, true]) {
+        let reads = 0;
+        const h = harness(() => ++reads === 1 ? {width: 440, height: 796} : {width: 0, height: 0}, true);
+        const notify = h.observer;
+        h.presentation.hasPendingFrame = pending;
+        h.dispose();
+        notify();
+        h.admit();
+        assert.equal(reads, 1, 'only initial layout measured the mount');
+    }
 });
 
 test('desktop page scrolling tracks the scrollbar gutter and height-only window resizes', () => {

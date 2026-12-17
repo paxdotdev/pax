@@ -404,11 +404,11 @@ fn a_decode_without_live_consumers_keeps_the_ready_row_grant() {
     let now = began + Duration::from_millis(310);
     // A changed URL can remove the last ID before the decode completes.
     wake_decoded_images(&engine, &[], Some(&mut window));
-    assert!(window.grant(now).is_some());
+    assert!(window.grant(now, false).is_some());
     wake_decoded_images(&engine, &[gone], Some(&mut window));
-    assert!(window.grant(now).is_some());
+    assert!(window.grant(now, false).is_some());
     wake_decoded_images(&engine, &[gone, nodes[1].id.to_u32()], Some(&mut window));
-    assert!(window.grant(now).is_none());
+    assert!(window.grant(now, false).is_none());
     assert!(engine.runtime_context.has_canvas_render_work());
 }
 

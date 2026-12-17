@@ -224,6 +224,8 @@ pub(crate) struct PreparedTransaction {
     prioritize_parent_scroll: bool,
     pub defer_sideways_startup: bool,
     disjoint_scrolls: HashSet<u32>,
+    // Time of a vertical direction change, only at its original scroll offset.
+    page_turns: BTreeMap<u32, f64>,
     // Kept only for moving, visible hosts while mounting awaits its first foreground grant.
     mount_origins: BTreeMap<u32, ScrollView>,
     // The last jumped-from viewport or a recently scrolled-out child strip.
@@ -1074,10 +1076,20 @@ impl PreparedTransaction {
                 .min_by(|&(_, a), &(_, b)| {
                     candidates[a].distance.total_cmp(&candidates[b].distance)
                 });
-            if let Some((pos, i)) = nearest {
-                Self::fund_phone_cell(result, candidates, available, pos, i);
-            }
+            nearest.is_some_and(|(pos, i)| {
+                Self::fund_phone_cell(result, candidates, available, pos, i)
+            })
         };
+        // A short turn can straddle two observations. Use the one neighbor
+        // slot for the already submitted row just behind us until the page
+        // actually moves again. Never fund a new surface on this path.
+        if !shelf
+            && candidates[lead].coverage == Coverage::MovingAhead
+            && self.page_turns.contains_key(&owner)
+            && fund_nearest(Coverage::ReversalNear)
+        {
+            return;
+        }
         if shelf && candidates[lead].coverage == Coverage::ReversalNear {
             // The leading column can dip just outside the prediction horizon
             // for a single refresh. Preserve a live lease, never start one.
@@ -1089,6 +1101,73 @@ impl PreparedTransaction {
             if shelf {
                 fund_nearest(Coverage::ReversalNear);
             }
+        }
+    }
+
+    // A vertical flick can land on a stationary horizontal scroller with
+    // a ready page lead. Use spare capacity for its nearest side only
+    // after both the visible content and that lead have submitted.
+    fn fund_landed_shelf(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        activity: &ScrollActivityTracker,
+        available: SurfaceBudget,
+    ) {
+        if result.admitted.iter().any(|&i| !candidates[i].ready) {
+            return;
+        }
+        let Some((page, moving)) = result.admitted.iter().find_map(|&i| {
+            let id = input[i].owner?;
+            match candidates[i].coverage {
+                Coverage::MovingAhead => Some((id, true)),
+                Coverage::StationaryNear => Some((id, false)),
+                _ => None,
+            }
+        }) else {
+            return;
+        };
+        let parent = &self.hosts[&page].geometry;
+        if parent.parent.is_some()
+            || activity.recent(page, self.now, 1000. / 30.).direction != [0., 0.]
+        {
+            return;
+        }
+        let next = result
+            .denied
+            .iter()
+            .enumerate()
+            .filter_map(|(pos, &(i, reason))| {
+                let c = &candidates[i];
+                let owner = input[i].owner?;
+                let shelf = &self.hosts[&owner];
+                let g = &shelf.geometry;
+                let view = self.plans[&owner].required;
+                let cell = rect(input[i].rect);
+                (reason == shared::DenialReason::OptionalPixels
+                    && c.coverage == Coverage::StationaryNear
+                    // A stationary sample must not evict the column between
+                    // the page settling and the first sideways movement.
+                    && (moving || (c.retained && c.ready))
+                    && g.parent == Some(page)
+                    && self.stationary_cross_axis(parent, shelf, 1, activity)
+                    && view.has_area()
+                    // The page must expose the shelf. Its own scrollbar
+                    // can still clip the bottom of each full-height tile.
+                    && self.plans[&page].visible.top <= g.bounds.top
+                    && self.plans[&page].visible.bottom >= g.bounds.bottom
+                    && cell.top <= shelf.content_origin[1]
+                    && cell.bottom >= shelf.content_origin[1] + shelf.content[1]
+                    && (cell.right <= view.left || cell.left >= view.right)
+                    && !result.admitted.iter().any(|&j| {
+                        input[j].owner == Some(owner) && candidates[j].coverage != Coverage::Visible
+                    }))
+                .then_some((pos, i))
+            })
+            .min_by(|&(_, a), &(_, b)| candidates[a].distance.total_cmp(&candidates[b].distance));
+        if let Some((pos, i)) = next {
+            Self::fund_phone_cell(result, candidates, available, pos, i);
         }
     }
 
@@ -1491,13 +1570,30 @@ pub(crate) fn prepare(
     }
     let mut hosts = BTreeMap::new();
     let mut moved = HashSet::new();
+    let mut page_turns = BTreeMap::new();
     for h in snapshot.hosts {
+        let page = h.parent.is_none() && h.active;
+        let previous_direction = page.then(|| activity.get(h.id, snapshot.now).direction[1]);
         activity.observe_viewport(h.id, h.observed, h.viewport, snapshot.now, &h.geometry);
         if previous
             .and_then(|p| p.hosts.get(&h.id))
             .is_some_and(|old| old.geometry.offset != h.offset)
         {
             moved.insert(h.id);
+            if previous_direction
+                .is_some_and(|dy| dy * activity.get(h.id, snapshot.now).direction[1] < 0.)
+            {
+                page_turns.insert(h.id, snapshot.now);
+            }
+        } else if page {
+            // Bound the hold through stationary polls. Repeated polls must
+            // not renew it if the gesture ended on this offset.
+            const TURN_HOLD_MS: f64 = 50.;
+            if let Some(&at) = previous.and_then(|p| p.page_turns.get(&h.id)) {
+                if (0.0..=TURN_HOLD_MS).contains(&(snapshot.now - at)) {
+                    page_turns.insert(h.id, at);
+                }
+            }
         }
         let content = h.content.ok_or("missing preparation content extent")?;
         let content_origin = h.content_origin;
@@ -1543,6 +1639,7 @@ pub(crate) fn prepare(
         defer_sideways_startup: false,
         demand: None,
         disjoint_scrolls: HashSet::new(),
+        page_turns,
         mount_origins: BTreeMap::new(),
         return_regions: BTreeMap::new(),
         nested_reserve: BTreeMap::new(),
@@ -2021,6 +2118,13 @@ pub(crate) fn schedule(
                     available,
                 );
             }
+            prepared?.fund_landed_shelf(
+                &mut result,
+                &candidates,
+                &snapshot.candidates,
+                activity,
+                available,
+            );
             budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
             lead
         });
@@ -3122,6 +3226,87 @@ mod overlap_return_tests {
     }
 
     #[test]
+    fn phone_turn_keeps_a_submitted_row_while_the_new_lead_is_blank() {
+        let mut seq = Sequence::default();
+        let a = seq.step(None, phone_view(0., 1750.));
+        let b = seq.step(Some(&a), phone_view(16., 1905.));
+        let turn = seq.step(Some(&b), phone_view(23., 1727.));
+        for mode in [
+            "ready",
+            "cold",
+            "pending",
+            "other-layer",
+            "retiring",
+            "other",
+        ] {
+            let mut s = phone_rows(&turn, 2..=5);
+            s.candidates[0].retained = false;
+            s.candidates[0].ready = false;
+            s.candidates[3].retained = mode != "cold";
+            s.candidates[3].ready = !matches!(mode, "cold" | "pending");
+            if mode == "other-layer" {
+                s.candidates[3].layer_id = Some(2);
+            }
+            if mode == "retiring" {
+                s.resources.as_mut().unwrap().unreleased_pixels = 1;
+            }
+            let d = schedule(s, &mut seq.activity, Some(&turn), true, mode != "other").unwrap();
+            if mode == "other" {
+                // With only the shared reserve the return still wins the slot.
+                assert_eq!(d.incoming_first_draw, None);
+                assert!(d.admitted.contains(&3));
+                assert!(!d.admitted.contains(&0));
+                continue;
+            }
+            assert_eq!(d.incoming_first_draw, Some(0), "{mode}");
+            assert_eq!(d.admitted.contains(&3), mode == "ready", "{mode}");
+        }
+    }
+
+    #[test]
+    fn a_continuing_phone_scroll_restores_the_second_forward_row() {
+        let mut seq = Sequence::default();
+        let a = seq.step(None, phone_view(0., 1750.));
+        let b = seq.step(Some(&a), phone_view(16., 1905.));
+        let mut view = b;
+        for (now, offset, keep_return) in [(23., 1727., true), (31., 1660., false)] {
+            view = seq.step(Some(&view), phone_view(now, offset));
+            // Row 2 already has pixels. The second neighbor slot can cover
+            // either a return to 5 or the first draw of row 1.
+            let mut rows = phone_rows(&view, 1..=5);
+            rows.candidates[0].retained = false;
+            rows.candidates[0].ready = false;
+            let d = schedule(rows, &mut seq.activity, Some(&view), true, true).unwrap();
+            assert!(d.admitted.contains(&1));
+            assert_eq!(d.admitted.contains(&4), keep_return, "offset {offset}");
+            assert_eq!(d.admitted.contains(&0), !keep_return, "offset {offset}");
+        }
+    }
+
+    #[test]
+    fn a_phone_turn_preserves_the_submitted_return_through_repeated_polls() {
+        let mut seq = Sequence::default();
+        let a = seq.step(None, phone_view(0., 1750.));
+        let b = seq.step(Some(&a), phone_view(16., 1905.));
+        let turn = seq.step(Some(&b), phone_view(129., 1727.));
+        let poll = seq.step(Some(&turn), phone_view(165., 1727.));
+        assert!(turn.page_turns.contains_key(&PARENT));
+        assert_eq!(turn.page_turns, poll.page_turns);
+        let rows = phone_rows(&poll, 2..=5);
+        let held = schedule(rows, &mut seq.activity, Some(&poll), true, true).unwrap();
+        assert!(held.admitted.contains(&0) && held.admitted.contains(&3));
+        let expired = seq.step(Some(&poll), phone_view(186., 1727.));
+        assert!(expired.page_turns.is_empty());
+        let rows = phone_rows(&expired, 2..=5);
+        let after = schedule(rows, &mut seq.activity, Some(&expired), true, true).unwrap();
+        assert!(after.admitted.contains(&0) && !after.admitted.contains(&3));
+        let next_turn = seq.step(Some(&expired), phone_view(191., 1780.));
+        assert!(next_turn.page_turns.contains_key(&PARENT));
+        let continuing = seq.step(Some(&next_turn), phone_view(196., 1820.));
+        assert!(continuing.page_turns.is_empty());
+    }
+
+    #[test]
     fn phone_crossing_prepares_one_column_at_a_time_without_displacing_the_page() {
         for (retained, ready, displayed, expected) in [
             (false, false, false, 3),
@@ -3279,6 +3464,75 @@ mod overlap_return_tests {
         assert!(d.overloaded);
         assert_eq!(d.incoming_first_draw, None);
         assert_eq!(d.optional_pixels, 0);
+    }
+
+    #[test]
+    fn a_landed_shelf_can_prepare_the_closest_side_after_page_work() {
+        for mode in [
+            "ready", "clipped", "pressure", "pending", "moving", "budget", "tablet", "partial",
+            "parked", "cold",
+        ] {
+            let frame = |now, y| {
+                let mut view = phone_view(now, y);
+                let top = if mode == "partial" { -1. } else { 100. };
+                let mut shelf = host(
+                    SHELF,
+                    Some(PARENT),
+                    [0., top, 440., top + 568.],
+                    0.,
+                    [4800., 568.],
+                );
+                if mode == "clipped" {
+                    shelf.intermediate_clip = Some([0., top, 440., top + 556.]);
+                }
+                shelf.offset[0] = 610.;
+                shelf.observed[0] = 610.;
+                view.hosts.push(shelf);
+                view
+            };
+            let mut seq = Sequence::default();
+            let a = seq.step(None, frame(0., 1086.));
+            let b = seq.step(Some(&a), frame(16., 1150.));
+            let now = match mode {
+                "moving" => 25.,
+                "parked" | "cold" => 500.,
+                _ => 54.,
+            };
+            let p = seq.step(Some(&b), frame(now, 1150.));
+            let mut s = phone_rows(&p, 2..=5);
+            for col in 0..4 {
+                let x = f64::from(col * 410);
+                let visible = col == 1 || col == 2;
+                s.candidates.push(Candidate {
+                    id: format!("strip-{col}"),
+                    rect: [x, 0., x + 410., 568.],
+                    pixels: 410 * 568 * 9,
+                    ..tile(visible, visible, visible)
+                });
+            }
+            match mode {
+                "pressure" => s.resources.as_mut().unwrap().unreleased_pixels = 1,
+                "budget" => s.capacity = 9,
+                "parked" => {
+                    s.candidates[7].retained = true;
+                    s.candidates[7].ready = true;
+                }
+                "pending" => s.candidates[2].ready = false,
+                _ => {}
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), true, mode != "tablet").unwrap();
+            assert!(d.admitted.contains(&2));
+            assert!(!d.admitted.contains(&4), "{mode}");
+            assert_eq!(
+                d.admitted.contains(&7),
+                matches!(mode, "ready" | "clipped" | "parked"),
+                "{mode}: {:?}",
+                d.admitted
+            );
+            if matches!(mode, "ready" | "clipped") {
+                assert_eq!(d.incoming_first_draw, Some(7));
+            }
+        }
     }
 
     #[test]

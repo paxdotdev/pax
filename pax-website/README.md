@@ -11,7 +11,7 @@ Wasm splitter and matching wasm-bindgen CLI described in
 [loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
 before running; both the bootstrap and application Wasm are emitted by the same build.
 The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
-On a direct WebGPU load of `/`, the loader can stay opaque for up to 880 ms
+On a direct WebGPU load of `/`, the loader can stay opaque for up to 1,280 ms
 after the hero is ready so nearby sections can mount. The hero can animate
 during the fade while lower sections continue mounting.
 
@@ -236,6 +236,8 @@ for the proximity-triggered spread and compact layout.
 canvas while the heading or prompt area is in view. Eight handles select the
 target before each edit. The message field stays between the three paragraphs
 and the starter, leaving the heading and color picker accessible on phones.
+The layout reserves room for the enlarged heading and its subtitle so the
+paragraphs and controls stay in place as the letters appear and grow.
 The field grows upward as its text wraps, keeping the arrow at the bottom
 and the same line breaks as the blue bubble lifts away. The heading grows,
 takes on the hero’s Signac pigment and catches a gold foil reflection. Between heading
@@ -386,8 +388,9 @@ visible section. Existing preview links can drop `pax_mount_policy` and
 hero pose until mounting completes.
 
 On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
-nearby sections up to 880 ms to mount before the fade starts. Preparation
+nearby sections up to 1,280 ms to mount before the fade starts. Preparation
 can finish early, and a single unit of work can overrun the deadline.
+A direct load of `/paxflix` has its own 640 ms budget.
 During the fade, desktop Chrome can spend up to 4 ms of the shared refresh
 budget on mounting even when tiles are waiting for their first draw.
 Input opens when the fade ends. Routes without an override use the Web loader's
@@ -1058,6 +1061,7 @@ and Chrome available, use a fresh output directory for each run.
 
 ```sh
 NODE_PATH=pax-film/node_modules node pax-website/tools/home-scroll.cjs http://127.0.0.1:8080/ /tmp/pax-home-pass 1200 --return --capture
+NODE_PATH=pax-film/node_modules node pax-website/tools/home-scroll.cjs http://127.0.0.1:8080/ /tmp/pax-home-smooth --smooth-steps=3 --return
 node --test pax-website/tests/home-scroll.test.cjs
 ```
 
@@ -1066,6 +1070,14 @@ for reveal and drives three consecutive decelerating flicks over 1200 ms.
 It samples the end for 650 ms. Leave off `--return` to stop there. Leave off
 `--capture` to measure without recording. This approximates phone geometry
 and scroll offsets. It does not exercise iOS momentum or Safari's compositor.
+
+For browser-driven smooth scrolling, replace the duration with
+`--smooth-steps=N` (1–7 waypoints per leg). The browser controls travel
+time. The probe requests the next waypoint when less than 12% of one
+step remains. It uses the latest document height for each new goal.
+With `--return` it observes the bottom for at least one animation callback,
+then reverses and observes the top for 400 ms. Each leg times out after
+4,750 ms. Try three and four steps on the same device.
 
 Add `--trace` to save the engine's surface assignments, snapshot receipts,
 publication waits and repairs in `trace.json` during the gesture.
@@ -1077,12 +1089,20 @@ A successful run can still have visible gaps.
 
 For Safari, inject [home-scroll.js](tools/home-scroll.js) in the test page,
 then run `await homeScroll({duration: 1200, reverse: true})` at reveal.
+Use `await homeScroll({smoothSteps: 3, reverse: true})` for the browser-driven
+pass. Omit `duration` and `manual` in this mode. Set `settle` in milliseconds
+to override both endpoint pauses.
 For the same diagnostic events, load the page with `?pax_surface_trace=1`,
 pass `trace: true` and save the returned `trace` alongside the other fields.
 Use `await homeScroll({manual: true, duration: 5000})` for an actual top-to-bottom
 swipe. The probe writes no scroll positions in manual mode.
 
 In `report.json`, inspect `complete`, `sparse` and each phase separately.
+Compare the same `mode` (`timed`, `smooth` or `manual`) and `smoothSteps`.
+The requested `duration` is `null` for smooth runs. Each phase's `durationMs`
+measures elapsed time from its first DOM observation through its last.
+The smooth probe also flags a pass as sparse if the page moves between
+observations at least 100 ms apart.
 An incomplete pass or a jump of a viewport or more leaves gaps in the evidence.
 `uncovered` counts callbacks where the main canvas layer did not cover the
 vertical centerline. `maxFullWidthPx` measures the largest gap spanning the
@@ -1149,6 +1169,9 @@ vertical wheel steps before the sweep) and `releaseToWheelMs` (observed input
 release to first trusted wheel event in the sweep) when comparing cold runs.
 `home` scrolls the document, `gallery` travels 8,200 CSS px across the feature
 cards, and `paxflix` opens the full 84-shelf catalog at `/paxflix/`.
+
+Check the artwork separately. Full canvas coverage and all three titles
+can still coincide with blank posters.
 
 Playwright sends wheel steps of up to 70 CSS px for `moderate` or 205 for
 `extreme` and immediately reverses. Paxflix turns half a step before

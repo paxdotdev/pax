@@ -132,6 +132,7 @@ pub enum LoaderRepaint {
     InitialRow {
         max_pixels: u64,
         latest_start_ms: u32,
+        fallback_to_any: bool,
     },
 }
 
@@ -144,9 +145,10 @@ pub struct RenderWorkState {
     incoming_selected: bool,
     incoming_attempted: bool,
     pub(super) loader_repaint: LoaderRepaint,
+    loader_epoch: Option<u32>,
     pub(super) loader_repainted: bool,
-    // A single repair for the whole loader hold, across display epochs.
-    pub(super) initial_row_repainted: bool,
+    // Shared across display epochs and publication paths. Unconfigured hosts get one row.
+    initial_rows_remaining: Option<u8>,
     pub(super) setup_complete: bool,
     // Backend initialization can defer a removal while application ticks are
     // held. Retry that reconciliation in the next display epoch.
@@ -208,6 +210,31 @@ impl RenderWorkState {
         self.loader_repaint = policy;
     }
 
+    /// A publication can precede this refresh's ordinary tick. Share its
+    /// loader turn without renewing preparation or disturbing the current draw.
+    #[doc(hidden)]
+    pub fn advance_loader_epoch(&mut self, epoch: u32) {
+        if self.loader_epoch != Some(epoch) {
+            self.loader_epoch = Some(epoch);
+            self.loader_repainted = false;
+        }
+    }
+
+    /// Configure the initial hold once. Repeated setup cannot replenish spent rows.
+    #[doc(hidden)]
+    pub fn set_initial_row_repaint_limit(&mut self, rows: u8) {
+        self.initial_rows_remaining.get_or_insert(rows.min(3));
+    }
+
+    pub(super) fn initial_row_available(&self) -> bool {
+        self.initial_rows_remaining != Some(0)
+    }
+
+    pub(super) fn record_initial_row_repaint(&mut self) {
+        debug_assert!(self.initial_row_available());
+        *self.initial_rows_remaining.get_or_insert(1) -= 1;
+    }
+
     pub(super) fn take_incoming_turn(&mut self) -> bool {
         if !self.incoming_selected || self.incoming_attempted {
             return false;
@@ -235,7 +262,7 @@ impl RenderWorkState {
                 self.setup_complete = false;
             }
             self.incoming_attempted = false;
-            self.loader_repainted = false;
+            self.advance_loader_epoch(epoch);
             self.preparation = SurfaceWorkReport::default();
             self.attempted_layers.clear();
             self.epoch = Some(epoch);
@@ -282,6 +309,34 @@ pub struct RenderWorkReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn publication_before_tick_only_advances_the_loader_turn() {
+        let mut state = RenderWorkState::default();
+        state.begin(50);
+        state.loader_repainted = true;
+        state.incoming_attempted = true;
+        state.preparation.submitted = 1;
+        state.attempted_layers.insert(2);
+        state.retry_reconciliation = true;
+        state.setup_complete = true;
+
+        state.advance_loader_epoch(52);
+        assert!(!state.loader_repainted);
+        assert_eq!(state.epoch, Some(50));
+        assert!(state.incoming_attempted && state.setup_complete);
+        assert_eq!(state.preparation.submitted, 1);
+        assert!(state.attempted_layers.contains(&2));
+
+        state.loader_repainted = true;
+        state.advance_loader_epoch(52);
+        state.begin(52);
+        assert!(state.loader_repainted);
+        assert_eq!(state.preparation.submitted, 0);
+        assert!(!state.incoming_attempted);
+        state.continue_epoch(53);
+        assert!(!state.loader_repainted);
+    }
+
     #[test]
     fn continuation_and_extra_ticks_do_not_replenish_frame_allowance() {
         let mut state = RenderWorkState::default();

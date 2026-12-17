@@ -185,12 +185,26 @@ impl BrowserSurfacePolicy {
             Some(super::TABLET_PREPARATION_PIXELS)
         } else if self.iphone_safari_webgpu()
             || self.mac_safari_webgpu()
-            || (self.desktop_firefox && !self.use_cpu_fallback)
+            || self.desktop_scroll_webgpu()
         {
             Some(MOBILE_TILE_PIXELS as u64)
         } else {
             None
         }
+    }
+
+    pub(crate) fn initial_row_repaint_limit(self) -> u8 {
+        if self.desktop_chrome_webgpu() {
+            2
+        } else if self.desktop_firefox_webgpu() {
+            3
+        } else {
+            1
+        }
+    }
+
+    pub(crate) fn prepare_loader_shaders(self) -> bool {
+        self.mac_safari_webgpu() || self.iphone_safari_webgpu()
     }
 
     pub(crate) fn loader_repaint(self) -> LoaderRepaint {
@@ -215,6 +229,10 @@ impl BrowserSurfacePolicy {
 
     pub(crate) fn reclaim_scroller_scratch(self) -> bool {
         self.desktop_scroll_webgpu()
+    }
+
+    pub(crate) fn desktop_firefox_webgpu(self) -> bool {
+        self.desktop_firefox && !self.use_cpu_fallback
     }
 
     pub(crate) fn desktop_chrome_webgpu(self) -> bool {
@@ -479,7 +497,7 @@ mod tests {
         };
         let began = window.began;
         let at = |ms| began + Duration::from_millis(ms);
-        assert!(window.grant(at(310)).is_none());
+        assert!(window.grant(at(310), false).is_none());
         let draw = RenderWorkReport {
             ordinary_drawn_layers: 1,
             visible_pending: true,
@@ -487,32 +505,44 @@ mod tests {
         };
         let drain = RenderWorkReport::default();
         window.observe_draw(&draw);
-        assert!(window.grant(at(310)).is_none());
+        assert!(window.grant(at(310), false).is_none());
         window.observe_draw(&drain);
-        assert!(window.grant(at(310)).is_some());
+        assert!(window.grant(at(310), false).is_some());
 
         // A new decode between drawing and drain invalidates that progress.
         window.binding = LoaderBinding::AwaitingDraw;
         window.observe_draw(&draw);
         window.binding = LoaderBinding::AwaitingDraw;
         window.observe_draw(&drain);
-        assert!(window.grant(at(310)).is_none());
+        assert!(window.grant(at(310), false).is_none());
         window.observe_draw(&RenderWorkReport {
             atomic_fallbacks: 1,
             ..Default::default()
         });
-        assert!(window.grant(at(299)).is_none());
+        assert!(window.latest_start_ms(at(149), true).is_none());
+        assert!(window.latest_start_ms(at(150), true).is_some());
+        assert!(window.latest_start_ms(at(435), true).is_none());
         assert_eq!(
-            window.grant(at(310)),
+            window.grant(at(150), true),
+            Some(LoaderRepaint::InitialRow {
+                max_pixels: 2048,
+                latest_start_ms: 285,
+                fallback_to_any: true,
+            })
+        );
+        assert!(window.grant(at(299), false).is_none());
+        assert_eq!(
+            window.grant(at(310), false),
             Some(LoaderRepaint::InitialRow {
                 max_pixels: 2048,
                 latest_start_ms: 125,
+                fallback_to_any: false,
             })
         );
-        assert!(window.grant(at(435)).is_none());
+        assert!(window.grant(at(435), false).is_none());
         window.exiting = true;
-        assert!(window.grant(at(310)).is_none());
-        assert!(window.grant(at(460)).is_none());
+        assert!(window.grant(at(310), false).is_none());
+        assert!(window.grant(at(460), false).is_none());
     }
 
     #[test]
@@ -529,7 +559,7 @@ mod tests {
             exiting: false,
         };
         let now = window.began + Duration::from_millis(380);
-        assert!(window.grant(now).is_none());
+        assert!(window.grant(now, false).is_none());
         assert!(!window.allows_exit_clear_repair());
         window.exiting = true;
         assert!(!window.allows_exit_clear_repair());
@@ -542,7 +572,7 @@ mod tests {
         window.observe_draw(&RenderWorkReport::default());
         assert!(window.allows_exit_clear_repair());
         // The expired hold must not grant an extra ordinary draw.
-        assert!(window.grant(now).is_none());
+        assert!(window.grant(now, false).is_none());
         window.binding = LoaderBinding::AwaitingDraw;
         assert!(!window.allows_exit_clear_repair());
     }
@@ -550,17 +580,36 @@ mod tests {
     #[test]
     fn initial_row_repaint_is_bounded_on_selected_gpu_paths() {
         let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
-        for (ua, touch, limit) in [
-            (safari, 0, Some(2_097_152)),
-            (safari, 5, Some(3_145_728)),
-            (IOS_SAFARI_USER_AGENT, 5, Some(2_097_152)),
-            (DESKTOP_USER_AGENT, 0, None),
-            ("Firefox/130", 0, Some(2_097_152)),
+        for (ua, touch, limit, rows) in [
+            (safari, 0, Some(2_097_152), 1),
+            (safari, 5, Some(3_145_728), 1),
+            (IOS_SAFARI_USER_AGENT, 5, Some(2_097_152), 1),
+            (DESKTOP_USER_AGENT, 0, Some(2_097_152), 2),
+            ("Firefox/130", 0, Some(2_097_152), 3),
         ] {
             let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
             assert_eq!(browser.initial_row_repaint_pixels(), limit);
+            assert_eq!(browser.initial_row_repaint_limit(), rows);
             browser.select_cpu(true);
             assert_eq!(browser.initial_row_repaint_pixels(), None);
+            assert_eq!(browser.initial_row_repaint_limit(), 1);
+        }
+    }
+
+    #[test]
+    fn loader_shader_preparation_follows_the_gpu_backend() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, expected) in [
+            (safari, 0, true),
+            (safari, 5, false),
+            (IOS_SAFARI_USER_AGENT, 5, true),
+            (DESKTOP_USER_AGENT, 0, false),
+            ("Firefox/130", 0, false),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.prepare_loader_shaders(), expected, "{ua}");
+            browser.select_cpu(true);
+            assert!(!browser.prepare_loader_shaders());
         }
     }
 

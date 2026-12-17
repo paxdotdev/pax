@@ -77,6 +77,15 @@ pub fn native_surface_opacity(expanded_node: &ExpandedNode, context: &RuntimeCon
     }
 }
 
+// Detached mask artwork invalidates its owner through mark_canvas_node_dirty.
+// Its provisional layer has no standalone drawing to submit.
+pub(crate) fn invalidate_shape(node: &ExpandedNode, context: &RuntimeContext) {
+    context.mark_canvas_node_dirty(node.id);
+    if !node.is_render_source() {
+        context.set_canvas_dirty(node.occlusion.get().render_layer_id);
+    }
+}
+
 // Resolves the transform a canvas primitive should use inside its owning canvas surface.
 pub fn canvas_surface_transform(expanded_node: &ExpandedNode, context: &RuntimeContext) -> Affine {
     if expanded_node.is_render_source() {

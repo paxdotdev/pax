@@ -879,12 +879,14 @@ during the loader exit if it
 arrives after the tile's first drawing. This uses spare time after a
 visible frame and adds no waiting period.
 
-On desktop Safari with WebGPU, a full grant can also prepare GPU pipelines
-for opaque 3D geometry and shader effects that have already mounted.
-This can reduce a pause when the content first scrolls into view. It draws
-no extra tiles. A shader that depends on the visible size of its cells
-waits for the actual draw. Pipeline preparation shares the mounting budget,
-so a page with many effects may mount fewer rows before the exit.
+In Safari on Mac and iPhone with WebGPU, a full grant during
+`before_exit_ms` can prepare GPU pipelines for shader effects
+that have already mounted. Desktop Safari can also prepare pipelines
+for opaque 3D geometry. This can reduce a pause when the content first
+scrolls into view. Pipeline preparation draws no extra tiles and shares
+the mounting budget, so a page with many effects may mount fewer rows
+before the exit. A shader that depends on the visible size of its cells
+waits for the actual draw.
 
 Use a static ready state because a larger batch can delay loader updates.
 A timed exit starts when the host requests it. Work between the last
