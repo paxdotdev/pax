@@ -5,6 +5,10 @@
         // Keep the clip in place so changing the light doesn't rebuild unrelated layers.
         if self.animate {
             <Frame width=100% height=100% z={(BookSpread::foreground_z(@viewport.width, @viewport.height))px} _raycastable=false>
+                // Blend the gradient with the dust and cover here. Across surfaces
+                // its single estimated opacity leaves a hard edge below the copy.
+                <Rectangle class="reading_wash" y={(self.page.wash_top)px} width=100%
+                    height={(self.page.wash_height)px} _raycastable=false/>
                 if self.library_visible && self.window_frame < 36 {
                     <LibraryLight class="window" foreground=true/>
                 }
@@ -74,6 +78,12 @@
 
 @settings {
     @mount: mount
+    .reading_wash {
+        fill: @gradient {
+            linear: {start: [50%,0%] end: [50%,100%]}
+            0%: rgba(0,0,0,0) 18%: rgba(0,0,0,136) 71%: rgba(0,0,0,154) 100%: rgba(0,0,0,0)
+        }
+    }
     .binding {
         width: 84px height: 800px
         source: {ImageSource::Url(self.light_mode ? "assets/branding/book-bindings.png" : "assets/branding/book-bindings-dark.png")}
@@ -112,6 +122,12 @@
         }
     }
     if self.light_mode {
+        .reading_wash {
+            fill: @gradient {
+                linear: {start: [50%,0%] end: [50%,100%]}
+                0%: rgba(252,249,242,0) 18%: rgba(252,249,242,141) 71%: rgba(252,249,242,166) 100%: rgba(252,249,242,0)
+            }
+        }
         .falloff {
             fill: @gradient {
                 linear: {start: [50%,0%] end: [50%,100%]}

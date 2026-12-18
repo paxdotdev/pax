@@ -829,6 +829,11 @@ one more row once the nearest row has submitted its pixels. When a
 nested scroller comes into view first, Pax can keep an already drawn
 page row next to the viewport while preparing the nested content.
 On the return side, only tiles already prepared can use that extra space.
+At the top or bottom of the page, a stationary nested scroller can
+leave the viewport just as you stop. If its tile and the adjacent
+full-width page row are already drawn, Pax can keep both through
+the pause when they fit the remaining surface and pixel budgets.
+
 If you reverse direction, Pax can keep a prepared row just behind you
 while it draws the next row ahead. This preference ends when you move
 again or after 50 ms, whichever comes first. It helps with quick changes

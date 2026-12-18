@@ -13,11 +13,6 @@
                     <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
                     <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
                 </Stacker>
-                if @gpu && !self.reduced_motion {
-                    // Follow the last line through rewraps while keeping the shelf visible.
-                    <Rectangle class="reading_wash" y={(-self.reading_margin)px} width=100%
-                        height={100% + (self.reading_margin * 2.6)px} layout_role=LayoutRole::Breakout _raycastable=false/>
-                }
             </Group>
             // Mirror the top inset below the last line, independent of the turn.
             <Group width=100% height=100%/>
@@ -40,20 +35,6 @@
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
-    .reading_wash {
-        fill: @gradient {
-            linear: {start: [50%,0%] end: [50%,100%]}
-            0%: rgba(0,0,0,0) 18%: rgba(0,0,0,136) 71%: rgba(0,0,0,154) 100%: rgba(0,0,0,0)
-        }
-    }
-    if self.light_mode {
-        .reading_wash {
-            fill: @gradient {
-                linear: {start: [50%,0%] end: [50%,100%]}
-                0%: rgba(252,249,242,0) 18%: rgba(252,249,242,141) 71%: rgba(252,249,242,166) 100%: rgba(252,249,242,0)
-            }
-        }
-    }
     .authoring_copy {
         x: {self.compact ? 24px : 6%}
         anchor_x: 0%

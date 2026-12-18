@@ -1072,13 +1072,16 @@ impl PreparedTransaction {
         input: &[Candidate],
         activity: &ScrollActivityTracker,
         available: SurfaceBudget,
+        coverage: Coverage,
     ) {
-        let Some(child) = result
+        let Some(&lead) = result
             .admitted
             .iter()
-            .find(|&&i| candidates[i].coverage == Coverage::MovingAhead)
-            .and_then(|&i| input[i].owner)
+            .find(|&&i| candidates[i].coverage == coverage)
         else {
+            return;
+        };
+        let Some(child) = input[lead].owner else {
             return;
         };
         let Some(page) = self.hosts[&child].geometry.parent else {
@@ -1095,6 +1098,18 @@ impl PreparedTransaction {
         {
             return;
         }
+        if coverage == Coverage::ReversalNear {
+            // At either page end an exiting pane can take the return slot.
+            // A visible shelf's own sideways history does not qualify.
+            let y = g.offset[1] - host.content_origin[1];
+            if !input[lead].retained
+                || !input[lead].ready
+                || self.plans[&child].required.has_area()
+                || (y > 0. && y + g.viewport[1] < host.content[1])
+            {
+                return;
+            }
+        }
         let x = host.content_origin[0];
         let horizon = surface_preparation::PreparationPolicy::default().horizon_ms;
         let full = |row: &Candidate| {
@@ -1103,8 +1118,8 @@ impl PreparedTransaction {
         let next = result.denied.iter().enumerate().find(|&(_, &(i, reason))| {
             let row = &input[i];
             reason == shared::DenialReason::OptionalPixels
-                && candidates[i].coverage == Coverage::MovingAhead
-                && candidates[i].distance <= horizon
+                && candidates[i].coverage == coverage
+                && (coverage == Coverage::ReversalNear || candidates[i].distance <= horizon)
                 && row.retained
                 && row.ready
                 && row.layer_id.is_some()
@@ -2384,6 +2399,7 @@ pub(crate) fn schedule(
                 &snapshot.candidates,
                 activity,
                 available,
+                Coverage::MovingAhead,
             );
             let lead = prepared?.fund_phone_strip(
                 &mut result,
@@ -2408,6 +2424,22 @@ pub(crate) fn schedule(
                 activity,
                 available,
             );
+            // Let new work on a visible shelf use the reserve first.
+            if result.admitted.len() == ordinary
+                && !result
+                    .admitted
+                    .iter()
+                    .any(|&i| candidates[i].coverage == Coverage::MovingAhead)
+            {
+                prepared?.keep_phone_page_row(
+                    &mut result,
+                    &candidates,
+                    &snapshot.candidates,
+                    activity,
+                    available,
+                    Coverage::ReversalNear,
+                );
+            }
             budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
             lead
         });
@@ -3838,6 +3870,70 @@ mod overlap_return_tests {
             assert_eq!(d.admitted.contains(&1), keep, "{mode}");
             assert_eq!(d.optional_pixels, 440 * (314 + u64::from(keep) * 529) * 9);
             assert_eq!(d.backing_pixels, 3 * 440 * 529 * 9 + d.optional_pixels);
+            assert!(d.optional_pixels <= d.optional_limit);
+            assert!(d.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn phone_page_edge_retains_the_drawn_row_beside_a_returning_pane() {
+        for mode in [
+            "top", "paused", "bottom", "middle", "cold", "pending", "retiring", "other",
+        ] {
+            let (stop, pane, rows, adjacent) = match mode {
+                "bottom" => (8204., 6875., 14..=17, 0),
+                "middle" => (529., 1325., 1..=4, 2),
+                _ => (0., 796., 0..=3, 2),
+            };
+            let frame = |now, y| {
+                let mut view = phone_view(now, y);
+                view.hosts.push(host(
+                    SHELF,
+                    Some(PARENT),
+                    [0., pane - y, 440., pane + 1329. - y],
+                    0.,
+                    [440., 1329.],
+                ));
+                view
+            };
+            let bottom = mode == "bottom";
+            let mut seq = Sequence::default();
+            let before = seq.step(None, frame(0., stop + if bottom { -104. } else { 104. }));
+            let landed = seq.step(Some(&before), frame(16., stop));
+            let p = if mode == "paused" {
+                seq.step(Some(&landed), frame(576., stop))
+            } else {
+                landed
+            };
+            let mut s = phone_rows(&p, rows);
+            let row = &mut s.candidates[adjacent];
+            row.retained = mode != "cold";
+            row.ready = !matches!(mode, "cold" | "pending");
+            row.displayed = row.ready;
+            if mode == "retiring" {
+                s.resources.as_mut().unwrap().unavailable_surfaces = 1;
+            }
+            let y = if bottom { 847. } else { 0. };
+            s.candidates.push(Candidate {
+                rect: [0., y, 440., y + 482.],
+                pixels: 440 * 482 * 9,
+                ..tile(true, true, true)
+            });
+            let d = schedule(s, &mut seq.activity, Some(&p), true, mode != "other").unwrap();
+            assert_eq!(
+                d.ranks[adjacent].coverage,
+                Coverage::ReversalNear as u8,
+                "{mode}"
+            );
+            assert_eq!(d.ranks[4].coverage, Coverage::ReversalNear as u8, "{mode}");
+            assert!(d.admitted.contains(&4), "{mode}");
+            let keep = matches!(mode, "top" | "paused" | "bottom");
+            assert_eq!(d.admitted.contains(&adjacent), keep, "{mode}");
+            assert_eq!(
+                d.optional_pixels,
+                440 * (482 + u64::from(keep) * 529) * 9,
+                "{mode}"
+            );
             assert!(d.optional_pixels <= d.optional_limit);
             assert!(d.borrowed.is_empty());
         }

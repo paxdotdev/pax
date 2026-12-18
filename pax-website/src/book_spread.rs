@@ -148,6 +148,8 @@ pub struct BookPageSize {
     pub portrait: bool,
     pub stock_depth: f64,
     pub shelf_scale: f64,
+    pub wash_top: f64,
+    pub wash_height: f64,
     pub window_x: f64,
     pub window_y: f64,
 }
@@ -439,6 +441,7 @@ impl BookSpread {
                 let scale = size.library_scale();
                 let copy_bottom =
                     size.reading_top(height) - Self::section_inset(size.viewport_height);
+                let margin = Self::reading_margin(size.viewport_height);
                 let (pane_width, pane_height) = size.pane_size();
                 BookPageSize {
                     page_width: size.page_width,
@@ -448,6 +451,10 @@ impl BookSpread {
                     portrait: size.portrait,
                     stock_depth: size.binding_depth() - BOARD,
                     shelf_scale: scale,
+                    // The copy starts two margins down. Fade from one margin
+                    // above its first line to 1.6 margins below its last.
+                    wash_top: margin,
+                    wash_height: (copy_bottom + 0.6 * margin).max(0.),
                     window_x: (1920. - width / scale) * 0.5,
                     window_y: (copy_bottom / scale - 130.).clamp(90., 550.),
                 }
@@ -674,6 +681,10 @@ mod tests {
         let (book, shelf) = template.rsplit_once("if self.animate {").unwrap();
         let (clip, light) = book.split_once("if self.library_visible").unwrap();
         assert!(clip.contains("BookSpread::foreground_z"));
+        // A wash outside the book surface masks its light with one flat opacity.
+        let (_, foreground) = clip.split_once("<Scroller ").unwrap();
+        assert!(foreground.contains("class=\"reading_wash\""));
+        assert!(!foreground.contains("</Scroller>"));
         assert!(light.contains("foreground=true"));
         assert!(book.contains("book-xii.png") && !book.contains("if self.pose.yaw"));
         assert!(book.contains("slot(0)") && book.contains("slot(1)"));
