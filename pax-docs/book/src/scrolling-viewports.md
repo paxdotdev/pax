@@ -811,6 +811,9 @@ cards can enter view at once. With spare capacity, Pax on iPhone Safari
 can prepare up to two tile columns for one aligned shelf directly
 inside the page. Only columns within the shelf's current horizontal
 viewport qualify. Pax starts one at a time and keeps space for visible work.
+When both columns are ready, Pax can keep the second column instead
+of allocating a new tile behind you for a possible reversal. A tile
+that already has a drawing buffer or a displayed image keeps its place.
 If the page's own next tile is less than 35 ms away at the measured
 speed, that tile keeps its turn to draw first.
 
@@ -1052,15 +1055,25 @@ approaching tile and use the remaining time in the same turn to draw it
 before repainting an animation. Visible tiles that still need their first
 draw take priority. Setup that has to wait for the GPU yields the turn.
 
-On iPhone Safari, a first draw can use up the remaining drawing time.
-If it completes the visible set, Pax can submit that frame
-for display before starting optional work.
+On iPhone Safari with WebGPU, a first draw can use up the remaining
+drawing time. Preparing a tile just outside the viewport can also
+finish drawing visible tiles in the same layer. If all visible work
+is complete, Pax can submit the frame for display at the end of that
+draw. A pending visible animation or submission still keeps it waiting.
 
 On iPhone and iPad Safari with WebGPU, a tile can finish drawing just
 before it enters view. If its snapshot is ready to appear for the first
 time, Pax can check whether the whole frame is ready before drawing
 another offscreen tile. When the frame appears immediately, the next
 tile can use the time left in the same refresh.
+
+On iPhone Safari, that next tile can enter view before the next
+animation update. If its first snapshot is ready and the scene is
+settled, Pax can finish the current frame before advancing the
+animation. Pax uses the latest scroll position to select visible tiles.
+Application scroll handlers can run on the following tick. A pending
+resize, scroll command or property update keeps the ordinary schedule.
+This check does not extend the drawing budget.
 
 If scrolling repeatedly changes
 which tiles are visible, a finished offscreen bitmap may become necessary
@@ -1175,7 +1188,10 @@ first-paint priority, stacking order, and hit testing unchanged.
 
 With `loader_exit = "first_viewport"` on desktop Chrome, WebGPU animations
 can also publish between refreshes after scrolling stops, while offscreen
-content is still mounting. Pax pauses these retries if input is pending or
+content is still mounting. After a page scroll, Pax waits for 120 ms without
+page movement or a new scroll gesture before treating the page as stationary.
+A nested scroller that moves in response to input can still publish during
+the gesture. Pax pauses stationary animation retries if input is pending or
 mounting needs a turn to catch up.
 
 An offscreen tile can use the time left in a rendering slice after it

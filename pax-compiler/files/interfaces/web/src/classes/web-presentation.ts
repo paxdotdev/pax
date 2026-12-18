@@ -631,6 +631,7 @@ export class WebPresentation {
     get pendingFence() { return this.sealed?.fence ?? this.publishedFence; }
     get canRetryBeforePaint() { return !this.publishedInTurn && this.sealed?.fence !== undefined; }
     get awaitingPaint() { return this.publishedFence !== undefined; }
+    get hasUnsealedTiles() { return this.working.tiles.size !== 0; }
     get tracksGroups() { return !!this.groups; }
 
     // An approaching tile can spend the whole grant on its first draw.

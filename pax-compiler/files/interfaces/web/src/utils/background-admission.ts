@@ -206,6 +206,12 @@ export class BackgroundAdmission {
     observePageMotion() {
         if (this.input && this.phase === 'draining') this.pageMotionUntil = performance.now() + pageSettleMs;
     }
+    // A wheel event can precede the first offset of a nested gesture.
+    // The outer page's last movement alone cannot establish a pause.
+    private get pageSettled() {
+        return this.pageMotionUntil !== undefined &&
+            performance.now() >= Math.max(this.pageMotionUntil, this.gestureAt + pageSettleMs);
+    }
     // Moving a tick to a later task can miss this refresh's mount deadline.
     // Keep the loader and the initial viewport on their ordinary refresh.
     get canRetrySubmission() {
@@ -215,8 +221,7 @@ export class BackgroundAdmission {
         // finished pose between refreshes, but give mounting the next normal
         // refresh if a tick has already gone by without a grant.
         if (this.desktopRepaints && this.phase === 'draining' && this.hasScrollInput &&
-            this.pageMotionUntil !== undefined && performance.now() >= this.pageMotionUntil &&
-            !this.activeScroll && !inputPending()) {
+            this.pageSettled && !this.activeScroll && !inputPending()) {
             return this.previouslyServed !== -1 && this.ticks - this.lastGrantTick <= 1;
         }
         // The page's pause can outlast a whole gesture inside a nested
@@ -345,9 +350,7 @@ export class BackgroundAdmission {
         // During measured motion in desktop Chrome the same refresh also
         // has a scroll allowance. Keep a share for newly entering content.
         if (this.hasScrollInput && this.desktopRepaints && this.activeScroll) return 4;
-        return this.extendIdleMounts && this.pageMotionUntil !== undefined && !document.hidden
-            && performance.now() >= Math.max(this.pageMotionUntil, this.gestureAt + pageSettleMs)
-            ? 4 : mountAllowance;
+        return this.extendIdleMounts && !document.hidden && this.pageSettled ? 4 : mountAllowance;
     }
     private grant(cap: number) {
         const allowance = Math.min(cap, this.slack());

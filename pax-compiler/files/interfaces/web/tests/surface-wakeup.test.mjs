@@ -414,6 +414,70 @@ test('a carried iPhone draw can spend the remaining grant once after first publi
     }
 });
 
+test('an iPhone first draw prepared behind a paint receipt can finish before the next tick', () => {
+    for (const scenario of ['ready', 'one ms', 'declined', 'unsupported', 'sealed', 'empty', 'input', 'queued input',
+        'scroll command', 'resize', 'dirty', 'unsettled', 'low budget']) {
+        const h = copyHost(undefined, true, {
+            prefer_canvas_snapshots: () => true, supports_scroll_work_extension: () => false,
+            supports_first_bitmap_publication: () => true,
+            supports_early_first_publication: () => scenario !== 'unsupported',
+        });
+        const presenter = h.pool.presentation;
+        h.exhausted(true);
+        h.controls.refresh();
+        h.nextFrame();
+        h.exhausted(false);
+        h.warm(true);
+        h.draws.length = 0;
+        presenter.requestFirstPublication = () => true;
+        h.gpuReady(scenario !== 'sealed');
+        h.controls.refresh();
+        assert.equal(presenter.awaitingPaint, scenario !== 'sealed');
+        assert.equal(h.draws.length, scenario === 'sealed' ? 1 : 2, 'spare service follows immediate publication');
+        h.drain();
+
+        h.nextFrame();
+        h.gpuReady(true);
+        h.scroll(800);
+        h.draws.length = 0;
+        const {tick, layout} = h.calls, published = h.publications();
+        const events = [];
+        Object.defineProperty(presenter, 'hasUnsealedTiles', {value: scenario !== 'empty'});
+        presenter.requestFirstPublication = () => {
+            assert.equal(presenter.hasPendingFrame, false, 'the old receipt has cleared');
+            assert.ok(h.calls.layout > layout, 'check the new visible set first');
+            assert.deepEqual(h.scrollState(), {observedScroll: 800, publishedScroll: 0});
+            events.push('request');
+            return scenario !== 'declined';
+        };
+        h.chassis.continue_render_work = () => events.push('continue');
+        if (scenario === 'input') h.inputPending(true);
+        if (scenario === 'queued input') {
+            h.chassis.startup_input_pending = () => true;
+            h.chassis.replay_startup_input = () => {};
+        }
+        if (scenario === 'scroll command') Object.defineProperty(presenter, 'hasQueuedScrollCommands', {value: true});
+        if (scenario === 'resize') h.controls.queueResize(() => true);
+        if (scenario === 'dirty') h.pending(true);
+        if (scenario === 'unsettled') h.settled(false);
+        if (scenario === 'one ms') h.spend(3);
+        if (scenario === 'low budget') h.spend(3.25);
+        h.controls.refresh();
+        h.drain();
+        const finish = scenario === 'ready' || scenario === 'one ms';
+        assert.deepEqual(events, finish ? ['request', 'continue'] : scenario === 'declined' ? ['request'] : [], scenario);
+        assert.equal(h.calls.tick, tick + Number(!finish), scenario);
+        if (!finish) continue;
+        assert.deepEqual(h.draws, [scenario === 'one ms' ? 1 : 3], 'no second spare service');
+        assert.equal(h.publications(), published + 1);
+        presenter.requestFirstPublication = () => false; // The prepared draw has been consumed.
+        h.nextFrame();
+        h.controls.refresh();
+        assert.equal(h.calls.tick, tick + 1);
+        assert.equal(h.scrollState().publishedScroll, 800);
+    }
+});
+
 test('only polled Firefox copies share eight milliseconds of mounting across a held submission', () => {
     for (const [view, polling] of [
         [desktopFirefox, true],

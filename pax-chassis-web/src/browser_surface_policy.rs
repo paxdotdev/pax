@@ -207,6 +207,18 @@ impl BrowserSurfacePolicy {
         self.mac_safari_webgpu() || self.iphone_safari_webgpu()
     }
 
+    // Only the explicit pre-exit hold uses these grants. A larger iPhone
+    // batch can finish a group of mounts before the next hero repaint.
+    pub(crate) fn loader_mount_grant_ms(self) -> f64 {
+        if self.desktop_chrome_webgpu() {
+            40.
+        } else if self.iphone_safari_webgpu() {
+            28.
+        } else {
+            super::DEFAULT_LOADER_GRANT_MS
+        }
+    }
+
     pub(crate) fn loader_repaint(self) -> LoaderRepaint {
         if self.desktop_chrome_webgpu() {
             LoaderRepaint::Any
@@ -620,6 +632,28 @@ mod tests {
             assert_eq!(browser.prepare_loader_shaders(), expected, "{ua}");
             browser.select_cpu(true);
             assert!(!browser.prepare_loader_shaders());
+        }
+    }
+
+    #[test]
+    fn pre_exit_mount_grants_follow_the_selected_renderer() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, expected) in [
+            (IOS_SAFARI_USER_AGENT, 5, 28.),
+            (DESKTOP_USER_AGENT, 0, 40.),
+            (safari, 0, 15.),
+            (safari, 5, 15.),
+            (
+                "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148",
+                5,
+                15.,
+            ),
+            ("Firefox/130", 0, 15.),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.loader_mount_grant_ms(), expected, "{ua}");
+            browser.select_cpu(true);
+            assert_eq!(browser.loader_mount_grant_ms(), 15., "{ua}");
         }
     }
 

@@ -147,6 +147,7 @@ export class PaxChassisWeb {
   request_publication_boundary(gpu_copy: boolean, first_bitmap: boolean): boolean;
   supports_scroll_work_extension(): boolean;
   supports_first_bitmap_publication?(): boolean;
+  supports_early_first_publication?(): boolean;
   supports_early_scroll_mounts(): boolean;
   supports_idle_mount_extension?(): boolean;
   supports_return_repaint?(): boolean;

@@ -1371,6 +1371,31 @@ test('an image or clear receipt blocks first publication only for its own assign
     }
 });
 
+test('a spare draw becomes eligible only after paint and promotion into the current view', async () => {
+    const {owner, chassis, canvas, state, submit} = webkitFront();
+    state.complete = state.fence;
+    state.required.clear();
+    assert.ok(owner.settled());
+    assert.equal(owner.awaitingPaint, true);
+    assert.equal(owner.hasUnsealedTiles, false);
+    submit({width: 80, height: 40});
+    await Promise.resolve();
+    assert.equal(owner.hasUnsealedTiles, true);
+    owner.finishTurn();
+    chassis.request_publication_boundary = () => assert.fail('still awaiting paint or offscreen');
+    assert.equal(owner.requestFirstPublication(), false);
+    assert.ok(owner.publish());
+    assert.equal(owner.requestFirstPublication(), false);
+    state.required.add(canvas.id);
+    chassis.request_publication_boundary = () => true;
+    assert.equal(owner.requestFirstPublication(), true);
+    assert.equal(owner.hasPublished(canvas), false);
+    assert.ok(owner.settled());
+    assert.equal(owner.hasPublished(canvas), true);
+    assert.equal(owner.hasUnsealedTiles, false);
+    owner.dispose();
+});
+
 test('a ready working snapshot waits for the pending frame and the next turn', async () => {
     const {owner, chassis, state, submit} = webkitFront();
     state.scrollPhase = 'mounted';

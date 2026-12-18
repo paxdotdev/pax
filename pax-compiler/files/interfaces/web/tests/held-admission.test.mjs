@@ -426,9 +426,14 @@ test('Chrome mounts can use scroll time only during measured motion and leave ro
     host.waitingForSubmission();
     assert.deepEqual(grants, [2, 3, 3, 1, 1.5, 2.5]);
     host.afterTick(1);
-    now = 350;
+    now = 250;
     tick(8, 4);
     assert.equal(host.canRetrySubmission, false, 'the measured gesture expired');
+    now = 269;
+    assert.equal(host.canRetrySubmission, false, 'the nested wheel input still interrupts the page pause');
+    now = 270;
+    assert.equal(host.canRetrySubmission, true, 'the settled page can retry after its ordinary grant');
+    assert.equal(host.activeScroll, false, 'the retry does not renew scroll time');
     assert.deepEqual(grants, [2, 3, 3, 1, 1.5, 2.5, 2]);
     host.dispose();
 });
@@ -845,7 +850,7 @@ test('desktop Chrome shares the opted-in fade with mounts even through a queue o
     ]);
 });
 
-for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
+for (const limit of [15, 28, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
     const module = {exports: {}}, grants = [], shared = [];
     let repaints = 0, releases = 0;
     let starts = 0, now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;
