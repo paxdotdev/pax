@@ -804,7 +804,7 @@ test('desktop Chrome shares the opted-in fade with mounts even through a queue o
     ]);
 });
 
-for (const limit of [15, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
+for (const limit of [15, 28, 40]) test(`before-exit grants respect the ${limit} ms limit, deadline and release`, () => {
     const module = {exports: {}}, grants = [], shared = [];
     let repaints = 0, releases = 0;
     let starts = 0, now = 0, pendingInput = false, legal = true, nearby = true, incoming = true;

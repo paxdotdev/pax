@@ -400,6 +400,8 @@ nearby sections up to 1,280 ms to mount before the fade starts. This gives
 the live tablet time to prepare its shelves before a fast scroll from the
 hero. Preparation can finish early, and a single unit of work can overrun
 the deadline. A direct load of `/paxflix` has its own 640 ms budget.
+On iPhone Safari, spare capacity during the hold can prepare up to
+two more full-width page tiles before the first swipe.
 During the fade, desktop Chrome can spend up to 4 ms of the shared refresh
 budget on mounting even when tiles are waiting for their first draw.
 Input opens when the fade ends. Routes without an override use the Web loader's
@@ -775,10 +777,10 @@ Cards remain clickable immediately.
 On a direct WebGPU load of `/paxflix/`, the `loader_prep_by_route` entry in
 `Cargo.toml` allows up to 640 ms for mounting before the loader starts to
 fade. While the loader is opaque, desktop Chrome can spend up to 40 ms per
-batch preparing the first columns of upcoming shelves. Other WebGPU browsers
-keep the 15 ms batch limit. Input opens at the end of the fade with no
-additional hold.
-Posters can still arrive late if scrolling outruns mounting or drawing.
+batch preparing the first columns of upcoming shelves. The mounting budget
+per batch is 28 ms on iPhone Safari and 15 ms on other WebGPU browsers.
+Input opens at the end of the fade with no additional hold. Posters can
+still arrive late if scrolling outruns mounting or drawing.
 
 ### Benchmarking first poster exposure
 
@@ -1044,6 +1046,12 @@ main tile in view. `fullWidthMissingFraction` averages the fraction of viewport
 height missing across the full width, weighted by scroll distance between
 samples.
 
+A gap in canvas coverage can be intentional. A fully transparent tile has
+no displayed canvas after Pax clears it. Before counting a gap as an
+uninitialized tile, check the trace for a `tile-cleared` event with the
+same surface ID and generation, then compare the region with its settled
+appearance.
+
 Use `missingFraction` to compare layouts with different tile widths. Each
 sample measures the fraction of the viewport outside all displayed main-layer
 canvas rectangles, counting overlapping tiles once. For example, if the right
@@ -1061,8 +1069,10 @@ Subtract `trace.metadata.timeOrigin` from `report.startTime + sample.sampledMs`
 to get the time on the trace clock. Check `traceComplete` before matching
 events. To check whether a tile was ready when the engine first needed it,
 use the matching scroller's `scroll-sample` event at the entering offset.
-The DOM observation can come one callback later. A submission alone does
-not establish that a tile reached the screen.
+The DOM observation can come one callback later. A gap can also fill in
+a later callback with the same animation timestamp. Use these readings
+to locate delays. Confirm the visible result separately, since neither
+a submission nor an animation callback records a display refresh.
 
 With a complete trace, each sample reports `sincePublicationMs`, the time
 since the last recorded Pax publication, or `null` before the first one.

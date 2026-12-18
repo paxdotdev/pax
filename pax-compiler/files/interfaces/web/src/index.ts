@@ -1148,6 +1148,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
         const retainVisibleFrame = (frame: WebPresentation) => workBudget.remaining > 0 &&
             workBudget.run(3, () => frame.retain());
         let retainNextPose = false;
+        let finishOpenFirst = false;
         let publishedFence: bigint | undefined;
         let loaderResize: typeof pendingViewportResize;
         if (presentation?.hasPendingFrame) {
@@ -1210,10 +1211,21 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 // A continuously animating scene can already have another fence
                 // by the next frame entry. Observe completion at publication.
                 finishBackgroundMount();
+                // A spare draw after immediate publication can enter view
+                // before the next tick. Finish that pose while it still
+                // matches the live layout. Keep ordinaryRenderPending clear
+                // so the pump cannot chain another spare draw from this one.
+                finishOpenFirst = alreadyPublished && refresh && !fromFence && !paintPending
+                    && !ordinaryRenderPending && !pendingViewportResize && !pendingAsyncInterruptFlush
+                    && presentation.hasUnsealedTiles && workBudget.remaining >= 1 && !!admission?.canPublishFirst
+                    && chassis.supports_early_first_publication?.() === true
+                    && !presentation.hasQueuedScrollCommands && !chassis.startup_input_pending()
+                    && !chassis.has_pending_properties() && chassis.render_work_is_settled()
+                    && presentation.requestFirstPublication();
             }
         }
         const textAfterDraw = presentation?.tracksGroups ? 'remaining' : 'all';
-        if (ordinaryRenderPending) {
+        if (ordinaryRenderPending || finishOpenFirst) {
             if (presentation) {
                 nativePool.observeFrameInputs();
                 nativePool.syncRenderSurfaceLayouts(true);

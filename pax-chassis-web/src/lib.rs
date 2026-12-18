@@ -2087,6 +2087,11 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn supports_early_first_publication(&self) -> bool {
+        self.surface_policy.browser.iphone_safari_webgpu()
+    }
+
+    #[doc(hidden)]
     pub fn supports_early_scroll_mounts(&self) -> bool {
         self.surface_policy.browser.mac_safari_webgpu()
     }
@@ -2416,10 +2421,8 @@ impl PaxChassisWeb {
         }
         if browser.desktop_chrome_webgpu() {
             self.engine.borrow().extend_loader_mount_lead();
-            40.
-        } else {
-            DEFAULT_LOADER_GRANT_MS
         }
+        browser.loader_mount_grant_ms()
     }
 
     // Ordinary draws during the fade no longer own the row allowance.
@@ -2448,8 +2451,8 @@ impl PaxChassisWeb {
         let engine = &mut *self.engine.borrow_mut();
         let mut remaining = budget_ms;
         // WebKit can wait on the first mapped buffer after a pipeline request.
-        // Validation is indivisible. Only start it in a full grant under the
-        // opted-in hold, leaving short grants and the exit animation to mounts.
+        // Validation is indivisible. Keep its 15 ms minimum even on browsers
+        // with larger mounting grants, and leave the exit animation to mounts.
         if before_exit
             && !nearby_only
             && self.startup_hold_input
@@ -2773,6 +2776,11 @@ impl PaxChassisWeb {
         } else if self.surface_policy.browser.defer_sideways_startup() {
             prepared.defer_sideways_startup = true;
         }
+        prepared.prime_page_rows = self.startup_hold_input
+            && self.surface_policy.browser.iphone_safari_webgpu()
+            && self.loader_repaint_window.as_ref().is_some_and(|window| {
+                !window.exiting && window.began.elapsed().as_secs_f64() * 1000. < window.duration_ms
+            });
         let result = js_value_serde::to_value(&prepared.summaries());
         *self.surface_preparation.borrow_mut() = Some(prepared);
         Ok(result)

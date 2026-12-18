@@ -6,6 +6,7 @@ use pax_runtime::engine::surface_scheduling::{
     self as shared, Coverage, CoverageRect, HostObservation, ScrollActivityTracker, SurfaceBudget,
     SurfaceCandidate,
 };
+use std::cell::Cell;
 use std::collections::{BTreeMap, HashSet};
 
 // Admission and the mobile tiler must agree on the largest single loan.
@@ -215,6 +216,13 @@ impl ScrollView {
     }
 }
 
+#[derive(Clone, Copy)]
+struct InitialRows {
+    owner: u32,
+    layer: usize,
+    bottom: f64,
+}
+
 pub(crate) struct PreparedTransaction {
     pub policy: surface_preparation::PreparationPolicy,
     pub demand: Option<std::rc::Rc<pax_runtime::engine::selection_policy::ViewportDemand>>,
@@ -223,6 +231,8 @@ pub(crate) struct PreparedTransaction {
     pub plans: BTreeMap<u32, PreparedHost>,
     prioritize_parent_scroll: bool,
     pub defer_sideways_startup: bool,
+    pub prime_page_rows: bool,
+    initial_rows: Cell<Option<InitialRows>>,
     disjoint_scrolls: HashSet<u32>,
     // Time of a vertical direction change, only at its original scroll offset.
     page_turns: BTreeMap<u32, f64>,
@@ -853,7 +863,7 @@ impl PreparedTransaction {
         }
     }
 
-    // Keep the ordinary winners and the shared reserve for visible demand.
+    // Keep the shared reserve for visible demand.
     // One strip can keep two columns, starting the second only after the
     // first has submitted. Reconsider pending leases before new allocations.
     fn fund_phone_strip(
@@ -911,6 +921,15 @@ impl PreparedTransaction {
                         .then(candidates[a].distance.total_cmp(&candidates[b].distance))
                 })?;
             if !Self::fund_phone_cell(result, candidates, available, pos, i) {
+                // Both columns can enter at once. Avoid evicting a complete
+                // pair just to allocate a fresh speculative return tile.
+                if owner.is_some()
+                    && candidates[i].coverage == Coverage::MovingAhead
+                    && candidates[i].ready
+                    && candidates[i].retained
+                {
+                    Self::keep_phone_column(result, candidates, input, available, pos, i);
+                }
                 break;
             }
             if !candidates[i].ready {
@@ -920,6 +939,43 @@ impl PreparedTransaction {
             owner = input[i].owner;
         }
         None
+    }
+
+    fn keep_phone_column(
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        available: SurfaceBudget,
+        pos: usize,
+        i: usize,
+    ) {
+        let Some((slots, pixels)) = available.borrowing_limit else {
+            return;
+        };
+        let cost = candidates[i].backing_pixels;
+        if result.admitted.len() > slots || cost == 0 || cost > MOBILE_TILE_PIXELS {
+            return;
+        }
+        // An existing lease may already be drawing. Leave it and any
+        // reusable front intact, even if it has no submission yet.
+        let Some(slot) = result.admitted.iter().rposition(|&j| {
+            let c = &candidates[j];
+            c.coverage == Coverage::ReversalNear
+                && !c.retained
+                && !c.ready
+                && !input[j].displayed
+                && cost <= pixels.saturating_sub(result.backing_pixels - c.backing_pixels)
+                && cost
+                    <= available
+                        .optional_pixels
+                        .saturating_sub(result.optional_pixels - c.backing_pixels)
+        }) else {
+            return;
+        };
+        let saved = candidates[result.admitted[slot]].backing_pixels;
+        std::mem::swap(&mut result.denied[pos].0, &mut result.admitted[slot]);
+        result.backing_pixels = result.backing_pixels - saved + cost;
+        result.optional_pixels = result.optional_pixels - saved + cost;
     }
 
     pub(crate) fn moving_shelf_lead(
@@ -1186,6 +1242,109 @@ impl PreparedTransaction {
             .min_by(|&(_, a), &(_, b)| candidates[a].distance.total_cmp(&candidates[b].distance));
         if let Some((pos, i)) = next {
             Self::fund_phone_cell(result, candidates, available, pos, i);
+        }
+    }
+
+    // The first gesture can reach a row and a nested scroller at once.
+    // Start consecutive full-width rows one at a time behind the loader.
+    // Through the fade and the first screen of travel, keep completed rows
+    // only with space left after normal admission, including crossing strips.
+    fn fund_initial_page_rows(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        available: SurfaceBudget,
+    ) {
+        let saved = self.initial_rows.get();
+        if !self.prime_page_rows && saved.is_none() {
+            return;
+        }
+        let Some(&lead) = result.admitted.iter().find(|&&i| {
+            matches!(
+                candidates[i].coverage,
+                Coverage::StationaryNear | Coverage::MovingAhead
+            ) && candidates[i].ready
+        }) else {
+            return;
+        };
+        let (Some(owner), Some(layer)) = (input[lead].owner, input[lead].layer_id) else {
+            return;
+        };
+        let host = &self.hosts[&owner];
+        let page = &host.geometry;
+        let [x, y] = host.content_origin;
+        let offset = page.offset[1] - y;
+        if page.parent.is_some()
+            || page.projection.is_some()
+            || host.content[0] > page.viewport[0]
+            || host.content[1] <= page.viewport[1]
+            || offset < 0.
+            || offset >= page.viewport[1]
+            || !self.plans[&owner].required.has_area()
+            || !self.disjoint_scrolls.is_empty()
+        {
+            return;
+        }
+        let full_row = |c: &Candidate| {
+            c.owner == Some(owner)
+                && c.layer_id == Some(layer)
+                && c.rect[0] <= x
+                && c.rect[2] >= x + host.content[0]
+        };
+        if !full_row(&input[lead]) {
+            return;
+        }
+        let start = self.prime_page_rows
+            && offset == 0.
+            && result.admitted.iter().all(|&i| candidates[i].ready);
+        let mut edge = input[lead].rect[3];
+        for _ in 0..2 {
+            // Ordinary forward preparation may have taken over the first
+            // of the two rows. It still connects the lead to the second.
+            if let Some(&i) = result
+                .admitted
+                .iter()
+                .find(|&&i| full_row(&input[i]) && input[i].rect[1] == edge && candidates[i].ready)
+            {
+                edge = input[i].rect[3];
+                continue;
+            }
+            let Some((pos, &(i, _))) =
+                result.denied.iter().enumerate().find(|&(_, &(i, reason))| {
+                    reason == shared::DenialReason::OptionalPixels
+                        && full_row(&input[i])
+                        && input[i].rect[1] == edge
+                        && matches!(
+                            candidates[i].coverage,
+                            Coverage::StationaryNear | Coverage::MovingAhead
+                        )
+                        && (start
+                            || (input[i].retained
+                                && input[i].ready
+                                && saved.is_some_and(|s| {
+                                    s.owner == owner
+                                        && s.layer == layer
+                                        && input[i].rect[3] <= s.bottom
+                                })))
+                })
+            else {
+                break;
+            };
+            if !Self::fund_phone_cell(result, candidates, available, pos, i) {
+                break;
+            }
+            edge = input[i].rect[3];
+            if start {
+                self.initial_rows.set(Some(InitialRows {
+                    owner,
+                    layer,
+                    bottom: edge,
+                }));
+            }
+            if !candidates[i].ready {
+                break;
+            }
         }
     }
 
@@ -1651,10 +1810,24 @@ pub(crate) fn prepare(
             .filter_map(|(&id, p)| p.unavailable_reason.is_none().then_some(id))
             .collect(),
     );
+    // The loader lead is a one-way allowance, never a reason to prepare
+    // again after a reversal, resize or replacement of the page.
+    let initial_rows = previous.and_then(|prior| {
+        let rows = prior.initial_rows.get()?;
+        let old = prior.hosts.get(&rows.owner)?;
+        let new = hosts.get(&rows.owner)?;
+        (same_content_space(old, new)
+            && plans[&rows.owner].required.has_area()
+            && old.geometry.offset[1] <= new.geometry.offset[1]
+            && new.geometry.offset[1] < new.content_origin[1] + new.geometry.viewport[1])
+            .then_some(rows)
+    });
     let mut prepared = PreparedTransaction {
         policy,
         prioritize_parent_scroll,
         defer_sideways_startup: false,
+        prime_page_rows: false,
+        initial_rows: Cell::new(initial_rows),
         demand: None,
         disjoint_scrolls: HashSet::new(),
         page_turns,
@@ -2005,7 +2178,6 @@ pub(crate) fn schedule(
                 // neighbors along a single scroll axis.
                 if iphone_webgpu
                     && snapshot.version == 2
-                    && !snapshot.idle_before_scroll
                     && r.optional_pixel_limit.is_none()
                     && r.unavailable_surfaces == 0
                     && r.unreleased_pixels == 0
@@ -2068,7 +2240,7 @@ pub(crate) fn schedule(
         let order = priorities.get_or_insert_with(|| vec![(1, 0); candidates.len()]);
         order[index] = (0, 0);
     }
-    if let Some(p) = prepared.filter(|_| phone_headroom.is_some()) {
+    if let Some(p) = prepared.filter(|_| phone_headroom.is_some() && !snapshot.idle_before_scroll) {
         for (i, tile) in candidates.iter().enumerate() {
             if tile.coverage == Coverage::ReversalNear
                 && tile.retained
@@ -2117,7 +2289,7 @@ pub(crate) fn schedule(
         )
     };
     let strip = phone_headroom
-        .filter(|_| !result.overloaded)
+        .filter(|_| !result.overloaded && !snapshot.idle_before_scroll)
         .and_then(|available| {
             let ordinary = result.admitted.len();
             let lead = prepared?.fund_phone_strip(
@@ -2146,6 +2318,12 @@ pub(crate) fn schedule(
             budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
             lead
         });
+    if let Some(available) = phone_headroom.filter(|_| !result.overloaded) {
+        if let Some(plan) = prepared {
+            plan.fund_initial_page_rows(&mut result, &candidates, &snapshot.candidates, available);
+            budget.optional_pixels = budget.optional_pixels.max(result.optional_pixels);
+        }
+    }
     let mut unready = result
         .admitted
         .iter()
@@ -3255,6 +3433,96 @@ mod overlap_return_tests {
     }
 
     #[test]
+    fn phone_loader_extends_full_page_rows_one_submission_at_a_time() {
+        let mut seq = Sequence::default();
+        let mut p = seq.step(None, phone_view(0., 0.));
+        for (ready, priming, count, incoming) in [
+            (2, true, 3, Some(2)),
+            (3, true, 4, Some(3)),
+            (4, true, 5, Some(4)),
+            (5, true, 5, None),
+            (3, false, 3, None),
+            (4, false, 4, None),
+            (5, false, 5, None),
+        ] {
+            p.prime_page_rows = priming;
+            let mut s = phone_rows(&p, 0..=5);
+            s.idle_before_scroll = priming;
+            for (i, c) in s.candidates.iter_mut().enumerate() {
+                c.ready = i < ready;
+                c.retained = i < ready;
+                c.published = i < ready;
+            }
+            let decision = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+            assert_eq!(
+                decision.admitted,
+                (0..count).collect::<Vec<_>>(),
+                "{ready}, {priming}"
+            );
+            assert_eq!(decision.incoming_first_draw, incoming);
+            assert_eq!(decision.optional_pixels, (count as u64 - 2) * 440 * 529 * 9);
+            assert!(decision.optional_pixels <= decision.optional_limit);
+            assert!(decision.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn only_an_opted_in_first_descent_keeps_the_loader_rows() {
+        let mut seq = Sequence::default();
+        let mut start = seq.step(None, phone_view(0., 0.));
+        let rows = |p: &PreparedTransaction, activity: &mut ScrollActivityTracker| {
+            schedule(phone_rows(p, 0..=5), activity, Some(p), true, true)
+                .unwrap()
+                .admitted
+        };
+        assert_eq!(rows(&start, &mut seq.activity), vec![0, 1, 2]);
+        start.prime_page_rows = true;
+        assert_eq!(rows(&start, &mut seq.activity), vec![0, 1, 2, 3, 4]);
+        let mut resize = phone_view(16., 0.);
+        resize.hosts[0].viewport[1] -= 1.;
+        let mut longer = phone_view(16., 0.);
+        longer.hosts[0].content = Some([440., 9500.]);
+        for next in [resize, longer, phone_view(16., 796.)] {
+            let changed = Sequence::default().step(Some(&start), next);
+            assert!(changed.initial_rows.get().is_none());
+        }
+        let moving = seq.step(Some(&start), phone_view(16., 160.));
+        assert!(rows(&moving, &mut seq.activity).contains(&4));
+        let back = seq.step(Some(&moving), phone_view(32., 0.));
+        assert!(back.initial_rows.get().is_none());
+        let again = seq.step(Some(&back), phone_view(48., 160.));
+        assert!(!rows(&again, &mut seq.activity).contains(&4));
+    }
+
+    #[test]
+    fn phone_loader_page_rows_yield_to_reserves_and_other_layers() {
+        let mut seq = Sequence::default();
+        let mut p = seq.step(None, phone_view(0., 0.));
+        p.prime_page_rows = true;
+        for mode in [
+            "retiring", "slots", "partial", "gap", "layer", "dirty", "renderer",
+        ] {
+            let mut s = phone_rows(&p, 0..=4);
+            s.idle_before_scroll = true;
+            for row in &mut s.candidates[3..] {
+                row.retained = false;
+                row.ready = false;
+            }
+            match mode {
+                "retiring" => s.resources.as_mut().unwrap().unreleased_pixels = 1,
+                "slots" => s.capacity = 7,
+                "partial" => s.candidates[3].rect[2] = 220.,
+                "gap" => s.candidates[3].rect[1] += 1.,
+                "layer" => s.candidates[3].layer_id = Some(2),
+                "dirty" => s.candidates[0].ready = false,
+                _ => {}
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), true, mode != "renderer").unwrap();
+            assert!(d.admitted.iter().all(|&i| i < 3), "{mode}");
+        }
+    }
+
+    #[test]
     fn a_second_phone_row_uses_spare_room_only_after_the_first_submission() {
         let mut seq = Sequence::default();
         let start = seq.step(None, phone_view(0., 1022.));
@@ -3445,6 +3713,46 @@ mod overlap_return_tests {
             assert_eq!(d.optional_limit, d.optional_pixels);
             assert_eq!(d.backing_pixels, 2 * 440 * 529 * 9 + d.optional_pixels);
             assert!(d.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn phone_crossing_keeps_submitted_pair_over_a_new_return() {
+        for mode in ["new", "retained", "front", "pending", "budget"] {
+            let (mut seq, p, mut s) = phone_crossing(1150., 2200., 200.);
+            for column in &mut s.candidates[3..] {
+                column.retained = true;
+                column.ready = mode != "pending";
+            }
+            s.candidates.push(Candidate {
+                id: "return".into(),
+                owner: Some(PARENT),
+                layer_id: Some(5),
+                rect: [0., 1022., 320., 1058.],
+                pixels: 320 * 36 * 9,
+                ..tile(mode == "retained", false, mode == "front")
+            });
+            if mode == "budget" {
+                s.resources.as_mut().unwrap().viewport_pixels -= 15_000;
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+            assert_eq!(d.ranks[5].coverage, 2);
+            assert_eq!(
+                d.admitted.contains(&4),
+                mode == "new",
+                "{mode} {:?}",
+                d.admitted
+            );
+            assert_eq!(d.admitted.contains(&5), mode != "new", "{mode}");
+            assert_eq!(
+                d.incoming_first_draw,
+                Some(if mode == "pending" { 3 } else { 2 })
+            );
+            assert!(d.borrowed.is_empty());
+            let last = if mode == "new" { 410 * 568 } else { 320 * 36 };
+            assert_eq!(d.optional_pixels, (440 * 529 + 410 * 568 + last) * 9);
+            assert_eq!(d.backing_pixels, 2 * 440 * 529 * 9 + d.optional_pixels);
+            assert!(d.optional_pixels <= d.optional_limit);
         }
     }
 

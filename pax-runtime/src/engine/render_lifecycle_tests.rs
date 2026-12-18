@@ -1149,6 +1149,44 @@ fn last_replay_can_publish_at_the_slice_boundary_only_when_visible_work_is_drain
 }
 
 #[test]
+fn incoming_replay_can_end_a_slice_only_after_all_visible_submissions() {
+    for (enabled, visible_pending, dirty) in [
+        (false, false, false),
+        (true, false, false),
+        (true, true, false),
+        (true, false, true),
+    ] {
+        let (mut engine, mut renderer, _) = dirty_render_probe();
+        engine.render(&mut renderer);
+        renderer.cold_preparation = true;
+        renderer.cached = true;
+        renderer.priorities.insert(0, 0);
+        renderer.priorities.insert(1, 1);
+        renderer.jobs = vec![replay_job(1)];
+        if visible_pending {
+            renderer.retained_submissions.push(0);
+        }
+        if dirty {
+            renderer.ordinary_priorities.insert(0, 0);
+            engine.runtime_context.set_canvas_dirty(0);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        state.set_yield_after_visible_replay(enabled);
+        state.begin(1);
+        state.prefer_preparation = true;
+        state.set_incoming_surface_selected(true);
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 2.0, || clock.get());
+        assert_eq!(report.preparation.submitted, 1);
+        assert!(report.pending);
+        assert_eq!(report.visible_pending, !enabled || visible_pending || dirty);
+    }
+}
+
+#[test]
 fn failed_visible_flush_still_blocks_publication_after_its_attempt() {
     let (mut engine, mut renderer, _) = dirty_render_probe();
     renderer.failed_flushes.insert(1);

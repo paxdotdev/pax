@@ -746,7 +746,11 @@ impl PaxEngine {
         }
         // A failed warm flush must not hold publication of an already-drawn
         // viewport. Failed visible (or unclassified fallback) layers still do.
-        let finished_draw = state.yield_after_visible_draw
+        // A cold draw can also complete the viewport as a side effect of
+        // replaying its layer. Recheck visible work before spending a second
+        // host turn just to discover that the frame can already be sealed.
+        let finished_draw = (state.yield_after_visible_draw
+            || (state.yield_after_visible_replay && report.preparation.submitted != 0))
             && report.pending
             && report.units != 0
             && report.preparation.visible_wait.is_none()

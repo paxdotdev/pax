@@ -845,11 +845,17 @@ route path, ignoring a trailing slash, query and fragment. Other paths keep
 the ordinary schedule. In-app navigation and embedded hosts without
 `documentRouting` skip route-specific preparation.
 
-During a `before_exit_ms` hold, each mounting grant can use up to 40 ms
-on desktop Chrome with WebGPU and 15 ms on other WebGPU browsers.
+During a `before_exit_ms` hold, the WebGPU mounting budget per grant is
+40 ms on desktop Chrome, 28 ms on iPhone Safari and 15 ms elsewhere.
 Pax limits each grant to the remaining hold time. On desktop Chrome,
 Pax can also mount more rows along the page's scroll axis before the first
 gesture. This leaves the tile budget unchanged.
+
+On iPhone Safari, a page that starts at the top and scrolls vertically
+can use spare WebGPU capacity to draw up to two more full-width tile
+rows during the hold. Pax starts each row only after the closer tiles
+have submitted their drawings. The extra rows yield to other work
+as you scroll. This does not extend the hold or change the display scale.
 
 On iPad Safari with WebGPU, a tile just outside the viewport can finish
 its first draw before its content mounts. Late in a `before_exit_ms` hold,
@@ -866,9 +872,9 @@ during the loader exit if it
 arrives after the tile's first drawing. This uses spare time after a
 visible frame and adds no waiting period.
 
-In Safari on Mac and iPhone with WebGPU, a full grant during
-`before_exit_ms` can prepare GPU pipelines for shader effects
-that have already mounted. Desktop Safari can also prepare pipelines
+In Safari on Mac and iPhone with WebGPU, Pax can prepare GPU pipelines
+for mounted shader effects during `before_exit_ms` when the grant is
+at least 15 ms. Desktop Safari can also prepare pipelines
 for opaque 3D geometry. This can reduce a pause when the content first
 scrolls into view. Pipeline preparation draws no extra tiles and shares
 the mounting budget, so a page with many effects may mount fewer rows
