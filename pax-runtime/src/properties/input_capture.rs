@@ -80,6 +80,7 @@ struct Node {
     retained_exit: bool,
     unclippable: bool,
     invisible: bool,
+    canvas_decoration: bool,
     raycastable: bool,
     wheel_cancellable: bool,
     clips: bool,
@@ -98,6 +99,59 @@ struct Node {
 }
 
 impl Node {
+    // Incremental replacement already preserves the incarnation, both parents,
+    // inherited exit status and clip-escape policy. Compare even invisible
+    // ancestors since a handler on their lexical route reads this geometry.
+    fn same_input(&self, other: &Self, observed_host: bool, decoration_edit: bool) -> bool {
+        match (&self.scroll, &other.scroll) {
+            (None, None) => {}
+            (Some(a), Some(b)) => {
+                if a.affine != b.affine || (!observed_host && a.offset != b.offset) {
+                    return false;
+                }
+                #[cfg(feature = "3d")]
+                if a.world != b.world || a.depth != b.depth {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        #[cfg(feature = "3d")]
+        if self.geometry != other.geometry
+            || self.spatial != other.spatial
+            || self.camera != other.camera
+            || self.layer != other.layer
+        {
+            return false;
+        }
+        self.layout == other.layout
+            && self.bounds_parent == other.bounds_parent
+            && self.measured_size == other.measured_size
+            // An inert leaf can expand its ancestors' aggregate bounds. Hits
+            // use each node's own bounds. Keep the displayed layout metadata
+            // until the entire view advances.
+            && ((decoration_edit && self.invisible)
+                || self.subtree_layout_hull == other.subtree_layout_hull)
+            && self.exit == other.exit
+            && self.invisible == other.invisible
+            && self.canvas_decoration == other.canvas_decoration
+            && self.raycastable == other.raycastable
+            && self.wheel_cancellable == other.wheel_cancellable
+            && self.clips == other.clips
+            && self.transform == other.transform
+            && self.bounds == other.bounds
+            && match (&self.shape, &other.shape) {
+                (HitShape::Empty, HitShape::Empty) => true,
+                (HitShape::Rect(a), HitShape::Rect(b)) => a == b,
+                (HitShape::RoundedRect(a), HitShape::RoundedRect(b)) => a == b,
+                _ => false,
+            }
+    }
+
+    fn inert_leaf(&self) -> bool {
+        self.canvas_decoration && !self.clips && !self.wheel_cancellable && self.scroll.is_none()
+    }
+
     fn capture_source(&self, ctx: &RuntimeContext) -> Option<Rc<ExpandedNode>> {
         let id = ExpandedNodeIdentifier(self.identity.id);
         if let Some(node) = ctx.get_expanded_node_by_eid(id) {
@@ -171,6 +225,9 @@ impl Default for Inherited {
 pub struct CapturedInputView {
     application: u64,
     view: u64,
+    // Views with equivalent Web input under the page scroll share a basis.
+    // Keep the ID alone so a long gesture cannot retain old snapshots.
+    scroll_basis: Option<(u32, u64)>,
     nodes: InputNodes,
     root: Option<usize>,
     // Stable incarnation slots and persistent child order let an edit preserve
@@ -270,6 +327,34 @@ impl CapturedInputView {
         self.scroll_indices
             .iter()
             .map(|&index| self.nodes[index].identity.in_view(self.view))
+    }
+
+    fn basis_for_scroll(&self, id: u32) -> u64 {
+        self.scroll_basis
+            .filter(|&(host, _)| host == id)
+            .map_or(self.view, |(_, basis)| basis)
+    }
+
+    /// Whether Web dispatch agrees under the observed page scroll. Queries
+    /// deliberately including invisible nodes may still see decoration edits.
+    /// The host must receive its native override in `enter` while the older
+    /// view remains displayed.
+    #[doc(hidden)]
+    pub fn matches_displayed_scroll(
+        &self,
+        displayed: &Self,
+        context: &RuntimeContext,
+        id: u32,
+        observed: &HashMap<u32, (f64, f64)>,
+    ) -> bool {
+        self.basis_for_scroll(id) == displayed.basis_for_scroll(id)
+            && observed
+                .get(&id)
+                .is_some_and(|(x, y)| x.is_finite() && y.is_finite())
+            && self.scroll_indices.contains(&(id as usize))
+            && self
+                .resolve_target(context, self.target_at(id as usize))
+                .is_some()
     }
 
     /// Convert an event point using the displayed target's geometry, including
@@ -1345,6 +1430,7 @@ impl RuntimeContext {
         Ok(CapturedInputView {
             application: self.property_graph.id(),
             view,
+            scroll_basis: None,
             nodes,
             root: (count > 0).then(|| order[0].key),
             children,
@@ -1525,6 +1611,7 @@ impl RuntimeContext {
             })
             .unwrap_or_else(|| self.shared_globals().viewport.get().bounds);
         let projected = node.presentation_transform_and_bounds.get();
+        let flags = instance.base().flags();
         let record = Node {
             identity: InputIdentity {
                 id: node.id.to_u32(),
@@ -1544,7 +1631,17 @@ impl RuntimeContext {
             exit: node.transition_phase.get() == TRANSITION_PHASE_EXIT,
             retained_exit: false,
             unclippable: cp.unclippable.get().unwrap_or(false),
-            invisible: instance.base().flags().invisible_to_raycasting,
+            invisible: flags.invisible_to_raycasting,
+            canvas_decoration: flags.invisible_to_raycasting
+                && matches!(flags.layer, pax_runtime_api::Layer::Canvas)
+                && !flags.is_component
+                && !flags.is_slot
+                && !instance.is_overlay()
+                && instance
+                    .base()
+                    .handler_registry
+                    .as_ref()
+                    .is_none_or(|registry| borrow!(**registry).handlers.is_empty()),
             raycastable: cp._raycastable.get().unwrap_or(true),
             wheel_cancellable: cp.wheel_events.get()
                 == Some(pax_runtime_api::WheelEvents::Cancellable),
@@ -1776,6 +1873,7 @@ impl InputBranchEdit {
 #[derive(Default)]
 pub struct InputPublisher {
     latest: Option<Rc<CapturedInputView>>,
+    compare_page_input: bool,
     changes: DependencyEventQueue,
     watches: HashMap<u32, InputWatches>,
     #[cfg(test)]
@@ -1783,6 +1881,14 @@ pub struct InputPublisher {
 }
 
 impl InputPublisher {
+    #[doc(hidden)]
+    pub fn for_page_publication(compare_page_input: bool) -> Self {
+        Self {
+            compare_page_input,
+            ..Self::default()
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn branch_captures(&self) -> usize {
         self.branch_captures
@@ -1950,6 +2056,17 @@ impl InputPublisher {
                 return Ok(previous);
             }
             let mut next = (*previous).clone();
+            let decoration_edit = edit.is_some();
+            // InputBranchEdit preserves surviving child order and both routes.
+            // One insertion/removal must be a leaf: an added parent requires
+            // fresh children, and removing a parent requires all its children.
+            let mut page = ctx.get_root_scroller_id().filter(|_| {
+                self.compare_page_input
+                    && viewport == (previous.viewport.width, previous.viewport.height)
+                    && edit
+                        .as_ref()
+                        .is_none_or(|e| e.added.len() + e.removed.len() == 1)
+            });
             next.view = NEXT_VIEW
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| InputCaptureError::IdentityExhausted)?;
@@ -1957,12 +2074,16 @@ impl InputPublisher {
                 // Charge only surviving paths against the new view's capacity.
                 for &key in &edit.removed {
                     let old = next.nodes.0.remove(&key).expect("verified input branch");
+                    page = page.filter(|_| old.inert_leaf());
                     next.payload_bytes -= old.payload_bytes() + std::mem::size_of::<(u32, usize)>();
                     next.children.remove(&key);
                     self.watches.remove(&(key as u32));
                 }
             }
             for (id, record) in poses {
+                page = page.filter(|&host| {
+                    record.same_input(&previous.nodes[id as usize], id == host, decoration_edit)
+                });
                 next.nodes.0.insert(id as usize, record);
             }
             for id in dirty {
@@ -1988,6 +2109,7 @@ impl InputPublisher {
                 record.template_parent = old.template_parent;
                 record.retained_exit = old.retained_exit;
                 record.exit |= old.retained_exit;
+                page = page.filter(|&host| record.same_input(old, id == host, decoration_edit));
                 next.nodes.0.insert(id as usize, Rc::new(record));
             }
             if next.payload_bytes > limits.payload_bytes {
@@ -2003,6 +2125,12 @@ impl InputPublisher {
                         return self.capture_topology(ctx, limits, None);
                     }
                     let key = record.identity.id as usize;
+                    page = page.filter(|_| {
+                        record.inert_leaf()
+                            && !borrow!(ctx.active_touch_targets)
+                                .values()
+                                .any(|id| *id == child.id)
+                    });
                     record.parent = Some(parent);
                     record.template_parent = Some(parent);
                     next.payload_bytes = next
@@ -2038,7 +2166,11 @@ impl InputPublisher {
             {
                 next.spatial_possible = ctx.shared_globals().renderer_is_gpu
                     && ctx.scene_geometry.borrow().may_have_spatial_nodes();
+                if next.spatial_possible != previous.spatial_possible {
+                    page = None;
+                }
             }
+            next.scroll_basis = page.map(|id| (id, previous.basis_for_scroll(id)));
             let next = Rc::new(next);
             self.latest = Some(next.clone());
             return Ok(next);

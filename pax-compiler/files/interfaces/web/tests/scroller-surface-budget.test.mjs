@@ -92,6 +92,31 @@ for (const ios of [false, true]) {
     });
 }
 
+test('a page fill follows the current measured host and installed visible assignment', () => {
+    const {pool} = harness(true);
+    const host = pool.scrollerHosts.get(1).canvasHost = {};
+    const canvas = {dataset: {hostSignature: 'scroller:1', layerId: '3'}, parentElement: host};
+    pool.activePageScrollScrollerId = 1;
+    pool.pendingScrollerUpdates = new Map();
+    pool.surfaceCoordinator = {isRequiredTile: tile => tile === canvas};
+    const state = {delegatesToPageScroll: true, contentLayerId: 3};
+    pool.scrollerMeasurementStates.set(1, state);
+    assert.equal(pool.requiredPageTileOwner(canvas), 1);
+    assert.equal(pool.requiredPageTileOwner({...canvas}), undefined);
+    for (const [target, field, value] of [
+        [pool, 'surfacePlanPending', true], [canvas, 'parentElement', {}],
+        [state, 'awaitingInitialConfiguration', true], [state, 'delegatesToPageScroll', false],
+        [state, 'contentLayerId', 4], [canvas.dataset, 'hostSignature', 'scroller:2'],
+    ]) {
+        const old = target[field];
+        target[field] = value;
+        assert.equal(pool.requiredPageTileOwner(canvas), undefined, field);
+        target[field] = old;
+    }
+    pool.pendingScrollerUpdates.set(1, {});
+    assert.equal(pool.requiredPageTileOwner(canvas), undefined);
+});
+
 test('physical viewport budget follows the observed visible extent and display density', () => {
     const {pool} = harness(true, 3);
     const observation = pool.buildWarmScrollerCandidates();

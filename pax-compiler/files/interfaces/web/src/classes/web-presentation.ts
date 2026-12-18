@@ -4,6 +4,7 @@ import type {NativeElementPool} from './native-element-pool';
 import type {PresentationCoverage} from './surface-coordinator';
 import type {SurfaceCanvasDescriptor} from './surface-host-policy';
 import {FirefoxTileCapture, type GpuTileImage} from './firefox-tile-capture';
+import {SCROLLER_CONTAINER} from '../utils/constants';
 
 type CanvasImage = GpuTileImage & {lost?: () => boolean};
 type TileImage = ImageBitmap | CanvasImage;
@@ -13,6 +14,7 @@ type Tile = {
     // undefined awaits capture. null acknowledges a submitted transparent clear.
     image?: TileImage | null;
     gpuCopy?: boolean;
+    firstDraw?: {parent: HTMLElement; placement: string; pose: number};
     error?: Error;
     discarded?: boolean;
     id: string;
@@ -225,6 +227,9 @@ export class WebPresentation {
     observeTile?: TileObserver;
     private readonly capture?: FirefoxTileCapture;
     private readonly canvasSnapshots: boolean;
+    private readonly pageFills: boolean;
+    private pageTravel?: {id: number; low: number; high: number; returning: boolean};
+    private pose = 0;
     private readonly retireBitmapSources: boolean;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
@@ -467,10 +472,11 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'
-            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture'>,
+            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture' | 'requiredPageTileOwner'>,
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
+        this.pageFills = this.canvasSnapshots && chassis.supports_early_first_publication?.() === true;
         this.retireBitmapSources = chassis.retire_bitmap_sources?.() === true;
         const recycle = this.canvasSnapshots && chassis.reuse_canvas_sources?.();
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : recycle ? 'recycle' : '');
@@ -483,6 +489,19 @@ export class WebPresentation {
     // An individual canvas can still fall back to a bitmap snapshot.
     get supportsGpuTileCopies() { return this.capture !== undefined; }
 
+    // Spend the extra check on reversals. The observed range is a scheduling
+    // hint only. It neither retains tiles nor proves that a row is current.
+    observePageScroll(id: number, from: number, to: number) {
+        if (!this.pageFills || !Number.isFinite(from) || !Number.isFinite(to)) return;
+        if (this.pageTravel?.id !== id) {
+            this.pageTravel = {id, low: from, high: from, returning: false};
+        }
+        const range = this.pageTravel;
+        range.returning = to >= range.low && to <= range.high;
+        range.low = Math.min(range.low, to);
+        range.high = Math.max(range.high, to);
+    }
+
     private submitted = (event: Event) => {
         if (this.disposed) return;
         const canvas = event.target;
@@ -490,6 +509,12 @@ export class WebPresentation {
         const tile: Tile = {canvas, id: canvas.id,
             generation: canvas.dataset.surfaceGeneration!, content: canvas.dataset.surfaceContentRevision!};
         const batch = this.sealed && this.sealed.fence === undefined ? this.sealed.batch : this.working;
+        if (this.pageTravel?.returning && this.armed && !this.sealed && !batch.messages.length
+            && canvas.parentElement && canvas.dataset.hostSignature === 'scroller:' + this.pageTravel.id
+            && !this.fronts.has(canvas)) {
+            const placement = scrollerTilePlacement(canvas);
+            if (placement) tile.firstDraw = {parent: canvas.parentElement, placement, pose: this.pose};
+        }
         const previous = batch.tiles.get(canvas);
         if (previous) discard(previous);
         batch.tiles.set(canvas, tile);
@@ -632,7 +657,79 @@ export class WebPresentation {
     get canRetryBeforePaint() { return !this.publishedInTurn && this.sealed?.fence !== undefined; }
     get awaitingPaint() { return this.publishedFence !== undefined; }
     get hasUnsealedTiles() { return this.working.tiles.size !== 0; }
+    get hasPendingPageFill() {
+        return this.pageTravel?.returning && this.hasUnsealedTiles && !this.working.messages.length;
+    }
     get tracksGroups() { return !!this.groups; }
+
+    private hasDisplayedContent(canvas: HTMLCanvasElement) {
+        // A new lease may still have its predecessor's displayed bitmap.
+        const d = canvas.dataset;
+        return this.hasPublished(canvas) || this.fronts.has(canvas)
+            || this.cells.has(d.hostSignature + '/' + d.tileKey);
+    }
+
+    private overlapsReplacement(canvas: HTMLCanvasElement, peer: HTMLCanvasElement) {
+        if (!this.hasDisplayedContent(peer)) return false;
+        // Keep a continuous page drawing together, including work spanning
+        // adjacent rows. A nested canvas can change independently only if
+        // both its displayed and incoming pixels are clear of this row.
+        const d = canvas.dataset;
+        if (peer.dataset.hostSignature === d.hostSignature) return true;
+        const front = this.fronts.get(peer);
+        if (!front?.placement || !front.element.isConnected || front.element.parentElement !== peer.parentElement
+            || front.placement !== scrollerTilePlacement(peer)) return true;
+        // A fixed sibling can cross this row on the very next scroll. Require
+        // a clipped child of the same page and compare its entire viewport,
+        // since the child can also scroll before the replacement publishes.
+        const host = canvas.parentElement!;
+        const selector = '.' + SCROLLER_CONTAINER;
+        const parent = host.closest(selector);
+        const child = peer.closest<HTMLElement>(selector);
+        if (!parent || !child || child.parentElement?.closest(selector) !== parent
+            || !['auto', 'hidden', 'scroll', 'clip'].includes(child.style.overflowY)) return true;
+        // Only the unscaled, viewport-aligned page can delegate scrolling.
+        // Its private source is display:none, so measure the common host.
+        const page = host.getBoundingClientRect();
+        const bounds = child.getBoundingClientRect();
+        const top = page.top + Number(d.tileOriginY);
+        const bottom = top + Number(d.logicalHeight);
+        return !(bounds.height > 0 && Math.abs(page.height - host.offsetHeight) < 1
+            && (bottom + 1 < bounds.top || top - 1 > bounds.bottom));
+    }
+
+    // A newly exposed cell can fill a hole in the displayed page while a
+    // different surface is still drawing. Leave the native and input revision
+    // intact. Only the browser's own scroll offset may differ from that view.
+    publishFirstPageTiles() {
+        const batch = this.working;
+        if (!this.hasPendingPageFill || !this.native || this.disposed || this.hasPendingFrame || this.publishedInTurn
+            || batch.scrollCommands?.size || batch.scrollObservations.size > 1
+            || this.settledTextFeedbackRevision !== this.native.textFeedbackRevision) return;
+        let fenceChecked = false;
+        candidate: for (const [canvas, tile] of batch.tiles) {
+            const first = tile.firstDraw;
+            if (!first || first.pose !== this.pose || !tile.image || tile.gpuCopy || tile.error || tile.discarded
+                || !current(tile) || this.hasDisplayedContent(canvas) || lostSnapshot(tile)) continue;
+            const page = this.native.requiredPageTileOwner(canvas);
+            const d = canvas.dataset;
+            if (page == null || page !== this.pageTravel?.id || !d.tileKey || first.parent !== canvas.parentElement
+                || first.placement !== scrollerTilePlacement(canvas)
+                || d.surfaceConfiguredGeneration !== tile.generation || d.surfaceSubmittedRevision !== tile.content) continue;
+            if (!fenceChecked) {
+                if (batch.scrollObservations.size && !batch.scrollObservations.has('offset/' + page)) return;
+                const fence = this.chassis.web_submission_fence();
+                if (fence === undefined || !this.chassis.web_submission_complete(fence)) return;
+                fenceChecked = true;
+            }
+            for (const peer of batch.tiles.keys()) {
+                if (this.overlapsReplacement(canvas, peer)) continue candidate;
+            }
+            if (!this.chassis.can_publish_page_tile?.(page, d.tileKey)) continue;
+            batch.tiles.delete(canvas);
+            this.display(tile, tile.image);
+        }
+    }
 
     // An approaching tile can spend the whole grant on its first draw.
     // If it has since entered the viewport, ask the engine to finish visible
@@ -662,6 +759,7 @@ export class WebPresentation {
     }
 
     receiveSettled(messages: any[]) {
+        this.pose++;
         this.receive(messages);
         // Settlement can make the last attachment eligible. Include its native
         // patches in the readiness check before recording artwork or hit geometry.

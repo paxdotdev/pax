@@ -1088,12 +1088,22 @@ Application scroll handlers can run on the following tick. A pending
 resize, scroll command or property update keeps the ordinary schedule.
 This check does not extend the drawing budget.
 
-If scrolling repeatedly changes
-which tiles are visible, a finished offscreen bitmap may become necessary
-while its frame is waiting for display. Pax can then check the new visible
-set before starting another offscreen tile. The bitmap must still match
-its placement and content. The whole frame waits for visible pixels, GPU
-completion and matching hit geometry.
+On iPhone Safari with WebGPU, scrolling back through a previously visited
+vertical range can expose an empty page tile. Pax can show its first image
+while another tile is still drawing. The GPU must have finished the image
+at its current placement. Pax checks that the displayed controls, clipping
+and pointer targets still match at the browser’s current scroll position.
+Pax keeps the images together if native updates are pending, if
+another displayed row on the page changes, or if a canvas update could
+overlap the row. This lets a blank row appear sooner without advancing
+an animation or changing what a tap will reach.
+
+If scrolling repeatedly changes which tiles are visible, a finished
+offscreen bitmap may become necessary while its frame is waiting for
+display. Pax can then check the new visible set before starting another
+offscreen tile. The bitmap must still match its placement and content.
+The rest of the frame waits for visible pixels, GPU completion and
+matching hit geometry.
 
 On desktop Chrome with WebGPU, a tile's displayed bitmap is independent of
 the drawing buffer that produced it. Once the renderer releases the tile

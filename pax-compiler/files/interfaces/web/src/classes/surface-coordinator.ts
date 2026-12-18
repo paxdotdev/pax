@@ -65,6 +65,10 @@ export class SurfaceCoordinator {
         return ready;
     }
 
+    isRequiredTile(canvas: HTMLCanvasElement) {
+        return this.requiredForPresentation.has(canvas.id) && this.canvases.get(canvas.id) === canvas;
+    }
+
     // WebGPU publication compares the visible assignments at submission and
     // display. A newly visible tile can invalidate a frame even when every
     // previously submitted canvas still belongs to the same lease.

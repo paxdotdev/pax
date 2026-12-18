@@ -684,6 +684,11 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     }
                     return {pending: false, blocked: true};
                 }
+                const canPublishFirst = fromFrame && !paintPending && admission?.canPublishFirst;
+                if (canPublishFirst && presentation?.hasPendingPageFill && !pendingViewportResize
+                    && !pendingAsyncInterruptFlush && workBudget.remaining >= 1) {
+                    workBudget.run(1, () => presentation?.publishFirstPageTiles());
+                }
                 if (workBudget.remaining <= 0) {
                     // Do not measure/replan surfaces when this turn cannot draw.
                     // The next admitted turn still observes current input before
@@ -710,8 +715,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 }
                 // Only a moving scroller can spend the extra time while
                 // mounting. An incoming draw still shares the same clock.
-                const firstPublication = fromFrame && !paintPending && ordinaryRenderPending
-                    && admission?.canPublishFirst && presentation?.requestFirstPublication();
+                const firstPublication = canPublishFirst && ordinaryRenderPending && presentation?.requestFirstPublication();
                 const drawLimit = (!admission?.mounting || scrolling) && workBudget.remaining > 3
                     && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies))
                     ? workBudget.remaining : 3;

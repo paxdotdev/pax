@@ -571,13 +571,15 @@ impl PaxChassisWeb {
             _renderer_host: renderer_host,
             presentation_clock,
             loading,
+            input_publisher: InputPublisher::for_page_publication(
+                surface_policy.browser.iphone_safari_webgpu(),
+            ),
             surface_policy,
             installed_surfaces,
             surface_activity: RefCell::new(Default::default()),
             surface_density: RefCell::new(Default::default()),
             surface_preparation: RefCell::new(None),
             surface_preparation_latency: RefCell::new(Default::default()),
-            input_publisher: Default::default(),
             displayed_input: None,
             prepared_input: None,
             #[cfg(target_arch = "wasm32")]
@@ -665,13 +667,15 @@ impl PaxChassisWeb {
             _renderer_host: renderer_host,
             presentation_clock,
             loading,
+            input_publisher: InputPublisher::for_page_publication(
+                surface_policy.browser.iphone_safari_webgpu(),
+            ),
             surface_policy,
             installed_surfaces,
             surface_activity: RefCell::new(Default::default()),
             surface_density: RefCell::new(Default::default()),
             surface_preparation: RefCell::new(None),
             surface_preparation_latency: RefCell::new(Default::default()),
-            input_publisher: Default::default(),
             displayed_input: None,
             prepared_input: None,
             #[cfg(target_arch = "wasm32")]
@@ -2015,13 +2019,18 @@ impl PaxChassisWeb {
 
     #[doc(hidden)]
     pub fn prepare_displayed_input(&mut self) -> Result<bool, JsValue> {
+        let Some(view) = self.capture_displayed_input()? else {
+            return Ok(false);
+        };
+        self.prepared_input = Some(view);
+        Ok(true)
+    }
+
+    fn capture_displayed_input(&mut self) -> Result<Option<Rc<CapturedInputView>>, JsValue> {
         let context = self.engine.borrow().runtime_context.clone();
         match self.input_publisher.capture(&context) {
-            Ok(view) => {
-                self.prepared_input = Some(view);
-                Ok(true)
-            }
-            Err(InputCaptureError::Unsettled(_)) => Ok(false),
+            Ok(view) => Ok(Some(view)),
+            Err(InputCaptureError::Unsettled(_)) => Ok(None),
             Err(error) => Err(JsValue::from_str(&format!(
                 "capture displayed input: {error:?}"
             ))),
@@ -2037,10 +2046,7 @@ impl PaxChassisWeb {
         );
     }
 
-    fn displayed_input_scope(&self) -> Result<Option<CapturedInputScope>, ()> {
-        let Some(view) = &self.displayed_input else {
-            return Ok(None);
-        };
+    fn displayed_scroll_offsets(&self) -> Result<HashMap<u32, (f64, f64)>, ()> {
         let values = self
             .displayed_scrolls
             .as_ref()
@@ -2048,10 +2054,52 @@ impl PaxChassisWeb {
             .call0(&JsValue::NULL)
             .map_err(|_| ())?;
         let rows: Vec<(u32, f64, f64)> = serde_wasm_bindgen::from_value(values).map_err(|_| ())?;
-        let offsets = rows.into_iter().map(|(id, x, y)| (id, (x, y))).collect();
+        Ok(rows.into_iter().map(|(id, x, y)| (id, (x, y))).collect())
+    }
+
+    fn displayed_input_scope(&self) -> Result<Option<CapturedInputScope>, ()> {
+        let Some(view) = &self.displayed_input else {
+            return Ok(None);
+        };
+        let offsets = self.displayed_scroll_offsets()?;
         view.enter(&self.engine.borrow().runtime_context, &offsets)
             .map(Some)
             .map_err(|_| ())
+    }
+
+    // A first page bitmap can fill an empty cell without advancing the input
+    // view. A prepared view can belong to a batch reopened for repair. Only
+    // compare against the displayed view, with dispatch's live scroll offsets.
+    #[doc(hidden)]
+    pub fn can_publish_page_tile(&mut self, page: u32, key: &str) -> Result<bool, JsValue> {
+        if !self.surface_policy.browser.iphone_safari_webgpu()
+            || self.has_pending_properties()
+            || !self.render_work_is_settled()
+            || self.installed_surfaces.borrow().updating
+            || !self.engine.borrow().first_scroll_surface_ready(
+                &self.render_work,
+                self.render_context.as_ref(),
+                page,
+                key,
+            )
+        {
+            return Ok(false);
+        }
+        let Some(candidate) = self.capture_displayed_input()? else {
+            return Ok(false);
+        };
+        let Some(displayed) = &self.displayed_input else {
+            return Ok(false);
+        };
+        let Ok(offsets) = self.displayed_scroll_offsets() else {
+            return Ok(false);
+        };
+        Ok(candidate.matches_displayed_scroll(
+            displayed,
+            &self.engine.borrow().runtime_context,
+            page,
+            &offsets,
+        ))
     }
 
     #[doc(hidden)]

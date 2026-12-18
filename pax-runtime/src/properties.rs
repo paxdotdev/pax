@@ -1387,6 +1387,15 @@ impl RuntimeContext {
         borrow!(self.layer_scroller_owners).get(&layer_id).copied()
     }
 
+    pub(crate) fn settled_scroll_layer(&self, id: u32) -> Option<usize> {
+        let node = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id))?;
+        let layer = node.browser_content_layer_id.get()? as usize;
+        (self.get_layer_scroller_owner(layer) == Some(node.id)
+            && !self.scene_lighting_dirty.get()
+            && self.can_prepare_settled_layer(layer))
+        .then_some(layer)
+    }
+
     pub(crate) fn scrolls_retained_surface(&self, id: u32) -> bool {
         let globals = self.shared_globals();
         if !globals.platform.is_web() || !globals.renderer_is_gpu {

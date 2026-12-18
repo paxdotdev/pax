@@ -39,6 +39,25 @@ enum PreparationTurn {
 }
 
 impl PaxEngine {
+    // Changes spanning an empty row and an already visible neighbor must
+    // finish recording before the presenter can check for replacements.
+    #[doc(hidden)]
+    pub fn first_scroll_surface_ready(
+        &self,
+        state: &RenderWorkState,
+        context: &dyn RenderContext,
+        id: u32,
+        key: &str,
+    ) -> bool {
+        self.runtime_context
+            .settled_scroll_layer(id)
+            .is_some_and(|layer| {
+                !state.pending_lighting_flushes.contains(&layer)
+                    && context.first_surface_ready(layer, key)
+                    && context.visible_submissions_drained()
+            })
+    }
+
     // Both ordinary drawing and first-paint prerequisites must update surviving
     // tiles, preserve failed removals, and let the backend retain failed flushes.
     pub(super) fn draw_and_flush_layer(

@@ -47,6 +47,25 @@ impl HitNode {
         shape: Option<Rect>,
         tests: Rc<Cell<u64>>,
     ) -> Rc<Self> {
+        Self::with_flags(
+            children,
+            bounded,
+            clip,
+            shape,
+            tests,
+            Layer::DontCare,
+            false,
+        )
+    }
+    fn with_flags(
+        children: Vec<Rc<dyn InstanceNode>>,
+        bounded: bool,
+        clip: bool,
+        shape: Option<Rect>,
+        tests: Rc<Cell<u64>>,
+        layer: Layer,
+        invisible_to_raycasting: bool,
+    ) -> Rc<Self> {
         let scroll_y = LocalProperty::new(0.0);
         let offset = scroll_y.clone();
         let mut arguments = args(children);
@@ -60,9 +79,9 @@ impl HitNode {
             base: BaseInstance::new(
                 arguments,
                 InstanceFlags {
-                    layer: Layer::DontCare,
+                    layer,
                     invisible_to_slot: false,
-                    invisible_to_raycasting: false,
+                    invisible_to_raycasting,
                     is_component: false,
                     is_slot: false,
                 },
@@ -236,6 +255,7 @@ fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
         assert!(current.shares_record(&held, fixed.id));
         let fresh = InputPublisher::default().capture(&ctx).unwrap();
         let observed = HashMap::from([(host.id.to_u32(), (35., y))]);
+        assert!(current.matches_displayed_scroll(&held, &ctx, host.id.to_u32(), &observed));
         for point in [(50., 155.), (50., 255.), (20., 20.), (50., 4155.)] {
             let hits = oracle(&ctx, None, point, false);
             assert_eq!(query(&ctx, None, point, false), hits);
@@ -268,6 +288,7 @@ fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
     assert!(!moved.shares_record(&held, content.id));
     assert!(moved.shares_record(&held, fixed.id));
     let observed = HashMap::from([(host.id.to_u32(), (35., 3900.))]);
+    assert!(!moved.matches_displayed_scroll(&held, &ctx, host.id.to_u32(), &observed));
     for x in [50., 220.] {
         let point = (x, 255.);
         let hits = oracle(&ctx, None, point, false);
@@ -281,6 +302,153 @@ fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
             query(&ctx, None, point, false).contains(&content.id),
             x == 50.
         );
+    }
+}
+
+#[test]
+fn displayed_scroll_equivalence_requires_one_live_override_and_unchanged_geometry() {
+    let calls = Rc::new(Cell::new(0));
+    let content = HitNode::new(vec![], true, false, None, calls.clone());
+    let mut instance = HitNode::new(vec![content], true, true, None, calls);
+    Rc::get_mut(&mut instance).unwrap().scroll = true;
+    let (mut engine, root) = fixture(vec![instance.clone()]);
+    let host = root.children.get()[0].clone();
+    let content = host.children.get()[0].clone();
+    let id = host.id.to_u32();
+    place(&host, 0., 0., 400., 500.);
+    place(&content, 20., 120., 50., 30.);
+    let ctx = engine.runtime_context.clone();
+    ctx.set_root_scroller_id(Some(id));
+    let mut publisher =
+        crate::properties::input_capture::InputPublisher::for_page_publication(true);
+    let mut sample = |y| {
+        native_scroll(&ctx, &host, y);
+        engine.tick();
+        ctx.mark_node_input_dirty(id);
+        ctx.mark_node_input_dirty(content.id.to_u32());
+        publisher.capture(&ctx).unwrap()
+    };
+    let front = sample(0.);
+    let middle = sample(40.);
+    let current = sample(80.);
+    let observed = HashMap::from([(id, (0., 80.))]);
+    assert!(!front.shares_record(&current, host.id));
+    assert!(!front.shares_record(&current, content.id));
+    for previous in [&front, &middle] {
+        assert!(current.matches_displayed_scroll(previous, &ctx, id, &observed));
+        let _scope = previous.enter(&ctx, &observed).unwrap();
+        assert!(query(&ctx, None, (30., 50.), false).contains(&content.id));
+    }
+    for offsets in [HashMap::new(), HashMap::from([(id, (0., f64::NAN))])] {
+        assert!(!current.matches_displayed_scroll(&front, &ctx, id, &offsets));
+    }
+    {
+        let _scope = front.enter(&ctx, &HashMap::new()).unwrap();
+        assert!(!query(&ctx, None, (30., 50.), false).contains(&content.id));
+    }
+    *instance.shape.borrow_mut() = Some(Rect::new(0., 0., 20., 20.));
+    let clipped = sample(100.);
+    assert!(!clipped.matches_displayed_scroll(&front, &ctx, id, &observed));
+    assert!(clipped.matches_displayed_scroll(&clipped, &ctx, id, &observed));
+    host.clone().recurse_unmount(&ctx);
+    assert!(!clipped.matches_displayed_scroll(&clipped, &ctx, id, &observed));
+}
+
+#[test]
+fn displayed_scroll_accepts_only_inert_canvas_leaf_edits() {
+    for (invisible, clip, compatible) in [
+        (true, false, true),
+        (false, false, false),
+        (true, true, false),
+    ] {
+        let leaf = HitNode::with_flags(
+            vec![],
+            true,
+            clip,
+            None,
+            Default::default(),
+            Layer::Canvas,
+            invisible,
+        );
+        let shown = LocalProperty::new(false);
+        let mut host = HitNode::with_flags(
+            vec![
+                HitNode::new(vec![], true, false, None, Default::default()),
+                conditional_hit_node(shown.clone(), leaf),
+            ],
+            true,
+            true,
+            None,
+            Default::default(),
+            Layer::DontCare,
+            true,
+        );
+        Rc::get_mut(&mut host).unwrap().scroll = true;
+        let (mut engine, root) = fixture(vec![host]);
+        let host = root.children.get()[0].clone();
+        let target = host.children.get()[0].clone();
+        place(&host, 0., 0., 400., 500.);
+        place(&target, 20., 120., 50., 30.);
+        let id = host.id.to_u32();
+        let ctx = engine.runtime_context.clone();
+        ctx.set_root_scroller_id(Some(id));
+        let observed = HashMap::from([(id, (0., 80.))]);
+        let mut publisher =
+            crate::properties::input_capture::InputPublisher::for_page_publication(true);
+        let mut capture = |value| {
+            shown.set(value);
+            engine.tick();
+            let height = if value { 720. } else { 500. };
+            host.subtree_layout_hull
+                .set(crate::LayoutHull::from_bounds((400., height)));
+            engine.tick();
+            assert_eq!(host.subtree_layout_hull.get().max_y, height);
+            ctx.mark_node_input_dirty(id);
+            publisher.capture(&ctx).unwrap()
+        };
+        let front = capture(false);
+        let added = capture(true);
+        assert_eq!(added.node_count(), front.node_count() + 1);
+        assert_eq!(
+            added.matches_displayed_scroll(&front, &ctx, id, &observed),
+            compatible
+        );
+        if compatible {
+            for view in [&front, &added] {
+                let key = view.scroll_hosts().find(|key| key.id == id).unwrap();
+                let offsets = HashMap::from([(key, observed[&id])]);
+                let point = kurbo::Point::new(30., 50.);
+                let hit = view
+                    .hit_targets(point, &offsets, false)
+                    .unwrap()
+                    .into_iter()
+                    .find(|hit| hit.identity.id == target.id.to_u32())
+                    .unwrap();
+                let local = view.local_point(hit, point, &offsets).unwrap().unwrap();
+                assert!((local.x - 0.2).abs() < 1e-8);
+                assert!((local.y - 1. / 3.).abs() < 1e-8);
+            }
+        }
+        let removed = capture(false);
+        assert_eq!(
+            removed.matches_displayed_scroll(&added, &ctx, id, &observed),
+            compatible
+        );
+        assert_eq!(
+            removed.matches_displayed_scroll(&front, &ctx, id, &observed),
+            compatible
+        );
+        if compatible {
+            // Adding a decoration must not hide an interactive sibling's move.
+            // Removing just the decoration cannot restore the original hit map.
+            place(&target, 90., 120., 50., 30.);
+            ctx.mark_node_input_dirty(target.id.to_u32());
+            let moved = capture(true);
+            assert!(!moved.matches_displayed_scroll(&front, &ctx, id, &observed));
+            let still_moved = capture(false);
+            assert!(still_moved.matches_displayed_scroll(&moved, &ctx, id, &observed));
+            assert!(!still_moved.matches_displayed_scroll(&front, &ctx, id, &observed));
+        }
     }
 }
 

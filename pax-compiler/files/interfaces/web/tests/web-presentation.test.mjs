@@ -80,6 +80,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
         prefer_canvas_snapshots: () => !!snapshotDocument,
+        supports_early_first_publication: () => !!text?.requiredPageTileOwner,
         reuse_canvas_sources: () => reuseSources,
         ...(retireBitmapSources ? {retire_bitmap_sources: () => true} : {}),
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
@@ -326,7 +327,7 @@ test('a newer copy of the same assignment survives a lost sealed copy', async ()
     owner.dispose();
 });
 
-function webkitFront(arm = true) {
+function webkitFront(arm = true, native) {
     let invalidateCopy;
     const repairs = [];
     const doc = {createElement() {
@@ -339,7 +340,7 @@ function webkitFront(arm = true) {
         return front;
     }};
     const h = harness(undefined, undefined, arm,
-        {publishInitialText() {}, requeueLostSurface: source => repairs.push(source)}, doc);
+        {publishInitialText() {}, requeueLostSurface: source => repairs.push(source), ...native}, doc);
     const {canvas, owner, state} = h;
     const paint = async () => {
         h.submit({width: 80, height: 40});
@@ -1281,6 +1282,190 @@ test('GPU copy support alone does not reserve a pending boundary for bitmap fall
             assert.equal(owner.publish(), false);
         }
         owner.dispose();
+    }
+});
+
+function pageFill(positions = [0, 500, 250]) {
+    const h = webkitFront(true, {requiredPageTileOwner: c => h.state.required.has(c.id) ? 99 : undefined});
+    h.canvas.parentElement = {children: []};
+    Object.assign(h.canvas.dataset, {surfaceConfiguredGeneration: '1', surfaceSubmittedRevision: '1',
+        hostSignature: 'scroller:99', tileKey: '0-7', surfaceSignature: 'row', transformSignature: 'flat',
+        tileOriginX: '0', tileOriginY: '280', logicalWidth: '80', logicalHeight: '40'});
+    h.chassis.can_publish_page_tile = (id, key) => id === 99 && (key === '0-7' || key === '0-8');
+    h.state.complete = h.state.fence;
+    for (let i = 1; i < positions.length; i++) h.owner.observePageScroll(99, positions[i - 1], positions[i]);
+    h.submit({width: 80, height: 40});
+    return h;
+}
+
+test('independent page publication is limited to revisiting an observed vertical range', async () => {
+    for (const [positions, expected] of [
+        [[], false], [[0, 250], false], [[500, 250], false],
+        [[500, 0, 250], true], [[250, 500, 250], true], [[500, 0, 250, 600], false],
+    ]) {
+        const {owner, canvas} = pageFill(positions);
+        await Promise.resolve();
+        owner.publishFirstPageTiles();
+        assert.equal(!!canvas.front, expected, String(positions));
+        owner.dispose();
+    }
+});
+
+test('a first page row can fill a hole while a peer waits without publishing a new input view', async () => {
+    const {owner, state, canvas, log, submit} = pageFill();
+    const offset = {ScrollerUpdate: {id: 99, subtree_depth: 0, presentation_scroll_y: 250}};
+    owner.receive([offset]);
+    state.coverage = undefined;
+    owner.publishFirstPageTiles();
+    assert.equal(canvas.front, undefined, 'waiting for the snapshot');
+    await Promise.resolve();
+    owner.publishFirstPageTiles();
+    assert.ok(owner.hasPublished(canvas));
+    const first = canvas.front;
+    assert.ok(first);
+    assert.equal(owner.hasUnsealedTiles, false);
+    assert.equal(owner.hasPendingFrame, false);
+    assert.deepEqual(log, []);
+    submit({width: 80, height: 40});
+    await Promise.resolve();
+    owner.publishFirstPageTiles();
+    assert.equal(owner.hasUnsealedTiles, true, 'subsequent animation waits for the whole frame');
+    assert.equal(first.replacement, undefined);
+    state.coverage = 'B';
+    assert.ok(owner.settled());
+    assert.ok(owner.publish());
+    assert.ok(first.replacement);
+    assert.deepEqual(log, ['ScrollerUpdate', 'input']);
+    owner.dispose();
+});
+
+test('a second blank row needs its own completed geometry replay', async () => {
+    const {owner, state, canvas, chassis} = pageFill();
+    const next = new canvas.constructor();
+    next.parentElement = canvas.parentElement;
+    next.id = 'next';
+    Object.assign(next.dataset, canvas.dataset, {tileKey: '0-8', tileOriginY: '320'});
+    state.required.add(next.id);
+    next.submit('pending geometry');
+    await Promise.resolve();
+    chassis.can_publish_page_tile = (id, key) => id === 99 && key === '0-7';
+    owner.publishFirstPageTiles();
+    assert.ok(canvas.front);
+    assert.equal(next.front, undefined);
+    assert.equal(owner.hasUnsealedTiles, true);
+    owner.dispose();
+});
+
+for (const lease of ['same', 'renewed']) {
+    test(`a paint-only update spanning a displayed and an empty row stays together (${lease} lease)`, async () => {
+        const {owner, state, canvas, submit} = pageFill();
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        const old = canvas.front;
+        const neighbor = new canvas.constructor();
+        neighbor.parentElement = canvas.parentElement;
+        neighbor.id = 'next';
+        Object.assign(neighbor.dataset, canvas.dataset, {tileKey: '0-8', tileOriginY: '320'});
+        state.required.add(neighbor.id);
+        neighbor.submit('blue');
+        if (lease === 'renewed') {
+            canvas.dataset.surfaceGeneration = canvas.dataset.surfaceConfiguredGeneration = '2';
+            assert.equal(owner.hasPublished(canvas), false);
+        }
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        owner.publishFirstPageTiles();
+        assert.equal(neighbor.front, undefined);
+        assert.equal(old.replacement, undefined);
+        assert.ok(owner.settled());
+        assert.ok(owner.publish());
+        assert.ok(neighbor.front);
+        assert.ok(old.replacement);
+        owner.dispose();
+    });
+}
+
+test('a nested repaint may wait only when its clipped viewport stays clear of the page row', async () => {
+    for (const [top, change, independent] of [[200, '', true], [161, '', false],
+        [125, '', false], [200, 'moved', false], [200, 'fixed', false],
+        [200, 'unclipped', false], [200, 'scrollable', false]]) {
+        const {owner, state, canvas, submit} = pageFill();
+        canvas.dataset.hostSignature = 'scroller:100';
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        const old = canvas.front;
+        old.getBoundingClientRect = () => ({top, height: 40, bottom: top + 40});
+        const page = {};
+        const child = {
+            style: {overflowY: change === 'unclipped' ? 'visible' : 'auto'},
+            parentElement: {closest: () => change === 'fixed' ? null : page},
+            getBoundingClientRect: () => change === 'scrollable'
+                ? {top: 140, height: 100, bottom: 240} : old.getBoundingClientRect(),
+        };
+        const closest = canvas.closest.bind(canvas);
+        canvas.closest = selector => selector === '.scroller-container' ? child : closest(selector);
+        const row = new canvas.constructor();
+        row.id = 'next';
+        row.parentElement = {children: [], offsetHeight: 1000, closest: () => page,
+            getBoundingClientRect: () => ({top: -200, height: 1000})};
+        Object.assign(row.dataset, canvas.dataset, {hostSignature: 'scroller:99', tileKey: '0-8', tileOriginY: '320'});
+        state.required.add(row.id);
+        row.submit('blue');
+        if (change === 'moved') canvas.dataset.transformSignature = 'changed';
+        submit({width: 80, height: 40});
+        await Promise.resolve();
+        owner.publishFirstPageTiles();
+        assert.equal(!!row.front, independent, change);
+        assert.equal(old.replacement, undefined);
+        assert.ok(owner.settled());
+        assert.ok(owner.publish());
+        assert.ok(row.front);
+        assert.ok(old.replacement);
+        owner.dispose();
+    }
+});
+
+test('an early row requires unchanged input, host, placement, completed submission and no native work', async () => {
+    for (const [reason, change] of Object.entries({
+        input: h => h.chassis.can_publish_page_tile = () => false,
+        unsupported: h => delete h.chassis.can_publish_page_tile,
+        pose: h => h.owner.receiveSettled([]),
+        patch: h => h.owner.receive([{NativeMaskUpdate: {id: 12}}]),
+        scroll: h => h.owner.receive([{ScrollerUpdate: {id: 99, subtree_depth: 0, scroll_y: 8}}]),
+        nested: h => h.owner.receive([{ScrollerUpdate: {id: 111, subtree_depth: 0, presentation_scroll_y: 4}}]),
+        clip: h => h.owner.receive([{ScrollerUpdate: {id: 99, subtree_depth: 0, presented_bounds: [],
+            presentation_projection: [], presented_clip_bounds: []}}]),
+        optional: h => h.state.required.clear(),
+        newRange: h => h.owner.observePageScroll(99, 250, 600),
+        newPage: h => {
+            h.owner.observePageScroll(101, 0, 500);
+            h.owner.observePageScroll(101, 500, 250);
+        },
+        parent: h => h.canvas.parentElement = {children: []},
+        position: h => h.canvas.dataset.tileOriginY = '270',
+        placement: h => h.canvas.dataset.transformSignature = 'projected',
+        stacking: h => h.canvas.style.zIndex = '5',
+        retired: h => h.canvas.isConnected = false,
+        stale: h => h.canvas.dataset.surfaceGeneration = '2',
+        unconfigured: h => delete h.canvas.dataset.surfaceConfiguredGeneration,
+        unsubmitted: h => delete h.canvas.dataset.surfaceSubmittedRevision,
+        lost: h => h.invalidateCopy(true),
+        superseded: h => h.submit({width: 80, height: 40}),
+        fence: h => h.state.complete = 0n,
+        missing: h => h.state.fence = undefined,
+    })) {
+        const h = pageFill();
+        await Promise.resolve();
+        change(h);
+        h.owner.publishFirstPageTiles();
+        assert.equal(h.canvas.front, undefined, reason);
+        assert.equal(h.owner.hasUnsealedTiles, true, reason);
+        assert.deepEqual(h.log, [], reason);
+        h.owner.dispose();
     }
 });
 

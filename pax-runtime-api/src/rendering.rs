@@ -491,6 +491,13 @@ pub trait RenderContext {
         false
     }
 
+    /// Whether this visible physical tile has a complete submission at its
+    /// current placement, including any previously deferred geometry replay.
+    #[doc(hidden)]
+    fn first_surface_ready(&self, _layer: usize, _key: &str) -> bool {
+        false
+    }
+
     /// Submit one retained dirty surface against current host demand. A visible
     /// opportunity admits only tiles required by the current viewport.
     fn submit_deferred_surface(&mut self, _visible_only: bool) -> bool {

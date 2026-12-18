@@ -89,7 +89,8 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
 
 export class NativeElementPool {
     idleBeforeScroll?: () => boolean;
-    presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells' | 'displayedTileReferences'>;
+    presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells'
+        | 'displayedTileReferences' | 'observePageScroll'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -456,6 +457,9 @@ export class NativeElementPool {
                 || Math.abs(measurement.scrollY - state.lastMeasuredScrollY) > 0.1
                 || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1;
 
+            if (state.delegatesToPageScroll && Math.abs(dy) > 0.1) {
+                this.presentation?.observePageScroll(id, state.lastMeasuredPresentationScrollY, measurement.presentationScrollY);
+            }
             if (moved) this.onScrollMotion?.(id, dx, dy, state.delegatesToPageScroll);
             if (moved) this.surfaceTrace?.observeScroll(id, measurement.presentationScrollX, measurement.presentationScrollY,
                 [state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY]);
@@ -1461,6 +1465,17 @@ export class NativeElementPool {
 
     presentationCoverage() {
         return this.surfaceCoordinator?.presentationCoverage();
+    }
+
+    requiredPageTileOwner(canvas: HTMLCanvasElement) {
+        const id = this.activePageScrollScrollerId;
+        if (id == null || this.surfacePlanPending || this.pendingScrollerUpdates.has(id)) return;
+        const state = this.scrollerMeasurementStates.get(id);
+        if (state?.delegatesToPageScroll && !state.awaitingInitialConfiguration
+            && state.contentLayerId === Number(canvas.dataset.layerId)
+            && canvas.dataset.hostSignature === 'scroller:' + id
+            && this.scrollerHosts.get(id)?.canvasHost === canvas.parentElement
+            && this.surfaceCoordinator?.isRequiredTile(canvas)) return id;
     }
 
     admissionNode(id: number) { return this.nodesLookup.get(id); }

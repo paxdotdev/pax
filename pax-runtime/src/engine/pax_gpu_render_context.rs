@@ -3548,6 +3548,39 @@ impl RenderContext for PaxGpuRenderer {
         })
     }
 
+    fn first_surface_ready(&self, layer: usize, key: &str) -> bool {
+        let states = self.backends.borrow();
+        let Some(RenderLayerState::Ready((target, provider))) = states.get(layer) else {
+            return false;
+        };
+        if !self.prepare_surface_content
+            || !target.active
+            || target.needs_replay
+            || target.failed_layout.is_some()
+        {
+            return false;
+        }
+        let layout = provider();
+        let Some(surface) = layout.surfaces.iter().find(|s| s.key == key) else {
+            return false;
+        };
+        // A warm flush can have a bitmap while a targeted geometry replay
+        // is still pending at this very same placement.
+        layout.active
+            && surface.replay_priority <= 0
+            && target.renderers.iter().enumerate().any(|(index, tile)| {
+                tile.matches_surface(surface)
+                    && tile.submitted_at(surface)
+                    && !tile.deferred_submission
+                    && tile.scratch_is_settled(
+                        layer,
+                        index,
+                        &self.dirty_render_surfaces.borrow(),
+                        &self.surface_replay.borrow(),
+                    )
+            })
+    }
+
     fn visible_submissions_drained(&self) -> bool {
         self.next_deferred_surface(&self.backends.borrow(), DeferredSelection::Visible)
             .is_none()

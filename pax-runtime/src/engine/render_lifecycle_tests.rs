@@ -172,6 +172,9 @@ impl RenderContext for RecordingRenderer {
             && self.initializations.is_empty()
             && self.visible_submissions_drained()
     }
+    fn first_surface_ready(&self, layer: usize, key: &str) -> bool {
+        layer == 1 && key == "complete"
+    }
     fn visible_submissions_drained(&self) -> bool {
         self.retained_submissions
             .iter()
@@ -540,6 +543,37 @@ fn dirty_render_probe_with_layers(
     renderer.priorities = renderer.ordinary_priorities.clone();
     renderer.cached = true;
     (engine, renderer, nodes)
+}
+
+#[test]
+fn first_page_tile_requires_its_own_drawing_and_settled_page_paint() {
+    let (engine, mut renderer, nodes) = dirty_render_probe();
+    let ctx = &engine.runtime_context;
+    let host = &nodes[0];
+    let page = host.id.to_u32();
+    let mut state = surface_work::RenderWorkState::default();
+    host.browser_content_layer_id.set(Some(1));
+    ctx.register_layer_scroller_owner(1, host.id);
+    let ready = |state: &_, renderer: &RecordingRenderer| {
+        engine.first_scroll_surface_ready(state, renderer, page, "complete")
+    };
+    assert!(!ready(&state, &renderer));
+    ctx.dirty_canvases.borrow_mut()[1] = false;
+    assert!(ctx.is_canvas_dirty(&0), "an unrelated cold layer can wait");
+    assert!(ready(&state, &renderer));
+    assert!(!engine.first_scroll_surface_ready(&state, &renderer, page, "replay"));
+    renderer.retained_submissions.push(1);
+    assert!(!ready(&state, &renderer));
+    renderer.retained_submissions.clear();
+    ctx.mark_scene_lighting_dirty();
+    assert!(!ready(&state, &renderer));
+    assert!(ctx.take_scene_lighting_dirty());
+    state.pending_lighting_flushes.insert(1);
+    assert!(!ready(&state, &renderer));
+    state.pending_lighting_flushes.clear();
+    assert!(ready(&state, &renderer));
+    ctx.register_layer_scroller_owner(1, nodes[1].id);
+    assert!(!ready(&state, &renderer));
 }
 
 #[test]
