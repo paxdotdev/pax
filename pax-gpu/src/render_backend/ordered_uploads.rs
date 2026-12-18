@@ -45,19 +45,35 @@ impl OrderedUploads {
         target: &wgpu::Buffer,
         bytes: &[u8],
     ) {
+        self.write_at(encoder, target, 0, bytes);
+    }
+
+    /// Encode a partial update at a byte offset without changing adjacent ranges.
+    pub fn write_at(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Buffer,
+        offset: u64,
+        bytes: &[u8],
+    ) {
         if bytes.is_empty() {
             return;
         }
-        assert_eq!(bytes.len() as u64 % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+        let len = bytes.len() as u64;
+        assert_eq!(offset % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+        assert_eq!(len % wgpu::COPY_BUFFER_ALIGNMENT, 0);
+        assert!(offset
+            .checked_add(len)
+            .is_some_and(|end| end <= target.size()));
         match &mut self.transport {
             #[cfg(not(target_arch = "wasm32"))]
             Transport::Mapped(belt) => {
-                let size = wgpu::BufferSize::new(bytes.len() as u64).unwrap();
-                belt.write_buffer(encoder, target, 0, size)
+                let size = wgpu::BufferSize::new(len).unwrap();
+                belt.write_buffer(encoder, target, offset, size)
                     .copy_from_slice(bytes);
             }
             #[cfg(any(target_arch = "wasm32", test))]
-            Transport::Queued(uploads) => uploads.write(encoder, target, bytes),
+            Transport::Queued(uploads) => uploads.write(encoder, target, offset, bytes),
         }
     }
 
@@ -103,7 +119,13 @@ struct QueueUploads {
 
 #[cfg(any(target_arch = "wasm32", test))]
 impl QueueUploads {
-    fn write(&mut self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::Buffer, bytes: &[u8]) {
+    fn write(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::Buffer,
+        target_offset: u64,
+        bytes: &[u8],
+    ) {
         let size = bytes.len() as u64;
         if self
             .active
@@ -131,11 +153,11 @@ impl QueueUploads {
         }
         self.first_dirty = self.first_dirty.min(self.active.len() - 1);
         let page = self.active.last_mut().unwrap();
-        let offset = page.bytes.len() as u64;
+        let source_offset = page.bytes.len() as u64;
         page.bytes.extend_from_slice(bytes);
         // Queue writes populate distinct source ranges, never the destination.
         // Copies remain interleaved with draws, preserving successive versions.
-        encoder.copy_buffer_to_buffer(&page.buffer, offset, target, 0, size);
+        encoder.copy_buffer_to_buffer(&page.buffer, source_offset, target, target_offset, size);
     }
 
     fn finish(&mut self) {
@@ -199,6 +221,9 @@ mod tests {
     #[test]
     #[ignore = "requires a native GPU adapter"]
     fn ordered_uploads_preserve_versions_across_encoders_and_reuse_after_submit() {
+        const SENTINEL: u8 = 0xca;
+        const OFFSET: usize = 4;
+        const LENGTH: usize = 48;
         let (device, queue) = device();
         let target = device.create_buffer(&wgpu::BufferDescriptor {
             label: None,
@@ -225,9 +250,18 @@ mod tests {
                 let mut commands = Vec::new();
                 for encoder_index in 0..2u8 {
                     let mut encoder = device.create_command_encoder(&Default::default());
+                    if encoder_index == 0 {
+                        // One full write and four partial updates fill one 256-byte page.
+                        uploads.write(&mut encoder, &target, &[SENTINEL; 64]);
+                    }
                     for version in 0..2u8 {
                         let index = encoder_index * 2 + version;
-                        uploads.write(&mut encoder, &target, &[submission * 4 + index; 64]);
+                        uploads.write_at(
+                            &mut encoder,
+                            &target,
+                            OFFSET as u64,
+                            &[submission * 4 + index; LENGTH],
+                        );
                         encoder.copy_buffer_to_buffer(
                             &target,
                             0,
@@ -254,9 +288,9 @@ mod tests {
             for (submission, result) in results.iter().enumerate() {
                 let bytes = read(&device, result);
                 for (version, actual) in bytes.chunks_exact(64).enumerate() {
-                    assert!(actual
-                        .iter()
-                        .all(|b| *b == (submission * 4 + version) as u8));
+                    let mut expected = [SENTINEL; 64];
+                    expected[OFFSET..OFFSET + LENGTH].fill((submission * 4 + version) as u8);
+                    assert_eq!(actual, &expected);
                 }
             }
         }

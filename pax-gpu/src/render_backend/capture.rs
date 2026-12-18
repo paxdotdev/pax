@@ -66,6 +66,7 @@ struct CachedGroup {
     presentation_label: String,
     signature: u64,
     domain_size: (u32, u32),
+    reused_domain: bool,
     globals: GpuGlobals,
     rect: (u32, u32, u32, u32),
     color: Attachment,
@@ -294,15 +295,29 @@ impl RenderBackend<'_> {
 
         if let Some(surfaces) = &mut self.retained_surfaces {
             surfaces.groups.retain(|key, _| active.contains(key));
+            // A one-shot group can remain on screen long after its resolve.
+            // Keep the result but let large, unused capture attachments retire
+            // after submission. An animated group earns reuse on its next draw.
+            let keep = |size: (u32, u32), primary: bool| {
+                let require_reuse = self
+                    .config
+                    .capture_scratch_reuse_threshold
+                    .is_some_and(|limit| u64::from(size.0) * u64::from(size.1) >= limit);
+                (primary && !require_reuse)
+                    || surfaces
+                        .groups
+                        .values()
+                        .any(|g| g.domain_size == size && (!require_reuse || g.reused_domain))
+            };
             surfaces.scratch.retain(|target| {
                 let texture = target.color.texture();
                 let size = (texture.width(), texture.height());
-                size == (self.surface_config.width, self.surface_config.height)
-                    || surfaces.groups.values().any(|g| g.domain_size == size)
+                keep(
+                    size,
+                    size == (self.surface_config.width, self.surface_config.height),
+                )
             });
-            surfaces
-                .stencils
-                .retain(|(size, _)| surfaces.groups.values().any(|g| g.domain_size == *size));
+            surfaces.stencils.retain(|(size, _)| keep(*size, false));
             if surfaces.groups.is_empty() {
                 surfaces.scratch.clear();
                 surfaces.stencils.clear();
@@ -668,7 +683,10 @@ impl RenderBackend<'_> {
         direct: bool,
     ) -> &mut CachedGroup {
         let surfaces = self.retained_surfaces.as_mut().unwrap();
-        let current_size = surfaces.groups.get(&key).map(|g| {
+        let domain_size = (self.surface_config.width, self.surface_config.height);
+        let previous = surfaces.groups.get(&key);
+        let reused_domain = previous.is_some_and(|g| g.domain_size == domain_size);
+        let current_size = previous.map(|g| {
             let texture = g.color.texture();
             (texture.width(), texture.height())
         });
@@ -761,7 +779,8 @@ impl RenderBackend<'_> {
                 CachedGroup {
                     presentation_label: format!("Present opacity group {key:?}"),
                     signature,
-                    domain_size: (self.surface_config.width, self.surface_config.height),
+                    domain_size,
+                    reused_domain,
                     globals: self.globals,
                     rect,
                     color: Attachment::new(texture, view, &self.attachment_uses),
@@ -773,7 +792,8 @@ impl RenderBackend<'_> {
         let group = surfaces.groups.get_mut(&key).unwrap();
         group.rect = rect;
         group.signature = signature;
-        group.domain_size = (self.surface_config.width, self.surface_config.height);
+        group.domain_size = domain_size;
+        group.reused_domain = reused_domain;
         group.globals = self.globals;
         group
     }

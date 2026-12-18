@@ -122,8 +122,10 @@ mod ordered_uploads;
 pub mod stencil;
 mod texture;
 mod transform_pages;
+mod vector_buffers;
 use ordered_uploads::OrderedUploads;
 use transform_pages::{transform_runs, TransformPages, TransformRun, TRANSFORMS_PER_PAGE};
+use vector_buffers::VectorBuffer;
 
 #[cfg(all(test, target_os = "macos"))]
 mod retained_clip_tests;
@@ -240,6 +242,7 @@ pub struct GpuContext {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     backend: wgpu::Backend,
+    vector_buffer_limit: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     max_surface_dimension: u32,
@@ -460,8 +463,9 @@ impl GpuContext {
         queue: wgpu::Queue,
     ) -> Result<SharedGpuContext, anyhow::Error> {
         let mut failures = Vec::new();
+        let limits = device.limits();
         Self::required_limits().check_limits_with_fail_fn(
-            &device.limits(),
+            &limits,
             false,
             |name, required, actual| {
                 failures.push(format!("{name}: need {required}, device has {actual}"))
@@ -473,7 +477,7 @@ impl GpuContext {
                 failures.join(", ")
             ));
         }
-        let max_surface_dimension = device.limits().max_texture_dimension_2d.max(1);
+        let max_surface_dimension = limits.max_texture_dimension_2d.max(1);
         log::info!(
             "render backend: max surface dimension {}",
             max_surface_dimension
@@ -496,18 +500,24 @@ impl GpuContext {
             &mesh_paint_layout,
             [1, 1, 1],
         ));
-        let image_textures = ImageTextureCache::new(
-            adapter
-                .get_downlevel_capabilities()
-                .flags
-                .contains(wgpu::DownlevelFlags::VIEW_FORMATS),
-        );
+        let flags = adapter.get_downlevel_capabilities().flags;
+        let image_textures =
+            ImageTextureCache::new(flags.contains(wgpu::DownlevelFlags::VIEW_FORMATS));
         let backend = adapter.get_info().backend;
+        let vector_buffer_limit = if flags.contains(wgpu::DownlevelFlags::UNRESTRICTED_INDEX_BUFFER)
+            && 256 % limits.min_uniform_buffer_offset_alignment == 0
+            && 256 % limits.min_storage_buffer_offset_alignment == 0
+        {
+            limits.max_buffer_size
+        } else {
+            0
+        };
 
         Ok(Rc::new(Self {
             instance,
             adapter,
             backend,
+            vector_buffer_limit,
             device,
             queue,
             max_surface_dimension,
@@ -785,6 +795,8 @@ pub struct RenderConfig {
     required_limits: Option<wgpu::Limits>,
     #[cfg(test)]
     force_full_vector_uniforms: bool,
+    #[cfg(test)]
+    pack_vector_buffers: bool,
     pub debug: bool,
     index_buffer_size: u64,
     vertex_buffer_size: u64,
@@ -800,6 +812,7 @@ pub struct RenderConfig {
     prefer_browser_premultiplied_alpha: bool,
     multisampling: bool,
     reduce_attachment_memory: bool,
+    capture_scratch_reuse_threshold: Option<u64>,
 }
 
 pub(crate) const MAX_BATCH_PRIMITIVES: usize = 512;
@@ -850,6 +863,8 @@ impl RenderConfig {
             required_limits: None,
             #[cfg(test)]
             force_full_vector_uniforms: false,
+            #[cfg(test)]
+            pack_vector_buffers: false,
             debug: false,
             index_buffer_size: 2 << 12,
             vertex_buffer_size: 2 << 12,
@@ -865,6 +880,7 @@ impl RenderConfig {
             prefer_browser_premultiplied_alpha: false,
             multisampling: true,
             reduce_attachment_memory: false,
+            capture_scratch_reuse_threshold: None,
         }
     }
 
@@ -892,6 +908,15 @@ impl RenderConfig {
     #[doc(hidden)]
     pub fn with_reduced_attachment_memory(mut self, enabled: bool) -> Self {
         self.reduce_attachment_memory = enabled;
+        self
+    }
+
+    /// For capture domains at or above this many physical pixels, keep scratch
+    /// across flushes only once a group has captured at that size twice.
+    /// Resolved group images remain available independently of scratch.
+    #[doc(hidden)]
+    pub fn with_capture_scratch_reuse_threshold(mut self, pixels: Option<u64>) -> Self {
+        self.capture_scratch_reuse_threshold = pixels;
         self
     }
 }
@@ -1137,8 +1162,8 @@ pub struct CapturedFrame {
 pub(crate) struct SharedRetainedVectorResource {
     uniform_capacity: VectorUniformCapacity,
     cache_budget_bytes: u64,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
+    vertex_buffer: VectorBuffer,
+    index_buffer: VectorBuffer,
     index_count: u32,
     transform_runs: Vec<TransformRun>,
     vertex_capacity: usize,
@@ -1147,10 +1172,10 @@ pub(crate) struct SharedRetainedVectorResource {
     color_capacity: usize,
     gradient_capacity: usize,
     material_capacity: usize,
-    _primitive_buffer: wgpu::Buffer,
-    _colors_buffer: wgpu::Buffer,
-    _gradients_buffer: wgpu::Buffer,
-    _materials_buffer: wgpu::Buffer,
+    primitive_buffer: VectorBuffer,
+    colors_buffer: VectorBuffer,
+    gradients_buffer: VectorBuffer,
+    materials_buffer: VectorBuffer,
 }
 
 impl SharedRetainedVectorResource {
@@ -1253,15 +1278,7 @@ struct PrimitiveBatchRenderPlan {
 // Two 12 KiB views preserve the 512-primitive batch without requiring a >16 KiB
 // uniform binding. They share one allocation and add no padding or upload work.
 fn primitive_binding(buffer: &wgpu::Buffer, bank: u64) -> wgpu::BindingResource<'_> {
-    primitive_binding_for(buffer, bank, VectorUniformCapacity::Full)
-}
-
-fn primitive_binding_for(
-    buffer: &wgpu::Buffer,
-    bank: u64,
-    capacity: VectorUniformCapacity,
-) -> wgpu::BindingResource<'_> {
-    let size = capacity.primitive_bank_bytes();
+    let size = VectorUniformCapacity::Full.primitive_bank_bytes();
     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
         buffer,
         offset: bank * size,
@@ -1272,15 +1289,7 @@ fn primitive_binding_for(
 // Frosted response expands each material to 48 bytes. Keep 512 materials per
 // batch using two aligned views within the browser's 16 KiB uniform limit.
 fn material_binding(buffer: &wgpu::Buffer, bank: u64) -> wgpu::BindingResource<'_> {
-    material_binding_for(buffer, bank, VectorUniformCapacity::Full)
-}
-
-fn material_binding_for(
-    buffer: &wgpu::Buffer,
-    bank: u64,
-    capacity: VectorUniformCapacity,
-) -> wgpu::BindingResource<'_> {
-    let size = capacity.material_bank_bytes();
+    let size = VectorUniformCapacity::Full.material_bank_bytes();
     wgpu::BindingResource::Buffer(wgpu::BufferBinding {
         buffer,
         offset: bank * size,
@@ -2575,31 +2584,10 @@ impl<'w> RenderBackend<'w> {
 
     fn create_retained_bind_group(
         &self,
-        primitive_buffer: &wgpu::Buffer,
-        colors_buffer: &wgpu::Buffer,
-        gradients_buffer: &wgpu::Buffer,
-        materials_buffer: &wgpu::Buffer,
-        capacity: VectorUniformCapacity,
-    ) -> BindGroup {
-        self.create_retained_bind_group_with_depth(
-            primitive_buffer,
-            colors_buffer,
-            gradients_buffer,
-            materials_buffer,
-            capacity,
-            None,
-        )
-    }
-
-    fn create_retained_bind_group_with_depth(
-        &self,
-        primitive_buffer: &wgpu::Buffer,
-        colors_buffer: &wgpu::Buffer,
-        gradients_buffer: &wgpu::Buffer,
-        materials_buffer: &wgpu::Buffer,
-        capacity: VectorUniformCapacity,
+        shared: &SharedRetainedVectorResource,
         depth: Option<&wgpu::Buffer>,
     ) -> BindGroup {
+        let capacity = shared.uniform_capacity;
         let mut entries = vec![
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -2607,27 +2595,35 @@ impl<'w> RenderBackend<'w> {
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: primitive_binding_for(primitive_buffer, 0, capacity),
+                resource: shared
+                    .primitive_buffer
+                    .bank(0, capacity.primitive_bank_bytes()),
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: primitive_binding_for(primitive_buffer, 1, capacity),
+                resource: shared
+                    .primitive_buffer
+                    .bank(1, capacity.primitive_bank_bytes()),
             },
             wgpu::BindGroupEntry {
                 binding: 3,
-                resource: colors_buffer.as_entire_binding(),
+                resource: shared.colors_buffer.binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 4,
-                resource: gradients_buffer.as_entire_binding(),
+                resource: shared.gradients_buffer.binding(),
             },
             wgpu::BindGroupEntry {
                 binding: 5,
-                resource: material_binding_for(materials_buffer, 0, capacity),
+                resource: shared
+                    .materials_buffer
+                    .bank(0, capacity.material_bank_bytes()),
             },
             wgpu::BindGroupEntry {
                 binding: 7,
-                resource: material_binding_for(materials_buffer, 1, capacity),
+                resource: shared
+                    .materials_buffer
+                    .bank(1, capacity.material_bank_bytes()),
             },
             wgpu::BindGroupEntry {
                 binding: 6,
@@ -2691,13 +2687,7 @@ impl<'w> RenderBackend<'w> {
                 shared.uniform_capacity,
             ),
             mesh_bind_group: None,
-            bind_group: self.create_retained_bind_group(
-                &shared._primitive_buffer,
-                &shared._colors_buffer,
-                &shared._gradients_buffer,
-                &shared._materials_buffer,
-                shared.uniform_capacity,
-            ),
+            bind_group: self.create_retained_bind_group(&shared, None),
             shared,
         }
     }
@@ -2730,68 +2720,56 @@ impl<'w> RenderBackend<'w> {
         primitives.resize(uniform_capacity.entries(), GpuPrimitive::default());
         colors.resize(uniform_capacity.entries(), GpuColor::default());
         materials.resize(uniform_capacity.entries(), GpuMaterial::default());
-        let upload_bytes = (std::mem::size_of_val(vertices.as_slice())
-            + std::mem::size_of_val(indices.as_slice())
-            + std::mem::size_of_val(primitives.as_slice())
-            + std::mem::size_of_val(colors.as_slice())
-            + std::mem::size_of_val(gradients.as_slice())
-            + std::mem::size_of_val(materials.as_slice())) as u64;
-        let vertex_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Vertex Buffer"),
-                contents: bytemuck::cast_slice(&vertices),
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-            });
-        let index_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Index Buffer"),
-                contents: bytemuck::cast_slice(&indices),
-                usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
-            });
-        let primitive_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Primitive Buffer"),
-                contents: bytemuck::cast_slice(&primitives),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            });
-        let colors_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Color Buffer"),
-                contents: bytemuck::cast_slice(&colors),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            });
-        let gradients_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Gradient Buffer"),
-                contents: bytemuck::cast_slice(&gradients),
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-            });
-        let materials_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Retained Material Buffer"),
-                contents: bytemuck::cast_slice(&materials),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            });
-        let cache_budget_bytes = buffer_accounting::retained_buffer_cache_bytes(
+        let pack = self.context.backend == wgpu::Backend::BrowserWebGpu;
+        #[cfg(test)]
+        let pack = pack || self.config.pack_vector_buffers;
+        let (ranges, upload_bytes, cache_budget_bytes) = vector_buffers::allocate(
+            &self.device,
             self.context.backend,
-            upload_bytes,
+            if pack {
+                self.context.vector_buffer_limit
+            } else {
+                0
+            },
             [
-                &vertex_buffer,
-                &index_buffer,
-                &primitive_buffer,
-                &colors_buffer,
-                &gradients_buffer,
-                &materials_buffer,
-            ]
-            .into_iter()
-            .map(|buffer| (buffer.size(), buffer.usage())),
+                (
+                    "Retained Primitive Buffer",
+                    BufferUsages::UNIFORM,
+                    bytemuck::cast_slice(&primitives),
+                ),
+                (
+                    "Retained Color Buffer",
+                    BufferUsages::UNIFORM,
+                    bytemuck::cast_slice(&colors),
+                ),
+                (
+                    "Retained Material Buffer",
+                    BufferUsages::UNIFORM,
+                    bytemuck::cast_slice(&materials),
+                ),
+                (
+                    "Retained Gradient Buffer",
+                    BufferUsages::STORAGE,
+                    bytemuck::cast_slice(&gradients),
+                ),
+                (
+                    "Retained Vertex Buffer",
+                    BufferUsages::VERTEX,
+                    bytemuck::cast_slice(&vertices),
+                ),
+                (
+                    "Retained Index Buffer",
+                    BufferUsages::INDEX,
+                    bytemuck::cast_slice(&indices),
+                ),
+            ],
         );
+        let [primitive_buffer, colors_buffer, materials_buffer, gradients_buffer, vertex_buffer, index_buffer] =
+            ranges;
+        #[cfg(test)]
+        if self.config.pack_vector_buffers {
+            assert_eq!(primitive_buffer.buffer, index_buffer.buffer);
+        }
         (
             Rc::new(SharedRetainedVectorResource {
                 uniform_capacity,
@@ -2806,10 +2784,10 @@ impl<'w> RenderBackend<'w> {
                 color_capacity,
                 gradient_capacity,
                 material_capacity,
-                _primitive_buffer: primitive_buffer,
-                _colors_buffer: colors_buffer,
-                _gradients_buffer: gradients_buffer,
-                _materials_buffer: materials_buffer,
+                primitive_buffer,
+                colors_buffer,
+                gradients_buffer,
+                materials_buffer,
             }),
             upload_bytes,
         )
@@ -2859,22 +2837,22 @@ impl<'w> RenderBackend<'w> {
                 geometry.expect("aligned geometry should be available for dirty geometry");
             upload_bytes += std::mem::size_of_val(vertices.as_slice()) as u64;
             upload_bytes += std::mem::size_of_val(indices.as_slice()) as u64;
-            self.staging_belt.write(
+            shared.vertex_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared.vertex_buffer,
                 bytemuck::cast_slice(&vertices),
             );
-            self.staging_belt.write(
+            shared.index_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared.index_buffer,
                 bytemuck::cast_slice(&indices),
             );
         }
         if dirty.primitives {
             upload_bytes += std::mem::size_of_val(retained_primitives) as u64;
-            self.staging_belt.write(
+            shared.primitive_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared._primitive_buffer,
                 bytemuck::cast_slice(retained_primitives),
             );
         }
@@ -2884,19 +2862,19 @@ impl<'w> RenderBackend<'w> {
             upload_bytes += std::mem::size_of_val(colors.as_slice()) as u64;
             upload_bytes += std::mem::size_of_val(gradients.as_slice()) as u64;
             upload_bytes += std::mem::size_of_val(materials.as_slice()) as u64;
-            self.staging_belt.write(
+            shared.colors_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared._colors_buffer,
                 bytemuck::cast_slice(&colors),
             );
-            self.staging_belt.write(
+            shared.gradients_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared._gradients_buffer,
                 bytemuck::cast_slice(&gradients),
             );
-            self.staging_belt.write(
+            shared.materials_buffer.update(
+                &mut self.staging_belt,
                 &mut encoder,
-                &shared._materials_buffer,
                 bytemuck::cast_slice(&materials),
             );
         }
@@ -2982,10 +2960,9 @@ impl<'w> RenderBackend<'w> {
                 &[],
             );
             render_pass.set_bind_group(1, self.alpha_masks.bind_group(None), &[]);
-            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
             render_pass.set_stencil_reference(stencil_index);
-            render_pass
-                .set_index_buffer(resource.shared.index_buffer.slice(..), IndexFormat::Uint16);
+            render_pass.set_index_buffer(resource.shared.index_buffer.slice(), IndexFormat::Uint16);
             self.draw_transform_runs(&mut render_pass, resource);
         }
 
@@ -3029,10 +3006,9 @@ impl<'w> RenderBackend<'w> {
                 &[],
             );
             render_pass.set_bind_group(1, self.alpha_masks.bind_group(None), &[]);
-            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
             render_pass.set_stencil_reference(stencil_index);
-            render_pass
-                .set_index_buffer(resource.shared.index_buffer.slice(..), IndexFormat::Uint16);
+            render_pass.set_index_buffer(resource.shared.index_buffer.slice(), IndexFormat::Uint16);
             self.draw_transform_runs(&mut render_pass, resource);
         }
 
@@ -3419,10 +3395,9 @@ impl<'w> RenderBackend<'w> {
                                     .unwrap_or(&self.empty_mesh_page.bind_group),
                                 &[],
                             );
-                            render_pass
-                                .set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+                            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
                             render_pass.set_index_buffer(
-                                resource.shared.index_buffer.slice(..),
+                                resource.shared.index_buffer.slice(),
                                 IndexFormat::Uint16,
                             );
                             self.draw_transform_runs(&mut render_pass, resource);
@@ -3442,10 +3417,9 @@ impl<'w> RenderBackend<'w> {
                                     .unwrap_or(&self.empty_mesh_page.bind_group),
                                 &[],
                             );
-                            render_pass
-                                .set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+                            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
                             render_pass.set_index_buffer(
-                                resource.shared.index_buffer.slice(..),
+                                resource.shared.index_buffer.slice(),
                                 IndexFormat::Uint16,
                             );
                             self.draw_transform_runs(&mut render_pass, resource);
@@ -3534,10 +3508,9 @@ impl<'w> RenderBackend<'w> {
                                     .unwrap_or(&self.empty_mesh_page.bind_group),
                                 &[],
                             );
-                            render_pass
-                                .set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+                            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
                             render_pass.set_index_buffer(
-                                resource.shared.index_buffer.slice(..),
+                                resource.shared.index_buffer.slice(),
                                 IndexFormat::Uint16,
                             );
                             self.draw_transform_runs(&mut render_pass, resource);
@@ -3557,10 +3530,9 @@ impl<'w> RenderBackend<'w> {
                                     .unwrap_or(&self.empty_mesh_page.bind_group),
                                 &[],
                             );
-                            render_pass
-                                .set_vertex_buffer(0, resource.shared.vertex_buffer.slice(..));
+                            render_pass.set_vertex_buffer(0, resource.shared.vertex_buffer.slice());
                             render_pass.set_index_buffer(
-                                resource.shared.index_buffer.slice(..),
+                                resource.shared.index_buffer.slice(),
                                 IndexFormat::Uint16,
                             );
                             self.draw_transform_runs(&mut render_pass, resource);

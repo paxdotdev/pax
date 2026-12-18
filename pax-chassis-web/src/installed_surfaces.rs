@@ -1,4 +1,5 @@
 use pax_message::serde::Deserialize;
+use pax_runtime::engine::layer_surface::LayerSurfaceLayout;
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
@@ -7,11 +8,66 @@ use std::{
 
 pub(crate) type InstalledSurfaces = Rc<RefCell<InstalledSurfacePlan>>;
 
+// During one synchronous draw, repeated priority and replay queries see
+// the same installed geometry. Canvas ownership and GPU readiness can still
+// change during the draw and must always be checked at dispatch.
+type Layouts = HashMap<(usize, u32, bool), LayerSurfaceLayout>;
+
+pub(crate) struct LayoutReads<'a>(&'a InstalledSurfaces);
+
+impl<'a> LayoutReads<'a> {
+    pub fn begin(installed: &'a InstalledSurfaces) -> Self {
+        let mut plan = installed.borrow_mut();
+        debug_assert!(plan.layouts.is_none());
+        if !plan.updating {
+            plan.layouts = Some(HashMap::new());
+        }
+        Self(installed)
+    }
+}
+
+impl Drop for LayoutReads<'_> {
+    fn drop(&mut self) {
+        self.0.borrow_mut().layouts = None;
+    }
+}
+
+pub(crate) fn layer_layout(
+    installed: &InstalledSurfaces,
+    layer: usize,
+    limit: u32,
+    defer_root: bool,
+    read: impl FnOnce() -> LayerSurfaceLayout,
+) -> LayerSurfaceLayout {
+    let key = (layer, limit, defer_root);
+    let revision = {
+        let plan = installed.borrow();
+        if plan.updating || plan.layouts.is_none() {
+            drop(plan);
+            return read();
+        }
+        if let Some(layout) = plan.layouts.as_ref().and_then(|m| m.get(&key)) {
+            return layout.clone();
+        }
+        plan.revision
+    };
+    let layout = read();
+    let mut plan = installed.borrow_mut();
+    if !plan.updating && plan.revision == revision {
+        if let Some(cache) = &mut plan.layouts {
+            cache.insert(key, layout.clone());
+        }
+    }
+    layout
+}
+
 // A committed DOM transaction, not a wish list. Pending allocations never
 // occupy a GPU initialization slot. Priority revisions are not lease identity.
 #[derive(Default, Deserialize)]
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
 pub(crate) struct InstalledSurfacePlan {
+    #[serde(skip)]
+    layouts: Option<Layouts>,
     #[serde(skip)]
     pub updating: bool,
     #[serde(skip)]
@@ -156,6 +212,51 @@ mod tests {
             }],
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn layout_reads_only_share_the_same_host_query_within_one_draw() {
+        let installed = Rc::new(RefCell::new(plan(1)));
+        let reads = std::cell::Cell::new(0);
+        let query = |layer, limit, defer_root| {
+            layer_layout(&installed, layer, limit, defer_root, || {
+                reads.set(reads.get() + 1);
+                LayerSurfaceLayout {
+                    surfaces: Vec::new(),
+                    active: installed.borrow().surfaces[0].active,
+                }
+            })
+        };
+        {
+            let _scope = LayoutReads::begin(&installed);
+            let mut layout = query(1, 2048, false);
+            layout.active = false;
+            assert_ne!(query(1, 2048, false), layout);
+            assert_eq!(reads.get(), 1);
+            query(1, 1024, false);
+            query(1, 2048, true);
+            query(2, 2048, false);
+            assert_eq!(reads.get(), 4);
+            // Ownership is independent of the cached geometry.
+            for owned in [false, true] {
+                let rank = installed
+                    .borrow()
+                    .initialization_priority(Some(1), |_| !owned);
+                assert_eq!(rank, if owned { i32::MAX } else { -1 });
+            }
+        }
+        installed.borrow_mut().surfaces[0].active = false;
+        assert!(!query(1, 2048, false).active);
+        assert!(!query(1, 2048, false).active);
+        let _continuation = LayoutReads::begin(&installed);
+        assert!(!query(1, 2048, false).active);
+        assert_eq!(reads.get(), 7);
+        installed.borrow_mut().updating = true;
+        query(1, 2048, false);
+        query(1, 2048, false);
+        *installed.borrow_mut() = plan(2);
+        assert!(query(1, 2048, false).active);
+        assert_eq!(reads.get(), 10);
     }
 
     #[test]

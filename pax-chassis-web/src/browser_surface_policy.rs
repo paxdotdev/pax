@@ -229,6 +229,11 @@ impl BrowserSurfacePolicy {
         }
     }
 
+    pub(crate) fn capture_scratch_reuse_threshold(self) -> Option<u64> {
+        // At 4x MSAA each color or stencil attachment here costs at least 8 MiB.
+        self.ipad_safari_webgpu().then_some(512 * 1024)
+    }
+
     pub(crate) fn idle_surface_scratch_budget(self) -> Option<u64> {
         if self.use_cpu_fallback {
             None
@@ -684,6 +689,7 @@ mod tests {
         assert!(chrome.desktop_chrome_webgpu());
         assert!(chrome.reduce_attachment_memory());
         assert!(chrome.desktop_scroll_webgpu());
+        assert_eq!(chrome.capture_scratch_reuse_threshold(), None);
         assert!(chrome.allow_publication_boundary(false, false));
         assert_eq!(
             chrome.idle_surface_scratch_budget(),
@@ -894,6 +900,11 @@ mod tests {
             assert!(gpu.reduce_attachment_memory());
             assert!(!BrowserSurfacePolicy::for_navigator(ua, 5, false).ipad_safari_webgpu());
             assert_eq!(gpu.idle_surface_scratch_budget(), Some(512 * 1024 * 1024));
+            assert_eq!(gpu.capture_scratch_reuse_threshold(), Some(512 * 1024));
+            assert_eq!(
+                BrowserSurfacePolicy::for_navigator(ua, 5, false).capture_scratch_reuse_threshold(),
+                None
+            );
             assert_eq!(gpu.effective_max_surface_dimension(1, 8192), 2048);
             let web = WebSurfacePolicy::new(gpu);
             let tiling = gpu.scroller_tiling_policy();

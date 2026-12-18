@@ -414,6 +414,7 @@ fn get_gpu_render_context(
                 }
                 // The backend syncs backing dimensions after acquiring the lease.
                 // Redundant DOM width/height writes reset even an equal-sized canvas.
+                let scroller_host = layer != 0 && target.host_signature.starts_with("scroller:");
                 let (backend, context) = match RenderBackend::to_canvas_with_context(
                     target.canvas.clone(),
                     RenderConfig::new(
@@ -424,6 +425,11 @@ fn get_gpu_render_context(
                     )
                     .with_multisampling(surface_policy.allow_multisampling())
                     .with_reduced_attachment_memory(surface_policy.reduce_attachment_memory())
+                    .with_capture_scratch_reuse_threshold(if scroller_host {
+                        surface_policy.capture_scratch_reuse_threshold()
+                    } else {
+                        None
+                    })
                     .with_browser_premultiplied_alpha(true),
                     shared_context.clone(),
                 )
@@ -456,8 +462,7 @@ fn get_gpu_render_context(
                 let mut renderer = WgpuRenderer::new(backend);
                 let ipad = surface_policy.ipad_safari_webgpu();
                 let bitmap_front = target.canvas.has_attribute("data-pax-bitmap-front");
-                let scroller =
-                    bitmap_front && layer != 0 && target.host_signature.starts_with("scroller:");
+                let scroller = bitmap_front && scroller_host;
                 if scroller && surface_policy.share_scroller_samples() {
                     renderer.enable_shared_surface_samples();
                 }
@@ -673,14 +678,22 @@ fn build_layer_surface_layout(
     max_surface_dimension: u32,
     defer_transient_root_host_surfaces: bool,
 ) -> LayerSurfaceLayout {
-    let targets = query_layer_canvas_targets(
+    crate::installed_surfaces::layer_layout(
         installed,
-        document,
         layer,
         max_surface_dimension,
         defer_transient_root_host_surfaces,
-    );
-    layer_surface_layout_from_targets(targets.iter())
+        || {
+            let targets = query_layer_canvas_targets(
+                installed,
+                document,
+                layer,
+                max_surface_dimension,
+                defer_transient_root_host_surfaces,
+            );
+            layer_surface_layout_from_targets(targets.iter())
+        },
+    )
 }
 
 fn layer_surface_layout_from_targets<'a>(

@@ -2244,6 +2244,9 @@ impl PaxChassisWeb {
             },
         );
         drop(plan);
+        // A continuation, even in the same refresh, must read the DOM again.
+        let layouts = (!self.surface_policy.browser.use_cpu_fallback())
+            .then(|| installed_surfaces::LayoutReads::begin(&self.installed_surfaces));
         let report = borrow_mut!(self.engine).service_render_work(
             self.render_context.as_mut(),
             &mut self.render_work,
@@ -2251,6 +2254,7 @@ impl PaxChassisWeb {
             slice_ms.clamp(1.0, 8.0),
             || start.elapsed().as_secs_f64() * 1000.0,
         );
+        drop(layouts);
         if let Some(window) = &mut self.loader_repaint_window {
             window.observe_draw(&report);
         }

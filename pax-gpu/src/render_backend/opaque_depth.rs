@@ -20,7 +20,7 @@ impl RenderBackend<'_> {
         let shared = &vector.shared;
         if let Some(resource) = retained
             .as_mut()
-            .filter(|r| r.paint_buffer == shared._primitive_buffer)
+            .filter(|r| r.paint_buffer == shared.primitive_buffer.buffer)
         {
             if resource.last == plane {
                 return 0;
@@ -42,18 +42,11 @@ impl RenderBackend<'_> {
                     contents: bytemuck::bytes_of(&plane),
                     usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                 });
-            let bind_group = self.create_retained_bind_group_with_depth(
-                &shared._primitive_buffer,
-                &shared._colors_buffer,
-                &shared._gradients_buffer,
-                &shared._materials_buffer,
-                shared.uniform_capacity,
-                Some(&uniform),
-            );
+            let bind_group = self.create_retained_bind_group(shared, Some(&uniform));
             *retained = Some(Resource {
                 // Even a Weak<Rc> blocks Rc::get_mut used by paint updates.
                 // GPU buffer handles identify the resource without owning that Rc.
-                paint_buffer: shared._primitive_buffer.clone(),
+                paint_buffer: shared.primitive_buffer.buffer.clone(),
                 uniform,
                 last: plane,
                 pipeline: self.context.vector_pipeline_for_pass(

@@ -9,10 +9,14 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wgpu::{BufferUsages, Device, Queue, RenderPipeline};
 
+#[cfg(any(target_arch = "wasm32", test))]
+mod recent_geometry;
+
 fn has_drawable_stencil_geometry(index_count: u32) -> bool {
     index_count > 0
 }
 
+#[derive(Clone)]
 struct CachedStencilGeometry {
     buffer: wgpu::Buffer,
     index_offset: u64,
@@ -65,6 +69,8 @@ pub struct StencilRenderer {
     stencil_layer: u32,
     stencil_geometry_stack: Vec<StencilStackEntry>,
     cached_geometry: HashMap<u64, CachedStencilGeometry>,
+    #[cfg(target_arch = "wasm32")]
+    recent_geometry: recent_geometry::RecentGeometry<CachedStencilGeometry>,
     width: u32,
     height: u32,
     sample_count: u32,
@@ -85,6 +91,9 @@ pub(crate) struct StencilPipelineResources {
     color_decrement_pipeline: Rc<RenderPipeline>,
     stencil_bind_group_layout: Rc<wgpu::BindGroupLayout>,
     transform_layout: wgpu::BindGroupLayout,
+    // Tile and capture renderers clone these resources within one WebGPU device.
+    #[cfg(target_arch = "wasm32")]
+    recent_geometry: recent_geometry::RecentGeometry<CachedStencilGeometry>,
 }
 
 #[repr(C)]
@@ -202,6 +211,8 @@ impl StencilRenderer {
             stencil_layer: 0,
             stencil_geometry_stack: vec![],
             cached_geometry: HashMap::new(),
+            #[cfg(target_arch = "wasm32")]
+            recent_geometry: resources.recent_geometry,
             stencil_bind_group,
             transforms,
         }
@@ -362,6 +373,8 @@ impl StencilRenderer {
             color_decrement_pipeline: Rc::new(color_decrement_pipeline),
             stencil_bind_group_layout: Rc::new(stencil_bind_group_layout),
             transform_layout,
+            #[cfg(target_arch = "wasm32")]
+            recent_geometry: recent_geometry::RecentGeometry::new(),
         }
     }
 
@@ -472,8 +485,8 @@ impl StencilRenderer {
         let index_offset = vertices.len() as u64;
         let size =
             (index_offset + index_bytes as u64).next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-        // Each signature owns one immutable allocation. Earlier encoded draws
-        // can still refer to it after the clip takes on a different shape.
+        // Keep uploads immutable. Earlier draws and other tiles can still
+        // refer to this buffer after the clip takes on a different shape.
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Stencil geometry"),
             size,
@@ -512,9 +525,16 @@ impl StencilRenderer {
         signature: u64,
         geometry: &VertexBuffers<Vertex, I>,
     ) {
-        self.cached_geometry
-            .entry(signature)
-            .or_insert_with(|| Self::create_cached_geometry(device, geometry));
+        self.cached_geometry.entry(signature).or_insert_with(|| {
+            let upload = || Self::create_cached_geometry(device, geometry);
+            // Only retained scene clips use u32 indices. Standalone u16
+            // callers own their upload lifetime and have no sibling tiles.
+            #[cfg(target_arch = "wasm32")]
+            if std::mem::size_of::<I>() == std::mem::size_of::<u32>() {
+                return self.recent_geometry.get_or_upload(geometry, upload);
+            }
+            upload()
+        });
     }
 
     pub fn sync_stencil_stack(

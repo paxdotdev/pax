@@ -1021,8 +1021,10 @@ On desktop Chrome and Firefox and on Mac, iPhone and iPad Safari with WebGPU,
 scroller tiles that display separate images can take turns using the same
 depth/stencil storage. With multisampling enabled they can also share
 multisample color storage. The size, format and sample count must match.
-Each tile keeps its own image and clipping geometry. A full redraw clears
-the shared storage before drawing. Overlapping draws use separate storage.
+Each tile keeps its own image, clip placement and clip state. When two
+tiles use the same small clip shape, WebGPU can reuse the uploaded
+vertices and indices. A full redraw clears the shared storage before
+drawing. Overlapping draws use separate storage.
 
 On iPhone and iPad Safari, WebGPU limits each prepared scroller tile to 2,097,152
 backing pixels. It splits larger areas into more tiles and keeps the
@@ -1039,6 +1041,12 @@ first complete draw. A newly prepared scroller tile can do the same while
 it remains offscreen. A later redraw recreates the attachments and keeps
 them under the normal idle policy.
 These targets apply only to working storage. Total GPU memory can be higher.
+
+On iPad Safari, WebGPU can also release the temporary textures used to
+draw a group inside a scroller while keeping the group's rendered image.
+This applies to captures of at least 524,288 backing pixels, including
+padding for effects. If the group draws again at the same size, Pax can
+keep those textures for subsequent frames.
 
 Rapid changes of direction can retire a WebGPU tile before its first draw.
 Pax releases the private drawing buffer for an abandoned tile without waiting

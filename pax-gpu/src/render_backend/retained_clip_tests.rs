@@ -61,10 +61,11 @@ fn first_vector_batch_draws_into_a_new_surface() {
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn retained_vector_uniform_tiers_preserve_pixels_and_updates() {
-    let render = |full: bool, mirror: bool| {
+    let render = |full: bool, mirror: bool, pack: bool| {
         let layer = MetalLayer::new();
         let mut config = RenderConfig::new(true, 128, 128, [1., 1.]);
         config.force_full_vector_uniforms = full;
+        config.pack_vector_buffers = pack;
         config.required_limits = Some(wgpu::Limits {
             max_storage_buffers_per_shader_stage: 1,
             max_storage_buffer_binding_size: 128 * 1024 * 1024,
@@ -166,8 +167,16 @@ fn retained_vector_uniform_tiers_preserve_pixels_and_updates() {
         (frames, allocated)
     };
     for mirror in [false, true] {
-        let full = render(true, mirror);
-        let compact = render(false, mirror);
+        let full = render(true, mirror, false);
+        let compact = render(false, mirror, false);
+        assert!(
+            render(true, mirror, true) == full,
+            "full packed, mirror={mirror}"
+        );
+        assert!(
+            render(false, mirror, true) == compact,
+            "compact packed, mirror={mirror}"
+        );
         assert_eq!(full.0, compact.0, "mirror={mirror}");
         // First frame contains two small draws and one full-capacity draw.
         assert_eq!(
@@ -1371,7 +1380,8 @@ fn retained_update_renderer(queued: bool) -> (MetalLayer, WgpuRenderer<'static>,
     })
     .unwrap();
     if queued {
-        // Exercise the web upload transport on the same real GPU/pixel checks.
+        // Exercise both WebGPU's allocation layout and its upload transport.
+        backend.config.pack_vector_buffers = true;
         backend.staging_belt = OrderedUploads::queued(
             backend.device.clone(),
             backend.queue.clone(),
@@ -1496,14 +1506,22 @@ fn retained_resource_updates_preserve_deferred_versions() {
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn retained_resource_updates_copy_on_write_across_tiles() {
+    for pack in [false, true] {
+        check_retained_copy_on_write(pack);
+    }
+}
+
+fn check_retained_copy_on_write(pack: bool) {
     let layers = [MetalLayer::new(), MetalLayer::new()];
     let mut context = None;
     let mut renderers: Vec<WgpuRenderer<'static>> = Vec::new();
     for layer in &layers {
+        let mut config = RenderConfig::new(true, 32, 32, [1., 1.]);
+        config.pack_vector_buffers = pack;
         let (backend, shared) = pollster::block_on(unsafe {
             RenderBackend::to_core_animation_layer_with_context(
                 layer.0.cast(),
-                RenderConfig::new(true, 32, 32, [1., 1.]),
+                config,
                 context.clone(),
             )
         })
@@ -1764,6 +1782,88 @@ fn attachment_retirement_source_resize_capture_eviction_and_shutdown() {
     drop(backend);
     context.submit_command_buffers(batch);
     device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn capture_scratch_reuse_tracks_the_padded_domain_and_preserves_deferred_pixels() {
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 28, 28, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let key = capture::CaptureKey::Alpha(1);
+    let bounds = ScissorRect {
+        min_x: 0.,
+        min_y: 0.,
+        max_x: 28.,
+        max_y: 28.,
+    };
+    for limited in [false, true] {
+        let mut config = config();
+        if limited {
+            config = config.with_capture_scratch_reuse_threshold(Some(1024));
+        }
+        let mut tile =
+            RenderBackend::to_texture(surface.shared_context(), TextureFormat::Rgba8Unorm, config)
+                .unwrap();
+        assert_eq!(tile.sample_count, 4);
+        let mut second = None;
+        for (frame, color) in [
+            [255, 0, 0, 255],
+            [0, 255, 0, 255],
+            [0, 0, 255, 255],
+            [255, 255, 0, 255],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The cached crop stays 28×28. Source padding makes scratch
+            // exactly 32×32, then 36×36 on the last pass.
+            tile.clear();
+            assert!(tile.begin_source_domain(if frame == 3 { 7. } else { 3. }));
+            assert!(tile.begin_bounded_capture(bounds));
+            push_test_clip(&mut tile, 6., 10.);
+            draw_test_patch(&mut tile, 2. + frame as f32, color);
+            let stack = &tile.retained_surfaces.as_ref().unwrap().stack;
+            let target = stack.last().unwrap();
+            let samples = target.multisampled_target.as_ref().unwrap();
+            let attachments = (
+                target.color.texture().clone(),
+                samples.texture().clone(),
+                tile.stencil_renderer.stencil_view_clone().texture().clone(),
+            );
+            if frame == 1 {
+                second = Some(attachments);
+            } else if frame == 2 {
+                assert_eq!(attachments, second.take().unwrap());
+            }
+            tile.end_capture(key, frame as u64, bounds);
+            tile.end_source_domain();
+            tile.draw_capture(key, 1.);
+            tile.retain_captures(&HashSet::from([key]));
+            let keep = !limited || matches!(frame, 1 | 2);
+            assert_eq!(tile.capture_attachments_for_test(), (keep, keep));
+            assert_eq!(tile.alpha_source_has_working_storage(), keep);
+            assert!(tile.capture_is_cached(key, frame as u64));
+
+            // First-use scratch has left the pool before its commands submit.
+            tile.request_screenshot_capture(frame as u32);
+            tile.finish_frame();
+            let batch = tile.take_pending_command_buffers();
+            tile.submit_command_buffers(batch);
+            tile.complete_submitted_work();
+            tile.present_queued_frame();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = tile.take_screenshot_capture(frame as u32).unwrap();
+            assert_pixel(&pixels, 5, 8, [0; 4]);
+            assert_pixel(&pixels, 8, 8, color);
+        }
+    }
     assert!(pollster::block_on(scope.pop()).is_none());
 }
 
