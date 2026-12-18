@@ -1,56 +1,33 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
     ///@reader.ignore
-    if self.compact_sources && self.hero_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Build user interfaces" sources={self.hero_sources} open=bind:self.hero_source_open
-                selected_source=bind:self.hero_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="Build user interfaces" sources={self.hero_sources}
+        open=bind:self.hero_source_expanded compact={self.compact_sources} drawer_open=bind:self.hero_source_open
+        selected_source=bind:self.hero_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.compact_sources && self.runtime_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Paxflix" sources={self.runtime_sources} open=bind:self.runtime_source_open
-                selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="One codebase, many devices" sources={self.runtime_sources}
+        open=bind:self.runtime_source_expanded compact={self.compact_sources} drawer_open=bind:self.runtime_source_open
+        selected_source=bind:self.runtime_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.authoring_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Increment Cube" sources={self.authoring_sources} open=bind:self.authoring_source_open
-                selected_source=bind:self.authoring_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="Increment Cube" sources={self.authoring_sources}
+        open=bind:self.authoring_source_open
+        selected_source=bind:self.authoring_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.compact_sources && self.steerable_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Exquisitely steerable" sources={self.steerable_sources} open=bind:self.steerable_source_open
-                selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="Exquisitely steerable" sources={self.steerable_sources}
+        open=bind:self.steerable_source_expanded compact={self.compact_sources} drawer_open=bind:self.steerable_source_open
+        selected_source=bind:self.steerable_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.compact_sources && self.gallery_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Meet your Creative Toolkit" sources={self.feature_gallery_sources}
-                open=bind:self.gallery_source_open selected_source=bind:self.gallery_source_selected
-                show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="Meet your Creative Toolkit" sources={self.feature_gallery_sources}
+        open=bind:self.gallery_source_expanded compact={self.compact_sources} drawer_open=bind:self.gallery_source_open
+        selected_source=bind:self.gallery_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.compact_sources && self.open_source_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="A love letter to the pixel" sources={self.open_source_sources}
-                open=bind:self.open_source_source_open selected_source=bind:self.open_source_source_selected
-                show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="A love letter to the pixel" sources={self.open_source_sources}
+        open=bind:self.open_source_source_expanded compact={self.compact_sources} drawer_open=bind:self.open_source_source_open
+        selected_source=bind:self.open_source_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
-    if self.compact_sources && self.resource_source_open {
-        <MobileSourceSheet width=100% height=100% y=0px anchor_y=0px mounted_count=bind:self.source_sheets_mounted>
-            <ExampleSourceViewer class="site_source_tab" width=100% height=100% title="Get started" sources={self.resource_sources} open=bind:self.resource_source_open
-                selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}/>
-        </MobileSourceSheet>
-    }
+    <SourceSheet width=100% height=100% title="Get started" sources={self.resource_sources}
+        open=bind:self.resource_source_expanded compact={self.compact_sources} drawer_open=bind:self.resource_source_open
+        selected_source=bind:self.resource_source_selected light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
     ///@reader.ignore
     if self.source_overlay_open {
         <EventBlocker width=100% height=100%/>
@@ -59,26 +36,30 @@
         <Stacker width=100% autosize=true direction=StackerDirection::Vertical gutter=0px>
             <ExampleHost class="site_source_tab" width=100% height={(self.hero_span)px} title="Build user interfaces" sources={self.hero_sources}
                 drawer_open=bind:self.hero_source_open inline_source_viewer={!self.compact_sources}
+                show_expand=true expanded=bind:self.hero_source_expanded
                 selected_source=bind:self.hero_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <HeroSection light_mode=bind:self.light_mode content_height=bind:self.hero_height scroll_y=bind:self.scroll_y radiance_enabled=true/>
             </ExampleHost>
-            <AuthoringSection id=authoring_row scroll_y={self.scroll_y} light_mode={self.light_mode} width=100% height={(self.authoring_span)px} content_height=bind:self.authoring_height
+            <AuthoringSection id=authoring_row light_mode={self.light_mode} width=100% height={(self.authoring_span)px} content_height=bind:self.authoring_height
                 sources={self.authoring_sources} selected_source=bind:self.authoring_source_selected
                 source_open=bind:self.authoring_source_open/>
-            <ExampleHost id=runtime_row class="site_source_tab" width=100% height={(self.runtime_span)px} title="Paxflix" sources={self.runtime_sources}
+            <ExampleHost id=runtime_row class="site_source_tab" width=100% height={(self.runtime_span)px} title="One codebase, many devices" sources={self.runtime_sources}
                 drawer_open=bind:self.runtime_source_open inline_source_viewer={!self.compact_sources}
+                show_expand=true expanded=bind:self.runtime_source_expanded
                 selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height scene_progress={self.runtime_progress}/>
+                <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height/>
             </ExampleHost>
             <ExampleHost id=gallery_row class="site_source_tab" width=100% height={(FeatureGallery::section_height(@viewport.width, @viewport.height, @gpu, self.gallery_height))px} title="Meet your Creative Toolkit"
                 sources={self.feature_gallery_sources} drawer_open=bind:self.gallery_source_open
-                inline_source_viewer={!self.compact_sources} selected_source=bind:self.gallery_source_selected
+                inline_source_viewer={!self.compact_sources} show_expand=true expanded=bind:self.gallery_source_expanded
+                selected_source=bind:self.gallery_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <FeatureGallery artwork={@gpu} light_mode={self.light_mode} content_height=bind:self.gallery_height
                     outer_scroll_y={self.scroll_y} scroll_offset={self.gallery_offset}/>
             </ExampleHost>
             <ExampleHost class="site_source_tab" width=100% height={(self.steerable_height > 0 ? self.steerable_height : @viewport.height)px} title="Exquisitely steerable" sources={self.steerable_sources}
                 drawer_open=bind:self.steerable_source_open inline_source_viewer={!self.compact_sources}
+                show_expand=true expanded=bind:self.steerable_source_expanded
                 selected_source=bind:self.steerable_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <SteerableSection gpu={@gpu}
                     height=100% width=100% light_mode={self.light_mode} content_height=bind:self.steerable_height/>
@@ -89,12 +70,14 @@
                 paused={self.updates_open} @button_click=self.notify/>
             <ExampleHost class="site_source_tab" width=100% height={(self.open_source_height > 0 ? self.open_source_height : @viewport.height)px} title="A love letter to the pixel"
                 sources={self.open_source_sources} drawer_open=bind:self.open_source_source_open
-                inline_source_viewer={!self.compact_sources} selected_source=bind:self.open_source_source_selected
+                inline_source_viewer={!self.compact_sources} show_expand=true expanded=bind:self.open_source_source_expanded
+                selected_source=bind:self.open_source_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <OpenSourceSection light_mode={self.light_mode} content_height=bind:self.open_source_height/>
             </ExampleHost>
             <ExampleHost class="site_source_tab" width=100% height={(self.resource_height > 0 ? self.resource_height : @viewport.height)px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}
+                show_expand=true expanded=bind:self.resource_source_expanded
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
                 <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height/>
             </ExampleHost>

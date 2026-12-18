@@ -1,0 +1,82 @@
+// A fixed viewport keeps the moving devices on their own surface, separate
+// from the book and other stationary sections on the page.
+<Scroller width=100% height=100% scroll_width=100% scroll_height=100% @viewport_proximity_change=self.visibility
+    @mouse_over=self.slow @mouse_out=self.resume>
+    // Every device fits within one viewport width. Keep all fades in front
+    // of that sweep, or a turning mesh can intersect the gradient plane.
+    <NativeImage x=50% anchor_x=0% anchor_y=50% rotate=90deg z={(@viewport.width)px}
+        width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
+        url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}
+        fit=ImageFit::Stretch _raycastable=false/>
+    if self.active {
+        if !self.animate {
+            <Button class="step" x=12px @button_click=self.previous>←</Button>
+            <Button class="step" x={100% - 12px} anchor_x=100% @button_click=self.next>→</Button>
+        }
+        <NativeImage class="wing" x=0%/>
+        <NativeImage class="wing" x=100% scale_x=-100% anchor_x=0%/>
+        <LightFrame width=100% height=100% y={((self.arrival - 1) * 100)%} anchor_y=0%>
+            <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
+                route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
+                poster={self.light_mode ? "assets/devices/catalog-light.jpg" : "assets/devices/catalog.jpg"}/>
+            <ShowcaseDevice class="device" pose={self.calculator} model="phone" inset=13 radius=56 depth=22
+                route="/calculator/" video="assets/devices/calculator.mp4"
+                poster="assets/devices/calculator.jpg"/>
+            <ShowcaseDevice class="device" pose={self.notebook} model="notebook" inset=18 radius=20 depth=6
+                deck="assets/branding/deck-mac.png" route="/art/" video="assets/devices/art.mp4"
+                poster="assets/devices/art.jpg"/>
+            <ShowcaseDevice class=["device", "ipad"] pose={self.board} contain=true
+                matte={self.light_mode ? rgb(242,240,232) : BLACK}
+                route="/circuit-board/" video={self.light_mode ? "assets/devices/board-light.mp4" : "assets/devices/board.mp4"}
+                poster={self.light_mode ? "assets/devices/board-light.jpg" : "assets/devices/board.jpg"}/>
+            <ShowcaseDevice class="device" pose={self.laptop} model="laptop" inset=20 radius=13 depth=7
+                deck="assets/branding/deck-xps.png" route="/oscilloscope/" video="assets/devices/scope.mp4"
+                poster="assets/devices/scope.jpg"/>
+            <ShowcaseDevice class="device" pose={self.redo} model="android" inset=11 radius=36 depth=22
+                route="/redo/" video="assets/devices/redo.mp4"
+                poster="assets/devices/redo.jpg"/>
+            <ShowcaseDevice class="device" pose={self.quilt} model="linux" inset=26 radius=8 depth=9
+                deck="assets/branding/deck-carbon.png" route="/living-quilt/" video="assets/devices/quilt.mp4"
+                poster="assets/devices/quilt.jpg"/>
+            <AmbientLight intensity=0.83 color=WHITE/>
+            <LightSource x=17% y=8% width=1px height=1px z=460px radius=1450px intensity=1.35 color=rgb(255,241,219)/>
+            <LightSource x=92% y=78% width=1px height=1px z=330px radius=1250px intensity=1.15 color=rgb(206,228,255)/>
+        </LightFrame>
+    }
+    <Rectangle width=100% height=100% fill=TRANSPARENT/>
+</Scroller>
+
+@settings {
+    @mount: mount
+    @pre_render: update
+    .wing {
+        width: {self.compact ? 7% : 8.5%}
+        height: 100%
+        z: {(@viewport.width)px}
+        _raycastable: false
+        fit: ImageFit::Stretch
+        url: {self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}
+    }
+    .device {
+        width: 100% height: 100%
+        animate: {self.animate}
+        playing: {self.playing}
+    }
+    .ipad {
+        model: "tablet" inset: 24 radius: 45 depth: 11
+    }
+    .step {
+        z: {(@viewport.width + 1)px}
+        y: 86% anchor_y: 50% width: 44px height: 44px corner_radius: 22
+        color: {SiteTheme::surface(self.light_mode)}
+        hover_color: {SiteTheme::raised(self.light_mode)}
+        outline: { paint: {SiteTheme::rule(self.light_mode)}, width: 1px }
+        style: {
+            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
+            font_size: 20px
+            fill: {SiteTheme::paper(self.light_mode)}
+            align_horizontal: TextAlignHorizontal::Center
+            align_vertical: TextAlignVertical::Center
+        }
+    }
+}

@@ -21,10 +21,12 @@ test('Portal prompts leave a stable, tappable button and respect reduced motion'
         const title = leaf(/^Coming soon: Pax Portal$/);
         const paragraph = leaf(/^A visual, promptable, designable workspace/);
         const button = page.getByRole('button', {name: 'GET NOTIFIED', exact: true});
-        await page.waitForFunction(() => [...document.querySelectorAll('.scroller-container')]
-            .some(el => el.scrollHeight - el.clientHeight > 2000));
-        const scroller = await page.evaluateHandle(() => [...document.querySelectorAll('.scroller-container')]
-            .sort((a, b) => (b.scrollHeight - b.clientHeight) - (a.scrollHeight - a.clientHeight))[0]);
+        // The home Scroller delegates to the document. Its inner container
+        // still measures the full page but does not own the scroll position.
+        const scroller = await page.waitForFunction(() => {
+            const root = document.scrollingElement;
+            return root && root.scrollHeight - root.clientHeight > 2000 && root;
+        });
         // Earlier sections settle as they enter the viewport.
         for (let i = 0; i < 36; i++) {
             const box = await title.boundingBox({timeout: 300}).catch(() => null);
@@ -59,7 +61,7 @@ test('Portal prompts leave a stable, tappable button and respect reduced motion'
         await page.waitForTimeout(600);
         const command = await neon.boundingBox();
         assert.ok(command.y + command.height <= activeTitle.y);
-        await waitForDraft('A visual, promptable, designable workspace for turning your imagination into pixels.');
+        await waitForDraft('A visual, promptable, designable workspace to turn your imagination into pixels.');
         assert.equal(await button.count(), 0);
         await waitForDraft('GET NOTIFIED');
         await button.waitFor({timeout: 3500});

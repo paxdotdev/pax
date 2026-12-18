@@ -1,3 +1,5 @@
+extern crate self as pax_film_art;
+
 use kurbo::{BezPath, CubicBez, ParamCurve, ParamCurveArclen, PathEl, Point, Shape};
 use pax_kit::pax_engine::pax_runtime::{
     BaseInstance, ExpandedNode, InstanceFlags, InstanceNode, InstantiationArgs,
@@ -167,7 +169,7 @@ fn script() -> Vec<Stroke> {
 // Pigment uses the Confluence fixture's paper and bloom equations. Each
 // reservoir has its own absorption window, independent of pen travel.
 #[pax]
-#[primitive("pax_film::art::FilmWashInstance")]
+#[primitive("pax_film_art::FilmWashInstance")]
 pub struct FilmWash {
     pub frame: Property<f64>,
 }

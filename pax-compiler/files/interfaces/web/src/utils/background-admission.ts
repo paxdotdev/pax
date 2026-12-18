@@ -192,12 +192,19 @@ export class BackgroundAdmission {
     observePageMotion() {
         if (this.input && this.phase === 'draining') this.pageMotionUntil = performance.now() + pageSettleMs;
     }
-    // Keep loader and idle grants on their normal refresh. During interactive
-    // mounting, moving the next tick to a later task can miss this refresh's
-    // fixed deadline. Only do that after serving the held scene's grant.
+    // Moving a tick to a later task can miss this refresh's mount deadline.
+    // Keep the loader and the initial viewport on their ordinary refresh.
     get canRetrySubmission() {
         if (this.phase === 'finished') return true;
         if (this.phase === 'prepared') return this.input; // No deferred tree at reveal.
+        // A stationary page can still animate. Let desktop Chrome publish a
+        // finished pose between refreshes, but give mounting the next normal
+        // refresh if a tick has already gone by without a grant.
+        if (this.desktopRepaints && this.phase === 'draining' && this.hasScrollInput &&
+            this.pageMotionUntil !== undefined && performance.now() >= this.pageMotionUntil &&
+            !this.activeScroll && !inputPending()) {
+            return this.previouslyServed !== -1 && this.ticks - this.lastGrantTick <= 1;
+        }
         return this.phase === 'draining' && this.hasScrollInput &&
             (this.pageMotionUntil === undefined || performance.now() < this.pageMotionUntil) &&
             (this.previouslyServed === this.epoch || this.heldPreparationMs > 0);

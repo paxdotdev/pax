@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1152 720">
+  <defs>
+    <radialGradient id="sky" cx=".54" cy=".52" r=".7">
+      <stop stop-color="#186dcf"/><stop offset="1" stop-color="#090e29"/>
+    </radialGradient>
+    <linearGradient id="fold" x2=".16" y2="1">
+      <stop stop-color="#71dafa"/><stop offset=".09" stop-color="#247ef0"/>
+      <stop offset=".43" stop-color="#153fbe"/><stop offset="1" stop-color="#030a35"/>
+    </linearGradient>
+    <path id="wave" d="M-52 390Q24 80 317 64C590 51 819-64 1015 131Q1140 247 1225 486L1213 751H-62Z"/>
+  </defs>
+  <rect width="1152" height="720" fill="url(#sky)"/>
+  <g fill="url(#fold)">
+    <use href="#wave"/>
+    <use href="#wave" transform="translate(48 19) rotate(7 572 330)"/>
+    <use href="#wave" transform="translate(1152 720) rotate(180)"/>
+    <use href="#wave" transform="translate(1152 692) rotate(172 0 0)"/>
+  </g>
+  <!-- The live recording covers the client area (48,154)–(1104,558). -->
+  <rect x="45" y="121" width="1062" height="449" rx="12" fill="#040c24" opacity=".38"/>
+  <rect x="47" y="114" width="1058" height="445" rx="9" fill="#202127" stroke="#626778"/>
+  <g font-family="Segoe UI,Arial,sans-serif" fill="#fafafa">
+    <text x="92" y="140" font-size="16">LED Oscilloscope</text>
+    <path d="M60 134h4l4-8 5 16 4-8h4" fill="none" stroke="#52ddff" stroke-width="2"/>
+    <path d="M951 134h15m45-7h14v14h-14zM1070 127l14 14m0-14-14 14" stroke="white" stroke-width="1.5" fill="none"/>
+    <!-- Centred taskbar and notification area. -->
+    <rect y="666" width="1152" height="54" fill="#151c32" opacity=".95"/>
+    <path d="M0 666h1152" stroke="#546078"/>
+    <path d="M464 681h11v11h-11zm13 0h11v11h-11zm-13 13h11v11h-11zm13 0h11v11h-11z" fill="#43baff"/>
+    <circle cx="523" cy="690" r="9" fill="none" stroke="white" stroke-width="2.5"/>
+    <path d="M530 697l8 8" stroke="white" stroke-width="3"/>
+    <path d="M562 681h12l4 4h11v19h-27z" fill="#ffbd38"/>
+    <path d="M562 690h27v11q0 3-3 3h-21q-3 0-3-3z" fill="#ffe391"/>
+    <circle cx="626" cy="693" r="13" fill="#288beb"/>
+    <path d="M614 688q14-16 24 3-14-6-14 4t14 3q-19 19-24-10" fill="#42dfc5"/>
+    <rect x="655" y="672" width="42" height="42" rx="6" fill="#38435c"/>
+    <path d="M663 692h5l5-10 6 20 5-10h5" fill="none" stroke="#52ddff" stroke-width="2.5"/>
+    <rect x="668" y="710" width="16" height="3" rx="1.5" fill="#56bfff"/>
+    <path d="M966 695l6-6 6 6m16-5q9-9 18 0m-15 4q6-6 12 0m-9 4q3-3 6 0m14-8h4l6-5v16l-6-5h-4zM1034 688q5 5 0 10m12-10h17v10h-17z" stroke="#fff" stroke-width="2" fill="none"/>
+    <text x="1136" y="690" text-anchor="end" font-size="13">10:08 AM</text>
+    <text x="1136" y="706" text-anchor="end" font-size="13">4/24/2026</text>
+  </g>
+</svg>

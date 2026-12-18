@@ -78,6 +78,18 @@ test('the selected heading scrolls with the page independently of the canvas seq
             assert(Math.abs(after.prompt - before.prompt + after.scroll - before.scroll) < 3);
         }
         assert(Math.abs((await sample()).top - start.top) < 3);
+
+        // Compare the enlarged paths to the pigment mask, after the motion
+        // preference change has settled elsewhere on the page.
+        const copyBoxes = () => Promise.all([copy, aim, audience, snippet].map(node => node.boundingBox()));
+        await page.emulateMedia({reducedMotion: 'no-preference'});
+        const waitForSend = hasText => page.locator('.native-leaf').filter({hasText}).first().waitFor({timeout: 10000});
+        await waitForSend(/^Bigger\.$/);
+        const original = await copyBoxes();
+        await waitForSend(/^More colorful\.$/);
+        assert.deepEqual(await copyBoxes(), original, 'enlarging the glyphs moved the copy');
+        await waitForSend(/^Turn the background into animated snakeskin$/);
+        assert.deepEqual(await copyBoxes(), original, 'switching to the mask moved the copy');
     } finally {
         await browser.close();
     }

@@ -16,6 +16,7 @@ export class ScrollerUpdatePatch {
     public scrollY? : number;
     public contentOriginX?: number;
     public contentOriginY?: number;
+    public autoScrollVelocityX?: number;
     public presentationScrollX?: number;
     public presentationScrollY?: number;
     public scrollRevisionX?: number;
@@ -43,6 +44,7 @@ export class ScrollerUpdatePatch {
         this.scrollY = jsonMessage["scroll_y"];
         this.contentOriginX = jsonMessage["content_origin_x"];
         this.contentOriginY = jsonMessage["content_origin_y"];
+        this.autoScrollVelocityX = jsonMessage["auto_scroll_velocity_x"];
         this.presentationScrollX = jsonMessage["presentation_scroll_x"];
         this.presentationScrollY = jsonMessage["presentation_scroll_y"];
         this.scrollRevisionX = jsonMessage["scroll_revision_x"];
@@ -71,6 +73,7 @@ export class ScrollerUpdatePatch {
         this.scrollY = 0;
         this.contentOriginX = undefined;
         this.contentOriginY = undefined;
+        this.autoScrollVelocityX = undefined;
         this.presentationScrollX = 0;
         this.presentationScrollY = 0;
         this.scrollRevisionX = undefined;

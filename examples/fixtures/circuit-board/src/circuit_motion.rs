@@ -1,6 +1,6 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-const EXTENT: f64 = 20.0;
+const EXTENT: f64 = 24.0;
 const PERIOD_MS: f64 = 10_000.0;
 
 #[derive(Clone, Copy, Debug)]
@@ -164,24 +164,26 @@ mod tests {
     }
 
     #[test]
-    fn idle_is_centered_face_on_and_spans_forty_degrees() {
+    fn idle_rocks_twenty_four_degrees_each_way_in_ten_seconds() {
         let mut motion = Motion::default();
         near(motion.angle, 0.0);
-        motion.advance(PERIOD_MS / 4.0);
-        near(motion.angle, -20.0);
-        motion.advance(PERIOD_MS / 2.0);
-        near(motion.angle, 20.0);
+        motion.advance(2500.0);
+        near(motion.angle, -24.0);
+        motion.advance(5000.0);
+        near(motion.angle, 24.0);
+        motion.advance(2500.0);
+        near(motion.angle, 0.0);
     }
 
     #[test]
     fn release_selects_nearest_equivalent_endpoint_without_unwinding() {
         for (angle, target) in [
-            (10.0, 20.0),
-            (-10.0, -20.0),
-            (179.0, 20.0),
-            (181.0, 340.0),
-            (400.0, 380.0),
-            (-800.0, -740.0),
+            (10.0, 24.0),
+            (-10.0, -24.0),
+            (179.0, 24.0),
+            (181.0, 336.0),
+            (400.0, 384.0),
+            (-800.0, -744.0),
         ] {
             let mut motion = Motion::default();
             motion.begin(None, (0.0, 0.0), 360.0);
@@ -207,13 +209,13 @@ mod tests {
         motion.end(None);
         motion.advance(200.0);
         let sampled = motion.angle;
-        assert!(sampled > 200.0 && sampled < 340.0);
+        assert!(sampled > 200.0 && sampled < 336.0);
         motion.begin(None, (50.0, 0.0), 360.0);
         motion.move_to(None, (60.0, 0.0));
         near(motion.angle, sampled + 10.0);
         motion.cancel();
         motion.advance(1000.0);
-        assert!(motion.angle > 340.0 && motion.angle < 360.0);
+        assert!(motion.angle > 336.0 && motion.angle < 360.0);
     }
 
     #[test]

@@ -15,7 +15,7 @@ title = "Pax — Build user interfaces"
 # The prepared hero starts its animation clock as the loader exits.
 loader_exit = "first_viewport"
 background_color = "#000000"
-server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/apps/rust", "/paxflix", "/calculator", "/oscilloscope"]
+server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/apps/rust", "/paxflix", "/calculator", "/oscilloscope", "/art", "/circuit-board", "/redo", "/living-quilt"]
 title = "Pax — Build user interfaces"
 favicon = "assets/branding/pax-favicon.ico"
 site_name = "Pax"
@@ -30,13 +30,16 @@ social_image_alt = "Pax logo"
 [features]
 default = ["app"]
 # Embedded headers share the component source without demo cartridges or filters.
-app = ["dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:glass-bricks", "dep:dlmalloc", "pax-kit/shaders", "pax-kit/3d"]
+app = ["dep:living-quilt", "dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:circuit-board", "dep:pax-film-art", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:glass-bricks", "dep:dlmalloc", "pax-kit/shaders", "pax-kit/3d"]
 standalone = ["app", "pax-kit/host"]
 
 [dependencies]
+circuit-board = { path = "../examples/fixtures/circuit-board", default-features = false, optional = true }
+pax-film-art = { path = "../pax-film/art", optional = true }
 glass-bricks = { version = "0.39.2", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }
 rand = { version = "0.8", optional = true }
 increment-cube = { version = "0.39.2", path = "../examples/increment-cube", default-features = false, optional = true }
+living-quilt = { version = "0.39.2", path = "../examples/living-quilt", default-features = false, optional = true }
 led-oscilloscope = { version = "0.39.2", path = "../examples/led-oscilloscope", default-features = false, optional = true }
 pax-kit = { version = "0.39.2", path = "../pax-kit" }
 calculator = { version = "0.39.2", path = "../examples/calculator", default-features = false, optional = true }

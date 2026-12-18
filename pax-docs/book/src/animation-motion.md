@@ -421,7 +421,7 @@ for the cube's spatial composition.
   path="increment-cube"
   title="Increment Cube"
   height="540"
-  files="src/increment.pax,src/lib.rs,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/lib.pax">
+  files="src/increment.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/lib.pax">
 </pax-example>
 
 <a id="structural-transitions"></a>

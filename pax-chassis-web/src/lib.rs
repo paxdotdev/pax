@@ -3502,6 +3502,7 @@ fn native_interrupt_from_js(value: JsValue) -> NativeInterrupt {
             presentation_scroll_y: js_optional_f64(&payload, "presentation_scroll_y"),
             scroll_revision_x: js_optional_u32(&payload, "scroll_revision_x"),
             scroll_revision_y: js_optional_u32(&payload, "scroll_revision_y"),
+            user_scrolling_x: js_field(&payload, "user_scrolling_x").as_bool(),
         })
     } else if let Some(payload) = js_variant(&value, "BrowserConfig") {
         NativeInterrupt::BrowserConfig(BrowserConfigInterruptArgs {

@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
+const {align: alignDeviceRing} = require('../tools/profile_device_carousel.cjs');
 
 async function visitFooter(page, label) {
     const action = page.getByRole('button', {name: label, exact: true});
@@ -107,32 +108,11 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
         await button('×').first().waitFor();
         assert.equal(await page.getByRole('button', {name: /Solarized/}).count(), 0);
         await button('×').first().click();
-        // Move the page scroller itself; the live tablet has its own nested scrollers.
-        // The carousel also has isolated letters, including an offscreen P.
-        // The live profile badge is inside the tablet, above its Full Window action.
-        const badges = page.getByText('P', {exact:true});
-        const tablet = page.getByRole('button', {name: /^Full Window/});
-        let profile;
-        for (let i = 0; i < 12; ++i) {
-            const corner = await tablet.count() ? await tablet.boundingBox() : null;
-            const match = corner && await badges.evaluateAll((els, edge) => els.findIndex(el => {
-                const r = el.getBoundingClientRect();
-                return r.x > edge.x && r.x < edge.x + edge.width + 16 && r.y < edge.y;
-            }), corner);
-            if (match != null && match >= 0) profile = badges.nth(match);
-            const box = profile && await profile.boundingBox();
-            if (box && box.y > 95 && box.y < 580) break;
-            await page.mouse.move(160, 650);
-            await page.mouse.wheel(0, Math.max(-600, Math.min(600, (box?.y ?? 1200) - 340)));
-            // Let the device turn finish before sampling the next hit position.
-            await page.waitForTimeout(550);
-        }
-        assert.ok(profile, 'found the embedded Paxflix profile badge');
-        await profile.click({force:true});
-        await page.getByText('Light mode', {exact:true}).last().click({force:true});
-        await mode('dark');
-        await (await visitFooter(page, 'Light mode')).click();
-        await mode('light');
+        // The homepage now uses a theme-specific recording or poster.
+        await page.emulateMedia({reducedMotion: 'reduce'});
+        await alignDeviceRing(page);
+        await page.locator('img[src$="assets/devices/catalog-light.jpg"]').waitFor();
+        assert.equal(await page.locator('img[src$="assets/devices/catalog.jpg"]').count(), 0);
         await go('/ai/');
         await page.getByRole('link', {name: 'Raw Markdown', exact: true}).waitFor();
         await go('/paxflix/?pax_renderer=cpu');

@@ -398,7 +398,7 @@ function Invoke-WebsiteAcceptance {
  $plannedOccurrences=@($drawerPlan|ForEach-Object{$_.sources}|ForEach-Object{$_.label+'|'+$_.displaySha256Utf8}|Sort-Object)
  $frozenOccurrences=@($sourceRows|ForEach-Object{$_.label+'|'+$_.displaySha256Utf8}|Sort-Object)
  Check 'Section inventory preserves all 102 frozen source occurrences' ($sectionManifest.expectedSourceOccurrences -eq 102 -and $frozenOccurrences.Count -eq 102 -and ($plannedOccurrences -join "`n") -ceq ($frozenOccurrences -join "`n")) @{expected=$frozenOccurrences.Count;actual=$plannedOccurrences.Count}
- Check 'Source viewer matches current authored native controls' ($sectionManifest.sourceViewer.toggleName -ceq 'VIEW SOURCE' -and $sectionManifest.sourceViewer.toggleControlType -ceq 'Button' -and $sectionManifest.sourceViewer.closeName -ceq '×' -and $sectionManifest.sourceViewer.tabViewportHeight -eq 48 -and $sectionManifest.sourceViewer.tabHeight -eq 36) $sectionManifest.sourceViewer
+ Check 'Source viewer matches current authored native controls' ($sectionManifest.sourceViewer.toggleName -ceq 'VIEW SOURCE' -and $sectionManifest.sourceViewer.toggleControlType -ceq 'Button' -and $sectionManifest.sourceViewer.closeName -ceq '×' -and $sectionManifest.sourceViewer.tabViewportHeight -eq 60 -and $sectionManifest.sourceViewer.tabHeight -eq 32) $sectionManifest.sourceViewer
  $report.websiteSourceTraversalProvenance=@{sectionManifestSha256=(Get-FileHash -LiteralPath $sectionPath -Algorithm SHA256).Hash.ToLowerInvariant();sourceManifestSha256=$sourceHash;sourceProvenance=$sectionManifest.sourceProvenance;expectedSectionCounts=@($drawerPlan|ForEach-Object{@($_.sources).Count})}
  # Source discovery below uses the website's wide layout, where every section
  # kicker is adjacent to its drawer. Keep this probe above compact breakpoints.
@@ -473,7 +473,7 @@ function Invoke-WebsiteAcceptance {
   $beforeSourceScrollIds=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object{$_.Current.AutomationId -like 'pax-node-*'}|ForEach-Object{$_.Current.AutomationId})
   Click-Visible $toggle;Start-Sleep -Seconds 1
   $allScrolls=$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
-  $newTabScrolls=@($allScrolls|Where-Object{$_.Current.AutomationId -like 'pax-node-*' -and $_.Current.AutomationId -notin $beforeSourceScrollIds -and (Visible-Item $_) -and [Math]::Abs($_.Current.BoundingRectangle.Height-48*$scale) -le 2*$scale})
+  $newTabScrolls=@($allScrolls|Where-Object{$_.Current.AutomationId -like 'pax-node-*' -and $_.Current.AutomationId -notin $beforeSourceScrollIds -and (Visible-Item $_) -and (Test-SourceTabBounds $_.Current.BoundingRectangle)})
   Check "Section $section source tab strip exists uniquely" ($newTabScrolls.Count -eq 1) @($newTabScrolls|ForEach-Object{@{id=$_.Current.AutomationId;bounds=$_.Current.BoundingRectangle.ToString()}})
   $tabs=$newTabScrolls[0]
   $nativeTabs=Source-Native-Scroller $tabs
@@ -485,9 +485,7 @@ function Invoke-WebsiteAcceptance {
    $id=$candidate.Current.AutomationId
    if($id -notlike 'pax-node-*' -or $id -in $beforeSourceScrollIds -or $id -eq $nativeTabId){continue}
    $b=$candidate.Current.BoundingRectangle
-   # The authored code viewport starts directly below the tab strip, with
-   # the same left/right edges. Groups between them do not form native peers.
-   $aligned=(Finite-Source-Bounds $b) -and [Math]::Abs($b.Left-$nativeTabBounds.Left) -le $alignmentTolerance -and [Math]::Abs($b.Right-$nativeTabBounds.Right) -le $alignmentTolerance -and [Math]::Abs($b.Top-$nativeTabBounds.Bottom) -le $alignmentTolerance
+   $aligned=(Finite-Source-Bounds $b) -and (Test-SourceCodeBounds $b $nativeTabBounds)
    $visible=$aligned -and (Visible-Item $candidate)
    $newSourceScrolls+=@{id=$id;bounds=$b.ToString();aligned=$aligned;visible=$visible}
    if($visible -and $candidate.Current.ProcessId -eq $process.Id){$codeCandidates+=,$candidate}
@@ -495,7 +493,12 @@ function Invoke-WebsiteAcceptance {
   Check 'Opened source drawer has one new code scroller below tabs' ($codeCandidates.Count -eq 1) @{tabId=$nativeTabId;tabBounds=$nativeTabBounds.ToString();candidates=$newSourceScrolls}
   $codeScroll=$codeCandidates[0]
   $report.websiteSourceDrawerObservations[-1].codeScroller=@{id=$codeScroll.Current.AutomationId;bounds=$codeScroll.Current.BoundingRectangle.ToString();runtimeId=($codeScroll.GetRuntimeId() -join '-');tabId=$nativeTabId};Save
-  $inventory=@(Tab-Snapshot $tabs)
+  # The first visible label in a newly opened strip is the section title.
+  # Exclude only this peer, keeping all offscreen files in the inventory.
+  $labels=@(Tab-Snapshot $tabs)
+  $title=$labels|Where-Object{!$_.bounds.IsEmpty}|Sort-Object {$_.bounds.Left}|Select-Object -First 1
+  Check 'Strip opens with its section title' ($null -ne $title -and [Math]::Abs($title.bounds.Left-$nativeTabBounds.Left-36*$scale) -le $alignmentTolerance) $drawer.id
+  $inventory=@($labels|Where-Object{$_.item -ne $title.item})
   $expectedNames=@($inventory|ForEach-Object{$_.name})
   Check "Section $section has distinct source tab identities" (($expectedNames.Count -gt 0) -and (@($expectedNames|Sort-Object -Unique).Count -eq $expectedNames.Count)) $expectedNames
   foreach($name in $expectedNames){Check 'Source tab has frozen source identity' ($sourceTruth.ContainsKey($name)) $name}
@@ -510,7 +513,7 @@ function Invoke-WebsiteAcceptance {
   while($visited.Count -lt $expectedNames.Count){
    $viewport=Visible-Scroll-Bounds $tabs
    Check 'Source tab viewport remains visible' (!$viewport.IsEmpty) $section
-   $visible=@(Tab-Snapshot $tabs|Where-Object{!$visited.ContainsKey($_.name) -and (Tab-Is-Visible $_ $viewport)}|Sort-Object {$_.bounds.Left})
+   $visible=@(Tab-Snapshot $tabs|Where-Object{$_.name -cne $title.name -and !$visited.ContainsKey($_.name) -and (Tab-Is-Visible $_ $viewport)}|Sort-Object {$_.bounds.Left})
    $clickBounds=$null;$clickPoint=$null
    $chrome=$null;$unobscured=$null
    if($visible.Count){

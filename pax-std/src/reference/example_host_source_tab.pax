@@ -1,62 +1,40 @@
-<Group width=100% height=100% @click=self.select_source>
-    <Text class="example_host_tab_label" x=50% y=50% width={100% - 16px} height=18px selectable=false
-        wrap=false clip=true>{source.label}</Text>
-    if self.index == self.selected {
-        <Path class="example_host_tab_active" width=100% height=100%/>
+<Group width=100% height=100% @click=self.select_source @mouse_move=self.hover @mouse_out=self.leave @touch_start=self.touch>
+    <ExampleSourceIcon x=12px y=50% width=18px height=18px language={self.language}
+        bright={self.is_title || self.index == self.selected} light_mode={self.chrome_light_mode}/>
+    <Frame x=36px y=50% width={100% - 46px} height=32px>
+        if self._overflow > 0 {
+            <NativeImage class="fade" x=100%/>
+            <NativeImage class="fade" x=18px scale_x=-100% anchor_x=0%
+                opacity={Math::min(1, self._progress * (self._overflow + 18) / 12)}/>
+        }
+        <Text height=100% x={self._overflow > 0 ? (-self._progress * (self._overflow + 18))px : 0px} anchor_x=0%
+            wrap=false selectable=false _raycastable=false @mount=self.measure style={
+                font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Medium)
+                font_size: 14px
+                fill: {self.is_title || self.index != self.selected ? (self.chrome_light_mode ? rgb(105,105,108) : rgb(148,148,148)) : (self.chrome_light_mode ? rgb(23,23,24) : WHITE)}
+                align_horizontal: TextAlignHorizontal::Left
+                align_vertical: TextAlignVertical::Center
+            }>{self.label}</Text>
+    </Frame>
+    if !self.is_title && self.index == self.selected {
+        <Rectangle width=100% height=100% corner_radius=9
+            fill={self.chrome_light_mode ? rgb(233,233,235) : rgb(42,42,42)}/>
+    } else {
+        if !self.is_title && self.index != self.selected + 1 {
+            <Rectangle y=50% width=1px height=14px fill={self.chrome_light_mode ? rgb(220,220,222) : rgb(48,48,48)}/>
+        }
     }
-    if self.index != self.selected {
-        <Path class="example_host_tab_idle" width=100% height=100%/>
-    }
+    <Rectangle width=100% height=100% fill=TRANSPARENT/>
 </Group>
 
 @settings {
-    .example_host_tab_label {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Medium)
-            font_size: 11px
-            fill: {(self.index == self.selected) != self.chrome_light_mode ? BLACK : WHITE}
-            align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Center
-            align_multiline: TextAlignHorizontal::Center
-            underline: false
-        }
-    }
-    .example_host_tab_active {
-        fill: {self.chrome_light_mode ? BLACK : WHITE}
-        elements: [
-            PathElement::Point(0%, 100%),
-            PathElement::Line,
-            PathElement::Point(2.5%, 17%),
-            PathElement::Quadratic(2.5%, 0%),
-            PathElement::Point(5%, 0%),
-            PathElement::Line,
-            PathElement::Point(95%, 0%),
-            PathElement::Quadratic(97.5%, 0%),
-            PathElement::Point(97.5%, 17%),
-            PathElement::Line,
-            PathElement::Point(100%, 100%),
-            PathElement::Close
-        ]
-    }
-    .example_host_tab_idle {
-        fill: {self.chrome_light_mode ? rgb(229, 229, 225) : rgb(38, 38, 38)}
-        elements: [
-            PathElement::Point(0%, 100%),
-            PathElement::Line,
-            PathElement::Point(2.5%, 17%),
-            PathElement::Quadratic(2.5%, 0%),
-            PathElement::Point(5%, 0%),
-            PathElement::Line,
-            PathElement::Point(95%, 0%),
-            PathElement::Quadratic(97.5%, 0%),
-            PathElement::Point(97.5%, 17%),
-            PathElement::Line,
-            PathElement::Point(100%, 100%),
-            PathElement::Close
-        ]
+    .fade {
+        width: 18px
+        height: 32px
+        _raycastable: false
+        fit: ImageFit::Stretch
+        url: {self.chrome_light_mode
+            ? (!self.is_title && self.index == self.selected ? "assets/pax-example-host/light-active.svg" : "assets/pax-example-host/light.svg")
+            : (!self.is_title && self.index == self.selected ? "assets/pax-example-host/dark-active.svg" : "assets/pax-example-host/dark.svg")}
     }
 }

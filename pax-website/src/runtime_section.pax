@@ -1,24 +1,24 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
-    <Stacker id=runtime_content y={50% - 12px} anchor_y=50% width=100% autosize=true gutter=0px
-        sizes={RuntimeSection::cell_sizes(self.showcase_scale, self.compact, @viewport.height)}>
+    <Stacker id=runtime_content width=100% autosize=true gutter=32px
+        sizes={RuntimeSection::cell_sizes(self.stage_height)}>
+        ///@reader.ignore
+        <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact} width=100% height=100%/>
         <Group width=100% autosize=true>
             <Stacker class="runtime_copy" autosize=true gutter=24px>
                 ///@reader.h2
-                <Text class="editorial_title" width=100%>Native to the metal</Text>
-                <Text class="editorial_lead" width=100%>Pax is inspired by web technologies, but not built on them. Pax's language and rendering engine are built from scratch in Rust for performance, extensibility, and portability.</Text>
-                <Text class="editorial_lead" width=100%>Pax builds to native apps for any supported platform, or WebAssembly-powered apps in the browser.</Text>
-                <Text class="editorial_body" width=100% markdown=true>Read more about [the language](https://docs.pax.dev/template-language.html), [accessibility](https://docs.pax.dev/accessibility.html#accessibility-today), [crawlability](https://docs.pax.dev/routing.html#generated-entries-and-indexing), [theming](https://docs.pax.dev/template-language.html#imported-settings), [scrolling](https://docs.pax.dev/scrolling-viewports.html), [routing and browser history](https://docs.pax.dev/routing.html#routes-and-history), [GPU rendering](https://docs.pax.dev/how-pax-runs.html#rendering-backends), and [native builds](https://docs.pax.dev/targets-build-deploy.html#run-build-and-release).</Text>
+                <Text class="editorial_title" width=100%>One codebase, many devices</Text>
+                <Stacker width=100% autosize=true gutter=0px>
+                    <Text class="editorial_lead" width=100% markdown=true>{r#"Pax apps compile into machine code, as native apps for:
+- <strong style="font-weight:700">Desktop:</strong> macOS <sup style="font-size:59%;font-weight:600">BETA</sup>, Windows <sup style="font-size:59%;font-weight:600">ALPHA</sup>, Linux <sup style="font-size:59%;font-weight:600">ALPHA</sup>
+- <strong style="font-weight:700">Mobile:</strong> iOS <sup style="font-size:59%;font-weight:600">BETA</sup>, iPadOS <sup style="font-size:59%;font-weight:600">BETA</sup>, Android <sup style="font-size:59%;font-weight:600">ALPHA</sup>
+- <strong style="font-weight:700">Web:</strong> WASM <sup style="font-size:59%;font-weight:600">BETA</sup>"#}</Text>
+                    <Text class="editorial_lead" width=100%>Pax renders on the GPU where available, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
+                </Stacker>
             </Stacker>
         </Group>
-        ///@reader.ignore
-        <PaxflixShowcase light_mode=bind:self.light_mode x=50% width={(self.showcase_scale * 1280.0)px}
-            height=100%
-            stage_scale={self.showcase_scale} compact={self.compact}
-            landing_zoom={RuntimeSection::tablet_zoom(self.showcase_scale, self.compact, @viewport.height)}
-            active={self.scene_progress > 0 && self.scene_progress < 100} progress={self.device_progress}/>
     </Stacker>
-    <Rectangle class="site_rule" x=50% y={100% - 1px} width={(self.showcase_scale * 1280.0)px} height=1px/>
+    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px/>
 </Group>
 
 @settings {
@@ -28,7 +28,5 @@
         x: {self.compact ? 24px : 6%}
         anchor_x: 0%
         width: {self.compact ? (100% - 48px) : 72.16%}
-        padding_y: {(Math::max(RuntimeSection::copy_inset(self.compact), @viewport.height * (self.compact ? 0.08 : 0.16)))px}
-        gutter: 24px
     }
 }

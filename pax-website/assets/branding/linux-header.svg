@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 66">
+  <!-- GNOME top bar and a maximized app with a client-side header. -->
+  <rect width="960" height="26" fill="#111114"/>
+  <rect y="26" width="960" height="40" fill="#303034"/>
+  <g fill="#f6f5f4">
+    <rect x="14" y="10" width="19" height="6" rx="3"/>
+    <circle cx="41" cy="13" r="3" opacity=".55"/>
+    <g font-family="Cantarell,sans-serif" text-anchor="middle" font-weight="600">
+      <text x="480" y="18" font-size="13">Apr 24  10:08</text>
+      <text x="480" y="52" font-size="16">Living Quilt</text>
+    </g>
+    <path d="M881 10q8-8 16 0l-8 9zm23 0h4l5-4v14l-5-4h-4zm23-2h15v10h-15zm16 3h2v4h-2z"/>
+    <path d="M916 9q4 4 0 8" fill="none" stroke="white" stroke-width="2"/>
+    <rect x="12" y="39" width="18" height="14" rx="2" fill="none" stroke="white" stroke-width="2"/>
+    <path d="M18 39v14M885 41h16m-16 5h16m-16 5h16" stroke="white" stroke-width="2"/>
+    <circle cx="935" cy="46" r="12" fill="#515155"/>
+    <path d="M931 42l8 8m0-8-8 8" stroke="white" stroke-width="2"/>
+  </g>
+</svg>

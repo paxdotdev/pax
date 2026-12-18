@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::scroll_story::{follow_reveal, follow_scroll, FULL_TRAVEL_MS};
+use crate::scroll_story::{follow_scroll, FULL_TRAVEL_MS};
 use crate::section_layout::SECTION_EDGE_PX;
 use crate::SiteTheme;
 use pax_kit::math::Point2;
@@ -57,7 +57,6 @@ pub struct FeatureCard {
     pub docs_label: Property<String>,
     pub docs_url: Property<String>,
     pub marquee_hovered: Property<bool>,
-    pub marquee_touch_active: Property<bool>,
 }
 
 impl FeatureCard {
@@ -76,18 +75,6 @@ impl FeatureCard {
 
     pub fn resume_marquee_for_mouse(&mut self, _ctx: &NodeContext, _event: Event<MouseOut>) {
         self.marquee_hovered.set(false);
-    }
-
-    pub fn pause_marquee_for_touch(&mut self, _ctx: &NodeContext, _event: Event<TouchStart>) {
-        self.marquee_touch_active.set(true);
-    }
-
-    pub fn resume_marquee_for_touch(&mut self, _ctx: &NodeContext, _event: Event<TouchEnd>) {
-        self.marquee_touch_active.set(false);
-    }
-
-    pub fn cancel_marquee_touch(&mut self, _ctx: &NodeContext, _event: Event<TouchCancel>) {
-        self.marquee_touch_active.set(false);
     }
 }
 
@@ -125,13 +112,13 @@ pub struct MarqueeCarousel {
     pub outer_scroll_y: Property<f64>,
 
     pub _scroll_pos_x: Property<f64>,
+    pub _can_march: Property<bool>,
+    pub _user_scrolling_x: Property<bool>,
     pub _content_origin_x: Property<f64>,
     pub _scroll_width_px: Property<f64>,
     pub _content_width_px: Property<f64>,
     pub _card_height_px: Property<f64>,
     pub _mounted_cells: Property<Vec<MarqueeCell>>,
-    pub hover_paused: Property<bool>,
-    pub touch_paused: Property<bool>,
     pub held: Property<bool>,
     pub _last_frame_millis: Property<f64>,
     pub _window_base_virtual_index: Property<i64>,
@@ -154,13 +141,13 @@ impl Default for MarqueeCarousel {
             speed_px_per_second: Property::new(MARQUEE_SPEED_PX_PER_SECOND),
             outer_scroll_y: Property::new(0.0),
             _scroll_pos_x: Property::new(0.0),
+            _can_march: Property::new(false),
+            _user_scrolling_x: Property::new(false),
             _content_origin_x: Property::new(0.0),
             _scroll_width_px: Property::new(0.0),
             _content_width_px: Property::new(0.0),
             _card_height_px: Property::new(0.0),
             _mounted_cells: Property::new(vec![]),
-            hover_paused: Property::new(false),
-            touch_paused: Property::new(false),
             held: Property::new(false),
             _last_frame_millis: Property::new(0.0),
             _window_base_virtual_index: Property::new(0),
@@ -178,32 +165,31 @@ impl Default for MarqueeCarousel {
 }
 
 impl MarqueeCarousel {
-    fn yield_to_native_scroll(&self, ctx: &NodeContext) {
-        self._resume_after_millis
-            .set(ctx.elapsed_time_millis() as f64 + NATIVE_SCROLL_SETTLE_MILLIS);
+    // Only the non-web fallback drives positions from application frames.
+    fn yield_to_native_scroll(&self, ctx: &NodeContext, touching: bool) {
+        if !cfg!(target_arch = "wasm32") {
+            self._touch_down.set(touching);
+            self._resume_after_millis
+                .set(ctx.elapsed_time_millis() as f64 + NATIVE_SCROLL_SETTLE_MILLIS);
+        }
     }
 
     pub fn wheel(&mut self, ctx: &NodeContext, event: Event<Wheel>) {
-        // The native default will move the rail after this event. Do not wait
-        // for its position to round-trip through the two-way binding.
         if event.delta_x != 0.0 || event.modifiers.iter().any(|key| matches!(key, ModifierKey::Shift)) {
-            self.yield_to_native_scroll(ctx);
+            self.yield_to_native_scroll(ctx, self._touch_down.get());
         }
     }
 
     pub fn touch_start(&mut self, ctx: &NodeContext, _: Event<TouchStart>) {
-        self._touch_down.set(true);
-        self.yield_to_native_scroll(ctx);
+        self.yield_to_native_scroll(ctx, true);
     }
 
     pub fn touch_end(&mut self, ctx: &NodeContext, _: Event<TouchEnd>) {
-        self._touch_down.set(false);
-        self.yield_to_native_scroll(ctx);
+        self.yield_to_native_scroll(ctx, false);
     }
 
     pub fn touch_cancel(&mut self, ctx: &NodeContext, _: Event<TouchCancel>) {
-        self._touch_down.set(false);
-        self.yield_to_native_scroll(ctx);
+        self.yield_to_native_scroll(ctx, false);
     }
 
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
@@ -217,12 +203,14 @@ impl MarqueeCarousel {
         let now = ctx.elapsed_time_millis() as f64;
         let outer_scroll_paused = self.outer_scroll_paused(now);
         if !self.sync_geometry(ctx, false) {
+            self._can_march.set_if_neq(false);
             self._last_frame_millis.set(now);
             return;
         }
 
         let content_width = self._content_width_px.get();
         if content_width <= 0.0 || content_width <= self._last_viewport_width_px.get() {
+            self._can_march.set_if_neq(false);
             return;
         }
 
@@ -231,12 +219,26 @@ impl MarqueeCarousel {
         let height = ctx.bounds_self.get().1;
         let offscreen =
             -origin.y * height >= ctx.viewport.get().height || (1.0 - origin.y) * height <= 0.0;
-        let paused = offscreen
-            || self.held.get()
-            || outer_scroll_paused
-            || self.hover_paused.get()
-            || self.touch_paused.get();
-        self.advance_marquee(now, paused, content_width);
+        let can_march = !offscreen && !outer_scroll_paused;
+        if cfg!(target_arch = "wasm32") {
+            self._can_march.set_if_neq(can_march);
+            self.follow_web_marquee(content_width);
+        } else {
+            self.advance_marquee(now, !can_march || self.held.get(), content_width);
+        }
+    }
+
+    fn follow_web_marquee(&mut self, content_width: f64) {
+        let x = self._scroll_pos_x.get();
+        let origin = self._content_origin_x.get();
+        // A rebase preserves the content-space viewport, but writing scrollLeft
+        // during a native gesture would interrupt the browser's momentum.
+        if !self._user_scrolling_x.get() {
+            let (next_x, next_origin) = rebase_loop_scroll(x, origin, content_width);
+            self._content_origin_x.set_if_neq(next_origin);
+            self._scroll_pos_x.set_if_neq(next_x);
+        }
+        self.sync_window_for_scroll(x + origin);
     }
 
     fn advance_marquee(&mut self, now: f64, paused: bool, content_width: f64) {
@@ -260,7 +262,7 @@ impl MarqueeCarousel {
             return;
         }
 
-        // The browser can echo a rounded scrollLeft. Integrate from the full
+        // Native hosts can echo rounded offsets. Integrate from the full
         // precision position so each echo doesn't discard part of a frame.
         let requested = if paused {
             scroll_x
@@ -269,14 +271,7 @@ impl MarqueeCarousel {
             let seconds = (now - previous).clamp(0.0, 100.0) / 1000.0;
             expected + self.speed_px_per_second.get().max(0.0) * seconds
         };
-        let (next_scroll_x, origin) =
-            rebase_loop_scroll(requested, self._content_origin_x.get(), content_width);
-        self._content_origin_x
-            .set_if_neq(if cfg!(target_arch = "wasm32") {
-                origin
-            } else {
-                0.0
-            });
+        let next_scroll_x = normalize_loop_scroll(requested, content_width);
         self._scroll_pos_x.set_if_neq(next_scroll_x);
         self._previous_scroll_x.set_if_neq(expected);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
@@ -500,7 +495,6 @@ pub struct FeatureGallery {
     pub card_width_px: Property<f64>,
     pub editing: Property<bool>,
     pub marquee_hovered: Property<bool>,
-    pub marquee_touch_active: Property<bool>,
 }
 
 impl Default for FeatureGallery {
@@ -525,7 +519,6 @@ impl Default for FeatureGallery {
             card_width_px: Property::new(DESKTOP_CARD_WIDTH_PX),
             editing: Property::new(false),
             marquee_hovered: Property::new(false),
-            marquee_touch_active: Property::new(false),
         }
     }
 }
@@ -579,6 +572,7 @@ impl GalleryLayout {
 }
 
 const LETTERING_TRAVEL: f64 = 0.70;
+const MAX_TITLE_LEAD: f64 = 0.18;
 
 fn wash_timing(
     offset: f64,
@@ -591,11 +585,15 @@ fn wash_timing(
     let viewport = viewport.max(1.0);
     let start = top + title;
     let length = (height - start).max(0.0);
-    let lettering = (offset + viewport * 0.78 + lead - top) / (viewport * LETTERING_TRAVEL);
-    // Catch the top of the rail as it enters view. The last pools reach the
-    // lower edge when the next section has risen into the lower third.
-    let tail = (offset + viewport * 0.82 - start) / (length + viewport * 0.20);
-    (length, lettering.clamp(0., 1.), tail.clamp(0., 1.))
+    // Let each blank canvas enter the viewport before the pigment spreads.
+    // Finish the lettering at the top and the last pools at 45% of the viewport.
+    let travel = viewport * LETTERING_TRAVEL;
+    let t = ((offset + travel + lead - top) / travel).clamp(0., 1.);
+    // The shader's bloom radius grows like sqrt(t). Ease into it without
+    // delaying the first drop or letting the pen outrun its pigment.
+    let lettering = t * (0.5 + 0.5 * t);
+    let tail = (offset + viewport * 0.74 - start) / (length + viewport * (0.74 - 0.45));
+    (length, lettering, tail.clamp(0., 1.))
 }
 
 // A flick can carry the heading through the screen in less than one
@@ -629,7 +627,8 @@ impl TitleApproach {
                 self.lead = self.lead.max(travel - viewport * LETTERING_TRAVEL);
             }
         }
-        self.lead = self.lead.clamp(0., 2. * viewport.max(0.));
+        // A single large wheel event must not spend the sweep offscreen.
+        self.lead = self.lead.clamp(0., MAX_TITLE_LEAD * viewport.max(0.));
         self.lead
     }
 }
@@ -734,12 +733,11 @@ impl FeatureGallery {
         );
         let title_target = LocalProperty::new(0.);
         let tail_target = LocalProperty::new(0.);
-        self.title_progress.replace_with(follow_reveal(
+        self.title_progress.replace_with(follow_scroll(
             ctx.elapsed_millis.clone(),
             title_target.clone(),
             animate.clone(),
             "watercolor title",
-            0.2,
         ));
         self.tail_progress.replace_with(follow_scroll(
             ctx.elapsed_millis.clone(),
@@ -802,6 +800,20 @@ mod tests {
         assert_eq!(height(1280., 760., true, 929.), 929.);
         assert_eq!(height(1280., 1440., true, 929.), 1440.);
         assert_eq!(height(440., 560., false, 700.), 760.);
+    }
+
+    #[test]
+    fn web_marquee_waits_for_host_ownership_to_end_before_recentering() {
+        let mut rail = MarqueeCarousel::default();
+        rail._scroll_pos_x.set(20.0);
+        rail._user_scrolling_x.set(true);
+        rail.follow_web_marquee(PERIOD);
+        assert_eq!(rail._scroll_pos_x.get(), 20.0);
+        assert_eq!(rail._content_origin_x.get(), 0.0);
+        rail._user_scrolling_x.set(false);
+        rail.follow_web_marquee(PERIOD);
+        assert_eq!(rail._scroll_pos_x.get(), PERIOD + 20.0);
+        assert_eq!(rail._content_origin_x.get(), -PERIOD);
     }
 
     #[test]
@@ -881,16 +893,16 @@ mod tests {
     fn outer_scroll_pause_does_not_write_horizontal_position_or_interaction_state() {
         let mut rail = super::MarqueeCarousel::default();
         rail._scroll_pos_x.set(PERIOD + 123.0);
-        rail.hover_paused.set(true);
-        rail.touch_paused.set(true);
+        rail.held.set(true);
+        rail._touch_down.set(true);
         rail.outer_scroll_y.set(20.0);
         assert!(rail.outer_scroll_paused(10.0));
         assert_eq!(rail._scroll_pos_x.get(), PERIOD + 123.0);
-        assert!(rail.hover_paused.get());
-        assert!(rail.touch_paused.get());
+        assert!(rail.held.get());
+        assert!(rail._touch_down.get());
         assert!(!rail.outer_scroll_paused(160.0));
-        assert!(rail.hover_paused.get());
-        assert!(rail.touch_paused.get());
+        assert!(rail.held.get());
+        assert!(rail._touch_down.get());
     }
 
     fn assert_unique_window(rail: &MarqueeCarousel, count: usize, expected: usize) {
@@ -920,11 +932,11 @@ mod tests {
     fn gallery_pen_uses_scroll_time_not_layout_notifications() {
         let mut title = TitleApproach::default();
         assert_eq!(title.sample(0., 0, 800.), 0.);
-        assert_eq!(title.sample(100., 100, 800.), 0.);
-        assert_eq!(title.sample(100., 199, 800.), 0.);
-        assert_eq!(title.sample(200., 200, 800.), 0.);
-        assert_eq!(title.sample(600., 216, 800.), 1600.);
-        assert_eq!(title.sample(600., 217, 400.), 800.);
+        assert_eq!(title.sample(80., 100, 800.), 0.);
+        assert_eq!(title.sample(80., 199, 800.), 0.);
+        assert_eq!(title.sample(160., 200, 800.), 0.);
+        assert_eq!(title.sample(600., 216, 800.), 144.);
+        assert_eq!(title.sample(600., 217, 400.), 72.);
         assert_eq!(title.sample(500., 217, 400.), 0.);
     }
 
@@ -935,12 +947,18 @@ mod tests {
             |y, t, offset| wash_timing(offset, 800., 1200., 0., 400., title.sample(y, t, 800.)).1;
         assert_eq!(sample(0., 0, -1200.), 0.);
         assert_eq!(sample(0., 20, -900.), 0.);
-        let fast = sample(120., 40, -840.);
-        assert!(fast > 0.7 && fast < 0.8);
-        assert_eq!(sample(123., 56, -837.), fast);
-        assert_eq!(sample(30., 72, -870.), 0.);
+        assert_eq!(sample(120., 40, -840.), 0., "no pigment offscreen");
+        let fast = sample(360., 60, -600.);
+        assert!(fast > 0. && fast < 0.2);
+        assert_eq!(sample(363., 76, -597.), fast);
         assert_eq!(
-            sample(340., 400, -560.),
+            sample(830., 96, -130.),
+            1.,
+            "finish a brisk entry above the rail"
+        );
+        assert_eq!(sample(90., 128, -870.), 0.);
+        assert_eq!(
+            sample(400., 600, -560.),
             wash_timing(-560., 800., 1200., 0., 400., 0.).1
         );
     }
@@ -953,13 +971,18 @@ mod tests {
         ] {
             let height = top + title + rail + TITLE_GAP + SECTION_EDGE_PX;
             let sample = |offset| wash_timing(offset, viewport, height, top, title, 0.);
-            let (length, pen, tail) = sample(top - 0.78 * viewport);
+            let (length, pen, tail) = sample(top - 0.70 * viewport);
             assert!((length - (rail + TITLE_GAP + SECTION_EDGE_PX)).abs() < 1e-6);
             assert!(pen.abs() < 1e-6 && tail == 0.);
+            assert!(sample(top - 0.69 * viewport).1 > 0.);
+            assert!((sample(top - 0.35 * viewport).1 - 0.375).abs() < 1e-6);
+            assert_eq!(sample(top + title - 0.75 * viewport).2, 0.);
+            assert!(sample(top + title - 0.73 * viewport).2 > 0.);
             let mid = sample(top);
             assert_eq!(mid.1, 1.);
             assert!(mid.2 > 0. && mid.2 < sample(top + 200.).2);
-            assert_eq!(sample(height - viewport * 0.60).2, 1.);
+            assert!(sample(height - viewport * 0.60).2 < 1.);
+            assert_eq!(sample(height - viewport * 0.44).2, 1.);
             assert_eq!(sample(top), mid);
         }
     }

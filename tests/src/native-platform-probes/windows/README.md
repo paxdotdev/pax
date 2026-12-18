@@ -1000,7 +1000,9 @@ When the code viewport is at its origin and the first line is unobscured, the
 probe also reads that line's native glyph bounds and checks its top inset. This
 catches short documents being vertically centered despite exact text readback.
 The open/close affordance is a native Button named `VIEW SOURCE` or `×`;
-source labels remain Text peers inside a 48-pixel viewport with 36-pixel tabs.
+the 48-pixel header contains a nonselectable title followed by 32-pixel file
+tabs. The native tab scroller extends to 60 pixels, clipped at 47 to hide its
+track. The code viewport is aligned to the header, not the hidden track.
 An ambiguous or missing code viewport fails the probe. A failed
 exact-text check preserves its assertion and screenshot before trying a bounded
 interior click as a separate diagnostic. That later click cannot turn the original

@@ -152,7 +152,8 @@ def reference_inputs():
     # Hash authored shelf content separately so engine-only builds can share references.
     website = Path(__file__).resolve().parents[1]
     project = website.parent / "examples" / "paxflix"
-    files = [website / "src/paxflix_page.pax", project / "catalog.json",
+    files = [website / "src/paxflix_page.pax", website / "src/demo_page.pax",
+             project / "catalog.json",
              *project.joinpath("src").glob("*"), *project.joinpath("assets/thumbs").glob("*")]
     digest = hashlib.sha256()
     for path in sorted(files):

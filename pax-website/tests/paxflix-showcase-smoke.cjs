@@ -2,146 +2,237 @@
 const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
+const {align, videos, waitForPlayback} = require('../tools/profile_device_carousel.cjs');
 
-const videos = 'video[src*="assets/devices/"]';
+const tabletImage = 'img[src*="assets/devices/catalog"]';
+const posters = 'img[src*="assets/devices/"][src$=".jpg"]';
+const destinations = {
+    catalog: 'paxflix', calculator: 'calculator', art: 'art',
+    board: 'circuit-board', scope: 'oscilloscope', redo: 'redo', quilt: 'living-quilt',
+};
+const slots = Object.keys(destinations);
 
-async function approach(page, target, renderer = 'cpu') {
+test('each device destination serves its own document, not the homepage fallback', async () => {
+    for (const path of Object.values(destinations)) {
+        const response = await fetch(new URL('/' + path + '/', process.env.PAX_SITE_URL));
+        assert.equal(response.status, 200, path);
+        const html = await response.text();
+        assert(html.includes('rel="canonical" href="https://pax.dev/' + path + '"'), path);
+    }
+});
+
+async function approach(page, renderer, requests = []) {
     await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
     await page.waitForFunction(renderer =>
         document.querySelector('[data-pax-loading="active"]')
         || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
         renderer, {timeout: 120000});
     assert.equal(await page.locator(videos).count(), 0, 'no video loads at the hero');
-    // Keep the wheel in the page gutter, clear of the live tablet.
-    const {height} = page.viewportSize();
-    await page.mouse.move(8, height * 0.75);
-    for (let step = 0; step < 35; step++) {
-        const box = await target.count() ? await target.boundingBox() : null;
-        if (box && box.width > 0 && box.y < height && box.y + box.height > 0) return;
-        await page.mouse.wheel(0, Math.round(height / 4));
-        await page.waitForTimeout(250);
-    }
-    assert.fail('device stage did not enter the viewport');
+    assert.deepEqual(requests, [], 'no device media requests at the hero');
+    return align(page);
 }
 
-// A successful seek alone can leave four invisible videos behind the tablet.
-async function checkFrame(page, frame, visible) {
-    await page.waitForFunction(({selector, frame, visible}) => {
+async function openScreen(page, box, path, mobile) {
+    const requested = page.waitForRequest(req => req.isNavigationRequest(), {timeout: 5000});
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    if (mobile) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+    assert.equal(new URL((await requested).url()).pathname, '/' + path + '/');
+}
+
+// Sample actual playback, not just network requests. An arriving device can
+// be preloading, and there may be a gap while both devices face away.
+async function observeLap(page, checkHover) {
+    const state = await page.evaluateHandle(() => ({passes: []}));
+    const waitForPasses = count => page.waitForFunction(({selector, state, count}) => {
         const players = [...document.querySelectorAll(selector)];
-        return players.length === 4 && players.every(v => {
-            if (!v.paused || v.seeking || v.readyState < 2 || Math.abs(v.currentTime - frame / 30) > 0.001) {
-                return false;
-            }
-            let opacity = 1;
-            for (let el = v; el; el = el.parentElement) opacity *= Number(getComputedStyle(el).opacity);
-            if (!visible) return opacity < 0.01;
-            const r = v.getBoundingClientRect();
-            return opacity > 0.99 && getComputedStyle(v).visibility === 'visible'
-                && r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth
-                && r.bottom > 0 && r.top < innerHeight;
-        });
-    }, {selector: videos, frame, visible});
+        const playing = players.filter(v => !v.paused);
+        if (players.length > 2) throw new Error('A distant device kept its player mounted');
+        if (playing.length > 1) throw new Error('Overlapping device playback');
+        const video = playing[0];
+        if (!video || !video.currentTime || video.readyState < 2) return false;
+        const file = video.src.split('/').pop();
+        const box = video.getBoundingClientRect();
+        const x = box.x + box.width / 2, y = box.y + box.height / 2;
+        if (!box.width || !box.height || y <= 0 || y >= innerHeight) return false;
+        const last = state.passes.at(-1);
+        if (last?.file === file) {
+            last.travel = Math.max(last.travel, Math.abs(last.x - x));
+            return false;
+        }
+        if (Math.abs(x - innerWidth / 2) > innerWidth * 0.04) return false;
+        const fit = file.startsWith('board') ? 'contain' : 'cover';
+        if (!video.muted || !video.loop || !video.autoplay || video.controls
+            || video.poster !== video.src.replace('.mp4', '.jpg') || getComputedStyle(video).objectFit !== fit) {
+            throw new Error('Incorrect playback settings for ' + file);
+        }
+        state.first ??= video;
+        state.passes.push({file, x, y, travel: 0, at: performance.now()});
+        return state.passes.length === count;
+    }, {selector: videos, state, count}, {timeout: 60000});
+
+    await waitForPasses(slots.length + 1);
+    const passes = await state.evaluate(s => s.passes);
+    assert.equal(passes[0].file, passes.at(-1).file, 'one full lap');
+    // The first and last passes may be incomplete.
+    const complete = passes.slice(1, -1);
+    assert(complete.every(p => p.travel > 5), 'videos move horizontally through center');
+    assert.equal(await state.evaluate(s => s.first.isConnected), false, 'the original player was released');
+    if (checkHover) {
+        const last = passes.at(-1);
+        await page.mouse.move(last.x, last.y);
+        await waitForPasses(passes.length + 1);
+        const hovered = await state.evaluate(s => s.passes.at(-1).at) - last.at;
+        const normal = (last.at - complete[0].at) / complete.length;
+        // Exact half speed is tested in Rust. Allow for browser scheduling.
+        assert(hovered > normal * 1.4, 'hover slows the next crossing');
+        await page.mouse.move(8, 30);
+    }
+    await state.dispose();
+    return passes.slice(0, -1).map(pass => pass.file);
 }
 
-async function checkLiveTablet(page, outer) {
-    const {width, height} = page.viewportSize();
-    await page.getByRole('button', {name: /^Full Window/}).waitFor();
-    const catalog = await page.waitForFunction(() => [...document.querySelectorAll('.scroller-container')]
-        .find(e => e.offsetWidth === 1024 && e.offsetHeight === 700 && e.scrollHeight > e.clientHeight));
-    const box = await catalog.asElement().boundingBox();
-    // The 1048×812 bezel surrounds a 1024×768 screen with a 68px app bar.
-    const scale = Math.min((height - 160) / 812, width * 0.88 / 1048);
-    const inset = (height - 812 * scale) / 2;
-    assert(Math.abs(box.width - 1024 * scale) < 2 && Math.abs(box.height - 700 * scale) < 2);
-    assert(Math.abs(box.x + box.width / 2 - width / 2) < 2, 'tablet centered horizontally');
-    assert(Math.abs(box.y - 98 * scale - inset) < 8, 'tablet top inset');
-    assert(Math.abs(height - box.y - box.height - 14 * scale - inset) < 8, 'tablet bottom inset');
-
-    const offset = () => outer.evaluate(el => el.scrollTop + window.scrollY);
-    const landing = await offset();
-    await page.mouse.move(width / 2, height / 2);
-    await page.mouse.wheel(0, 144);
-    await page.waitForFunction(el => el.scrollTop >= 140, catalog);
-    await page.mouse.wheel(0, -72);
-    await page.waitForFunction(el => Math.abs(el.scrollTop - 72) < 2, catalog);
-    assert.equal(await offset(), landing, 'the embedded catalog consumes its own wheel gestures');
-    await page.mouse.move(8, height * 0.75);
-}
-
-for (const [renderer, width] of [['gpu', 1280], ['cpu', 900]]) {
-    test(`recordings survive repeated reversals and return from below the tablet (${renderer})`, async () => {
+for (const [renderer, width] of [['gpu', 1280], ['cpu', 900], ['gpu', 390]]) {
+    test(`devices fly through center without scrolling and release hidden clips (${renderer}, ${width}px)`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
-            // Half a viewport spans 222 film frames, or 111 samples at 30 fps.
-            // Four pixels per sample keeps the expected frame exact on both paths.
-            const height = 888;
-            const page = await browser.newPage({viewport: {width, height}});
-            const errors = [];
+            const mobile = width < 760;
+            const page = await browser.newPage({
+                viewport: {width, height: 844}, hasTouch: mobile, reducedMotion: 'no-preference',
+            });
+            const errors = [], requests = [];
             page.on('pageerror', error => errors.push(error.message));
+            page.on('request', req => {
+                if (/\/assets\/(devices|thumbs)\//.test(req.url())) requests.push(req.url());
+            });
+            if (mobile) await page.addInitScript(() => localStorage.setItem('pax-site-theme', 'light'));
+            const title = await approach(page, renderer, requests);
             const clips = page.locator(videos);
-            await approach(page, page.locator('video[src$="/art.mp4"]'), renderer);
-            await page.waitForFunction(selector => {
-                const players = [...document.querySelectorAll(selector)];
-                return players.length === 4 && players.every(v => v.readyState >= 2 && !v.seeking);
-            }, videos);
-            assert.deepEqual(await clips.evaluateAll(els => els.map(v => v.src.split('/').pop()).sort()),
-                ['art.mp4', 'calculator.mp4', 'redo.mp4', 'scope.mp4']);
-            assert(await clips.evaluateAll(els => els.every(v => v.muted && v.paused && !v.controls
-                && v.poster === v.src.replace('.mp4', '.jpg') && getComputedStyle(v).objectFit === 'cover')));
-            const players = await clips.elementHandles();
-            const outer = await clips.first().evaluateHandle(v => v.closest('.scroller-container'));
-            const frame = () => clips.first().evaluate(v => Math.round(v.currentTime * 30));
-            for (let i = 0; i < 8 && await frame() === 0; i++) {
-                await page.mouse.wheel(0, 64);
-                await page.waitForTimeout(300);
-            }
-            const start = await frame();
-            assert(start > 0 && start < 110, 'sample during the turn');
-            const middle = 53;
-            await page.mouse.wheel(0, (middle - start) * 4);
-            await checkFrame(page, middle, true);
-            // Step just past the landing so rounding the first sample cannot leave
-            // the live app one or two pixels short of the end of the turn.
-            const toLanding = (111 - middle) * 4 + 3;
-            for (let turn = 0; turn < 3; turn++) {
-                await page.mouse.wheel(0, toLanding);
-                await checkFrame(page, 110, false);
-                if (turn === 0) await checkLiveTablet(page, outer);
-                await page.mouse.wheel(0, -toLanding);
-                await checkFrame(page, middle, true);
-                assert(await page.evaluate(els => els.every(v => v.isConnected), players),
-                    'all four players remain mounted across tablet landings');
-            }
+            await waitForPlayback(page);
+            const {y} = await title.boundingBox();
+            const files = await observeLap(page, renderer === 'gpu' && !mobile);
+            const expected = slots.map(file =>
+                file + (mobile && ['catalog', 'board'].includes(file) ? '-light.mp4' : '.mp4'));
+            // Alignment may finish partway through a pass.
+            const start = expected.indexOf(files[0]);
+            assert.deepEqual(files, [...expected.slice(start), ...expected.slice(0, start)]);
+            const otherBoard = mobile ? '/board.' : '/board-light.';
+            assert(!requests.some(url => url.includes(otherBoard)), 'only fetch the current board theme');
+            assert(!requests.some(url => url.includes('/thumbs/')), 'no live catalog images');
+            assert.deepEqual([...new Set(requests.filter(url => url.endsWith('.mp4'))
+                .map(url => url.split('/').pop()))].sort(), expected.sort());
+            assert(Math.abs((await title.boundingBox()).y - y) < 3, 'the page stayed still');
 
-            const beyondChapter = height * 1.5;
-            await page.mouse.wheel(0, beyondChapter);
-            await clips.first().waitFor({state: 'detached'});
+            const heading = await title.elementHandle();
+            const players = await clips.elementHandles();
+            const beyond = page.viewportSize().height * 3;
+            await page.mouse.wheel(0, beyond);
+            await page.waitForFunction(({heading, players}) => (
+                (!heading.isConnected || heading.getBoundingClientRect().bottom < 0)
+                && players.every(v => !v.isConnected)
+            ), {heading, players});
             assert.equal(await clips.count(), 0);
-            assert(await page.evaluate(els => els.every(v => !v.isConnected), players));
-            await page.mouse.wheel(0, -beyondChapter);
-            await checkFrame(page, middle, true);
+            await page.mouse.wheel(0, -beyond);
+            await waitForPlayback(page);
+            // Playback can resume before the device has finished entering.
+            // Sample the URL and position together once the device is hittable.
+            const active = await (await page.waitForFunction(selector => {
+                const el = [...document.querySelectorAll(selector)].find(v => !v.paused);
+                if (!el) return false;
+                const box = el.getBoundingClientRect();
+                const x = box.x + box.width / 2, y = box.y + box.height / 2;
+                if (Math.abs(x - innerWidth / 2) > innerWidth * 0.04) return false;
+                // A centered screen can already be playing above the stage,
+                // with its hit area still clipped by the entrance.
+                if (!box.width || !box.height || box.top < 80 || box.bottom > innerHeight) return false;
+                return {box: box.toJSON(), file: el.src.split('/').pop()};
+            }, videos)).jsonValue();
+            await openScreen(page, active.box, destinations[active.file.replace(/(?:-light)?\.mp4$/, '')], mobile);
             assert.deepEqual(errors, []);
         } finally { await browser.close(); }
     });
 }
 
-test('compact reduced motion keeps the themed tablet link and launch action', async () => {
-    const browser = await chromium.launch({channel: 'chrome'});
-    try {
-        const page = await browser.newPage({
-            viewport: {width: 390, height: 844}, reducedMotion: 'reduce', hasTouch: true,
-        });
-        const tablet = page.locator('img[src*="assets/paxflix/tablet"]');
-        for (const file of ['tablet.jpg', 'tablet-light.jpg']) {
-            if (file === 'tablet-light.jpg') {
-                await page.evaluate(() => localStorage.setItem('pax-site-theme', 'light'));
-            }
-            await approach(page, tablet);
-            await page.waitForFunction(file => [...document.images].some(img =>
-                img.complete && img.naturalWidth > 0 && img.src.endsWith('/assets/paxflix/' + file)), file);
+for (const width of [1280, 390]) {
+    test(`reduced motion holds still until a device is selected (${width}px)`, async () => {
+        const browser = await chromium.launch({channel: 'chrome'});
+        try {
+            const mobile = width < 760;
+            const page = await browser.newPage({
+                viewport: {width, height: 844}, hasTouch: mobile, reducedMotion: 'reduce',
+            });
+            const media = [];
+            page.on('request', req => { if (req.url().endsWith('.mp4')) media.push(req.url()); });
+            const title = await approach(page, 'cpu');
+            await page.waitForFunction(selector => {
+                const screens = document.querySelectorAll(selector);
+                return screens.length === 1 && screens[0].complete && screens[0].naturalWidth;
+            }, posters);
+            const bounds = () => page.locator(posters).evaluateAll(els =>
+                els.map(img => img.getBoundingClientRect().toJSON()));
+            assert.equal(await page.getByRole('button', {name: /^Try Paxflix/}).count(), 0);
+            const before = await bounds();
+
+            const tablet = page.locator(tabletImage);
+            const box = await tablet.boundingBox();
+            const heading = await title.boundingBox();
+            const paragraph = page.locator('.native-leaf').filter({hasText: /^Pax apps compile into machine code, as native apps for:/}).first();
+            const platforms = paragraph.getByRole('listitem');
+            assert.deepEqual((await platforms.allTextContents()).map(row => row.replace(/\s+/g, ' ')), [
+                'Desktop: macOS BETA, Windows ALPHA, Linux ALPHA',
+                'Mobile: iOS BETA, iPadOS BETA, Android ALPHA',
+                'Web: WASM BETA',
+            ]);
+            const marks = await platforms.locator('sup').evaluateAll(elements => elements.map(el => {
+                const style = getComputedStyle(el);
+                const size = parseFloat(getComputedStyle(el.parentElement).fontSize);
+                return [Math.round(parseFloat(style.fontSize) / size * 100), style.fontWeight];
+            }));
+            assert.deepEqual(marks, Array(7).fill([59, '600']));
+            assert.deepEqual(await platforms.locator(':scope > strong').evaluateAll(labels =>
+                labels.map(label => getComputedStyle(label).fontWeight)), ['700', '700', '700']);
+            const body = await paragraph.boundingBox();
+            assert(box.y + box.height <= heading.y && heading.y + heading.height <= body.y);
+            assert(Math.abs(box.x + box.width / 2 - width / 2) < 2);
+            assert.match(await tablet.getAttribute('src'), /\/catalog\.jpg$/);
+            await page.waitForTimeout(1200);
+            assert.deepEqual(await bounds(), before);
             assert.equal(await page.locator(videos).count(), 0);
-            assert.equal(await page.getByRole('button', {name: /^Full Window/}).count(), 0);
-            await page.getByRole('button', {name: /^Try Paxflix/}).waitFor();
-        }
-    } finally { await browser.close(); }
-});
+            // Exercise each real hit target without reloading the homepage.
+            const routes = url => Object.values(destinations).some(path => url.pathname === '/' + path + '/');
+            await page.route(routes, route => route.fulfill({status: 204}));
+            for (const [file, path] of Object.entries(destinations)) {
+                const src = 'assets/devices/' + file + '.jpg';
+                await page.waitForFunction(src => {
+                    const image = [...document.images].find(img => img.src.endsWith(src));
+                    const r = image?.getBoundingClientRect();
+                    return image?.naturalWidth && Math.abs(r.x + r.width / 2 - innerWidth / 2) < 2;
+                }, src, {timeout: 5000});
+                const screen = await page.locator('img[src$="' + src + '"]').boundingBox();
+                if (file === 'catalog' || file === 'board') {
+                    assert(Math.abs(screen.width / screen.height - 4 / 3) < 0.01);
+                } else if (file === 'scope') {
+                    const desktop = await page.locator('img[src$="windows-desktop.svg"]').boundingBox();
+                    assert(Math.abs(desktop.width / desktop.height - 1.6) < 0.01);
+                    assert(Math.abs(screen.width / screen.height - 1140 / 436) < 0.02);
+                } else if (file === 'quilt') {
+                    const header = await page.locator('img[src$="linux-header.svg"]').boundingBox();
+                    assert(Math.abs(header.y + header.height - screen.y) < 1);
+                }
+                await openScreen(page, screen, path, mobile);
+                await page.getByRole('button', {name: '→', exact: true}).click();
+            }
+            await tablet.waitFor();
+            await page.getByRole('button', {name: '←', exact: true}).click();
+            await page.locator('img[src$="assets/devices/' + slots.at(-1) + '.jpg"]').waitFor();
+            await page.unroute(routes);
+            assert.deepEqual(media, [], 'reduced motion requests only posters');
+            if (mobile) {
+                await page.evaluate(() => localStorage.setItem('pax-site-theme', 'light'));
+                await approach(page, 'cpu');
+                await page.waitForFunction(() => [...document.images].some(img => img.complete && img.naturalWidth
+                    && img.src.endsWith('/assets/devices/catalog-light.jpg')));
+            }
+        } finally { await browser.close(); }
+    });
+}

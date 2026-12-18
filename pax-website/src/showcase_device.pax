@@ -1,0 +1,220 @@
+if self.pose.visible {
+    // Scale the projected result, not the cross-section: Z is in device units.
+    <Group x={(self.pose.x)%} y={(self.pose.y)%} anchor=50% scale={(self.pose.zoom)%}
+        width={(self.pose.width)px} height={(self.pose.height)px} layout_role=LayoutRole::Breakout>
+        <Group x=50% y=50% anchor=50% width=100% height=100%
+            rotate_x={(self.pose.pitch)deg} rotate_y={(self.pose.yaw)deg} rotate={(self.pose.roll)deg}>
+            if self.pose.front {
+                <Link width=100% height=100% z={(self.depth + 5)px} url={self.route} target=Target::Current/>
+                <Group width=100% height=100% z={(self.depth + 3)px} _raycastable=false>
+                    if self.model == "phone" {
+                        <Rectangle x=50% y=24px width=104px height=26px corner_radius=13 fill=BLACK/>
+                    }
+                    if self.model == "android" {
+                        <Ellipse x=50% y=21px width=14px height=14px fill=BLACK/>
+                    }
+                    if self.model == "notebook" {
+                        <Rectangle x=50% y=12px width=92px height=20px corner_radius=6 fill=rgb(11,12,14)/>
+                        <Ellipse x=50% y=18px width=7px height=7px fill=rgb(26,33,46)/>
+                    }
+                </Group>
+            }
+            if self.pose.mounted {
+                <Frame x=50% y=50% z={(self.depth + 2)px} opacity={self.pose.front ? 1 : 0}
+                    width={100% - (self.inset * 2)px} height={100% - (self.inset * 2)px}
+                    corner_radius={Math::max(3, self.radius - self.inset)}>
+                    <Group class="recording">
+                        if self.animate {
+                            <NativeVideo width=100% height=100% muted=true looping=true fit={self.contain ? ImageFit::Fit : ImageFit::Paint}
+                                _raycastable=false autoplay={self.playing && self.pose.front} url={self.video} poster={self.poster}/>
+                        } else {
+                            <NativeImage width=100% height=100% fit={self.contain ? ImageFit::Fit : ImageFit::Paint} _raycastable=false url={self.poster}/>
+                        }
+                    </Group>
+                    if self.contain {
+                        <Rectangle width=100% height=100% fill={paint: {self.matte}, material: {Material::unlit()}}/>
+                    } else if self.model == "laptop" {
+                        <NativeImage width=100% height=100% url="assets/branding/windows-desktop.svg" fit=ImageFit::Stretch _raycastable=false/>
+                    } else if self.model == "linux" {
+                        <NativeImage width=100% height=66px url="assets/branding/linux-header.svg" fit=ImageFit::Stretch _raycastable=false/>
+                    }
+                </Frame>
+            }
+            if self.pose.front {
+                <Rectangle x=50% y=50% z={(self.depth + 1)px} width={100% - 8px} height={100% - 8px}
+                    corner_radius={self.radius - 4} fill=rgb(11,12,14) _raycastable=false/>
+            }
+            if self.deck != "" {
+                // The deck folds about the bottom of the display. With the
+                // lid facing us the foreshortened keys still show below it.
+                <Group x=50% y=100% anchor_x=50% anchor_y=0% z={(self.depth + 11)px}
+                    width=100% height=100% rotate_x={(self.pose.hinge)deg} _raycastable=false>
+                    if self.pose.front && self.pose.hinge + self.pose.pitch < 90 {
+                        <Image width=100% height=100% z=11px fit=ImageFit::Stretch
+                            source={ImageSource::Url(self.deck)} _raycastable=false/>
+                    }
+                    if @gpu {
+                        <Extruder width=100% height=100% start=-10px end=10px
+                            profile=[{t:0,scale:0.98},{t:0.35,scale:1},{t:0.92,scale:1},{t:1,scale:0.994}]>
+                            <Path width=100% height=100% elements={ShowcaseDevice::outline(self.radius)} class="metal"/>
+                        </Extruder>
+                    } else {
+                        <Rectangle width=100% height=100% corner_radius={self.radius} class="metal"/>
+                    }
+                </Group>
+            }
+            // Cull the hidden side before Pax builds per-plane occlusion masks.
+            if !self.pose.front {
+                <Group x=50% y=50% anchor=50% z={(-1 * self.depth - 1)px} width=100% height=100% rotate_y=180deg _raycastable=false>
+                    if self.model == "notebook" {
+                        <Glow x=50% y=50% width=108px height=55px radius=20.0 strength=0.86>
+                            <BookFoil width=100% height=100% fill={paint: WHITE, material: {Material::unlit()}}/>
+                        </Glow>
+                    } else {
+                        <BookFoil x=50% y=50% width={self.model == "phone" || self.model == "android" ? 84px : 108px}
+                            height={self.model == "phone" || self.model == "android" ? 43px : 55px}
+                            fill={paint: {self.model == "linux" || self.model == "laptop"
+                                ? rgba(205,213,227,90) : rgba(59,65,77,106)}, material: {Material::metallic(0.46)}}/>
+                    }
+                    if self.model == "phone" {
+                        // Silver plateau: three proud lens rings and a separate column of sensors.
+                        <Group x=50% y=14px width=388px height=206px>
+                            for i in 0..3 {
+                                <Group x={i == 1 ? 144px : 58px} y={(54 + i * 49)px} anchor=50%
+                                    width=88px height=88px z=22px>
+                                    <Ellipse x=50% y=50% width=90% height=90% z=1px class="glass"/>
+                                    <Extruder width=100% height=100% start=-12px end=0px
+                                        profile=[{t:0,scale:1},{t:0.82,scale:1},{t:1,scale:0.95}]>
+                                        <Ellipse width=100% height=100% class="metal"/>
+                                    </Extruder>
+                                </Group>
+                            }
+                            <Group x=334px y=50% anchor=50% width=38px height=144px z=11px>
+                                <Ellipse width=100% height=38px class="flash"/>
+                                <Ellipse x=50% y=50% width=9px height=9px fill=rgb(49,52,59)/>
+                                <Ellipse y=100% width=100% height=38px fill=rgb(36,38,45)/>
+                            </Group>
+                            <Extruder width=100% height=100% start=-1px end=10px
+                                profile=[{t:0,scale:1},{t:0.75,scale:0.99},{t:1,scale:0.975}]>
+                                <Path width=100% height=100% elements={ShowcaseDevice::outline(46)} class="metal"/>
+                            </Extruder>
+                        </Group>
+                        <Rectangle x=50% y={100% - 14px} anchor_y=100% width=388px height=622px
+                            corner_radius=44 fill=rgba(249,250,252,98)/>
+                    } else if self.model == "android" {
+                        // Keep the glass and optics centered on one raised camera bar as it turns.
+                        <Group x=50% y=68px width=372px height=108px>
+                            <Group x=14px y=50% width=258px height=80px z=15px>
+                                for i in 0..3 {
+                                    <Ellipse x={(49 + 80 * i)px} y=50% anchor=50% width=58px height=58px
+                                        z=1px class="glass"/>
+                                }
+                                <Rectangle width=100% height=100% corner_radius=40 fill=rgb(13,15,19)
+                                    stroke={paint: rgb(82,92,96), width: 2px}/>
+                            </Group>
+                            <Ellipse x=313px y=35px anchor=50% width=30px height=30px z=15px class="flash"/>
+                            <Ellipse x=313px y=75px anchor=50% width=24px height=24px z=15px fill=rgb(64,74,74)/>
+                            <Extruder width=100% height=100% start=-1px end=14px
+                                profile=[{t:0,scale:1},{t:0.86,scale:1},{t:1,scale:0.986}]>
+                                <Path width=100% height=100% elements={ShowcaseDevice::outline(53)} class="metal"/>
+                            </Extruder>
+                        </Group>
+                    } else if self.model == "tablet" {
+                        // A single raised camera, LiDAR and flash share the square plateau.
+                        <Group x=18px y=18px width=112px height=112px>
+                            <Ellipse x=16px y=16px width=50px height=50px z=15px class="glass"/>
+                            <Ellipse x=11px y=11px width=60px height=60px z=14px fill=rgb(15,16,19)
+                                stroke={paint: rgb(104,110,119), width: 2px}/>
+                            <Ellipse x=65px y=65px width=34px height=34px z=10px fill=rgb(39,42,47)
+                                stroke={paint: rgb(99,101,108), width: 1px}/>
+                            <Ellipse x=79px y=22px width=20px height=20px z=10px class="flash"/>
+                            <Ellipse x=33px y=84px width=6px height=6px z=10px fill=rgb(39,42,47)/>
+                            <Extruder width=100% height=100% start=-1px end=9px
+                                profile=[{t:0,scale:1},{t:0.75,scale:0.99},{t:1,scale:0.97}]>
+                                <Path width=100% height=100% elements={ShowcaseDevice::outline(30)} class="metal"/>
+                            </Extruder>
+                        </Group>
+                    } else if self.model == "linux" {
+                        <Ellipse x=50px y=50px width=12px height=12px fill=rgb(236,38,38)/>
+                        <Rectangle x=74px y=52px width=76px height=8px fill=rgb(108,115,122)/>
+                    }
+                </Group>
+            }
+            if @gpu {
+                <Extruder width=100% height=100% start={(-1 * self.depth)px} end={(self.depth)px} _raycastable=false
+                    profile=[{t:0,scale:0.988},{t:0.1,scale:1},{t:0.9,scale:1},{t:1,scale:0.988}]>
+                    <Path width=100% height=100% elements={ShowcaseDevice::outline(self.radius)} class="metal"/>
+                </Extruder>
+            } else {
+                <Rectangle width=100% height=100% corner_radius={self.radius} class="metal"/>
+            }
+        </Group>
+    </Group>
+}
+
+@settings {
+    .glass {
+        fill: {paint: @gradient {
+            radial: {start:[42%,40%], end:[50%,50%], radius: 30}
+            0%: rgb(121,159,199) 14%: rgb(33,51,80) 32%: rgb(6,12,24)
+            48%: rgb(32,40,56) 54%: rgb(7,10,16) 86%: rgb(20,22,26) 100%: rgb(4,6,10)
+        }, material: {Material::glossy(0.6)}}
+    }
+    .flash {
+        fill: {paint: @gradient {
+            radial: {start:[50%,50%], end:[50%,50%], radius: 17}
+            0%: WHITE 60%: rgb(254,249,228) 82%: rgb(244,235,212) 100%: rgb(189,184,175)
+        }, material: {Material::unlit()}}
+    }
+    .metal {
+        fill: {paint: @gradient {
+            linear: {start:[0%,0%], end:[100%,86%]}
+            0%: rgb(116,123,133) 23%: rgb(214,216,221) 69%: rgb(169,175,185) 100%: rgb(116,120,133)
+        }, material: {Material::metallic(0.54)}}
+    }
+    if self.model == "phone" {
+        .metal {
+            fill: {paint: @gradient {
+                linear: {start:[0%,0%], end:[100%,84%]}
+                0%: rgb(177,182,190) 38%: rgb(239,242,248) 100%: rgb(190,195,202)
+            }, material: {Material::metallic(0.6)}}
+        }
+    }
+    if self.model == "android" {
+        .metal {
+            fill: {paint: @gradient {
+                0%: rgb(191,219,213) 75%: rgb(126,163,158) 100%: rgb(98,131,133)
+            }, material: {Material::metallic(0.42)}}
+        }
+    }
+    if self.model == "linux" {
+        .metal {
+            fill: {paint: @gradient {
+                linear: {start:[0%,0%], end:[96%,100%]}
+                0%: rgb(68,71,77) 47%: rgb(41,44,52) 100%: rgb(27,29,35)
+            }, material: {Material::matte()}}
+        }
+    }
+    if self.model == "laptop" {
+        .metal {
+            fill: {paint: @gradient {
+                linear: {start:[0%,0%], end:[90%,100%]}
+                0%: rgb(48,55,66) 34%: rgb(117,124,138) 100%: rgb(54,57,65)
+            }, material: {Material::metallic(0.66)}}
+        }
+    }
+    .recording {
+        width: 100% height: 100%
+    }
+    if self.model == "laptop" {
+        // Float the entire 1140 × 436 instrument in the desktop's app window.
+        .recording {
+            x: 50% y: 154px width: 1056px height: 404px
+        }
+    }
+    if self.model == "linux" {
+        .recording {
+            y: 66px height: {100% - 66px}
+        }
+    }
+}

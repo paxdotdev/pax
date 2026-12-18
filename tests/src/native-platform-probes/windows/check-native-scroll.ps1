@@ -273,6 +273,15 @@ function Button([string]$name){$a=@(Items ([System.Windows.Automation.ControlTyp
 # ScrollView exposes its template ScrollPresenter peer in the control view.
 # Native runtime IDs distinguish those peers without changing app AutomationIds.
 function Scroll-Id($item){if($item.Current.AutomationId -like 'pax-node-*'){return $item.Current.AutomationId};return 'uia-'+($item.GetRuntimeId() -join '-')}
+function Test-SourceTabBounds($b){
+ # UIA can expose the 60px native scroller or its 47px clipped frame.
+ return !$b.IsEmpty -and ([Math]::Abs($b.Height-60*$scale) -le 2*$scale -or [Math]::Abs($b.Height-47*$scale) -le 2*$scale)
+}
+function Test-SourceCodeBounds($b,$strip){
+ # The wide drawer reserves a left inset and a right-hand expand control.
+ # Code starts at the header boundary, not below the hidden scrollbar.
+ return !$b.IsEmpty -and [Math]::Abs($b.Left-$strip.Left+8*$scale) -le 2*$scale -and [Math]::Abs($b.Right-$strip.Right-48*$scale) -le 2*$scale -and [Math]::Abs($b.Top-$strip.Top-48*$scale) -le 2*$scale
+}
 function Visible-Scroll-Bounds($item){
  $b=$item.Current.BoundingRectangle
  $client=New-Object PaxControlsInput+RECT;$origin=New-Object PaxControlsInput+POINT
@@ -511,10 +520,10 @@ try {
    $afterPeers=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition));$afterCount=$afterPeers.Count
    Check 'Source drawer adds tab and code scrollers' ($afterCount -ge $beforeCount+2) @{before=$beforeCount;after=$afterCount}
    $newAuthoredScrolls=@($afterPeers|Where-Object{$_.Current.AutomationId -like 'pax-node-*' -and (Scroll-Id $_) -notin $beforeSourceIds})
-   $sourceTabs=@($newAuthoredScrolls|Where-Object{[Math]::Abs($_.Current.BoundingRectangle.Height-48*$scale) -le 2*$scale})
-   Check 'Opened source has one authored 48-pixel tab viewport' ($sourceTabs.Count -eq 1) $sourceTabs.Count
+   $sourceTabs=@($newAuthoredScrolls|Where-Object{Test-SourceTabBounds $_.Current.BoundingRectangle})
+   Check 'Opened source has one authored tab viewport' ($sourceTabs.Count -eq 1) $sourceTabs.Count
    $tabBounds=$sourceTabs[0].Current.BoundingRectangle
-   $sourceCodes=@($newAuthoredScrolls|Where-Object{$b=$_.Current.BoundingRectangle;(Scroll-Id $_) -ne (Scroll-Id $sourceTabs[0]) -and !$b.IsEmpty -and [Math]::Abs($b.Left-$tabBounds.Left) -le 2*$scale -and [Math]::Abs($b.Right-$tabBounds.Right) -le 2*$scale -and [Math]::Abs($b.Top-$tabBounds.Bottom) -le 2*$scale})
+   $sourceCodes=@($newAuthoredScrolls|Where-Object{(Scroll-Id $_) -ne (Scroll-Id $sourceTabs[0]) -and (Test-SourceCodeBounds $_.Current.BoundingRectangle $tabBounds)})
    Check 'Opened source has one owned code viewport below tabs' ($sourceCodes.Count -eq 1) $sourceCodes.Count
    $sourceTextCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text)
    $documents=@(foreach($item in $sourceCodes[0].FindAll([System.Windows.Automation.TreeScope]::Descendants,$sourceTextCondition)){
@@ -585,13 +594,22 @@ try {
     Native-Selection 'select-all' $source.content
    }finally{if($clipboardBefore){[Windows.Forms.Clipboard]::SetDataObject($clipboardBefore,$true)}else{[Windows.Forms.Clipboard]::Clear()}}
    Shot 'source-drawer-select-all'
-   $newScrolls=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)|Where-Object{$_.Current.AutomationId -like 'pax-node-*' -and (Scroll-Id $_) -ne (Scroll-Id $code) -and [Math]::Abs($_.Current.BoundingRectangle.Height-48*$scale) -le 2*$scale -and -not $_.Current.IsOffscreen})
-   $tabs=$newScrolls|Sort-Object @{Expression={[Math]::Abs($_.Current.BoundingRectangle.Top-$codeBounds.Top)}}|Select-Object -First 1
-   Check 'Source tab strip is native and visible' ($null -ne $tabs) $newScrolls.Count
-   $textCondition=New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text)
-   $tabLabels=@($tabs.FindAll([System.Windows.Automation.TreeScope]::Descendants,$textCondition)|Where-Object{-not $_.Current.IsOffscreen}|Sort-Object @{Expression={$_.Current.BoundingRectangle.Left}})
-   Check 'Source has a second authored tab' ($tabLabels.Count -ge 2) @($tabLabels|ForEach-Object{$_.Current.Name})
-   Click-Item $tabLabels[1];Start-Sleep -Seconds 1
+   $tabs=$sourceTabs[0]
+   $viewport=Visible-Scroll-Bounds $tabs
+   Check 'Source tab strip is native and visible' (!$viewport.IsEmpty) $viewport.ToString()
+   # The hero title now precedes the files; the second file may start clipped.
+   $tabLabels=@($tabs.FindAll([System.Windows.Automation.TreeScope]::Descendants,$sourceTextCondition)|Where-Object{$_.Current.Name -ceq 'hero_section.rs'})
+   Check 'Source has a second authored tab' ($tabLabels.Count -eq 1) $tabLabels.Count
+   for($step=0;$step -lt 10;$step++){
+    $target=Visible-Scroll-Bounds $tabLabels[0]
+    if(!$target.IsEmpty -and $target.Width -ge 20*$scale){break}
+    Point ([int]($viewport.X+$viewport.Width/2)) ([int]($viewport.Y+24*$scale))
+    if([PaxControlsInput]::Mouse(0x1000,120) -ne 1){throw 'Source tab wheel incomplete'}
+    Settle
+   }
+   Check 'Second tab is visible' (!$target.IsEmpty -and $target.Width -ge 20*$scale) $target.ToString()
+   $tabPoint=Get-IntegerClickPoint $target
+   Point $tabPoint.x $tabPoint.y $true;Start-Sleep -Seconds 1
    $second=$source.pattern.DocumentRange.GetText(-1)
    Check 'Second source tab updates native document' ($second.Length -gt 0 -and $second -cne $source.content) @{characters=$second.Length}
    Shot 'source-second-tab'

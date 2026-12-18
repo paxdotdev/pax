@@ -1,5 +1,8 @@
 # Website fonts
 
+The reverse inscription on `/circuit-board/` uses `CircuitGreek-Italic.ttf`.
+The font and its SIL license link to the [fixture's subset and provenance](../../../examples/fixtures/circuit-board/assets/fonts/CircuitGreek.md#circuit-greek).
+
 ## Manrope
 
 `Manrope.ttf` is the Manrope variable TrueType font (weight axis 200–800),

@@ -110,6 +110,11 @@ pub struct ScrollerHost {
     // cross-platform Scroller API; ordinary Scroller leaves these at zero.
     pub _content_origin_x: Property<f64>,
     pub _content_origin_y: Property<f64>,
+    // A standing request in local pixels/second. Zero pauses; an omitted
+    // property keeps ordinary scrollers out of web motion tracking entirely.
+    pub _auto_scroll_velocity_x: Property<Option<f64>>,
+    // Host feedback only. Defer equivalent position changes during native input.
+    pub _user_scrolling_x: Property<bool>,
     // Bound horizontal scroll offset mirrored to/from the platform-native host.
     pub scroll_pos_x: Property<f64>,
     // Bound vertical scroll offset mirrored to/from the platform-native host.
@@ -137,6 +142,8 @@ impl Default for ScrollerHost {
         Self {
             _content_origin_x: Default::default(),
             _content_origin_y: Default::default(),
+            _auto_scroll_velocity_x: Default::default(),
+            _user_scrolling_x: Default::default(),
             scroll_pos_x: Default::default(),
             scroll_pos_y: Default::default(),
             scroll_width: Default::default(),
@@ -553,7 +560,14 @@ impl InstanceNode for ScrollerHostInstance {
                         {
                             context.mark_occlusion_dirty();
                         }
+                        let velocity = properties._auto_scroll_velocity_x.local().get();
                         let updates = [
+                            (velocity.is_some() || old_state.auto_scroll_velocity_x.is_some())
+                                && patch_if_needed(
+                                    &mut old_state.auto_scroll_velocity_x,
+                                    &mut patch.auto_scroll_velocity_x,
+                                    velocity.unwrap_or_default(),
+                                ),
                             patch_if_needed(
                                 &mut old_state.content_origin_x,
                                 &mut patch.content_origin_x,
@@ -766,8 +780,12 @@ impl InstanceNode for ScrollerHostInstance {
             expanded_node.with_properties_unwrapped(|props: &mut ScrollerHost| {
                 // Legacy hosts report both axes. A stamped host may acknowledge a
                 // single axis while an authored change on the other still awaits its tick.
-                let unstamped =
-                    args.scroll_revision_x.is_none() && args.scroll_revision_y.is_none();
+                if let Some(active) = args.user_scrolling_x {
+                    props._user_scrolling_x.set_if_neq(active);
+                }
+                let unstamped = args.scroll_revision_x.is_none()
+                    && args.scroll_revision_y.is_none()
+                    && args.user_scrolling_x.is_none();
                 let observe_x = unstamped || args.scroll_revision_x.is_some();
                 let observe_y = unstamped || args.scroll_revision_y.is_some();
                 if observe_x && (props.scroll_pos_x.local().get() - args.scroll_x).abs() > 1e-4 {
@@ -975,6 +993,8 @@ impl InstanceNode for ScrollerHostInstance {
                 | "_presentation_scroll_y"
                 | "_content_origin_x"
                 | "_content_origin_y"
+                | "_auto_scroll_velocity_x"
+                | "_user_scrolling_x"
         )
     }
 

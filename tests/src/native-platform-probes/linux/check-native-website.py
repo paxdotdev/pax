@@ -17,7 +17,7 @@ import subprocess
 import time
 
 from native_process import NativeProcess, add_launch_arguments, _x11_client_pid
-from website_interactions import WebsiteInteractions
+from website_interactions import WebsiteInteractions, reveal_source_tab, source_viewer
 
 
 def pointer_window():
@@ -408,28 +408,26 @@ def main():
                     raise RuntimeError("No visible View Source label to exercise")
                 label = min(labels, key=lambda n: n["bounds"][1])
                 toggle_id = label["id"]
-                old_scrollers = {n["id"] for n in state()["nodes"] if n["kind"] == "Scroller"}
+                old_ids = {n["id"] for n in state()["nodes"]}
                 x, y, width, height = label["bounds"]
                 xdo("mousemove", "--window", window, round(x + width / 2), round(y + height / 2))
                 verify_pointer_owner()
                 xdo("click", 1)
                 time.sleep(2)
                 wait(lambda s: len({n["id"] for n in s.get("nodes", []) if n["kind"] == "Scroller"}
-                                   - old_scrollers) >= 2,
+                                   - old_ids) >= 2,
                      "source drawer adds its tab and code scrollers")
-                value = wait(lambda s: any(n.get("richTextRunCount", 0) > 1
+                value = wait(lambda s: any(n["id"] not in old_ids and n.get("richTextRunCount", 0) > 1
                                              and n.get("selectable") and "\n" in n.get("text", "")
                                              for n in s.get("nodes", [])),
                              "source drawer renders selectable, styled native text")
-                rich = [n for n in value["nodes"] if n.get("richTextRunCount", 0) > 1]
+                added = [n for n in value["nodes"] if n["id"] not in old_ids]
+                tabs, code, tab_labels = source_viewer(added)
+                rich = [n for n in added if n.get("richTextRunCount", 0) > 1]
                 if any("<pre data-pax-code-markup" in n.get("text", "") for n in rich):
                     raise RuntimeError("Source drawer displayed markup instead of native styled text")
                 save("source-drawer-state.json", value)
                 screenshot("source-drawer")
-                added = [n for n in value["nodes"] if n["kind"] == "Scroller"
-                         and n["id"] not in old_scrollers]
-                code = max(added, key=lambda n: n["bounds"][3])
-                tabs = min(added, key=lambda n: n["bounds"][3])
                 label = next(n for n in rich if n.get("selectable"))
                 code_id, text_id = code["id"], label["id"]
                 original_text = label["text"]
@@ -524,22 +522,19 @@ def main():
                     raise RuntimeError(f"Source code wheel moved the outer website scroller: "
                                        f"{outer_before} -> {outer().get('scrollY', 0)}")
 
-                # Switch to another source through the visible part of its tab;
-                # labels can extend beyond the horizontal tab viewport.
-                bx, by, bw, bh = tabs["bounds"]
-                tab_labels = [n for n in value["nodes"] if n["kind"] == "Text"
-                              and n.get("text") and len(n.get("bounds", [])) == 4
-                              and by <= n["bounds"][1] < by + bh
-                              and n["bounds"][0] < bx + bw
-                              and n["bounds"][0] + n["bounds"][2] > bx]
-                tab_labels.sort(key=lambda n: n["bounds"][0])
+                def wheel_strip(bounds, button):
+                    bx, by, bw, _ = bounds
+                    point(bx + bw / 2, by + 24)
+                    xdo("click", button)
+                    time.sleep(.2)
+                    return fresh()
+
                 if len(tab_labels) < 2:
-                    raise RuntimeError("Source drawer has no second visible source tab")
+                    raise RuntimeError("Source drawer has no second source tab")
                 tab = tab_labels[1]
-                x, y, width, height = tab["bounds"]
-                point((max(bx, x) + min(bx + bw, x + width)) / 2, y + height / 2)
+                point(*reveal_source_tab(node(state(), tabs["id"]), 1, wheel_strip))
                 xdo("click", 1)
-                changed = wait(lambda s: any(n.get("richTextRunCount", 0) > 1
+                changed = wait(lambda s: any(n["id"] == text_id and n.get("richTextRunCount", 0) > 1
                                              and n.get("text") != original_text
                                              for n in s.get("nodes", [])),
                                "source tab replaces native styled content")
@@ -549,7 +544,7 @@ def main():
                 point(x + width / 2, y + height / 2)
                 xdo("click", 1)
                 wait(lambda s: not ({n["id"] for n in s.get("nodes", [])}
-                                   & {n["id"] for n in added}),
+                                   & {tabs["id"], code_id}),
                      "source drawer retires its nested scrollers")
                 save("source-interactions.json", {
                     "nativeSelection": True, "nativeSelectionCopy": True,

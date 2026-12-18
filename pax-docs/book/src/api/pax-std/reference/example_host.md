@@ -54,6 +54,16 @@ Type: `Property`<`bool`>
 
 Show the built-in palette switch (default true). Hide when the app owns the theme.
 
+##### `show_expand`
+Type: `Property`<`bool`>
+
+Show a fixed expand button (default false). The owner presents the full-screen viewer.
+
+##### `expanded`
+Type: `Property`<`bool`>
+
+The expand button sets this to true. Bind to the owner's full-screen open state.
+
 ##### `chrome_light_mode`
 Type: `Property`<`bool`>
 
@@ -213,7 +223,7 @@ caller controls mounting; the page-edge close tab sets `open=false`.
 ##### `title`
 Type: `Property`<`String`>
 
-Wrapping title beside the controls; its measured height positions the source tabs.
+Title occupying two file widths at the start of the horizontal tab strip.
 
 ##### `sources`
 Type: `Property`<`Vec`<[`ExampleSource`](../../../api/pax-std/reference/example_host.md#examplesource)>>
@@ -239,6 +249,16 @@ True (default) selects Solarized Light; false selects Dark.
 Type: `Property`<`bool`>
 
 Show the built-in palette switch (default true). Hide when the app owns the theme.
+
+##### `show_expand`
+Type: `Property`<`bool`>
+
+Show a fixed expand button (default false). The owner presents the full-screen viewer.
+
+##### `expanded`
+Type: `Property`<`bool`>
+
+The expand button sets this to true. Bind to the owner's full-screen open state.
 
 ##### `chrome_light_mode`
 Type: `Property`<`bool`>

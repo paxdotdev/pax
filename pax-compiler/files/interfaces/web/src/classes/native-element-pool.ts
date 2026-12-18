@@ -2989,7 +2989,10 @@ export class NativeElementPool {
         const unchangedY = state != null && !state.acknowledgeScrollY
             && Math.abs(state.lastSentScrollY - measurement.scrollY) <= 0.1
             && Math.abs(state.lastSentPresentationScrollY - measurement.presentationScrollY) <= 0.1;
-        if (unchangedX && unchangedY) return;
+        const motion = state?.autoScrollX;
+        const ownershipChanged = motion && motion.userScrolling !== motion.lastSentUserScrolling;
+        if (unchangedX && unchangedY && !ownershipChanged) return;
+        if (motion) motion.lastSentUserScrolling = motion.userScrolling;
         if (state && !unchangedX) {
             state.acknowledgeScrollX = false;
             state.lastSentScrollX = measurement.scrollX;
@@ -3011,6 +3014,7 @@ export class NativeElementPool {
                 // stamped axis may update an application binding before its tick.
                 "scroll_revision_x": unchangedX ? undefined : (state?.scrollRevisionX ?? 0),
                 "scroll_revision_y": unchangedY ? undefined : (state?.scrollRevisionY ?? 0),
+                "user_scrolling_x": motion?.userScrolling,
             }
         };
         this.chassis!.interrupt(message, undefined);
@@ -3025,6 +3029,21 @@ export class NativeElementPool {
         state.stableFrames = 0;
     }
 
+    // Move already painted content on browser refreshes, including those spent
+    // finishing a Pax frame. Feed offsets back through ordinary native sampling.
+    advanceAutoScroll(now: number) {
+        for (const [id, state] of this.scrollerMeasurementStates) {
+            const motion = state.autoScrollX;
+            if (!motion) continue;
+            const leaf = this.nodesLookup.get(id);
+            if (!leaf) continue;
+            const enabled = !state.delegatesToPageScroll && !state.snapPointsX?.length && !document.hidden;
+            if (motion.advance(leaf, now, enabled)) {
+                this.activateScrollerMeasurement(id);
+            }
+        }
+    }
+
     private observeHostScroll(id: number) {
         const state = this.scrollerMeasurementStates.get(id);
         const leaf = this.nodesLookup.get(id);
@@ -3036,6 +3055,7 @@ export class NativeElementPool {
         const movedX = position.scrollX !== (state.nativeScrollX ?? state.lastMeasuredScrollX);
         const movedY = position.scrollY !== (state.nativeScrollY ?? state.lastMeasuredScrollY);
         if (movedX) {
+            state.autoScrollX?.observe(position.scrollX);
             state.scrollRevisionX = ((state.scrollRevisionX ?? 0) + 1) >>> 0;
             state.acknowledgeScrollX = true;
         }
@@ -3060,6 +3080,7 @@ export class NativeElementPool {
         let queued = this.pendingScrollerUpdates.get(patch.id) ?? { id: patch.id };
         if (patch.parentFrame !== undefined) queued.parentFrame = patch.parentFrame;
         if (patch.zIndex != null) queued.zIndex = patch.zIndex;
+        if (patch.autoScrollVelocityX != null) queued.autoScrollVelocityX = patch.autoScrollVelocityX;
         if (patch.sizeX != null) {
             queued.sizeX = patch.sizeX;
         }
@@ -3227,11 +3248,16 @@ export class NativeElementPool {
         let scheduleMeasurement = (event: Event) => {
             this.activateScrollerMeasurement(scrollerId);
             if (event.type === "scroll") this.observeHostScroll(scrollerId);
+            else {
+                this.scrollerMeasurementStates.get(scrollerId)?.autoScrollX?.input(event);
+            }
         };
         scrollerDiv.addEventListener("scroll", scheduleMeasurement, { passive: true });
         scrollerDiv.addEventListener("wheel", scheduleMeasurement, { passive: true });
         scrollerDiv.addEventListener("touchmove", scheduleMeasurement, { passive: true });
         scrollerDiv.addEventListener("touchstart", scheduleMeasurement, { passive: true });
+        scrollerDiv.addEventListener("touchend", scheduleMeasurement, { passive: true });
+        scrollerDiv.addEventListener("touchcancel", scheduleMeasurement, { passive: true });
 
         innerPane.appendChild(snapHost);
         innerPane.appendChild(canvasHost);
@@ -3314,6 +3340,11 @@ export class NativeElementPool {
             patch = initial;
         }
         // Omission retains the previous parent. An explicit null returns to the root.
+        if (state && patch.autoScrollVelocityX != null) {
+            // Changing the request (even to zero) must not release an active gesture.
+            state.autoScrollX ??= new ScrollMotion(state.nativeScrollX ?? state.lastMeasuredScrollX);
+            state.autoScrollX.request(patch.autoScrollVelocityX);
+        }
         if (state && patch.parentFrame !== undefined) state.isRootScroller = patch.parentFrame == null;
         const delegateToPageScroll = state != null && this.shouldDelegateToPageScroll(leaf, patch, state);
         const switchingScrollOwner = state && !state.awaitingInitialConfiguration
@@ -3621,7 +3652,10 @@ export class NativeElementPool {
         // or clamp) so it does not invalidate another command on the same basis.
         if (state) {
             const actualPage = delegated ? this.readPageScrollPosition() : undefined;
-            if (dx != null) state.nativeScrollX = actualPage?.scrollX ?? leaf.scrollLeft;
+            if (dx != null) {
+                state.nativeScrollX = actualPage?.scrollX ?? leaf.scrollLeft;
+                state.autoScrollX?.seek(state.nativeScrollX);
+            }
             if (dy != null) state.nativeScrollY = actualPage?.scrollY ?? leaf.scrollTop;
         }
     }
@@ -5265,7 +5299,78 @@ type ScrollerMeasurement = {
     presentationScrollY: number;
 };
 
+// A velocity is a standing request, not permission to interrupt native input.
+// Keep ownership through contact and through the last uncommanded offset change.
+class ScrollMotion {
+    private velocity = 0;
+    private contacts = 0;
+    private resumeAfter = 0;
+    private lastTime?: number;
+    private target = 0;
+    lastSentUserScrolling = false;
+
+    constructor(private applied: number) {}
+
+    get userScrolling() { return this.resumeAfter !== 0; }
+
+    request(velocity: number) {
+        this.velocity = Number.isFinite(velocity) ? velocity : 0;
+        if (!this.velocity) this.lastTime = undefined;
+    }
+
+    seek(x: number) {
+        this.applied = this.target = x;
+        this.lastTime = undefined;
+    }
+
+    private yieldToInput(now: number) {
+        this.resumeAfter = now + 600;
+    }
+
+    input(event: Event) {
+        if (event.type === "wheel") {
+            const wheel = event as WheelEvent;
+            if (wheel.ctrlKey || (!wheel.deltaX && !wheel.shiftKey)) return;
+        } else if (event.type !== "touchmove") {
+            const count = (event as TouchEvent).changedTouches.length;
+            this.contacts = Math.max(0, this.contacts + (event.type === "touchstart" ? count : -count));
+        }
+        this.yieldToInput(performance.now());
+    }
+
+    observe(x: number, now?: number) {
+        if (this.applied !== x) {
+            this.yieldToInput(now ?? performance.now());
+        }
+        this.applied = x;
+    }
+
+    advance(leaf: HTMLElement, now: number, enabled: boolean): boolean {
+        if (!this.contacts && now >= this.resumeAfter) this.resumeAfter = 0;
+        if (!enabled || !this.velocity) {
+            this.lastTime = undefined;
+            return false;
+        }
+        // Momentum can precede delivery of the corresponding scroll event.
+        const x = leaf.scrollLeft;
+        this.observe(x, now);
+        const dt = now - (this.lastTime ?? now);
+        this.lastTime = now;
+        if (this.userScrolling || dt <= 0 || dt > 100) {
+            this.target = x;
+            return false;
+        }
+        // Keep the fractional remainder across pixel rounding, but not at a hard stop.
+        this.target += this.velocity * dt / 1000;
+        leaf.scrollLeft = this.target;
+        this.applied = leaf.scrollLeft;
+        if (Math.abs(this.target - this.applied) >= 1) this.target = this.applied;
+        return this.applied !== x;
+    }
+}
+
 type ScrollerMeasurementState = {
+    autoScrollX?: ScrollMotion;
     awaitingInitialConfiguration: boolean;
     admissionScrollPending?: boolean;
     contentOriginX?: number;

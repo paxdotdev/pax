@@ -1,0 +1,43 @@
+<Group x=50% y=50% width=390px height=696px scale={(self.zoom)%}>
+    <Text class="label" y=4px>FRENCH</Text>
+    <Text class="label" y=38px>Les usages</Text>
+    <Rectangle x=25px y=92px width=340px height=3px fill=rgba(128,140,156,42)/>
+    <Rectangle x=25px y=92px width=340px height=3px anchor_x=0% scale_x={(self.progress)%} fill=rgb(64,153,123)/>
+    <Group x=50% y=334px anchor=50% width=340px height=430px @click=self.flip
+        @mouse_over=self.hover @mouse_out=self.leave>
+        <Group x=50% y=50% width=100% height=100% rotate_y={((self.turn < 0.5 ? self.turn : self.turn - 1) * 180)deg}>
+            <Text class="label" y=22px>{self.turn < 0.5 ? "FRENCH / A" : "ENGLISH / B"}</Text>
+            <Text y=50% width=100% height=92px style={
+                font:"Helvetica" font_size:36px
+                fill:{self.turn < 0.5 ? rgb(36,40,46) : rgb(241,243,247)}
+                align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center
+            }>{self.turn < 0.5 ? self.french : self.english}</Text>
+            <Rectangle width=100% height=100% corner_radius=32
+                fill={self.turn < 0.5 ? rgb(250,251,253) : rgb(36,41,50)}
+                stroke={paint:rgb(171,190,201),width:2px}/>
+        </Group>
+        <Rectangle width=100% height=100% fill=TRANSPARENT/>
+    </Group>
+    <Button class="action" y=574px @button_click=self.flip_button>Flip</Button>
+    <Button class="action" y=633px @button_click=self.next>Next card →</Button>
+</Group>
+<Rectangle width=100% height=100% fill=rgb(11,13,17) opacity={self.turn}/>
+<Rectangle width=100% height=100% fill=rgb(243,244,247)/>
+
+@settings {
+    @mount: mount
+    .label {
+        width: 100% height: 40px
+        style: {font:"Helvetica" font_size:18px
+            fill:{self.turn < 0.5 ? rgb(97,108,121) : rgb(159,167,179)}
+            align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center}
+    }
+    .action {
+        x: 50% width: 340px height: 50px corner_radius: 25
+        color: TRANSPARENT hover_color: rgba(128,140,156,32)
+        outline: {paint:rgba(148,157,175,120),width:1px}
+        style: {font:"Helvetica" font_size:18px
+            fill:{self.turn < 0.5 ? rgb(36,40,46) : rgb(241,243,247)}
+            align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center}
+    }
+}

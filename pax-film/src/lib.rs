@@ -1,7 +1,6 @@
 use pax_kit::*;
 extern crate self as pax_film;
 
-mod art;
 mod book;
 mod close;
 mod compose;
@@ -12,7 +11,7 @@ mod opening;
 mod panel;
 mod playback;
 
-pub use art::*;
+pub use pax_film_art::*;
 pub use book::*;
 pub use close::Close;
 pub use compose::*;

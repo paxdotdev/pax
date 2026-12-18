@@ -62,7 +62,7 @@
                     </Group>
                 }
                 <Text class="portal_body" width=100% opacity={self.body_ready ? 100% : 0%}
-                    selectable={self.body_ready}>A visual, promptable, designable workspace for turning your imagination into pixels.</Text>
+                    selectable={self.body_ready}>A visual, promptable, designable workspace to turn your imagination into pixels.</Text>
             </Group>
             <Group width=100% y=100% height=50.6px>
                 <Group x={50% - 88.55px} anchor_x=0% width={(177.1 * self.button_draw)px} height={(self.button_draw * 100)%}>

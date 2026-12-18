@@ -14,7 +14,6 @@ pub struct AuthoringSection {
     pub sources: Property<Vec<ExampleSource>>,
     pub selected_source: Property<usize>,
     pub source_open: Property<bool>,
-    pub scroll_y: Property<f64>,
     pub reduced_motion: Property<bool>,
     pub cube_count: Property<u64>,
 }
@@ -23,27 +22,19 @@ pub(crate) const HEIGHT_SOURCE: &str = "authoring_content";
 
 #[helpers]
 impl AuthoringSection {
-    pub fn content_sizes(
-        width: f64,
-        height: f64,
-        animate: bool,
-        reading_margin: f64,
-    ) -> Vec<Option<Size>> {
+    pub fn content_sizes(width: f64, height: f64, animate: bool) -> Vec<Option<Size>> {
         let px = |value: f64| Some(Size::Pixels(value.max(0.0).into()));
         // Only the copy needs intrinsic measurement. Reserve the book's space
         // before its live pages mount, including in the flat presentation.
+        let inset = if animate {
+            BookSpread::section_inset(height)
+        } else {
+            24.
+        };
         vec![
-            px(if animate {
-                (height * 0.1).clamp(60., 108.)
-            } else {
-                16.0
-            }),
+            px(inset),
             None,
-            px(if animate {
-                BookSpread::opening_gap(width, height)
-            } else {
-                reading_margin - if width < 760.0 { 5.0 } else { 1.0 }
-            }),
+            px(inset),
             px(BookSpread::reading_height(width, height)),
         ]
     }
@@ -60,18 +51,14 @@ impl AuthoringSection {
                 .replace_with(LocalProperty::computed(move || reduced.get(), &deps));
         }
         crate::section_layout::bind_compact(ctx, &self.compact, 900.0);
-        let bounds = ctx.bounds_self.clone();
-        let deps = [bounds.untyped()];
+        let viewport = ctx.viewport.clone();
+        let deps = [viewport.untyped()];
         self.reading_margin
             .replace_with(LocalProperty::computed_with_cutoff(
-                move || BookSpread::reading_margin(bounds.get().0),
+                move || BookSpread::reading_margin(viewport.get().height),
                 &deps,
                 PartialEq::eq,
             ));
-    }
-
-    pub fn expand_source(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
-        self.source_open.set(true);
     }
 
     pub fn handle_pre_render(&mut self, ctx: &NodeContext) {

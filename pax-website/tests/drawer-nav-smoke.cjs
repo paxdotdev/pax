@@ -108,7 +108,7 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
         // The same open drawer becomes a viewport-sized sheet at compact widths.
         await page.setViewportSize({width: 390, height: 850});
         await page.waitForFunction(() => [...document.querySelectorAll('.native-leaf')].some(el =>
-            el.textContent === 'Build user interfaces' && Math.abs(el.getBoundingClientRect().y - 24) < 2));
+            el.textContent === 'Build user interfaces' && Math.abs(el.getBoundingClientRect().top - 8) < 2));
         await waitForNav(false);
         await page.getByRole('button', {name: '×', exact: true}).filter({visible: true}).first().click();
         await heroTitle.waitFor({state: 'detached'});

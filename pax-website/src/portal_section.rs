@@ -16,7 +16,7 @@ const GLASS: Prompt = Prompt("Add some glass bricks and lights.");
 const ENGAGE: Prompt = Prompt("Encourage engagement");
 const TITLE: &str = "Coming soon: Pax Portal";
 const BODY: &str =
-    "A visual, promptable, designable workspace for turning your imagination into pixels.";
+    "A visual, promptable, designable workspace to turn your imagination into pixels.";
 const LABEL: &str = "GET NOTIFIED";
 const TITLE_MS: f64 = 1680.0;
 const IGNITION_MS: f64 = 1550.0;

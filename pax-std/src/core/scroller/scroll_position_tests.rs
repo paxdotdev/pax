@@ -15,6 +15,10 @@ fn args(props: ScrollerHost) -> InstantiationArgs {
         properties_scope: PropertiesScopeInit::Factory(Box::new(move |_| {
             [
                 (
+                    "_auto_scroll_velocity_x".into(),
+                    Variable::new_from_typed_property(scope._auto_scroll_velocity_x.clone()),
+                ),
+                (
                     "scroll_pos_x".into(),
                     Variable::new_from_typed_property(scope.scroll_pos_x.clone()),
                 ),
@@ -173,6 +177,7 @@ fn observe_with_revisions(
             presentation_scroll_y: Some(y),
             scroll_revision_x: revisions[0],
             scroll_revision_y: revisions[1],
+            user_scrolling_x: None,
         }),
     );
 }
@@ -253,6 +258,57 @@ fn template_reload_tracks_scrollers_not_mount_order_and_respects_new_start_offse
     engine.full_reload_userland(template(&[(1, 75.), (1, 75.)]));
     assert_eq!(read(0), (75., 0.));
     assert_eq!(read(1), (75., 0.));
+}
+
+#[test]
+fn host_velocity_changes_do_not_seek_or_echo_native_positions() {
+    let (context, root, props) = mount();
+    assert!(updates(&context)
+        .iter()
+        .all(|p| p.auto_scroll_velocity_x.is_none()));
+    for speed in [0.0, 34.5, 0.0] {
+        props._auto_scroll_velocity_x.set(Some(speed));
+        context.drain_node_effects();
+        let patches = updates(&context);
+        assert!(patches
+            .iter()
+            .any(|p| p.auto_scroll_velocity_x == Some(speed)));
+        assert!(patches.iter().all(|p| p.scroll_x.is_none()));
+        observe(&context, &root, 45.0 + speed, 100.0);
+        context.drain_node_effects();
+        assert!(updates(&context)
+            .iter()
+            .all(|p| p.auto_scroll_velocity_x.is_none() && p.scroll_x.is_none()));
+    }
+}
+
+#[test]
+fn ownership_only_feedback_preserves_pending_position_commands() {
+    let (context, root, props) = mount();
+    updates(&context);
+    let node = root.children.get()[0].clone();
+    props.scroll_pos_x.set(123.0);
+    props.scroll_pos_y.set(456.0);
+    for active in [true, false] {
+        node.instance_node.borrow().handle_native_interrupt(
+            &node,
+            &NativeInterrupt::ScrollerPosition(pax_message::ScrollerPositionInterruptArgs {
+                id: node.id.to_u32(),
+                scroll_x: 0.0,
+                scroll_y: 0.0,
+                presentation_scroll_x: None,
+                presentation_scroll_y: None,
+                scroll_revision_x: None,
+                scroll_revision_y: None,
+                user_scrolling_x: Some(active),
+            }),
+        );
+        assert_eq!(props._user_scrolling_x.get(), active);
+    }
+    context.drain_node_effects();
+    assert!(updates(&context)
+        .iter()
+        .any(|patch| patch.scroll_x == Some(123.0) && patch.scroll_y == Some(456.0)));
 }
 
 #[test]

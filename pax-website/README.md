@@ -146,8 +146,8 @@ which initializes the website directly through `pax-kit`. Native CLI builds
 select this binary; Cargo's default `run` binary remains the development wrapper.
 A successful build is not full-site acceptance. Qualification
 includes the rotating hero and native text, wide/narrow resizing, every page
-section, source drawers and selection, calculator controls, embedded/full-screen
-Paxflix, gallery motion, and independent parent/nested scrolling. Source drawers
+section, source drawers and selection, calculator controls, device recordings,
+standalone Paxflix, gallery motion, and independent parent/nested scrolling. Source drawers
 require selectable styled code; replacing them with plain text would not qualify
 the intended experience. The desktop cartridge normalizes that markup into styled
 runs for the native host; both parts of the package must support the
@@ -176,7 +176,7 @@ Debug and release outputs live in `.pax/build/debug/web/` and
 The hero uses `AnimatedPaxLogo` from `pax-std` through the `pax_kit` re-export.
 Its website-local `SiteLogo` wrapper carries the new radiance treatment and fits
 the artwork into its hero home or the navigation's smaller container. View Source
-includes the wrapper and canonical files in `pax-std/src/drawing/pax_logo/`.
+includes the site logo wrapper and the animated logo template.
 The navigation uses a fixed `Overlay` with an opaque vertical slide instead of
 group opacity. A centered, island-sized Scroller with no scroll range clips the
 slide at the island’s top edge and keeps the logo, pill-shaped Get Started action,
@@ -206,8 +206,8 @@ secondary tab.
 
 “A declarative language for interactive graphics” follows the hero, pairing a real
 template with its live result and explaining the Rust/Pax boundary. The
-[device carousel](#paxflix-showcase) follows “Native to the metal” and
-zooms in on Paxflix as the visitor scrolls. The toolkit
+[device carousel](#device-carousel) accompanies “One codebase, many devices” and
+brings each of seven devices to the foreground in turn. The toolkit
 carousel precedes the reusable-component section.
 “A love letter to the pixel” pairs the acrostic with the project's open-source
 mission. The closing CTA offers setup instructions and links to the docs,
@@ -231,7 +231,7 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
-for the scroll-open spread and compact layout.
+for the proximity-triggered spread and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the
 canvas while the heading or prompt area is in view. Eight handles select the
 target before each edit. The message field stays between the three paragraphs
@@ -276,7 +276,7 @@ GET NOTIFIED and the navigation’s Updates action open
 **Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
-“Native to the metal” and the Paxflix showcase show the page shell’s solid
+“One codebase, many devices” and the device carousel show the page shell’s solid
 background in both light and dark mode. Keep the section transparent so an
 empty area can clear without copying another full tile.
 The footer links reuse the hero’s sateen curtain and idle strip
@@ -284,16 +284,10 @@ light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
-The opening sequence uses the outer native scroller as a shared clock.
-`scroll_story.rs` maps its offset into overlapping chapter-local clocks for the
-hero, the Paxflix showcase, and the toolkit examples. Paxflix's clock includes the
-language section's measured height, including reflow when its drawer opens.
-The hero starts fully composed and its heading shifts slightly on departure.
-The device carousel uses the measured height of the introductory copy to
-time its turn. It starts when the center of the device row enters the viewport
-and settles when it reaches the middle. The same timeline runs in reverse on
-the way back up. The row stays in document flow and its animation leaves the
-chapter height unchanged.
+The outer native scroller triggers the book opening and drives the toolkit reveal.
+`scroll_story.rs` accounts for the measured heights of earlier sections,
+including reflow when the source drawer opens. The device ring turns on
+its own clock and never changes the measured chapter height.
 
 The hero, footer, navigation and Pax Portal CTAs have pill-shaped pool-floor
 faces without a refractive rim. The centered GET NOTIFIED button keeps its
@@ -354,7 +348,7 @@ intro; reversing an unfinished return cancels it. Clicking or tapping the hero l
 replays only the unfurl and light sweep. Switching appearance keeps the page in place
 and rewinds the hero logo. After 100 ms of stable frames
 (or 900 ms on a persistently slow device), the logo unfurls, the curtain light sweeps, and
-the headline writes “creative” again. A switch from the footer or embedded Paxflix
+the headline writes “creative” again. A switch from the footer or standalone Paxflix
 waits until the hero is back in view; repeated switches queue only one replay. The nav twin uses the completed logo and the
 same slow 12-second Radiance sweep as the hero, without replaying its intro.
 It samples the runtime clock independently of the offscreen hero's paused
@@ -416,7 +410,7 @@ yielded startup can reveal the initial viewport and progressively present the
 remainder, with native text appearing before artwork. Keep the loader setting,
 startup mode, and viewport dimensions the same when comparing measurements;
 the standalone Paxflix desktop route mounts the full 84-shelf catalogue.
-The homepage includes a 21-shelf Paxflix preview (a capture on compact layouts).
+The homepage uses a recording and mounts no Paxflix shelves.
 Opening an example's route mounts a
 single example without the homepage. See
 [resumable startup](../pax-docs/book/src/how-pax-runs.md#resumable-startup-on-web).
@@ -444,13 +438,13 @@ paint changes size.
 A second wash follows the scroll behind the cards, brightens below them
 and runs to the section edge. Only the title captures the lettering mask.
 The trailing wash uses solid shader inputs so WebGPU can skip allocating
-and drawing an empty mask on each tile. Both washes use the book's
-scroll easing. A full sweep normally takes at least 400 ms. If a flick
-would carry the title through its reveal in less time, the pen starts
-early by the extra distance the page would travel in 400 ms, capped at
-two viewport heights. It can skip ahead to within 20 percentage points
-of that target, then ease through the remaining strokes. The trailing
-wash and reverse motion keep the full timing. Reduced motion shows the finished
+and drawing an empty mask on each tile. During a slow descent, the title
+wash starts when its top reaches 70% of the viewport height and the trailing
+wash starts at 74%. The title eases into the first bloom. A quick flick
+can start the pen up to 18% of a viewport early, but never skips strokes.
+Both washes take at least 600 ms for a full sweep in either direction.
+The trailing wash finishes when the bottom of the section reaches 45%
+of the viewport height. Reduced motion shows the finished
 artwork immediately. Card backgrounds are 80% opaque in both themes.
 The 8px gap between cards matches the inset of each opaque illustration
 frame. Its 7px top corners share centers with the card’s 15px corners.
@@ -483,12 +477,16 @@ far end of the loop, avoiding needless geometry churn on quick reversals.
 On web, a loop recenter changes the finite native pane's origin and scroll
 position together; the content-space viewport, cards, and painted tile coordinates
 stay put. This avoids replacing the whole visible band at a loop boundary.
-The marquee advances at 34.5px/s, keeping fractional progress between frames
-even when the browser reports whole pixels. Wheel and touch input anywhere
-on the rail, including its gutters, pause automatic motion. Native scrolling
-and momentum run without recentering; after the offset settles, the marquee
-resumes from the browser's position.
-The internal `ScrollerHost` origin integration is web-only, not a public
+The marquee requests 34.5px/s or zero. The gallery decides when to pause
+(hover, editing, reduced motion, visibility and outer-page scrolling).
+On web, the host integrates that velocity at browser refresh time, preserving
+fractional progress even when the browser reports whole pixels. Horizontal
+wheel input or a touch anywhere on the rail, including a gutter, takes
+priority. The host reports manual ownership alongside the measured offset
+so the gallery can defer recentering. After release and 600ms without
+further input or momentum, the host resumes from the actual offset if the
+request is still nonzero. Other targets use the `@pre_render` fallback.
+The internal `ScrollerHost` origin and velocity integration is web-only, not a public
 cross-platform infinite-scroller API. Resize and authored content changes remain
 real layout changes and may require repainting.
 This preserves local demo state. The animated gallery studies mount their
@@ -615,7 +613,7 @@ an ordinary HTML article with an independently mounted header and HTML navigatio
 fallback; see the [blog workflow](../pax-website-blog/README.md#shared-pax-header).
 
 The website declares `/blog`, `/ai`, `/ai.md`, `/apps/rust`, `/paxflix`, `/calculator`,
-and `/oscilloscope` as `server_owned_prefixes`.
+`/oscilloscope`, `/art`, `/circuit-board`, `/redo`, and `/living-quilt` as `server_owned_prefixes`.
 Navigating to these paths loads a server document instead of a Pax client route.
 The blog and the [scrollable Rust app](../pax-film/README.md#web-release)
 are published separately. The literal `/ai` route in `src/lib.pax`
@@ -667,49 +665,114 @@ The website's source is inspected in the running site, not through the CLI's
 bundled `examples/` catalog. After moving or changing reusable examples, refresh
 that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 
-## Paxflix showcase
+<a id="paxflix-showcase"></a>
 
-The Web homepage adapts the [Pax film](../pax-film/README.md) device sequence.
-A monitor and laptop travel to the right as two phones and a Paxflix tablet
-sweep left. The tablet then moves to center and grows as the other devices
-fade. [The showcase template](src/paxflix_showcase.pax) draws the hardware
-and drives these transforms with one scroll-controlled Pax timeline.
+## Device carousel
 
-Only the four background screens use video. The monitor shows the watercolor
-sequence, the laptop shows the oscilloscope, and the two phones show the
-calculator and Redo. The 222-frame turn follows the document position directly.
-All four muted `NativeVideo` elements share one seek target, rounded to the
-nearest frame of the 30 fps recordings. Seeking is asynchronous, so a fast
-scroll can skip intermediate frames. The players stay mounted and paused
-through the fade to make reversing immediate. They unmount when the chapter
-leaves its active range. The MP4 files and JPEG posters in `assets/devices/`
-link to [the film assets](../pax-film/assets/devices/). Native targets and Web
-visitors who prefer reduced motion go straight to the centered tablet.
+The [device carousel](src/device_carousel.pax) drops through a top fade
+beneath the section rule, above the heading and Desktop, Mobile and Web list.
+Mirrored native overlays fade both the meshes and their screens to black
+at the sides (white in light mode), behind the navigation buttons. A stationary frame
+observes viewport proximity. The devices wait to mount until 45% of the stage
+(or of the viewport, if shorter) is visible. Below 32%, playback pauses
+and the carousel slides away. The [clock](src/device_carousel.rs) brings
+a device through center every 3.2 seconds (22.4 seconds per lap). Hovering
+halves the rate. Click or tap a front-facing display to open its standalone
+example in the same tab.
 
-With at least 760px of section width, one interactive Paxflix instance stays
-mounted throughout the turn. The homepage sets `shelf_limit=21` to put all
-35 films within reach while mounting 210 cards. **Full Window** and
-the standalone benchmark retain all 84 shelves and 840 cards.
-On iPhone Web, **Full Window** keeps the 84 horizontal scrollers mounted and
-uses `window_cards=true` to mount only the visible and nearby columns in each
-row. Each row keeps its horizontal position across vertical reversals.
-The live tablet uses `embedded=true`,
-`disable_keyboard=true`, and `disable_card_entrances=true`. It omits
-standalone safe-area UI and global keyboard
-handling, and skips shelf-card entrance observers while retaining interaction and
-nested scrolling. With `inherit_pointer_light=true`, the caption tabs and artwork
-reflect the site's pointer light. The tablet stays upright and its viewport
-stays at 1024×768 logical pixels while the outer frame moves and scales.
-At center, the bezel leaves the same gap below the navigation bar as above it
-and mirrors the whole top inset at the bottom. On narrower screens the tablet
-stops growing at the page gutters.
+Two device pitches span the stage. As one screen passes through center,
+the neighboring devices are turned away at the left and right edges.
+The [hardware](src/showcase_device.pax) uses beveled path extrusions on
+WebGPU and flat silhouettes on CPU. The laptop decks hinge independently
+of the displays. Each screen shares its enclosure's three-axis rotation
+but stays parallel to the viewport for the middle of its pass.
 
-**Full Window** opens `/paxflix/` from the tablet's bottom-right corner, outside the live
-app's scroller. It travels with the tablet but keeps a screen-sized hit area.
-Below 760px the tablet uses a linked `NativeImage` and **Try Paxflix** sits
-below the carousel. Both open the same route. Returning to a wider layout
-mounts a fresh app. See the [tablet captures](assets/paxflix/README.md) for
-their sources and refresh steps.
+Each keyboard, hinge and palm rest is drawn as one transparent texture on
+the moving deck. To update the artwork, run
+`node pax-website/tools/render-device-decks.cjs` from the repository root
+with Playwright, Chrome and ImageMagick available. The generated
+`assets/branding/deck-*.png` files are prefiltered for the shallow viewing
+angle; stretch each across the full deck.
+
+Paxflix and CircuitBoard run edge to edge in matching 4:3 tablet frames.
+CircuitBoard fits the narrower recording against its own background color.
+The Windows laptop has a 16:10 display: its wide instrument fills the
+app window on the [desktop](assets/branding/windows-desktop.svg), not the
+entire display. The Linux laptop frames Living Quilt below a
+[GNOME-style header](assets/branding/linux-header.svg). Posters and videos
+use the same bounds.
+
+The homepage never mounts the live Paxflix catalog. The cinema tablet
+opens the interactive `/paxflix/` route. On iPhone
+Web that route uses `window_cards=true` to mount only the visible and nearby
+columns in each of its 84 rows. Each row retains its own scroll position.
+
+The incoming player mounts behind the device before it turns toward the
+viewer. Only a front-facing screen plays. The outgoing player unmounts
+when it turns away, so at most two players exist at once. All players
+unmount when the slide-out finishes or the stage leaves the viewport.
+Paxflix and CircuitBoard load only the current theme’s recording and
+matching poster. Web visitors who prefer reduced motion and non-Web targets get
+linked JPEG stills and arrows to step through all seven examples without autoplay.
+
+| Recording | Device | Live example |
+| --- | --- | --- |
+| Paxflix | iPadOS tablet | `/paxflix/` |
+| Calculator | iOS phone | `/calculator/` |
+| Let software be art | macOS notebook | `/art/` |
+| CircuitBoard | Full-screen WebAssembly app on tablet | `/circuit-board/` |
+| Oscilloscope | Windows laptop | `/oscilloscope/` |
+| Redo | Android phone | `/redo/` |
+| Living Quilt | Linux laptop | `/living-quilt/` |
+
+The [recordings](assets/devices/) have no audio tracks. To refresh the
+tablet and Circuit Board, use Chrome, Playwright and FFmpeg with libx264.
+Start local Web previews of the website and `examples/fixtures/circuit-board`.
+From the repo root, use a fresh output directory for each command:
+
+```sh
+node pax-website/tools/capture_device_loops.cjs tablet "$PAX_SITE_URL" /tmp/pax-tablet
+node pax-website/tools/capture_device_loops.cjs circuit-light "$CIRCUIT_URL" /tmp/pax-board-light
+```
+
+For the dark recording, change just the backdrop rectangle in the
+[fixture root](../examples/fixtures/circuit-board/src/lib.pax) to `fill=BLACK`.
+Keep the board's own lighting the same so the traces remain readable.
+After the preview updates, run the following command and restore the light
+backdrop. The circuit targets select output names, not the fixture's colors.
+
+```sh
+node pax-website/tools/capture_device_loops.cjs circuit "$CIRCUIT_URL" /tmp/pax-board
+```
+
+The [capture tool](tools/capture_device_loops.cjs) excludes the standalone
+demo toolbar from the tablet recording and samples 30 frames per
+second of animation, waiting for two matching paints at each step. The
+catalog scrolls 1,520 pixels down, opens the Paper Moons detail panel,
+dismisses it and returns to the top. Both eight-second loops exclude the
+route header. Playwright advances the GPU board’s clock through one
+ten-second rock (±24°). A repeated board frame stops the capture instead of
+padding a missed deadline. Check the posters, motion and seams
+before copying the MP4/JPEG pairs to `pax-website/assets/devices/`.
+
+The Linux laptop uses a five-second 960×600 capture of
+[`examples/living-quilt`](../examples/living-quilt/). Start with a ripple
+already in motion and use the first frame for `quilt.jpg`. The tile choices
+are random, so the clip is not a seamless loop if the pointer slows the pass.
+
+The four remaining screens share their posters with [the film](../pax-film/README.md).
+For linear playback the site does not need the film's frequent keyframes.
+After updating the film, encode these copies to a fresh directory, review,
+and replace only the website MP4s:
+
+```sh
+clips=$(mktemp -d)
+for screen in art calculator redo scope; do
+    ffmpeg -n -i "pax-film/assets/devices/$screen.mp4" -map 0:v:0 -an \
+        -c:v libx264 -threads 2 -preset slow -crf 22 -pix_fmt yuv420p \
+        -movflags +faststart "$clips/$screen.mp4"
+done
+```
 
 ### Measuring the homepage device turn
 
@@ -722,18 +785,23 @@ node pax-website/tools/profile_device_carousel.cjs
 node pax-website/tools/profile_device_carousel.cjs --freeze-video
 node pax-website/tools/profile_device_carousel.cjs --settled
 node pax-website/tools/profile_device_carousel.cjs --settled --freeze-video
+node pax-website/tools/profile_device_carousel.cjs --settled --headed
 ```
 
-The profiler sweeps down and back twice at 1800 × 1043 and 2× display scale.
-It reports animation callback intervals in milliseconds, observed device
-transform changes (`poses`), browser seek events, and Chrome trace counts
-for `DrawFrame` and `DroppedFrame`. Callback counts and pose changes measure
-different work from compositor events. The second command suppresses video
-seeks after locating the turn, leaving the masks and motion running in the
-test tab. This isolates the cost of seeking while retaining the video layers.
-The default run starts as soon as the carousel is ready, which can overlap
+The profiler holds the page still for four 1.75-second samples. Headless
+Chrome uses 1800 × 1043 at 2× display scale. Use `--headed` to test the
+display's refresh rate in a visible window. Keep that window in front and
+the pointer outside the carousel. The report includes the actual viewport,
+display scale, elapsed time, animation callback intervals in milliseconds,
+device or screen transform changes (`poses`), video frame counts (`videoFrames`), and
+Chrome trace counts for `DrawFrame` and `DroppedFrame`. `--freeze-video` pauses
+playback without removing the video layers or stopping the carousel.
+The default run waits for first playback, which can overlap
 with background mounting. `--settled` holds the same starting position until
-the loader reports `active`. Compare runs at the same loading stage.
+the loader reports `active`. Compare runs at the same loading stage and
+window mode. Divide `poses` by `screenMs / 1000` to count distinct position
+updates per second while a player can be tracked across callbacks. This
+does not measure frames presented by the display.
 
 The generated `/paxflix/index.html` is a standalone document entry into the
 website's demo route. Its server-owned navigation policy deliberately reloads
@@ -743,9 +811,9 @@ instance and no homepage tree. This reduces mounting work, not Wasm download
 size. The old homepage modal, which created another app instance, is removed.
 Browser Back can restore or reload the homepage; the demo's Back to Pax link
 uses ordinary in-app navigation. Each new demo session starts with fresh state.
-The full-window demo also sets `disable_card_entrances=true`. Each card shows
+The full-window demo sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
-Like the tablet, this embed leaves pointer lighting to its host with
+This embed leaves pointer lighting to its host with
 `inherit_pointer_light=true`. The full-window route supplies no pointer light,
 so passing under a stationary pointer can trigger card hover without relighting
 the surrounding artwork. In both live embeds, desktop Firefox with WebGPU
@@ -1020,7 +1088,7 @@ carousels. Capture cadence and callback intervals do not measure display FPS.
 ## Homepage composition and standalone calculator
 
 The homepage flows from the hero to the declarative-language introduction, cube,
-and **Native to the metal**, followed by the device carousel and Paxflix.
+and **One codebase, many devices** with its device carousel and Paxflix.
 **Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**,
 then the Pax Portal announcement and the mission/acrostic section. **Get started** contains the
 shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
@@ -1044,10 +1112,25 @@ provides View Source, and has a Back to Pax link.
 Space Game is no longer included in the website's routes, assets, or Cargo
 dependencies; its canonical standalone fixture remains in `examples/fixtures/space-game`.
 
-All three routed examples still share the website's Wasm bundle. Using a
-screenshot for compact Paxflix removes its homepage nodes, timers and nested
-scrollers; it does **not** split the initial download.
-Desktop Paxflix retains one live homepage instance. Independent example
+All seven device examples and the [print-room poster](src/feature_gallery/feature_poster.pax)
+share a [safe-area frame](src/demo_page.pax) with an `ExampleHost`. Open
+**View Source** to read the running example's templates, Rust and supporting
+files. The drawer uses the current site theme. Run
+`pax-website/tests/standalone-source-smoke.cjs` against a built website
+to check the source tabs on each route.
+
+- `/circuit-board/` hosts the [live board](../examples/fixtures/circuit-board/README.md).
+  Drag sideways to inspect the back on GPU. The CPU view is static.
+- `/art/` replays the watercolor lettering from the [film](../pax-film/README.md).
+  The GPU scene starts on its last frame with reduced motion. CPU uses the recorded clip.
+- `/redo/` is a five-card French lesson based on the film’s phone. Tap the card
+  or press **Flip** to switch languages. **Next card** advances the deck.
+- `/living-quilt/` hosts [Living Quilt](../examples/living-quilt/). Tap the
+  patchwork to send a ripple through the tiles.
+
+All seven routed examples share the website's Wasm bundle. The homepage recordings
+remove the live catalog’s nodes, timers and nested scrollers; they do **not**
+split the initial Wasm download. Independent example
 bundles would be a separate packaging improvement. Returning to the homepage
 does not retain the abandoned example's application state, except where the
 browser itself restores a document from its back/forward cache.
@@ -1072,15 +1155,15 @@ materials, source drawers, and the live Paxflix profile switch (in either direct
 On web, the same-origin preference is restored on reload and on the blog and demo routes.
 A new browser profile starts dark even if the operating system uses light mode;
 returning to the same local preview also restores a previously chosen appearance.
-The compact tablet swaps between light and dark captures. Movie photography,
-the four device recordings and the standalone oscilloscope keep their original colors.
+Paxflix and CircuitBoard swap between light and dark captures. Movie photography,
+the other five device recordings and the standalone oscilloscope keep their original colors.
 
 With a local build running and Playwright available, run
 `PAX_SITE_URL=http://127.0.0.1:<port> node --test pax-website/tests/theme-smoke.cjs`
 from the repository root to exercise hero replay, the footer link, the drawer, Paxflix, and preference persistence.
 Run `pax-website/tests/paxflix-showcase-smoke.cjs` the same way to check
-forward and reverse video seeks, the live tablet handoff and the compact
-tablet in both themes with reduced motion. Serve the MP4s with HTTP byte
+autonomous rotation, single-player handoff, device links, offscreen release and
+the tablet in both themes with reduced motion. Serve the MP4s with HTTP byte
 range support. If the devices stay on the first frame, check that a range
 request for `/assets/devices/art.mp4` returns `206 Partial Content`.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
@@ -1093,10 +1176,15 @@ Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).
 Both the Solarized code palette and the source chrome follow the page. Other
 ExampleHost consumers still default to light code, dark chrome and a visible switch.
 Source selections and open states remain independent. Syntax accent colors stay consistent across modes.
-The title shares a top-aligned row with the controls and wraps to its measured
-height; the source tabs follow below it. Filenames appear only in the tabs.
-The 160px source tabs stay single-line and scroll horizontally; very long labels
-clip within the tab.
+The title takes two tab widths in a 48px horizontal strip with the source files.
+Hover or tap a clipped label to read through to the end; leave or tap again
+to rewind. The fixed double chevron expands the source over the page. Closing
+it returns to the same drawer with the selected file still active.
+The homepage and live examples share a curated list format: lead with the scene,
+then show the interaction and a few implementation details. “One codebase, many
+devices” opens on the carousel, its motion, and the device geometry. Paxflix
+itself is only in the standalone app’s drawer. The analytics placements are
+`devices` for the carousel and `paxflix` for the app.
 
 Below 600 logical pixels, HomePage mounts the shared `ExampleSourceViewer`
 above the page Scroller at full viewport size, rather than inheriting a section's
@@ -1121,10 +1209,13 @@ On WebGPU, two shelves fill the background of `AuthoringSection`. Narrow
 screens show fewer volumes on either side of XII. The heading and paragraphs
 stay in front as the book leaves the upper shelf and turns through the light.
 The cover opens below the last line, even when the text wraps. The spread
-scrolls with the document. The measured copy, opening space, pages and margins
-determine the section height independently of the book’s pose.
+scrolls with the document. The gap between the copy and the open spread
+matches the section’s top inset (10% of viewport height, clamped to 60–108px).
+Half that inset separates the book from the next section. The section height
+is independent of the book’s pose.
 
-[BookSpread](src/book_spread.pax) leaves a gap in the upper row for the
+[BookSpread](src/book_spread.pax) aligns the bindings with the top of
+the section and leaves a gap in the upper row for the
 moving volume XII. The upper row and XII share a single spine texture per theme,
 with [black leather](assets/branding/book-bindings-dark.png) in dark mode
 and [ivory leather](assets/branding/book-bindings.png) in light mode.
@@ -1132,9 +1223,10 @@ The rows stay mounted through reversals. The upper shelf and the moving
 volume have separate transparent numeral textures, centered in the bands.
 They draw with the books on the GPU, keeping the labels out of the native
 text layer. Plain leather gradients on the lower shelf omit both logos and numerals.
-The shadow on XII fades by changing the alpha of a single black fill.
-The binding stays opaque underneath it, so this effect can run without
-capturing the library with and without the shadow on every frame.
+XII shares the shelf’s ivory wash in light mode and black shadow in dark
+mode. The wash fades by changing its paint alpha, leaving the binding
+opaque without capturing the library twice. The shelf edge is pale wood
+in light mode and polished black in dark mode.
 
 The [texture generator](tools/render-book-bindings.cjs) reads the Pax logo
 SVG and follows the geometry of the film’s [spine artwork](../pax-film/src/book_spine.pax).
@@ -1152,17 +1244,23 @@ the book to behind it as the volume leaves the shelf. The resting light
 starts within one viewport below the fold so a prepared shelf includes
 the beam on first entry. It turns off once the section is above the viewport.
 Both light passes run at half resolution. The dust settles as the pages
-start to turn. The covers stay opaque throughout the motion, and the
-spread finishes opening when its center reaches 59% of the viewport height.
-The book follows the reversible scroll motion with a 90 ms
-ease and a minimum of 400 ms for a full turn. Reduced motion on the web
-and CPU rendering skip the library and show the interactive spread already open.
+start to turn. The covers stay opaque throughout the motion. When the top
+of the reserved spread comes within 15% of a viewport below the fold
+and the shelf has entered by at least a quarter viewport, a 1.5-second
+clock lifts and opens the book, even if scrolling stops. It stays open
+past the bottom of the section. Crossing the same line on the way back
+reverses the clock from its current pose. Reduced motion on the web and CPU rendering skip
+the library and show the interactive spread already open.
 
-The live cube occupies the left page. The right page shows the complete
-`increment.pax` and `lib.rs` files from the example. The open spread aligns
+The moving volume uses a fixed-size `Scroller` with no scroll range. Its
+surface follows the projected center of the covers, so crossing a page
+tile boundary doesn't split the turn between two page tiles. The live
+cube has its own drawing surface inside the left page, so a roll doesn't
+repaint the covers. The right page shows the complete
+`increment.pax`, `lib.rs`, and `room.pax` files from the example. The open spread aligns
 with the section rule, leaving 6% on each side or 24px in landscape below
-900px. In portrait viewports narrower than 900px the book uses the full
-width and turns to put the cube above the upright code. The shelves and
+900px. In portrait viewports narrower than 900px the open book fills one
+viewport, with the cube above the upright code. The shelves and
 window light always span the section.
 Scroll over the code to read the selected file or over the cube or paper
 edge to turn the book back. Both pages stay mounted. The site background
@@ -1203,7 +1301,7 @@ mesh treatment, with boundary control points moving up to 26 percentage points
 and the center up to 30, while keeping the cells convex. The mesh loops every
 two seconds, twice the previous morph speed.
 Its stroke width is `max(1.6, font_px * 0.038) + 1.5` logical pixels.
-The source drawer includes the path loader, generated geometry, and letter component.
+The source drawer focuses on the headline, letter animation and logo, omitting generated outlines.
 The selectable “Build” prefix occupies only its 2.75em slot, leaving the
 transparent native text over the animated word available for direct selection.
 
@@ -1219,7 +1317,7 @@ type size. Its 10px reflector spacing and seed 40 define a stable facet field;
 `flare=5.0` extends the atmospheric rays and haze around those glints.
 Recheck the full sweep when changing the font, word, or light path.
 Native selection text stays outside the effect. The source drawer
-includes Flashy's Rust and WGSL. This is a frosted surface treatment without
+shows the lettering that uses Flashy. This is a frosted surface treatment without
 backdrop sampling or refraction. CPU retains the unlit gradient letters.
 Portable uses `ImpressionistMode::Gauguin` on a field of 18 white star
 trails sweeping diagonally upward. Staggered speeds, lengths, and thicknesses

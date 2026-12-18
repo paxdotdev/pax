@@ -1199,6 +1199,38 @@ test('page motion renews late retries and rest restores ordinary refreshes durin
     assert.equal(h.pool.onAdmissionScroll, undefined);
 });
 
+test('a settled Chrome page can present animation between refreshes without renewing mount time', () => {
+    const grants = [];
+    const h = harness('', true, {holdPresentation: true, loaderExit: 'first_viewport'}, undefined, {
+        supports_return_repaint: () => true, submit_return_repaint: () => false,
+        begin_background_mounting: () => true, admission_can_continue: () => true,
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
+        service_background_mounts(ms) { grants.push(ms); h.elapse(ms); return true; },
+    });
+    h.controls.startDrain();
+    h.controls.enableInput();
+    h.pool.onAdmissionScroll(7, true);
+    h.pool.onPageMotion();
+    h.controls.refresh();
+    h.nextFrame();
+    h.elapse(350);
+    h.gpuReady(false);
+    h.controls.refresh();
+    h.nextFrame();
+    h.controls.refresh();
+    const before = h.publications(), served = grants.length;
+    assert.ok(served > 0);
+    assert.equal(h.chassis.wakes.length, 1);
+    h.gpuReady(true);
+    h.chassis.wakes[0].callback();
+    h.drain();
+    assert.equal(h.publications(), before + 1);
+    assert.equal(grants.length, served, 'publication and animation cannot consume another mount grant');
+    h.nextFrame();
+    h.controls.refresh();
+    assert.equal(h.publications(), before + 1, 'preserve the published pose through paint');
+});
+
 test('a queued article resize can only recover its own loader publication', () => {
     for (const scenario of ['same', 'changed', 'expired', 'input', 'blocked', 'embed', 'reveal']) {
         let attempts = 0, measures = 0;

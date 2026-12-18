@@ -14,7 +14,7 @@ const helpers = load('../src/utils/helpers.ts');
 
 // Only browser layout/snap resolution is simulated. Updates, snap configuration,
 // active-frame sampling, deduplication, and interrupt emission use production code.
-function harness({ios = false, delegated = false, x = 0, y = 125, max = 500, browser} = {}) {
+function harness({ios = false, delegated = false, x = 0, y = 125, max = 500, browser, pixelRatio} = {}) {
     const {NativeElementPool} = load('../src/classes/native-element-pool.ts', path =>
         path === '../utils/helpers' ? helpers : {isIOSWebKitBrowser: () => ios}, browser);
     const element = () => ({style: {}, dataset: {}});
@@ -30,6 +30,7 @@ function harness({ios = false, delegated = false, x = 0, y = 125, max = 500, bro
         lastSentPresentationScrollX: x, lastSentPresentationScrollY: y,
     };
     const resolve = (value, points) => {
+        if (pixelRatio) value = Math.round(value * pixelRatio) / pixelRatio;
         value = Math.max(0, Math.min(max, value));
         return points?.length ? points.reduce((best, point) =>
             Math.abs(point - value) < Math.abs(best - value) ? point : best) : value;
@@ -77,6 +78,114 @@ function harness({ios = false, delegated = false, x = 0, y = 125, max = 500, bro
     };
     return {pool, leaf, native, reads, writes, messages, state, update, sample, settle, userMove};
 }
+
+test('automatic rail motion follows refreshes between Pax samples without losing fractional steps', () => {
+    const h = harness({pixelRatio: 2, browser: {document: {hidden: false}}});
+    h.update({autoScrollVelocityX: 34.5});
+    const poses = new Set();
+    for (let frame = 0; frame <= 60; frame++) {
+        h.pool.advanceAutoScroll(frame * 1000 / 60);
+        poses.add(h.native.x);
+        if (frame % 3 === 0) h.sample();
+    }
+    assert.equal(poses.size, 61);
+    assert.equal(h.messages.at(-1).scroll_x, 34.5);
+});
+
+test('native motion wins, and resume, suspension and loop rebasing never catch up', () => {
+    const h = harness({x: 120, browser: {document: {hidden: false}}});
+    const step = t => h.pool.advanceAutoScroll(t);
+    h.update({autoScrollVelocityX: 40});
+    step(0);
+    step(25);
+    assert.equal(h.native.x, 121);
+    h.userMove(160, 125);
+    step(50);
+    h.userMove(175, 125);
+    for (let t = 75; t < 675; t += 25) step(t);
+    assert.equal(h.native.x, 175);
+    step(675);
+    assert.equal(h.native.x, 176);
+    h.update({contentOriginX: 100, scrollX: 76});
+    step(700);
+    step(725);
+    assert.equal(h.native.x, 77);
+    step(8000);
+    assert.equal(h.native.x, 77);
+    h.update({autoScrollVelocityX: 0});
+    step(8025);
+    assert.equal(h.native.x, 77);
+});
+
+test('contact and momentum outlive velocity changes, including an initially paused request', () => {
+    let now = 0;
+    const h = harness({x: 40, browser: {document: {}, performance: {now: () => now}}});
+    const step = t => { h.pool.advanceAutoScroll(now = t); h.sample(); };
+    h.update({autoScrollVelocityX: 0});
+    const touch = type => h.state.autoScrollX.input({type, changedTouches: [{}]});
+    touch('touchstart');
+    step(0);
+    assert.equal(h.messages[0].user_scrolling_x, true);
+    assert.equal(h.messages[0].scroll_revision_x, undefined);
+    h.update({autoScrollVelocityX: 40});
+    step(900);
+    step(925);
+    assert.equal(h.messages.length, 1);
+    touch('touchend');
+    h.update({autoScrollVelocityX: 0});
+    step(1300);
+    h.userMove(85, 125);
+    h.sample();
+    assert.equal(h.messages.at(-1).user_scrolling_x, true);
+    h.update({autoScrollVelocityX: -40});
+    step(1850);
+    step(1875);
+    assert.deepEqual(h.writes, []);
+    step(1900);
+    assert.equal(h.native.x, 84);
+    assert.equal(h.messages.at(-1).user_scrolling_x, false);
+});
+
+test('settlement is reported once without a position command when velocity stays zero', () => {
+    const h = harness({browser: {document: {}, performance: {now: () => 0}}});
+    h.update({autoScrollVelocityX: 0});
+    h.state.autoScrollX.input({type: 'wheel', deltaX: 15});
+    h.sample();
+    h.pool.advanceAutoScroll(600);
+    h.settle();
+    assert.deepEqual(h.messages.map(m => m.user_scrolling_x), [true, false]);
+    assert(h.messages.every(m => m.scroll_revision_x == null && m.scroll_revision_y == null));
+    assert.deepEqual(h.writes, []);
+});
+
+test('absent requests do no frame work; snapped and delegated scrollers retain native control', () => {
+    for (const mode of ['absent', 'snap', 'page']) {
+        const h = harness({delegated: mode === 'page', browser: {document: {}}});
+        if (mode !== 'absent') h.update({autoScrollVelocityX: 30});
+        if (mode === 'snap') h.update({snapPointsX: [0, 100]});
+        const reads = h.reads.x;
+        for (let t = 0; t <= 100; t += 20) h.pool.advanceAutoScroll(t);
+        assert.equal(h.reads.x, reads);
+        assert.deepEqual(h.writes, []);
+    }
+});
+
+test('cancelling a touch releases ownership and vertical wheel input does not reclaim it', () => {
+    let now = 0;
+    const h = harness({browser: {document: {}, performance: {now: () => now}}});
+    h.update({autoScrollVelocityX: 40});
+    const motion = h.state.autoScrollX;
+    motion.input({type: 'touchstart', changedTouches: [{}, {}]});
+    motion.input({type: 'touchend', changedTouches: [{}]});
+    h.pool.advanceAutoScroll(now = 800);
+    assert.equal(motion.userScrolling, true);
+    motion.input({type: 'touchcancel', changedTouches: [{}]});
+    h.pool.advanceAutoScroll(now = 1400);
+    motion.input({type: 'wheel', deltaY: 10});
+    h.pool.advanceAutoScroll(1425);
+    assert.equal(h.native.x, 1);
+    assert.equal(motion.userScrolling, false);
+});
 
 test('a late pair of origin rebases preserves the most recent content-space position', () => {
     const h = harness({x: 120, y: 0});

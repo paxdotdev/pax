@@ -1330,7 +1330,9 @@ function renderLoop (chassis: PaxChassisWeb, mount: Element) {
     }
     initializeChassis(chassis, mount);
     renderEpoch = (renderEpoch + 1) >>> 0;
-    admission?.frame(renderEpoch, Number(document.timeline.currentTime ?? performance.now()));
+    const now = Number(document.timeline.currentTime ?? performance.now());
+    admission?.frame(renderEpoch, now);
+    nativePool.advanceAutoScroll(now);
     runFrame(chassis, mount, true);
 
     if (chassis !== currentChassis || mount !== currentMount) {

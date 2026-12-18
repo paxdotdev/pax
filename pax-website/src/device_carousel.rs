@@ -1,0 +1,362 @@
+use crate::{showcase_device::ShowcaseDevice, site_theme::ReducedMotion, SiteTheme};
+use pax_kit::*;
+
+const DEVICES: usize = 7;
+const SLOT_MS: f64 = 3200.;
+
+#[pax]
+#[derive(PartialEq)]
+pub struct DevicePose {
+    pub x: f64,
+    pub y: f64,
+    pub zoom: f64,
+    pub width: f64,
+    pub height: f64,
+    pub pitch: f64,
+    pub yaw: f64,
+    pub roll: f64,
+    pub hinge: f64,
+    pub visible: bool,
+    pub front: bool,
+    pub mounted: bool,
+}
+
+fn ease(t: f64) -> f64 {
+    t * t * (3. - 2. * t)
+}
+
+// Autoplay and the static gallery share the same position in device slots.
+#[derive(Clone, Debug, Default)]
+struct Orbit {
+    phase: f64,
+}
+
+impl Orbit {
+    fn advance(&mut self, dt: f64, hovered: bool) {
+        let elapsed = if hovered { dt * 0.5 } else { dt };
+        self.phase = (self.phase + elapsed / SLOT_MS).rem_euclid(DEVICES as f64);
+    }
+
+    fn step(&mut self, direction: f64) {
+        self.phase = (self.phase.round() + direction).rem_euclid(DEVICES as f64);
+    }
+}
+
+// Delay both mounting and playback until the ring has room to enter.
+// A smaller return threshold keeps small scroll corrections from restarting it.
+fn show_ring(visible: f64, stage: f64, viewport: f64, showing: bool) -> bool {
+    let available = stage.min(viewport);
+    available > 0. && visible >= available * if showing { 0.32 } else { 0.45 }
+}
+
+// Signed distance in device pitches. Two pitches span the stage: at every
+// center crossing the previous and next devices straddle opposite edges.
+fn distance(slot: usize, phase: f64) -> f64 {
+    let lap = DEVICES as f64;
+    (slot as f64 - phase + lap / 2.).rem_euclid(lap) - lap / 2.
+}
+
+#[derive(Clone, Copy)]
+struct Device {
+    width: f64,
+    height: f64,
+    deck: bool,
+    spin: f64,
+    pitch: f64,
+    roll: f64,
+}
+
+// Show a little of the deck even when the screen faces the viewer squarely.
+const OPEN_HINGE_DEG: f64 = 74.;
+
+impl Device {
+    const fn new(size: (f64, f64), deck: bool, spin: f64, pitch: f64, roll: f64) -> Self {
+        Self {
+            width: size.0,
+            height: size.1,
+            deck,
+            spin,
+            pitch,
+            roll,
+        }
+    }
+
+    fn pose(self, d: f64, compact: bool, (w, h): (f64, f64), still: bool) -> DevicePose {
+        if d.abs() >= 1.65 || (still && d != 0.) {
+            return DevicePose::default();
+        }
+        // The whole device coasts horizontally, even while the display is
+        // squared up. Stagger the two edge-on moments at a handoff.
+        let lead = if d > 0. { 0.25 } else { 0.15 };
+        let turn = ease(((d.abs() - lead) / 0.54).clamp(0., 1.));
+        let drift = (d.abs() - lead - 0.27).max(0.);
+        let yaw = self.spin * d.signum() * (180. * turn + 36. * drift * drift);
+        let bank = d.signum() * (turn * 2.1).sin();
+        let front = turn < 0.5;
+        let recede = ease(((d.abs() - 0.12) / 0.7).clamp(0., 1.));
+        let width = if compact {
+            0.76 - 0.40 * recede
+        } else {
+            0.48 - 0.10 * recede
+        };
+        let deck = if self.deck {
+            self.height * OPEN_HINGE_DEG.to_radians().cos()
+        } else {
+            0.
+        };
+        let height = self.height + deck;
+        let fit = (w * width / self.width).min(h * (0.79 - 0.19 * recede) / height);
+        let open = 1. - ease((turn / 0.57).min(1.));
+        DevicePose {
+            width: self.width,
+            height: self.height,
+            x: 50. + 50. * d,
+            y: 54. + 0.18 * self.roll * bank - 50. * deck * fit * open / h,
+            zoom: 100. * fit,
+            pitch: self.pitch * (turn * 2.7).sin(),
+            yaw,
+            roll: self.roll * bank,
+            hinge: 180. - (180. - OPEN_HINGE_DEG) * open,
+            visible: true,
+            front,
+            // Warm only the incoming display. Never keep a hidden decoder
+            // around the rest of the lap.
+            mounted: front || (d > 0. && d < 0.72),
+        }
+    }
+}
+
+const TABLET: Device = Device::new((1072., 816.), false, 1., -22., 17.);
+const PHONE: Device = Device::new((416., 870.), false, -1., 28., -26.);
+const NOTEBOOK: Device = Device::new((836., 486.), true, 1., -29., -14.);
+const BOARD_TABLET: Device = Device::new((TABLET.width, TABLET.height), false, -1., 22., 19.);
+// XPS: a 1152 × 720 desktop (16:10), plus a 20-unit bezel on each edge.
+const LAPTOP: Device = Device::new((1192., 760.), true, 1., -24., 16.);
+const LINUX: Device = Device::new((1012., 652.), true, -1., -25., 21.);
+const ANDROID: Device = Device::new((412., 910.), false, 1., 32., -21.);
+
+#[pax]
+#[file("device_carousel.pax")]
+pub struct DeviceCarousel {
+    pub light_mode: Property<bool>,
+    pub compact: Property<bool>,
+    pub active: Property<bool>,
+    pub animate: Property<bool>,
+    pub arrival: Property<f64>,
+    pub playing: Property<bool>,
+    pub tablet: Property<DevicePose>,
+    pub calculator: Property<DevicePose>,
+    pub notebook: Property<DevicePose>,
+    pub board: Property<DevicePose>,
+    pub laptop: Property<DevicePose>,
+    pub redo: Property<DevicePose>,
+    pub quilt: Property<DevicePose>,
+    #[pax(rust)]
+    orbit: Orbit,
+    #[pax(rust)]
+    last: f64,
+    #[pax(rust)]
+    hovered: bool,
+    #[pax(rust)]
+    near: bool,
+    #[pax(rust)]
+    entrance: f64,
+}
+
+impl DeviceCarousel {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        let web = ctx.platform.is_web();
+        let reduced = ctx
+            .with_store(|motion: &mut ReducedMotion| motion.0.clone())
+            .unwrap_or_else(|_| LocalProperty::new(false));
+        let deps = [reduced.untyped()];
+        self.animate.replace_with(LocalProperty::computed(
+            move || web && !reduced.get(),
+            &deps,
+        ));
+    }
+
+    pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        let sample = event.current;
+        self.near = show_ring(
+            sample.viewport_intersection.map_or(0., |r| r.height()),
+            sample.bounds.height(),
+            ctx.viewport.get().height,
+            self.near,
+        );
+        if !sample.is_in_viewport() {
+            self.withdraw();
+        }
+    }
+
+    fn withdraw(&mut self) {
+        self.active.set_if_neq(false);
+        self.playing.set_if_neq(false);
+        self.hovered = false;
+        self.entrance = 0.;
+        self.arrival.set_if_neq(0.);
+    }
+
+    pub fn update(&mut self, ctx: &NodeContext) {
+        let now = ctx.elapsed_time_millis() as f64;
+        let dt = (now - self.last).clamp(0., 120.);
+        self.last = now;
+        if !self.near && !self.active.get() {
+            return;
+        }
+        let still = !self.animate.get();
+        self.entrance = if still {
+            if self.near {
+                1.
+            } else {
+                0.
+            }
+        } else if self.near {
+            (self.entrance + dt / 700.).min(1.)
+        } else {
+            (self.entrance - dt / 420.).max(0.)
+        };
+        if self.entrance == 0. {
+            self.withdraw();
+            return;
+        }
+        self.arrival.set_if_neq(ease(self.entrance));
+        if !still && self.entrance == 1. {
+            self.orbit.advance(dt, self.hovered);
+        }
+        let compact = self.compact.get();
+        let (width, height) = ctx.bounds_self.get();
+        let stage = (width, height);
+        if width <= 0. || height <= 0. {
+            return;
+        }
+        if still {
+            self.orbit.step(0.);
+        }
+        let place = |slot, device: Device| {
+            device.pose(distance(slot, self.orbit.phase), compact, stage, still)
+        };
+        self.playing.set_if_neq(!still && self.near);
+        self.tablet.set_if_neq(place(0, TABLET));
+        self.calculator.set_if_neq(place(1, PHONE));
+        self.notebook.set_if_neq(place(2, NOTEBOOK));
+        self.board.set_if_neq(place(3, BOARD_TABLET));
+        self.laptop.set_if_neq(place(4, LAPTOP));
+        self.redo.set_if_neq(place(5, ANDROID));
+        self.quilt.set_if_neq(place(6, LINUX));
+        self.active.set_if_neq(true);
+    }
+
+    pub fn slow(&mut self, _: &NodeContext, _: Event<MouseOver>) {
+        self.hovered = true;
+    }
+
+    pub fn resume(&mut self, _: &NodeContext, _: Event<MouseOut>) {
+        self.hovered = false;
+    }
+
+    pub fn previous(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.orbit.step(-1.);
+    }
+
+    pub fn next(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        self.orbit.step(1.);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ring_waits_for_room_and_does_not_restart_at_the_entry_threshold() {
+        for (stage, viewport) in [(684., 900.), (398., 844.), (500., 320.)] {
+            let extent = f64::min(stage, viewport);
+            let show = |fraction, showing| show_ring(extent * fraction, stage, viewport, showing);
+            assert!(!show(0.44, false));
+            assert!(show(0.45, false));
+            assert!(show(0.33, true));
+            assert!(!show(0.31, true));
+        }
+    }
+
+    #[test]
+    fn constant_speed_across_the_seam_and_half_speed_on_hover() {
+        let mut orbit = Orbit::default();
+        for i in 1..=4 * (DEVICES + 1) {
+            orbit.advance(SLOT_MS / 4., false);
+            assert_eq!(orbit.phase, (i % (4 * DEVICES)) as f64 / 4.);
+        }
+        orbit.advance(SLOT_MS, true);
+        assert_eq!(orbit.phase, 1.5);
+    }
+
+    #[test]
+    fn static_ring_can_visit_every_device_in_either_direction() {
+        let mut orbit = Orbit::default();
+        for slot in 1..=DEVICES {
+            orbit.step(1.);
+            assert_eq!(distance(slot % DEVICES, orbit.phase), 0.);
+        }
+        orbit.step(-1.);
+        assert_eq!(distance(DEVICES - 1, orbit.phase), 0.);
+    }
+
+    #[test]
+    fn handoff_stays_within_two_players_and_one_front_screen() {
+        let devices = [
+            TABLET,
+            PHONE,
+            NOTEBOOK,
+            BOARD_TABLET,
+            LAPTOP,
+            ANDROID,
+            LINUX,
+        ];
+        for (compact, stage) in [(true, (390., 398.)), (false, (1440., 684.))] {
+            for tick in 0..=100 * DEVICES {
+                let at = tick as f64 / 100.;
+                let mut screens = 0;
+                let mut players = 0;
+                let mut bodies = 0;
+                for (slot, device) in devices.iter().enumerate() {
+                    let d = distance(slot, at);
+                    let p = device.pose(d, compact, stage, false);
+                    if !p.visible {
+                        continue;
+                    }
+                    bodies += 1;
+                    screens += usize::from(p.front);
+                    players += usize::from(p.mounted);
+                    assert_eq!(p.x, 50. + 50. * d);
+                    if p.front {
+                        assert!(p.mounted && p.yaw.abs() < 90.);
+                    }
+                    if d == 0. {
+                        assert!(p.front);
+                        assert_eq!((p.pitch, p.yaw, p.roll), (0., 0., 0.));
+                        assert_eq!(p.hinge, OPEN_HINGE_DEG);
+                        assert!(p.width * p.zoom < 100. * stage.0);
+                    }
+                    if d.abs() == 1. {
+                        assert!(!p.mounted && !p.front);
+                        assert_eq!(p.hinge, 180.);
+                    }
+                }
+                assert!(screens <= 1 && (1..=2).contains(&players));
+                assert!((3..=4).contains(&bodies));
+            }
+        }
+    }
+
+    #[test]
+    fn only_the_standalone_route_mounts_paxflix() {
+        let ring = include_str!("device_carousel.pax");
+        assert!(!ring.contains("<Paxflix "));
+        assert!(ring.contains("route=\"/paxflix/\""));
+        let demo = include_str!("paxflix_page.pax");
+        assert!(demo.contains("<Paxflix "));
+        assert!(!demo.contains("shelf_limit"));
+        assert!(demo.contains("window_cards={@target.web && @target.iphone}"));
+    }
+}

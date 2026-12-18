@@ -15,10 +15,32 @@ pub struct Example {}
 pub struct InvitationTag {}
 
 #[pax]
+#[file("room.pax")]
+pub struct Room {
+    pub side: Property<f64>,
+}
+
+impl Room {
+    pub fn mount(&mut self, ctx: &NodeContext) {
+        let bounds = ctx.bounds_self.clone();
+        let deps = [bounds.untyped()];
+        self.side.replace_with(LocalProperty::computed(
+            move || {
+                let (width, height) = bounds.get();
+                // At an 8° viewing angle, the floor must extend far enough
+                // in depth to cover the bottom corners of the viewport.
+                3.0 * width.max(height)
+            },
+            &deps,
+        ));
+    }
+}
+
+#[pax]
 pub struct CubeFace {
     pub side: CuboidSide,
     pub label: String,
-    pub label_opacity: f64,
+    pub opacity: f64,
 }
 
 /// A floating counter with a click-driven roll.
@@ -105,10 +127,10 @@ impl IncrementCube {
         self.rotation_y.set_if_neq(angles[1].rem_euclid(360.0));
         self.rotation_z.set_if_neq(angles[2].rem_euclid(360.0));
         let facing = motion::facing(angles);
-        // Keep native labels mounted for input capture, but omit rear-facing ink.
+        // The cube is opaque. Hide the entire rear face without unmounting captured input.
         self.faces.update(|faces| {
             for (face, z) in faces.iter_mut().zip(facing) {
-                face.label_opacity = if z > 0.001 { 1.0 } else { 0.0 };
+                face.opacity = if z > f64::EPSILON { 1.0 } else { 0.0 };
             }
         });
     }
@@ -128,7 +150,7 @@ impl IncrementCube {
             .map(|(side, number)| CubeFace {
                 side,
                 label: number.map(|n| n.to_string()).unwrap_or_default(),
-                label_opacity: 1.0,
+                opacity: 1.0,
             })
             .collect(),
         );
@@ -253,6 +275,7 @@ pub fn sources() -> Vec<ExampleSource> {
         ),
         ("lib.rs", "rust", include_str!("lib.rs")),
         ("motion.rs", "rust", include_str!("motion.rs")),
+        ("room.pax", "pax", include_str!("room.pax")),
         ("input.rs", "rust", include_str!("input.rs")),
         ("lib.pax", "pax", include_str!("lib.pax")),
         ("Cargo.toml", "toml", include_str!("../Cargo.toml")),

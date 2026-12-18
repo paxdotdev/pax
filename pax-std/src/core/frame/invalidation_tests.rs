@@ -321,6 +321,7 @@ fn web_gpu_scroll_preserves_a_clean_owned_canvas_and_pending_redraws() {
                 presentation_scroll_y: Some(180.),
                 scroll_revision_x: Some(0),
                 scroll_revision_y: Some(1),
+                user_scrolling_x: None,
             },
         ),
     );

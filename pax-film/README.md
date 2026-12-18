@@ -2,6 +2,8 @@
 
 This Pax project renders a silent 16:9 film. The Web preview and capture use the same templates, camera and 60 fps timeline. Use a WebGPU-capable browser for the library light, Sateen and Radiance.
 
+The film and the website’s `/art/` example share the [Art scene](art/src/art.pax). Its frame input drives both the pen and the watercolor wash. Keeping it in a separate crate lets the website render the scene without packaging the film’s device recordings.
+
 ## Scrollable app
 
 [pax.dev/apps/rust](https://pax.dev/apps/rust) opens in scroll mode with the opening mark already visible at frame 84. Scroll up to see the flag unfurl. In portrait the app adds a chapter label and a **Sideways** button for a larger view without changing the device orientation. Turning the device preserves the scroll position. **Explore Pax** stays available throughout, and the large **Visit pax.dev** on the last screen also leads to the main site.
@@ -66,7 +68,7 @@ Any seek mismatch fails verification. For a diagnostic clip, set `PAX_REVIEW=1` 
 
 The four background screens are silent 30 fps H.264 recordings with a keyframe every five frames. The computer shows the Art chapter starting at frame 60. The phones show Calculator and the Redo card flip, and the wide display shows the LED Oscilloscope. The device frames, camera and foreground Paxflix tablet stay live. Each `NativeVideo` seeks to the device scene's local frame divided by 60, in seconds. Capture waits for those seeks. In a browser a quick scroll can skip intermediate frames as the decoder catches up. The four clips unmount at frame 222.
 
-To refresh these assets, run the following with a local preview and an empty output directory. Review the clips before replacing the existing MP4s and posters. The homepage uses the same files through `pax-website/assets/devices`.
+To refresh these assets, run the following with a local preview and an empty output directory. Review the clips before replacing the existing MP4s and posters. The homepage [shares the posters and uses playback-optimized copies of the clips](../pax-website/README.md#paxflix-showcase). Refresh those copies too when changing the recordings.
 
 ```sh
 source ~/.zshrc
@@ -100,9 +102,10 @@ In Compose, the dots exchange places over “animations” before “modular,”
 The masks and extrusions use fixed outlines. To regenerate them on macOS, activate the two FF Real faces and the macOS fonts named in `trace.swift`. Run from the checkout root and compare the output before replacing artwork. The kinetic animation depends on the contour order of the letters.
 
 ```sh
-for title in art studio kinetic; do
+for path in pax-film/art/src/art_type.path pax-film/src/{studio,kinetic}_type.path; do
+    title=$(basename "$path" _type.path)
     swift pax-film/trace.swift "$title" > "/tmp/${title}_type.path" &&
-        cmp "pax-film/src/${title}_type.path" "/tmp/${title}_type.path"
+        cmp "$path" "/tmp/${title}_type.path"
 done
 ```
 

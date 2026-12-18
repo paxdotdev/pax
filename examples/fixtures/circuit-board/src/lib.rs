@@ -1,10 +1,11 @@
 use pax_kit::*;
 
-mod circuit_board;
-mod circuit_logo;
-mod circuit_package;
-mod circuit_pin;
-use circuit_board::CircuitBoard;
+// Host cartridges refer to the board and its child components by module path.
+pub mod circuit_board;
+pub mod circuit_logo;
+pub mod circuit_package;
+pub mod circuit_pin;
+pub use circuit_board::CircuitBoard;
 
 pax_kit::runnable! { root: crate::Example }
 

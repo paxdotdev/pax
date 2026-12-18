@@ -247,7 +247,14 @@ and scroll handlers receive the latest observed position on the next
 application frame. Intermediate observations may coalesce; the final position
 is delivered when scrolling stops.
 
-For an auto-scrolling rail, pause the timer on wheel or touch input across
+Writing a bound offset in `@pre_render` advances it at the application's
+frame rate, which can be lower than the display's refresh rate. The Pax
+website's feature gallery uses an internal web host for continuous motion.
+The gallery sets the desired speed to zero on hover; the host yields to
+native gestures and momentum even when a speed is requested. The public
+`Scroller` takes positions, not a velocity.
+
+If you drive offsets with a timer, pause it on wheel or touch input across
 the whole viewport, including gaps between items. Keep it paused while
 the bound offset changes, then resume from that offset after a quiet interval.
 On the WebGPU presentation path, a new gesture supersedes an older
@@ -1054,6 +1061,11 @@ native updates, and hit geometry together, then gives the browser a chance to
 paint that frame before replacing it. Once all visible tiles have pixels, Pax
 can redraw smaller layers first to finish more work in one turn. This leaves
 first-paint priority, stacking order, and hit testing unchanged.
+
+With `loader_exit = "first_viewport"` on desktop Chrome, WebGPU animations
+can also publish between refreshes after scrolling stops, while offscreen
+content is still mounting. Pax pauses these retries if input is pending or
+mounting needs a turn to catch up.
 
 An offscreen tile can use the time left in a rendering slice after it
 initializes, provided visible work has been checked first.

@@ -1,0 +1,17 @@
+if @gpu {
+    <Button x=50% y={100% - 12px} anchor_y=100% width=108px height=40px corner_radius=20
+        color=rgb(42,41,45) hover_color=rgb(59,58,62) @button_click=self.replay
+        style={font:"Helvetica" font_size:14px fill:WHITE align_horizontal:TextAlignHorizontal::Center align_vertical:TextAlignVertical::Center}>Replay</Button>
+    <Group width=100% height={100% - 64px}>
+        <Frame x=50% y=50% width=1920px height=1080px scale={(self.zoom)%}>
+            <Art width=100% height=100% frame={self.frame}/>
+        </Frame>
+    </Group>
+} else {
+    <NativeVideo width=100% height=100% url="assets/devices/art.mp4" poster="assets/devices/art.jpg"
+        fit=ImageFit::Fit muted=true controls=true/>
+}
+<Rectangle width=100% height=100% fill=BLACK/>
+@settings {
+    @mount: mount
+}

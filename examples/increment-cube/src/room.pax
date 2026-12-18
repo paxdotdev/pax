@@ -1,0 +1,23 @@
+<Frame width=100% height=100%>
+    // Look down into the open box, pivoting about its far bottom corner.
+    <Group x=50% y=50% width=0px height=0px rotate_x=-8deg z={(-2 * self.side)px}>
+        <Group width=0px height=0px rotate_y=45deg>
+            <Cuboid width={(self.side)px} height={(self.side)px} depth={(self.side)px}
+                anchor_x=100% anchor_y=100% z={(self.side / 2)px} fill=[]>
+                <CuboidFace side=CuboidSide::Back width=100% height=100%>
+                    <Rectangle width=100% height=100% fill=rgb(237, 232, 217)/>
+                </CuboidFace>
+                <CuboidFace side=CuboidSide::Right width=100% height=100%>
+                    <Rectangle width=100% height=100% fill=rgb(242, 238, 224)/>
+                </CuboidFace>
+                <CuboidFace side=CuboidSide::Bottom width=100% height=100%>
+                    <Rectangle width=100% height=100% fill=rgb(249, 246, 234)/>
+                </CuboidFace>
+            </Cuboid>
+        </Group>
+    </Group>
+</Frame>
+
+@settings {
+    @mount: mount
+}

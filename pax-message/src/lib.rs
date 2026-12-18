@@ -329,9 +329,12 @@ pub struct ScrollerPositionInterruptArgs {
     pub presentation_scroll_y: Option<f64>,
     /// A stamped axis updates its bound property. Unstamped axes in the same
     /// observation describe the physical pose only. Hosts without revision
-    /// support send both fields absent and report both axes.
+    /// support omit revisions and ownership and report both axes.
     pub scroll_revision_x: Option<u32>,
     pub scroll_revision_y: Option<u32>,
+    /// Manual input or momentum owns the horizontal offset. A host can
+    /// report an ownership change without acknowledging either position.
+    pub user_scrolling_x: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1168,6 +1171,9 @@ pub struct ScrollerPatch {
     /// Internal web-host pane origin. Apply together with authored scroll commands.
     pub content_origin_x: Option<f64>,
     pub content_origin_y: Option<f64>,
+    /// Internal web-host motion in CSS pixels per second. Zero stops the clock.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_scroll_velocity_x: Option<f64>,
     pub id: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_frame: Option<Option<u32>>,

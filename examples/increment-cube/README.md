@@ -33,8 +33,9 @@ pax-cli run --path examples/increment-cube --target web
 cargo run -p increment-cube  # native macOS
 ```
 
-`src/increment.pax` draws a room with two rectangles for walls and a path for
-the floor. The cube and its shadow share a stage that scales to fit the room.
+`src/room.pax` paints the inside of a hollow `Cuboid`. The back, right and
+bottom faces meet at the center of the view. In `src/increment.pax`, the cube
+and its shadow share a stage that scales to fit the room.
 A single four-second sine wave, `lift`, moves the cube up and down. As the
 cube approaches the floor, the shadow contracts and its center darkens from
 30% to 50% opacity. The rim stays transparent.
@@ -47,9 +48,10 @@ With `3d` and `shaders` enabled on WGPU, each `CuboidFace` has an opaque
 steel backing, so all six sides skip the offscreen capture of their opaque
 rectangles. Fine horizontal grain stays attached to each face as it turns,
 and host lights cast an elongated reflection along the grain. The native
-labels use dark ink. Rear labels
-remain mounted but transparent, so they do not obscure the current number or
-interrupt a captured poke. CPU rendering uses the same invitation, count, and
+labels use dark ink. Because the cube is opaque, each rear-facing
+`CuboidFace` hides both its label and its steel finish. The labels stay
+mounted so a turn doesn't interrupt a captured poke.
+CPU rendering uses the same invitation, count, and
 press/release feedback on a flat silver face without the 3D roll or reflections.
 
 All authored source is available through `increment_cube::sources()`.

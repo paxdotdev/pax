@@ -1,9 +1,8 @@
 # Paxflix device previews
 
-The compact homepage tablet uses `tablet.jpg` or `tablet-light.jpg` from
-the canonical `examples/paxflix` app. Wider layouts embed the live app.
-The other devices now use [screen recordings](../../README.md#paxflix-showcase).
-The former laptop and phone captures are retained here for reference.
+These earlier stills are retained for reference. The homepage now uses
+[theme-specific recordings and matching posters](../../README.md#paxflix-showcase)
+on desktop and mobile. The commands below refresh only the archival stills.
 
 The native captures were made on 2026-10-14 from
 checkout `9be02e878` (the website/startup work did not change Paxflix source).
@@ -52,7 +51,6 @@ xcrun simctl status_bar DEVICE_UUID clear
 ```
 
 Inspect both captures before replacing the assets. Preserve their proportions.
-The compact tablet uses `NativeImage` with `ImageFit::Paint` to trim the small
-aspect-ratio difference inside its bezel. To refresh the dark tablet image, run the
+To refresh the dark tablet image, run the
 website, open `/paxflix/`, use an approximately 1024×871 CSS-pixel viewport,
 wait for artwork to load, and crop off the 52px route header.

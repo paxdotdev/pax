@@ -57,6 +57,47 @@ test('a held submission lends bounded time across refreshes and settlement repay
     assert.equal(grants.length, 4, 'work after frame entry cannot roll its own deadline forward');
 });
 
+test('a settled page can retry for one animation tick between mount grants', () => {
+    const module = {exports: {}};
+    let now = 0, pending = false;
+    const sharedWorkBudget = {remaining: 4, run: (n, work) => work(n)};
+    vm.runInNewContext(transformSync(source, {loader: 'ts', format: 'cjs'}).code, {
+        module, exports: module.exports, require: () => ({sharedWorkBudget}),
+        performance: {now: () => now}, document: {hidden: false}, window: new EventTarget(),
+        navigator: {scheduling: {isInputPending: () => pending}}, AbortController,
+    });
+    const chassis = {
+        prepare_background_mounting() {}, begin_background_mounting: () => true,
+        supports_scroll_work_extension: () => true, supports_return_repaint: () => true,
+        submit_return_repaint: () => false, has_pending_properties: () => false,
+        service_background_mounts: () => true,
+    };
+    const root = Object.assign(new EventTarget(), {ownerDocument: new EventTarget()});
+    const a = new module.exports.BackgroundAdmission(chassis, root, () => {});
+    a.begin();
+    a.enableInput();
+    a.observedScroll(1, true);
+    a.observePageMotion();
+    now = 350;
+    a.frame(1, now);
+    assert.equal(a.canRetrySubmission, false, 'no grant yet');
+    a.beforeTick();
+    assert.equal(a.canRetrySubmission, true);
+    pending = true;
+    assert.equal(a.canRetrySubmission, false, 'input wins');
+    pending = false;
+    sharedWorkBudget.remaining = 0;
+    a.frame(2, now);
+    a.beforeTick();
+    assert.equal(a.canRetrySubmission, true);
+    a.beforeTick();
+    assert.equal(a.canRetrySubmission, false, 'wait for another grant');
+    sharedWorkBudget.remaining = 4;
+    a.frame(3, now);
+    a.beforeTick();
+    assert.equal(a.canRetrySubmission, true);
+});
+
 test('a repeated completed submission lends idle time once without needing a scroll', () => {
     const module = {exports: {}}, grants = [];
     let pendingInput = false, legal = true, now = 0;

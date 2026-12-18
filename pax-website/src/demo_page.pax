@@ -1,0 +1,34 @@
+<ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+<DynamicIslandSpacer inset=bind:self.safe_top/>
+<DynamicIslandSpacer edge=SafeAreaEdge::Bottom inset=bind:self.safe_bottom/>
+<DynamicIslandSpacer edge=SafeAreaEdge::Left inset=bind:self.safe_left/>
+<DynamicIslandSpacer edge=SafeAreaEdge::Right inset=bind:self.safe_right/>
+<Group x={(self.safe_left)px} y={(self.safe_top)px}
+    width={100% - (self.safe_left + self.safe_right)px} height={100% - (self.safe_top + self.safe_bottom)px}>
+    ///@reader.ignore
+    <SourceSheet width=100% height=100% title={self.source_title} sources={self.sources}
+        open=bind:self.source_expanded selected_source=bind:self.selected_source
+        light_mode={self.light_mode} mounted_count=bind:self.source_sheets_mounted/>
+    if self.source_expanded || self.source_sheets_mounted > 0 {
+        <EventBlocker width=100% height=100%/>
+    }
+    <ExampleHost class="site_source_tab" width=100% height=100%
+        title={self.source_title} sources={self.sources} drawer_open=bind:self.source_open
+        show_expand=true expanded=bind:self.source_expanded selected_source=bind:self.selected_source
+        show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
+        // Keep View Source beside the title and clear of app controls like the Paxflix profile.
+        <Link x=12px y=19px width=104px height=44px url="/" target=Target::Current>
+            <Text class="editorial_link" width=100% height=100% text="← BACK TO PAX"/>
+        </Link>
+        <Text x=50% y=13px width={100% - 232px} height=56px text={self.title} wrap=true
+            style={font: {family: "Manrope", url: "/assets/fonts/Manrope.ttf"}, font_size: 11px,
+                fill: {SiteTheme::muted(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center,
+                align_multiline: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center}/>
+        <Frame y=76px width=100% height={100% - 76px}>
+            slot()
+        </Frame>
+    </ExampleHost>
+</Group>
+<Rectangle width=100% height=100% fill={paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}/>
+
+@settings { @mount: mount }

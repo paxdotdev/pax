@@ -81,6 +81,10 @@ pub struct ExampleHost {
     pub source_light_mode: Property<bool>,
     /// Show the built-in palette switch (default true). Hide when the app owns the theme.
     pub show_theme_toggle: Property<bool>,
+    /// Show a fixed expand button (default false). The owner presents the full-screen viewer.
+    pub show_expand: Property<bool>,
+    /// The expand button sets this to true. Bind to the owner's full-screen open state.
+    pub expanded: Property<bool>,
     /// Light drawer chrome, file tabs and edge handle. Independent of the code palette; default false.
     pub chrome_light_mode: Property<bool>,
     /// Light the source tab contour with scoped direct lights (GPU, shaders feature). Defaults to false.
@@ -125,6 +129,8 @@ impl Default for ExampleHost {
             drawer_width: Property::new(Size::Pixels(DESKTOP_DRAWER_WIDTH_PX.into())),
             source_light_mode: Property::new(true),
             show_theme_toggle: Property::new(true),
+            show_expand: Property::new(false),
+            expanded: Property::new(false),
             chrome_light_mode: Property::new(false),
             source_tab_rim: Property::new(false),
             source_tab_cloud_density: Property::new(None),
@@ -353,6 +359,9 @@ impl ExampleHost {
         else {
             return;
         };
+        if compact_drawer && !self._compact_drawer.get() && self.inline_source_viewer.get() {
+            self.expanded.set_if_neq(false);
+        }
         self._compact_drawer.set_if_neq(compact_drawer);
         self._drawer_width_px.set_if_neq(next_width);
     }
@@ -390,7 +399,7 @@ fn preview_layout_step(
 #[has_helpers]
 #[custom(Default)]
 pub struct ExampleSourceViewer {
-    /// Wrapping title beside the controls; its measured height positions the source tabs.
+    /// Title occupying two file widths at the start of the horizontal tab strip.
     pub title: Property<String>,
     /// Source files offered by this viewer.
     pub sources: Property<Vec<ExampleSource>>,
@@ -402,6 +411,10 @@ pub struct ExampleSourceViewer {
     pub source_light_mode: Property<bool>,
     /// Show the built-in palette switch (default true). Hide when the app owns the theme.
     pub show_theme_toggle: Property<bool>,
+    /// Show a fixed expand button (default false). The owner presents the full-screen viewer.
+    pub show_expand: Property<bool>,
+    /// The expand button sets this to true. Bind to the owner's full-screen open state.
+    pub expanded: Property<bool>,
     /// Light drawer chrome, file tabs and edge handle. Independent of the code palette; default false.
     pub chrome_light_mode: Property<bool>,
     /// Light the source tab contour with scoped direct lights (GPU, shaders feature). Defaults to false.
@@ -415,7 +428,8 @@ pub struct ExampleSourceViewer {
     /// Show the page-edge close tab (default true). Set false when the caller
     /// already supplies a persistent `ExampleSourceToggle`, as `ExampleHost` does.
     pub show_close_tab: Property<bool>,
-    pub _title_height: Property<f64>,
+    pub _tab_width: Property<f64>,
+    pub _tab_scroll_x: Property<f64>,
     pub _active_source_markup: Property<String>,
     // Scroll belongs to the displayed file, not the source-tab strip.
     pub _code_scroll_x: Property<f64>,
@@ -431,13 +445,16 @@ impl Default for ExampleSourceViewer {
             open: Property::default(),
             source_light_mode: Property::new(true),
             show_theme_toggle: Property::new(true),
+            show_expand: Property::new(false),
+            expanded: Property::new(false),
             chrome_light_mode: Property::new(false),
             source_tab_rim: Property::new(false),
             source_tab_cloud_density: Property::new(None),
             source_tab_pool_density: Property::new(None),
             source_tab_fill: Property::new(None),
             show_close_tab: Property::new(true),
-            _title_height: Property::default(),
+            _tab_width: Property::new(190.),
+            _tab_scroll_x: Property::new(0.),
             _active_source_markup: Property::default(),
             _code_scroll_x: Property::default(),
             _code_scroll_y: Property::default(),
@@ -468,19 +485,31 @@ impl ExampleSourceViewer {
             ));
     }
 
-    pub fn measure_title(&mut self, ctx: &NodeContext) {
-        let Some(node) = ctx.expanded_node.upgrade() else {
-            return;
+    pub fn measure_strip(&mut self, ctx: &NodeContext) {
+        let bounds = ctx.bounds_self.clone();
+        let selected = self.selected_source.local();
+        let width = self._tab_width.local();
+        let scroll = self._tab_scroll_x.local();
+        // Reveal a restored selection on expansion or resize, but leave manual scrolling alone.
+        let deps = [bounds.untyped(), selected.untyped()];
+        let reveal = move || {
+            let viewport = bounds.get().0;
+            if viewport <= 0. {
+                return;
+            }
+            // Two title slots, one file, and the next file's icon.
+            let tab = ((viewport - 36.) / 3.).clamp(80., 190.);
+            width.set_if_neq(tab);
+            let left = (selected.get() as f64 + 2.) * tab;
+            let offset = scroll.get().min(left).max(left + tab - viewport);
+            scroll.set_if_neq(offset);
         };
-        let measured =
-            pax_runtime::node_interface::NodeInterface::from(node).measured_size_property();
-        let deps = [measured.untyped()];
-        // Use intrinsic text measurement, not provisional parent bounds, so
-        // wrapping and late font loads reflow the panel without a size cycle.
-        self._title_height.replace_with(LocalProperty::computed(
-            move || measured.get().map_or(0.0, |(_, height)| height.ceil()),
-            &deps,
-        ));
+        reveal();
+        ctx.subscribe(&deps, reveal);
+    }
+
+    pub fn expand(&mut self, _ctx: &NodeContext, _event: Event<ButtonClick>) {
+        self.expanded.set(true);
     }
 
     pub fn close(&mut self, _ctx: &NodeContext, _event: Event<ButtonClick>) {
@@ -1006,24 +1035,81 @@ mod tests {
     }
 }
 
-// Internal source tab used by `ExampleHost`.
+#[pax]
+#[engine_import_path("pax_engine")]
+#[file("reference/example_source_icon.pax")]
+pub struct ExampleSourceIcon {
+    pub language: Property<String>,
+    pub bright: Property<bool>,
+    pub light_mode: Property<bool>,
+}
+
 #[pax]
 #[engine_import_path("pax_engine")]
 #[file("reference/example_host_source_tab.pax")]
 pub struct ExampleHostSourceTab {
     pub chrome_light_mode: Property<bool>,
-    // Source represented by this tab.
-    pub source: Property<ExampleSource>,
-    // Source index represented by this tab.
+    pub label: Property<String>,
+    pub language: Property<String>,
+    pub is_title: Property<bool>,
     pub index: Property<usize>,
-    // Two-way bound to the owning ExampleHost's selected_source.
     pub selected: Property<usize>,
+    pub _overflow: Property<f64>,
+    pub _progress: Property<f64>,
+    pub _reading: Property<bool>,
+    pub _touch: Property<bool>,
 }
 
 impl ExampleHostSourceTab {
-    // Updates the parent ExampleHost's selected source.
-    pub fn select_source(&mut self, _ctx: &NodeContext, _event: Event<Click>) {
-        self.selected.set(self.index.get());
+    pub fn measure(&mut self, ctx: &NodeContext) {
+        let Some(node) = ctx.expanded_node.upgrade() else {
+            return;
+        };
+        let measured = pax_runtime::node_interface::NodeInterface::from(node).measured_size_property();
+        let clip = ctx.bounds_parent.clone();
+        let deps = [measured.untyped(), clip.untyped()];
+        self._overflow.replace_with(LocalProperty::computed(
+            move || measured.get().map_or(0., |(w, _)| (w - clip.get().0).max(0.)),
+            &deps,
+        ));
+    }
+
+    pub fn hover(&mut self, _: &NodeContext, _: Event<MouseMove>) {
+        self._touch.set_if_neq(false);
+        self.marquee(true);
+    }
+
+    pub fn leave(&mut self, _: &NodeContext, _: Event<MouseOut>) {
+        self.marquee(false);
+    }
+
+    pub fn touch(&mut self, _: &NodeContext, _: Event<pax_engine::api::TouchStart>) {
+        self._touch.set(true);
+    }
+
+    pub fn select_source(&mut self, _: &NodeContext, _: Event<Click>) {
+        if !self.is_title.get() {
+            self.selected.set(self.index.get());
+        }
+        if self._touch.get() {
+            self.marquee(!self._reading.get());
+        }
+    }
+
+    fn marquee(&self, reading: bool) {
+        if self._reading.get() == reading || (reading && self._overflow.get() <= 0.) {
+            return;
+        }
+        self._reading.set(reading);
+        let progress = self._progress.local();
+        progress.cancel_transitions();
+        let remaining = (self._overflow.get() + 18.) * (1. - progress.get());
+        let (target, ms, curve) = if reading {
+            (1., (remaining * 24.).max(250.), EasingCurve::Linear)
+        } else {
+            (0., 160., EasingCurve::OutQuad)
+        };
+        progress.ease_to(target, Duration::Milliseconds(ms.into()), curve);
     }
 }
 

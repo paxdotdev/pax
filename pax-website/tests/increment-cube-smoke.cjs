@@ -5,13 +5,29 @@ const {chromium, devices} = require('playwright');
 
 async function scrollToCube(page, prompt, animated) {
     const {height} = page.viewportSize();
-    const tab = page.locator('.native-leaf').filter({hasText: /^increment\.pax$/});
+    // The intrinsic filename width is fractional; offsetWidth rounds to whole pixels.
+    const tab = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: /^increment\.pax$/});
     await page.mouse.move(3, height * 0.75);
+    if (animated) {
+        // Stop with the top of the resting book still below the fold.
+        // The turn must finish without another scroll, even on stacked pages.
+        const intro = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: /^With this simple/});
+        const bottom = () => intro.evaluate(e => e.getBoundingClientRect().bottom);
+        const stop = Math.round(height * 0.94);
+        await page.mouse.wheel(0, Math.round(await bottom()) - stop);
+        await page.waitForFunction(e => {
+            const r = e.getBoundingClientRect();
+            return r.width > 0 && Math.abs(r.width - e.offsetWidth) <= 0.5
+                && Math.abs(r.height - e.offsetHeight) < 0.01;
+        }, await tab.elementHandle(), {timeout: 8000});
+        assert(Math.abs(await bottom() - stop) < 2, 'the page stayed still during the turn');
+        assert.equal(await page.locator('video').count(), 0, 'the ring stays unloaded during the turn');
+    }
     for (let step = 0; step < 40; step++) {
         const box = (await prompt.count()) ? await prompt.boundingBox() : null;
         const readable = await tab.evaluateAll(tabs => tabs.some(tab => {
             const r = tab.getBoundingClientRect();
-            return r.width > 0 && Math.abs(r.width - tab.offsetWidth) < 0.01
+            return r.width > 0 && Math.abs(r.width - tab.offsetWidth) <= 0.5
                 && Math.abs(r.height - tab.offsetHeight) < 0.01
                 && r.top >= 0 && r.bottom + 75 < innerHeight;
         }));
@@ -44,7 +60,7 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 document.querySelector('[data-pax-loading="active"]')
                 || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
                 renderer, {timeout: 120000});
-            const prompt = page.locator('.native-leaf').filter({hasText: mobile ? /^Tap Me$/ : /^Click Me$/});
+            const prompt = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: mobile ? /^Tap Me$/ : /^Click Me$/});
             const box = await scrollToCube(page, prompt, renderer === 'gpu');
             assert(box && box.width > 0 && box.height > 0);
             const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -54,7 +70,7 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 // Sample after the one-second roll, not as the label crosses center in flight.
                 await page.waitForTimeout(1200);
                 await page.waitForFunction(([expected, x, y]) =>
-                    Array.from(document.querySelectorAll('.native-leaf')).some(node => {
+                    Array.from(document.querySelectorAll('.native-leaf:not(.scroller-container)')).some(node => {
                         if (node.textContent.trim() !== String(expected)) return false;
                         for (let el = node; el; el = el.parentElement) {
                             if (Number(getComputedStyle(el).opacity) === 0) return false;
@@ -74,15 +90,22 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 }));
                 assert.equal(visiblePrompt, false);
             }
-            await verifyBookSource(page, renderer);
+            await verifyBookSource(page, renderer, {x, y});
         } finally {
             await browser.close();
         }
     });
 }
 
-async function verifyBookSource(page, renderer) {
+async function verifyBookSource(page, renderer, cube) {
+    await page.locator('.native-leaf').filter({hasText: /^room\.pax$/}).waitFor({state: 'attached'});
+    const scene = page.locator('pre[data-pax-code-markup="example-host"]').filter({hasText: '<Group id=stage'});
+    assert.match(await scene.textContent(), /<Room /);
     const tab = page.locator('.native-leaf').filter({hasText: /^lib\.rs$/});
+    await tab.scrollIntoViewIfNeeded();
+    // A native horizontal scroll moves the label before Pax receives the
+    // scroll event and updates the canvas hit target under it.
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
     const tabBox = await tab.boundingBox();
     await page.mouse.click(tabBox.x + tabBox.width / 2, tabBox.y + tabBox.height / 2);
     const code = page.locator('.native-leaf').filter({hasText: /^use pax_kit::\*;[\s\S]*pub struct IncrementCube/}).last();
@@ -126,7 +149,8 @@ async function verifyBookSource(page, renderer) {
     assert.equal(await pageOffset(), homeY);
     if (renderer === 'cpu') return;
 
-    await page.mouse.move(3, page.viewportSize().height / 2);
+    // The cube's independent drawing surface must pass wheel input to the book.
+    await page.mouse.move(cube.x, cube.y);
     // The open book belongs to the document. Its paper and native controls
     // should travel the same distance as the surrounding copy after landing.
     const button = page.getByRole('button', {name: 'Expand source', exact: true});
@@ -135,6 +159,7 @@ async function verifyBookSource(page, renderer) {
     await page.waitForFunction(({e, homeY}) => e.scrollTop + window.scrollY === homeY + 64, {e: outer, homeY});
     await page.waitForFunction(({e, y}) => Math.abs(e.getBoundingClientRect().y - y) < 1,
         {e: await button.elementHandle(), y: before.y - 64});
+    await page.mouse.move(3, page.viewportSize().height / 2);
     await page.mouse.wheel(0, -(homeY + 64));
     await page.waitForFunction(e => e.scrollTop + window.scrollY === 0, outer);
     await page.waitForFunction(e => {

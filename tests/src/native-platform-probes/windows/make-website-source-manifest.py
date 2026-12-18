@@ -92,6 +92,7 @@ if authored_order != [section[1] for section in sections]:
 inventory = []
 provenance = {source, template, root / "pax-std/src/reference/example_host.pax",
               root / "pax-std/src/reference/example_host.rs",
+              root / "pax-std/src/reference/example_host_source_tab.pax",
               root / "pax-std/src/reference/example_source_viewer.pax",
               root / "pax-std/src/reference/example_source_toggle.pax"}
 for key, field, anchor, anchor_source, start, end, count in sections:
@@ -119,9 +120,12 @@ viewer = (root / "pax-std/src/reference/example_source_viewer.pax").read_text()
 toggle = (root / "pax-std/src/reference/example_source_toggle.pax").read_text()
 if '<Button ' not in toggle or '{self.open ? "×" : "VIEW SOURCE"}' not in toggle:
     raise ValueError("Canonical native source-toggle contract changed")
-if not re.search(r'<Scroller x=0px y=\{\(Math::max\(34, self\._title_height\) \+ 40\)px\} width=100% height=48px', viewer):
+if ('<Frame x=8px height=47px' not in viewer
+        or '<Scroller width=100% height=60px scroll_height=48px' not in viewer
+        or '<ExampleHostSourceTab is_title=true' not in viewer
+        or 'y=8px width={(self._tab_width)px} height=32px' not in viewer):
     raise ValueError("Canonical source tab viewport geometry changed")
-if 'height=36px source={source}' not in viewer or '<Scroller y=12px width=100% height={100% - 12px}' not in viewer or '(Math::max(34, self._title_height) + 76)px' not in viewer:
+if not re.search(r'<Group y=48px width=100% height=\{100% - 48px\}>\s*<Scroller width=100% height=100%', viewer):
     raise ValueError("Canonical source code viewport geometry changed")
 
 # Keep the existing source-array format stable for existing source-readback
@@ -131,7 +135,7 @@ section_manifest = {
     "schemaVersion": 1,
     "expectedSourceOccurrences": len(rows),
     "sourceViewer": {"toggleName": "VIEW SOURCE", "toggleControlType": "Button",
-                     "closeName": "×", "tabViewportHeight": 48, "tabHeight": 36},
+                     "closeName": "×", "tabViewportHeight": 60, "tabHeight": 32},
     "sourceManifestSha256": hashlib.sha256(source_bytes).hexdigest(),
     "sourceProvenance": [
         {"path": str(path.relative_to(root)), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}

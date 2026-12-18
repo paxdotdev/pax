@@ -60,7 +60,8 @@ async function takePositionSample(rail) {
 }
 
 test('automatic motion keeps its pace without yielding to its own scroll updates', async () => {
-    const browser = await chromium.launch({channel: 'chrome'});
+    // Emulating DPR alone can leave scrollLeft quantized to whole CSS pixels.
+    const browser = await chromium.launch({channel: 'chrome', args: ['--force-device-scale-factor=2']});
     try {
         const page = await browser.newPage({viewport: {width: 1800, height: 1040}, deviceScaleFactor: 2});
         await page.goto(process.env.PAX_SITE_URL);
@@ -68,25 +69,32 @@ test('automatic motion keeps its pace without yielding to its own scroll updates
         await page.mouse.move(5, 80);
         const start = await rail.evaluate(e => e.scrollLeft);
         await page.waitForFunction(({rail, start}) => rail.scrollLeft > start + 2, {rail, start});
-        const {speed, longestHold} = await rail.evaluate(async e => {
+        const {speed, longestHold, moves, possible} = await rail.evaluate(async e => {
             const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
             const begin = await frame();
             const x = e.scrollLeft;
             let lastX = x, longestHold = 0;
             let now = begin, lastMove = begin;
+            // Count refreshes where a 2x host can show a new position.
+            const pixel = t => Math.round((t - begin) * 34.5 * 2 / 1000);
+            let moves = 0, possible = 0;
             while (now - begin < 5000) {
+                const previous = now;
                 now = await frame();
+                if (pixel(now) !== pixel(previous)) possible++;
                 if (e.scrollLeft !== lastX) {
+                    moves++;
                     lastX = e.scrollLeft;
                     lastMove = now;
                 }
                 longestHold = Math.max(longestHold, now - lastMove);
             }
-            return {speed: (lastX - x) * 1000 / (now - begin), longestHold};
+            return {speed: (lastX - x) * 1000 / (now - begin), longestHold, moves, possible};
         });
         // Allow for frame scheduling and pixel rounding, but not the 600ms gesture timeout.
         assert(longestHold < 400, `stationary for ${longestHold}ms without input`);
         assert(Math.abs(speed - 34.5) < 2, `automatic speed: ${speed}px/s`);
+        assert(moves >= possible * 0.9, `only ${moves} changes over ${possible} available refreshes`);
     } finally { await browser.close(); }
 });
 
@@ -166,8 +174,11 @@ test('horizontal touch swipes can start in empty gallery gutters', async () => {
         const y = await rail.evaluate(e => e.getBoundingClientRect().top + 7);
         await observePositionWrites(rail, 'touchstart');
         for (const [x, sign] of [[335, -1], [85, 1]]) {
-            const before = await rail.evaluate(e => e.scrollLeft);
             await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+            // A stationary finger is still a gesture, even after the quiet interval.
+            const before = await rail.evaluate(e => e.scrollLeft);
+            await page.waitForTimeout(750);
+            assert.equal(await rail.evaluate(e => e.scrollLeft), before);
             for (let i = 1; i <= 12; i++) {
                 await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: x + sign * i * 16, y}]});
                 await page.waitForTimeout(22);
@@ -236,7 +247,7 @@ const scenes = [
     ['Touch Capture', /^Mixer\s*\//, 'event-handling-rust.html'],
     ['Custom Cursors', /^Map\s*\//, 'api/pax-runtime-api/cursor.html'],
     ['Declarative Routing', null, 'routing.html'],
-    ['Hosted Fonts', null, 'text-fonts-images.html#font-values'],
+    ['Custom Fonts', null, 'text-fonts-images.html#font-values'],
     ['Mixed Units', null, 'data-binding-expressions.html#literals'],
     ['Breakout Layout', null, 'layout-responsiveness.html#layout-role'],
     ['SVG Ejection', null, 'drawing-styling.html#bring-in-an-svg'],
@@ -245,6 +256,7 @@ const scenes = [
     ['History-Aware Links', null, 'routing.html#routes-and-history'],
     ['Subscriptions & Effects', null, 'state-properties.html#subscriptions-and-effects'],
     ['Local Docs & Examples', null, 'developer-workflow.html#read-docs-and-example-source-locally'],
+    ['Project Metadata', null, 'targets-build-deploy.html#project-metadata'],
 ];
 
 // Measure from the card title: the media frame's center is 136px above it,
@@ -407,7 +419,7 @@ for (const [width, renderer, theme, motion] of [
                     await page.waitForTimeout(700);
                     assert.equal(await input.inputValue(), 'Miso Jr.');
                     assert.equal(context.pages().length, 1, 'editing does not open docs');
-                    const footerLabel = text(page, /^SPATIAL TRANSFORMS\s*→$/);
+                    const footerLabel = text(page, /^SPATIAL TRANSFORMS DOCS\s*→$/);
                     let footer = await footerLabel.boundingBox();
                     const bottom = page.viewportSize().height - 24;
                     for (let i = 0; i < 3 && footer.y + footer.height > bottom; i++) {

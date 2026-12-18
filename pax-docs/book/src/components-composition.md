@@ -285,6 +285,11 @@ property when their selections should stay synchronized. Choosing a different
 source resets its scroll position; changing theme or reselecting the current
 tab preserves it.
 
+The title takes two tab widths in the same horizontal strip as the files.
+Hover over a clipped label or tap it to read through to the end. Move the
+pointer away or tap again to return to the start. The file icon uses
+`ExampleSource.language` (`pax`, `rust` or `rs`, otherwise a document).
+
 Set `drawer_width=50%` for an even split, or use a pixel width (430px by default).
 Dragging the divider saves a pixel width for that mounted host. The layout
 keeps at least 280px for code and 320px for the preview; below 600px, the inline
@@ -352,6 +357,13 @@ light theme. The viewer blocks pointer input behind it but does not trap
 keyboard focus. Keep fixed navigation below it or hide it while source is open.
 See the [ExampleHost reference](api/pax-std/reference/example_host.md) for its
 presentation options.
+
+To offer both a drawer and a full-screen reader, keep the inline drawer
+enabled and replace `inline_source_viewer=false drawer_open=bind:self.source_open`
+in the example above with `show_expand=true expanded=bind:self.source_open`.
+The fixed chevron button sets `expanded`; the parent still mounts the viewer
+above the Scroller. Closing that viewer leaves the drawer open. The button
+is hidden when the inline drawer already fills the host below 600px.
 
 State used only inside one card can stay there. Shared state usually belongs
 in the cards' common owner. A [named action](#component-actions) lets that owner

@@ -13,12 +13,18 @@ async function inspectPaper(data) {
     image.close();
     const pixels = ctx.getImageData(0, 0, width, height).data;
     const at = (x, y, rgb) => rgb.every((v, i) => Math.abs(pixels[(y * width + x) * 4 + i] - v) < 5);
-    // The selected white tab and the idle gray tab are 36px tall.
-    // Locate their shared bottom edge from the image itself.
-    const tabs = row => [12, 30, 70, 142].every(x => at(x, row, [255, 255, 255])
-        && at(x + 160, row, [38, 38, 38]));
-    for (let y = 109; y < height - 24; y++) {
-        if (!tabs(y) || !tabs(y - 3) || !tabs(y - 30) || tabs(y + 2)) continue;
+    // Locate the moving 48px toolbar independently of the paper we're testing.
+    // The active pill is 32px high. Sample above and below its icon and text;
+    // its width and x position vary with the available space in the strip.
+    const gutter = row => [16, 64, 144, 230, 320, 380].every(x => at(x, row, [24, 24, 24]));
+    for (let top = 0; top < height - 72; top++) {
+        if (!gutter(top + 4) || !gutter(top + 44)) continue;
+        let active = 0;
+        for (let x = 16; x < width - 40; x += 4) {
+            if (at(x, top + 12, [42, 42, 42]) && at(x, top + 36, [42, 42, 42])) active++;
+        }
+        if (active < 14) continue;
+        const y = top + 48;
         // Sample the empty margin outside the glyphs, including across
         // horizontal tile edges. Both margins should be Solarized base03.
         let misses = 0;
@@ -47,8 +53,11 @@ test('View Source keeps opaque paper under the code as the phone sheet opens', a
         });
         await client.send('Page.startScreencast', {format: 'png', maxWidth: 440, maxHeight: 796});
         await page.getByRole('button', {name: 'VIEW SOURCE', exact: true}).first().tap();
-        await page.waitForFunction(() => [...document.querySelectorAll('.native-leaf')].some(el =>
-            el.textContent === 'Build user interfaces' && Math.abs(el.getBoundingClientRect().top - 24) < 1));
+        await page.waitForFunction(() => {
+            const labels = [...document.querySelectorAll('.native-leaf:not(.scroller-container)')];
+            return ['Build user interfaces', 'hero_section.pax'].every(text =>
+                labels.some(el => el.textContent === text && Math.abs(el.getBoundingClientRect().top - 8) < 1));
+        });
         await page.waitForTimeout(300);
         await client.send('Page.stopScreencast');
         const samples = [];
@@ -56,9 +65,11 @@ test('View Source keeps opaque paper under the code as the phone sheet opens', a
             const sample = await page.evaluate(inspectPaper, data);
             if (sample) samples.push(sample);
         }
-        assert.ok(samples.some(s => s.y > 120), 'inconclusive capture, missing the moving sheet');
-        assert.ok(samples.some(s => s.y <= 111), 'missing the settled sheet');
+        assert.ok(samples.some(s => s.y > 60), 'inconclusive capture, missing the moving sheet');
+        assert.ok(samples.some(s => s.y <= 49), 'missing the settled sheet');
         assert.deepEqual(samples.filter(s => s.misses), []);
+        await page.getByRole('button', {name: '×', exact: true}).first().tap();
+        await page.locator('.native-leaf').filter({hasText: /^Build user interfaces$/}).waitFor({state: 'detached'});
     } finally {
         await browser.close();
     }

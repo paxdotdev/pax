@@ -7,7 +7,6 @@ pub struct OpeningStory {
     pub hero_span: f64,
     pub authoring_span: f64,
     pub runtime_span: f64,
-    pub runtime_progress: f64,
     pub gallery_offset: f64,
 }
 
@@ -33,7 +32,7 @@ impl OpeningStory {
             runtime.max(400.0)
         } else {
             crate::runtime_section::pending_section_height(viewport.0, height)
-        }.max(editorial_floor);
+        };
         let scroll = scroll.max(0.0);
         Self {
             hero_span,
@@ -41,33 +40,8 @@ impl OpeningStory {
             runtime_span,
             // Keep travelling past the title until the watercolor clears the rail.
             gallery_offset: scroll - (hero_span + authoring_span + runtime_span),
-            runtime_progress: section_progress(
-                scroll,
-                height,
-                hero_span + authoring_span,
-                runtime_span,
-            ),
         }
     }
-}
-
-// The chapter starts with its top 90% down the viewport and ends with
-// its bottom 30% down. Both directions use the same viewport coordinates.
-fn chapter_travel(viewport_height: f64, height: f64) -> (f64, f64) {
-    let viewport = viewport_height.max(1.);
-    (0.90 * viewport, height.max(1.) + 0.60 * viewport)
-}
-
-/// Map a chapter's approach and departure to a local 0–100 timeline.
-pub fn section_progress(scroll: f64, viewport_height: f64, top: f64, height: f64) -> f64 {
-    let (entry, distance) = chapter_travel(viewport_height, height);
-    ((scroll.max(0.) - top + entry) / distance).clamp(0., 1.) * 100.
-}
-
-/// Recover the viewport Y of the chapter's top during its active timeline.
-pub(crate) fn section_top(progress: f64, viewport_height: f64, height: f64) -> f64 {
-    let (entry, distance) = chapter_travel(viewport_height, height);
-    entry - progress * 0.01 * distance
 }
 
 // Follow the clock only while catching up, so a settled page stays idle.
@@ -76,18 +50,6 @@ pub(crate) fn follow_scroll(
     target: LocalProperty<f64>,
     animate: LocalProperty<bool>,
     name: &str,
-) -> LocalProperty<f64> {
-    follow_reveal(clock, target, animate, name, 1.)
-}
-
-// A heading can cross the viewport faster than a complete drawing. Bound
-// how far it can trail on entry, retaining the full ease on the way back.
-pub(crate) fn follow_reveal(
-    clock: LocalProperty<u64>,
-    target: LocalProperty<f64>,
-    animate: LocalProperty<bool>,
-    name: &str,
-    max_lag: f64,
 ) -> LocalProperty<f64> {
     let smoother = RefCell::new(ScrollPlayhead::new(target.get()));
     LocalProperty::computed_with_optional_inputs_and_cutoff(
@@ -106,14 +68,7 @@ pub(crate) fn follow_reveal(
                 return next;
             }
             follow_clock(true);
-            let now = clock.get();
-            let mut position = smoother.sample(now, next);
-            if next - position > max_lag {
-                // Restart the ease here so a reversal cannot replay the
-                // skipped strokes or jump back to the earlier position.
-                *smoother = ScrollPlayhead::new(next - max_lag);
-                position = smoother.sample(now, next);
-            }
+            let position = smoother.sample(clock.get(), next);
             if smoother.is_settled_at(next) {
                 follow_clock(false);
             }
@@ -125,7 +80,7 @@ pub(crate) fn follow_reveal(
 }
 
 const SCROLL_EASE_MS: u64 = 90;
-pub(crate) const FULL_TRAVEL_MS: u64 = 400;
+pub(crate) const FULL_TRAVEL_MS: u64 = 600;
 const MAX_STEP_MS: u64 = 50;
 
 struct ScrollPlayhead {
@@ -193,47 +148,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn quick_reveal_keeps_ordinary_easing_and_reverses_from_the_visible_ink() {
-        let clock = LocalProperty::new(0_u64);
-        let target = LocalProperty::new(0.);
-        let animate = LocalProperty::new(true);
-        let reveal = follow_reveal(
-            clock.clone(),
-            target.clone(),
-            animate.clone(),
-            "heading",
-            0.2,
-        );
-        let ordinary = follow_scroll(clock.clone(), target.clone(), animate.clone(), "ordinary");
-        for i in 0..10 {
-            clock.set(i * 16);
-            target.set(i as f64 * 0.01);
-            assert_eq!(reveal.get(), ordinary.get());
-        }
-        target.set(1.);
-        assert_eq!(reveal.get(), 0.8);
-        target.set(0.);
-        assert_eq!(reveal.get(), 0.8);
-        let mut previous = reveal.get();
-        for i in 10..42 {
-            clock.set(i * 16);
-            assert!(reveal.get() <= previous);
-            previous = reveal.get();
-        }
-        assert_eq!(previous, 0.);
-        target.set(1.);
-        assert_eq!(reveal.get(), 0.8);
-        for i in 42..56 {
-            clock.set(i * 16);
-            assert!(reveal.get() >= 0.8);
-        }
-        assert_eq!(reveal.get(), 1.);
-        animate.set(false);
-        target.set(0.);
-        assert_eq!(reveal.get(), 1.);
-    }
-
-    #[test]
     fn scroll_playback_wakes_on_a_jump_and_reduced_motion_finishes_immediately() {
         let clock = LocalProperty::new(0_u64);
         let target = LocalProperty::new(0.);
@@ -244,17 +158,17 @@ mod tests {
             clock.set(time);
             target.set(end);
             assert_eq!(position.get(), start);
-            for elapsed in (25..400).step_by(25) {
+            for elapsed in (30..FULL_TRAVEL_MS).step_by(30) {
                 clock.set(time + elapsed);
                 let travel = (position.get() - start).abs();
-                assert!(travel <= elapsed as f64 / 400. + 1e-12);
-                if elapsed == 200 {
+                assert!(travel <= elapsed as f64 / FULL_TRAVEL_MS as f64 + 1e-12);
+                if elapsed == FULL_TRAVEL_MS / 2 {
                     assert!(travel > 0.25);
                 }
             }
-            clock.set(time + 400);
+            clock.set(time + FULL_TRAVEL_MS);
             assert_ne!(position.get(), end);
-            clock.set(time + 490);
+            clock.set(time + FULL_TRAVEL_MS + SCROLL_EASE_MS);
             assert_eq!(position.get(), end);
         }
         animate.set(false);
@@ -303,16 +217,16 @@ mod tests {
     }
 
     #[test]
-    fn fast_scroll_gives_full_travel_at_least_four_hundred_ms_in_either_direction() {
+    fn fast_scroll_gives_full_travel_at_least_six_hundred_ms_in_either_direction() {
         for (start, end) in [(0., 1.), (1., 0.)] {
             let mut playhead = ScrollPlayhead::new(start);
-            for now in (0..400).step_by(10) {
+            for now in (0..600).step_by(10) {
                 let position = playhead.sample(now, end);
-                assert!((position - start).abs() <= now as f64 / 400. + 1e-12);
+                assert!((position - start).abs() <= now as f64 / 600. + 1e-12);
                 assert_ne!(position, end);
             }
-            assert_ne!(playhead.sample(400, end), end);
-            assert_eq!(playhead.sample(490, end), end);
+            assert_ne!(playhead.sample(600, end), end);
+            assert_eq!(playhead.sample(690, end), end);
             assert!(playhead.is_settled_at(end));
         }
     }
@@ -322,11 +236,12 @@ mod tests {
         let mut playhead = ScrollPlayhead::new(0.);
         assert_eq!(playhead.sample(1000, 1.), 0.);
         playhead.sample(2000, 1.);
-        assert_eq!(playhead.target, 0.125);
+        let frame = MAX_STEP_MS as f64 / FULL_TRAVEL_MS as f64;
+        assert_eq!(playhead.target, frame);
         playhead.sample(2010, 0.);
-        assert!(playhead.target < 0.125);
+        assert!(playhead.target < frame);
         for t in (2020..=2200).step_by(10) {
-            assert!(playhead.sample(t, 0.) <= 0.125);
+            assert!(playhead.sample(t, 0.) <= frame);
         }
         assert!(playhead.is_settled_at(0.));
         assert_eq!(playhead.sample(3000, 1.), 0.);
@@ -341,12 +256,7 @@ mod tests {
             assert_eq!(scene.hero_span, base.hero_span);
             assert_eq!(scene.authoring_span, base.authoring_span);
             assert_eq!(scene.runtime_span, base.runtime_span);
-            assert!((0.0..=100.0).contains(&scene.runtime_progress));
         }
-        let arrival = OpeningStory::sample(420.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
-        assert_eq!(arrival.runtime_progress, 0.0);
-        let arrival = OpeningStory::sample(1600.0, (1280.0, 720.0), 800.0, 1000.0, 1400.0);
-        assert!(arrival.runtime_progress > 0.0 && arrival.runtime_progress < 50.0);
     }
 
     #[test]
@@ -365,10 +275,14 @@ mod tests {
         let span = |width, measured| {
             OpeningStory::sample(0., (width, 600.), 600., 640., measured).runtime_span
         };
-        assert_eq!(span(1100., 0.), 900.);
-        assert_eq!(span(390., 0.), 900.);
-        assert_eq!(span(1100., 613.), 900.);
-        assert_eq!(span(1100., 1336.), 1336., "wrapped content can exceed the floor");
+        assert_eq!(span(1100., 0.), 856.);
+        assert_eq!(span(390., 0.), 797.8);
+        assert_eq!(span(1100., 613.), 613.);
+        assert_eq!(
+            span(1100., 1336.),
+            1336.,
+            "wrapped content can exceed the floor"
+        );
     }
 
     #[test]
@@ -376,28 +290,15 @@ mod tests {
         let scene = OpeningStory::sample(0.0, (1280.0, 1600.0), 800.0, 1000.0, 1400.0);
         assert_eq!(scene.hero_span, 1600.0);
         assert_eq!(scene.authoring_span, 1000.0);
-        assert_eq!(scene.runtime_span, 2400.0);
+        assert_eq!(scene.runtime_span, 1400.0);
     }
 
     #[test]
-    fn paxflix_clock_tracks_the_language_sections_reflow() {
+    fn runtime_span_is_independent_of_language_section_reflow() {
         let before = OpeningStory::sample(2300.0, (1280.0, 720.0), 800.0, 1500.0, 1400.0);
         let after = OpeningStory::sample(2700.0, (1280.0, 720.0), 800.0, 1900.0, 1400.0);
-        assert_eq!(before.runtime_progress, after.runtime_progress);
         assert_eq!(before.runtime_span, after.runtime_span);
         let minimum = OpeningStory::sample(0.0, (390.0, 844.0), 800.0, 0.0, 1400.0);
         assert_eq!(minimum.authoring_span, 1266.0);
-    }
-
-    #[test]
-    fn later_chapters_have_independent_clamped_reversible_clocks() {
-        let sample = |y| section_progress(y, 800.0, 2000.0, 1200.0);
-        assert_eq!(sample(0.0), 0.0);
-        assert_eq!(sample(4000.0), 100.0);
-        let midway = sample(2100.0);
-        assert!((35.0..65.0).contains(&midway));
-        assert!(sample(1800.0) < midway);
-        assert_eq!(sample(2100.0), midway);
-        assert!(section_progress(0.0, 0.0, 0.0, 0.0).is_finite());
     }
 }

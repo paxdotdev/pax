@@ -1,30 +1,4 @@
-<ImportSettings>
-    <SiteTheme light_mode={self.light_mode} />
-</ImportSettings>
-<DynamicIslandSpacer inset=bind:self.safe_top/>
-<DynamicIslandSpacer edge=SafeAreaEdge::Bottom inset=bind:self.safe_bottom/>
-<DynamicIslandSpacer edge=SafeAreaEdge::Left inset=bind:self.safe_left/>
-<DynamicIslandSpacer edge=SafeAreaEdge::Right inset=bind:self.safe_right/>
-<Group x={(self.safe_left)px} y={(self.safe_top)px}
-    width={100% - (self.safe_left + self.safe_right)px} height={100% - (self.safe_top + self.safe_bottom)px}>
-    <Link x=16px y=8px width=140px height=36px url="/" target=Target::Current>
-        <Text width=100% height=100% selectable=false style={
-            font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"}
-            font_size: 12px
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-        }>← BACK TO PAX</Text>
-    </Link>
-    <Text x={100% - 16px} anchor_x=100% y=8px width=140px height=36px style={
-        font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"}
-        font_size: 12px
-        fill: {SiteTheme::muted(self.light_mode)}
-        align_horizontal: TextAlignHorizontal::Right
-        align_vertical: TextAlignVertical::Center
-    }>PAXFLIX / LIVE</Text>
-    <Frame y=52px width=100% height={100% - 52px}>
-        <Paxflix light_mode=bind:self.light_mode width=100% height=100% embedded=true
-            disable_card_entrances=true window_cards={@target.web && @target.iphone} inherit_pointer_light=true/>
-    </Frame>
-</Group>
-<Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
+<DemoPage demo=Demo::Paxflix title="PAXFLIX / LIVE" light_mode={self.light_mode}>
+    <Paxflix light_mode=bind:self.light_mode width=100% height=100% embedded=true
+        disable_card_entrances=true window_cards={@target.web && @target.iphone} inherit_pointer_light=true/>
+</DemoPage>

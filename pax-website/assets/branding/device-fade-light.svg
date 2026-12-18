@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="wing">
+      <stop offset="0" stop-color="white"/>
+      <stop offset=".35" stop-color="white" stop-opacity=".72"/>
+      <stop offset=".75" stop-color="white" stop-opacity=".16"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="ends" x2="0" y2="1">
+      <stop offset="0" stop-color="white" stop-opacity="0"/>
+      <stop offset=".12" stop-color="white"/>
+      <stop offset=".88" stop-color="white"/>
+      <stop offset="1" stop-color="white" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="taper">
+      <rect width="256" height="256" fill="url(#ends)"/>
+    </mask>
+  </defs>
+  <rect width="256" height="256" fill="url(#wing)" mask="url(#taper)"/>
+</svg>

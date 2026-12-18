@@ -12,11 +12,17 @@ extern crate self as pax_website;
 mod web_heap;
 
 #[cfg(feature = "app")]
+use circuit_board::CircuitBoard;
+#[cfg(feature = "app")]
+use living_quilt::Example as LivingQuilt;
+#[cfg(feature = "app")]
 use pax_kit::math::Point2;
 use pax_kit::*;
 
 #[cfg(feature = "app")]
 pub mod acrostic;
+#[cfg(feature = "app")]
+pub mod art_study;
 #[cfg(feature = "app")]
 mod ai_prompt;
 #[cfg(feature = "app")]
@@ -69,7 +75,13 @@ pub mod nav_logo;
 #[cfg(feature = "app")]
 pub mod open_source_section;
 #[cfg(feature = "app")]
-pub mod paxflix_showcase;
+pub mod device_carousel;
+#[cfg(feature = "app")]
+mod example_sources;
+#[cfg(feature = "app")]
+pub mod showcase_device;
+#[cfg(feature = "app")]
+pub mod redo;
 #[cfg(feature = "app")]
 pub mod resource_section;
 #[cfg(feature = "app")]
@@ -93,6 +105,8 @@ pub use wave_action::WaveAction;
 
 #[cfg(feature = "app")]
 pub use acrostic::{Acrostic, AcrosticGlyph, AcrosticRow, RowJourney};
+#[cfg(feature = "app")]
+pub use art_study::ArtStudy;
 #[cfg(feature = "app")]
 pub use authoring_section::AuthoringSection;
 #[cfg(feature = "app")]
@@ -129,13 +143,15 @@ pub use nav_logo::NavLogo;
 #[cfg(feature = "app")]
 pub use open_source_section::OpenSourceSection;
 #[cfg(feature = "app")]
-pub use paxflix_showcase::PaxflixShowcase;
+pub use device_carousel::DeviceCarousel;
 #[cfg(feature = "app")]
 pub use resource_section::ResourceSection;
 #[cfg(feature = "app")]
 pub use rotating_headline::{NativePigment, RotatingHeadline};
 #[cfg(feature = "app")]
-pub use route_pages::{CalculatorPage, NotFoundPage, PaxflixPage, PlaygroundPage};
+pub use redo::Redo;
+#[cfg(feature = "app")]
+pub use route_pages::{CalculatorPage, Demo, DemoPage, NotFoundPage, PaxflixPage, PlaygroundPage};
 #[cfg(feature = "app")]
 pub use runtime_section::RuntimeSection;
 #[cfg(feature = "app")]

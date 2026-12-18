@@ -8,6 +8,42 @@ import re
 import time
 
 
+def source_viewer(added):
+    """Identify the two native scrollers and file labels before hovering the strip."""
+    scrollers = [n for n in added if n["kind"] == "Scroller"]
+    strip, = [n for n in scrollers if abs(n["bounds"][3] - 60) < 2]
+    x, y, _, _ = strip["bounds"]
+    # The 48px header clips the native scroll track. The code starts below
+    # that header, not below the taller native scroll surface.
+    code, = [n for n in scrollers if abs(n["bounds"][0] - (x - 8)) < 2
+             and abs(n["bounds"][1] - (y + 48)) < 2]
+    labels = sorted((n for n in added if n["kind"] == "Text" and n.get("text")
+                     and abs(n["bounds"][1] - (y + 8)) < 2 and abs(n["bounds"][3] - 32) < 2),
+                    key=lambda n: n["bounds"][0])
+    if len(labels) < 2:
+        raise RuntimeError("Source drawer is missing its title or file tabs")
+    return strip, code, labels[1:]
+
+
+def reveal_source_tab(strip, index, wheel_at):
+    # Target the stationary cell, not the label that can scroll on hover.
+    # The title fills two slots before the first file (ExampleSourceViewer).
+    for _ in range(90):
+        x, y, width, _ = strip["bounds"]
+        cell = min(190, max(88, width / 3.2))
+        center = x + (index + 2.5) * cell - strip.get("scrollX", 0)
+        if x + 5 < center < x + width - 5:
+            return center, y + 24
+        state = wheel_at(strip["bounds"], 7 if center > x + width / 2 else 6)
+        strip = next(n for n in state["nodes"] if n["id"] == strip["id"])
+    raise RuntimeError(f"Could not reveal source tab {index}")
+
+
+def source_tab_selected(node):
+    rgba = tuple(round(c * 255) for c in node.get("textStyle", {}).get("fill", []))
+    return rgba in ((255, 255, 255, 255), (23, 23, 24, 255))
+
+
 class WebsiteInteractions:
     def __init__(self, *, state, wait, fresh, xdo, pointer_owner, key,
                  save, screenshot, window, outer_id, clipboard, source_sections=None):
@@ -520,42 +556,21 @@ class WebsiteInteractions:
             time.sleep(.5)
             value = self.fresh()
             added = [n for n in self.nodes(value) if n["id"] not in old_ids]
-            strips = [n for n in added if n["kind"] == "Scroller" and abs(n["bounds"][3] - 48) < 2]
-            if len(strips) != 1:
-                raise RuntimeError(f"Expected one newly mounted source tab strip, got {len(strips)}")
-            strip_id = strips[0]["id"]
-            bx, by, bw, bh = strips[0]["bounds"]
-            tabs = sorted((n for n in added if n["kind"] == "Text" and n.get("text")
-                           and by <= n["bounds"][1] < by + bh and n["bounds"][3] <= bh),
-                          key=lambda n: n["bounds"][0])
-            if not tabs:
-                raise RuntimeError("Source drawer has no reported source tabs")
+            strip, code, tabs = source_viewer(added)
+            strip_id = strip["id"]
             close = self.node(toggle["id"], value)
             self.check(close.get("text") == "×", "source toggle exposes its native close action", drawer=index)
             expected = {n["label"]: n["displaySha256Utf8"] for n in sections[index]["sources"]}
             self.check([n["text"] for n in tabs] == list(expected),
                        "source tabs match the authored section membership and order", drawer=index,
                        section=sections[index]["id"], tabs=len(tabs))
-            for tab in tabs:
-                for _ in range(90):
-                    strip = self.node(strip_id)
-                    bx, by, bw, bh = strip["bounds"]
-                    target = self.node(tab["id"])
-                    tx, ty, tw, th = target["bounds"]
-                    overlap = min(tx + tw, bx + bw - 5) - max(tx, bx + 5)
-                    if overlap >= 35:
-                        break
-                    self.wheel_at(strip["bounds"], 7 if tx > bx else 6)
-                else:
-                    raise RuntimeError("Could not scroll to source tab " + tab["text"])
-                self.click(target, strip["bounds"])
-                # ExampleSourceViewer's heading is the section title. The
-                # authored selected tab uses black native text; idle tabs are
-                # white. Verify that state, then independently check copied
-                # content against the frozen source catalogue.
-                selected = self.wait(lambda s: self.node(tab["id"], s).get("textStyle", {}).get("fill") == [0, 0, 0, 1]
-                                     and sum(self.node(t["id"], s).get("textStyle", {}).get("fill") == [0, 0, 0, 1]
-                                             for t in tabs) == 1,
+            for tab_index, tab in enumerate(tabs):
+                tx, ty = reveal_source_tab(self.node(strip_id), tab_index, self.wheel_at)
+                self.point(tx, ty)
+                self.record_input("click", node=tab["id"], text=tab["text"], point=[tx, ty])
+                self.xdo("click", 1)
+                selected = self.wait(lambda s: source_tab_selected(self.node(tab["id"], s))
+                                     and sum(source_tab_selected(self.node(t["id"], s)) for t in tabs) == 1,
                                      "source tab becomes active: " + tab["text"])
                 rich = next(n for n in self.nodes(selected) if n["id"] not in old_ids
                             and n.get("richTextRunCount", 0) > 0 and n.get("selectable"))
@@ -567,8 +582,6 @@ class WebsiteInteractions:
                     self.screenshot(f"website-source-drawer-{index}")
                 # Only the tab strip has moved. Click the first rendered line
                 # inside the stationary code viewport before native selection.
-                code = next(n for n in added if n["kind"] == "Scroller" and n["id"] != strip_id
-                            and abs(n["bounds"][0] - bx) < 2 and n["bounds"][3] > 30)
                 code = self.node(code["id"])
                 rx, ry, _, _ = rich["bounds"]
                 cx, cy, cw, ch = code["bounds"]
