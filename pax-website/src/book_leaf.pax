@@ -1,15 +1,31 @@
 <Group width=100% height=100%>
-    // Close the print aperture without collapsing the coordinate system of its native scrollers.
-    <Frame x=50% y=50% width={self.show_print ? (self.page.pane_width)px : 0px}
-        height={self.show_print ? (self.page.pane_height)px : 0px}
-        rotate={self.page.portrait ? -90deg : 0deg} z=1px>
-        <Group width={(self.page.pane_width)px} height={(self.page.pane_height)px}>
-            slot()
-            if !self.left {
-                <Rectangle width=100% height=100% fill={self.light_mode ? WHITE : BLACK} _raycastable=false/>
-            }
-        </Group>
-    </Frame>
+    if self.left {
+        // Give the cube a surface as the hinge opens, before the print faces
+        // out. Empty bounds keep the folded transform invertible. The inner
+        // clip gates both paint and input until the front is visible.
+        <Scroller x=50% y=50% width={self.opening ? (self.page.pane_width)px : 0px}
+            height={self.opening ? (self.page.pane_height)px : 0px}
+            scroll_width=100% scroll_height=100% rotate={self.page.portrait ? -90deg : 0deg} z=5px>
+            <Frame width={self.show_print ? 100% : 0px} height={self.show_print ? 100% : 0px}>
+                <Group width={(self.page.pane_width)px} height={(self.page.pane_height)px}>
+                    slot()
+                </Group>
+            </Frame>
+        </Scroller>
+    } else {
+        <Frame x=50% y=50% width={self.show_print ? (self.page.pane_width)px : 0px}
+            height={self.show_print ? (self.page.pane_height)px : 0px}
+            rotate={self.page.portrait ? -90deg : 0deg} z=1px>
+            // Keep the hidden paper centered as the clip closes. Otherwise
+            // its corner sweeps into the next tile during the turn.
+            <Group x=50% y=50% width={(self.page.pane_width)px} height={(self.page.pane_height)px}>
+                slot()
+                // At the first sliver of exposure the solid can precede the
+                // native paper. Use the viewer's own background on both.
+                <Rectangle width=100% height=100% fill={ExampleSourceViewer::source_background(self.light_mode)} _raycastable=false/>
+            </Group>
+        </Frame>
+    }
     if @gpu {
         // Keep both solids opaque, even at the edge-on pose. Only the live
         // print changes visibility as the viewer crosses the page plane.

@@ -600,7 +600,14 @@ fn clip_polygon<T: Copy>(
     for &point in points {
         let after = distance(point);
         if (before < 0. && after > 0.) || (before > 0. && after < 0.) {
-            result.push(cut(previous, point, before / (before - after)));
+            // Two faces traverse a shared edge in opposite directions.
+            // Start at the closer endpoint (outside on ties) so the two
+            // intersections round to exactly the same point.
+            if before.abs() < after.abs() || (before.abs() == after.abs() && before < 0.) {
+                result.push(cut(previous, point, before / (before - after)));
+            } else {
+                result.push(cut(point, previous, after / (after - before)));
+            }
         }
         if after == 0. {
             // An existing vertex on this plane must inherit the same constraint as a crossing.
@@ -616,6 +623,22 @@ fn clip_polygon<T: Copy>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clipped_faces_share_the_same_boundary_in_both_directions() {
+        let a = [0.1, 0., -1.];
+        let mut left = Vec::new();
+        let mut right = Vec::new();
+        let plane = [0., 0., 1., 0.];
+        for depth in [0.25, 1., 2.] {
+            let b = [1.1, 0., depth];
+            clip_into(&[a, b, [0., 1., -1.]], plane, &mut left);
+            clip_into(&[b, a, [0., -1., -1.]], plane, &mut right);
+            assert_eq!(left[1], b);
+            assert_eq!(right[1], b);
+            assert_eq!(left[0].map(f64::to_bits), right[2].map(f64::to_bits));
+        }
+    }
 
     #[test]
     fn intact_front_hull_matches_individually_clipped_triangles() {

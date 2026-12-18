@@ -25,6 +25,7 @@ pub struct BookSpread {
 #[file("book_leaf.pax")]
 pub struct BookLeaf {
     pub left: Property<bool>,
+    pub opening: Property<bool>,
     pub show_print: Property<bool>,
     pub page: Property<BookPageSize>,
     pub light_mode: Property<bool>,
@@ -140,8 +141,6 @@ pub struct BookStamp {
 #[pax]
 #[derive(PartialEq)]
 pub struct BookPageSize {
-    pub surface_width: f64,
-    pub surface_height: f64,
     pub page_width: f64,
     pub page_height: f64,
     pub pane_width: f64,
@@ -156,7 +155,6 @@ pub struct BookPageSize {
 #[pax]
 #[derive(PartialEq)]
 pub struct BookPose {
-    pub surface_y: f64,
     pub offset_y: f64,
     pub lift_z: f64,
     pub offset_x: f64,
@@ -248,9 +246,8 @@ impl SpreadSize {
         self.library_scale() * SPINE_HEIGHT / self.page_height.max(1.)
     }
 
-    // One stable drawing surface covers both the shelved binding and the
-    // maximum projected height of the turn, without resizing frame by frame.
-    fn surface_height(&self) -> f64 {
+    #[cfg(test)]
+    fn max_projected_height(&self) -> f64 {
         (SPINE_HEIGHT * self.library_scale())
             .max(0.80 * self.viewport_height)
             .max(self.reading_height)
@@ -329,9 +326,13 @@ impl BookSpread {
 
     pub fn edge_rulings(vertical: bool) -> Vec<PathElement> {
         // All sixteen ink lines on an edge move together and share one stroke.
-        let mut lines = Vec::with_capacity(16 * 3);
-        for i in 0..16 {
-            let at = Size::Percent(((i as f64 + 0.25) * 100. / 16.).into());
+        // Leave a full interval at each end. A line touching the projected
+        // silhouette can turn the code pane's rectangular cutout into a
+        // raster mask just as the first strip of text comes into view.
+        const LINES: usize = 16;
+        let mut lines = Vec::with_capacity(LINES * 3);
+        for i in 1..=LINES {
+            let at = Size::Percent((i as f64 * 100. / (LINES + 1) as f64).into());
             let point = |percent: f64| {
                 let along = Size::Percent(percent.into());
                 if vertical {
@@ -440,8 +441,6 @@ impl BookSpread {
                     size.reading_top(height) - Self::section_inset(size.viewport_height);
                 let (pane_width, pane_height) = size.pane_size();
                 BookPageSize {
-                    surface_width: size.spread_width,
-                    surface_height: size.surface_height(),
                     page_width: size.page_width,
                     page_height: size.page_height,
                     pane_width,
@@ -566,8 +565,7 @@ impl BookPose {
         let top = (center - 0.5 * scale * (max_y - min_y)).max(top_limit);
         Self {
             frame,
-            surface_y: top + scale * (max_y - min_y) * 0.5,
-            offset_y: -scale * (min_y + max_y) * 0.5,
+            offset_y: top - scale * min_y,
             lift_z: lift,
             offset_x: -scale * (min_x + max_x) * 0.5,
             scale,
@@ -600,6 +598,28 @@ mod tests {
             let [r, g, b, a] = BookSpread::spine_wash(frame, true).to_rgba_0_1();
             assert_eq!([r, g, b].map(|v| (v * 255.).round()), [252., 249., 242.]);
             assert!((255. * a - level * 0.4).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn first_exposed_code_has_a_pixel_of_clearance_from_the_edge_rulings() {
+        let stock = SpreadSize::new(440., 796.).binding_depth() - BOARD;
+        let lines = BookSpread::edge_rulings(true);
+        // At the first sliver of print, measure the edge of each stroke
+        // in the opposite page's coordinates. Its WebKit cutout needs an
+        // antialiasing margin of one backing pixel around the outline.
+        for yaw in 85..=89 {
+            let yaw = (yaw as f64).to_radians();
+            let fold = yaw * 90. / 125.;
+            let projection = (yaw + fold).sin() / (yaw - fold).cos();
+            for line in lines.chunks_exact(3) {
+                let PathElement::Point(Size::Percent(at), _) = &line[0] else {
+                    panic!("expected a vertical paper ruling");
+                };
+                let position = at.to_float() / 100.;
+                let inset = position.min(1. - position) * stock - 0.65 / 2.;
+                assert!(inset * projection * 3. >= 1.);
+            }
         }
     }
 
@@ -705,6 +725,7 @@ mod tests {
             (900., 1080., 54.),
             (899., 1080., 0.),
             (844., 390., 24.),
+            (440., 796., 0.),
             (390., 844., 0.),
             (360., 640., 0.),
             (320., 480., 0.),
@@ -723,7 +744,7 @@ mod tests {
                 let pose = BookPose::sample(step as f64 / 100., &size, shelf_y, reading_y);
                 let root = Transform3::<Generic>::translate(Vector3::new(
                     pose.offset_x,
-                    pose.surface_y + pose.offset_y,
+                    pose.offset_y,
                     pose.lift_z,
                 )) * Transform3::<Generic>::scale(Vector3::new(
                     pose.scale, pose.scale, 1.,
@@ -801,14 +822,11 @@ mod tests {
                 }
                 assert!((left + right).abs() < 1e-8, "{width}×{height}, step {step}");
                 assert!(right - left <= width - 2. * side_inset + 1e-8);
-                assert!((pose.surface_y - (top + bottom) * 0.5).abs() < 1e-8);
-                assert!(bottom - top <= size.surface_height() + 1e-8);
+                assert!(bottom - top <= size.max_projected_height() + 1e-8);
                 if pose.fold < 90. {
                     assert!(top > copy_bottom, "{width}×{height}, step {step}");
                 }
-                if pose.frame >= 46. {
-                    assert!(bottom <= section, "{width}×{height}, step {step}");
-                }
+                assert!(bottom <= section + 1e-8, "{width}×{height}, step {step}");
                 if step == 0 {
                     assert!(
                         top.abs() < 1e-8,

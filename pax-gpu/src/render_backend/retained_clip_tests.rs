@@ -7545,6 +7545,49 @@ fn culled_effect_keeps_uniform_edits_for_an_overflowing_child() {
 #[cfg(feature = "3d")]
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn off_tile_vectors_retain_depth_until_reveal() {
+    let plane = |z| pax_runtime_api::DepthPlane {
+        coefficients: [0., 0., z],
+        ..Default::default()
+    };
+    for queued in [false, true] {
+        let (_layer, mut renderer, device) = retained_update_renderer(queued);
+        let red = Color::rgba(1., 0., 0., 1.);
+        let blue = Color::rgba(0., 0., 1., 1.);
+        let paint = |renderer: &mut WgpuRenderer, id, x, z, color| {
+            renderer.begin_node(id, id as i32, 0);
+            renderer.set_node_depth_plane(id, Some(plane(z)));
+            renderer.fill_path(rect(x, 0., 16., 16.), Fill::Solid(color));
+            renderer.end_node(id);
+        };
+        paint(&mut renderer, 1, 64., 0., red);
+        paint(&mut renderer, 2, 64., 1., blue);
+        submit_changed_scene(&mut renderer);
+
+        // A plane change with and without a simultaneous paint update.
+        paint(&mut renderer, 1, 66., 0.5, red);
+        renderer.set_node_depth_plane(1, Some(plane(2.)));
+        renderer.flush_deferred();
+        assert!(renderer.take_pending_command_buffers().is_empty());
+
+        renderer.set_viewport(128., 32., [0.25, 1.]);
+        for (frame, expected) in [(0, [255, 0, 0, 255]), (1, [0, 0, 255, 255])] {
+            if frame == 1 {
+                renderer.set_node_depth_plane(1, Some(plane(0.)));
+            }
+            submit_changed_scene(&mut renderer);
+            renderer.request_screenshot_capture(frame);
+            renderer.flush();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let pixels = renderer.take_screenshot_capture(frame).unwrap();
+            assert_pixel(&pixels, 18, 8, expected);
+        }
+    }
+}
+
+#[cfg(feature = "3d")]
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn empty_node_keeps_its_plane_without_repainting_the_tile() {
     let (_layer, mut renderer, device) = retained_update_renderer(false);
     let plane = |z| pax_runtime_api::DepthPlane {

@@ -142,6 +142,7 @@ function managerFixture(safari = true) {
     const maskModule = loadMasks({prepareNativeMaskRaster});
     const {RenderLayerManager} = load('render-layer-context', {
         HTMLElement: Element,
+        queueMicrotask,
         navigator: {userAgent: safari ? 'AppleWebKit Version/26 Safari/605' : 'AppleWebKit Chrome/140 Safari/537', platform: 'MacIntel'},
         require: name => name === './prepared-mask-image' ? maskModule
             : name === './native-mask-rasterizer' ? {NativeMaskRasterizer: class {
@@ -189,6 +190,114 @@ test('DPR changes update existing Safari masks', async () => {
     manager.updateMaskPixelRatio(2);
     assert.equal(requests[1].request.scale, 2);
 });
+
+test('Safari video masks follow projected density across transform and display changes', async () => {
+    const {manager, element, requests} = managerFixture();
+    manager.updateMaskPixelRatio(3);
+    manager.updateVideoMaskTransform(element, [0, 0.4, -0.3, 0, 12, 34]);
+    manager.updateElementMask(element, 1, entries(), 800, 450);
+    assert.equal(requests[0].request.scale, 1.25);
+    requests[0].resolve(); await drain();
+    manager.updateVideoMaskTransform(element, [0.38, 0, 0, -0.3, 56, 7]);
+    await drain();
+    assert.equal(requests.length, 1);
+    manager.updateMaskPixelRatio(2);
+    assert.equal(requests[1].request.scale, 1);
+    requests[1].resolve(); await drain();
+    manager.updateVideoMaskTransform(element, [0.5, 0, 0.5, 0.5, 0, 0]);
+    await drain();
+    assert.equal(requests[2].request.scale, 1.75);
+    requests[2].resolve(); await drain();
+    manager.updateVideoMaskTransform(element, [0.3, 0, 0, 0.001, 0, 0.3, 0, 0, 0, 0, 1, 0, 50, 50, 0, 1]);
+    await drain();
+    assert.equal(requests[3].request.scale, 2);
+});
+
+test('a zoom crossing the Safari canvas limit prepares only the new shape in the same turn', async () => {
+    const {manager, element, requests} = managerFixture();
+    element.ownerDocument = webkitDocument();
+    manager.updateMaskPixelRatio(3);
+    manager.updateVideoMaskTransform(element, [0.4, 0, 0, 0.4, 0, 0]);
+    manager.updateElementMask(element, 1, entries('M0,0L800,0L0,450Z'), 800, 450);
+    const previous = canvasName(element);
+    assert.ok(previous);
+
+    const next = 'M0,0L800,0L800,450Z';
+    manager.updateVideoMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
+    manager.updateElementMask(element, 1, entries(next), 800, 450);
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].request.scale, 1.5);
+    assert.equal(requests[0].request.entries[0].path, next);
+    assert.equal(canvasName(element), previous);
+    requests[0].resolve(); await drain();
+    applied(element, next);
+    assert.equal(requests.length, 1);
+});
+
+test('a same-turn video zoom reversal keeps the current mask', async () => {
+    const {manager, element, requests} = managerFixture();
+    manager.updateMaskPixelRatio(3);
+    manager.updateElementMask(element, 1, entries(), 800, 450);
+    requests[0].resolve(); await drain();
+    manager.updateVideoMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
+    manager.updateVideoMaskTransform(element, [1, 0, 0, 1, 0, 0]);
+    await drain();
+    assert.equal(requests.length, 1);
+});
+
+test('a Safari video zoom reversal restores overlapping clips before a late bitmap arrives', async () => {
+    const {manager, element, requests} = managerFixture();
+    element.ownerDocument = webkitDocument();
+    manager.updateMaskPixelRatio(3);
+    const zoom = s => manager.updateVideoMaskTransform(element, [s, 0, 0, s, 0, 0]);
+    const mask = shapes => manager.updateElementMask(element, 1, shapes, 800, 450);
+    const path = 'M0,0L800,0L800,450L0,450Z';
+    const shapes = [
+        {path, opacity: 1, clips: ['M0,0L600,0L600,450L0,450Z']},
+        {path, opacity: 0.5, clips: ['M400,40L800,40L800,410L400,410Z']},
+    ];
+    zoom(0.4);
+    mask(entries('M0,0L800,0L0,450Z'));
+    zoom(0.5);
+    mask(shapes);
+    await drain();
+    assert.equal(requests[0].request.scale, 1.5);
+
+    // Only the transform changed. The first clip supplies the full height,
+    // the second supplies the right edge, and both fit live at 1.25x.
+    zoom(0.4);
+    await drain();
+    const name = canvasName(element);
+    const ctx = element.ownerDocument.contexts.get(name);
+    assert.deepEqual(ctx.canvas, {width: 1000, height: 563});
+    assert.deepEqual(ctx.paint.slice(0, 3), [path, 0.5, shapes[1].clips[0]]);
+    assert.ok(requests[0].disposed);
+    requests[0].resolve(); await drain();
+    assert.equal(canvasName(element), name);
+    mask([]);
+    mask(shapes);
+    assert.ok(canvasName(element));
+    assert.equal(requests.length, 1);
+});
+
+for (const clear of ['delete', 'teardown']) {
+    test(`video ${clear} clears projection and pending resize before a leaf is reused`, async () => {
+        const {manager, element, requests} = managerFixture();
+        manager.updateMaskPixelRatio(3);
+        manager.updateElementMask(element, 1, entries(), 800, 450);
+        requests[0].resolve(); await drain();
+        manager.updateVideoMaskTransform(element, [0.3, 0, 0, 0.3, 0, 0]);
+        if (clear === 'delete') manager.removeElementMask(element, 1);
+        else manager.disposeMaskImages();
+        manager.updateElementMask(element, 2, entries('B'), 800, 450);
+        await drain();
+        assert.equal(requests.length, 2);
+        assert.equal(requests[1].request.scale, 3);
+        requests[1].resolve(); await drain();
+        applied(element, 'B');
+        assert.equal(requests.length, 2);
+    });
+}
 
 test('Chrome retains synchronous SVG fragment masks without bitmap work', () => {
     const {manager, element, requests} = managerFixture(false);

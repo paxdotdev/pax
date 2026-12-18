@@ -74,6 +74,7 @@ function harness() {
     const layers = {
         addElement(leaf, frame, layer) { this.placement = [leaf, frame, layer]; },
         removeElementMask(leaf, id) { this.released = [leaf, id]; },
+        updateVideoMaskTransform(leaf, transform) { this.maskTransform = [leaf, transform]; },
         disposeMaskImages() {},
     };
     const pool = new NativeElementPool({getFromPool: key => key === 'layers' ? layers : new Element()});
@@ -96,6 +97,7 @@ test('native video shares native placement and changes playback without recreati
     assert.equal(video.style.objectFit, 'cover');
     assert.deepEqual([video.style.width, video.style.height], ['320px', '180px']);
     assert.match(leaf.style.transform, /matrix3d/);
+    assert.deepEqual(layers.maskTransform, [leaf, [1, 0, 0, 1, 8, 9]]);
     assert.deepEqual([leaf.style.opacity, leaf.style.zIndex], ['0.5', '4']);
     video.pause();
     update({url: 'assets/clip.mp4', parent_frame: null, controls: true, fit: 'fill', poster: '', muted: false});

@@ -48,11 +48,17 @@ async function scrollToCube(page, prompt, animated) {
     assert.fail('the open spread did not come into view after scrolling from the hero');
 }
 
-for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]]) {
-    test(`Increment Cube counts each ${mobile ? 'tap' : 'click'} once (${renderer})`, async () => {
+for (const [renderer, mobile, reduced = false] of [
+    ['gpu', false], ['gpu', true], ['gpu', true, true], ['cpu', true],
+]) {
+    const animated = renderer === 'gpu' && !reduced;
+    test(`Increment Cube counts each ${mobile ? 'tap' : 'click'} once (${renderer}${reduced ? ', reduced motion' : ''})`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
-            const page = await browser.newPage(mobile ? devices['iPhone 13'] : {viewport: {width: 1440, height: 900}});
+            const page = await browser.newPage({
+                ...(mobile ? devices['iPhone 13'] : {viewport: {width: 1440, height: 900}}),
+                reducedMotion: reduced ? 'reduce' : 'no-preference',
+            });
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
             // On GPU the page accepts input as soon as the loader exits. For the
             // flat CPU fallback, exercise the fully mounted native controls.
@@ -61,9 +67,23 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
                 renderer, {timeout: 120000});
             const prompt = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: mobile ? /^Tap Me$/ : /^Click Me$/});
-            const box = await scrollToCube(page, prompt, renderer === 'gpu');
+            const box = await scrollToCube(page, prompt, animated);
             assert(box && box.width > 0 && box.height > 0);
             const x = box.x + box.width / 2, y = box.y + box.height / 2;
+            // A mounted tag can still have a box while the page aperture is closed.
+            const pane = await prompt.evaluateHandle(e => e.closest('.scroller-container'));
+            const bounds = await pane.boundingBox();
+            assert(bounds && x > bounds.x && x < bounds.x + bounds.width
+                && y > bounds.y && y < bounds.y + bounds.height, 'the tag is inside the open cube surface');
+            if (!animated) {
+                // The flat layout leaves 24px below the copy. The stacked
+                // page adds a 12px inset, or 13px on side-by-side pages.
+                const intro = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: /^With this simple/});
+                const bottom = await intro.evaluate(e => e.getBoundingClientRect().bottom);
+                const {width, height} = page.viewportSize();
+                const inset = width < 900 && width < height ? 12 : 13;
+                assert(Math.abs(bounds.y - bottom - inset - 24) < 2, 'the spread uses the already-open layout');
+            }
             for (const expected of [1, 2]) {
                 if (mobile) await page.touchscreen.tap(x, y);
                 else await page.mouse.click(x, y);
@@ -90,14 +110,14 @@ for (const [renderer, mobile] of [['gpu', false], ['gpu', true], ['cpu', true]])
                 }));
                 assert.equal(visiblePrompt, false);
             }
-            await verifyBookSource(page, renderer, {x, y});
+            await verifyBookSource(page, animated, {x, y, paneId: await pane.getAttribute('pax_id')});
         } finally {
             await browser.close();
         }
     });
 }
 
-async function verifyBookSource(page, renderer, cube) {
+async function verifyBookSource(page, animated, cube) {
     await page.locator('.native-leaf').filter({hasText: /^room\.pax$/}).waitFor({state: 'attached'});
     const scene = page.locator('pre[data-pax-code-markup="example-host"]').filter({hasText: '<Group id=stage'});
     assert.match(await scene.textContent(), /<Room /);
@@ -158,7 +178,7 @@ async function verifyBookSource(page, renderer, cube) {
     await page.waitForFunction(e => !e.isConnected, sheet);
     await close.waitFor({state: 'hidden'});
     assert.equal(await pageOffset(), homeY);
-    if (renderer === 'cpu') return;
+    if (!animated) return;
 
     // The cube's independent drawing surface must pass wheel input to the book.
     await page.mouse.move(cube.x, cube.y);
@@ -173,10 +193,12 @@ async function verifyBookSource(page, renderer, cube) {
     await page.mouse.move(3, page.viewportSize().height / 2);
     await page.mouse.wheel(0, -(homeY + 64));
     await page.waitForFunction(e => e.scrollTop + window.scrollY === 0, outer);
-    await page.waitForFunction(e => {
-        const r = e.getBoundingClientRect();
-        return r.width * r.height < 1;
-    }, inner);
+    // At the shelf the source turns edge-on and the cube surface collapses.
+    await page.waitForFunction(({source, paneId}) => {
+        const r = source.getBoundingClientRect();
+        const pane = document.querySelector(`.scroller-container[pax_id="${paneId}"]`);
+        return r.width * r.height < 1 && (!pane || (pane.clientWidth === 0 && pane.clientHeight === 0));
+    }, {source: inner, paneId: cube.paneId});
     await page.mouse.wheel(0, homeY);
     await page.waitForFunction(({e, homeY}) => e.scrollTop + window.scrollY === homeY, {e: outer, homeY});
     // The web chassis can recycle hidden native surfaces. Check the visible

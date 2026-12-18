@@ -663,6 +663,7 @@ export class NativeElementPool {
             this.applyLeafPlacement(video.leaf, {parentFrame: patch.parent_frame, zIndex: patch.z_index});
         }
         updateCommonProps(video.leaf, patch);
+        if (patch.transform) this.layers.updateVideoMaskTransform(video.leaf, patch.transform);
         video.update(patch);
     }
 
@@ -2256,6 +2257,14 @@ export class NativeElementPool {
         });
         for (const layerId of layerIds) {
             const host = owners.get(layerId);
+            // A folded pane can be magnified while its aperture is empty.
+            // Sampling that scale would oversize the first visible backing.
+            // Drop the basis so reopening at the same transform replans too.
+            if (host?.intent === "cold" && (host.state.viewportWidth === 0 || host.state.viewportHeight === 0)) {
+                this.layerCanvasPlanCache.set(layerId, {layerId, active: false, surfaces: []});
+                this.layerCanvasBasisCache?.delete(layerId);
+                continue;
+            }
             const plan = this.candidatePlan(layerId, host?.state.presentationProjection ?? host?.state.transform?.slice(0, 4) ?? [1, 0, 0, 1], now, host?.coverageKey);
             if (!plan) { pendingLayers.add(layerId); continue; }
             if (host?.intent === "cold") continue;

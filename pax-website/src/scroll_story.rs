@@ -44,24 +44,36 @@ impl OpeningStory {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub(crate) struct ScrollTarget {
+    pub progress: f64,
+    pub visible: bool,
+}
+
+impl pax_kit::Interpolatable for ScrollTarget {}
+
 // Follow the clock only while catching up, so a settled page stays idle.
 pub(crate) fn follow_scroll(
     clock: LocalProperty<u64>,
-    target: LocalProperty<f64>,
+    target: LocalProperty<ScrollTarget>,
     animate: LocalProperty<bool>,
     name: &str,
 ) -> LocalProperty<f64> {
-    let smoother = RefCell::new(ScrollPlayhead::new(target.get()));
+    let smoother = RefCell::new(ScrollPlayhead::new(target.get().progress));
     LocalProperty::computed_with_optional_inputs_and_cutoff(
         &[target.untyped(), animate.untyped()],
         [clock.untyped()],
         move |[follow_clock]| {
-            let next = target.get();
+            let target = target.get();
+            let animate = animate.get();
+            let next = if animate { target.progress } else { 1. };
             let mut smoother = smoother.borrow_mut();
-            if !animate.get() {
+            // Once a sheet has passed entirely out of sight, settle it in
+            // one step. A reversal then starts from its correct endpoint.
+            if !animate || !target.visible {
                 follow_clock(false);
-                *smoother = ScrollPlayhead::new(1.);
-                return 1.;
+                *smoother = ScrollPlayhead::new(next);
+                return next;
             }
             if smoother.is_settled_at(next) {
                 follow_clock(false);
@@ -150,13 +162,19 @@ mod tests {
     #[test]
     fn scroll_playback_wakes_on_a_jump_and_reduced_motion_finishes_immediately() {
         let clock = LocalProperty::new(0_u64);
-        let target = LocalProperty::new(0.);
+        let target = LocalProperty::new(ScrollTarget {
+            progress: 0.,
+            visible: true,
+        });
         let animate = LocalProperty::new(true);
         let position = follow_scroll(clock.clone(), target.clone(), animate.clone(), "test");
         assert_eq!(position.get(), 0.);
         for (start, end, time) in [(0., 1., 10_000), (1., 0., 20_000)] {
             clock.set(time);
-            target.set(end);
+            target.set(ScrollTarget {
+                progress: end,
+                visible: true,
+            });
             assert_eq!(position.get(), start);
             for elapsed in (30..FULL_TRAVEL_MS).step_by(30) {
                 clock.set(time + elapsed);
@@ -173,6 +191,41 @@ mod tests {
         }
         animate.set(false);
         assert_eq!(position.get(), 1.);
+    }
+
+    #[test]
+    fn offscreen_sheet_settles_and_reenters_from_the_correct_end() {
+        let clock = LocalProperty::new(0_u64);
+        let target = LocalProperty::new(ScrollTarget::default());
+        let position = follow_scroll(
+            clock.clone(),
+            target.clone(),
+            LocalProperty::new(true),
+            "test",
+        );
+        assert_eq!(position.get(), 0.);
+        for end in [1., 0.] {
+            target.set(ScrollTarget {
+                progress: end,
+                visible: true,
+            });
+            assert_eq!(position.get(), 1. - end);
+            for _ in 0..4 {
+                clock.set(clock.get() + 30);
+                assert_ne!(position.get(), end);
+            }
+            target.set(ScrollTarget {
+                progress: end,
+                visible: false,
+            });
+            assert_eq!(position.get(), end);
+            clock.set(clock.get() + FULL_TRAVEL_MS);
+            target.set(ScrollTarget {
+                progress: end,
+                visible: true,
+            });
+            assert_eq!(position.get(), end);
+        }
     }
 
     #[test]

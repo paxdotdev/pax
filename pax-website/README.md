@@ -454,8 +454,10 @@ The trailing wash uses solid shader inputs so WebGPU can skip allocating
 and drawing an empty mask on each tile. During a slow descent, the title
 wash starts when its top reaches 70% of the viewport height and the trailing
 wash starts at 74%. The title eases into the first bloom. A quick flick
-can start the pen up to 18% of a viewport early, but never skips strokes.
-Both washes take at least 600 ms for a full sweep in either direction.
+can start the pen up to 18% of a viewport early. While visible, each wash
+takes at least 600 ms for a full sweep in either direction. Once the entire
+sheet leaves the viewport, it settles to its scroll position. Returning to
+the sheet starts from that position without replaying the missed strokes.
 The trailing wash finishes when the bottom of the section reaches 45%
 of the viewport height. Reduced motion shows the finished
 artwork immediately. Card backgrounds are 80% opaque in both themes.
@@ -690,9 +692,13 @@ stage sits above the text. Both renderers use plain edge fades behind the
 navigation buttons. The desktop fade spans 30% of the stage on the left and
 8.5% on the right; both mobile fades span 7%.
 
-A stationary frame observes viewport proximity. The devices wait to mount until 45% of the stage
-(or of the viewport, if shorter) is visible. Below 32%, playback pauses
-and the devices rise out of view. The devices descend and rise in a randomly
+A stationary frame observes viewport proximity. The entrance starts when
+45% of the stage (or of the viewport, if shorter) is visible. The clock
+runs for the first 96 ms of a fresh entrance before the site mounts the
+devices and their video players. A quick pass can skip that work. Reduced
+motion shows the still device immediately at the same threshold.
+Below 32%, playback pauses and the devices rise out of view.
+The devices descend and rise in a randomly
 staggered order on each pass. Reversing mid-transition retraces their motion.
 The [clock](src/device_carousel.rs) brings
 a device through center every 3.76 seconds (26.35 seconds per lap), including
@@ -1405,14 +1411,17 @@ of the reserved spread comes within 15% of a viewport below the fold
 and the shelf has entered by at least a quarter viewport, a 1.5-second
 clock lifts and opens the book, even if scrolling stops. It stays open
 past the bottom of the section. Crossing the same line on the way back
-reverses the clock from its current pose. Reduced motion on the web and CPU rendering skip
-the library and show the interactive spread already open.
+reverses the clock from its current pose. With reduced motion on the web
+or CPU rendering, the site skips the library and shows the interactive
+spread already open, 24px below the copy.
 
-The moving volume uses a fixed-size `Scroller` with no scroll range. Its
-surface follows the projected center of the covers, so crossing a page
-tile boundary doesn't split the turn between two page tiles. The live
-cube has its own drawing surface inside the left page, so a roll doesn't
-repaint the covers. The right page shows the complete
+The moving volume and both light passes share a `Scroller` that spans the
+section without a scroll range. The shelves stay on the page behind it,
+so animating the dust leaves the bindings untouched. The cube has its own
+drawing surface on the left page. As the hinge opens, the surface gets
+its full size before the page faces the reader. An inner `Frame` keeps
+the cube hidden and blocks taps until then. The right page reveals its
+code as the binding turns past edge-on. It shows the complete
 `increment.pax`, `lib.rs`, and `room.pax` files from the example. The open spread aligns
 with the section rule, leaving 6% on each side or 24px in landscape below
 900px. In portrait viewports narrower than 900px the open book fills one

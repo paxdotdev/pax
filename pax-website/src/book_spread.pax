@@ -1,20 +1,20 @@
 <Group width=100% height=100% @viewport_proximity_change=self.proximity>
-    // Keep the clip in place so changing the light doesn't rebuild unrelated layers.
-    if self.animate {
-        <Frame width=100% height=100% z={(BookSpread::foreground_z(@viewport.width, @viewport.height))px} _raycastable=false>
-            if self.library_visible && self.window_frame < 36 {
-                <LibraryLight class="window" foreground=true/>
-            }
-        </Frame>
-    }
-    // Keep the covers and pages together when a page tile scrolls back into view.
-    <Scroller x=50% y={(self.pose.surface_y)px} anchor=50% width={(self.page.surface_width)px}
-        height={(self.page.surface_height)px} scroll_width=100% scroll_height=100%>
-        <Group x={50% + (self.pose.offset_x)px} y={50% + (self.pose.offset_y)px} anchor_x=0px anchor_y=0px
+    // Keep both light passes on the turning book's surface. The moving dust
+    // can then leave the bindings and the rest of the page untouched.
+    <Scroller width=100% height=100% scroll_width=100% scroll_height=100%>
+        // Keep the clip in place so changing the light doesn't rebuild unrelated layers.
+        if self.animate {
+            <Frame width=100% height=100% z={(BookSpread::foreground_z(@viewport.width, @viewport.height))px} _raycastable=false>
+                if self.library_visible && self.window_frame < 36 {
+                    <LibraryLight class="window" foreground=true/>
+                }
+            </Frame>
+        }
+        <Group x={50% + (self.pose.offset_x)px} y={(self.pose.offset_y)px} anchor_x=0px anchor_y=0px
             width=0px height=0px z={(self.pose.lift_z)px} scale={(100 * self.pose.scale)%} rotate={(self.pose.roll)deg}>
             <Group width=0px height={(self.page.page_height)px} anchor_y=50% rotate_x={(self.pose.pitch)deg}>
                 <Group width=0px height=100% rotate_y={(self.pose.yaw)deg}>
-                    <BookLeaf page={self.page} light_mode={self.light_mode} left=true show_print={self.pose.show_cube}
+                    <BookLeaf page={self.page} light_mode={self.light_mode} left=true opening={self.pose.fold < 90} show_print={self.pose.show_cube}
                         x={(-self.pose.hinge)px} anchor_x=100% width={(self.page.page_width)px} height=100% rotate_y={(self.pose.fold)deg}>
                         slot(0)
                     </BookLeaf>
@@ -38,13 +38,16 @@
                 </Group>
             </Group>
         </Group>
+        if self.animate {
+            <Frame width=100% height=100% z={(BookSpread::backdrop_z(@viewport.width, @viewport.height))px} _raycastable=false>
+                if self.library_visible && self.window_frame > 8 {
+                    <LibraryLight class="window"/>
+                }
+            </Frame>
+        }
     </Scroller>
-    // Both light passes have the same transform, with the moving boards between them.
     if self.animate {
         <Frame width=100% height=100% z={(BookSpread::backdrop_z(@viewport.width, @viewport.height))px} _raycastable=false>
-            if self.library_visible && self.window_frame > 8 {
-                <LibraryLight class="window"/>
-            }
             <Group class="shelves">
                 <Rectangle width=100% height=100% class="falloff"/>
                 <Rectangle width=100% height=100% class="vignette"/>

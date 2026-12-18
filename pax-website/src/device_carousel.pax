@@ -44,7 +44,6 @@
             <LightSource x=92% y=78% width=1px height=1px z=330px radius=1250px intensity=1.15 color=rgb(206,228,255)/>
         </LightFrame>
     }
-    <Rectangle width=100% height=100% fill=TRANSPARENT/>
 </Scroller>
 
 @settings {

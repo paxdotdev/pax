@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::scroll_story::{follow_scroll, FULL_TRAVEL_MS};
+use crate::scroll_story::{follow_scroll, ScrollTarget, FULL_TRAVEL_MS};
 use crate::section_layout::SECTION_EDGE_PX;
 use crate::SiteTheme;
 use pax_kit::math::Point2;
@@ -731,12 +731,14 @@ impl FeatureGallery {
         let offset = self.scroll_offset.local();
         let title = self.title_height.local();
         let top = self.art_top.local();
+        let art_height = self.art_height.local();
         let deps = [
             offset.untyped(),
             viewport.untyped(),
             bounds.untyped(),
             title.untyped(),
             top.untyped(),
+            art_height.untyped(),
         ];
         let tail_height = self.tail_height.local();
         let reduced = self.reduced_motion.local();
@@ -746,8 +748,8 @@ impl FeatureGallery {
             &[self.artwork.untyped(), self.reduced_motion.untyped()],
             PartialEq::eq,
         );
-        let title_target = LocalProperty::new(0.);
-        let tail_target = LocalProperty::new(0.);
+        let title_target = LocalProperty::new(ScrollTarget::default());
+        let tail_target = LocalProperty::new(ScrollTarget::default());
         self.title_progress.replace_with(follow_scroll(
             ctx.elapsed_millis.clone(),
             title_target.clone(),
@@ -777,8 +779,12 @@ impl FeatureGallery {
                 lead,
             );
             tail_height.set_if_neq(length);
-            title_target.set_if_neq(pen);
-            tail_target.set_if_neq(tail);
+            let sheet = |progress: f64, start: f64, end: f64| ScrollTarget {
+                progress,
+                visible: offset.get() < end && offset.get() + viewport.get().height > start,
+            };
+            title_target.set_if_neq(sheet(pen, top.get(), top.get() + art_height.get()));
+            tail_target.set_if_neq(sheet(tail, top.get() + title.get(), bounds.get().1));
         };
         update();
         ctx.subscribe(&deps, update);

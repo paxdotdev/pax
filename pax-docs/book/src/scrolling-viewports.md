@@ -825,8 +825,10 @@ expires, Pax can keep the prepared column through the pause. New
 visible work and the shared surface and pixel limits still take priority.
 
 When a single tile spans the page width, spare capacity can also cover
-one more row once the nearest row has submitted its pixels. On the
-return side, only tiles already prepared can use that extra space.
+one more row once the nearest row has submitted its pixels. When a
+nested scroller comes into view first, Pax can keep an already drawn
+page row next to the viewport while preparing the nested content.
+On the return side, only tiles already prepared can use that extra space.
 If you reverse direction, Pax can keep a prepared row just behind you
 while it draws the next row ahead. This preference ends when you move
 again or after 50 ms, whichever comes first. It helps with quick changes
@@ -839,17 +841,20 @@ that reserved space. This applies to an aligned horizontal shelf directly
 inside the page scroller. When both are moving, the usual order applies.
 
 On a stationary page, a fast swipe can also keep one prepared column
-behind the shelf’s viewport for a reversal. Once the nearest approaching
-column has submitted its pixels, Pax can start the next column if it is
-due within 125 ms at the measured speed. This requires a single tile
-per column spanning the shelf’s height, no other offscreen work admitted
-and room under the shared surface and pixel limits.
+behind the shelf’s viewport for a reversal. Small, already drawn controls
+in other scrollers can share the strip allowance without displacing that
+column. If the shelf has the offscreen budget to itself, Pax can start a
+second approaching column once the first has submitted its pixels and
+the second is due within 125 ms at the measured speed. Each column must
+fit in a single tile spanning the shelf’s height. The shared surface and
+pixel limits still apply.
 
 As a swipe slows, the next column can slip outside the predicted path.
 Pax can keep that column alongside a prepared return column while the
 page stays still. If no tile is predicted to enter and the current work
-is ready, a moving shelf can also use spare capacity to start one column
-ahead. After displaying a frame of visible tiles, Pax gives the renderer
+is ready, a moving shelf can use spare capacity to start one column
+ahead, even while keeping a return column. After displaying a frame
+of visible tiles, Pax gives the renderer
 a chance to draw that column before taking another visible-only snapshot.
 Scrolling the page again ends this preference.
 

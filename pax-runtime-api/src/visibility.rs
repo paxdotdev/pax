@@ -41,6 +41,58 @@ mod tests {
         mesh3::{ConvexMesh, MeshProjection},
     };
 
+    fn triangulated_grid(missing: [usize; 2]) -> Vec<Vec<[f64; 2]>> {
+        let mut triangles = Vec::new();
+        for y in 0..3 {
+            for x in 0..3 {
+                if [x, y] == missing {
+                    continue;
+                }
+                let (x, y) = (x as f64, y as f64);
+                triangles.push(vec![[x, y], [x + 1., y], [x, y + 1.]]);
+                triangles.push(vec![[x + 1., y], [x + 1., y + 1.], [x, y + 1.]]);
+            }
+        }
+        triangles
+    }
+
+    #[test]
+    fn cancellation_preserves_signed_edge_counts_across_holes_and_overlaps() {
+        let signed_edges = |contours: &[Vec<[f64; 2]>]| {
+            let mut counts = HashMap::<_, i32>::new();
+            for contour in contours {
+                for (&p, &q) in contour.iter().zip(contour.iter().cycle().skip(1)) {
+                    let [a, b] = [p, q].map(|point| point.map(f64::to_bits));
+                    *counts.entry([a, b]).or_default() += 1;
+                    *counts.entry([b, a]).or_default() -= 1;
+                }
+            }
+            counts.retain(|_, count| *count != 0);
+            counts
+        };
+        let mut input = triangulated_grid([1, 1]);
+        assert_eq!(cancel_edges(input.clone()).len(), 2, "outer rim and hole");
+
+        // A disconnected island with a duplicated face and a one-ULP gap.
+        let face = vec![[5., 0.], [6., 0.], [5., 1.]];
+        let near = f64::from_bits(6_f64.to_bits() + 1);
+        input.extend([
+            face.clone(),
+            face,
+            vec![[6., 0.], [6., 1.], [5., 1.]],
+            vec![[near, 0.], [7., 0.], [near, 1.]],
+        ]);
+        let output = cancel_edges(input.clone());
+        assert!(output.len() < input.len());
+        assert_eq!(signed_edges(&output), signed_edges(&input));
+    }
+
+    #[test]
+    fn cancellation_keeps_triangles_when_the_only_outline_is_concave() {
+        let input = triangulated_grid([0, 0]);
+        assert_eq!(cancel_edges(input.clone()), input);
+    }
+
     #[test]
     fn charts_share_one_budget_and_retire_without_touching_other_consumers() {
         let cache = Rc::new(RefCell::new(Relations::with_budget(2, 8192)));
@@ -255,6 +307,82 @@ impl Default for Relations {
     }
 }
 
+// The two directions of an interior edge contribute zero net winding.
+// Cancel only bit-identical endpoints. This leaves holes, coincident faces
+// and tiny gaps intact without having to infer whether a bevel is convex.
+fn cancel_edges(input: Vec<Vec<[f64; 2]>>) -> Vec<Vec<[f64; 2]>> {
+    // Skip small paths and bound temporary storage for large meshes.
+    // Each clipped triangle contributes at most four edges.
+    if !(16..=2048).contains(&input.len()) {
+        return input;
+    }
+
+    struct Edge {
+        from: [f64; 2],
+        next: usize,
+        keep: bool,
+    }
+    let size: usize = input.iter().map(Vec::len).sum();
+    let mut edges: Vec<Edge> = Vec::with_capacity(size);
+    let mut pending = HashMap::<_, usize>::with_capacity(size / 2);
+    let mut matched = false;
+    for contour in &input {
+        let start = edges.len();
+        for (i, &from) in contour.iter().enumerate() {
+            let next = (i + 1) % contour.len();
+            let a = from.map(f64::to_bits);
+            let b = contour[next].map(f64::to_bits);
+            let mut edge = Edge {
+                from,
+                next: start + next,
+                keep: true,
+            };
+            if let Some(other) = pending.remove(&(b, a)) {
+                // Swapping successors keeps every walk closed, even when
+                // more than two triangles share an edge.
+                std::mem::swap(&mut edges[other].next, &mut edge.next);
+                edges[other].keep = false;
+                edge.keep = false;
+                matched = true;
+            } else {
+                pending.insert((a, b), start + i);
+            }
+            edges.push(edge);
+        }
+    }
+    if !matched {
+        return input;
+    }
+    let mut output = Vec::new();
+    for start in 0..edges.len() {
+        if !edges[start].keep {
+            continue;
+        }
+        let mut contour = Vec::new();
+        let mut i = start;
+        loop {
+            let edge = &mut edges[i];
+            if std::mem::take(&mut edge.keep) {
+                contour.push(edge.from);
+            }
+            i = edge.next;
+            if i == start {
+                break;
+            }
+        }
+        if contour.len() >= 3 {
+            output.push(contour);
+        }
+    }
+    // The GPU clips a single piece as a convex polygon without running
+    // the winding tessellator. A joined boundary can be concave.
+    if output.len() < 2 {
+        input
+    } else {
+        output
+    }
+}
+
 impl Relations {
     /// Current entry count and charged bytes, excluding allocator overhead.
     pub fn residency(&self) -> (usize, usize) {
@@ -296,7 +424,7 @@ impl Relations {
             }
         }
         self.stats.evaluations += 1;
-        let contours = solid.compute_front_contours(plane);
+        let contours = cancel_edges(solid.compute_front_contours(plane));
         // Charge exactly one element per vertex and a closing element per contour.
         let count = contours.iter().map(|points| points.len() + 1).sum();
         let mut path = BezPath::with_capacity(count);

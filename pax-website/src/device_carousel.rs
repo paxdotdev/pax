@@ -195,12 +195,18 @@ impl DeviceCarousel {
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         let sample = event.current;
-        self.near = show_ring(
+        let near = show_ring(
             sample.viewport_intersection.map_or(0., |r| r.height()),
             sample.bounds.height(),
             ctx.viewport.get().height,
             self.near,
         );
+        if near && !self.near && !self.active.get() {
+            // A long tick spent approaching the stage is outside its entrance.
+            self.last = ctx.elapsed_time_millis() as f64;
+            self.entrance = 0.;
+        }
+        self.near = near;
         if !sample.is_in_viewport() {
             self.withdraw();
         }
@@ -217,6 +223,7 @@ impl DeviceCarousel {
         let dt = (now - self.last).clamp(0., 120.);
         self.last = now;
         if !self.near && !self.active.get() {
+            self.entrance = 0.;
             return;
         }
         let still = !self.animate.get();
@@ -238,6 +245,12 @@ impl DeviceCarousel {
         };
         if self.entrance == 0. {
             self.withdraw();
+            return;
+        }
+        // The entrance starts a full stage above the resting position. Let
+        // the travel clock run through its lead-in without opening video
+        // decoders for a stage the reader may already be scrolling past.
+        if !still && !self.active.get() && self.entrance < 0.10 {
             return;
         }
         if !still && self.entrance == 1. {

@@ -132,6 +132,31 @@ test('coverage capture clips a nested tile in owner content coordinates', () => 
     assert.deepEqual(Array.from(tile.rect), [0, 0, 100, 100]);
 });
 
+test('a collapsed scroller skips hidden magnification and replans on opening', () => {
+    const {pool, candidates} = harness(true, 3);
+    const pane = candidates.get(2);
+    const scales = [];
+    const plan = pool.chassis.get_layer_canvas_plan_for_transform;
+    pool.chassis.get_layer_canvas_plan_for_transform = (layer, scale) => {
+        if (layer === 2) scales.push(scale);
+        return plan(layer);
+    };
+    pool.syncWarmScrollerHosts();
+    for (const axis of ['viewportWidth', 'viewportHeight']) {
+        pane.intent = 'cold';
+        pane.state[axis] = 0;
+        pane.state.transform = [2, 0, 0, 2];
+        pool.syncWarmScrollerHosts();
+        assert.equal(pool.candidatePlan(2).active, false);
+        pane.intent = 'prewarm';
+        pane.state[axis] = 100;
+        pane.state.transform = [1, 0, 0, 1];
+        pool.syncWarmScrollerHosts();
+        assert.equal(pool.candidatePlan(2).active, true);
+    }
+    assert.deepEqual(scales, [1, 1, 1]);
+});
+
 test('excess density is replanned before an overloaded plan reaches the DOM', () => {
     const h = harness(false);
     // Main exposes admission attributes only while diagnostics are enabled.

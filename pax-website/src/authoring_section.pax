@@ -27,11 +27,7 @@
     ///@reader.ignore
     <BookSpread width=100% height=100% layout_role=LayoutRole::Breakout
         animate={@gpu && !self.reduced_motion} light_mode={self.light_mode}>
-        // The page hosts its own drawing surface, with no scroll range. A roll
-        // changes local depth without repainting the book and shelves behind it.
-        <Scroller width=100% height=100% scroll_width=100% scroll_height=100% z=4px>
-            <IncrementCube width=100% height=100% count=bind:self.cube_count reduced_motion={self.reduced_motion}/>
-        </Scroller>
+        <IncrementCube width=100% height=100% count=bind:self.cube_count reduced_motion={self.reduced_motion}/>
         <ExampleSourceViewer width=100% height=100% title="Increment Cube" sources={self.sources}
             selected_source=bind:self.selected_source show_expand=true expanded=bind:self.source_open
             show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}

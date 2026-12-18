@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashSet};
 
 // Admission and the mobile tiler must agree on the largest single loan.
 pub(crate) const MOBILE_TILE_PIXELS: u64 = 2 * 1024 * 1024;
+const PHONE_STRIP_PIXELS: u64 = MOBILE_TILE_PIXELS / 16;
 
 #[derive(Deserialize)]
 #[serde(crate = "pax_message::serde", rename_all = "camelCase")]
@@ -1011,6 +1012,16 @@ impl PreparedTransaction {
                 || (dx < 0. && cell.left >= required.right))
     }
 
+    fn slow_shelf_can_draw(
+        result: &shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+    ) -> bool {
+        result.admitted.iter().all(|&i| candidates[i].ready)
+            && !candidates
+                .iter()
+                .any(|c| c.coverage == Coverage::MovingAhead)
+    }
+
     // At slow speeds the next column can be beyond the prediction horizon.
     // Keep the ordinary grants and only start new work during actual motion.
     fn extend_slow_shelf(
@@ -1021,11 +1032,7 @@ impl PreparedTransaction {
         activity: &ScrollActivityTracker,
         available: SurfaceBudget,
     ) {
-        if candidates
-            .iter()
-            .any(|c| c.coverage == Coverage::MovingAhead)
-            || result.admitted.iter().any(|&i| !candidates[i].ready)
-        {
+        if !Self::slow_shelf_can_draw(result, candidates) {
             return;
         }
         let next = result
@@ -1051,6 +1058,66 @@ impl PreparedTransaction {
             })
             .min_by(|&(_, a), &(_, b)| candidates[a].distance.total_cmp(&candidates[b].distance));
         if let Some((pos, i)) = next {
+            Self::fund_phone_cell(result, candidates, available, pos, i);
+        }
+    }
+
+    // A stationary pane can take the ordinary slot just as a page crosses
+    // a row boundary. Preserve the adjacent row if it has already submitted.
+    // A cold row must still compete for preparation in the ordinary order.
+    fn keep_phone_page_row(
+        &self,
+        result: &mut shared::SurfaceSchedule,
+        candidates: &[SurfaceCandidate],
+        input: &[Candidate],
+        activity: &ScrollActivityTracker,
+        available: SurfaceBudget,
+    ) {
+        let Some(child) = result
+            .admitted
+            .iter()
+            .find(|&&i| candidates[i].coverage == Coverage::MovingAhead)
+            .and_then(|&i| input[i].owner)
+        else {
+            return;
+        };
+        let Some(page) = self.hosts[&child].geometry.parent else {
+            return;
+        };
+        let host = &self.hosts[&page];
+        let g = &host.geometry;
+        if activity.get(child, self.now).direction != [0., 0.]
+            || g.parent.is_some()
+            || g.projection.is_some()
+            || host.content[0] > g.viewport[0]
+            || host.content[1] <= g.viewport[1]
+            || self.disjoint_scrolls.contains(&page)
+        {
+            return;
+        }
+        let x = host.content_origin[0];
+        let horizon = surface_preparation::PreparationPolicy::default().horizon_ms;
+        let full = |row: &Candidate| {
+            row.owner == Some(page) && row.rect[0] <= x && row.rect[2] >= x + host.content[0]
+        };
+        let next = result.denied.iter().enumerate().find(|&(_, &(i, reason))| {
+            let row = &input[i];
+            reason == shared::DenialReason::OptionalPixels
+                && candidates[i].coverage == Coverage::MovingAhead
+                && candidates[i].distance <= horizon
+                && row.retained
+                && row.ready
+                && row.layer_id.is_some()
+                && full(row)
+                && result.admitted.iter().any(|&j| {
+                    let visible = &input[j];
+                    candidates[j].coverage == Coverage::Visible
+                        && visible.layer_id == row.layer_id
+                        && full(visible)
+                        && (row.rect[3] == visible.rect[1] || row.rect[1] == visible.rect[3])
+                })
+        });
+        if let Some((pos, &(i, _))) = next {
             Self::fund_phone_cell(result, candidates, available, pos, i);
         }
     }
@@ -1097,13 +1164,28 @@ impl PreparedTransaction {
         }
         let host = &self.hosts[&owner];
         let shelf = host.geometry.parent.is_some();
-        if shelf
-            && result
-                .admitted
-                .iter()
-                .any(|&i| i != lead && candidates[i].coverage != Coverage::Visible)
-        {
-            return;
+        let mut sharing_strip = false;
+        if shelf {
+            let other_pixels = result
+                .optional_pixels
+                .saturating_sub(candidates[lead].backing_pixels);
+            // Small, already drawn controls can share the strip allowance
+            // without evicting the last column. Don't start a second lead
+            // or compete with pending work in another scroller.
+            for &i in &result.admitted {
+                let c = &candidates[i];
+                if i == lead || c.coverage == Coverage::Visible {
+                    continue;
+                }
+                if input[i].owner == Some(owner)
+                    || !c.ready
+                    || !c.retained
+                    || other_pixels > PHONE_STRIP_PIXELS
+                {
+                    return;
+                }
+                sharing_strip = true;
+            }
         }
         // A single column of a split page doesn't complete the row.
         let cross = usize::from(shelf);
@@ -1117,6 +1199,11 @@ impl PreparedTransaction {
         if !spans(lead) {
             return;
         }
+        // A small movement can put the return in the ordinary slot and the
+        // next column beyond the horizon. Apply the same idle-work check as
+        // a slow shelf without a return. shelf_return verified recent motion.
+        let returning = shelf && candidates[lead].coverage == Coverage::ReversalNear;
+        let start_neighbor = returning && Self::slow_shelf_can_draw(result, candidates);
         let horizon = surface_preparation::PreparationPolicy::default().horizon_ms;
         let mut fund_nearest = |band| {
             let nearest = result
@@ -1135,7 +1222,7 @@ impl PreparedTransaction {
                             }
                             Coverage::MovingAhead => c.distance <= horizon,
                             Coverage::StationaryNear => {
-                                c.retained
+                                (c.retained || start_neighbor)
                                     && self.sideways_lead(
                                         host,
                                         rect(input[i].rect),
@@ -1164,12 +1251,10 @@ impl PreparedTransaction {
         {
             return;
         }
-        if shelf && candidates[lead].coverage == Coverage::ReversalNear {
-            // The leading column can dip just outside the prediction horizon
-            // for a single refresh. Preserve a live lease, never start one.
+        if returning {
             fund_nearest(Coverage::StationaryNear);
         } else {
-            if candidates[lead].ready {
+            if candidates[lead].ready && !sharing_strip {
                 fund_nearest(candidates[lead].coverage);
             }
             if shelf {
@@ -2187,7 +2272,7 @@ pub(crate) fn schedule(
                 // Leave room for a narrow incoming strip alongside a full
                 // phone tile, without spending more than one viewport.
                 let limit = if iphone_webgpu {
-                    MOBILE_TILE_PIXELS + MOBILE_TILE_PIXELS / 16
+                    MOBILE_TILE_PIXELS + PHONE_STRIP_PIXELS
                 } else {
                     MOBILE_TILE_PIXELS
                 };
@@ -2291,7 +2376,15 @@ pub(crate) fn schedule(
     let strip = phone_headroom
         .filter(|_| !result.overloaded && !snapshot.idle_before_scroll)
         .and_then(|available| {
+            // A retained page row must not become a lead for another draw.
             let ordinary = result.admitted.len();
+            prepared?.keep_phone_page_row(
+                &mut result,
+                &candidates,
+                &snapshot.candidates,
+                activity,
+                available,
+            );
             let lead = prepared?.fund_phone_strip(
                 &mut result,
                 &candidates,
@@ -3690,6 +3783,99 @@ mod overlap_return_tests {
     }
 
     #[test]
+    fn phone_keeps_the_next_page_lease_when_a_nested_tile_arrives_first() {
+        let frame = |now, y| {
+            let mut view = phone_view(now, y);
+            view.hosts.push(host(
+                SHELF,
+                Some(PARENT),
+                [0., 1280. - y, 440., 2076. - y],
+                0.,
+                [440., 796.],
+            ));
+            view
+        };
+        let mut seq = Sequence::default();
+        let before = seq.step(None, frame(0., 2239.));
+        let p = seq.step(Some(&before), frame(16., 2111.));
+        for mode in [
+            "pending",
+            "ready",
+            "cold",
+            "split",
+            "other-layer",
+            "slots",
+            "pixels",
+            "retiring",
+            "other",
+        ] {
+            // The viewport has just entered row 3. Row 2 was already leased,
+            // but the nested pane's bottom tile will enter before it.
+            let mut s = phone_rows(&p, 1..=5);
+            let row = &mut s.candidates[1];
+            row.retained = mode != "cold";
+            row.ready = !matches!(mode, "pending" | "cold");
+            let resources = s.resources.as_mut().unwrap();
+            match mode {
+                "split" => row.rect[2] = 220.,
+                "other-layer" => row.layer_id = Some(2),
+                "slots" => s.capacity = 8,
+                "pixels" => resources.viewport_pixels = 1_500_000,
+                "retiring" => resources.unavailable_surfaces = 1,
+                _ => {}
+            }
+            s.candidates.push(Candidate {
+                rect: [0., 482., 440., 796.],
+                pixels: 440 * 314 * 9,
+                ..tile(false, false, false)
+            });
+            let d = schedule(s, &mut seq.activity, Some(&p), true, mode != "other").unwrap();
+            assert_eq!(d.ranks[1].coverage, Coverage::MovingAhead as u8);
+            assert_eq!(d.incoming_first_draw, Some(5), "{mode}");
+            assert!((2..=5).all(|i| d.admitted.contains(&i)), "{mode}");
+            assert!(!d.admitted.contains(&0));
+            let keep = mode == "ready";
+            assert_eq!(d.admitted.contains(&1), keep, "{mode}");
+            assert_eq!(d.optional_pixels, 440 * (314 + u64::from(keep) * 529) * 9);
+            assert_eq!(d.backing_pixels, 3 * 440 * 529 * 9 + d.optional_pixels);
+            assert!(d.optional_pixels <= d.optional_limit);
+            assert!(d.borrowed.is_empty());
+        }
+    }
+
+    #[test]
+    fn keeping_a_ready_phone_row_does_not_request_a_second_cold_row() {
+        let frame = |now, y| {
+            let mut view = phone_view(now, y);
+            view.hosts.push(host(
+                SHELF,
+                Some(PARENT),
+                [0., 840. - y, 440., 1636. - y],
+                0.,
+                [440., 796.],
+            ));
+            view
+        };
+        let mut seq = Sequence::default();
+        let before = seq.step(None, frame(0., 1788.));
+        let p = seq.step(Some(&before), frame(16., 1660.));
+        let mut s = phone_rows(&p, 1..=4);
+        s.candidates[0].retained = false;
+        s.candidates[0].ready = false;
+        s.candidates.push(Candidate {
+            rect: [0., 482., 440., 796.],
+            pixels: 440 * 314 * 9,
+            ..tile(false, false, false)
+        });
+        let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+        assert_eq!(d.incoming_first_draw, Some(4));
+        assert_eq!(d.ranks[0].coverage, Coverage::MovingAhead as u8);
+        assert_eq!(d.ranks[1].coverage, Coverage::MovingAhead as u8);
+        assert!(d.admitted.contains(&1));
+        assert!(!d.admitted.contains(&0));
+    }
+
+    #[test]
     fn phone_crossing_prepares_one_column_at_a_time_without_displacing_the_page() {
         for (retained, ready, displayed, expected) in [
             (false, false, false, 3),
@@ -3975,7 +4161,8 @@ mod overlap_return_tests {
             s
         };
         for mode in [
-            "fast", "slow", "pending", "split", "cold", "pressure", "cap",
+            "fast", "slow", "pending", "split", "cold", "pressure", "cap", "button", "busy",
+            "limit", "over",
         ] {
             let mut seq = Sequence::default();
             let first = seq.step(None, frame(0., if mode == "slow" { 938. } else { 780. }));
@@ -4002,6 +4189,24 @@ mod overlap_return_tests {
                     ..tile(ready, ready, false)
                 });
             }
+            let controls = match mode {
+                "button" | "busy" => vec![112 * 34 * 9],
+                "limit" | "over" => vec![
+                    PHONE_STRIP_PIXELS / 2,
+                    PHONE_STRIP_PIXELS / 2 + u64::from(mode == "over"),
+                ],
+                _ => vec![],
+            };
+            for (i, &pixels) in controls.iter().enumerate() {
+                s.candidates.push(Candidate {
+                    id: format!("button-{i}"),
+                    owner: Some(PARENT),
+                    layer_id: Some(3 + i),
+                    rect: [0., 1100., 112., 1134.],
+                    pixels,
+                    ..tile(true, mode != "busy", false)
+                });
+            }
             let r = s.resources.as_mut().unwrap();
             if mode == "pressure" {
                 r.unreleased_pixels = 1;
@@ -4010,6 +4215,9 @@ mod overlap_return_tests {
                 r.optional_pixel_limit = Some(MOBILE_TILE_PIXELS);
             }
             let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+            for i in 0..controls.len() {
+                assert!(d.admitted.contains(&(8 + i)), "{mode} missing button");
+            }
             if mode == "cap" {
                 // An explicit platform limit keeps its own neighbor order.
                 assert!(d.optional_pixels <= MOBILE_TILE_PIXELS);
@@ -4025,7 +4233,7 @@ mod overlap_return_tests {
             );
             assert_eq!(
                 d.admitted.contains(&2),
-                matches!(mode, "fast" | "slow" | "pending"),
+                matches!(mode, "fast" | "slow" | "pending" | "button" | "limit"),
                 "{mode} return"
             );
             assert!(!d.admitted.contains(&7));
@@ -4094,6 +4302,36 @@ mod overlap_return_tests {
             );
             assert!(!d.admitted.contains(&6));
             assert_eq!(d.incoming_first_draw == Some(5), expected && !ready);
+        }
+    }
+
+    #[test]
+    fn a_slow_phone_shelf_can_prepare_a_column_while_keeping_its_return() {
+        for (busy, button) in [(false, false), (false, true), (true, true)] {
+            let mut seq = Sequence::default();
+            let start = seq.step(None, phone_shelf_view(0., 1150., 1159.));
+            let p = seq.step(Some(&start), phone_shelf_view(16., 1150., 1160.));
+            let mut s = phone_rows(&p, 2..=3);
+            s.candidates[0].ready = !busy;
+            s.candidates
+                .extend((1..=5).map(|col| phone_column(col, col < 4)));
+            if button {
+                s.candidates.push(Candidate {
+                    id: "button".into(),
+                    owner: Some(PARENT),
+                    layer_id: Some(3),
+                    rect: [0., 1100., 112., 1134.],
+                    pixels: 112 * 34 * 9,
+                    ..tile(true, true, false)
+                });
+            }
+            let d = schedule(s, &mut seq.activity, Some(&p), true, true).unwrap();
+            assert_eq!(d.ranks[2].coverage, Coverage::ReversalNear as u8);
+            assert_eq!(d.ranks[5].coverage, Coverage::StationaryNear as u8);
+            assert!(d.admitted.contains(&2));
+            assert_eq!(d.admitted.contains(&5), !busy);
+            assert!(!d.admitted.contains(&6));
+            assert_eq!(d.incoming_first_draw == Some(5), !busy);
         }
     }
 

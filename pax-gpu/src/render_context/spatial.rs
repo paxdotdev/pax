@@ -52,11 +52,14 @@ impl WgpuRenderer<'_> {
                 // culled effect, its replay checks the full sampling bounds.
                 return;
             }
-            // A broadcast plane can precede any ink on this tile. Keep it
-            // for first paint, which invalidates its own output in end_node.
-            // A stencil owner can affect other draws without ink of its own.
-            self.scene_dirty = self.scene.contains_key(&node_id)
-                || self.clip_owner_keys.contains_key(&node_id)
+            // Keep the new plane even when the old vector misses this tile.
+            // A later move into view invalidates the tile in end_node.
+            // Captures and stencil owners can affect other visible drawings.
+            self.scene_dirty = self.scene.get(&node_id).is_some_and(|node| {
+                !matches!(node, RetainedNode::Vector(_))
+                    || node.intersects_bounds(&self.viewport_bounds())
+                    || self.sampled_outside_viewport(node_id)
+            }) || self.clip_owner_keys.contains_key(&node_id)
                 || self
                     .current_node
                     .as_ref()
