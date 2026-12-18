@@ -690,7 +690,9 @@ section. The text occupies a third of the width starting at the page gutter,
 in front of a longer fade on the stage's left edge. On mobile the full-width
 stage sits above the text. Both renderers use plain edge fades behind the
 navigation buttons. The desktop fade spans 30% of the stage on the left and
-8.5% on the right; both mobile fades span 7%.
+8.5% on the right; both mobile fades span 7%. The top and side fades sit
+in front of the full sweep of the laptop decks in model space, since
+fitting the devices to a phone scales their width and height but not depth.
 
 A stationary frame observes viewport proximity. The entrance starts when
 45% of the stage (or of the viewport, if shorter) is visible. The clock
@@ -705,8 +707,9 @@ a device through center every 3.76 seconds (26.35 seconds per lap), including
 while hovered. Click or tap a front-facing display to open its standalone
 example in the same tab.
 
-Two device pitches span the stage. As one screen passes through center,
-the neighboring devices are turned away at the left and right edges.
+On desktop, device centers are half a stage width apart. On mobile they
+are 82% of the stage width apart so a folding laptop clears the next
+device without shrinking the featured screen or changing the cadence.
 The [hardware](src/showcase_device.pax) uses beveled path extrusions on
 WebGPU and flat silhouettes on CPU. The laptop decks hinge independently
 of the displays. Each screen shares its enclosure's three-axis rotation

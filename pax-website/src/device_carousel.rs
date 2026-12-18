@@ -63,8 +63,7 @@ fn show_ring(visible: f64, stage: f64, viewport: f64, showing: bool) -> bool {
     available > 0. && visible >= available * if showing { 0.32 } else { 0.45 }
 }
 
-// Signed distance in device pitches. Two pitches span the stage: at every
-// center crossing the previous and next devices straddle opposite edges.
+// Signed distance in device slots, independent of the stage width.
 fn distance(slot: usize, phase: f64) -> f64 {
     let lap = DEVICES as f64;
     (slot as f64 - phase + lap / 2.).rem_euclid(lap) - lap / 2.
@@ -99,15 +98,10 @@ impl Device {
         if d.abs() >= 1.65 || (still && d != 0.) {
             return DevicePose::default();
         }
-        // Center the face-on interval in the clear part of the stage. The
-        // desktop copy obscures more of the exit than the mobile fade does.
-        let offset = d - if still {
-            0.
-        } else if compact {
-            0.09
-        } else {
-            0.16
-        };
+        // On phones, leave room for the deck of a folding laptop to swing
+        // past the next tablet. Keep the face-on point fixed in stage space.
+        let (spacing_pct, bias_pct) = if compact { (82., 4.5) } else { (50., 8.) };
+        let offset = if still { d } else { d - bias_pct / spacing_pct };
         let turn = ease(((offset.abs() - 0.20) / 0.54).clamp(0., 1.));
         let drift = (offset.abs() - 0.47).max(0.);
         let yaw = self.spin * offset.signum() * (180. * turn + 36. * drift * drift);
@@ -130,7 +124,7 @@ impl Device {
         DevicePose {
             width: self.width,
             height: self.height,
-            x: 50. + 50. * d,
+            x: 50. + spacing_pct * d,
             y: 54. + 0.18 * self.roll * bank - 50. * deck * fit * open / h,
             zoom: 100. * fit,
             pitch: self.pitch * (turn * 2.7).sin(),
@@ -296,6 +290,17 @@ impl DeviceCarousel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pax_kit::math::{Generic, Point3, Transform3, Vector3};
+
+    const LINEUP: [Device; DEVICES] = [
+        TABLET,
+        PHONE,
+        NOTEBOOK,
+        BOARD_TABLET,
+        LAPTOP,
+        ANDROID,
+        LINUX,
+    ];
 
     #[test]
     fn stagger_separates_neighbors_and_preserves_both_endpoints() {
@@ -346,24 +351,63 @@ mod tests {
         assert_eq!(distance(DEVICES - 1, orbit.phase), 0.);
     }
 
+    // Project the full enclosures, including the deck as it swings away
+    // from the display. Testing just the video rect misses this collision.
+    fn mobile_edges(device: Device, d: f64, stage: (f64, f64)) -> (f64, f64) {
+        let p = device.pose(d, true, stage, false);
+        let body = Transform3::<Generic>::rotate_z(p.roll.to_radians())
+            * Transform3::<Generic>::rotate_y(p.yaw.to_radians())
+            * Transform3::<Generic>::rotate_x(p.pitch.to_radians());
+        let (mut left, mut right) = (p.x, p.x);
+        let mut measure = |transform: Transform3<Generic>, ys: [f64; 2], depth: f64| {
+            for x in [-p.width / 2., p.width / 2.] {
+                for y in ys {
+                    for z in [-depth, depth] {
+                        let point = transform.project_point(Point3::new(x, y, z)).unwrap();
+                        let edge = p.x + point.x * p.zoom / stage.0;
+                        left = left.min(edge);
+                        right = right.max(edge);
+                    }
+                }
+            }
+        };
+        measure(body, [-p.height / 2., p.height / 2.], 30.);
+        if device.deck {
+            let deck = body
+                * Transform3::<Generic>::translate(Vector3::new(0., p.height / 2., 20.))
+                * Transform3::<Generic>::rotate_x(p.hinge.to_radians());
+            measure(deck, [0., p.height], 11.);
+        }
+        (left, right)
+    }
+
+    #[test]
+    fn mobile_devices_clear_each_other_through_every_handoff() {
+        for stage in [(390., 398.), (759., 500.)] {
+            for (slot, device) in LINEUP.iter().enumerate() {
+                let next = LINEUP[(slot + 1) % DEVICES];
+                for tick in 0..=100 {
+                    let d = tick as f64 / 100.;
+                    let (_, right) = mobile_edges(*device, -d, stage);
+                    let (left, _) = mobile_edges(next, 1. - d, stage);
+                    assert!(
+                        left > right,
+                        "{stage:?}, slot {slot}, tick {tick}: {right} >= {left}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn handoff_stays_within_two_players_and_one_front_screen() {
-        let devices = [
-            TABLET,
-            PHONE,
-            NOTEBOOK,
-            BOARD_TABLET,
-            LAPTOP,
-            ANDROID,
-            LINUX,
-        ];
         for (compact, stage) in [(true, (390., 398.)), (false, (1440., 684.))] {
             for tick in 0..=100 * DEVICES {
                 let at = tick as f64 / 100.;
                 let mut screens = 0;
                 let mut players = 0;
                 let mut bodies = 0;
-                for (slot, device) in devices.iter().enumerate() {
+                for (slot, device) in LINEUP.iter().enumerate() {
                     let d = distance(slot, at);
                     let p = device.pose(d, compact, stage, false);
                     if !p.visible {
@@ -372,7 +416,8 @@ mod tests {
                     bodies += 1;
                     screens += usize::from(p.front);
                     players += usize::from(p.mounted);
-                    assert_eq!(p.x, 50. + 50. * d);
+                    let spacing = if compact { 82. } else { 50. };
+                    assert_eq!(p.x, 50. + spacing * d);
                     if p.front {
                         assert!(p.mounted && p.yaw.abs() < 90.);
                     }

@@ -1,21 +1,18 @@
 // A fixed viewport keeps the moving devices on their own surface, separate
 // from the book and other stationary sections on the page.
 <Scroller width=100% height=100% scroll_width=100% scroll_height=100% @viewport_proximity_change=self.visibility>
-    // Every device fits within one viewport width. Keep all fades in front
-    // of that sweep, or a turning mesh can intersect the gradient plane.
-    <NativeImage x=50% anchor_x=0% anchor_y=50% rotate=90deg z={(@viewport.width)px}
+    <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
         width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
-        url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}
-        fit=ImageFit::Stretch _raycastable=false/>
+        url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
     if self.active {
         if !self.animate {
             <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
             <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
         }
-        <NativeImage class="wing" x=0% width={self.compact ? 7% : 30%}
+        <NativeImage class=["fade", "wing"] x=0% width={self.compact ? 7% : 30%}
             url={self.compact ? (self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg")
                 : (self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg")}/>
-        <NativeImage class="wing" x=100% scale_x=-100% anchor_x=0%/>
+        <NativeImage class=["fade", "wing"] x=100% scale_x=-100% anchor_x=0%/>
         <LightFrame width=100% height=100%>
             <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
                 route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
@@ -49,12 +46,16 @@
 @settings {
     @mount: mount
     @pre_render: update
+    // Device zoom only scales X/Y. In model space even the largest laptop's
+    // half-diagonal plus its swinging deck reaches less than 1500px in Z.
+    .fade {
+        z: 1600px
+        _raycastable: false
+        fit: ImageFit::Stretch
+    }
     .wing {
         width: {self.compact ? 7% : 8.5%}
         height: 100%
-        z: {(@viewport.width)px}
-        _raycastable: false
-        fit: ImageFit::Stretch
         url: {self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}
     }
     .device {
@@ -66,7 +67,7 @@
         model: "tablet" inset: 24 radius: 45 depth: 11
     }
     .step {
-        z: {(@viewport.width + 1)px}
+        z: 1601px
         y: 86% anchor_y: 50% width: 44px height: 44px corner_radius: 22
         color: {SiteTheme::surface(self.light_mode)}
         hover_color: {SiteTheme::raised(self.light_mode)}

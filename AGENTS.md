@@ -254,6 +254,8 @@ One of Pax's driving goals is to enable "creative fidelity" -- to enable an arti
 
 Whenever implementing a concept, spec, or comp, take an artist's pride in iterating until the details are captured, using Pax's artists' toolkit to execute the finest details.  
 
+When a design calls for a logo but doesn't specify one, use the Pax logo as a placeholder, as in PAX POP-16.
+
 Where details are not provided, take a conscious visual design pass, stepping through concept -> textual wireframe -> textual visuospatial design spec -> implemented Pax (iterated as needed via hot reloading and computer use)
 
 For all projects, consider: 
