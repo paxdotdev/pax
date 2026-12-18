@@ -9,13 +9,14 @@
                     hover_color=rgba(128,128,128,35) style={fill: TRANSPARENT} outline={width: 0px} @button_click=self.expand/>
                 <Path x=50% y=50% width=16px height=16px fill=[] stroke={
                     paint: {self.chrome_light_mode ? WHITE : rgb(24,24,24)}
-                    width: 1.7px
+                    width: 1.8px
                     cap: StrokeCap::Round
+                    join: StrokeJoin::Round
                 } elements=[
-                    PathElement::Point(3px,4px), PathElement::Line, PathElement::Point(7px,8px),
-                    PathElement::Line, PathElement::Point(3px,12px),
-                    PathElement::Point(9px,4px), PathElement::Line, PathElement::Point(13px,8px),
-                    PathElement::Line, PathElement::Point(9px,12px)
+                    PathElement::Point(9px,2px), PathElement::Line, PathElement::Point(14px,2px),
+                    PathElement::Line, PathElement::Point(14px,7px),
+                    PathElement::Point(2px,9px), PathElement::Line, PathElement::Point(2px,14px),
+                    PathElement::Line, PathElement::Point(7px,14px)
                 ]/>
                 <Ellipse x=50% y=50% width=30px height=30px fill={self.chrome_light_mode ? rgb(36,36,38) : rgb(243,243,244)}/>
             </Group>
@@ -27,13 +28,13 @@
         }
         <Frame x=8px height=47px @mount=self.measure_strip
             width={100% - 8px - (self.show_theme_toggle ? 80px : 0px) - (self.show_close_tab ? 32px : 0px) - (self.show_expand ? 48px : 0px)}>
-            <Scroller width=100% height=60px scroll_height=48px scroll_width={((Math::len(self.sources) + 2) * self._tab_width)px}
+            <Scroller width=100% height=60px scroll_height=48px scroll_width={((1 + Math::len(self.sources)) * self._tab_width)px}
                 scroll_pos_x=bind:self._tab_scroll_x>
-                <ExampleHostSourceTab is_title=true label={self.title} language="pax" chrome_light_mode={self.chrome_light_mode}
-                    y=8px width={(2 * self._tab_width)px} height=32px/>
+                <ExampleHostSourceTab is_title=true label={self.title} chrome_light_mode={self.chrome_light_mode}
+                    y=8px width={(self._tab_width)px} height=32px/>
                 for (source, i) in self.sources {
                     <ExampleHostSourceTab label={source.label} language={source.language} index={i} selected=bind:self.selected_source
-                        chrome_light_mode={self.chrome_light_mode} x={((i + 2) * self._tab_width)px} y=8px width={(self._tab_width)px} height=32px/>
+                        chrome_light_mode={self.chrome_light_mode} x={((1 + i) * self._tab_width)px} y=8px width={(self._tab_width)px} height=32px/>
                 }
             </Scroller>
         </Frame>
@@ -45,11 +46,10 @@
             scroll_pos_x=bind:self._code_scroll_x scroll_pos_y=bind:self._code_scroll_y>
             <Text class="viewer_code" x=14px y=14px markdown=true wrap=false selectable=true>{self._active_source_markup}</Text>
         </Scroller>
-        // Move the opaque paper with the native code. A canvas rectangle cuts a
-        // hole in the backdrop before its replacement pixels arrive on entry.
+        // Keep the native paper inside the code pane. A full-panel blocker
+        // can intercept horizontal gestures over the file strip on the web.
         <EventBlocker background={ExampleSourceViewer::source_background(self.source_light_mode)} width=100% height=100%/>
     </Group>
-    <EventBlocker width=100% height=100% background={self.chrome_light_mode ? WHITE : BLACK}/>
 </Group>
 
 @settings {

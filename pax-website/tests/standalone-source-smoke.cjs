@@ -26,6 +26,11 @@ for (const touch of [false, true]) {
                 const bar = el.closest('.scroller-container').getBoundingClientRect();
                 return bar.right <= innerWidth - 30 && bar.width > 0;
             }, await label.elementHandle());
+            const bar = page.locator('.scroller-container').filter({has: label}).last();
+            const title = bar.getByText('CircuitBoard', {exact: true});
+            const weight = el => Number(getComputedStyle(el).fontWeight);
+            assert.ok(await title.evaluate(weight) > await label.evaluate(weight),
+                'the example title is bolder than the filenames');
             const start = await label.boundingBox();
             const x = start.x + 8, y = start.y + start.height / 2;
             if (touch) await page.touchscreen.tap(x, y);
@@ -75,6 +80,12 @@ for (const [route, directory, first, second] of [
         await tab(second).click({force: true});
         await checkSource(second);
         if (route === 'circuit-board') {
+            // Revealing the second file scrolls the title off the leading edge.
+            // The title and first file fit together when we return.
+            await tab(first).click({force: true});
+            await checkSource(first);
+            await page.waitForFunction(el => el.closest('.scroller-container').scrollLeft === 0,
+                await tab(first).elementHandle(), {timeout: 3000});
             const last = 'circuit_traffic.rs';
             await tab(last).scrollIntoViewIfNeeded();
             await tab(last).click({force: true});

@@ -1,8 +1,10 @@
 use crate::{showcase_device::ShowcaseDevice, site_theme::ReducedMotion, SiteTheme};
 use pax_kit::*;
+use rand::seq::SliceRandom;
 
 const DEVICES: usize = 7;
-const SLOT_MS: f64 = 3200.;
+const SLOT_MS: f64 = 3200. / 0.85;
+const STAGGER: f64 = 0.28;
 
 #[pax]
 #[derive(PartialEq)]
@@ -29,12 +31,24 @@ fn ease(t: f64) -> f64 {
 #[derive(Clone, Debug, Default)]
 struct Orbit {
     phase: f64,
+    delays: [f64; 3],
 }
 
 impl Orbit {
-    fn advance(&mut self, dt: f64, hovered: bool) {
-        let elapsed = if hovered { dt * 0.5 } else { dt };
-        self.phase = (self.phase + elapsed / SLOT_MS).rem_euclid(DEVICES as f64);
+    fn stagger(&mut self) {
+        self.delays = [0., STAGGER / 2., STAGGER];
+        self.delays.shuffle(&mut rand::thread_rng());
+    }
+
+    fn arrival(&self, d: f64, progress: f64) -> f64 {
+        // The orbit is stationary during a transition: the nearest device
+        // and its two neighbors keep their timing even across the lap seam.
+        let lane = (d + 0.5).ceil().clamp(0., 2.) as usize;
+        ease(((progress - self.delays[lane]) / (1. - STAGGER)).clamp(0., 1.))
+    }
+
+    fn advance(&mut self, dt: f64) {
+        self.phase = (self.phase + dt / SLOT_MS).rem_euclid(DEVICES as f64);
     }
 
     fn step(&mut self, direction: f64) {
@@ -85,13 +99,19 @@ impl Device {
         if d.abs() >= 1.65 || (still && d != 0.) {
             return DevicePose::default();
         }
-        // The whole device coasts horizontally, even while the display is
-        // squared up. Stagger the two edge-on moments at a handoff.
-        let lead = if d > 0. { 0.25 } else { 0.15 };
-        let turn = ease(((d.abs() - lead) / 0.54).clamp(0., 1.));
-        let drift = (d.abs() - lead - 0.27).max(0.);
-        let yaw = self.spin * d.signum() * (180. * turn + 36. * drift * drift);
-        let bank = d.signum() * (turn * 2.1).sin();
+        // Center the face-on interval in the clear part of the stage. The
+        // desktop copy obscures more of the exit than the mobile fade does.
+        let offset = d - if still {
+            0.
+        } else if compact {
+            0.09
+        } else {
+            0.16
+        };
+        let turn = ease(((offset.abs() - 0.20) / 0.54).clamp(0., 1.));
+        let drift = (offset.abs() - 0.47).max(0.);
+        let yaw = self.spin * offset.signum() * (180. * turn + 36. * drift * drift);
+        let bank = offset.signum() * (turn * 2.1).sin();
         let front = turn < 0.5;
         let recede = ease(((d.abs() - 0.12) / 0.7).clamp(0., 1.));
         let width = if compact {
@@ -121,7 +141,7 @@ impl Device {
             front,
             // Warm only the incoming display. Never keep a hidden decoder
             // around the rest of the lap.
-            mounted: front || (d > 0. && d < 0.72),
+            mounted: front || (offset > 0. && offset < 0.67),
         }
     }
 }
@@ -142,7 +162,6 @@ pub struct DeviceCarousel {
     pub compact: Property<bool>,
     pub active: Property<bool>,
     pub animate: Property<bool>,
-    pub arrival: Property<f64>,
     pub playing: Property<bool>,
     pub tablet: Property<DevicePose>,
     pub calculator: Property<DevicePose>,
@@ -155,8 +174,6 @@ pub struct DeviceCarousel {
     orbit: Orbit,
     #[pax(rust)]
     last: f64,
-    #[pax(rust)]
-    hovered: bool,
     #[pax(rust)]
     near: bool,
     #[pax(rust)]
@@ -192,9 +209,7 @@ impl DeviceCarousel {
     fn withdraw(&mut self) {
         self.active.set_if_neq(false);
         self.playing.set_if_neq(false);
-        self.hovered = false;
         self.entrance = 0.;
-        self.arrival.set_if_neq(0.);
     }
 
     pub fn update(&mut self, ctx: &NodeContext) {
@@ -205,6 +220,11 @@ impl DeviceCarousel {
             return;
         }
         let still = !self.animate.get();
+        // Reverse an interrupted transition in place. Only shuffle on a
+        // fresh departure from either end, never while a device is moving.
+        if !still && ((self.near && self.entrance == 0.) || (!self.near && self.entrance == 1.)) {
+            self.orbit.stagger();
+        }
         self.entrance = if still {
             if self.near {
                 1.
@@ -212,17 +232,16 @@ impl DeviceCarousel {
                 0.
             }
         } else if self.near {
-            (self.entrance + dt / 700.).min(1.)
+            (self.entrance + dt / 960.).min(1.)
         } else {
-            (self.entrance - dt / 420.).max(0.)
+            (self.entrance - dt / 580.).max(0.)
         };
         if self.entrance == 0. {
             self.withdraw();
             return;
         }
-        self.arrival.set_if_neq(ease(self.entrance));
         if !still && self.entrance == 1. {
-            self.orbit.advance(dt, self.hovered);
+            self.orbit.advance(dt);
         }
         let compact = self.compact.get();
         let (width, height) = ctx.bounds_self.get();
@@ -234,7 +253,12 @@ impl DeviceCarousel {
             self.orbit.step(0.);
         }
         let place = |slot, device: Device| {
-            device.pose(distance(slot, self.orbit.phase), compact, stage, still)
+            let d = distance(slot, self.orbit.phase);
+            let mut pose = device.pose(d, compact, stage, still);
+            if pose.visible && self.entrance < 1. {
+                pose.y -= 100. * (1. - self.orbit.arrival(d, self.entrance));
+            }
+            pose
         };
         self.playing.set_if_neq(!still && self.near);
         self.tablet.set_if_neq(place(0, TABLET));
@@ -245,14 +269,6 @@ impl DeviceCarousel {
         self.redo.set_if_neq(place(5, ANDROID));
         self.quilt.set_if_neq(place(6, LINUX));
         self.active.set_if_neq(true);
-    }
-
-    pub fn slow(&mut self, _: &NodeContext, _: Event<MouseOver>) {
-        self.hovered = true;
-    }
-
-    pub fn resume(&mut self, _: &NodeContext, _: Event<MouseOut>) {
-        self.hovered = false;
     }
 
     pub fn previous(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
@@ -269,6 +285,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn stagger_separates_neighbors_and_preserves_both_endpoints() {
+        let mut orbit = Orbit::default();
+        orbit.stagger();
+        for phase in [0., 1.5, DEVICES as f64 - 0.2] {
+            let center = phase.round() as usize;
+            let mut heights = [DEVICES - 1, 0, 1].map(|offset| {
+                let d = distance((center + offset) % DEVICES, phase);
+                assert_eq!(orbit.arrival(d, 0.), 0.);
+                assert_eq!(orbit.arrival(d, 1.), 1.);
+                orbit.arrival(d, 0.5)
+            });
+            heights.sort_by(f64::total_cmp);
+            assert!(heights[0] < heights[1] && heights[1] < heights[2]);
+        }
+    }
+
+    #[test]
     fn the_ring_waits_for_room_and_does_not_restart_at_the_entry_threshold() {
         for (stage, viewport) in [(684., 900.), (398., 844.), (500., 320.)] {
             let extent = f64::min(stage, viewport);
@@ -281,14 +314,12 @@ mod tests {
     }
 
     #[test]
-    fn constant_speed_across_the_seam_and_half_speed_on_hover() {
+    fn constant_speed_across_the_seam() {
         let mut orbit = Orbit::default();
         for i in 1..=4 * (DEVICES + 1) {
-            orbit.advance(SLOT_MS / 4., false);
+            orbit.advance(SLOT_MS / 4.);
             assert_eq!(orbit.phase, (i % (4 * DEVICES)) as f64 / 4.);
         }
-        orbit.advance(SLOT_MS, true);
-        assert_eq!(orbit.phase, 1.5);
     }
 
     #[test]

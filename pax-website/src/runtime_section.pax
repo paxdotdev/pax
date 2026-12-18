@@ -1,32 +1,33 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
-    <Stacker id=runtime_content width=100% autosize=true gutter=32px
-        sizes={RuntimeSection::cell_sizes(self.stage_height)}>
-        ///@reader.ignore
-        <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact} width=100% height=100%/>
-        <Group width=100% autosize=true>
-            <Stacker class="runtime_copy" autosize=true gutter=24px>
-                ///@reader.h2
-                <Text class="editorial_title" width=100%>One codebase, many devices</Text>
-                <Stacker width=100% autosize=true gutter=0px>
-                    <Text class="editorial_lead" width=100% markdown=true>{r#"Pax apps compile into machine code, as native apps for:
-- <strong style="font-weight:700">Desktop:</strong> macOS <sup style="font-size:59%;font-weight:600">BETA</sup>, Windows <sup style="font-size:59%;font-weight:600">ALPHA</sup>, Linux <sup style="font-size:59%;font-weight:600">ALPHA</sup>
-- <strong style="font-weight:700">Mobile:</strong> iOS <sup style="font-size:59%;font-weight:600">BETA</sup>, iPadOS <sup style="font-size:59%;font-weight:600">BETA</sup>, Android <sup style="font-size:59%;font-weight:600">ALPHA</sup>
+    <Stacker id=runtime_content autosize=true gutter=24px @mount=self.measure_copy
+        x={self.compact ? 24px : 6%} anchor_x=0% width={self.compact ? 100% - 48px : 33%}
+        y={self.compact ? (self.stage_height + 32)px : 50%}>
+        ///@reader.h2
+        <Text class={self.compact || @viewport.width >= 1080 ? "editorial_title" : "narrow_title"} width=100%>One codebase, many devices</Text>
+        <Stacker width=100% autosize=true gutter=0px>
+            <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100% markdown=true>{r#"Pax compiles into machine code, as native apps for:
+- <strong style="font-weight:700">Desktop:</strong> macOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Windows <sup style="font-size:59%;font-weight:600">ALPHA</sup> · Linux <sup style="font-size:59%;font-weight:600">ALPHA</sup>
+- <strong style="font-weight:700">Mobile:</strong> iOS <sup style="font-size:59%;font-weight:600">BETA</sup> · iPadOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Android <sup style="font-size:59%;font-weight:600">ALPHA</sup>
 - <strong style="font-weight:700">Web:</strong> WASM <sup style="font-size:59%;font-weight:600">BETA</sup>"#}</Text>
-                    <Text class="editorial_lead" width=100%>Pax renders on the GPU where available, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
-                </Stacker>
-            </Stacker>
-        </Group>
+            <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
+        </Stacker>
     </Stacker>
+    ///@reader.ignore
+    <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact}
+        x=100% y={self.compact ? 0% : 50%} width={self.compact ? 100% : 75%} height={(self.stage_height)px}/>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px/>
 </Group>
 
 @settings {
     @mount: handle_mount
-    @pre_render: handle_pre_render
-    .runtime_copy {
-        x: {self.compact ? 24px : 6%}
-        anchor_x: 0%
-        width: {self.compact ? (100% - 48px) : 72.16%}
+    .narrow_title {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {(@viewport.width * 0.044)px}
+            fill: {SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top
+            align_horizontal: TextAlignHorizontal::Left
+        }
     }
 }

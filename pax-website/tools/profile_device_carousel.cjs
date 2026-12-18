@@ -6,15 +6,19 @@ const videos = 'video[src*="assets/devices/"]';
 
 async function align(page) {
     const {width, height} = await page.evaluate(() => ({width: innerWidth, height: innerHeight}));
-    const titleY = height * (width < 760 ? 0.70 : 0.86);
+    const mobile = width < 760;
     const title = page.locator('.native-leaf').filter({hasText: /^One codebase, many devices$/}).first();
-    // Earlier rows change height during mounting. Aim for the static copy,
-    // not a moving device, and leave the pointer clear of the hover region.
+    const tail = page.locator('.native-leaf').filter({hasText: /^Pax renders on the GPU/}).first();
+    // Desktop centers the copy beside the stage, while mobile stacks it below.
+    // Measure the actual wrapping rather than tracking a moving device.
     await page.mouse.move(8, 30);
     for (let i = 0; i < 36; i++) {
         const box = await title.count() ? await title.boundingBox() : null;
+        const end = !mobile && await tail.count() ? await tail.boundingBox() : null;
         const step = height * 0.6;
-        const delta = box?.width ? box.y - titleY : step;
+        let delta = step;
+        if (box?.width && mobile) delta = box.y - height * 0.70;
+        if (box?.width && end?.height) delta = (box.y + end.y + end.height - height) / 2;
         if (Math.abs(delta) < 4) return title;
         await page.mouse.wheel(0, Math.round(Math.max(-step, Math.min(step, delta))));
         await page.waitForTimeout(350);

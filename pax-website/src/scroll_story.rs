@@ -275,8 +275,10 @@ mod tests {
         let span = |width, measured| {
             OpeningStory::sample(0., (width, 600.), 600., 640., measured).runtime_span
         };
-        assert_eq!(span(1100., 0.), 856.);
-        assert_eq!(span(390., 0.), 797.8);
+        // Desktop reserves the taller of the two columns. Phones stack both
+        // and round the shared vertical extent up to the next logical pixel.
+        assert_eq!(span(1100., 0.), 580.);
+        assert_eq!(span(390., 0.), 798.);
         assert_eq!(span(1100., 613.), 613.);
         assert_eq!(
             span(1100., 1336.),

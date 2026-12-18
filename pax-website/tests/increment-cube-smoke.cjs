@@ -102,6 +102,17 @@ async function verifyBookSource(page, renderer, cube) {
     const scene = page.locator('pre[data-pax-code-markup="example-host"]').filter({hasText: '<Group id=stage'});
     assert.match(await scene.textContent(), /<Room /);
     const tab = page.locator('.native-leaf').filter({hasText: /^lib\.rs$/});
+    if (page.viewportSize().width >= 900) {
+        // scrollIntoView alone bypasses the native wheel hit test.
+        const strip = await tab.evaluateHandle(e => e.closest('.scroller-container'));
+        const box = await strip.boundingBox();
+        await page.mouse.move(box.x + box.width / 2, box.y + 24);
+        await page.mouse.wheel(500, 0);
+        await page.waitForFunction(e => e.scrollLeft > 0 && e.scrollLeft + e.clientWidth >= e.scrollWidth - 1,
+            strip, {timeout: 4000});
+        await page.mouse.wheel(-500, 0);
+        await page.waitForFunction(e => e.scrollLeft === 0, strip, {timeout: 4000});
+    }
     await tab.scrollIntoViewIfNeeded();
     // A native horizontal scroll moves the label before Pax receives the
     // scroll event and updates the canvas hit target under it.

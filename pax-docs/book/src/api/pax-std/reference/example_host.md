@@ -223,7 +223,7 @@ caller controls mounting; the page-edge close tab sets `open=false`.
 ##### `title`
 Type: `Property`<`String`>
 
-Title occupying two file widths at the start of the horizontal tab strip.
+Title occupying one file-tab width at the start of the horizontally scrollable strip.
 
 ##### `sources`
 Type: `Property`<`Vec`<[`ExampleSource`](../../../api/pax-std/reference/example_host.md#examplesource)>>

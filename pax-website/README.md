@@ -276,9 +276,9 @@ GET NOTIFIED and the navigation’s Updates action open
 **Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
-“One codebase, many devices” and the device carousel show the page shell’s solid
-background in both light and dark mode. Keep the section transparent so an
-empty area can clear without copying another full tile.
+“One codebase, many devices” leaves the page shell visible behind the carousel
+in both themes. Keep the section transparent so an empty area can clear
+without copying another full tile.
 The footer links reuse the hero’s sateen curtain and idle strip
 light.
 
@@ -670,14 +670,20 @@ that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 ## Device carousel
 
 The [device carousel](src/device_carousel.pax) drops through a top fade
-beneath the section rule, above the heading and Desktop, Mobile and Web list.
-Mirrored native overlays fade both the meshes and their screens to black
-at the sides (white in light mode), behind the navigation buttons. A stationary frame
-observes viewport proximity. The devices wait to mount until 45% of the stage
+beneath the section rule. On desktop the stage fills the right 75% of the
+section. The text occupies a third of the width starting at the page gutter,
+in front of a longer fade on the stage's left edge. On mobile the full-width
+stage sits above the text. Both renderers use plain edge fades behind the
+navigation buttons. The desktop fade spans 30% of the stage on the left and
+8.5% on the right; both mobile fades span 7%.
+
+A stationary frame observes viewport proximity. The devices wait to mount until 45% of the stage
 (or of the viewport, if shorter) is visible. Below 32%, playback pauses
-and the carousel slides away. The [clock](src/device_carousel.rs) brings
-a device through center every 3.2 seconds (22.4 seconds per lap). Hovering
-halves the rate. Click or tap a front-facing display to open its standalone
+and the devices rise out of view. The devices descend and rise in a randomly
+staggered order on each pass. Reversing mid-transition retraces their motion.
+The [clock](src/device_carousel.rs) brings
+a device through center every 3.76 seconds (26.35 seconds per lap), including
+while hovered. Click or tap a front-facing display to open its standalone
 example in the same tab.
 
 Two device pitches span the stage. As one screen passes through center,
@@ -685,7 +691,9 @@ the neighboring devices are turned away at the left and right edges.
 The [hardware](src/showcase_device.pax) uses beveled path extrusions on
 WebGPU and flat silhouettes on CPU. The laptop decks hinge independently
 of the displays. Each screen shares its enclosure's three-axis rotation
-but stays parallel to the viewport for the middle of its pass.
+but stays parallel to the viewport for the middle of its pass. The center of
+this face-on interval falls at 58% of the stage width on desktop and 54.5%
+on mobile, giving the longer fade behind the desktop copy more room.
 
 Each keyboard, hinge and palm rest is drawn as one transparent texture on
 the moving deck. To update the artwork, run
@@ -1176,13 +1184,13 @@ Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).
 Both the Solarized code palette and the source chrome follow the page. Other
 ExampleHost consumers still default to light code, dark chrome and a visible switch.
 Source selections and open states remain independent. Syntax accent colors stay consistent across modes.
-The title takes two tab widths in a 48px horizontal strip with the source files.
+The bold title takes one tab width in a 48px horizontally scrollable strip with the source files.
 Hover or tap a clipped label to read through to the end; leave or tap again
-to rewind. The fixed double chevron expands the source over the page. Closing
+to rewind. The fixed expand button opens the source over the page. Closing
 it returns to the same drawer with the selected file still active.
 The homepage and live examples share a curated list format: lead with the scene,
 then show the interaction and a few implementation details. “One codebase, many
-devices” opens on the carousel, its motion, and the device geometry. Paxflix
+devices” opens on the carousel, its motion and device geometry. Paxflix
 itself is only in the standalone app’s drawer. The analytics placements are
 `devices` for the carousel and `paxflix` for the app.
 

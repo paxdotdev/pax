@@ -399,7 +399,7 @@ fn preview_layout_step(
 #[has_helpers]
 #[custom(Default)]
 pub struct ExampleSourceViewer {
-    /// Title occupying two file widths at the start of the horizontal tab strip.
+    /// Title occupying one file-tab width at the start of the horizontally scrollable strip.
     pub title: Property<String>,
     /// Source files offered by this viewer.
     pub sources: Property<Vec<ExampleSource>>,
@@ -453,13 +453,30 @@ impl Default for ExampleSourceViewer {
             source_tab_pool_density: Property::new(None),
             source_tab_fill: Property::new(None),
             show_close_tab: Property::new(true),
-            _tab_width: Property::new(190.),
+            _tab_width: Property::new(MAX_TAB_WIDTH),
             _tab_scroll_x: Property::new(0.),
             _active_source_markup: Property::default(),
             _code_scroll_x: Property::default(),
             _code_scroll_y: Property::default(),
         }
     }
+}
+
+const MAX_TAB_WIDTH: f64 = 190.;
+
+fn tab_layout(viewport: f64, selected: usize, scroll: f64) -> (f64, f64) {
+    // Fit the title, first file and a preview of the next filename after its icon.
+    let tab = ((viewport - 36.) / 2.5).clamp(80., MAX_TAB_WIDTH);
+    let left = (1. + selected as f64) * tab;
+    let right = left + tab;
+    // A previous selection can leave a short title clipped by the strip
+    // even though it fits its own marquee. Restore the start when it fits.
+    let offset = if right <= viewport {
+        0.
+    } else {
+        scroll.min(left).max(right - viewport)
+    };
+    (tab, offset)
 }
 
 impl ExampleSourceViewer {
@@ -497,11 +514,8 @@ impl ExampleSourceViewer {
             if viewport <= 0. {
                 return;
             }
-            // Two title slots, one file, and the next file's icon.
-            let tab = ((viewport - 36.) / 3.).clamp(80., 190.);
+            let (tab, offset) = tab_layout(viewport, selected.get(), scroll.get());
             width.set_if_neq(tab);
-            let left = (selected.get() as f64 + 2.) * tab;
-            let offset = scroll.get().min(left).max(left + tab - viewport);
             scroll.set_if_neq(offset);
         };
         reveal();
@@ -693,6 +707,15 @@ mod tests {
         assert_eq!(inline._code_scroll_x.get(), 123.0);
         assert_eq!(inline._code_scroll_y.get(), 456.0);
         drop(effects);
+    }
+
+    #[test]
+    fn reselecting_a_visible_file_restores_the_title_after_horizontal_scroll() {
+        let (width, offset) = tab_layout(600., 2, 0.);
+        assert_eq!((width, offset), (190., 160.));
+        assert_eq!(tab_layout(600., 0, offset), (width, 0.));
+        assert_eq!(tab_layout(570., 1, offset), (width, 0.));
+        assert_eq!(tab_layout(336., 0, 0.), (120., 0.));
     }
 
     fn settled_host() -> ExampleHost {
@@ -1057,7 +1080,6 @@ pub struct ExampleHostSourceTab {
     pub _overflow: Property<f64>,
     pub _progress: Property<f64>,
     pub _reading: Property<bool>,
-    pub _touch: Property<bool>,
 }
 
 impl ExampleHostSourceTab {
@@ -1075,7 +1097,6 @@ impl ExampleHostSourceTab {
     }
 
     pub fn hover(&mut self, _: &NodeContext, _: Event<MouseMove>) {
-        self._touch.set_if_neq(false);
         self.marquee(true);
     }
 
@@ -1083,16 +1104,17 @@ impl ExampleHostSourceTab {
         self.marquee(false);
     }
 
-    pub fn touch(&mut self, _: &NodeContext, _: Event<pax_engine::api::TouchStart>) {
-        self._touch.set(true);
+    pub fn tap(&mut self, ctx: &NodeContext, event: Event<Click>) {
+        // Suppress the browser's compatibility mouse move after a tap: it
+        // would restart the marquee on rewind. Swipes never reach this handler.
+        event.prevent_default();
+        self.select_source(ctx, event);
+        self.marquee(!self._reading.get());
     }
 
     pub fn select_source(&mut self, _: &NodeContext, _: Event<Click>) {
         if !self.is_title.get() {
             self.selected.set(self.index.get());
-        }
-        if self._touch.get() {
-            self.marquee(!self._reading.get());
         }
     }
 

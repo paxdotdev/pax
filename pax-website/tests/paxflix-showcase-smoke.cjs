@@ -12,6 +12,9 @@ const destinations = {
 };
 const slots = Object.keys(destinations);
 
+// The desktop stage occupies the rightmost 75% of the page.
+const stageCenter = width => width * (width < 760 ? 0.5 : 0.625);
+
 test('each device destination serves its own document, not the homepage fallback', async () => {
     for (const path of Object.values(destinations)) {
         const response = await fetch(new URL('/' + path + '/', process.env.PAX_SITE_URL));
@@ -44,7 +47,8 @@ async function openScreen(page, box, path, mobile) {
 // be preloading, and there may be a gap while both devices face away.
 async function observeLap(page, checkHover) {
     const state = await page.evaluateHandle(() => ({passes: []}));
-    const waitForPasses = count => page.waitForFunction(({selector, state, count}) => {
+    const center = stageCenter(page.viewportSize().width);
+    const waitForPasses = count => page.waitForFunction(({selector, state, count, center}) => {
         const players = [...document.querySelectorAll(selector)];
         const playing = players.filter(v => !v.paused);
         if (players.length > 2) throw new Error('A distant device kept its player mounted');
@@ -60,7 +64,7 @@ async function observeLap(page, checkHover) {
             last.travel = Math.max(last.travel, Math.abs(last.x - x));
             return false;
         }
-        if (Math.abs(x - innerWidth / 2) > innerWidth * 0.04) return false;
+        if (Math.abs(x - center) > innerWidth * 0.04) return false;
         const fit = file.startsWith('board') ? 'contain' : 'cover';
         if (!video.muted || !video.loop || !video.autoplay || video.controls
             || video.poster !== video.src.replace('.mp4', '.jpg') || getComputedStyle(video).objectFit !== fit) {
@@ -69,7 +73,7 @@ async function observeLap(page, checkHover) {
         state.first ??= video;
         state.passes.push({file, x, y, travel: 0, at: performance.now()});
         return state.passes.length === count;
-    }, {selector: videos, state, count}, {timeout: 60000});
+    }, {selector: videos, state, count, center}, {timeout: 60000});
 
     await waitForPasses(slots.length + 1);
     const passes = await state.evaluate(s => s.passes);
@@ -84,8 +88,9 @@ async function observeLap(page, checkHover) {
         await waitForPasses(passes.length + 1);
         const hovered = await state.evaluate(s => s.passes.at(-1).at) - last.at;
         const normal = (last.at - complete[0].at) / complete.length;
-        // Exact half speed is tested in Rust. Allow for browser scheduling.
-        assert(hovered > normal * 1.4, 'hover slows the next crossing');
+        // Allow for browser scheduling, but catch the old half-speed hover.
+        assert(Math.abs(hovered - normal) < normal * 0.35,
+            `hover should preserve the cadence: ${hovered}ms vs ${normal}ms`);
         await page.mouse.move(8, 30);
     }
     await state.dispose();
@@ -136,17 +141,17 @@ for (const [renderer, width] of [['gpu', 1280], ['cpu', 900], ['gpu', 390]]) {
             await waitForPlayback(page);
             // Playback can resume before the device has finished entering.
             // Sample the URL and position together once the device is hittable.
-            const active = await (await page.waitForFunction(selector => {
+            const active = await (await page.waitForFunction(({selector, center}) => {
                 const el = [...document.querySelectorAll(selector)].find(v => !v.paused);
                 if (!el) return false;
                 const box = el.getBoundingClientRect();
                 const x = box.x + box.width / 2, y = box.y + box.height / 2;
-                if (Math.abs(x - innerWidth / 2) > innerWidth * 0.04) return false;
+                if (Math.abs(x - center) > innerWidth * 0.04) return false;
                 // A centered screen can already be playing above the stage,
                 // with its hit area still clipped by the entrance.
                 if (!box.width || !box.height || box.top < 80 || box.bottom > innerHeight) return false;
                 return {box: box.toJSON(), file: el.src.split('/').pop()};
-            }, videos)).jsonValue();
+            }, {selector: videos, center: stageCenter(width)})).jsonValue();
             await openScreen(page, active.box, destinations[active.file.replace(/(?:-light)?\.mp4$/, '')], mobile);
             assert.deepEqual(errors, []);
         } finally { await browser.close(); }
@@ -176,11 +181,11 @@ for (const width of [1280, 390]) {
             const tablet = page.locator(tabletImage);
             const box = await tablet.boundingBox();
             const heading = await title.boundingBox();
-            const paragraph = page.locator('.native-leaf').filter({hasText: /^Pax apps compile into machine code, as native apps for:/}).first();
+            const paragraph = page.locator('.native-leaf').filter({hasText: /^Pax compiles into machine code, as native apps for:/}).first();
             const platforms = paragraph.getByRole('listitem');
             assert.deepEqual((await platforms.allTextContents()).map(row => row.replace(/\s+/g, ' ')), [
-                'Desktop: macOS BETA, Windows ALPHA, Linux ALPHA',
-                'Mobile: iOS BETA, iPadOS BETA, Android ALPHA',
+                'Desktop: macOS BETA · Windows ALPHA · Linux ALPHA',
+                'Mobile: iOS BETA · iPadOS BETA · Android ALPHA',
                 'Web: WASM BETA',
             ]);
             const marks = await platforms.locator('sup').evaluateAll(elements => elements.map(el => {
@@ -192,8 +197,19 @@ for (const width of [1280, 390]) {
             assert.deepEqual(await platforms.locator(':scope > strong').evaluateAll(labels =>
                 labels.map(label => getComputedStyle(label).fontWeight)), ['700', '700', '700']);
             const body = await paragraph.boundingBox();
-            assert(box.y + box.height <= heading.y && heading.y + heading.height <= body.y);
-            assert(Math.abs(box.x + box.width / 2 - width / 2) < 2);
+            assert(heading.y + heading.height <= body.y);
+            if (mobile) {
+                assert(box.y + box.height <= heading.y, 'mobile copy follows the stage');
+            } else {
+                for (const block of [heading, body]) {
+                    assert(Math.abs(block.x - width * 0.06) < 2, 'copy follows the site gutter');
+                    assert(Math.abs(block.width - width * 0.33) < 2, 'copy occupies a third of the page');
+                }
+                assert(body.y < box.y + box.height && body.y + body.height > box.y,
+                    'desktop copy sits beside the device');
+            }
+            const center = stageCenter(width);
+            assert(Math.abs(box.x + box.width / 2 - center) < 2);
             assert.match(await tablet.getAttribute('src'), /\/catalog\.jpg$/);
             await page.waitForTimeout(1200);
             assert.deepEqual(await bounds(), before);
@@ -203,11 +219,11 @@ for (const width of [1280, 390]) {
             await page.route(routes, route => route.fulfill({status: 204}));
             for (const [file, path] of Object.entries(destinations)) {
                 const src = 'assets/devices/' + file + '.jpg';
-                await page.waitForFunction(src => {
+                await page.waitForFunction(({src, center}) => {
                     const image = [...document.images].find(img => img.src.endsWith(src));
                     const r = image?.getBoundingClientRect();
-                    return image?.naturalWidth && Math.abs(r.x + r.width / 2 - innerWidth / 2) < 2;
-                }, src, {timeout: 5000});
+                    return image?.naturalWidth && Math.abs(r.x + r.width / 2 - center) < 2;
+                }, {src, center}, {timeout: 5000});
                 const screen = await page.locator('img[src$="' + src + '"]').boundingBox();
                 if (file === 'catalog' || file === 'board') {
                     assert(Math.abs(screen.width / screen.height - 4 / 3) < 0.01);

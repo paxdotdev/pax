@@ -285,7 +285,8 @@ property when their selections should stay synchronized. Choosing a different
 source resets its scroll position; changing theme or reselecting the current
 tab preserves it.
 
-The title takes two tab widths in the same horizontal strip as the files.
+The title takes one tab width. Scroll the strip horizontally to reach more files.
+When you select a file, the strip shows the full title too if both fit.
 Hover over a clipped label or tap it to read through to the end. Move the
 pointer away or tap again to return to the start. The file icon uses
 `ExampleSource.language` (`pax`, `rust` or `rs`, otherwise a document).
@@ -361,7 +362,7 @@ presentation options.
 To offer both a drawer and a full-screen reader, keep the inline drawer
 enabled and replace `inline_source_viewer=false drawer_open=bind:self.source_open`
 in the example above with `show_expand=true expanded=bind:self.source_open`.
-The fixed chevron button sets `expanded`; the parent still mounts the viewer
+The fixed expand button sets `expanded`; the parent still mounts the viewer
 above the Scroller. Closing that viewer leaves the drawer open. The button
 is hidden when the inline drawer already fills the host below 600px.
 
