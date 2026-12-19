@@ -252,6 +252,8 @@ pub struct TextInputArgs {
 #[repr(C)]
 /// Textbox in-progress input payload.
 pub struct FormTextboxInputArgs {
+    /// Browser edit that an eventual text patch must acknowledge.
+    pub edit_revision: Option<u32>,
     pub text: String,
     pub id: u32,
 }
@@ -969,6 +971,9 @@ pub struct SliderPatch {
 /// Create/update patch for a native textbox.
 pub struct TextboxPatch {
     pub id: u32,
+    /// Last browser edit included in this text value.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub edit_revision: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_frame: Option<Option<u32>>,
     #[serde(skip_serializing_if = "Option::is_none")]

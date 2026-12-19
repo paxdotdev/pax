@@ -3,7 +3,9 @@ use super::{identity, ExpandedNode, PaxManifest, RuntimeContext};
 use crate::api::{CommonProperties, Rotation, Size};
 use crate::layout::{apply_container_frame, apply_padding_frame, TransformAndBounds};
 use kurbo::{Affine, Point};
-use pax_message::scene::{SceneGeometry, SceneQuad as Quad, SceneRow, TransformPreview};
+use pax_message::scene::{
+    SceneGeometry, SceneHitTest, SceneQuad as Quad, SceneRow, TransformPreview,
+};
 use std::rc::{Rc, Weak};
 
 fn corners(map: Affine, (w, h): (f64, f64)) -> Option<Quad> {
@@ -24,7 +26,7 @@ pub(super) fn hierarchy(
     ctx: &RuntimeContext,
     scope: &Rc<ExpandedNode>,
     manifest: &PaxManifest,
-    snap: bool,
+    include_geometry: bool,
 ) -> Vec<SceneRow> {
     // Look only at mounted children. Forcing expansion while inspecting a
     // partially mounted tree can block startup. Walk through slots and control
@@ -41,16 +43,25 @@ pub(super) fn hierarchy(
             .is_some_and(|owner| owner.id == scope.id)
             && super::in_scope(node.clone(), scope, manifest).is_some_and(|n| n.id == node.id)
         {
-            let quad = if snap {
-                projection(ctx, &node)
-                    .and_then(|a| corners(a, node.transform_and_bounds.get().bounds))
+            let (quad, hit_test) = if include_geometry {
+                let instance = node.instance_node.borrow();
+                let flags = instance.base().flags();
+                let hit_test = SceneHitTest {
+                    is_component: flags.is_component,
+                    invisible_to_raycasting: flags.invisible_to_raycasting,
+                    raycastable_override: node.get_common_properties().borrow()._raycastable.get(),
+                };
+                let quad = projection(ctx, &node)
+                    .and_then(|a| corners(a, node.transform_and_bounds.get().bounds));
+                (quad, Some(hit_test))
             } else {
-                None
+                (None, None)
             };
             rows.push(SceneRow {
                 node: identity(&node, manifest),
                 depth,
                 quad,
+                hit_test,
             });
             depth += 1;
         }

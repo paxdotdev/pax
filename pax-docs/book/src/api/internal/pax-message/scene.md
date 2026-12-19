@@ -57,6 +57,27 @@ Type: `String`
 
 ---
 
+### `SceneHitTest`
+Runtime flags for one mounted occurrence, independent of its projected bounds.
+
+#### Properties
+##### `is_component`
+Type: `bool`
+
+The occurrence is a component whose implementation has its own subtree.
+
+##### `invisible_to_raycasting`
+Type: `bool`
+
+The instance itself is transparent to raycasting.
+
+##### `raycastable_override`
+Type: `Option`<`bool`>
+
+Current value of the optional `_raycastable` property.
+
+---
+
 ### `SceneNode`
 #### Properties
 ##### `component`
@@ -107,12 +128,12 @@ Request the typed inspector rows as well as the current outlines.
 ##### `hierarchy`
 Type: `bool`
 
-Include the active component's mounted template hierarchy and snap candidates.
+Include the active component's mounted template hierarchy.
 
-##### `snap_candidates`
+##### `include_geometry`
 Type: `bool`
 
-Resolve candidate outlines only at the beginning of a gesture.
+Include projected corners and hit-test metadata for each row. Implies `hierarchy`.
 
 ##### `transform_preview`
 Type: `Option`<[`TransformPreview`](../../../api/internal/pax-message/scene.md#transformpreview)>
@@ -123,6 +144,20 @@ Temporary layout for one pointer gesture. Omit on the next query to restore.
 Type: `Option`<`NumericPreview`>
 
 Transient numeric feedback for a literal on this occurrence. Disk edits use the design server.
+
+---
+
+### `SceneRow`
+#### Properties
+##### `quad`
+Type: `Option`<[`SceneQuad`](../../../api/internal/pax-message/scene.md#scenequad)>
+
+Viewport corners when geometry was requested and projection succeeded.
+
+##### `hit_test`
+Type: `Option`<[`SceneHitTest`](../../../api/internal/pax-message/scene.md#scenehittest)>
+
+Present on geometry queries, including rows without a usable projection.
 
 ---
 

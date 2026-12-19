@@ -16,6 +16,7 @@ export class TextboxUpdatePatch {
     public transform?: number[];
     public opacity?: number;
     public text?: string;
+    public editRevision?: number;
     public placeholder?: string;
     objectManager: ObjectManager;
     public style?: TextStyle;
@@ -36,6 +37,7 @@ export class TextboxUpdatePatch {
         this.transform = jsonMessage["transform"];
         this.opacity = jsonMessage["opacity"];
         this.text = jsonMessage["text"];
+        this.editRevision = jsonMessage["edit_revision"];
         this.stroke_color = jsonMessage["stroke_color"];
         this.stroke_width = jsonMessage["stroke_width"];
         this.background = jsonMessage["background"];

@@ -367,6 +367,7 @@ fn native_values_are_updated_before_inline_handlers_run() {
     assert_eq!(
         fixture.dispatch(NativeInterrupt::FormTextboxInput(FormTextboxInputArgs {
             id,
+            edit_revision: None,
             text: "composed text".into(),
         })),
         Some(false)

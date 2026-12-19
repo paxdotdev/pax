@@ -88,6 +88,11 @@ Typing updates the `title` property that the heading reads. `bind:` takes a
 property name. Use `{...}` for calculated values and [Rust event handlers](event-handling-rust.md)
 for updates that need application logic.
 
+On Web, typing takes precedence over older text updates waiting to appear.
+When the bound value matches the field, Pax leaves the caret and selection
+alone. Your app can still replace the text, for example by clearing
+`title` on submission.
+
 In expressions, `self.title` and `title` read the same component property.
 
 ## Literals

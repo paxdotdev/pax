@@ -416,9 +416,8 @@ pub fn inspect_scene(
     }
     Ok(SceneSnapshot {
         revision,
-        hierarchy: query
-            .hierarchy
-            .then(|| transform::hierarchy(ctx, &scope, manifest, query.snap_candidates)),
+        hierarchy: (query.hierarchy || query.include_geometry)
+            .then(|| transform::hierarchy(ctx, &scope, manifest, query.include_geometry)),
         geometry: selected.as_ref().and_then(|n| transform::geometry(ctx, n)),
         source_stamp: None,
         scope: identity(&scope, manifest),

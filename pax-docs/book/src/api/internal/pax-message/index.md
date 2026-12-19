@@ -437,6 +437,11 @@ Type: `u32`
 Textbox in-progress input payload.
 
 #### Properties
+##### `edit_revision`
+Type: `Option`<`u32`>
+
+Browser edit that an eventual text patch must acknowledge.
+
 ##### `text`
 Type: `String`
 
@@ -1617,6 +1622,11 @@ Create/update patch for a native textbox.
 #### Properties
 ##### `id`
 Type: `u32`
+
+##### `edit_revision`
+Type: `Option`<`u32`>
+
+Last browser edit included in this text value.
 
 ##### `parent_frame`
 Type: `Option`<`Option`<`u32`>>

@@ -51,8 +51,9 @@ Choose **Design** in the project tab. Source editing uses the project's
 designtime build and design server. If **Layers** shows **Preview update
 needed**, Portal asks the managed server to check the project's dependencies.
 An older runtime may still provide selection outlines and properties.
-If it lacks support for Layers and transform handles, update the project's
-Pax dependencies. Portal uses the versions the project selects. If the server
+If it lacks support for Layers or cannot provide geometry for marquee
+selection and transform handles, update the project's Pax dependencies
+and rebuild. Portal uses the versions the project selects. If the server
 itself predates these checks, update its CLI and restart that session once.
 
 You can keep working in the last successful Mac preview during a rebuild.
@@ -160,8 +161,10 @@ triggers a [rebuild](#hot-reloading) and can reset the counter.
 | Hold Command while dragging | Temporarily disable alignment snapping. |
 | Press Escape during a drag | Cancel without writing to disk. |
 
-Guides show alignments with nearby edges and centers. Releasing the pointer
-saves one edit in the containing template. **Undo** reverses the whole gesture.
+Guides show alignments with nearby edges and centers, including the edges
+of a rectangle with `_raycastable=false`.
+Releasing the pointer saves one edit in the containing template. **Undo**
+reverses the whole gesture.
 For example, dragging a rectangle with `x=50%` and `y=20px` keeps the
 horizontal position in percent and the vertical position in pixels. An
 omitted position usually becomes a percentage. A full-size child without an

@@ -88,6 +88,22 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
         && 'paxRenderedContentSignature' in (node.firstChild as HTMLElement).dataset;
 }
 
+type TextboxElement = HTMLInputElement | HTMLTextAreaElement;
+type TextboxEdit = {revision: number; composing: boolean; deferred?: string};
+const textboxEdits = new WeakMap<TextboxElement, TextboxEdit>();
+
+function applyTextboxValue(textbox: TextboxElement, text: string) {
+    if (textbox.value === text) return;
+    const focused = textbox.ownerDocument.activeElement === textbox;
+    const start = textbox.selectionStart;
+    const end = textbox.selectionEnd;
+    const direction = textbox.selectionDirection;
+    textbox.value = text;
+    if (focused && start != null && end != null) {
+        textbox.setSelectionRange(start, end, direction ?? undefined);
+    }
+}
+
 export class NativeElementPool {
     idleBeforeScroll?: () => boolean;
     presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells'
@@ -752,24 +768,38 @@ export class NativeElementPool {
         return textbox;
     }
 
-    attachTextboxListeners(textbox: HTMLInputElement | HTMLTextAreaElement, id: number) {
-        let composing = false;
-        textbox.addEventListener("compositionstart", () => { composing = true; });
-        textbox.addEventListener("compositionend", () => { composing = false; });
+    attachTextboxListeners(textbox: TextboxElement, id: number, revision = 0) {
+        const edit: TextboxEdit = {revision, composing: false};
+        textboxEdits.set(textbox, edit);
+        textbox.addEventListener("compositionstart", () => { edit.composing = true; });
+        textbox.addEventListener("compositionend", () => {
+            edit.composing = false;
+            // The final input event can follow compositionend. A newer edit
+            // or model patch supersedes any correction held during preedit.
+            setTimeout(() => {
+                if (!edit.composing && edit.deferred !== undefined) {
+                    applyTextboxValue(textbox, edit.deferred);
+                    edit.deferred = undefined;
+                }
+            }, 0);
+        });
         textbox.addEventListener("keydown", (event) => {
             // keyCode 229 covers engines that clear isComposing before the
             // confirmation keydown. Multiline Return remains native editing.
             const key = event as KeyboardEvent;
             if (textbox instanceof HTMLTextAreaElement || key.key !== "Enter" ||
-                key.isComposing || composing || key.keyCode === 229) return;
+                key.isComposing || edit.composing || key.keyCode === 229) return;
             // Pax owns this action; an embedding HTML form must not also submit.
             key.preventDefault();
             if (key.repeat) return;
             this.chassis!.interrupt({FormTextboxSubmit: {id, text: textbox.value}}, undefined);
         });
         textbox.addEventListener("input", (_event) => {
+            edit.deferred = undefined;
+            edit.revision = (edit.revision + 1) >>> 0;
             let message = {
                 "FormTextboxInput": {
+                    "edit_revision": edit.revision,
                     "id": id,
                     "text": textbox.value,
                 }
@@ -820,7 +850,7 @@ export class NativeElementPool {
                 const replacement = this.createTextboxElement(shouldUseTextarea);
                 replacement.value = textbox.value;
                 replacement.placeholder = textbox.placeholder;
-                this.attachTextboxListeners(replacement, patch.id!);
+                this.attachTextboxListeners(replacement, patch.id!, textboxEdits.get(textbox)!.revision);
                 leaf!.replaceChild(replacement, textbox);
                 textbox = replacement;
             }
@@ -871,30 +901,24 @@ export class NativeElementPool {
             textbox.placeholder = patch.placeholder;
         }
 
-        // Apply the content
         if (patch.text != null) {
-            // Check if the input element is focused — we want to maintain the user's cursor position if so
-            if (document.activeElement === textbox) {
-                let new_text = patch.text!;
-                // Get the current selection range
-                const selectionStart = textbox.selectionStart || 0;
-
-                // Update the content of the input
-                textbox.value = new_text;
-
-                // Calculate the new cursor position, clamped to the new length of the input value
-                const newCursorPosition = Math.min(selectionStart, new_text.length);
-
-                // Set the cursor position to the beginning of the former selection range
-                textbox.setSelectionRange(newCursorPosition, newCursorPosition);
-            } else {
-                // If the textbox isn't selected, just update its content
-                textbox.value = patch.text;
-            }
+            this.reconcileTextboxValue(textbox, patch.text, patch.editRevision ?? 0);
         }
-       
+
         if (patch.focus_on_mount) {
             setTimeout(() => { textbox.focus(); }, 10);
+        }
+    }
+
+    reconcileTextboxValue(textbox: TextboxElement, text: string, revision: number) {
+        const edit = textboxEdits.get(textbox)!;
+        // A GPU presentation fence can deliver this patch after more keystrokes.
+        if (revision !== edit.revision) return;
+        if (edit.composing) {
+            edit.deferred = text === textbox.value ? undefined : text;
+        } else {
+            edit.deferred = undefined;
+            applyTextboxValue(textbox, text);
         }
     }
 

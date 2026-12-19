@@ -3620,6 +3620,7 @@ fn native_interrupt_from_js(value: JsValue) -> NativeInterrupt {
         })
     } else if let Some(payload) = js_variant(&value, "FormTextboxInput") {
         NativeInterrupt::FormTextboxInput(FormTextboxInputArgs {
+            edit_revision: js_optional_u32(&payload, "edit_revision"),
             text: js_string(&payload, "text"),
             id: js_u32(&payload, "id"),
         })

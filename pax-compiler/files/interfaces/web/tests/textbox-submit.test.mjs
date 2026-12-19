@@ -6,6 +6,12 @@ import {transformSync} from 'esbuild';
 
 class Field {
     value = 'Until Monday!';
+    ownerDocument = {activeElement: this};
+    selectionStart = 1;
+    selectionEnd = 4;
+    selectionDirection = 'backward';
+    selections = [];
+    setSelectionRange(...range) { this.selections.push(range); }
     listeners = new Map();
     addEventListener(name, callback) { this.listeners.set(name, callback); }
     fire(name, args = {}) {
@@ -19,7 +25,7 @@ class Field {
 class Area extends Field {}
 const module = {exports: {}};
 vm.runInNewContext(transformSync(readFileSync(new URL('../src/classes/native-element-pool.ts', import.meta.url), 'utf8'), {loader: 'ts', format: 'cjs'}).code, {
-    module, exports: module.exports, require: () => ({}), HTMLTextAreaElement: Area,
+    module, exports: module.exports, require: () => ({}), HTMLTextAreaElement: Area, setTimeout,
 });
 const {NativeElementPool} = module.exports;
 function harness(area = false) {
@@ -28,7 +34,7 @@ function harness(area = false) {
     pool.chassis = {interrupt(message) { messages.push(JSON.parse(JSON.stringify(message))); }};
     const field = area ? new Area() : new Field();
     pool.attachTextboxListeners(field, 42);
-    return {field, messages};
+    return {field, messages, pool};
 }
 
 test('Return submits exactly once with final text and blocks embedding HTML implicit submission', () => {
@@ -43,7 +49,7 @@ test('editing and blur/change do not submit', () => {
     const {field, messages} = harness();
     field.fire('input'); field.fire('change'); field.fire('blur');
     assert.deepEqual(messages, [
-        {FormTextboxInput: {id: 42, text: 'Until Monday!'}},
+        {FormTextboxInput: {id: 42, text: 'Until Monday!', edit_revision: 1}},
         {FormTextboxChange: {id: 42, text: 'Until Monday!'}},
     ]);
 });
@@ -69,4 +75,51 @@ test('repeat, non-Return keys, and IME confirmation do not submit', () => {
     assert.deepEqual(messages, []);
     field.fire('keydown');
     assert.equal(messages.length, 1);
+});
+
+test('late publications preserve newer typing and a current correction preserves the selection', () => {
+    for (const multiline of [false, true]) {
+        const {field, pool} = harness(multiline);
+        field.value = 'Ma';
+        field.fire('input');
+        field.value = 'Map';
+        field.fire('input');
+        pool.reconcileTextboxValue(field, 'Ma', 1);
+        pool.reconcileTextboxValue(field, 'Map', 2);
+        assert.equal(field.value, 'Map');
+        assert.deepEqual(field.selections, []);
+        pool.reconcileTextboxValue(field, 'MAP', 2);
+        assert.equal(field.value, 'MAP');
+        assert.deepEqual(field.selections, [[1, 4, 'backward']]);
+    }
+});
+
+test('composition defers model corrections and a final input supersedes preedit', async () => {
+    for (const finalInput of [true, false]) {
+        const {field, pool} = harness();
+        field.fire('compositionstart');
+        field.value = 'か';
+        field.fire('input');
+        pool.reconcileTextboxValue(field, 'corrected', 1);
+        assert.equal(field.value, 'か');
+        field.fire('compositionend');
+        if (finalInput) {
+            field.value = '蚊';
+            field.fire('input');
+        }
+        await new Promise(resolve => setTimeout(resolve, 1));
+        assert.equal(field.value, finalInput ? '蚊' : 'corrected');
+    }
+});
+
+test('a matching preedit echo cannot resurrect cancelled composition', async () => {
+    const {field, pool} = harness();
+    field.fire('compositionstart');
+    field.value = 'かな';
+    field.fire('input');
+    pool.reconcileTextboxValue(field, 'かな', 1);
+    field.value = '';
+    field.fire('compositionend');
+    await new Promise(resolve => setTimeout(resolve, 1));
+    assert.equal(field.value, '');
 });

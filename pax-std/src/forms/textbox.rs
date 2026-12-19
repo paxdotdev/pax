@@ -9,6 +9,7 @@ use pax_runtime::{
 use_RefCell!();
 use pax_engine::pax;
 use pax_runtime_api::*;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use crate::common::{native_surface_opacity, patch_if_needed, patch_liquid_glass_if_needed};
@@ -82,6 +83,8 @@ impl Default for Textbox {
 // Runtime instance backing `<Textbox>`.
 pub struct TextboxInstance {
     base: BaseInstance,
+    // Repeated controls share a template instance, but each editor has its own revision.
+    mounted: RefCell<HashMap<u32, Rc<RefCell<TextboxPatch>>>>,
 }
 
 impl InstanceNode for TextboxInstance {
@@ -94,6 +97,7 @@ impl InstanceNode for TextboxInstance {
         Self: Sized,
     {
         Rc::new(Self {
+            mounted: Default::default(),
             base: BaseInstance::new(
                 args,
                 InstanceFlags {
@@ -127,6 +131,8 @@ impl InstanceNode for TextboxInstance {
             id: id.to_u32(),
             ..Default::default()
         }));
+
+        borrow_mut!(self.mounted).insert(id.to_u32(), Rc::clone(&last_patch));
 
         let deps: Vec<_> = borrow_mut!(expanded_node.properties_scope)
             .values()
@@ -260,6 +266,9 @@ impl InstanceNode for TextboxInstance {
                                 &expanded_node,
                             ),
                         ];
+                        if patch.text.is_some() {
+                            patch.edit_revision = old_state.edit_revision;
+                        }
                         if updates.into_iter().any(|v| v == true) {
                             context.enqueue_native_message(
                                 pax_message::NativeMessage::TextboxUpdate(patch),
@@ -274,6 +283,7 @@ impl InstanceNode for TextboxInstance {
 
     fn handle_unmount(&self, expanded_node: &Rc<ExpandedNode>, context: &Rc<RuntimeContext>) {
         let id = expanded_node.id.clone();
+        borrow_mut!(self.mounted).remove(&id.to_u32());
         expanded_node
             .changed_listener
             .replace_with(LocalProperty::default());
@@ -294,7 +304,18 @@ impl InstanceNode for TextboxInstance {
         interrupt: &pax_message::NativeInterrupt,
     ) {
         let text = match interrupt {
-            pax_message::NativeInterrupt::FormTextboxInput(args) => Some(&args.text),
+            pax_message::NativeInterrupt::FormTextboxInput(args) => {
+                if let Some(revision) = args.edit_revision {
+                    if let Some(state) = borrow!(self.mounted).get(&expanded_node.id.to_u32()) {
+                        let mut state = borrow_mut!(state);
+                        state.edit_revision = Some(revision);
+                        // The browser already holds this value. Comparing against it also
+                        // sends a correction when a handler restores the prior model text.
+                        state.text = Some(args.text.clone());
+                    }
+                }
+                Some(&args.text)
+            }
             pax_message::NativeInterrupt::FormTextboxSubmit(args) => Some(&args.text),
             _ => None,
         };
