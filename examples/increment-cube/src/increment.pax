@@ -4,20 +4,27 @@
         @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
         @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
         if @gpu {
-            <Cuboid id=cube fill=[]>
-                for face in self.faces {
-                    <CuboidFace width=100% height=100% side={face.side} opacity={face.opacity}>
-                        if self.count < 2 && face.side == CuboidSide::Back {
-                            <InvitationTag width=100% height=100%/>
-                        } else {
-                            <Text class="count" wrap=false>{face.label}</Text>
-                        }
-                        <BrushedSteel width=100% height=100% rectangular_coverage=true>
-                            <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
-                        </BrushedSteel>
-                    </CuboidFace>
+            <Group id=cube>
+                // The string can swing past the edge of the back face's clip.
+                if self.count < 2 {
+                    <InvitationTag x=50% y=50% z=-106px rotate_y=180deg width=100% height=100%
+                        opacity={self.pose.visible[1]} swing={self.pose.swing} pitch={self.pose.tag_pitch}/>
                 }
-            </Cuboid>
+                <Cuboid width=100% height=100% depth=210px fill=[]>
+                    for (face, i) in self.faces {
+                        <CuboidFace width=100% height=100% side={face.side} opacity={self.pose.visible[i]}>
+                            if self.count > 0 && (self.count >= 2 || face.side != CuboidSide::Back) {
+                                <Text class="count" wrap=false>{face.label}</Text>
+                            }
+                            <Rectangle class="rim"/>
+                            <BrushedSteel width=100% height=100% rectangular_coverage=true
+                                base_color=rgb(136, 133, 132) grain_strength=1.25>
+                                <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
+                            </BrushedSteel>
+                        </CuboidFace>
+                    }
+                </Cuboid>
+            </Group>
         } else {
             if self.count == 0 {
                 <InvitationTag width=100% height=100%/>
@@ -29,9 +36,11 @@
     </Group>
 
     // A circular shadow seen at a shallow angle. Higher means wider and softer.
-    <Group x=50% y={50% + 180px} anchor=50% width=240px height=240px scale_y=22% z=-280px _raycastable=false>
+    <Group x=50% y={50% + (205 - 60 * self.pose.contact - 25 * self.pose.hover)px} anchor=50% width=240px height=240px
+        scale_y=22% z=-280px opacity={self.pose.shadow} _raycastable=false>
         <Ellipse x=50% y=50% width=100% height=100% _raycastable=false
-            scale={(100 + 7 * self.lift)%} opacity={(40 - 10 * self.lift)%}
+            scale={(130 - 30 * self.pose.hover - 37 * self.pose.contact + 7 * self.lift * self.pose.hover)%}
+            opacity={(15 + 25 * self.pose.hover + 58 * self.pose.contact - 10 * self.lift * self.pose.hover)%}
             fill=@gradient {
                 radial: { start: [50%, 50%], end: [50%, 50%], radius: 120 }
                 0%: rgb(56, 42, 24)
@@ -40,7 +49,7 @@
     </Group>
 </Group>
 
-<Room width=100% height=100% z=-300px _raycastable=false/>
+<Room width=100% height=100% z=-300px opacity={self.pose.room} _raycastable=false/>
 
 @settings {
     @mount: mount
@@ -51,17 +60,27 @@
         layout_role: LayoutRole::Breakout
     }
     #counter {
-        x: 50%  y: {50% - (30 + 8 * self.lift)px}  anchor: 50%
+        x: 50%  y: {50% + (self.pose.y - 8 * self.lift * self.pose.hover)px}  anchor: 50%
         width: 210px  height: 210px
-        scale: {(100 * self.pulse)%}
+        scale: {(100 * self.pulse * self.pose.scale)%}
     }
     #cube {
         // The resting face sits just above the UI plane, beneath a host pointer light.
         x: 50%  y: 50%  z: -88px
-        width: 210px  height: 210px  depth: 210px
-        rotate_x: {(self.rotation_x)deg}
-        rotate_y: {(self.rotation_y)deg}
-        rotate: {(self.rotation_z)deg}
+        width: 210px  height: 210px
+        rotate_x: {(self.pose.pitch)deg}
+        rotate_y: {(self.pose.yaw)deg}
+        rotate: {(self.pose.bank)deg}
+    }
+    .rim {
+        x: 50%  y: 50%  width: 209px  height: 209px
+        fill: TRANSPARENT
+        stroke: {paint: @gradient {
+            linear: {start: [10%, 0%] end: [90%, 100%]}
+            0%: rgba(255, 255, 255, 228)
+            100%: rgba(64, 58, 55, 120)
+        }, width: 1px}
+        _raycastable: false
     }
     .count {
         width: 100%  height: 100%

@@ -10,10 +10,12 @@ use std::{
     rc::{Rc, Weak},
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct MoveOrigin {
     pub transform: Transform2<NodeLocal, Window>,
     pub bounds: (f64, f64),
+    #[cfg(feature = "3d")]
+    pub spatial: Option<Rc<crate::SpatialGeometry>>,
 }
 impl Interpolatable for MoveOrigin {}
 
@@ -64,6 +66,10 @@ pub(crate) fn bind_move_geometry(
             if bounds.0 <= 1e-9 || bounds.1 <= 1e-9 {
                 return target;
             }
+            #[cfg(feature = "3d")]
+            if origin.spatial.is_some() || target.is_spatial() {
+                return spatial_move(&node, &origin, target, projected, bounds, progress);
+            }
             let scroll: Transform2<Window> = Transform2::new(
                 context
                     .destination_scroll_transform_for_node(&node)
@@ -86,6 +92,53 @@ pub(crate) fn bind_move_geometry(
         &deps,
         None,
     );
+}
+
+// Keep the existing eased XY footprint (including shortest-path rotation),
+// but carry the depth at its corners and the local Z axis for solid children.
+// Scroll offsets here are world distances, before the shared camera projects.
+#[cfg(feature = "3d")]
+fn spatial_move(
+    node: &ExpandedNode,
+    origin: &MoveOrigin,
+    target: MoveGeometry,
+    projected: crate::TransformAndBounds<NodeLocal, Window>,
+    bounds: (f64, f64),
+    t: f64,
+) -> MoveGeometry {
+    use pax_runtime_api::math::Transform3;
+    let [x, y, z] = node
+        .render_parent_node()
+        .map(|p| p.scroll_state.get().children.world)
+        .unwrap_or_default();
+    let scroll = Transform2::<Window>::translate(Vector2::new(x, y));
+    let destination = scroll
+        * projected.transform
+        * Transform2::scale_sep(Vector2::new(target.bounds.0, target.bounds.1));
+    let flying = node.move_in_flight.get();
+    let xy: Transform2<NodeLocal, Window> = (if flying {
+        Transform2::identity()
+    } else {
+        scroll.inverse()
+    }) * origin.transform.interpolate(&destination, t)
+        * Transform2::scale_sep(Vector2::new(1. / bounds.0, 1. / bounds.1));
+    let mut world = Transform3::from(xy).coeffs();
+    let from = origin
+        .spatial
+        .as_deref()
+        .copied()
+        .unwrap_or_default()
+        .world_transform()
+        .coeffs();
+    let to = target.world_transform().coeffs();
+    let lerp = |a: f64, b: f64| a + (b - a) * t;
+    world[2] = lerp(from[2] * origin.bounds.0, to[2] * target.bounds.0) / bounds.0;
+    world[6] = lerp(from[6] * origin.bounds.1, to[6] * target.bounds.1) / bounds.1;
+    for i in 8..=10 {
+        world[i] = lerp(from[i], to[i]);
+    }
+    world[14] = lerp(from[14], to[14] + z) - if flying { 0. } else { z };
+    MoveGeometry::new(Transform3::new(world), bounds)
 }
 
 fn node_is_flying(node: &Weak<ExpandedNode>) -> bool {
@@ -158,6 +211,10 @@ impl AuthoredOverlayOrder {
 
 #[derive(Default)]
 pub(crate) struct PresentationState {
+    // Overlays can mount before the application root is registered. Keep a
+    // stable view binding across that handoff and designer root changes.
+    #[cfg(feature = "3d")]
+    pub(crate) root_camera: LocalProperty<Option<crate::camera::PresentationView>>,
     placements: HashMap<ExpandedNodeIdentifier, Placement>,
     // Every presented edge checks membership, usually against one or two
     // overlays. Compare their numeric IDs directly and keep authored order separate.

@@ -301,6 +301,7 @@ fn camera_and_move_progress_invalidate_placement_without_rebuilding_content() {
                 pax_runtime_api::math::Vector2::new(100., 0.),
             ),
             bounds: parent.layout_bounds.get(),
+            spatial: None,
         }));
     parent.move_progress.set(0.25);
     engine.tick();
@@ -327,6 +328,7 @@ fn a_detached_flight_tracks_its_moving_destination_at_fixed_progress() {
         .set(Some(crate::presentation::MoveOrigin {
             transform: pax_runtime_api::math::Transform2::identity(),
             bounds: flight.layout_bounds.get(),
+            spatial: None,
         }));
     flight.move_progress.set(0.5);
     flight.move_in_flight.set(true);

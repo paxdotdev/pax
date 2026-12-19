@@ -458,8 +458,11 @@ logo.animated(Duration::Milliseconds(480.into()), EasingCurve::InOutQuad)
 ```
 
 An interrupted move continues from its current visible position toward the
-new destination. It interpolates the projected 2D footprint. Zero-size or
-singular starting geometry is rejected.
+new destination. It eases the XY footprint and, for spatial content, carries
+depth and tilt through the move before applying the destination's camera.
+This is a footprint transition, not a rigid-body rotation. Zero-size or
+singular starting geometry is rejected. Moving into a screen-space Overlay
+switches off the camera at the start of the move.
 
 Across an Overlay boundary, the moving subtree temporarily appears above the
 higher participating Overlay, while layout and queries already use its new

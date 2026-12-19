@@ -5,10 +5,9 @@ if self.capture_frame >= 0 {
         style={font: "Arial", font_size: 12px, fill: TRANSPARENT}
         text={"PAX-FRAME-" + self.capture_frame}/>
 }
-// Only the empty pane travels. Keep the stage in the root camera's
-// perspective scene. Overlay is viewport-local and would flatten the book.
+// Both contributions stay fixed. Only the stage uses the capture camera.
 if self.scroll_travel > 0 {
-    <Overlay>
+    <Overlay screen_space=true>
         <Link x={100% - 14px} anchor_x=100% y=12px width=132px height=44px
             url="https://pax.dev/" target=Target::Current>
             <Text class="nav" width=100% height=100% selectable=false>Explore Pax ↗</Text>
@@ -47,8 +46,10 @@ if self.scroll_travel > 0 {
                 opacity={Math::min(1, (610 - self.scroll_y) / 160)}>Scroll to explore ↓</Text>
         }
     </Overlay>
-    <FilmStage width=100% height=100% sideways={self.sideways && @viewport.height > @viewport.width}
-        scene={Film::scroll_scene(self.scroll_y)} frame={Film::scroll_frame(self.scroll_y)}/>
+    <Overlay>
+        <FilmStage width=100% height=100% sideways={self.sideways && @viewport.height > @viewport.width}
+            scene={Film::scroll_scene(self.scroll_y)} frame={Film::scroll_frame(self.scroll_y)}/>
+    </Overlay>
     <Scroller id=film_scroll width=100% height=100% scroll_width=100%
         scroll_height={100% + (self.scroll_travel)px} scroll_pos_y=bind:self.scroll_y/>
 } else {

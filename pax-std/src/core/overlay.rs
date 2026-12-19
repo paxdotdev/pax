@@ -8,11 +8,15 @@ use std::rc::Rc;
 /// Contributes viewport-local content above the ordinary scene. Multiple
 /// declarations compose in authored traversal order, with earlier content above
 /// later content. Its declaration still owns its lifetime and reactive scope.
+/// The root camera still projects the content, including transferred nodes.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[primitive("pax_std::core::overlay::OverlayInstance")]
 #[pax_document(children)]
-pub struct Overlay {}
+pub struct Overlay {
+    /// Ignore the root camera for fixed screen controls. Defaults to false.
+    pub screen_space: Property<bool>,
+}
 
 pub struct OverlayInstance {
     base: BaseInstance,
@@ -38,6 +42,9 @@ impl InstanceNode for OverlayInstance {
     }
     fn is_overlay(&self) -> bool {
         true
+    }
+    fn overlay_screen_space(&self, node: &ExpandedNode) -> LocalProperty<bool> {
+        node.with_properties_unwrapped(|overlay: &mut Overlay| overlay.screen_space.local())
     }
     fn accepts_transferred_children(&self) -> bool {
         true

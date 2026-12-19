@@ -1,26 +1,41 @@
-// The cord is tied one fifth of the way across the cube's 210px top edge.
-<Path class="cord" elements={[
-    PathElement::Point(42px, 0px), PathElement::Cubic(41px, 3px, 41px, 8px), PathElement::Point(42px, 12px),
-    PathElement::Cubic(39px, 22px, 39px, 32px), PathElement::Point(42px, 39px),
-    PathElement::Cubic(45px, 34px, 44px, 21px), PathElement::Point(43px, 12px),
-    PathElement::Cubic(38px, 11px, 35px, 7px), PathElement::Point(37px, 6px),
-    PathElement::Cubic(41px, 4px, 45px, 11px), PathElement::Point(41px, 13px),
-    PathElement::Cubic(44px, 12px, 48px, 12px), PathElement::Point(50px, 16px)
-]}/>
-<Group x=42px y=39px width=146px height=52px anchor_x=134px anchor_y=26px rotate=-90deg
-    scale={@mobile ? 120% : 100%} _raycastable=false>
-    <Text class="invitation">{@mobile ? "Tap Me" : "Click Me"}</Text>
-    // The reverse-wound inner contour is a real hole, with the steel visible through it.
-    <Path width=100% height=100% _raycastable=false fill=rgb(230, 146, 189)
-        elements={[
-            PathElement::Point(4px, 1px), PathElement::Line, PathElement::Point(131px, 1px),
-            PathElement::Cubic(140px, 1px, 145px, 15px), PathElement::Point(145px, 26px),
-            PathElement::Cubic(145px, 38px, 139px, 51px), PathElement::Point(131px, 51px),
-            PathElement::Line, PathElement::Point(4px, 51px), PathElement::Cubic(1px, 51px, 1px, 49px), PathElement::Point(1px, 47px),
-            PathElement::Line, PathElement::Point(1px, 5px), PathElement::Cubic(1px, 2px, 2px, 1px), PathElement::Point(4px, 1px), PathElement::Close,
-            PathElement::Point(138px, 26px), PathElement::Cubic(138px, 21px, 130px, 21px), PathElement::Point(130px, 26px),
-            PathElement::Cubic(130px, 31px, 138px, 31px), PathElement::Point(138px, 26px), PathElement::Close
+// The cord pivots just left of center on the top edge. The eyelet
+// stays on its far end, even when the tag swings out from the steel.
+<Group x=44% anchor_x=50% anchor_y=0% width=84px height=175px
+    rotate={(self.swing)deg} rotate_x={(self.pitch)deg} _raycastable=false>
+    <Path class="cord" elements={[
+        PathElement::Point(42px, 0px), PathElement::Cubic(41px, 3px, 41px, 8px), PathElement::Point(42px, 12px),
+        PathElement::Cubic(39px, 22px, 39px, 32px), PathElement::Point(42px, 39px),
+        PathElement::Cubic(45px, 34px, 44px, 21px), PathElement::Point(43px, 12px),
+        PathElement::Cubic(38px, 11px, 35px, 7px), PathElement::Point(37px, 6px),
+        PathElement::Cubic(41px, 4px, 45px, 11px), PathElement::Point(41px, 13px),
+        PathElement::Cubic(44px, 12px, 48px, 12px), PathElement::Point(50px, 16px)
+    ]}/>
+    <Group x=42px y=39px anchor_x=42px anchor_y=16px width=84px height=132px
+        scale={@mobile ? 110% : 100%} _raycastable=false>
+        <Text class="invitation" y=33px>{@mobile ? "Tap" : "Click"}</Text>
+        <Text class="invitation" y=71px>Me</Text>
+        <Ellipse x=50% y=16px anchor_y=50% width=11px height=11px fill=[] _raycastable=false
+            stroke={paint: @gradient {
+                linear: {start: [20%, 0%] end: [80%, 100%]}
+                0%: rgb(82, 62, 53)
+                40%: rgb(255, 248, 233)
+                100%: rgb(109, 87, 70)
+            }, width: 3px}/>
+        // The reverse-wound inner contour punches a hole through the paper.
+        <Path width=100% height=100% _raycastable=false fill=@gradient {
+            linear: {start: [0%, 0%] end: [90%, 100%]}
+            0%: rgb(255, 191, 202)
+            100%: rgb(234, 139, 166)
+        } elements={[
+            PathElement::Point(22px, 2px), PathElement::Line, PathElement::Point(62px, 2px),
+            PathElement::Line, PathElement::Point(81px, 21px),
+            PathElement::Line, PathElement::Point(81px, 130px),
+            PathElement::Line, PathElement::Point(3px, 130px),
+            PathElement::Line, PathElement::Point(3px, 21px), PathElement::Close,
+            PathElement::Point(46px, 16px), PathElement::Cubic(46px, 11px, 38px, 11px), PathElement::Point(38px, 16px),
+            PathElement::Cubic(38px, 21px, 46px, 21px), PathElement::Point(46px, 16px), PathElement::Close
         ]}/>
+    </Group>
 </Group>
 
 @settings {
@@ -29,10 +44,10 @@
         stroke: {paint: rgb(64, 48, 45), width: 1.7px}
     }
     .invitation {
-        x: 4px  width: 122px  height: 52px  wrap: false  selectable: false  _raycastable: false
+        width: 100%  height: 48px  wrap: false  selectable: false  _raycastable: false
         style: {
             font: Font::Web("Great Vibes", "assets/fonts/GreatVibes-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: {@mobile ? 37px : 33px}  fill: rgb(22, 12, 18)
+            font_size: 34px  fill: rgb(22, 12, 18)
             align_horizontal: TextAlignHorizontal::Center  align_vertical: TextAlignVertical::Center
         }
     }

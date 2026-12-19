@@ -90,12 +90,13 @@ regions of unchanged elements. It applies the current scroll offset when
 testing a pointer against the document. A fixed sibling still receives
 input at its position in the window.
 
-For a scroll-driven animation, place the stage before an empty sibling
-Scroller and bind the timeline to `scroll_pos_y`. This keeps the stage under
-the [root camera](2d-and-3d.md#controlling-the-root-camera) while the browser
-scrolls the page. Buttons, text selection and form fields on the stage can
-still receive input. Use an [Overlay](compositing-effects.md#fixed-overlays)
-for viewport-fixed content that should ignore the camera, such as a scroll hint.
+For a scroll-driven animation, reserve travel in the Scroller and bind
+the timeline to `scroll_pos_y`. Place the stage in an
+[Overlay](compositing-effects.md#fixed-overlays) so the browser scrolls the
+document without moving the stage. The stage keeps the
+[root camera](2d-and-3d.md#controlling-the-root-camera). Buttons, text selection
+and form fields on it can still receive input. Put controls that should ignore
+the camera, such as a scroll hint, in an earlier `<Overlay screen_space=true>`.
 
 Nested Scrollers, smaller panels, rounded or tilted viewports and regions
 with horizontal overflow keep their own scroll positions. This includes

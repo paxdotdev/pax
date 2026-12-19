@@ -461,6 +461,11 @@ preserving mounted controls. Local layout, autosize, scroll-content size,
 and `@viewport` dimensions stay unchanged. Simultaneous cameras and independent
 component viewports are unsupported.
 
+[Fixed Overlays](compositing-effects.md#fixed-overlays) share this camera by
+default, even when declared inside a scrolling or transformed component.
+Use `<Overlay screen_space=true>` for controls that should stay in screen
+coordinates as the camera moves.
+
 ### Experimental perspective
 
 Give a perspective camera a positive Z position to view content around Z=0.

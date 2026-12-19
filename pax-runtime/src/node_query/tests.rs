@@ -29,7 +29,7 @@ fn args(children: Vec<Rc<dyn InstanceNode>>) -> InstantiationArgs {
 struct TreeNode {
     base: BaseInstance,
     key: Option<&'static str>,
-    overlay: bool,
+    overlay: Option<LocalProperty<bool>>,
     scroll: bool,
     projected: bool,
 }
@@ -52,7 +52,7 @@ impl TreeNode {
                 },
             ),
             key,
-            overlay: false,
+            overlay: None,
             scroll: false,
             projected: false,
         })
@@ -77,7 +77,7 @@ impl TreeNode {
                 },
             ),
             key: None,
-            overlay: false,
+            overlay: None,
             scroll: false,
             projected: false,
         })
@@ -85,7 +85,7 @@ impl TreeNode {
 
     fn overlay(children: Vec<Rc<dyn InstanceNode>>) -> Rc<Self> {
         let mut node = Self::new(children, false, None);
-        Rc::get_mut(&mut node).unwrap().overlay = true;
+        Rc::get_mut(&mut node).unwrap().overlay = Some(LocalProperty::new(false));
         node
     }
 
@@ -114,7 +114,10 @@ impl InstanceNode for TreeNode {
         self.scroll.then_some((0., 80.))
     }
     fn is_overlay(&self) -> bool {
-        self.overlay
+        self.overlay.is_some()
+    }
+    fn overlay_screen_space(&self, _: &ExpandedNode) -> LocalProperty<bool> {
+        self.overlay.clone().unwrap()
     }
     fn accepts_transferred_children(&self) -> bool {
         !self.base.flags().invisible_to_slot
@@ -132,7 +135,7 @@ impl InstanceNode for TreeNode {
                 },
             ),
             key: None,
-            overlay: false,
+            overlay: None,
             scroll: false,
             projected: false,
         })
@@ -689,7 +692,7 @@ fn authored_overlay_order_is_reused_and_synchronous_through_mount_move_and_teard
     let mut overlay_args = args(vec![]);
     overlay_args.handler_registry = Some(Rc::new(RefCell::new(registry)));
     let mut overlay = TreeNode::instantiate(overlay_args);
-    Rc::get_mut(&mut overlay).unwrap().overlay = true;
+    Rc::get_mut(&mut overlay).unwrap().overlay = Some(LocalProperty::new(false));
     let branch: Rc<dyn InstanceNode> = TreeNode::new(vec![overlay], false, None);
     let mut next = original.clone();
     next.extend(owner.create_children_detached(
@@ -745,7 +748,7 @@ fn an_exiting_overlay_keeps_its_mounted_order_until_teardown() {
     exiting_args.transition_config.exit_frame_count = 3;
     exiting_args.transition_config.timeout_ms = 5_000;
     let mut overlay = TreeNode::instantiate(exiting_args);
-    Rc::get_mut(&mut overlay).unwrap().overlay = true;
+    Rc::get_mut(&mut overlay).unwrap().overlay = Some(LocalProperty::new(false));
     let template: Rc<dyn InstanceNode> = overlay;
     let mut next = original.clone();
     next.extend(root.create_children_detached(

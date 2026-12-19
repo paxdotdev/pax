@@ -35,6 +35,8 @@ pub mod book_spread;
 pub mod brand_mark;
 #[cfg(feature = "app")]
 pub mod calculator_preview;
+#[cfg(feature = "app")]
+pub mod paper_vortex;
 // Parked experiment: retained with tests, but not mounted or wired into the site.
 #[cfg(feature = "app")]
 pub mod chromatic_contour;

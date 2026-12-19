@@ -12,7 +12,10 @@ pub struct Example {}
 
 #[pax]
 #[file("invitation_tag.pax")]
-pub struct InvitationTag {}
+pub struct InvitationTag {
+    pub swing: Property<f64>,
+    pub pitch: Property<f64>,
+}
 
 #[pax]
 #[file("room.pax")]
@@ -40,7 +43,23 @@ impl Room {
 pub struct CubeFace {
     pub side: CuboidSide,
     pub label: String,
-    pub opacity: f64,
+}
+
+#[pax]
+#[derive(PartialEq)]
+pub struct CubePose {
+    pub pitch: f64,
+    pub yaw: f64,
+    pub bank: f64,
+    pub visible: Vec<f64>,
+    pub scale: f64,
+    pub y: f64,
+    pub hover: f64,
+    pub contact: f64,
+    pub shadow: f64,
+    pub room: f64,
+    pub swing: f64,
+    pub tag_pitch: f64,
 }
 
 /// A floating counter with a click-driven roll.
@@ -48,6 +67,9 @@ pub struct CubeFace {
 #[file("increment.pax")]
 pub struct IncrementCube {
     pub count: Property<u64>,
+    /// Remaining fraction of a host-driven entrance. Zero shows the interactive demo.
+    pub entrance: Property<f64>,
+    pub pose: Property<CubePose>,
     pub count_font_size: Property<f64>,
     pub faces: Property<Vec<CubeFace>>,
     pub rolling: Property<bool>,
@@ -88,8 +110,25 @@ impl IncrementCube {
             &deps,
         ));
         // Start on the invitation opposite 1, so the first click is a real roll too.
-        self.motion = motion::Roll::at_face(if self.count.get() == 0 { 1 } else { 0 });
-        self.pose(self.motion.sample(0.0));
+        self.motion = if self.count.get() == 0 {
+            motion::Roll::invitation()
+        } else {
+            motion::Roll::at_face(0)
+        };
+        self.rotate(self.motion.sample(0.0));
+
+        // The host's playhead is computed in this graph. Reading its published
+        // snapshot here would leave the cube one scroll sample behind the paper.
+        let remaining = self.entrance.local();
+        let x = self.rotation_x.local();
+        let y = self.rotation_y.local();
+        let z = self.rotation_z.local();
+        let deps = [remaining.untyped(), x.untyped(), y.untyped(), z.untyped()];
+        self.pose.replace_with(LocalProperty::computed_with_cutoff(
+            move || CubePose::sample(1.0 - remaining.get(), [x.get(), y.get(), z.get()]),
+            &deps,
+            PartialEq::eq,
+        ));
     }
 
     fn roll(&mut self, ctx: &NodeContext) {
@@ -112,27 +151,20 @@ impl IncrementCube {
 
     pub fn tick(&mut self, ctx: &NodeContext) {
         let now = ctx.elapsed_time_millis() as f64;
-        if self.visible.get() && !self.reduced_motion.get() {
+        if self.visible.get() && !self.reduced_motion.get() && self.entrance.get() <= 0.0 {
             // One four-second wave drives both the cube and its shadow.
             self.lift.set((std::f64::consts::TAU * now / 4000.0).sin());
         }
         if self.rolling.get() {
-            self.pose(self.motion.sample(now));
+            self.rotate(self.motion.sample(now));
             self.rolling.set(!self.motion.finished(now));
         }
     }
 
-    fn pose(&mut self, angles: [f64; 3]) {
+    fn rotate(&mut self, angles: [f64; 3]) {
         self.rotation_x.set_if_neq(angles[0].rem_euclid(360.0));
         self.rotation_y.set_if_neq(angles[1].rem_euclid(360.0));
         self.rotation_z.set_if_neq(angles[2].rem_euclid(360.0));
-        let facing = motion::facing(angles);
-        // The cube is opaque. Hide the entire rear face without unmounting captured input.
-        self.faces.update(|faces| {
-            for (face, z) in faces.iter_mut().zip(facing) {
-                face.opacity = if z > f64::EPSILON { 1.0 } else { 0.0 };
-            }
-        });
     }
 
     fn publish_faces(&mut self) {
@@ -150,7 +182,6 @@ impl IncrementCube {
             .map(|(side, number)| CubeFace {
                 side,
                 label: number.map(|n| n.to_string()).unwrap_or_default(),
-                opacity: 1.0,
             })
             .collect(),
         );
@@ -215,7 +246,7 @@ impl IncrementCube {
     }
 
     fn press(&mut self, id: Option<i64>, x: f64, y: f64) {
-        if self.poke.begin(id, x, y) {
+        if self.entrance.get() <= 0.0 && self.poke.begin(id, x, y) {
             self.compress();
         }
     }

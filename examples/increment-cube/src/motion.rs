@@ -3,6 +3,10 @@ const TURN: f64 = 360.0;
 const BANK_DEG: f64 = 22.0;
 const QUICK_CLICK_MS: f64 = 400.0;
 
+// Show the top and a sliver of the side until the first roll. Numbered
+// faces still land square to the viewer.
+const INVITATION: [f64; 3] = [10.0, 162.0, 0.0];
+
 // Inverse face transforms: each numbered face ends upright toward the viewer.
 // Order matches CuboidSide: front, back, right, left, top, bottom.
 pub const REST_POSES: [[f64; 3]; 6] = [
@@ -20,6 +24,70 @@ pub fn facing([x, y, _]: [f64; 3]) -> [f64; 6] {
     let (sx, cx) = x.to_radians().sin_cos();
     let (sy, cy) = y.to_radians().sin_cos();
     [cx * cy, -cx * cy, -sy, sy, -sx * cy, sx * cy]
+}
+
+// Project the three half-edges onto screen Y. Their absolute sum is the
+// distance from the cube's center to its lowest corner, even on a reversal.
+fn foot([x, y, z]: [f64; 3]) -> f64 {
+    let (sx, cx) = x.to_radians().sin_cos();
+    let (sy, cy) = y.to_radians().sin_cos();
+    let (sz, cz) = z.to_radians().sin_cos();
+    105.0 * ((sz * cy).abs() + (sz * sy * sx + cz * cx).abs() + (sz * sy * cx - cz * sx).abs())
+}
+
+impl crate::CubePose {
+    /// The host can sample the same pose in either direction, without a clock
+    /// or accumulated simulation state. The click-driven roll owns the rest pose.
+    pub fn sample(progress: f64, [x, y, z]: [f64; 3]) -> Self {
+        let t = progress.clamp(0.39, 1.0);
+        let ease = |a: f64, b: f64| {
+            let f = ((t - a) / (b - a)).clamp(0.0, 1.0);
+            f * f * (3.0 - 2.0 * f)
+        };
+        let launch = ease(0.39, 0.60);
+        let fall = ((t - 0.60) / 0.20).clamp(0.0, 1.0);
+        let level = ease(0.80, 0.90);
+        let hover = ease(0.90, 1.0);
+        let scale = launch * (1.15 - 0.15 * ease(0.60, 0.80));
+        let yaw = y - 78.0 * (1.0 - launch)
+            + (180.0 - INVITATION[1] + 32.0 - 15.0 * ease(0.60, 0.80)) * (1.0 - level);
+        // At touchdown the pitch cancels the vertical tilt of one bottom
+        // edge after yaw and bank, letting the cube rock on that edge.
+        let pitch = x + 48.0 * (1.0 - ease(0.39, 0.80)) + (5.1 - INVITATION[0]) * (1.0 - level);
+        let bank = z + 112.0 * (1.0 - ease(0.39, 0.80)) - 17.0 * (1.0 - level)
+            + 3.0 * (ease(0.87, 0.90) - ease(0.90, 0.94));
+        let angles = [pitch, yaw, bank];
+        let ground = 145.0 - foot(angles);
+        let air = -25.0 * launch;
+        let center = air + (ground - air) * fall * fall;
+
+        // A taut pendulum swings in the plane of the face. Counter-rotate
+        // against the bank so gravity is vertical, then damp after impact.
+        let phase = (t - 0.39) / 0.41 * std::f64::consts::PI;
+        let recoil = (t - 0.80).max(0.0);
+        let decay = (-16.0 * recoil).exp() * (1.0 - ease(0.95, 1.0));
+        let swing = 68.0 * (2.0 * phase + 19.0 * recoil).cos() * decay - (bank - z);
+        // The steel face stops inward travel. The eyelet and cord share
+        // one hinge, so the paper bounces without stretching the string.
+        let tag_pitch = 34.0 * (phase + 24.0 * recoil).sin().abs() * decay;
+
+        Self {
+            pitch,
+            yaw,
+            bank,
+            visible: facing(angles)
+                .map(|nz| if nz > f64::EPSILON { 1.0 } else { 0.0 })
+                .to_vec(),
+            scale,
+            y: center + (-30.0 - center) * hover,
+            hover,
+            contact: fall * fall * (1.0 - hover),
+            shadow: ease(0.47, 0.70),
+            room: ease(0.64, 0.90),
+            swing,
+            tag_pitch,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -68,6 +136,14 @@ pub struct Roll {
 }
 
 impl Roll {
+    pub fn invitation() -> Self {
+        Self {
+            from: INVITATION,
+            to: INVITATION,
+            ..Self::default()
+        }
+    }
+
     pub fn at_face(face: usize) -> Self {
         Self {
             from: REST_POSES[face],
@@ -141,6 +217,34 @@ mod tests {
 
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 1e-7, "{a} != {b}");
+    }
+
+    #[test]
+    fn entrance_has_a_fixed_floor_and_hands_off_to_the_interactive_pose() {
+        let invitation = Roll::invitation().sample(0.);
+        let sample = |p| crate::CubePose::sample(p, invitation);
+        close(sample(0.39).scale, 0.0);
+        assert!(sample(0.60).scale > 1.0);
+        close(sample(0.64).room, 0.0);
+        close(sample(0.90).room, 1.0);
+        close(sample(0.80).tag_pitch, 0.0);
+        assert!(sample(0.83).tag_pitch > 0.0);
+        for step in (390..=1000).rev() {
+            let pose = sample(step as f64 / 1000.0);
+            assert!(pose.tag_pitch >= 0.0);
+            assert_eq!(pose.visible[1], 1.0);
+            if (800..=900).contains(&step) {
+                close(pose.y + foot([pose.pitch, pose.yaw, pose.bank]), 145.0);
+            }
+        }
+        for angles in REST_POSES.into_iter().chain([invitation]) {
+            let pose = crate::CubePose::sample(1.0, angles);
+            assert_eq!([pose.pitch, pose.yaw, pose.bank], angles);
+            close(pose.scale, 1.0);
+            close(pose.y, -30.0);
+            close(pose.swing, 0.0);
+            close(pose.tag_pitch, 0.0);
+        }
     }
 
     #[test]

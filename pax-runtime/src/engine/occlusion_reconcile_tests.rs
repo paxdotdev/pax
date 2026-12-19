@@ -1678,9 +1678,9 @@ fn dom_scroll_measurement_omits_only_inherited_affine_geometry() {
 
 #[cfg(feature = "3d")]
 #[test]
-fn dom_scroll_measurement_keeps_projection_and_its_clear_on_transfer() {
+fn dom_scroll_measurement_clears_projection_only_in_screen_space() {
     use pax_message::NativeMessage;
-    let (mut engine, _, handle, target, _) =
+    let (mut engine, _, handle, target, overlay) =
         crate::node_query::tests::flight_fixture_with_content_and_camera(
             probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])]),
             Some(perspective_camera()),
@@ -1689,6 +1689,8 @@ fn dom_scroll_measurement_keeps_projection_and_its_clear_on_transfer() {
     let moved = handle.resolve().unwrap().0;
     let host = moved.children.get()[0].clone();
     let outer = moved.render_parent_node().unwrap();
+    let screen_space = overlay.instance_node.borrow().overlay_screen_space(&overlay);
+    screen_space.set(true);
     ctx.enable_dom_scroller_measurements();
     let id = host.id.to_u32();
     let measured = || ctx.occlusion_state.borrow().dom_tracks_scroll(id, &ctx);
@@ -3962,8 +3964,68 @@ fn admission_uses_logical_scroll_axes_for_camera_projected_hosts() {
 
 #[cfg(feature = "3d")]
 #[test]
-fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
+fn tilted_overlay_flight_keeps_depth_and_projected_hits_through_reversal() {
+    use pax_runtime_api::{Duration, EasingCurve, Rotation};
     let (mut engine, root, handle, target, _) =
+        crate::node_query::tests::flight_fixture_with_content_and_camera(
+            probe(Kind::HitTarget, vec![]),
+            Some(perspective_camera()),
+        );
+    let ctx = engine.runtime_context.clone();
+    let node = handle.resolve().unwrap().0;
+    let native = node.children.get()[0].clone();
+    let common = node.get_common_properties();
+    common.borrow().z.set(Some(75.0.into()));
+    common
+        .borrow()
+        .rotate_y
+        .set(Some(Rotation::Degrees(24.into())));
+    engine.tick();
+    let position = || {
+        let view = ctx.presented_projection_for_node(&native).unwrap();
+        view.mapping()
+            .project(kurbo::Point::new(100., 12.))
+            .unwrap()
+    };
+    let before = position();
+    let animated = || handle.animated(Duration::Frames(6.into()), EasingCurve::Linear);
+    animated().move_to_append_child(&target).unwrap();
+    assert!(position().distance(before) < 1e-6);
+    for i in 0..10 {
+        engine.tick();
+        let point = position();
+        if i == 2 {
+            assert!(node.move_in_flight.get());
+            animated().move_to_home().unwrap();
+            assert!(position().distance(point) < 1e-6);
+        }
+        assert!(native.has_perspective_camera());
+        assert_eq!(native.presentation_matrix().len(), 16);
+        let world = node.spatial_geometry.get().world_transform().coeffs();
+        assert!((world[14] - 75.).abs() < 1e-6);
+        assert!(world[2].abs() > 0.3 && world[8].abs() > 0.3);
+        assert!(
+            ctx.get_elements_beneath_ray(
+                None,
+                pax_runtime_api::math::Point2::new(point.x, point.y),
+                false,
+                vec![],
+                false
+            )
+            .iter()
+            .any(|n| n.id == native.id),
+            "missed at frame {i}, {point:?}, matrix {world:?}"
+        );
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+    assert!(!node.move_in_flight.get());
+    assert!(position().distance(before) < 1e-6);
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn overlay_transfer_preserves_root_camera_and_repairs_clip_membership() {
+    let (mut engine, root, handle, target, overlay) =
         crate::node_query::tests::flight_fixture_with_content_and_camera(
             probe(
                 Kind::Clip,
@@ -3975,6 +4037,11 @@ fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
     let moved = handle.resolve().unwrap().0;
     let clip = moved.children.get()[0].clone();
     let canvas = clip.children.get()[0].clone();
+    let native = clip.children.get()[1].clone();
+    let screen_space = overlay
+        .instance_node
+        .borrow()
+        .overlay_screen_space(&overlay);
     canvas
         .get_common_properties()
         .borrow()
@@ -3993,12 +4060,25 @@ fn overlay_transfer_repairs_camera_projection_and_clip_membership() {
         }
         engine.tick();
         assert_eq!(ctx.occlusion_stats().rebuilds, before.rebuilds);
-        assert_eq!(canvas.has_perspective_camera(), !in_overlay);
+        assert!(canvas.has_perspective_camera());
+        assert_eq!(canvas.presentation_view.get(), root.presentation_view.get());
+        assert_eq!(native.presentation_view.get(), root.presentation_view.get());
+        assert_eq!(canvas.presentation_layer.get() > 0, in_overlay);
         assert!(!Rc::ptr_eq(
             &old_geometry,
             &ctx.canvas_geometry_for_node(&canvas)
         ));
         assert_full_rebuild_matches(&root, &ctx);
+        if in_overlay {
+            for fixed in [true, false] {
+                screen_space.set(fixed);
+                engine.tick();
+                assert_eq!(canvas.has_perspective_camera(), !fixed);
+                assert_eq!(native.has_perspective_camera(), !fixed);
+                assert!(root.has_perspective_camera());
+                assert_full_rebuild_matches(&root, &ctx);
+            }
+        }
     }
 }
 

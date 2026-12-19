@@ -2,6 +2,9 @@
 use crate::HeroCluster;
 use pax_kit::{PathElement, Size};
 
+#[path = "paper_ink.rs"]
+pub(crate) mod paper_ink;
+
 pub const WORDS: [&str; 3] = [RUNS[0].text, RUNS[1].text, RUNS[2].text];
 
 pub struct HeroRun {
@@ -41,19 +44,28 @@ enum Command {
 impl Command {
     fn append(&self, out: &mut Vec<PathElement>) {
         let p = |v: f64| Size::Percent((v * 100.0).into());
+        self.append_mapped(out, p, p);
+    }
+
+    fn append_mapped(
+        &self,
+        out: &mut Vec<PathElement>,
+        u: impl Fn(f64) -> Size,
+        v: impl Fn(f64) -> Size,
+    ) {
         match *self {
-            Self::Move(x, y) => out.push(PathElement::Point(p(x), p(y))),
+            Self::Move(x, y) => out.push(PathElement::Point(u(x), v(y))),
             Self::Line(x, y) => {
                 out.push(PathElement::Line);
-                out.push(PathElement::Point(p(x), p(y)));
+                out.push(PathElement::Point(u(x), v(y)));
             }
             Self::Quad(a, b, x, y) => {
-                out.push(PathElement::Quadratic(p(a), p(b)));
-                out.push(PathElement::Point(p(x), p(y)));
+                out.push(PathElement::Quadratic(u(a), v(b)));
+                out.push(PathElement::Point(u(x), v(y)));
             }
             Self::Cubic(a, b, c, d, x, y) => {
-                out.push(PathElement::Cubic(p(a), p(b), p(c), p(d)));
-                out.push(PathElement::Point(p(x), p(y)));
+                out.push(PathElement::Cubic(u(a), v(b), u(c), v(d)));
+                out.push(PathElement::Point(u(x), v(y)));
             }
             Self::Close => out.push(PathElement::Close),
         }

@@ -41,6 +41,7 @@
                 <HeroSection light_mode=bind:self.light_mode content_height=bind:self.hero_height scroll_y=bind:self.scroll_y radiance_enabled=true/>
             </ExampleHost>
             <AuthoringSection id=authoring_row light_mode={self.light_mode} width=100% height={(self.authoring_span)px} content_height=bind:self.authoring_height
+                offset={self.scroll_y - self.hero_span} gpu={@gpu}
                 sources={self.authoring_sources} selected_source=bind:self.authoring_source_selected
                 source_open=bind:self.authoring_source_open/>
             <ExampleHost id=runtime_row class="site_source_tab" width=100% height={(self.runtime_span)px} title="One codebase, many devices" sources={self.runtime_sources}

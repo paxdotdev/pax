@@ -160,16 +160,35 @@ impl AnimatedNodeMove {
         {
             return Err(NodeError::InvalidMoveGeometry);
         }
+        #[cfg(not(feature = "3d"))]
         let scroll: Transform2<pax_runtime_api::Window> = Transform2::new(
             context
                 .presentation_scroll_transform_for_node(&node)
                 .as_coeffs(),
         );
+        #[cfg(feature = "3d")]
+        let (scroll, spatial) = {
+            use pax_runtime_api::math::{Transform3, Vector3};
+            let [x, y, z] = node.scroll_state.get().inherited.world;
+            let geometry = node.spatial_geometry.get();
+            let spatial = (geometry.is_spatial() || z != 0.).then(|| {
+                Rc::new(crate::SpatialGeometry::new(
+                    Transform3::translate(Vector3::new(x, y, z)) * geometry.world_transform(),
+                    geometry.bounds,
+                ))
+            });
+            (
+                Transform2::<pax_runtime_api::Window>::translate(Vector2::new(x, y)),
+                spatial,
+            )
+        };
         let origin = crate::presentation::MoveOrigin {
             transform: scroll
                 * footprint.transform
                 * Transform2::scale_sep(Vector2::new(footprint.bounds.0, footprint.bounds.1)),
             bounds: footprint.bounds,
+            #[cfg(feature = "3d")]
+            spatial,
         };
         let departing = context.departing_flight(&node);
         operation(&self.node)?;

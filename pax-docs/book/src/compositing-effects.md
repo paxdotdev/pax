@@ -65,7 +65,7 @@ can contribute independent navigation, controls, or notices without a central
 registry. Earlier authored contributions appear above later contributions.
 
 ```pax
-<Overlay>
+<Overlay screen_space=true>
     <Group id=nav width=100% height=96px>
         <Group id=logo_container x=16px y=8px width=320px height=80px />
         <Rectangle width=100% height=100% fill=rgb(24, 56, 49) />
@@ -80,6 +80,17 @@ content participates in hit testing. The declaration still owns its lifetime,
 reactive bindings, and event handlers, so removing its authored subtree removes
 its contribution too. Overlay order and depth separation are shared by native
 and canvas content.
+
+By default, an Overlay shares the [root camera](2d-and-3d.md#controlling-the-root-camera).
+For example, a tilted card moved from a Scroller into an Overlay keeps its
+perspective while leaving the Scroller's clip and scroll offset behind.
+The camera projects the card at its new position; it does not freeze the
+card's pixels. This also applies to content declared directly in the Overlay.
+
+Use `screen_space=true` for navigation, captions or other controls that must
+ignore camera motion and projection. This restores the previous behavior for
+apps with a camera. Without a camera, the two modes look the same. Both use
+viewport bounds for layout and keep their own depth above the ordinary scene.
 
 To put an existing mounted node into a particular contribution, query its Group
 and call a `move_to_*` method. The node adopts that destination's layout; a logo

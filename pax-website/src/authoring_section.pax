@@ -1,43 +1,75 @@
-<LightFrame width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
-    <AmbientLight intensity=1 color=WHITE/>
-    <Group id=authoring_content y=0px anchor_y=0% width=100% autosize=true autosize_x=false autosize_y=true>
-        <Stacker width=100% autosize=true gutter=0px
-            sizes={AuthoringSection::content_sizes(@viewport.width, @viewport.height, @gpu && !self.reduced_motion)}>
-            <Group width=100% height=100%/>
-            <Group id=authoring_intro width=100% autosize=true
-                z={@gpu && !self.reduced_motion ? (BookSpread::foreground_z(@viewport.width, @viewport.height) + 1)px : 0px}>
-                <Stacker class="authoring_copy" autosize=true gutter=24px>
-                    ///@reader.h2
-                    <Text class="editorial_title" width=100%>A declarative language for interactive graphics</Text>
-                    <Text class="editorial_lead" width=100%>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
-                    <Text class="editorial_lead" width=100% markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
-                </Stacker>
-            </Group>
-            // Mirror the top inset below the last line, independent of the turn.
-            <Group width=100% height=100%/>
-            <Group id=cube_stage width=100% height=100%/>
-        </Stacker>
-    </Group>
-    ///@reader.ignore
-    <BookSpread width=100% height=100% layout_role=LayoutRole::Breakout
-        animate={@gpu && !self.reduced_motion} light_mode={self.light_mode}>
-        <IncrementCube width=100% height=100% count=bind:self.cube_count reduced_motion={self.reduced_motion}/>
-        <ExampleSourceViewer width=100% height=100% title="Increment Cube" sources={self.sources}
-            selected_source=bind:self.selected_source show_expand=true expanded=bind:self.source_open
-            show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}
-            open=true show_close_tab=false/>
-    </BookSpread>
-    <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? (100% - 48px) : 88%} height=1px/>
-    <Rectangle class="site_ink" width=100% height=100% z={@gpu ? (BookSpread::backdrop_z(@viewport.width, @viewport.height) - 1)px : 0px} _raycastable=false/>
-</LightFrame>
+<Group width=100% height=100%>
+    <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
+    // The row keeps its height when the same drawing surface moves into the
+    // viewport. Only the fold, not its approach or departure, is pinned.
+    <Overlay id=authoring_pin/>
+    <Scroller id=authoring_content width=100% height={(self.sheet_height)px} scroll_width=100% scroll_height=100%
+        y={(self.pose.sheet_y)px} anchor_y=0%>
+        // Clip the native hit targets once the ink moves, but keep the
+        // original heading and links available to static article extraction.
+        <Frame id=authoring_intro width=100% height={self.pose.progress < 0.08 || !self.animate ? 100% : 0px}>
+            ///@reader.h2
+            <Text id=language_title class="headline" y={(self.top)px}>A declarative language for interactive graphics</Text>
+            <Text id=language_lead class="copy" y={(self.lead)px}>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
+            <Text id=language_body class="copy" y={(self.body)px} markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
+        </Frame>
+        ///@reader.ignore
+        <Frame id=cube_stage width=100% height={(self.stage_height)px} y={(self.pose.demo_y)px} anchor_y=0%>
+            // Keep the wheel with the page while the code pane slides under
+            // the pointer. Once settled, the source can scroll independently.
+            if self.pose.progress >= 0.61 && self.pose.progress < 1 {
+                <EventBlocker width=100% height=100%/>
+            }
+            <ExampleSourceViewer x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
+                width={self.compact ? 100% : 50%} height={self.compact ? 50% : 100%}
+                title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
+                show_expand=true expanded=bind:self.source_open show_theme_toggle=false
+                chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}
+                open=true show_close_tab=false/>
+            // An invisible native scroller still consumes hits. Park it beyond
+            // the clip until the cube starts growing, clear of the prose links.
+            <Scroller x={self.pose.progress < 0.38 ? 100% : (self.pose.cube_x)px}
+                y={(self.pose.cube_y)px} anchor=0px width={self.compact ? 100% : 50%}
+                height={self.compact ? 50% : 100%} scroll_width=100% scroll_height=100%>
+                <LightFrame width=100% height=100%>
+                    <AmbientLight intensity=0.72 color=WHITE/>
+                    <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
+                    <IncrementCube width=100% height=100% count=bind:self.cube_count
+                        reduced_motion={self.reduced_motion} entrance={1 - self.pose.progress}/>
+                </LightFrame>
+            </Scroller>
+        </Frame>
+        if self.animate {
+            <PaperVortex width=100% height=100% light_mode={self.light_mode} progress={self.pose.progress} compact={self.compact}>
+                <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
+            </PaperVortex>
+        }
+        <Rectangle class="site_ink" width=100% height=100% _raycastable=false/>
+    </Scroller>
+</Group>
 
 @settings {
     @mount: handle_mount
-    @pre_render: handle_pre_render
-    .authoring_copy {
-        x: {self.compact ? 24px : 6%}
-        anchor_x: 0%
-        width: {self.compact ? (100% - 48px) : 72.16%}
+    .headline {
+        x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
+        style: {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {(self.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Left
+            align_multiline: TextAlignHorizontal::Left
+        }
+    }
+    .copy {
+        x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
+        _style_link: {
+            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {(self.body_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+        }
+        style: {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {(self.body_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Left
+            align_multiline: TextAlignHorizontal::Left
+        }
     }
 }

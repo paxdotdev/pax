@@ -231,7 +231,7 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
-for the proximity-triggered spread and compact layout.
+for the scroll-driven paper reveal and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the
 canvas while the heading or prompt area is in view. Eight handles select the
 target before each edit. The message field stays between the three paragraphs
@@ -286,7 +286,7 @@ light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
-The outer native scroller triggers the book opening and drives the toolkit reveal.
+The outer native scroller drives the paper fold and the toolkit reveal.
 `scroll_story.rs` accounts for the measured heights of earlier sections,
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
@@ -1370,87 +1370,32 @@ Content and visual design history are archived in
 
 ## Increment Cube and language section
 
-On WebGPU, two shelves fill the background of `AuthoringSection`. Narrow
-screens show fewer volumes on either side of XII. The heading and paragraphs
-stay in front as the book leaves the upper shelf and turns through the light.
-The cover opens below the last line, even when the text wraps. The spread
-scrolls with the document. The gap between the copy and the open spread
-matches the section’s top inset (10% of viewport height, clamped to 60–108px).
-Half that inset separates the book from the next section. The section height
-is independent of the book’s pose.
+On WebGPU the language section is a sheet of printed paper. Scrolling into
+it pinches the type into a vortex, releases the steel cube, and opens the
+source viewer beside it (below it on narrow portrait displays). Scrolling
+backward reverses the entire sequence. The section reserves its travel up
+front; it never sets the document scroll position. With reduced motion or
+CPU rendering the introduction precedes the already-open demo instead.
 
-[BookSpread](src/book_spread.pax) aligns the bindings with the top of
-the section and leaves a gap in the upper row for the
-moving volume XII. The upper row and XII share a single spine texture per theme,
-with [black leather](assets/branding/book-bindings-dark.png) in dark mode
-and [ivory leather](assets/branding/book-bindings.png) in light mode.
-The rows stay mounted through reversals. The upper shelf and the moving
-volume have separate transparent numeral textures, centered in the bands.
-They draw with the books on the GPU, keeping the labels out of the native
-text layer. Plain leather gradients on the lower shelf omit both logos and numerals.
-XII shares the shelf’s ivory wash in light mode and black shadow in dark
-mode. The wash fades by changing its paint alpha, leaving the binding
-opaque without capturing the library twice. The shelf edge is pale wood
-in light mode and polished black in dark mode.
+[AuthoringSection](src/authoring_section.rs) samples the outer scroll offset
+relative to the measured hero. The paper travels with the document until
+its bottom reaches the viewport. During the reveal the same mounted stage
+moves into a fixed Overlay, then returns to its reserved row at the end of
+the travel. Reversing scroll crosses the same two boundaries. A zero-range
+Scroller gives the paper a local drawing surface. The
+[paper shader](src/paper_vortex.wgsl) deforms a fixed capture of the ink;
+the interactive cube and scrollable viewer stay outside the shader.
+The native title and linked paragraphs use transparent ink over the print
+at rest. The hit targets disappear when the typography folds away. Edit
+the three Text bodies in [the template](src/authoring_section.pax) and
+[regenerate the printed outlines](#offline-outline-extraction) together.
 
-The [texture generator](tools/render-book-bindings.cjs) reads the Pax logo
-SVG and follows the geometry of the film’s [spine artwork](../pax-film/src/book_spine.pax).
-The rules, logos and numerals use satin silver on black and soft gold on ivory. Keep
-the foil gradient in sync with the [cover stamp](src/book_stamp.pax).
-To regenerate the six 2× PNGs from
-the repository root with Chrome, Georgia, Playwright and ImageMagick installed, run
-`NODE_PATH=pax-film/node_modules node pax-website/tools/render-book-bindings.cjs`.
-
-The film’s [window-light shader](../pax-film/src/book_light.wgsl) casts
-light across both rows as the lower shelf fades to black or warm white.
-Each pass covers only the visible width of the shelf. Its origin follows
-the visible left edge and the measured text. The beam passes from in front of
-the book to behind it as the volume leaves the shelf. The resting light
-starts within one viewport below the fold so a prepared shelf includes
-the beam on first entry. It turns off once the section is above the viewport.
-Both light passes run at half resolution. The dust settles as the pages
-start to turn. The covers stay opaque throughout the motion. When the top
-of the reserved spread comes within 15% of a viewport below the fold
-and the shelf has entered by at least a quarter viewport, a 1.5-second
-clock lifts and opens the book, even if scrolling stops. It stays open
-past the bottom of the section. Crossing the same line on the way back
-reverses the clock from its current pose. With reduced motion on the web
-or CPU rendering, the site skips the library and shows the interactive
-spread already open, 24px below the copy.
-
-The moving volume and both light passes share a `Scroller` that spans the
-section without a scroll range. The shelves stay on the page behind it,
-so animating the dust leaves the bindings untouched. The cube has its own
-drawing surface on the left page. As the hinge opens, the surface gets
-its full size before the page faces the reader. An inner `Frame` keeps
-the cube hidden and blocks taps until then. The right page reveals its
-code as the binding turns past edge-on. It shows the complete
-`increment.pax`, `lib.rs`, and `room.pax` files from the example. The open spread aligns
-with the section rule, leaving 6% on each side or 24px in landscape below
-900px. In portrait viewports narrower than 900px the open book fills one
-viewport, with the cube above the upright code. The shelves and
-window light always span the section.
-Scroll over the code to read the selected file or over the cube or paper
-edge to turn the book back. Both pages stay mounted. The site background
-ignores pointer hits so the tilted page can receive input even as it turns
-through the background's depth. **Expand source** opens
-the full-screen reader on desktop and mobile with the current file selected.
-Selecting another file starts it at the beginning.
-
-The cube viewer shares the page's Solarized theme.
-
-`IncrementCube` mounts the canonical `examples/increment-cube` component.
-The cube floats in a paper-colored room. Its shadow narrows and darkens
-as it nears the floor. Reduced motion disables the idle hover.
-Quick clicks or taps wind up the roll, which settles one second after the latest activation.
-The cube starts with a pink “Click Me” tag hanging from its top edge. On mobile
-the larger “Tap Me” tag scales around the same punched hole. The first
-activation rolls to 1, the second to 2; from 7 onward the new number replaces
-the oldest. The cube remains centered across responsive remounts. Pressing
-compresses it and releasing briefly expands it. Each GPU face has a
-brushed-steel finish and a separate native label. The website's pointer
-light reflects off the steel; the cube adds no fixed light to
-the page. CPU uses a flat counter with the same invitation and input behavior.
+The cube is the [Increment Cube example](../examples/increment-cube).
+The same scroll position drives its entrance, the tag swinging on its
+cord, and the landing. After landing, click or tap to roll the cube.
+The viewer shows the actual example source, shares the site's Solarized
+theme and keeps the selected file when expanded. Scroll over the source
+to read it or over the cube to move through the page.
 
 ## Hero lettering
 
@@ -1606,6 +1551,11 @@ cargo run --manifest-path pax-website/tools/trace-hero/Cargo.toml
 cargo run --manifest-path pax-website/tools/trace-hero/Cargo.toml -- --check
 cargo test --manifest-path pax-website/tools/trace-hero/Cargo.toml
 ```
+
+The same commands update or check `src/paper_ink_data.rs`, the printed ink
+for the three language paragraphs. The extractor uses the title at Manrope
+800 and the body at 400, retaining the advances of individual words for
+wrapping. It expects the fixed Latin copy with simple inline Markdown links.
 
 Commit `src/hero_outlines_data.rs` with the source change. It records the font
 checksum, weight, and shaping versions, shares 19 unique cluster outlines

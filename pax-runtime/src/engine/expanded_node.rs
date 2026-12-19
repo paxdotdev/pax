@@ -2786,7 +2786,28 @@ impl ExpandedNode {
         let render_parent = borrow!(self.render_parent).upgrade();
         #[cfg(feature = "3d")]
         self.bind_opaque_mesh_content();
-        if self.instance_node.borrow().is_overlay() || self.move_in_flight.get() {
+        let is_overlay = self.instance_node.borrow().is_overlay();
+        #[cfg(feature = "3d")]
+        if is_overlay {
+            // Escape the owner's transforms and scroll, not the camera. Bind at
+            // this root so paint, native placement and input share one view.
+            let screen_space = self.instance_node.borrow().overlay_screen_space(self);
+            let camera = ctx.presentation.borrow().root_camera.clone();
+            let deps = [screen_space.untyped(), camera.untyped()];
+            self.own_camera_view.replace_with_computed_cutoff(
+                move || {
+                    if screen_space.get() {
+                        None
+                    } else {
+                        camera.get()
+                    }
+                },
+                &deps,
+                PartialEq::eq,
+                "overlay camera",
+            );
+        }
+        if is_overlay || self.move_in_flight.get() {
             let context = Rc::downgrade(ctx);
             let id = self.id;
             let deps = [ctx.presentation_order_generation.untyped()];
@@ -4234,6 +4255,10 @@ impl ExpandedNode {
             return;
         }
         if self.attached.get() > 0 && previous.is_overlay() != replacement.is_overlay() {
+            #[cfg(feature = "3d")]
+            if previous.is_overlay() {
+                self.own_camera_view.replace_with_literal(None, None);
+            }
             context.set_overlay_membership(self, replacement.is_overlay());
         }
         let old = previous.base();

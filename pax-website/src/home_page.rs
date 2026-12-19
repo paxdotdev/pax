@@ -73,8 +73,6 @@ impl HomePage {
     }
 
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
-        ctx.declare_row_height("authoring_row", crate::authoring_section::HEIGHT_SOURCE)
-            .expect("authoring row measures its content stack");
         ctx.declare_projected_height("runtime_row", crate::runtime_section::HEIGHT_SOURCE)
             .expect("device row projects the runtime content stack");
         ctx.declare_projected_height("gallery_row", crate::feature_gallery::HEIGHT_SOURCE)
@@ -180,6 +178,8 @@ impl HomePage {
             "increment.pax",
             "lib.rs",
             "room.pax",
+            "invitation_tag.pax",
+            "motion.rs",
         ));
         self.runtime_sources.set(sources!(
             "",

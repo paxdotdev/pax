@@ -607,7 +607,20 @@ impl RuntimeContext {
         // Synchronous mounting may discover overlays before the root is stored.
         self.authored_order_changed(root);
         #[cfg(feature = "3d")]
-        crate::camera::bind_root(root, &self.globals());
+        self.activate_camera(Some(root));
+    }
+
+    #[cfg(feature = "3d")]
+    fn activate_camera(&self, root: Option<&Rc<ExpandedNode>>) {
+        let shared = self.presentation.borrow().root_camera.clone();
+        if let Some(root) = root {
+            crate::camera::bind_root(root, &self.globals());
+            let view = root.own_camera_view.clone();
+            let deps = [view.untyped()];
+            shared.replace_with_computed(move || view.get(), &deps, None);
+        } else {
+            shared.replace_with_literal(None, None);
+        }
     }
 
     #[cfg(not(feature = "3d"))]
@@ -622,12 +635,14 @@ impl RuntimeContext {
         #[cfg(not(feature = "designtime"))]
         let root = self.get_root_expanded_node();
         if root.as_ref().is_some_and(|root| root.id == node.id) {
-            crate::camera::bind_root(node, &self.globals());
+            self.activate_camera(Some(node));
         }
     }
 
     /// Clear the registered root expanded node.
     pub fn clear_root_expanded_node(&self) {
+        #[cfg(feature = "3d")]
+        self.activate_camera(None);
         *borrow_mut!(self.root_expanded_node) = Weak::new();
         self.presentation.borrow_mut().clear_overlay_order();
         self.occlusion_state.borrow_mut().clear_scene();
@@ -3734,9 +3749,7 @@ impl RuntimeContext {
                     .own_camera_view
                     .replace_with(LocalProperty::new(None));
             }
-            if let Some(root) = &root {
-                crate::camera::bind_root(root, &self.globals());
-            }
+            self.activate_camera(root.as_ref());
         }
         *borrow_mut!(self.userland_root_expanded_node) = root;
     }

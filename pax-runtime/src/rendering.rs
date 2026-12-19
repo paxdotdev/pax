@@ -886,6 +886,11 @@ pub trait InstanceNode {
         false
     }
 
+    /// A screen-space overlay bypasses the application camera for its entire contribution.
+    fn overlay_screen_space(&self, _node: &ExpandedNode) -> pax_runtime_api::LocalProperty<bool> {
+        Default::default()
+    }
+
     /// Runs only on the originating native button after uncancelled activation.
     /// Returns whether a semantic event produced by the default action was cancelled.
     fn handle_button_click_default(
