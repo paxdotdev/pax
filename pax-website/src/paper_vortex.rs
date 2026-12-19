@@ -4,24 +4,30 @@ use pax_kit::pax_engine::pax_runtime::{
 use pax_kit::*;
 use std::rc::Rc;
 
-/// An opaque sheet printed with its children's alpha. Keep the lettering
-/// stationary so scrubbing the fold only changes uniforms, not the capture.
+/// Gather the satin and its printed alpha together. The lettering is stationary
+/// in the capture; scrolling only changes shader uniforms.
 #[pax]
 #[primitive("pax_website::paper_vortex::PaperVortexInstance")]
 pub struct PaperVortex {
     pub progress: Property<f64>,
+    pub release: Property<f64>,
+    pub focus_y: Property<f64>,
     pub light_mode: Property<bool>,
     pub compact: Property<bool>,
 }
 
 static PAPER: ShaderProgram = ShaderProgram {
-    label: "Paper vortex",
+    label: "Satin vortex",
     passes: &[ShaderPass {
-        label: "Fold printed sheet",
+        label: "Gather printed satin",
         source: include_str!("paper_vortex.wgsl"),
         parameters: &[
             ShaderParameter {
                 name: "progress",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "release",
                 ty: ShaderParameterType::Float,
             },
             ShaderParameter {
@@ -82,12 +88,12 @@ impl InstanceNode for PaperVortexInstance {
         let parameters = node.with_properties_unwrapped(|paper: &mut PaperVortex| {
             vec![
                 ShaderValue::Float(paper.progress.get().clamp(0., 1.) as f32),
+                ShaderValue::Float(paper.release.get() as f32),
                 ShaderValue::Float(u8::from(paper.light_mode.get()) as f32),
-                ShaderValue::Vec2(if paper.compact.get() {
-                    [0.48, 0.50]
-                } else {
-                    [0.40, 0.53]
-                }),
+                ShaderValue::Vec2([
+                    if paper.compact.get() { 0.5 } else { 0.25 },
+                    paper.focus_y.get() as f32,
+                ]),
                 ShaderValue::Float(reach as f32),
             ]
         });

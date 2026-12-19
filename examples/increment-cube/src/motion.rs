@@ -48,7 +48,9 @@ impl crate::CubePose {
         let fall = ((t - 0.60) / 0.20).clamp(0.0, 1.0);
         let level = ease(0.80, 0.90);
         let hover = ease(0.90, 1.0);
-        let scale = launch * (1.15 - 0.15 * ease(0.60, 0.80));
+        // A close pass toward the viewer, then fall back to the true size
+        // before the first edge touches down. Keep the steel rigid.
+        let scale = launch * (1.30 - 0.30 * ease(0.60, 0.80));
         let yaw = y - 78.0 * (1.0 - launch)
             + (180.0 - INVITATION[1] + 32.0 - 15.0 * ease(0.60, 0.80)) * (1.0 - level);
         // At touchdown the pitch cancels the vertical tilt of one bottom
@@ -58,7 +60,7 @@ impl crate::CubePose {
             + 3.0 * (ease(0.87, 0.90) - ease(0.90, 0.94));
         let angles = [pitch, yaw, bank];
         let ground = 145.0 - foot(angles);
-        let air = -25.0 * launch;
+        let air = -36.0 * launch;
         let center = air + (ground - air) * fall * fall;
 
         // A taut pendulum swings in the plane of the face. Counter-rotate
@@ -79,11 +81,11 @@ impl crate::CubePose {
                 .map(|nz| if nz > f64::EPSILON { 1.0 } else { 0.0 })
                 .to_vec(),
             scale,
+            x: 18.0 * (std::f64::consts::PI * ((t - 0.39) / 0.41)).sin() * (1.0 - level),
             y: center + (-30.0 - center) * hover,
             hover,
             contact: fall * fall * (1.0 - hover),
             shadow: ease(0.47, 0.70),
-            room: ease(0.64, 0.90),
             swing,
             tag_pitch,
         }
@@ -224,9 +226,9 @@ mod tests {
         let invitation = Roll::invitation().sample(0.);
         let sample = |p| crate::CubePose::sample(p, invitation);
         close(sample(0.39).scale, 0.0);
-        assert!(sample(0.60).scale > 1.0);
-        close(sample(0.64).room, 0.0);
-        close(sample(0.90).room, 1.0);
+        close(sample(0.60).scale, 1.30);
+        close(sample(0.39).x, 0.);
+        close(sample(0.80).x, 0.);
         close(sample(0.80).tag_pitch, 0.0);
         assert!(sample(0.83).tag_pitch > 0.0);
         for step in (390..=1000).rev() {

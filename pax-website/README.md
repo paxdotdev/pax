@@ -231,7 +231,7 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
-for the scroll-driven paper reveal and compact layout.
+for the scroll-driven satin reveal and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the
 canvas while the heading or prompt area is in view. Eight handles select the
 target before each edit. The message field stays between the three paragraphs
@@ -286,7 +286,7 @@ light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
-The outer native scroller drives the paper fold and the toolkit reveal.
+The outer native scroller drives the satin gather and the toolkit reveal.
 `scroll_story.rs` accounts for the measured heights of earlier sections,
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
@@ -1370,29 +1370,27 @@ Content and visual design history are archived in
 
 ## Increment Cube and language section
 
-On WebGPU the language section is a sheet of printed paper. Scrolling into
-it pinches the type into a vortex, releases the steel cube, and opens the
-source viewer beside it (below it on narrow portrait displays). Scrolling
-backward reverses the entire sequence. The section reserves its travel up
-front; it never sets the document scroll position. With reduced motion or
-CPU rendering the introduction precedes the already-open demo instead.
+On WebGPU the language section starts as printed satin over a stationary
+ivory room. The introduction, cube stage and source viewer occupy one
+continuous section in the native scroller. Nothing pins the section to the
+viewport or counteracts the page scroll. With reduced motion or CPU
+rendering the introduction precedes the already-open demo.
 
-[AuthoringSection](src/authoring_section.rs) samples the outer scroll offset
-relative to the measured hero. The paper travels with the document until
-its bottom reaches the viewport. During the reveal the same mounted stage
-moves into a fixed Overlay, then returns to its reserved row at the end of
-the travel. Reversing scroll crosses the same two boundaries. A zero-range
-Scroller gives the paper a local drawing surface. The
-[paper shader](src/paper_vortex.wgsl) deforms a fixed capture of the ink;
-the interactive cube and scrollable viewer stay outside the shader.
+[AuthoringSection](src/authoring_section.rs) measures scroll relative to
+the end of the hero. The [shader](src/paper_vortex.wgsl) twists the folds
+and a fixed capture of the lettering toward the cube's starting point.
+The cube and scrollable source are outside the shader.
 The native title and linked paragraphs use transparent ink over the print
 at rest. The hit targets disappear when the typography folds away. Edit
 the three Text bodies in [the template](src/authoring_section.pax) and
 [regenerate the printed outlines](#offline-outline-extraction) together.
 
 The cube is the [Increment Cube example](../examples/increment-cube).
-The same scroll position drives its entrance, the tag swinging on its
-cord, and the landing. After landing, click or tap to roll the cube.
+When the fabric gathers into a knot, a 750 ms animation takes over so the
+cube can launch, land and settle even if scrolling stops. The source pane
+slides in after 300 ms on desktop; on narrow portrait displays it stays in
+place below the cube. Scrolling back past the release point by 17% of the
+gather distance reverses the animation. Click or tap the settled cube to roll it.
 The viewer shows the actual example source, shares the site's Solarized
 theme and keeps the selected file when expanded. Scroll over the source
 to read it or over the cube to move through the page.

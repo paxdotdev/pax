@@ -46,8 +46,9 @@ entrance pose.
 The standalone demo starts ready to click, tilted slightly to show the top
 and side behind the tag. A host can scrub the entrance by
 setting `entrance` from `1` (hidden) down to `0` (the default). For example,
-the website binds `entrance={1 - self.pose.progress}` to its paper reveal. The cube
-tumbles out, rocks on its lower edge, then floats up. A damped pendulum
+the website binds `entrance={self.pose.entrance}` to a timed release once
+the curtain gathers. The cube arcs out, rocks on its lower edge, then
+floats up. A damped pendulum
 approximation swings the tag around the string attachment and limits its pitch
 at the steel surface. Mounting the tag outside the rectangular `CuboidFace`
 clip lets it swing past the edge. All of this motion is a function of the

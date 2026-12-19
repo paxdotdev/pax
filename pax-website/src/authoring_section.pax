@@ -1,23 +1,25 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    // The row keeps its height when the same drawing surface moves into the
-    // viewport. Only the fold, not its approach or departure, is pinned.
-    <Overlay id=authoring_pin/>
-    <Scroller id=authoring_content width=100% height={(self.sheet_height)px} scroll_width=100% scroll_height=100%
-        y={(self.pose.sheet_y)px} anchor_y=0%>
-        // Clip the native hit targets once the ink moves, but keep the
-        // original heading and links available to static article extraction.
-        <Frame id=authoring_intro width=100% height={self.pose.progress < 0.08 || !self.animate ? 100% : 0px}>
+    // The section scrolls with the document. Only the material deforms.
+    <Frame id=authoring_content width=100% height={(self.sheet_height)px}>
+        <Frame id=authoring_intro width=100% height={self.pose.tension < 0.06 || !self.animate ? 100% : 0px}>
             ///@reader.h2
             <Text id=language_title class="headline" y={(self.top)px}>A declarative language for interactive graphics</Text>
             <Text id=language_lead class="copy" y={(self.lead)px}>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
             <Text id=language_body class="copy" y={(self.body)px} markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
         </Frame>
         ///@reader.ignore
+        if self.animate && self.pose.release < 0.24 {
+            <PaperVortex width=100% height={(self.sheet_height - self.pose.source_y)px}
+                light_mode={self.light_mode} compact={self.compact} progress={self.pose.tension}
+                release={self.pose.release} focus_y={self.pose.focus_y}>
+                <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
+            </PaperVortex>
+        }
         <Frame id=cube_stage width=100% height={(self.stage_height)px} y={(self.pose.demo_y)px} anchor_y=0%>
             // Keep the wheel with the page while the code pane slides under
             // the pointer. Once settled, the source can scroll independently.
-            if self.pose.progress >= 0.61 && self.pose.progress < 1 {
+            if !self.compact && self.pose.release >= 0.4 && self.pose.release < 0.96 {
                 <EventBlocker width=100% height=100%/>
             }
             <ExampleSourceViewer x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
@@ -26,26 +28,30 @@
                 show_expand=true expanded=bind:self.source_open show_theme_toggle=false
                 chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}
                 open=true show_close_tab=false/>
-            // An invisible native scroller still consumes hits. Park it beyond
-            // the clip until the cube starts growing, clear of the prose links.
-            <Scroller x={self.pose.progress < 0.38 ? 100% : (self.pose.cube_x)px}
-                y={(self.pose.cube_y)px} anchor=0px width={self.compact ? 100% : 50%}
-                height={self.compact ? 50% : 100%} scroll_width=100% scroll_height=100%>
+            // Share the cloth's canvas so the last fold can cover the room.
+            // A nested native scroll surface would cover the knot.
+            <Frame anchor=0px width={self.compact ? 100% : 50%}
+                height={self.compact ? 50% : 100%}>
                 <LightFrame width=100% height=100%>
                     <AmbientLight intensity=0.72 color=WHITE/>
                     <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
                     <IncrementCube width=100% height=100% count=bind:self.cube_count
-                        reduced_motion={self.reduced_motion} entrance={1 - self.pose.progress}/>
+                        reduced_motion={self.reduced_motion} entrance={self.pose.entrance}/>
                 </LightFrame>
-            </Scroller>
+            </Frame>
         </Frame>
         if self.animate {
-            <PaperVortex width=100% height=100% light_mode={self.light_mode} progress={self.pose.progress} compact={self.compact}>
-                <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
-            </PaperVortex>
+            // Extend the walls only *around* the room. Flat paint at z=0
+            // inside the stage would slice through the spinning steel.
+            <Rectangle width={self.compact ? 50% : 25%} height={(self.pose.demo_y)px} fill=rgb(237,232,217) _raycastable=false/>
+            <Rectangle width=100% height={(self.pose.demo_y)px} fill=rgb(242,238,224) _raycastable=false/>
+            if !self.compact {
+                <Rectangle x=100% y=100% width=50% height={(self.stage_height)px} fill=rgb(242,238,224) _raycastable=false/>
+            }
+        } else {
+            <Rectangle class="site_ink" width=100% height={(self.pose.demo_y)px} _raycastable=false/>
         }
-        <Rectangle class="site_ink" width=100% height=100% _raycastable=false/>
-    </Scroller>
+    </Frame>
 </Group>
 
 @settings {

@@ -53,11 +53,11 @@ pub struct CubePose {
     pub bank: f64,
     pub visible: Vec<f64>,
     pub scale: f64,
+    pub x: f64,
     pub y: f64,
     pub hover: f64,
     pub contact: f64,
     pub shadow: f64,
-    pub room: f64,
     pub swing: f64,
     pub tag_pitch: f64,
 }
@@ -118,7 +118,7 @@ impl IncrementCube {
         self.rotate(self.motion.sample(0.0));
 
         // The host's playhead is computed in this graph. Reading its published
-        // snapshot here would leave the cube one scroll sample behind the paper.
+        // snapshot here would leave the cube one frame behind the host.
         let remaining = self.entrance.local();
         let x = self.rotation_x.local();
         let y = self.rotation_y.local();
