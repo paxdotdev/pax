@@ -82,11 +82,15 @@ workspace. The top toolbar stays visible. Use **Hide UI** and **Show UI**
 there when the running app or a text field handles Tab.
 
 On Mac, hold Space and drag to pan the canvas, or scroll with two fingers
-over the stage. Use ⌘+ and ⌘− to zoom around the center. Press ⌘0 or
-click the zoom percentage to recenter at 100%. These controls leave the
-project layout and undo history alone. **Play** shows the app at its
-normal scale. Return to **Design** to resume the same view. To scroll
-inside the project while designing, hold Option as you scroll.
+over the stage. Use ⌘+ and ⌘− to zoom around the center. Press ⌘0 to fit
+the whole stage between Layers and Properties. To zoom into a region,
+hold Z and drag a box at least 50 pixels wide and tall. Release to fit it
+or press Escape to cancel. Click the zoom percentage to recenter at 100%.
+
+These controls leave the project layout, selection and undo history alone.
+**Play** shows the app at its normal scale. Return to **Design** to resume
+the same view. To scroll inside the project while designing, hold Option
+as you scroll.
 
 Click an element on the canvas or in **Layers**. The tree shows mounted
 elements in the active component. Expand a parent to reach an element hidden
