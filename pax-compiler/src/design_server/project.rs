@@ -10,7 +10,7 @@ use pax_manifest::PaxManifest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,7 +20,8 @@ struct Builds {
     directory: tempfile::TempDir,
     preview_key: String,
     first: String,
-    source_generation: AtomicU64,
+    // Serialize invalidation with the final revision/artifact swap, never with a build.
+    source_generation: Mutex<u64>,
     check_dependencies: Arc<AtomicBool>,
     targets: Mutex<BTreeMap<String, TargetBuild>>,
     compiled_templates: Mutex<BTreeMap<String, BTreeSet<PathBuf>>>,
@@ -144,13 +145,19 @@ struct Product {
     compiled_templates: BTreeSet<PathBuf>,
 }
 
+struct Staged {
+    target: String,
+    product: Product,
+    abi: String,
+}
+
 impl Managed {
     pub fn builds(&self) -> BTreeMap<String, TargetBuild> {
         self.0.targets.lock().unwrap().clone()
     }
 
     pub fn invalidate(&self) {
-        self.0.source_generation.fetch_add(1, Ordering::Release);
+        *self.0.source_generation.lock().unwrap() += 1;
     }
 
     pub fn watches_markdown(&self, path: &std::path::Path) -> bool {
@@ -493,10 +500,13 @@ impl Managed {
         );
     }
 
-    fn publish(&self, descriptor: &mut ProjectServer) -> Result<()> {
-        descriptor.builds = self.builds();
-        ProjectServerRegistration::update(descriptor)?;
-        Ok(())
+    fn mark_pending(&self, pending: &[String], building: bool) {
+        let mut targets = self.0.targets.lock().unwrap();
+        for target in pending {
+            let status = targets.entry(target.clone()).or_default();
+            status.building = building;
+            status.error = None;
+        }
     }
 
     pub fn start(&self, state: Data<AppState>, mut descriptor: ProjectServer) {
@@ -518,7 +528,9 @@ impl Managed {
                     &Data::from(server),
                     &mut descriptor,
                     &mut attempted,
-                    &mut dependencies,
+                    || dependencies.changed(),
+                    |target, generation| managed.build(target, generation),
+                    |descriptor| ProjectServerRegistration::update(descriptor).map(|_| ()),
                 );
                 if let Err(err) = result {
                     eprintln!("Project build coordinator: {err:#}");
@@ -532,13 +544,18 @@ impl Managed {
         state: &Data<AppState>,
         descriptor: &mut ProjectServer,
         attempted: &mut BTreeMap<String, (u64, u64)>,
-        dependencies: &mut DependencyWatch,
+        mut dependencies_changed: impl FnMut() -> bool,
+        mut build: impl FnMut(&str, u64) -> Result<Product>,
+        mut register: impl FnMut(&ProjectServer) -> Result<()>,
     ) -> Result<()> {
-        if dependencies.changed() {
-            println!("Local Cargo inputs changed. Updating development previews.");
-            self.invalidate();
-        }
-        let generation = self.0.source_generation.load(Ordering::Acquire);
+        let mut current_generation = || {
+            if dependencies_changed() {
+                println!("Local Cargo inputs changed. Updating development previews.");
+                self.invalidate();
+            }
+            *self.0.source_generation.lock().unwrap()
+        };
+        let generation = current_generation();
         let retries: BTreeMap<String, u64> = match self
             .0
             .targets_file
@@ -556,7 +573,7 @@ impl Managed {
             .filter(|t| attempted.get(t) != Some(&attempt(t)))
             .collect();
         // Additional selections can launch as soon as their SDK build is ready.
-        // On common source changes, stage compatible replacements together.
+        // A sibling catching up must use the ABI already published for this generation.
         if descriptor
             .builds
             .values()
@@ -568,22 +585,53 @@ impl Managed {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(150));
-        if generation != self.0.source_generation.load(Ordering::Acquire) {
+        if generation != current_generation() {
             return Ok(());
         }
-        for target in &pending {
-            attempted.insert(target.clone(), attempt(target));
-            let mut targets = self.0.targets.lock().unwrap();
-            let build = targets.entry(target.clone()).or_default();
-            build.building = true;
-            build.error = None;
-        }
-        self.publish(descriptor)?;
+        let mut publish = |descriptor: &mut ProjectServer| -> Result<()> {
+            let previous = std::mem::replace(&mut descriptor.builds, self.builds());
+            register(descriptor)?;
+            // A sibling or retry can join a generation after the shared revision changed.
+            // Notify only clients whose own replacement is now available.
+            for (target, status) in &descriptor.builds {
+                let last = previous.get(target).map_or(0, |b| b.generation);
+                if status.generation > last {
+                    println!(
+                        "Published {target} preview, generation {}",
+                        status.generation
+                    );
+                    if last > 0 {
+                        state.notify_target_replaced(target);
+                    }
+                }
+            }
+            Ok(())
+        };
+        self.mark_pending(&pending, true);
+        publish(descriptor)?;
         let mut products = Vec::new();
-        for target in &pending {
+        for (index, target) in pending.iter().enumerate() {
+            if current_generation() != generation {
+                break;
+            }
+            attempted.insert(target.clone(), attempt(target));
             println!("Building {target} development preview, generation {generation}");
-            match self.build(target, generation) {
-                Ok(product) => products.push((target.clone(), product)),
+            let result = build(target, generation).and_then(|product| {
+                let abi = dev_session::cartridge_abi(&product.manifest)?;
+                Ok(Staged {
+                    target: target.clone(),
+                    product,
+                    abi,
+                })
+            });
+            if current_generation() != generation {
+                break;
+            }
+            match result {
+                Ok(staged) => {
+                    println!("Staged {target} preview, generation {generation}");
+                    products.push(staged);
+                }
                 Err(err) => {
                     let diagnostic =
                         format!("{target} build failed: {err:#}. See the operation log.");
@@ -594,18 +642,49 @@ impl Managed {
                     build.error = Some(diagnostic);
                 }
             }
+            let last = index + 1 == pending.len();
+            if !last {
+                // The primary determines the new ABI. Keep a coordinated handover
+                // when a previously published native target could be incompatible.
+                if target != "web" || self.0.first != "web" || products.is_empty() {
+                    continue;
+                }
+                if products[0].abi != descriptor.cartridge_abi
+                    && state.has_native_preview(descriptor)
+                {
+                    println!("Web generation {generation} waiting for native builds after a cartridge ABI change. {}", serving_web(descriptor));
+                    continue;
+                }
+            }
+            if !self.install_ready(state, descriptor, generation, std::mem::take(&mut products)) {
+                break;
+            }
+            publish(descriptor)?;
+            if last {
+                return Ok(());
+            }
         }
-        // A save during compilation queues a fresh batch. A stale completion
-        // never replaces a working preview.
-        if dependencies.changed() {
-            self.invalidate();
+        println!("Remaining builds for generation {generation} superseded. {} Rebuilding the latest sources.", serving_web(descriptor));
+        self.mark_pending(&pending, false);
+        publish(descriptor)
+    }
+
+    // False means a save won the race while we waited for a source transaction.
+    fn install_ready(
+        &self,
+        state: &AppState,
+        descriptor: &mut ProjectServer,
+        generation: u64,
+        products: Vec<Staged>,
+    ) -> bool {
+        let source = state.source_update_lock.lock().unwrap();
+        let current = self.0.source_generation.lock().unwrap();
+        if *current != generation {
+            return false;
         }
-        if self.0.source_generation.load(Ordering::Acquire) != generation {
-            return Ok(());
-        }
-        if products.is_empty() {
-            return self.publish(descriptor);
-        }
+        let Some(first) = products.first() else {
+            return true;
+        };
         let rebuild = generation
             > descriptor
                 .builds
@@ -613,80 +692,95 @@ impl Managed {
                 .map(|b| b.generation)
                 .max()
                 .unwrap_or(0);
-        let abi = if rebuild {
-            let primary = products
-                .iter()
-                .find(|(t, _)| t == &self.0.first)
-                .unwrap_or(&products[0]);
-            dev_session::cartridge_abi(&primary.1.manifest)?
-        } else {
-            descriptor.cartridge_abi.clone()
-        };
-        let mut compatible = Vec::new();
-        for (target, product) in products {
-            if dev_session::cartridge_abi(&product.manifest)? == abi {
-                compatible.push((target, product))
+        if rebuild {
+            // requested() puts the primary first. If it failed, use the
+            // first successful target, including on a later retry.
+            state.replace_project_revision_locked(
+                DebugRevisionCoordinator::new(
+                    format!("{}-{generation}", descriptor.id),
+                    first.product.manifest.clone(),
+                ),
+                (descriptor.cartridge_abi != first.abi).then_some(first.abi.as_str()),
+            );
+            descriptor.cartridge_abi.clone_from(&first.abi);
+        }
+        for Staged {
+            target,
+            product,
+            abi,
+        } in products
+        {
+            if abi == descriptor.cartridge_abi {
+                self.install(target, product, generation);
+                state.record_activity();
             } else if let Some(b) = self.0.targets.lock().unwrap().get_mut(&target) {
                 b.building = false;
                 b.error = Some("Build has incompatible compiled components or handlers.".into());
+                eprintln!("{target} preview generation {generation} rejected: incompatible cartridge ABI.");
             }
         }
-        let products = compatible;
-        if products.is_empty() {
-            return self.publish(descriptor);
-        }
-        if rebuild {
-            state.replace_project_revision(
-                DebugRevisionCoordinator::new(
-                    format!("{}-{generation}", descriptor.id),
-                    products[0].1.manifest.clone(),
-                ),
-                (descriptor.cartridge_abi != abi).then_some(abi.as_str()),
-            );
-            descriptor.cartridge_abi = abi;
-        }
-        // A sibling target may already have published this source generation
-        // while Web failed. Refresh its clients when Web itself catches up.
-        let web_replaced = products.iter().any(|(t, _)| t == "web")
-            && descriptor
-                .builds
-                .get("web")
-                .is_some_and(|b| b.generation > 0 && b.generation < generation);
-        for (target, product) in products {
-            self.install(target, product, generation);
-        }
+        drop(current);
+        drop(source);
         if rebuild {
             state.reconcile_restored_pax_sources();
-            for peer in state.peers.lock().unwrap().values_mut() {
-                if peer.instance.target != "web" {
-                    peer.instance.rejection = Some("New build available. Relaunch this preview.".into());
-                }
-            }
         }
-        state.record_activity();
-        self.publish(descriptor)?;
-        if web_replaced {
-            state.reload_web_clients();
-        }
-        Ok(())
+        true
     }
 }
 
+fn serving_web(descriptor: &ProjectServer) -> String {
+    descriptor
+        .builds
+        .get("web")
+        .filter(|b| b.generation > 0)
+        .map(|b| format!("Still serving Web generation {}.", b.generation))
+        .unwrap_or_default()
+}
+
 impl AppState {
-    pub(super) fn replace_project_revision(
+    fn has_native_preview(&self, descriptor: &ProjectServer) -> bool {
+        descriptor
+            .builds
+            .iter()
+            .any(|(t, b)| t != "web" && b.generation > 0)
+            || self
+                .peers
+                .lock()
+                .unwrap()
+                .values()
+                .any(|p| p.instance.target != "web")
+    }
+
+    fn notify_target_replaced(&self, target: &str) {
+        if target == "web" {
+            self.reload_web_clients();
+            return;
+        }
+        // Mobile peers advertise their platform without the SDK suffix.
+        let platform = target.split('-').next().unwrap();
+        for peer in self.peers.lock().unwrap().values_mut() {
+            if peer.instance.target == platform {
+                peer.instance.rejection =
+                    Some("New build available. Relaunch this preview.".into());
+            }
+        }
+    }
+
+    // Caller holds source_update_lock through the corresponding artifact swap.
+    pub(super) fn replace_project_revision_locked(
         &self,
         revision: DebugRevisionCoordinator,
         changed_abi: Option<&str>,
     ) {
-        let _source = self.source_update_lock.lock().unwrap();
         let mut revisions = self.revisions.lock().unwrap();
         *revisions = revision;
         if let Some(abi) = changed_abi {
             let peers = self.peers.lock().unwrap();
-            self.template_previews
-                .lock()
-                .unwrap()
-                .retain(|id, _| peers.get(id).is_some_and(|p| p.instance.cartridge_abi == abi));
+            self.template_previews.lock().unwrap().retain(|id, _| {
+                peers
+                    .get(id)
+                    .is_some_and(|p| p.instance.cartridge_abi == abi)
+            });
         }
     }
 
@@ -758,7 +852,7 @@ pub fn serve_project(mut ctx: RunContext, targets_file: Option<PathBuf>) -> Resu
         preview_key: key,
         targets_file,
         directory: tempfile::tempdir_in(staged)?,
-        source_generation: AtomicU64::new(1),
+        source_generation: Mutex::new(1),
         check_dependencies: Arc::default(),
         targets: Mutex::new(BTreeMap::new()),
         compiled_templates: Mutex::default(),
@@ -876,6 +970,9 @@ pub(super) fn files(
         }
     }));
 }
+
+#[cfg(all(test, any(target_os = "macos", target_os = "linux", windows)))]
+mod publication_tests;
 
 #[cfg(test)]
 mod tests {

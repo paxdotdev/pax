@@ -1838,7 +1838,7 @@ fn panic_payload_to_string(payload: Box<dyn Any + Send>) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::{
         normalized_pax_mutation_path, parse_pax_source_update, resolve_component_rust_source_path,
         source_paths_match,
@@ -1862,7 +1862,7 @@ mod tests {
     };
     use tempfile::tempdir;
 
-    fn preview_state(dir: &Path, manifest: PaxManifest, session_id: &str) -> Data<AppState> {
+    pub(in crate::design_server) fn preview_state(dir: &Path, manifest: PaxManifest, session_id: &str) -> Data<AppState> {
         let session = crate::dev_session::DevSession {
             session_id: session_id.into(),
             platform: "web".into(),
@@ -1891,7 +1891,7 @@ mod tests {
         )
     }
 
-    fn commit_preview_edit(
+    pub(in crate::design_server) fn commit_preview_edit(
         state: &AppState,
         component: &TypeId,
         stamp: &RevisionStamp,
@@ -1918,13 +1918,13 @@ mod tests {
         awc::ws::Message::Binary(rmp_serde::to_vec(&message).unwrap().into())
     }
 
-    fn preview_hello() -> awc::ws::Message {
+    pub(in crate::design_server) fn preview_hello() -> awc::ws::Message {
         binary(AgentMessage::LoadManifestRequest(LoadManifestRequest {
             active_revision: None,
         }))
     }
 
-    fn preview_message<E>(frame: Option<Result<awc::ws::Frame, E>>) -> AgentMessage {
+    pub(in crate::design_server) fn preview_message<E>(frame: Option<Result<awc::ws::Frame, E>>) -> AgentMessage {
         match frame {
             Some(Ok(awc::ws::Frame::Binary(data))) => from_slice(&data).unwrap(),
             _ => panic!("expected a binary Pax message"),
@@ -2055,10 +2055,12 @@ mod tests {
                 assert!(matches!(preview_message(native.next().await),
                     AgentMessage::UpdateTemplateRequest(u) if u.revision == edited));
                 // A native build can advance the project while Web is still retrying.
-                state.replace_project_revision(
+                let source = state.source_update_lock.lock().unwrap();
+                state.replace_project_revision_locked(
                     DebugRevisionCoordinator::new("rebuilt".into(), rebuilt.clone()),
                     Some(&new_abi),
                 );
+                drop(source);
                 assert!(state.template_previews.lock().unwrap().is_empty());
                 state.reload_web_clients();
                 for tab in &mut tabs {

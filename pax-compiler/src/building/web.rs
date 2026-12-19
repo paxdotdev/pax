@@ -850,7 +850,7 @@ pub(crate) fn finish_web_project_with_cartridge(
         }
     } else {
         println!(
-            "{} 🗂️ Done: {} build available at {}",
+            "{} 🗂️ Built {} Web files at {}",
             *PAX_BADGE,
             build_mode_name,
             build_dest.to_str().unwrap()

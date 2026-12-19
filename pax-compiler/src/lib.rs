@@ -1954,7 +1954,7 @@ ui = { package = "pax-kit", version = "9.8.7", path = "../pax-kit", features = [
         }
     }
 
-    fn release_context(should_run_designtime: bool) -> RunContext {
+    pub(crate) fn release_context(should_run_designtime: bool) -> RunContext {
         RunContext {
             template_inputs: None,
             host_app: None,

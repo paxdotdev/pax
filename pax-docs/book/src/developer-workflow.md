@@ -452,6 +452,16 @@ and lockfiles. For example, if a project uses a local `pax-kit`, updating
 that checkout's `pax-runtime` sources can refresh the running previews even
 when the crate version stays the same. Updating the CLI itself still requires
 restarting the server. Failed builds leave the last good preview available.
+
+When you start Web first and add a native target, a compatible Web rebuild
+can go live while the native build is still running. In the project log,
+**Staged** means the server has prepared the files. **Published web preview**
+means the managed URL serves that generation. If compiled components or
+handlers change, Web can wait for native builds to finish before switching.
+Another Rust save supersedes unfinished work. The server lets the current
+build finish, skips any remaining targets for the obsolete generation, and
+rebuilds from the latest sources.
+
 Compatible template saves reach connected runtimes
 without a Rust rebuild and preserve each runtime's state within the
 [reload boundaries](#target-support-and-restart-boundaries).
