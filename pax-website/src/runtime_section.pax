@@ -1,20 +1,24 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode} /></ImportSettings>
     <Stacker id=runtime_content autosize=true gutter=24px @mount=self.measure_copy
+        @viewport_proximity_change=self.copy_visibility
         x={self.compact ? 24px : 6%} anchor_x=0% width={self.compact ? 100% - 48px : 33%}
         y={self.compact ? (self.stage_height + 32)px : 50%}>
         ///@reader.h2
-        <Text class={self.compact || @viewport.width >= 1080 ? "editorial_title" : "narrow_title"} width=100%>One codebase, many devices</Text>
+        <Text opacity={1.0 - self.lift_heading} transform={HeroSection::lift(self.lift_heading, 14.0)}
+            class={self.compact || @viewport.width >= 1080 ? "editorial_title" : "narrow_title"} width=100%>One codebase, many devices</Text>
         <Stacker width=100% autosize=true gutter=0px>
-            <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100% markdown=true>{r#"Pax compiles into machine code, as native apps for:
+            <Text opacity={1.0 - self.lift_platforms} transform={HeroSection::lift(self.lift_platforms, 12.0)}
+                class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100% markdown=true>{r#"Pax compiles into machine code, as native apps for:
 - <strong style="font-weight:700">Desktop:</strong> macOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Windows <sup style="font-size:59%;font-weight:600">ALPHA</sup> · Linux <sup style="font-size:59%;font-weight:600">ALPHA</sup>
 - <strong style="font-weight:700">Mobile:</strong> iOS <sup style="font-size:59%;font-weight:600">BETA</sup> · iPadOS <sup style="font-size:59%;font-weight:600">BETA</sup> · Android <sup style="font-size:59%;font-weight:600">ALPHA</sup>
 - <strong style="font-weight:700">Web:</strong> WASM <sup style="font-size:59%;font-weight:600">BETA</sup>"#}</Text>
-            <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
+            <Text opacity={1.0 - self.lift_rendering} transform={HeroSection::lift(self.lift_rendering, 12.0)}
+                class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
         </Stacker>
     </Stacker>
     ///@reader.ignore
-    <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact}
+    <DeviceCarousel light_mode=bind:self.light_mode compact={self.compact} gpu={@gpu}
         x=100% y={self.compact ? 0% : 50%} width={self.compact ? 100% : 75%} height={(self.stage_height)px}/>
     <Rectangle class="site_rule" x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px/>
 </Group>
@@ -29,5 +33,17 @@
             align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left
         }
+    }
+}
+
+// The first half enters from below; the second leaves through the top.
+@timeline copy_fade {
+    duration: 1000,
+    playhead: {self.copy_playhead},
+    loop: false,
+    self {
+        lift_heading: { 0%: 1, Linear, 12%: 0, Hold, 50%: 0, Linear, 62%: 1, 100%: 1, }
+        lift_platforms: { 0%: 1, Hold, 10%: 1, Linear, 28%: 0, Hold, 62%: 0, Linear, 80%: 1, 100%: 1, }
+        lift_rendering: { 0%: 1, Hold, 27%: 1, Linear, 44%: 0, Hold, 78%: 0, Linear, 95%: 1, 100%: 1, }
     }
 }

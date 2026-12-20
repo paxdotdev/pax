@@ -8,7 +8,7 @@ use pax_kit::*;
 use std::rc::Rc;
 
 #[pax]
-#[file("art.pax")]
+#[file("lib.pax")]
 pub struct Art {
     pub frame: Property<f64>,
     pub stop: Property<f64>,

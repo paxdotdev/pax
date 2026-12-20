@@ -345,12 +345,6 @@ pub struct ReaderStudy {
 }
 
 #[pax]
-#[file("feature_gallery/feature_poster.pax")]
-pub struct FeaturePoster {
-    pub sleeve_only: Property<bool>,
-}
-
-#[pax]
 #[file("feature_gallery/pinball.pax")]
 pub struct Pinball {
     pub score: Property<usize>,

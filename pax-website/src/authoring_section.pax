@@ -1,61 +1,70 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    // The section scrolls with the document. Only the material deforms.
-    <Frame id=authoring_content width=100% height={(self.sheet_height)px}>
-        <Frame id=authoring_intro width=100% height={self.pose.tension < 0.06 || !self.animate ? 100% : 0px}>
+    // The row reserves the sheet height. The moving scene must not add
+    // its overflow to the page stack, even when clipped by this frame.
+    <Frame id=authoring_content width=100% height={(self.sheet_height)px} layout_role=LayoutRole::Breakout>
+        <Frame id=authoring_intro width=100% anchor_y=0px
+            height={!self.animate ? (self.pose.demo_y)px : (self.pose.release == 0 ? (self.panel_height)px : 0px)}>
             ///@reader.h2
             <Text id=language_title class="headline" y={(self.top)px}>A declarative language for interactive graphics</Text>
-            <Text id=language_lead class="copy" y={(self.lead)px}>Pax combines HTML-like markup with spreadsheet-like expressions.</Text>
-            <Text id=language_body class="copy" y={(self.body)px} markdown=true>With this simple, declarative language, you can combine [responsive layouts](https://docs.pax.dev/layout-responsiveness.html#responsive-layout), [rich text](https://docs.pax.dev/text-fonts-images.html#markdown-content), [UI controls](https://docs.pax.dev/user-interface-controls.html#choose-a-control), [animations](https://docs.pax.dev/animation-motion.html#timelines), [3D](https://docs.pax.dev/layout-responsiveness.html#turn-a-circuit-board-over), [lighting](https://docs.pax.dev/api/pax-std/drawing/lighting.html#lightsource), [materials](https://docs.pax.dev/drawing-styling.html#lighting-and-materials), and [shaders](https://docs.pax.dev/compositing-effects.html#experimental-shader-containers) into coherent, data-driven scenes.</Text>
+            ///@reader.h3
+            <Text id=language_subtitle class="subhead" y={(self.subtitle)px}>Designed as a companion to Rust</Text>
         </Frame>
         ///@reader.ignore
-        if self.animate && self.pose.release < 0.24 {
-            <PaperVortex width=100% height={(self.sheet_height - self.pose.source_y)px}
-                light_mode={self.light_mode} compact={self.compact} progress={self.pose.tension}
-                release={self.pose.release} focus_y={self.pose.focus_y}>
-                <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
-            </PaperVortex>
+        if !self.animate {
+            <Rectangle width=100% height=1px anchor_y=0px y={(self.pose.demo_y - 1)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
+            <Rectangle class="site_ink" width=100% height={(self.pose.demo_y)px} _raycastable=false/>
         }
-        <Frame id=cube_stage width=100% height={(self.stage_height)px} y={(self.pose.demo_y)px} anchor_y=0%>
-            // Keep the wheel with the page while the code pane slides under
-            // the pointer. Once settled, the source can scroll independently.
-            if !self.compact && self.pose.release >= 0.4 && self.pose.release < 0.96 {
-                <EventBlocker width=100% height=100%/>
+        <Rectangle width=100% height=1px anchor_y=0px y={(self.sheet_height - 20)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
+        <Frame id=cube_stage width=100% height={(self.sheet_height - self.pose.demo_y - 20)px} y={(self.pose.demo_y)px} anchor_y=0%>
+            if self.pose.sliding {
+                <EventBlocker x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
+                    width={self.compact ? 100% : 50%} height={(self.source_height)px}/>
             }
             <ExampleSourceViewer x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
-                width={self.compact ? 100% : 50%} height={self.compact ? 50% : 100%}
+                width={self.compact ? 100% : 50%} height={(self.source_height)px}
                 title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
                 show_expand=true expanded=bind:self.source_open show_theme_toggle=false
                 chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}
                 open=true show_close_tab=false/>
-            // Share the cloth's canvas so the last fold can cover the room.
-            // A nested native scroll surface would cover the knot.
-            <Frame anchor=0px width={self.compact ? 100% : 50%}
-                height={self.compact ? 50% : 100%}>
-                <LightFrame width=100% height=100%>
+            if self.animate && self.pose.entrance == 1 {
+                <Group width=100% height=100% anchor=0px z=320px
+                    scale_x={self.compact ? 100% : (100 * self.pose.panel_scale)%}
+                    scale_y={self.compact ? (100 * self.pose.panel_scale)% : 100%}>
+                    if self.pose.bar_opacity > 0 {
+                        <Rectangle class="closed_blind"/>
+                    }
+                    if self.pose.fold < 1 {
+                        <PleatedBlind width=100% height=100% vertical={self.compact} light_mode={self.light_mode}
+                            fold={self.pose.fold} pairs={self.pose.pairs}>
+                            <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
+                        </PleatedBlind>
+                    }
+                </Group>
+            }
+            // Clip the room at the full rail, not at the editor's eventual split.
+            <Frame anchor=0px width=100% height={(self.panel_height)px}>
+                <LightFrame width={self.compact ? 100% : 50%} height=100%>
                     <AmbientLight intensity=0.72 color=WHITE/>
                     <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
-                    <IncrementCube width=100% height=100% count=bind:self.cube_count
-                        reduced_motion={self.reduced_motion} entrance={self.pose.entrance}/>
+                    <IncrementCube width=100% height=100% count=bind:self.cube_count dark_mode={!self.light_mode}
+                        reduced_motion={!self.animate} entrance={self.pose.entrance} from_top={self.compact}>
+                        if self.animate && self.pose.entrance < 1 && self.pose.bar_opacity > 0 {
+                            <Rectangle class="closed_blind"/>
+                        }
+                    </IncrementCube>
                 </LightFrame>
             </Frame>
         </Frame>
-        if self.animate {
-            // Extend the walls only *around* the room. Flat paint at z=0
-            // inside the stage would slice through the spinning steel.
-            <Rectangle width={self.compact ? 50% : 25%} height={(self.pose.demo_y)px} fill=rgb(237,232,217) _raycastable=false/>
-            <Rectangle width=100% height={(self.pose.demo_y)px} fill=rgb(242,238,224) _raycastable=false/>
-            if !self.compact {
-                <Rectangle x=100% y=100% width=50% height={(self.stage_height)px} fill=rgb(242,238,224) _raycastable=false/>
-            }
-        } else {
-            <Rectangle class="site_ink" width=100% height={(self.pose.demo_y)px} _raycastable=false/>
-        }
     </Frame>
 </Group>
 
 @settings {
     @mount: handle_mount
+    .closed_blind {
+        width: 100% height: 100% _raycastable: false
+        fill: {paint: {SiteTheme::ink(false)}, material: {Material::unlit()}, opacity: {self.pose.bar_opacity}}
+    }
     .headline {
         x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
         style: {
@@ -65,15 +74,11 @@
             align_multiline: TextAlignHorizontal::Left
         }
     }
-    .copy {
+    .subhead {
         x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
-        _style_link: {
-            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: {(self.body_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
-        }
         style: {
-            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: {(self.body_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
+            font_size: {(self.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left
         }

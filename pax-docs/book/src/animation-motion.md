@@ -396,9 +396,12 @@ tilt gives the turn an arc. Pressing compresses the cube; releasing adds a
 brief expansion as it rolls.
 
 The hover and the roll run independently. In `src/lib.rs`, a four-second sine
-wave sets `lift`. Look for that property in `src/increment.pax`: it controls
+wave sets `lift`. Look for that property in `src/lib.pax`: it controls
 the cube's height and the shadow's scale and opacity. One value keeps all
-three changes in sync, even when you interrupt a roll.
+three changes in sync, even when you interrupt a roll. Before the first
+activation, `Roll::invitation` in `src/motion.rs` uses the same clock at
+different rates for pitch, yaw and bank. The tag stays in view, and the
+first roll starts from that moving pose.
 
 Each activation restarts a one-second deadline. Rust samples the current pose
 and eases toward the new face. Quick taps add spin in the current direction,
@@ -421,7 +424,7 @@ for the cube's spatial composition.
   path="increment-cube"
   title="Increment Cube"
   height="540"
-  files="src/increment.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/lib.pax">
+  files="src/lib.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/example.pax">
 </pax-example>
 
 <a id="structural-transitions"></a>

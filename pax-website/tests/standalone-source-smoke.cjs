@@ -55,11 +55,11 @@ for (const [route, directory, first, second] of [
     ['paxflix', 'examples/paxflix/src', 'lib.pax', 'lib.rs'],
     ['calculator', 'examples/calculator/src', 'lib.pax', 'lib.rs'],
     ['oscilloscope', 'examples/led-oscilloscope/src', 'lib.pax', 'lib.rs'],
-    ['art', 'pax-film/art/src', 'art.pax', 'lib.rs'],
+    ['art', 'pax-film/art/src', 'lib.pax', 'lib.rs'],
     ['circuit-board', 'examples/fixtures/circuit-board/src', 'circuit_board.pax', 'circuit_board.rs'],
     ['redo', 'pax-website/src', 'redo.pax', 'redo.rs'],
     ['living-quilt', 'examples/living-quilt/src', 'lib.pax', 'lib.rs'],
-    ['print-room', 'pax-website/src/feature_gallery', 'feature_poster.pax', 'instrument_ink.pax'],
+    ['print-room', 'pax-website/src/feature_gallery', 'feature_poster.pax', 'feature_poster.rs'],
 ]) test(`/${route}/ opens, switches and closes the example's own source`, async () => {
     const page = await browser.newPage({viewport: {width: 1280, height: 850}});
     try {

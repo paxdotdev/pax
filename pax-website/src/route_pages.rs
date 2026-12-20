@@ -93,61 +93,37 @@ impl Demo {
         match self {
             Self::Paxflix => sources!(
                 "../../examples/paxflix/src/",
-                "lib.pax",
-                "lib.rs",
-                "movie_shelf.pax",
-                "movie_shelf.rs",
-                "movie_card.pax",
-                "movie_card.rs",
+                ["lib", "movie_shelf", "movie_card"],
             ),
             Self::Calculator => sources!(
                 "../../examples/calculator/src/",
-                "lib.pax",
-                "lib.rs",
-                "key.pax",
-                "key.rs",
+                ["lib", "key"],
                 "model.rs",
                 "graph.rs",
             ),
             Self::Oscilloscope => sources!(
                 "../../examples/led-oscilloscope/src/",
-                "lib.pax",
-                "lib.rs",
-                "knob.pax",
-                "knob.rs",
+                ["lib", "knob"],
                 "display.rs",
                 "foreground.rs",
             ),
-            Self::Art => sources!(
-                "../../pax-film/art/src/",
-                "art.pax",
-                "lib.rs",
-                "art_wash.wgsl",
-            ),
+            Self::Art => sources!("../../pax-film/art/src/", ["lib"], "art_wash.wgsl"),
             Self::CircuitBoard => sources!(
                 "../../examples/fixtures/circuit-board/src/",
-                "circuit_board.pax",
-                "circuit_board.rs",
+                ["circuit_board", "circuit_package"],
                 "circuit_motion.rs",
-                "circuit_package.pax",
                 "circuit_layout.rs",
                 "circuit_traffic.rs",
             ),
-            Self::Redo => sources!("", "redo.pax", "redo.rs"),
+            Self::Redo => sources!("", ["redo"]),
             Self::LivingQuilt => sources!(
                 "../../examples/living-quilt/src/",
-                "lib.pax",
-                "lib.rs",
+                ["lib", "quilt_tile", "quilt_panel"],
                 "wave.rs",
-                "quilt_tile.rs",
-                "quilt_panel.pax",
-                "quilt_panel.rs",
             ),
-            Self::PrintRoom => sources!(
-                "feature_gallery/",
-                "feature_poster.pax",
-                "instrument_ink.pax"
-            ),
+            Self::PrintRoom => {
+                sources!("feature_gallery/", ["feature_poster"], "instrument_ink.pax")
+            }
         }
     }
 }
@@ -171,14 +147,14 @@ mod tests {
         ] {
             let files = demo.sources();
             let labels: BTreeSet<_> = files.iter().map(|file| file.label.as_str()).collect();
-            assert_eq!(files[0].language, "pax");
+            crate::example_sources::assert_paired_tabs(&files);
             assert!(labels.contains(highlight), "missing {highlight}");
             assert_eq!(
                 labels.len(),
                 files.len(),
                 "duplicate source tabs: {labels:?}"
             );
-            assert!(files.len() <= 6, "keep the tab list focused: {labels:?}");
+            assert!(files.len() <= 7, "keep the tab list focused: {labels:?}");
             for file in &files {
                 assert!(!file.code.trim().is_empty());
                 assert!(matches!(file.language.as_str(), "pax" | "rust" | "wgsl"));

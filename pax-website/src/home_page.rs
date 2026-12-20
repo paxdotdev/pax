@@ -159,44 +159,42 @@ impl HomePage {
         };
         update();
         ctx.subscribe(&deps, update);
+        self.load_sources();
+    }
+
+    fn load_sources(&self) {
         let mut hero = sources!(
             "",
-            "hero_section.pax",
-            "hero_section.rs",
-            "rotating_headline.pax",
-            "hero_letter.pax",
-            "hero_letter.rs",
-            "site_logo.pax",
+            [
+                "hero_section",
+                "rotating_headline",
+                "hero_letter",
+                "site_logo"
+            ],
         );
         hero.extend(sources!(
             "../../pax-std/src/drawing/pax_logo/",
-            "animated_pax_logo.pax",
+            ["animated_pax_logo"],
         ));
         self.hero_sources.set(hero);
         self.authoring_sources.set(sources!(
             "../../examples/increment-cube/src/",
-            "increment.pax",
-            "lib.rs",
+            ["lib"],
             "room.pax",
             "invitation_tag.pax",
             "motion.rs",
         ));
         self.runtime_sources.set(sources!(
             "",
-            "device_carousel.pax",
-            "device_carousel.rs",
-            "showcase_device.pax",
-            "showcase_device.rs",
-            "runtime_section.pax",
+            ["device_carousel", "showcase_device", "runtime_section"],
         ));
-        let mut gallery = sources!(
+        let mut gallery = sources!("", ["feature_gallery"]);
+        gallery.extend(sources!(
             "feature_gallery/",
-            "gallery.pax",
             "marquee.pax",
             "card.pax",
             "field_tag.pax",
-            "mod.rs",
-        );
+        ));
         gallery.extend(sources!(
             "../../examples/fixtures/watercolor/src/",
             "confluence.pax",
@@ -205,8 +203,7 @@ impl HomePage {
         self.feature_gallery_sources.set(gallery);
         let mut steerable = sources!(
             "",
-            "steerable_section.pax",
-            "steerable_section.rs",
+            ["steerable_section"],
             "steerable_title.pax",
             "selection_box.pax",
             "prompt_bubble.pax",
@@ -215,24 +212,43 @@ impl HomePage {
         self.steerable_sources.set(steerable);
         self.open_source_sources.set(sources!(
             "",
-            "open_source_section.pax",
-            "acrostic.pax",
-            "acrostic.rs",
+            ["open_source_section", "acrostic"],
             "acrostic_row.pax",
         ));
         self.resource_sources.set(sources!(
             "",
-            "resource_section.pax",
-            "get_started.pax",
-            "get_started.rs",
-            "wave_action.pax",
-            "hero_curtain.pax",
+            [
+                "resource_section",
+                "get_started",
+                "wave_action",
+                "hero_curtain"
+            ],
         ));
     }
 }
 
 #[cfg(test)]
 mod content_tests {
+    #[test]
+    fn source_drawers_group_templates_with_their_rust_files() {
+        let home = super::HomePage::default();
+        home.load_sources();
+        for drawer in [
+            &home.hero_sources,
+            &home.authoring_sources,
+            &home.runtime_sources,
+            &home.feature_gallery_sources,
+            &home.steerable_sources,
+            &home.open_source_sources,
+            &home.resource_sources,
+        ] {
+            crate::example_sources::assert_paired_tabs(&drawer.get());
+        }
+        let cube = home.authoring_sources.get();
+        assert_eq!(cube[0].label, "lib.pax");
+        assert!(cube[0].code.contains("<Cuboid "));
+    }
+
     #[test]
     fn homepage_pairs_examples_in_the_agreed_editorial_order() {
         let page = include_str!("home_page.pax");

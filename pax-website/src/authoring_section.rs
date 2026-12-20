@@ -1,6 +1,35 @@
-use crate::{hero_outlines::paper_ink::Print, paper_vortex::PaperVortex, SiteTheme};
+use crate::{hero_outlines::paper_ink::Print, pleated_blind::PleatedBlind, SiteTheme};
 use increment_cube::IncrementCube;
 use pax_kit::*;
+
+const RETURN_MS: f64 = 1375.;
+const IMPACT_MS: f64 = 1040.;
+const HANDOFF_MS: f64 = IMPACT_MS + 310.;
+const CUBE_MS: f64 = 1850.;
+const TURN: f64 = 0.355;
+const DROP: f64 = 0.555;
+const LAND: f64 = 0.73;
+const OPEN_MS: f64 = HANDOFF_MS + CUBE_MS * (1. + (DROP - TURN) + (1. - LAND));
+const NAV_CLEARANCE: f64 = 82.;
+
+// Play the turn and the recovery at half speed. Blend the speed changes
+// in mid-air; at floor contact the change in velocity is intentional.
+fn cube_progress(ms: f64) -> f64 {
+    if ms >= OPEN_MS {
+        return 1.;
+    }
+    let t = ((ms - HANDOFF_MS) / CUBE_MS).max(0.);
+    let ramp = |delta: f64| {
+        let radius = 0.055;
+        if delta.abs() < radius {
+            (delta + radius).powi(2) / (4. * radius)
+        } else {
+            delta.max(0.)
+        }
+    };
+    let extra = DROP - TURN;
+    t - 0.5 * ramp(t - TURN) + 0.5 * ramp(t - DROP - extra) - 0.5 * (t - LAND - extra).max(0.)
+}
 
 #[pax]
 #[file("authoring_section.pax")]
@@ -17,13 +46,13 @@ pub struct AuthoringSection {
     pub animate: Property<bool>,
     pub offset: Property<f64>,
     pub sheet_height: Property<f64>,
-    pub stage_height: Property<f64>,
+    pub panel_height: Property<f64>,
+    pub source_height: Property<f64>,
     pub margin: Property<f64>,
     pub top: Property<f64>,
-    pub lead: Property<f64>,
-    pub body: Property<f64>,
+    pub subtitle: Property<f64>,
+    pub subtitle_size: Property<f64>,
     pub title_size: Property<f64>,
-    pub body_size: Property<f64>,
     pub ink: Property<Vec<PathElement>>,
     pub pose: Property<FoldPose>,
 }
@@ -31,78 +60,128 @@ pub struct AuthoringSection {
 #[pax]
 #[derive(PartialEq)]
 pub struct FoldPose {
-    pub tension: f64,
     pub release: f64,
     pub entrance: f64,
     pub demo_y: f64,
     pub source_x: f64,
     pub source_y: f64,
-    pub focus_y: f64,
+    pub sliding: bool,
+    pub panel_scale: f64,
+    pub fold: f64,
+    pub pairs: f64,
+    pub bar_opacity: f64,
 }
 
 #[derive(Clone, Copy)]
 struct Sheet {
     width: f64,
     height: f64,
-    stage: f64,
-    start: f64,
+    top: f64,
+    panel: f64,
+    source: f64,
     trigger: f64,
+    reset: f64,
     compact: bool,
 }
 
 impl Sheet {
     fn new(width: f64, viewport: f64, bottom: f64, animate: bool) -> Self {
         let compact = width < 900. && width < viewport;
-        let stage = (viewport - 82.).max(320.);
-        let intro = if animate {
-            (0.93 * viewport).max(bottom + 64.)
+        let top = if animate { 0. } else { bottom + 32. };
+        let available = (viewport - NAV_CLEARANCE - 20.).max(320.);
+        let mut panel = if compact {
+            (available / 2.).max(320.)
         } else {
-            bottom + 32.
+            available
         };
-        // Finish reading before gathering the ink. Keep the knot near
-        // the lower middle of the viewport, even when the text wraps.
-        let start = (bottom + 32. - viewport).max(-0.12 * viewport);
-        let trigger = intro - viewport * if compact { 0.41 } else { 0.24 };
+        if animate {
+            panel = panel.max(bottom + 24.);
+        }
+        let source = if compact {
+            (available / 2.).max(320.)
+        } else {
+            panel
+        };
+        let height = top + panel + if compact { source } else { 0. } + 20.;
+        // Trigger relative to the floating nav.
+        // Keep the last line readable even if the visitor has zoomed in.
+        let aligned = top - NAV_CLEARANCE;
+        let trigger = (aligned - 0.045 * viewport).max(top + bottom + 20. - viewport);
         Self {
             width,
-            height: intro + stage,
-            stage,
-            start,
+            height,
+            top,
+            panel,
+            source,
             trigger,
+            reset: trigger - 0.30 * viewport,
             compact,
         }
     }
 
-    fn tension(self, offset: f64) -> f64 {
-        ((offset - self.start) / (self.trigger - self.start)).clamp(0., 1.)
+    fn is_open(self, offset: f64, was_open: bool) -> bool {
+        offset >= self.trigger || (was_open && offset > self.reset)
     }
 
-    fn released(tension: f64, was_open: bool) -> bool {
-        tension >= 1. || (was_open && tension > 0.83)
-    }
+    fn pose(self, release: f64) -> FoldPose {
+        let ms = OPEN_MS * release;
+        let segment = |a: f64, b: f64| ((ms - a) / (b - a)).clamp(0., 1.);
+        let smooth = |f: f64| f * f * (3. - 2. * f);
+        let ease = |a, b| smooth(segment(a, b));
+        let width = if self.compact {
+            self.width
+        } else {
+            self.width / 2.
+        };
+        let stack = IncrementCube::folded_width(width);
+        let (span, travel) = if self.compact {
+            (self.panel + self.source, self.source)
+        } else {
+            (self.width, width)
+        };
 
-    fn pose(self, tension: f64, release: f64) -> FoldPose {
-        let segment = |a: f64, b: f64| ((release - a) / (b - a)).clamp(0., 1.);
-        // Sample the cube's existing launch, apex and impact poses at
-        // 90, 240 and 480 ms. The cube owns the easing between them.
-        let progress = 0.39
-            + 0.21 * segment(0.12, 0.32)
-            + 0.20 * segment(0.32, 0.64)
-            + 0.20 * segment(0.64, 1.);
-        let slide = segment(0.4, 0.96);
-        let demo_y = self.height - self.stage;
+        // Light the ridges before the editor takes up the slack. The
+        // pleats keep accelerating while the editor brakes at the split.
+        let run = segment(0., IMPACT_MS);
+        let pull = run.powi(4) * (1.8 - 0.8 * run);
+        let distance = (span - 0.64 * stack) * pull;
+        let drive = distance / travel;
+        // Stop at the split. Recoil toward the clipped edge when the
+        // pleats hit the wall, keeping the outside of the editor covered.
+        let brake = ((drive - 0.78) / 0.44).clamp(0., 1.);
+        let recoil = 0.025 * (ease(IMPACT_MS - 130., IMPACT_MS) - ease(IMPACT_MS, HANDOFF_MS));
+        let push = if drive < 0.78 {
+            drive
+        } else {
+            1. - 0.22 * (1. - brake).powi(2) - recoil
+        };
+        let editor = span - travel * push;
+
+        // The entire stack compresses, fans back open and rings down to
+        // exactly the cuboid's starting thickness with zero final velocity.
+        let bounce = segment(IMPACT_MS, HANDOFF_MS);
+        let (sin, cos) = (bounce * 2.3 * std::f64::consts::PI).sin_cos();
+        let folded = if ms < IMPACT_MS {
+            span - distance
+        } else {
+            stack * (1. + (3.25 * sin - 0.36 * cos) * (1. - bounce).powi(3))
+        };
+        let progress = cube_progress(ms);
+        // Close the gaps once, even as the stack rebounds. Hold the solid
+        // silhouette through the handoff so pleats and grain never overlap.
+        let closed = ease(IMPACT_MS - 75., IMPACT_MS);
+        let steel = smooth(((progress - 0.10) / 0.38).clamp(0., 1.));
         FoldPose {
-            tension: tension.max((release * 8.).min(1.)),
             release,
-            entrance: if release >= 1. { 0. } else { 1. - progress },
-            demo_y,
-            focus_y: demo_y + self.stage * if self.compact { 0.25 } else { 0.5 },
-            source_x: if self.compact {
-                0.
-            } else {
-                self.width * (0.5 + 0.5 * (1. - slide).powi(3))
-            },
-            source_y: if self.compact { self.stage / 2. } else { 0. },
+            entrance: 1. - progress,
+            demo_y: self.top,
+            source_x: if self.compact { 0. } else { editor },
+            sliding: ms > 0. && ms < HANDOFF_MS,
+            source_y: if self.compact { editor } else { 0. },
+            panel_scale: folded / span.max(1.),
+            fold: ease(0., IMPACT_MS),
+            pairs: (span / 108.).round().clamp(7., 20.),
+            bar_opacity: closed * (1. - steel),
         }
     }
 }
@@ -124,13 +203,13 @@ impl AuthoringSection {
         let compact = self.compact.local();
         let content_height = self.content_height.local();
         let sheet_height = self.sheet_height.local();
-        let stage_height = self.stage_height.local();
+        let panel_height = self.panel_height.local();
+        let source_height = self.source_height.local();
         let margin = self.margin.local();
         let top = self.top.local();
-        let lead = self.lead.local();
-        let body = self.body.local();
+        let subtitle = self.subtitle.local();
+        let subtitle_size = self.subtitle_size.local();
         let title_size = self.title_size.local();
-        let body_size = self.body_size.local();
         let ink = self.ink.local();
         let printed_bottom = LocalProperty::new(0.);
         let bottom = printed_bottom.clone();
@@ -142,7 +221,8 @@ impl AuthoringSection {
             bottom.set_if_neq(print.bottom);
             compact.set_if_neq(sheet.compact);
             animate.set_if_neq(enabled);
-            stage_height.set_if_neq(sheet.stage);
+            panel_height.set_if_neq(sheet.panel);
+            source_height.set_if_neq(sheet.source);
             sheet_height.set_if_neq(sheet.height);
             content_height.set_if_neq(sheet.height.ceil());
             margin.set_if_neq(if view.width < 900. {
@@ -151,10 +231,9 @@ impl AuthoringSection {
                 (view.width * 0.06).round()
             });
             top.set_if_neq(print.top);
-            lead.set_if_neq(print.lead);
-            body.set_if_neq(print.body);
+            subtitle.set_if_neq(print.subtitle);
+            subtitle_size.set_if_neq(print.subtitle_size);
             title_size.set_if_neq(print.title_size);
-            body_size.set_if_neq(print.body_size);
             ink.set(print.ink);
         };
         arrange();
@@ -181,16 +260,16 @@ impl AuthoringSection {
             let active = enabled.get();
             let sheet = Sheet::new(view.width, view.height, bottom.get(), active);
             let y = scroll.get();
-            let next = !active || Sheet::released(sheet.tension(y), open.get());
+            let next = !active || sheet.is_open(y, open.get());
             let changed = open.replace(next) != next;
             let target = if next { 1. } else { 0. };
-            if !active || y >= sheet.height || y <= sheet.start {
+            if !active || y >= sheet.height || y <= -view.height {
                 if changed || clock.get() != target {
                     clock.cancel_transitions();
                     clock.set_if_neq(target);
                 }
             } else if changed {
-                let ms = if next { 750. } else { 430. };
+                let ms = if next { OPEN_MS } else { RETURN_MS };
                 clock.cancel_transitions();
                 clock.ease_to(
                     target,
@@ -201,14 +280,18 @@ impl AuthoringSection {
         };
         update();
         ctx.subscribe(&deps, update);
-        let mut deps = deps.to_vec();
-        deps.push(release.untyped());
+        let deps = [
+            viewport.untyped(),
+            animate.untyped(),
+            printed_bottom.untyped(),
+            release.untyped(),
+        ];
         self.pose.replace_with(LocalProperty::computed_with_cutoff(
             move || {
                 let view = viewport.get();
                 let sheet =
                     Sheet::new(view.width, view.height, printed_bottom.get(), animate.get());
-                sheet.pose(sheet.tension(offset.get()), release.get())
+                sheet.pose(release.get())
             },
             &deps,
             PartialEq::eq,
@@ -221,32 +304,91 @@ mod tests {
     use super::*;
 
     #[test]
-    fn scroll_gathers_then_a_single_clock_releases_the_cube() {
-        for (w, h) in [(1280., 760.), (390., 844.), (720., 360.)] {
+    fn a_single_scroll_threshold_runs_the_whole_transition_in_place() {
+        for (w, h) in [(1280., 760.), (1800., 1000.), (390., 844.), (720., 360.)] {
             let print = Print::layout(w, h, true);
             let sheet = Sheet::new(w, h, print.bottom, true);
-            assert!(sheet.trigger > sheet.start);
-            assert_eq!(sheet.tension(sheet.trigger), 1.);
-            assert_eq!(sheet.tension(sheet.start), 0.);
-            let before = sheet.pose(0., 0.);
-            let pop = sheet.pose(1., 0.12);
-            let end = sheet.pose(1., 1.);
+            if w >= 900. {
+                assert_eq!(sheet.height - sheet.top + NAV_CLEARANCE, h);
+                assert_eq!(sheet.top - sheet.trigger, NAV_CLEARANCE + 0.045 * h);
+            }
+            assert!(sheet.panel >= print.bottom);
+            assert!(sheet.top + print.bottom - sheet.trigger <= h - 19.);
+            assert!(sheet.is_open(sheet.trigger, false));
+            assert!(sheet.is_open(sheet.trigger - 0.2 * h, true));
+            assert!(!sheet.is_open(sheet.trigger - 0.2 * h, false));
+            assert!(!sheet.is_open(sheet.reset, true));
+            let at = |ms| sheet.pose(ms / OPEN_MS);
+            let before = at(0.);
+            let end = at(OPEN_MS);
+            assert_eq!(before.demo_y, 0.);
             assert_eq!(before.demo_y, end.demo_y);
-            assert!(before.demo_y > print.bottom);
-            assert_eq!(before.entrance, pop.entrance);
-            assert_eq!(before.source_x, sheet.pose(1., 0.4).source_x);
-            assert_eq!(sheet.pose(1., 0.96).source_x, end.source_x);
-            assert!((pop.entrance - 0.61).abs() < 1e-6);
+            let axis = |pose: FoldPose| {
+                if sheet.compact {
+                    pose.source_y
+                } else {
+                    pose.source_x
+                }
+            };
+            let extent = if sheet.compact {
+                sheet.panel + sheet.source
+            } else {
+                w
+            };
+            assert_eq!(axis(at(0.)), extent);
+            assert_eq!(before.panel_scale, 1.);
+            assert_eq!(before.entrance, 1.);
+            let length = |ms| at(ms).panel_scale * extent;
+            // Light the pleats well before most of the panel has moved.
+            assert!(length(160.) > length(270.));
+            assert!(at(IMPACT_MS / 2.).panel_scale > 0.9);
+            assert_eq!(at(IMPACT_MS / 2.).fold, 0.5);
+            assert!((length(270.) - axis(at(270.))).abs() < 1e-6);
+            assert!(length(520.) - length(620.) > length(320.) - length(420.));
+            let split = if sheet.compact { sheet.panel } else { w / 2. };
+            for ms in 0..=HANDOFF_MS as u32 {
+                assert!(axis(at(ms as f64)) >= split);
+            }
+            assert!(axis(at(IMPACT_MS)) > axis(at(IMPACT_MS - 130.)));
+            assert!(axis(at(IMPACT_MS)) > split);
+            let stage_width = if sheet.compact { w } else { w / 2. };
+            let stack = IncrementCube::folded_width(stage_width);
+            assert!(length(IMPACT_MS) < stack);
+            assert!(length(IMPACT_MS + 60.) > 2. * stack);
+            assert_eq!(axis(at(HANDOFF_MS)), split);
+            assert!((length(HANDOFF_MS) - stack).abs() < 1e-6);
+            assert_eq!(at(HANDOFF_MS).entrance, 1.);
+            assert_eq!(at(IMPACT_MS - 100.).bar_opacity, 0.);
+            let closing = at(IMPACT_MS - 40.).bar_opacity;
+            assert!(closing > 0. && closing < 1.);
+            for ms in IMPACT_MS as u32..=HANDOFF_MS as u32 + 130 {
+                let pose = at(ms as f64);
+                assert_eq!(pose.fold, 1.);
+                assert_eq!(pose.bar_opacity, 1.);
+            }
+            let turning = at(HANDOFF_MS + 500.).bar_opacity;
+            let falling = at(HANDOFF_MS + 900.).bar_opacity;
+            assert!(1. > turning && turning > falling && falling > 0.);
+            assert_eq!(at(HANDOFF_MS + 1200.).bar_opacity, 0.);
+            assert_eq!(at(0.).pairs, at(HANDOFF_MS + 500.).pairs);
             assert_eq!(end.entrance, 0.);
-            assert_eq!(end.source_x, if sheet.compact { 0. } else { w / 2. });
-            assert_eq!(before.source_y, end.source_y);
-            assert_eq!(pop.source_x, before.source_x);
-            assert!((0.5..0.8).contains(&((pop.focus_y - sheet.trigger) / h)));
+            assert_eq!(end.source_x, w - stage_width);
+            assert_eq!(end.source_y, if sheet.compact { sheet.panel } else { 0. });
         }
-        assert!(!Sheet::released(0.96, false));
-        assert!(Sheet::released(1., false));
-        assert!(Sheet::released(0.96, true));
-        assert!(!Sheet::released(0.8, true));
+    }
+
+    #[test]
+    fn half_speed_turn_and_recovery_keep_the_drop_at_full_speed() {
+        let rate = |ms| (cube_progress(ms + 1.) - cube_progress(ms)) * CUBE_MS;
+        let check = |ms, speed: f64| assert!((rate(ms) - speed).abs() < 1e-8);
+        check(HANDOFF_MS + 400., 1.);
+        check(HANDOFF_MS + 920., 0.5);
+        check(HANDOFF_MS + 1550., 1.);
+        check(OPEN_MS - 500., 0.5);
+        for ms in HANDOFF_MS as u32..OPEN_MS as u32 {
+            assert!(cube_progress(ms as f64 + 1.) > cube_progress(ms as f64));
+        }
+        assert_eq!(cube_progress(OPEN_MS), 1.);
     }
 
     #[test]
@@ -254,10 +396,10 @@ mod tests {
         let print = Print::layout(390., 844., false);
         assert!(print.ink.is_empty());
         let sheet = Sheet::new(390., 844., print.bottom, false);
-        let pose = sheet.pose(0., 1.);
+        let pose = sheet.pose(1.);
         assert_eq!(pose.entrance, 0.);
         assert!(pose.demo_y > print.bottom);
-        assert_eq!(pose.demo_y + sheet.stage, sheet.height);
+        assert_eq!(pose.demo_y + sheet.panel + sheet.source + 20., sheet.height);
     }
 
     #[test]
@@ -277,8 +419,8 @@ mod tests {
 
         let section = include_str!("authoring_section.pax");
         assert!(!section.contains("<Overlay"));
-        // A child scroll surface would composite the ivory room over the
-        // contracting cloth, even while the cube itself has zero scale.
+        // A child scroll surface would composite the room over the
+        // folding panel, even while the cube itself has zero scale.
         assert!(!section.contains("<Scroller"));
         assert!(!section.contains("<HeroCurtain"));
         assert!(!section.contains("<Impressionist"));
@@ -286,7 +428,7 @@ mod tests {
         assert!(section.contains("<Rectangle class=\"site_ink\""));
         assert!(section.contains("id=authoring_intro"));
         assert!(section.contains("id=cube_stage"));
-        assert!(section.contains("<PaperVortex"));
+        assert!(section.contains("<PleatedBlind"));
         assert!(section.contains("<ExampleSourceViewer"));
     }
 }

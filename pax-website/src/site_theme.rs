@@ -7,6 +7,7 @@ use pax_kit::*;
 #[file("site_theme.pax")]
 pub struct SiteTheme {
     pub light_mode: Property<bool>,
+    pub editorial_align: Property<TextAlignHorizontal>,
 }
 
 #[helpers]

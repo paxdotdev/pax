@@ -1,4 +1,4 @@
-use crate::{Acrostic, SiteTheme};
+use crate::{copy_fade, Acrostic, HeroSection, SiteTheme};
 use pax_kit::*;
 
 #[pax]
@@ -14,11 +14,23 @@ pub struct OpenSourceSection {
     pub artwork_scale_y: Property<f64>,
     pub artwork_height: Property<f64>,
     pub panel_width: Property<f64>,
+    pub copy_target: Property<f64>,
+    pub copy_playhead: Property<f64>,
+    pub lift_backing: Property<f64>,
+    pub lift_heading: Property<f64>,
+    pub lift_intro: Property<f64>,
+    pub lift_mission: Property<f64>,
+    pub lift_link: Property<f64>,
     pub _height_bound: Property<bool>,
 }
 
 impl OpenSourceSection {
+    pub fn copy_visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        self.copy_target.set_if_neq(copy_fade::target(ctx, event));
+    }
+
     pub fn mount(&mut self, ctx: &NodeContext) {
+        copy_fade::bind(ctx, &self.copy_target, &self.copy_playhead);
         crate::section_layout::bind_compact(ctx, &self.compact, 760.0);
         let bounds = ctx.bounds_self.clone();
         let nav_width = ctx.with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
@@ -76,15 +88,10 @@ fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f
     let field = width.max(0.0);
     let (columns, art) = Acrostic::fit_four_rows(field, height);
     let clear_sides = field * (1.0 - 2.0 / columns as f64);
-    let panel = if clear_sides > 640.0 {
-        // Expand into the cells already behind the copy, stopping just inside
-        // their far edges without covering another column.
-        let cell = field / columns as f64;
-        let free_columns = ((field - 640.0) / (2.0 * cell)).floor();
-        (field - 2.0 * cell * (free_columns + 0.04)).max(640.0)
-    } else {
-        clear_sides.max((field - 32.0).clamp(0.0, 300.0))
-    };
+    // A single-line heading plus its insets sets the measure, not the
+    // number of acrostic cells behind it.
+    let minimum = (field - 32.0).clamp(0.0, 300.0);
+    let panel = clear_sides.clamp(minimum, 640.0);
     // The source drawer can leave the artwork narrower than the site's nav.
     (columns, art, panel.max(nav_width).min(field))
 }
@@ -122,7 +129,8 @@ mod tests {
     #[test]
     fn card_respects_live_nav_minimum_without_overflowing_its_pane() {
         assert_eq!(mission_layout((900., 900.), 542.).2, 542.);
-        assert!(mission_layout((1440., 900.), 542.).2 > 542.);
+        assert_eq!(mission_layout((1440., 900.), 542.).2, 640.);
+        assert_eq!(mission_layout((1619., 837.), 542.).2, 640.);
         assert_eq!(mission_layout((480., 900.), 542.).2, 480.);
     }
 

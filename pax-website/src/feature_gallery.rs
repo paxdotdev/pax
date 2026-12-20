@@ -11,6 +11,7 @@ pub mod paint_demo;
 use crate::feature_gallery::paint_demo::FeaturePaintDemo;
 pub mod studies;
 use crate::feature_gallery::studies::FeatureStudy;
+pub mod feature_poster;
 pub mod instruments;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
@@ -488,7 +489,7 @@ pub(crate) const HEIGHT_SOURCE: &str = "gallery_content";
 /// The scroll-driven title and feature carousel on the Pax home page.
 #[pax]
 #[has_helpers]
-#[file("feature_gallery/gallery.pax")]
+#[file("feature_gallery.pax")]
 #[custom(Default)]
 pub struct FeatureGallery {
     pub light_mode: Property<bool>,

@@ -31,7 +31,7 @@
                             }
                             <ColorPickerSwatch width=44px height=44px color=bind:self.tint _open=bind:self.picker_open/>
                             if self.section_width >= 390 {
-                                <Text class="editorial_note" x=56px y=50% width=104px height=24px>Snakeskin color</Text>
+                                <Text class="editorial_note" x=56px y=50% width=104px height=24px>{self.gpu ? "Snakeskin color" : "Canvas color"}</Text>
                             }
                         </Group>
                     }
@@ -39,7 +39,6 @@
             </Group>
             <Stacker autosize=true gutter=34px
                 width={self.section_width < 600 ? 100% : (self.section_width < 960 ? 536px : 820px)}>
-                <Text class="canvas_copy" width=100%>Pax has grown up alongside AI.</Text>
                 <Text class="canvas_copy" width=100%>We aim to make Pax the best possible substrate for crafting pixels with AI.</Text>
                 <Text class="canvas_copy" width=100%>For designers, developers, and anyone with a vision.</Text>
                 // Reserve the field and the lifted message, including a second line on phones.
@@ -51,7 +50,7 @@
         </Stacker>
         <Stacker width=100% autosize=true gutter=24px>
             ///@reader.ignore
-            <Text class="prompt_cta" width=100%>Try it in Codex or Claude Code:</Text>
+            <Text class="prompt_cta" width=100%>Try it yourself:</Text>
             // The reader gets a usable starter; the live card picks an idea on mount.
             // Give staged mounting a visible box until the card reports its measured height.
             <GetStarted light_mode={self.light_mode} width=100% height={self.prompt_height > 0 ? (self.prompt_height)px : 220px}

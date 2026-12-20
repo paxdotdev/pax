@@ -11,7 +11,7 @@ test('typing and enlarging the heading leaves the copy in place', async () => {
         await page.waitForFunction(() => document.querySelector('[data-pax-loading="active"]') ||
             document.querySelector('.pax-loading-overlay')?.hidden);
         const heading = page.locator('.native-leaf').filter({hasText: /^Exquisitely steerable$/}).first();
-        const copy = page.locator('.native-leaf').filter({hasText: /^Pax has grown up alongside AI\.$/}).first();
+        const copy = page.locator('.native-leaf').filter({hasText: /^We aim to make Pax the best possible substrate for crafting pixels with AI\.$/}).first();
         const nodes = {heading: await heading.elementHandle(), copy: await copy.elementHandle()};
         // Move the heading into view before the first letter appears. The
         // transparent selection run grows with the typed and enlarged text.
@@ -33,11 +33,16 @@ test('typing and enlarging the heading leaves the copy in place', async () => {
     }
 });
 
-test('the selected heading scrolls with the page independently of the canvas sequence', async () => {
+for (const renderer of ['cpu', 'gpu']) {
+    test(`the selected heading scrolls with the page independently of the canvas sequence (${renderer})`,
+        () => checkHeading(renderer));
+}
+
+async function checkHeading(renderer) {
     const browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader']});
     try {
         const page = await browser.newPage({viewport: {width: 720, height: 820}, reducedMotion: 'reduce'});
-        await page.goto(new URL('/?pax_renderer=cpu', process.env.PAX_SITE_URL).href);
+        await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
         await page.locator('.native-leaf').filter({hasText: /^This website is a Pax app\.$/}).first().waitFor();
         const heading = page.locator('.native-leaf').filter({hasText: /^Exquisitely steerable$/}).first();
         // The home Scroller delegates to the document. Its inner container
@@ -51,7 +56,7 @@ test('the selected heading scrolls with the page independently of the canvas seq
             await page.waitForTimeout(360);
         };
         // The layout before this section changes as the gallery mounts.
-        const snippet = page.locator('.native-leaf').filter({hasText: /^Try it in Codex or Claude Code:$/}).first();
+        const snippet = page.locator('.native-leaf').filter({hasText: /^Try it yourself:$/}).first();
         // Keep both the heading and the starter controls in view while the
         // native selection run catches up with the reduced-motion layout.
         for (let i = 0; i < 30; i++) {
@@ -62,13 +67,13 @@ test('the selected heading scrolls with the page independently of the canvas seq
         // Reduced motion holds the finished scene at every scroll position.
         const picker = page.getByRole('button', {name: 'Choose color', exact: true}).first();
         await picker.waitFor();
-        const copy = page.locator('.native-leaf').filter({hasText: /^Pax has grown up alongside AI\.$/}).first();
         const aim = page.locator('.native-leaf').filter({hasText: /^We aim to make Pax the best possible substrate for crafting pixels with AI\.$/}).first();
         const audience = page.locator('.native-leaf').filter({hasText: /^For designers, developers, and anyone with a vision\.$/}).first();
-        const sent = page.locator('.native-leaf').filter({hasText: /^Add a color picker for the snakeskin$/}).first();
+        const sent = page.locator('.native-leaf').filter({hasText: renderer === 'cpu'
+            ? /^Add a background color picker\.$/ : /^Add a color picker for the snakeskin$/}).first();
         const prompt = page.locator('.native-leaf').filter({hasText: /^Prompt$/}).first();
-        const [first, second, third, message, field, label, swatch] = await Promise.all(
-            [copy, aim, audience, sent, prompt, snippet, picker].map(node => node.boundingBox()));
+        const [first, second, message, field, label, swatch] = await Promise.all(
+            [aim, audience, sent, prompt, snippet, picker].map(node => node.boundingBox()));
         // The native selection run includes the E’s 0.07em left side bearing.
         const title = await page.waitForFunction(node => {
             const text = document.createTreeWalker(node, NodeFilter.SHOW_TEXT).nextNode();
@@ -79,8 +84,7 @@ test('the selected heading scrolls with the page independently of the canvas seq
         const paragraphGap = second.y - first.y - first.height;
         assert.ok(swatch.y + swatch.height < first.y);
         assert.ok(Math.abs(paragraphGap - 34) < 1);
-        assert.ok(Math.abs(third.y - second.y - second.height - paragraphGap) < 1);
-        assert.ok(third.y + third.height < message.y && message.y + message.height < field.y);
+        assert.ok(second.y + second.height < message.y && message.y + message.height < field.y);
         assert.ok(Math.abs(field.x - label.x - 19) < 1);
         assert.ok(Math.abs(label.y - field.y - field.height - paragraphGap) < 1);
         const idea = page.getByRole('button', {name: 'New Idea', exact: true}).first();
@@ -111,8 +115,13 @@ test('the selected heading scrolls with the page independently of the canvas seq
 
         // Compare the enlarged paths to the pigment mask, after the motion
         // preference change has settled elsewhere on the page.
-        const copyBoxes = () => Promise.all([copy, aim, audience, snippet].map(node => node.boundingBox()));
+        const copyBoxes = () => Promise.all([aim, audience, snippet].map(node => node.boundingBox()));
         await page.emulateMedia({reducedMotion: 'no-preference'});
+        if (renderer === 'cpu') {
+            await page.waitForTimeout(600);
+            assert(await picker.isVisible() && await sent.isVisible());
+            return;
+        }
         const waitForSend = hasText => page.locator('.native-leaf').filter({hasText}).first().waitFor({timeout: 10000});
         await waitForSend(/^Bigger\.$/);
         const original = await copyBoxes();
@@ -123,4 +132,4 @@ test('the selected heading scrolls with the page independently of the canvas seq
     } finally {
         await browser.close();
     }
-});
+}

@@ -231,10 +231,10 @@ Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share the page theme and gutters.
 See [Increment Cube and language section](#increment-cube-and-language-section)
-for the scroll-driven satin reveal and compact layout.
+for the folding panel and compact layout.
 “Exquisitely steerable” follows the toolkit carousel. One timed sequence edits the
 canvas while the heading or prompt area is in view. Eight handles select the
-target before each edit. The message field stays between the three paragraphs
+target before each edit. The message field stays between the two paragraphs
 and the starter, leaving the heading and color picker accessible on phones.
 The layout reserves room for the enlarged heading and its subtitle so the
 paragraphs and controls stay in place as the letters appear and grow.
@@ -253,8 +253,9 @@ every material change. The layout reserves the enlarged heading and a double
 paragraph gap for the Japanese subtitle and picker, so the copy stays still.
 The message field reserves room for the sent bubble and has a 34px gap to
 the starter. The page scrolls freely.
-Software rendering uses solid background paint. Reduced motion shows the finished
-canvas with stationary foil, the sent picker command and an operable picker.
+Software rendering and reduced motion show the finished canvas with stationary
+foil, the sent picker command and an operable picker. On CPU the swatch changes
+the solid canvas color instead of the snakeskin shader.
 
 The Portal announcement types its heading into an empty selection centered
 over the button. The heading stays centered as the selection expands and
@@ -269,7 +270,8 @@ roaming backlights. “Encourage engagement” fades away with the composer.
 Peeking eyes, a ringing bell and an orbiting comet keep cycling around the
 fixed, tappable button. The comet crosses its upper-left edge and passes
 behind its lower-right edge. A single GPU pass draws the star, fading trail
-and pill cutout. The software renderer uses vector shapes and a mask.
+and pill cutout. On CPU the plain heading, paragraph and working button
+appear immediately, without the editing sequence or moving accents.
 The entrance runs once and motion pauses out
 of view or while the dialog is open. Reduced motion shows the completed
 scene with stationary lights and no composer or moving accents.
@@ -286,7 +288,7 @@ light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
-The outer native scroller drives the satin gather and the toolkit reveal.
+The outer native scroller triggers the language demo and drives the toolkit reveal.
 `scroll_story.rs` accounts for the measured heights of earlier sections,
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
@@ -742,8 +744,9 @@ viewer. Only a front-facing screen plays. The outgoing player unmounts
 when it turns away, so at most two players exist at once. All players
 unmount when the slide-out finishes or the stage leaves the viewport.
 Paxflix and CircuitBoard load only the current theme’s recording and
-matching poster. Web visitors who prefer reduced motion and non-Web targets get
-linked JPEG stills and arrows to step through all seven examples without autoplay.
+matching poster. CPU rendering, reduced motion and non-Web targets use a
+single linked JPEG and arrows to step through all seven examples without
+requesting the carousel videos.
 
 | Recording | Device | Live example |
 | --- | --- | --- |
@@ -1230,7 +1233,7 @@ in `cards.initialUnready` or `shelves.initialUncovered` and
 
 In the gallery, `cards.entries` counts card centers entering the area between
 the two 12% edge fades. The tool reads the expected title order from
-`src/feature_gallery/gallery.pax`. At entry, `missingTitles` counts absent
+`src/feature_gallery.pax`. At entry, `missingTitles` counts absent
 or hidden titles and `misplacedTitles` counts titles displaced horizontally
 by more than two CSS px. `unreadyObservations` counts either problem across
 all moving samples, including after entry. A correctly placed title cannot
@@ -1345,8 +1348,10 @@ The bold title takes one tab width in a 48px horizontally scrollable strip with 
 Hover or tap a clipped label to read through to the end; leave or tap again
 to rewind. The fixed expand button opens the source over the page. Closing
 it returns to the same drawer with the selected file still active.
-The homepage and live examples share a curated list format: lead with the scene,
-then show the interaction and a few implementation details. “One codebase, many
+The homepage and live examples open on a template and its Rust file, for
+example `lib.pax` and `lib.rs` for Increment Cube. In `sources!`, list paired
+file stems in brackets, then individual supporting files such as shaders.
+The tabs use the actual filenames. “One codebase, many
 devices” opens on the carousel, its motion and device geometry. Paxflix
 itself is only in the standalone app’s drawer. The analytics placements are
 `devices` for the carousel and `paxflix` for the app.
@@ -1370,27 +1375,38 @@ Content and visual design history are archived in
 
 ## Increment Cube and language section
 
-On WebGPU the language section starts as printed satin over a stationary
-ivory room. The introduction, cube stage and source viewer occupy one
-continuous section in the native scroller. Nothing pins the section to the
-viewport or counteracts the page scroll. With reduced motion or CPU
-rendering the introduction precedes the already-open demo.
+On WebGPU the language section shares one framed stage between the
+introduction and the demo. The stage and its margins fit one desktop
+viewport unless the copy needs more room. On narrow portrait displays
+the source sits below the cube. The whole section travels with the page.
+With reduced motion or CPU rendering the introduction precedes the
+already-open demo.
 
-[AuthoringSection](src/authoring_section.rs) measures scroll relative to
-the end of the hero. The [shader](src/paper_vortex.wgsl) twists the folds
-and a fixed capture of the lettering toward the cube's starting point.
-The cube and scrollable source are outside the shader.
-The native title and linked paragraphs use transparent ink over the print
-at rest. The hit targets disappear when the typography folds away. Edit
-the three Text bodies in [the template](src/authoring_section.pax) and
+[AuthoringSection](src/authoring_section.rs) starts a 4.07-second animation
+when the section is nearly aligned with the viewport and the last line
+is visible. The ridges catch the light before the editor accelerates and drives
+the pleats into the left wall. In a narrow portrait layout the editor rises
+from below, gathering the panel into a bar that swings down from the
+ceiling. The editor settles after 1,350 ms; the cube finishes
+its entrance independently. The [shader](src/pleated_blind.wgsl) folds the ink
+and paper together. The cube and scrollable source are outside the shader.
+The native headings use transparent ink over the print at rest.
+The editor stops at the split and rebounds toward the clipped edge, keeping
+its outer edge covered. The room extends under the editor throughout its
+entrance, with charcoal walls in dark mode and ivory in light mode. Edit
+the two headings in [the template](src/authoring_section.pax) and
 [regenerate the printed outlines](#offline-outline-extraction) together.
 
 The cube is the [Increment Cube example](../examples/increment-cube).
-When the fabric gathers into a knot, a 750 ms animation takes over so the
-cube can launch, land and settle even if scrolling stops. The source pane
-slides in after 300 ms on desktop; on narrow portrait displays it stays in
-place below the cube. Scrolling back past the release point by 17% of the
-gather distance reverses the animation. Click or tap the settled cube to roll it.
+During the last 75 ms of compression, the pleats close into a solid dark
+bar. At impact the fold shader stops. The bar stays dark through the rebound
+and the start of the pivot, then the fill on the cuboid's front face fades
+to reveal brushed steel. The two patterns never overlap.
+The turn and recovery play at half speed around a full-speed drop. The desktop
+turn holds its overshoot briefly, then unwinds once through landing. The cube
+squashes on landing and floats up again. The motion continues even if scrolling stops.
+Scrolling back up by 30% of the viewport past the initial trigger reverses
+the transition from its current pose. Click or tap the settled cube to roll it.
 The viewer shows the actual example source, shares the site's Solarized
 theme and keeps the selected file when expanded. Scroll over the source
 to read it or over the cube to move through the page.
@@ -1401,6 +1417,7 @@ The three Manrope words in `RotatingHeadline` use checked-in Bézier outlines at
 weight 800 of the [bundled font](assets/fonts/README.md). `HeroLetter` animates
 one path per shaped cluster. Each path pivots around the center of its cap height.
 Native assembles along short arcs, and portable presses and rebounds.
+On CPU the first word is fully drawn and stays in place.
 The static “Build” and “user interfaces” lines sit above the animated artwork
 so its effect bounds can cross their line boxes without masking the text.
 Native and portable freeze their
@@ -1472,6 +1489,14 @@ speed limit of one full return per 400ms. There is no prediction or queued
 animation. Native scrolling and outward scrubbing remain direct, and reduced
 motion leaves the foreground at rest.
 
+“One codebase, many devices” and “A love letter to the pixel” use the
+[same return curve](src/copy_fade.rs) at both viewport edges. Each section
+observes its stationary copy container, not the scaling text. The device
+copy fades in reading order. The love letter's rounded backing, heading,
+two paragraphs and link appear in sequence from either direction. Reduced motion
+keeps the copy and backing fully visible. The devices and acrostic keep
+their own clocks.
+
 ## Free and open source / kinetic acrostic
 
 `OpenSourceSection` follows the AI section and precedes the final CTA.
@@ -1489,7 +1514,9 @@ scrolling through an active spin lets the rows finish moving.
 The field sizes its four rows against the viewport height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
-width, so the row tapes reach both edges. The centered copy card is at least
+width, so the row tapes reach both edges. The centered copy card uses a
+640px desktop measure with 32px padding, independent of the letter widths.
+It is at least
 as wide as the floating nav, unless its own pane is narrower.
 If even three full-height columns would overflow, the field fits three to the
 width. The section hugs the resulting grid with a full letter gutter above and
@@ -1551,9 +1578,9 @@ cargo test --manifest-path pax-website/tools/trace-hero/Cargo.toml
 ```
 
 The same commands update or check `src/paper_ink_data.rs`, the printed ink
-for the three language paragraphs. The extractor uses the title at Manrope
-800 and the body at 400, retaining the advances of individual words for
-wrapping. It expects the fixed Latin copy with simple inline Markdown links.
+for the language section. The extractor uses Manrope 800 for the title and
+700 for the Rust subheading, retaining word advances for wrapping.
+It expects plain Latin text.
 
 Commit `src/hero_outlines_data.rs` with the source change. It records the font
 checksum, weight, and shaping versions, shares 19 unique cluster outlines

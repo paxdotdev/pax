@@ -97,7 +97,7 @@ async function observeLap(page, checkHover) {
     return passes.slice(0, -1).map(pass => pass.file);
 }
 
-for (const [renderer, width] of [['gpu', 1280], ['cpu', 900], ['gpu', 390]]) {
+for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
     test(`devices fly through center without scrolling and release hidden clips (${renderer}, ${width}px)`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
@@ -158,17 +158,20 @@ for (const [renderer, width] of [['gpu', 1280], ['cpu', 900], ['gpu', 390]]) {
     });
 }
 
-for (const width of [1280, 390]) {
-    test(`reduced motion holds still until a device is selected (${width}px)`, async () => {
+for (const [renderer, reducedMotion, width] of [
+    ['cpu', 'no-preference', 1280], ['cpu', 'no-preference', 390],
+    ['gpu', 'reduce', 1280], ['gpu', 'reduce', 390],
+]) {
+    test(`poster navigation without video (${renderer}, ${reducedMotion}, ${width}px)`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
             const mobile = width < 760;
             const page = await browser.newPage({
-                viewport: {width, height: 844}, hasTouch: mobile, reducedMotion: 'reduce',
+                viewport: {width, height: 844}, hasTouch: mobile, reducedMotion,
             });
             const media = [];
             page.on('request', req => { if (req.url().endsWith('.mp4')) media.push(req.url()); });
-            const title = await approach(page, 'cpu');
+            const title = await approach(page, renderer);
             await page.waitForFunction(selector => {
                 const screens = document.querySelectorAll(selector);
                 return screens.length === 1 && screens[0].complete && screens[0].naturalWidth;
@@ -242,10 +245,10 @@ for (const width of [1280, 390]) {
             await page.getByRole('button', {name: '←', exact: true}).click();
             await page.locator('img[src$="assets/devices/' + slots.at(-1) + '.jpg"]').waitFor();
             await page.unroute(routes);
-            assert.deepEqual(media, [], 'reduced motion requests only posters');
+            assert.deepEqual(media, [], 'manual navigation requests only posters');
             if (mobile) {
                 await page.evaluate(() => localStorage.setItem('pax-site-theme', 'light'));
-                await approach(page, 'cpu');
+                await approach(page, renderer);
                 await page.waitForFunction(() => [...document.images].some(img => img.complete && img.naturalWidth
                     && img.src.endsWith('/assets/devices/catalog-light.jpg')));
             }

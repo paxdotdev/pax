@@ -155,6 +155,7 @@ pub struct DeviceCarousel {
     pub light_mode: Property<bool>,
     pub compact: Property<bool>,
     pub active: Property<bool>,
+    pub gpu: Property<bool>,
     pub animate: Property<bool>,
     pub playing: Property<bool>,
     pub tablet: Property<DevicePose>,
@@ -180,9 +181,10 @@ impl DeviceCarousel {
         let reduced = ctx
             .with_store(|motion: &mut ReducedMotion| motion.0.clone())
             .unwrap_or_else(|_| LocalProperty::new(false));
-        let deps = [reduced.untyped()];
+        let gpu = self.gpu.local();
+        let deps = [gpu.untyped(), reduced.untyped()];
         self.animate.replace_with(LocalProperty::computed(
-            move || web && !reduced.get(),
+            move || web && gpu.get() && !reduced.get(),
             &deps,
         ));
     }

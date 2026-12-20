@@ -27,8 +27,8 @@
             font_size: {@viewport.width < 760 ? 34px : 48px}
             fill: {SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
+            align_horizontal: {self.editorial_align}
+            align_multiline: {self.editorial_align}
         }
     }
     .editorial_lead {
@@ -46,8 +46,8 @@
             font_size: {@viewport.width < 760 ? 19px : 23px}
             fill: {SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
+            align_horizontal: {self.editorial_align}
+            align_multiline: {self.editorial_align}
         }
     }
     .editorial_body {
@@ -65,8 +65,8 @@
             font_size: {@viewport.width < 760 ? 16px : 18px}
             fill: {SiteTheme::muted(self.light_mode)}
             align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
+            align_horizontal: {self.editorial_align}
+            align_multiline: {self.editorial_align}
         }
     }
     .editorial_note {

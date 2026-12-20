@@ -41,5 +41,5 @@ when its color changes.
 
 The artwork needs the WGPU renderer and the `shaders` feature enabled by this
 package. Use a separate native heading for accessible text and CPU rendering.
-The [website gallery](../../../pax-website/src/feature_gallery/gallery.pax)
+The [website gallery](../../../pax-website/src/feature_gallery.pax)
 does both and holds the finished GPU drawing for reduced motion.

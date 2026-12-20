@@ -151,7 +151,7 @@ switch to **Design**. Double-click the cube to enter `IncrementCube`. Clicking
 the number selects the face's `Text` element. Choose `#cube` in **Layers** to
 resize the whole cuboid. When the cube faces away from you, dragging its
 right handle still keeps the left edge in place. This example also embeds
-`increment.pax` in Rust for the website's source viewer, so saving an edit
+`lib.pax` in Rust for the website's source viewer, so saving an edit
 triggers a [rebuild](#hot-reloading) and can reset the counter.
 
 | Gesture | Result |

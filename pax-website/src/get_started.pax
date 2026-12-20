@@ -63,7 +63,18 @@
         </Group>
         <Stacker width=100% autosize=true padding_x=18px padding_y=16px gutter=0px>
             if self.ai {
-                <Group width=100% height=38px/>
+                ///@reader.ignore
+                <Group width=100% height={self.compact ? 62px : 38px}>
+                    <Text width={self.compact ? 100% : 100% - 156px} height=32px
+                        y={self.compact ? 24px : -4px} selectable=false _raycastable=false
+                        style={
+                            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
+                            font_size: 11px
+                            fill: {SiteTheme::muted(self.light_mode)}
+                            align_horizontal: TextAlignHorizontal::Left
+                            align_vertical: TextAlignVertical::Center
+                        }>PASTE INTO CODEX OR CLAUDE CODE:</Text>
+                </Group>
                 <Text class="cta_snippet" width=100% selectable=true markdown=false text={self.prompt}/>
             } else {
                 <Text class="cta_snippet" width={100% - 38px} selectable=true markdown=false>{r"cargo install pax-cli

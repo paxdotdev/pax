@@ -185,7 +185,7 @@ impl PortalSection {
         let now = ctx.elapsed_time_millis() as f64;
         let dt = (now - self.last).clamp(0.0, 150.0);
         self.last = now;
-        let still = self.reduced_motion.get();
+        let still = self.still();
         let moving = self.visible && !self.paused.get() && !still;
         if moving {
             self.elapsed += dt;
@@ -200,6 +200,10 @@ impl PortalSection {
                 }
             });
         }
+    }
+
+    fn still(&self) -> bool {
+        self.reduced_motion.get() || !self.gpu.get()
     }
 
     fn sample(&self, width: f64, elapsed: f64, still: bool) {
@@ -278,7 +282,7 @@ impl PortalSection {
             .set_if_neq(text_w + (width - text_w) * expand);
         self.selection_height
             .set_if_neq(text_h + (self.sign_height.get() - text_h) * expand);
-        self.lit.set_if_neq(on >= 0.0);
+        self.lit.set_if_neq(gpu && on >= 0.0);
         self.coral.set_if_neq(ignite(on));
         self.pink.set_if_neq(ignite(on - 215.0));
         self.trace.set_if_neq(ease((on - 510.0) / 650.0));
@@ -432,13 +436,13 @@ mod tests {
     }
 
     #[test]
-    fn software_rendering_goes_straight_from_the_label_to_engagement() {
+    fn software_rendering_starts_with_readable_copy_and_a_usable_button() {
         let section = PortalSection::default();
-        let ready = TITLE_MS + NEON.apply_ms() + IGNITION_MS + BODY_MS + DRAW_MS + LABEL_MS;
-        section.sample(342.0, ready + ENGAGE.apply_ms() - 100.0, false);
-        assert!(section.button_ready.get() && section.selecting_button.get());
-        assert_eq!(section.message.get(), ENGAGE.0);
-        assert!(!section.selecting_wall.get());
+        section.sample(342.0, 0.0, section.still());
+        assert!(!section.lit.get() && !section.typing_title.get());
+        assert!(section.button_ready.get() && section.body_ready.get());
+        assert_eq!(section.field_opacity.get(), 0.0);
+        assert_eq!(section.accent.get(), 0);
         assert_eq!(section.glass.get(), 0.0);
     }
 

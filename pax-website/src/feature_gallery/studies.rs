@@ -261,7 +261,7 @@ mod tests {
     fn carousel_has_no_live_lighting_or_lit_materials() {
         for template in [
             include_str!("studies.pax"),
-            include_str!("gallery.pax"),
+            include_str!("../feature_gallery.pax"),
             include_str!("tide_harbor.pax"),
             include_str!("composing_stick.pax"),
             include_str!("index_dividers.pax"),
@@ -319,7 +319,7 @@ mod tests {
 
     #[test]
     fn every_authored_study_has_a_rendering_branch() {
-        let gallery = include_str!("gallery.pax");
+        let gallery = include_str!("../feature_gallery.pax");
         let studies = include_str!("studies.pax");
         let mut count = 0;
         for tail in gallery.split("kind=\"").skip(1) {

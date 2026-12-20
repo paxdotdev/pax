@@ -22,7 +22,11 @@ impl OpeningStory {
         // Reserve space before staged mounting. Once the language section is
         // measured, its bottom margin determines where the runtime section starts.
         let hero_span = height.max(if hero > 0.0 { hero } else { 580.0 });
-        let editorial_floor = 1.5 * height;
+        let editorial_floor = if viewport.0 < 900. && viewport.0 < height {
+            1.5 * height
+        } else {
+            height
+        };
         let authoring_span = if authoring > 0.0 {
             authoring
         } else {

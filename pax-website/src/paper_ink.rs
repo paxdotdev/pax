@@ -10,8 +10,6 @@ struct Paragraph {
 
 struct Word {
     advance: f64,
-    linked: bool,
-    join: bool,
     glyphs: &'static [(f64, usize)],
 }
 
@@ -19,10 +17,9 @@ include!("paper_ink_data.rs");
 
 pub(crate) struct Print {
     pub title_size: f64,
-    pub body_size: f64,
+    pub subtitle_size: f64,
     pub top: f64,
-    pub lead: f64,
-    pub body: f64,
+    pub subtitle: f64,
     pub bottom: f64,
     pub ink: Vec<PathElement>,
 }
@@ -38,38 +35,43 @@ impl Print {
             (width * 0.068).min(height * 0.122).clamp(48., 148.)
         }
         .round();
-        let body_size = if mobile {
-            (width * 0.044).clamp(17., 22.)
+        // Fit the full line when possible. On the narrowest screens allow
+        // two lines rather than shrinking the subheading below 18px.
+        let subtitle_size = if mobile {
+            let heading = &PRINT[1];
+            let ems = heading.words.iter().map(|word| word.advance).sum::<f64>()
+                + heading.space * (heading.words.len() - 1) as f64;
+            let fit = ((column - 1.) / ems).floor();
+            if fit >= 18. {
+                fit.min(30.)
+            } else {
+                24.
+            }
         } else {
-            (width * 0.018).clamp(20., 32.)
-        }
-        .round();
+            (width * 0.029).clamp(32., 51.).round()
+        };
         let gap = if mobile {
             17.
         } else {
             (height * 0.031).clamp(18., 36.).round()
         };
-        let top = (height * 0.13).clamp(76., 158.).round();
+        let top = if draw {
+            (height * 0.075).clamp(24., 112.)
+        } else {
+            (height * 0.13).clamp(76., 158.)
+        }
+        .round();
         let mut ink = Vec::new();
         let mut y = top;
-        let mut paragraph = |index: usize, size: f64| {
+        let mut paragraph = |index: usize, size: f64, after: f64| {
             let block = &PRINT[index];
             let line = (block.line * size).round();
             let start = y;
             let mut x = 0.;
-            for (i, word) in block.words.iter().enumerate() {
-                let space = if x == 0. || word.join {
-                    0.
-                } else {
-                    block.space * size
-                };
+            for word in block.words {
+                let space = if x == 0. { 0. } else { block.space * size };
                 let w = word.advance * size;
-                let punctuation = block
-                    .words
-                    .get(i + 1)
-                    .filter(|n| n.join)
-                    .map_or(0., |n| n.advance * size);
-                if x > 0. && !word.join && x + space + w + punctuation > column {
+                if x > 0. && x + space + w > column {
                     y += line;
                     x = 0.;
                 } else {
@@ -87,41 +89,19 @@ impl Print {
                             );
                         }
                     }
-                    if word.linked {
-                        let left = if x > 0. && block.words[i - 1].linked {
-                            x - space
-                        } else {
-                            x
-                        };
-                        let px = |v: f64| Size::Pixels(v.into());
-                        let point =
-                            |u, v: f64| PathElement::Point(px(margin + u), px(baseline + v * size));
-                        ink.extend([
-                            point(left, 0.09),
-                            PathElement::Line,
-                            point(x + w, 0.09),
-                            PathElement::Line,
-                            point(x + w, 0.158),
-                            PathElement::Line,
-                            point(left, 0.158),
-                            PathElement::Close,
-                        ]);
-                    }
                 }
                 x += w;
             }
-            y += line + gap;
+            y += line + after;
             start
         };
-        paragraph(0, title_size);
-        let lead = paragraph(1, body_size);
-        let body = paragraph(2, body_size);
+        paragraph(0, title_size, (gap * 0.5).round());
+        let subtitle = paragraph(1, subtitle_size, gap);
         Self {
             title_size,
-            body_size,
+            subtitle_size,
             top,
-            lead,
-            body,
+            subtitle,
             bottom: y,
             ink,
         }

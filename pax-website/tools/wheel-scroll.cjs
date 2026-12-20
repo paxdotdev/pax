@@ -12,7 +12,7 @@ function localSite(url, fixture) {
 // Take the expected order from the fixture. The live DOM can omit a whole
 // card while a neighboring card or an empty canvas already covers its slot.
 function galleryTitles() {
-    const source = require('node:fs').readFileSync('pax-website/src/feature_gallery/gallery.pax', 'utf8');
+    const source = require('node:fs').readFileSync('pax-website/src/feature_gallery.pax', 'utf8');
     const cards = source.match(/<FeatureCard\b[^>]*>/g) ?? [];
     const titles = cards.map(card => card.match(/\btitle="([^"]+)"/)?.[1]);
     assert(titles.length && titles.every(Boolean) && new Set(titles).size === titles.length,

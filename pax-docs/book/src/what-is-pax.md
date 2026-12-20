@@ -38,9 +38,9 @@ Click or tap the cube with the pink tag. It rolls and lands on **1**. Tap again 
 each tap adds one to the count and winds up the roll. Without GPU rendering,
 the same interaction updates a flat silver counter.
 
-<pax-example path="increment-cube" title="Increment Cube" height="540" files="src/increment.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/lib.pax"></pax-example>
+<pax-example path="increment-cube" title="Increment Cube" height="540" files="src/lib.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/example.pax"></pax-example>
 
-Open `src/increment.pax` to see how one template describes all six faces.
+Open `src/lib.pax` to see how one template describes all six faces.
 Each face reads its label from state; the cube reads its rotation from state,
 too. In `src/lib.rs`, the Rust handler increments the count and starts the roll.
 The template doesn't need a separate instruction to redraw.

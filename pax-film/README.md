@@ -2,7 +2,7 @@
 
 This Pax project renders a silent 16:9 film. The Web preview and capture use the same templates, camera and 60 fps timeline. Use a WebGPU-capable browser for the library light, Sateen and Radiance.
 
-The film and the website’s `/art/` example share the [Art scene](art/src/art.pax). Its frame input drives both the pen and the watercolor wash. Keeping it in a separate crate lets the website render the scene without packaging the film’s device recordings.
+The film and the website’s `/art/` example share the [Art scene](art/src/lib.pax). Its frame input drives both the pen and the watercolor wash. Keeping it in a separate crate lets the website render the scene without packaging the film’s device recordings.
 
 ## Scrollable app
 

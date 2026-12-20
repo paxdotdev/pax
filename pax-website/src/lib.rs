@@ -36,7 +36,7 @@ pub mod brand_mark;
 #[cfg(feature = "app")]
 pub mod calculator_preview;
 #[cfg(feature = "app")]
-pub mod paper_vortex;
+pub mod pleated_blind;
 // Parked experiment: retained with tests, but not mounted or wired into the site.
 #[cfg(feature = "app")]
 pub mod chromatic_contour;
@@ -95,6 +95,8 @@ pub mod runtime_section;
 #[cfg(feature = "app")]
 mod section_layout;
 #[cfg(feature = "app")]
+mod copy_fade;
+#[cfg(feature = "app")]
 mod scroll_story;
 #[cfg(feature = "app")]
 pub mod site_logo;
@@ -122,7 +124,7 @@ pub use device_frame::DeviceFrame;
 #[cfg(feature = "app")]
 pub use feature_gallery::{FeatureCard, FeatureGallery};
 #[cfg(feature = "app")]
-pub use feature_gallery::instruments::FeaturePoster;
+pub use feature_gallery::feature_poster::FeaturePoster;
 #[cfg(feature = "app")]
 pub use glass_action::GlassAction;
 #[cfg(feature = "app")]

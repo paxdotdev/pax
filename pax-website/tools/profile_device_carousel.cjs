@@ -20,7 +20,10 @@ async function align(page) {
         if (box?.width && mobile) delta = box.y - height * 0.70;
         if (box?.width && end?.height) delta = (box.y + end.y + end.height - height) / 2;
         if (Math.abs(delta) < 4) return title;
-        await page.mouse.wheel(0, Math.round(Math.max(-step, Math.min(step, delta))));
+        const dy = Math.round(Math.max(-step, Math.min(step, delta)));
+        // Small synthetic wheel deltas can be swallowed on touch layouts.
+        if (mobile) await page.evaluate(dy => window.scrollBy(0, dy), dy);
+        else await page.mouse.wheel(0, dy);
         await page.waitForTimeout(350);
     }
     throw new Error('Could not align the One codebase, many devices section');

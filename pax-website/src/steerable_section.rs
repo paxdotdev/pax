@@ -96,14 +96,13 @@ impl Edit {
         }
     }
 
-    fn at(elapsed: f64, gpu: bool) -> (Self, f64) {
+    fn at(elapsed: f64) -> (Self, f64) {
         if elapsed < TYPE_MS {
             return (Self::Type, elapsed);
         }
-        let edits = EDITS.into_iter().filter(|edit| gpu || *edit != Self::Depth);
-        let period = edits.clone().map(Self::duration).sum::<f64>();
+        let period = EDITS.into_iter().map(Self::duration).sum::<f64>();
         let mut within = (elapsed - TYPE_MS) % period;
-        for edit in edits {
+        for edit in EDITS {
             if within < edit.duration() {
                 return (edit, within);
             }
@@ -208,15 +207,15 @@ impl SteerableSection {
         let now = ctx.elapsed_time_millis() as f64;
         let dt = (now - self.last).clamp(0.0, 150.0);
         self.last = now;
-        let still = self.reduced_motion.get();
+        let gpu = self.gpu.get();
+        let still = self.reduced_motion.get() || !gpu;
         if self.visible && !still && !self.picker_open.get() {
             self.elapsed += dt;
         }
-        let gpu = self.gpu.get();
         let (edit, within) = if still {
             (Edit::Picker, Edit::Picker.apply_ms() + 800.0)
         } else {
-            Edit::at(self.elapsed, gpu)
+            Edit::at(self.elapsed)
         };
         let apply_ms = edit.apply_ms();
         let applied = within >= apply_ms;
@@ -234,7 +233,13 @@ impl SteerableSection {
             .set_if_neq(edit == Edit::Subtitle && applied);
         self.picker_selected
             .set_if_neq(edit == Edit::Picker && applied);
-        Prompt(edit.prompt()).compose(within, &self.message, &self.send_time);
+        // On CPU the swatch changes the solid canvas, not a shader.
+        let prompt = if gpu {
+            edit.prompt()
+        } else {
+            "Add a background color picker."
+        };
+        Prompt(prompt).compose(within, &self.message, &self.send_time);
         self.bubble_width.set_if_neq(edit.bubble_width());
         self.bubble_opacity
             .set_if_neq(ease((edit.duration() - within) / 190.0));
@@ -259,7 +264,7 @@ impl SteerableSection {
             Edit::Reset => TITLE_GROWTH * (1.0 - change),
             _ => TITLE_GROWTH,
         });
-        let mode = if gpu && !still && has(Edit::Depth) {
+        let mode = if !still && has(Edit::Depth) {
             4
         } else if has(Edit::Foil) {
             3

@@ -1,3 +1,106 @@
-<IncrementCube x=50% y=50% width=100% height=100%/>
-<LightSource x=46% y=44% width=1px height=1px z=220px radius=720px intensity=1.15 color=WHITE/>
-<AmbientLight intensity=1 color=WHITE/>
+<Group id=stage @viewport_proximity_change=self.visibility>
+    <Group id=counter
+        @mouse_over=self.hover @mouse_out=self.leave
+        @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
+        @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
+        if @gpu {
+            <Group id=cube>
+                if self.tag_attached {
+                    <InvitationTag id=tag width=100% height=100%/>
+                }
+                <Cuboid width=100% height=100% depth={(self.pose.depth)px} fill=[]>
+                    for (face, i) in self.faces {
+                        <CuboidFace width=100% height=100% side={face.side} opacity={self.pose.visible[i]}>
+                            if face.side == CuboidSide::Front {
+                                slot()
+                            }
+                            if face.label != "" {
+                                <Text class="count" opacity={self.pose.reveal} wrap=false>{face.label}</Text>
+                            }
+                            <Rectangle class="rim"/>
+                            <BrushedSteel width=100% height=100% rectangular_coverage=true
+                                base_color=rgb(136, 133, 132) grain_strength=1.25>
+                                <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
+                            </BrushedSteel>
+                        </CuboidFace>
+                    }
+                </Cuboid>
+            </Group>
+        } else {
+            // CPU fallback: a flat counter with the same tap and press feedback.
+            if self.count == 0 {
+                <InvitationTag width=100% height=100%/>
+            } else {
+                <Text class="count">{self.count}</Text>
+            }
+            <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
+        }
+    </Group>
+
+    // A circular shadow seen at a shallow angle. Higher means wider and softer.
+    <Group x={50% + (self.pose.x)px} anchor_x=50% y={50% + (205 - 60 * self.pose.contact - 25 * self.pose.hover)px} anchor=50% width=240px height=240px
+        scale_y=22% z=-280px _raycastable=false>
+        <Ellipse x=50% y=50% width=100% height=100% _raycastable=false
+            scale={(130 - 30 * self.pose.hover - 37 * self.pose.contact + 7 * self.lift * self.pose.hover)%}
+            fill={
+                opacity: {(self.pose.shadow * (15 + 25 * self.pose.hover + 58 * self.pose.contact - 10 * self.lift * self.pose.hover))%}
+                paint: @gradient {
+                    radial: { start: [50%, 50%], end: [50%, 50%], radius: 120 }
+                    0%: {self.dark_mode ? BLACK : rgb(56, 42, 24)}
+                    100%: {self.dark_mode ? rgba(0, 0, 0, 0) : rgba(56, 42, 24, 0)}
+                }
+            }/>
+    </Group>
+</Group>
+
+<Room width=100% height=100% z=-300px dark_mode={self.dark_mode} _raycastable=false/>
+
+@settings {
+    @mount: mount
+    @tick: tick
+    #stage {
+        x: 50%  y: 50%  width: 400px  height: 480px
+        scale: {(100 * self.stage_scale)%}
+        layout_role: LayoutRole::Breakout
+    }
+    #counter {
+        x: {50% + (self.pose.x)px}  y: {50% + (self.pose.y - 8 * self.lift * self.pose.hover)px}  anchor: 50%
+        width: {(self.pose.width)px}  height: {(self.pose.height)px}
+        scale: {self.entrance >= 1 ? 0% : (100 * self.pulse)%}
+    }
+    #cube {
+        // The resting face sits just above the UI plane, beneath a host pointer light.
+        x: 50%  y: 50%  z: -88px
+        width: 100%  height: 100%
+        rotate_x: {(self.pose.pitch)deg}
+        rotate_y: {(self.pose.yaw)deg}
+        rotate: {(self.pose.bank)deg}
+    }
+    // Hang the tag from the back, outside the face clip so the cord can swing free.
+    #tag {
+        x: 50%  y: 50%  z: {(-0.5 * self.pose.depth - 1)px}  rotate_y: 180deg
+        opacity: {self.pose.visible[1]}
+        swing: {self.pose.swing}  pitch: {self.pose.tag_pitch}
+    }
+    .rim {
+        x: 50%  y: 50%  width: {100% - 1px}  height: {100% - 1px}
+        fill: TRANSPARENT
+        stroke: {paint: @gradient {
+            linear: {start: [10%, 0%] end: [90%, 100%]}
+            0%: rgba(255, 255, 255, 228)
+            100%: rgba(64, 58, 55, 120)
+        }, width: 1px}
+        _raycastable: false
+    }
+    .count {
+        width: 100%  height: 100%
+        selectable: false
+        style: {
+            font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {(self.count_font_size)px}
+            fill: rgb(25, 29, 34)
+            align_vertical: TextAlignVertical::Center
+            align_horizontal: TextAlignHorizontal::Center
+        }
+    }
+}

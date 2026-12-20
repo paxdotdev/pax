@@ -1,5 +1,5 @@
-// A fixed viewport keeps the moving devices on their own surface, separate
-// from the book and other stationary sections on the page.
+// Keep the moving devices on their own surface. CPU and reduced motion
+// show one linked poster at a time, stepped with the arrow buttons.
 <Scroller width=100% height=100% scroll_width=100% scroll_height=100% @viewport_proximity_change=self.visibility>
     <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
         width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}

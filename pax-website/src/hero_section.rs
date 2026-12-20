@@ -469,7 +469,7 @@ const HERO_BOTTOM_INSET: f64 = 26.0 + 28.0 + 8.0;
 // Only the return pose is filtered; neither native scrolling nor the outward
 // exit should lag its viewport landmark. Ease the remaining gap on each
 // rendered frame, including frames where no new scroll sample arrived.
-fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f64 {
+pub(crate) fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f64 {
     const CLOCK_UNITS_PER_MS: f64 = 500.0 / 400.0;
     const RETURN_TAU_MS: f64 = 34.0;
     let gap = visible - target;
