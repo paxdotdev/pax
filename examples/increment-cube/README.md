@@ -59,18 +59,21 @@ entrance pose.
 The standalone demo starts ready to click, tilted slightly to show the top
 and side behind the tag. A host can scrub the entrance by
 setting `entrance` from `1` (hidden) down to `0` (the default). For example,
-the website binds `entrance={self.pose.entrance}` to the last 2.72 seconds of
+the website binds `entrance={self.pose.entrance}` to the last 3.02 seconds of
 its concertina animation. The cuboid starts as a tall stack at the left
 edge of the room. It pivots slowly around its lower corner, accelerates,
-then shortens and turns into a cube. Its turn carries just past the resting
+then shortens and bows near the hinge. After a brief pause it springs
+straight and leaps into the shape of a cube. Its turn carries just past the resting
 angle and eases back once as it lands, squashes and floats up. With `from_top=true` it
 instead starts as a horizontal bar hinged at the top left. Use
 `IncrementCube::folded_width(room_width)` to match the starting width
 in pixels (the bar's thickness for a top entrance). On GPU, children of
-`IncrementCube` decorate the front face. The website uses this slot to
-carry the solid dark bar into the turn, then fades its fill to reveal the steel.
-A damped pendulum
-approximation swings the tag around the string attachment and limits its pitch
+`IncrementCube` decorate the front face. The website keeps this face dark
+through the initial pivot, then fades the fill to reveal steel as the rod
+shortens. It sets the fill opacity to `1. - CubePose::compression(progress)`,
+where `progress` is `1. - entrance`.
+
+A damped pendulum approximation swings the tag around the string attachment and limits its pitch
 at the steel surface. The tag shares the back face's visibility, so it turns
 into view edge-on without fading in. Mounting it outside the rectangular `CuboidFace`
 clip lets it swing past the edge. All of this motion is a function of the

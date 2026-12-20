@@ -12,6 +12,64 @@ use pax_runtime_api::DepthPlane;
 const PLANE_EPSILON: f64 = 1.0e-7;
 type Polygon = Vec<[f64; 2]>;
 
+// A shared mask must cover every draw until it leaves the stack, including
+// a pop immediately followed by the same push when the BSP region changes.
+// Record one union per uninterrupted use, and one index per logical push.
+#[derive(Default)]
+struct ClipReceivers {
+    last_use: HashMap<u32, (usize, usize)>,
+    bounds: Vec<Box2D>,
+    pushes: Vec<usize>,
+}
+
+impl ClipReceivers {
+    fn record(&mut self, run: usize, stack: &[u32], prefix: usize, paint: Box2D) {
+        for (depth, &id) in stack.iter().enumerate() {
+            let index = match self.last_use.get(&id) {
+                Some(&(last, index)) if last + 1 >= run => {
+                    self.bounds[index] = union_boxes(self.bounds[index], paint);
+                    index
+                }
+                _ => {
+                    self.bounds.push(paint);
+                    self.bounds.len() - 1
+                }
+            };
+            self.last_use.insert(id, (run, index));
+            if depth >= prefix {
+                self.pushes.push(index);
+            }
+        }
+    }
+
+    fn apply(&self, segments: &mut [RetainedBatchSegment<'_>], margin: f32) {
+        let pushes = segments.iter_mut().flat_map(|s| &mut s.clips);
+        for (clip, &index) in pushes.zip(&self.pushes) {
+            let b = expand_box(self.bounds[index], margin);
+            let rect = ScissorRect {
+                min_x: b.min.x,
+                min_y: b.min.y,
+                max_x: b.max.x,
+                max_y: b.max.y,
+            };
+            clip.raster_bounds = Some(
+                clip.raster_bounds
+                    .map_or(rect, |old| intersect_scissor_rects(old, rect)),
+            );
+        }
+    }
+}
+
+impl RetainedNode {
+    pub(super) fn paint_bounds(&self) -> Box2D {
+        match self {
+            #[cfg(feature = "shaders")]
+            Self::Effect(effect) => effect.paint_bounds,
+            node => node.bounds(),
+        }
+    }
+}
+
 impl WgpuRenderer<'_> {
     /// Updates an orthographic plane independently of retained paint resources.
     pub fn set_node_depth_plane(&mut self, node_id: u32, plane: Option<DepthPlane>) {
@@ -385,6 +443,19 @@ impl WgpuRenderer<'_> {
     ) {
         let mut current_clips = Vec::new();
         let mut segments = Vec::new();
+        let mut receivers = ClipReceivers::default();
+        let [dx, dy] = self.render_backend.globals.dpr;
+        let (pw, ph) = self.surface_size();
+        let viewport = self.viewport_bounds();
+        // Only convert logical bounds to scissors on a matching raster grid.
+        let mut bounded = dx > 0.
+            && dy > 0.
+            && (viewport.width() * dx - pw as f32).abs() <= 1.
+            && (viewport.height() * dy - ph as f32).abs() <= 1.;
+        #[cfg(test)]
+        {
+            bounded &= !self.full_tile_stencils;
+        }
         for (nodes, spatial_clip) in groups {
             for id in nodes {
                 let node = &self.scene[id];
@@ -413,6 +484,14 @@ impl WgpuRenderer<'_> {
                 let clips = self.spatial_paint_clips(*id, node, spatial_clip);
                 let (prefix, pushes) = clip_stack_sync(&current_clips, &clips, &self.clip_arena);
                 update_current_clip_stack(&mut current_clips, prefix, &pushes);
+                if bounded && !current_clips.is_empty() {
+                    let paint = node.paint_bounds();
+                    // Capped stencil counts no longer represent an intersection.
+                    bounded = current_clips.len() <= u8::MAX as usize
+                        && paint.is_finite()
+                        && !paint.is_empty();
+                    receivers.record(segments.len(), &current_clips, prefix, paint);
+                }
                 let draws = vec![draw];
                 self.resource_churn_stats.retained_nodes_visible += 1;
                 record_retained_batch_stats(&mut self.resource_churn_stats, &draws);
@@ -427,6 +506,9 @@ impl WgpuRenderer<'_> {
                     clips: pushes,
                 });
             }
+        }
+        if bounded {
+            receivers.apply(&mut segments, raster_margin(viewport, [dx, dy]));
         }
         self.resource_churn_stats.spatial_paint_passes +=
             self.render_backend.draw_retained_segments(segments, finish_surface);
@@ -962,6 +1044,26 @@ mod tests {
             coefficients: [a, b, c],
             backface: false,
         }
+    }
+
+    #[test]
+    fn receiver_bounds_follow_contiguous_uses_not_just_stack_prefixes() {
+        let left = Box2D::new(point(1., 2.), point(10., 12.));
+        let right = Box2D::new(point(30., 2.), point(44., 8.));
+        let both = union_boxes(left, right);
+        let mut receivers = ClipReceivers::default();
+        receivers.record(0, &[1, 2], 0, left);
+        receivers.record(1, &[1, 2], 2, right);
+        // A fragment boundary pops 2 then immediately pushes it again.
+        receivers.record(2, &[3, 2], 0, right);
+        // 1 was absent during run 2, so this use can be narrower.
+        receivers.record(3, &[3, 1], 1, right);
+        let pushes: Vec<_> = receivers
+            .pushes
+            .iter()
+            .map(|&i| receivers.bounds[i])
+            .collect();
+        assert_eq!(pushes, [both, both, right, both, right]);
     }
 
     #[test]

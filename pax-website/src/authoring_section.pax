@@ -15,8 +15,8 @@
             <Rectangle width=100% height=1px anchor_y=0px y={(self.pose.demo_y - 1)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
             <Rectangle class="site_ink" width=100% height={(self.pose.demo_y)px} _raycastable=false/>
         }
-        <Rectangle width=100% height=1px anchor_y=0px y={(self.sheet_height - 20)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
-        <Frame id=cube_stage width=100% height={(self.sheet_height - self.pose.demo_y - 20)px} y={(self.pose.demo_y)px} anchor_y=0%>
+        <Rectangle width=100% height=1px y=100% fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
+        <Frame id=cube_stage width=100% height={100% - (self.pose.demo_y)px} y={(self.pose.demo_y)px} anchor_y=0%>
             if self.pose.sliding {
                 <EventBlocker x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
                     width={self.compact ? 100% : 50%} height={(self.source_height)px}/>
@@ -49,7 +49,8 @@
                     <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
                     <IncrementCube width=100% height=100% count=bind:self.cube_count dark_mode={!self.light_mode}
                         reduced_motion={!self.animate} entrance={self.pose.entrance} from_top={self.compact}>
-                        if self.animate && self.pose.entrance < 1 && self.pose.bar_opacity > 0 {
+                        // Mount the dark face during the rebound, before the rod takes over.
+                        if self.animate && self.pose.bar_opacity > 0 {
                             <Rectangle class="closed_blind"/>
                         }
                     </IncrementCube>

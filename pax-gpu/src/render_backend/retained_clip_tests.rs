@@ -3150,6 +3150,141 @@ fn retained_clip_pixels() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn retained_clip_pixels_preserve_shared_inner_stencil() {
+    let layer = MetalLayer::new();
+    let mut tile = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let errors = tile.device.push_error_scope(wgpu::ErrorFilter::Validation);
+    tile.clear();
+    tile.update_scene_clip_transforms(&[GpuTransform::default(); 2]);
+    let geometry = VertexBuffers {
+        vertices: [[0., 0.], [32., 0.], [32., 32.], [0., 32.]]
+            .map(|position| stencil::Vertex { position })
+            .to_vec(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+    };
+    let bounds = |min_x, min_y, max_x, max_y| ScissorRect {
+        min_x,
+        min_y,
+        max_x,
+        max_y,
+    };
+    let clip = |clip_id, rect| stencil::SceneClipDraw {
+        draw: stencil::ClipDraw {
+            clip_id,
+            geometry_signature: 17,
+            geometry: &geometry,
+        },
+        raster_bounds: Some(rect),
+    };
+    let inner = || clip(1, bounds(0., 8., 32., 24.));
+    let red = [255, 0, 0, 255];
+    let green = [0, 255, 0, 255];
+    let (left, _) = tile.create_cached_texture("left", 0, &red, 1, 1);
+    let (right, _) = tile.create_cached_texture("right", 0, &green, 1, 1);
+    let draw = tile.create_image_draw(
+        "quad".into(),
+        Transform2D::identity(),
+        Box2D::new(point(0., 0.), point(32., 32.)),
+        1.,
+    );
+    let segment = |stencil_depth, clips: Vec<_>, texture, scissor| RetainedBatchSegment {
+        run: RetainedBatchRun {
+            alpha_mask: None,
+            stencil_index: stencil_depth + clips.len() as u32,
+            scissor,
+            draws: vec![RetainedDraw::Image {
+                texture,
+                draw: &draw,
+            }],
+        },
+        stencil_depth,
+        clips,
+    };
+    // Only the inner mask cancels. The outer mask reuses its geometry and
+    // transform slot, but its raster scissor moves to the other half.
+    let a = clip(0, bounds(0., 0., 16., 32.));
+    let b = clip(0, bounds(16., 0., 32., 32.));
+    tile.request_screenshot_capture(0);
+    tile.draw_retained_segments(
+        vec![
+            segment(0, vec![a, inner()], &left, None),
+            segment(0, vec![b, inner()], &right, None),
+            // Popping the inner mask exposes the top right. Popping the
+            // outer one lets the final stripe cross both old boundaries.
+            segment(1, vec![], &right, Some(bounds(0., 0., 32., 4.))),
+            segment(0, vec![], &left, Some(bounds(0., 6., 32., 10.))),
+        ],
+        true,
+    );
+    tile.present();
+    tile.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    let pixels = tile.take_screenshot_capture(0).unwrap();
+    for y in 0..32 {
+        for x in 0..32 {
+            let expected = match (x, y) {
+                (_, 6..10) | (0..16, 8..24) => red,
+                (16.., 0..4 | 8..24) => green,
+                _ => [0; 4],
+            };
+            assert_pixel(&pixels, x, y, expected);
+        }
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn retained_clip_sync_preserves_clamped_counts_until_empty() {
+    let layer = MetalLayer::new();
+    let mut tile = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 8, 8, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let geometry = VertexBuffers {
+        vertices: [[0., 0.], [8., 0.], [0., 8.]]
+            .map(|position| stencil::Vertex { position })
+            .to_vec(),
+        indices: vec![0, 1, 2],
+    };
+    let mut sync = |depth, pushes| {
+        let clips: Vec<_> = (0..pushes)
+            .map(|_| stencil::SceneClipDraw {
+                draw: stencil::ClipDraw {
+                    clip_id: 0,
+                    geometry_signature: 1,
+                    geometry: &geometry,
+                },
+                raster_bounds: None,
+            })
+            .collect();
+        tile.stencil_renderer
+            .prepare_stencil_stack_sync(&tile.device, depth, &clips, tile.globals)
+    };
+    assert!(!sync(0, 255).is_empty());
+    assert!(sync(254, 1).is_empty());
+    assert!(!sync(255, 1).is_empty());
+    // At depth 256 the sample clamped to 255. After popping 255, it is
+    // zero, so the last pop/push must still execute to bring it back to one.
+    assert!(!sync(1, 0).is_empty());
+    assert!(!sync(0, 1).is_empty());
+    assert!(!sync(0, 0).is_empty());
+    assert!(!sync(0, 1).is_empty());
+    assert!(sync(0, 1).is_empty());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn retained_clip_segments_preserve_scissor_alpha_and_mirror_pixels() {
     let diamond = |x: f32, radius: f32| {
         let mut path = Path::builder();
@@ -10048,6 +10183,17 @@ fn fading_spatial_group_matches_depth_oracle_with_one_capture() {
 
 #[cfg(feature = "3d")]
 fn check_nested_rotating_cuboids(grouped: bool) {
+    // The analytic oracle skips antialiased edges. Compare those samples too,
+    // including the frames where an enclosing clip survives a region change.
+    let reference = render_nested_rotating_cuboids(grouped, true);
+    let bounded = render_nested_rotating_cuboids(grouped, false);
+    for (frame, (expected, actual)) in reference.iter().zip(&bounded).enumerate() {
+        assert!(expected == actual, "bounded stencil changed frame {frame}");
+    }
+}
+
+#[cfg(feature = "3d")]
+fn render_nested_rotating_cuboids(grouped: bool, full_tile: bool) -> Vec<Vec<u8>> {
     use pax_runtime_api::{DepthPlane, OpacityScope};
     let polygon_path = |points: &[[f64; 2]]| {
         let mut path = Path::builder();
@@ -10086,6 +10232,8 @@ fn check_nested_rotating_cuboids(grouped: bool) {
     let device = backend.device.clone();
     let mut renderer = WgpuRenderer::new(backend);
     renderer.set_viewport(160.0, 112.0, [1.0, 1.0]);
+    renderer.full_tile_stencils = full_tile;
+    let mut frames = Vec::new();
     let aperture = [[4.0, 5.0], [156.0, 9.0], [150.0, 107.0], [8.0, 103.0]];
     let cube_faces = [
         [[-1., -1., 1.], [1., -1., 1.], [1., 1., 1.], [-1., 1., 1.]],
@@ -10299,8 +10447,10 @@ fn check_nested_rotating_cuboids(grouped: bool) {
             stats.retained_draws
         );
         assert!(stats.spatial_clip_fragments < stats.spatial_fragments);
+        frames.push(pixels.rgba);
     }
     eprintln!("nested cuboids: maximum {max_fragments} spatial fragments");
+    frames
 }
 
 #[test]
@@ -11951,7 +12101,7 @@ fn receiver_bounded_solid_masks_match_full_tile_on_crossings_and_reversals() {
         let device = backend.device.clone();
         let mut renderer = WgpuRenderer::new(backend);
         renderer.force_ordered_spatial = true;
-        renderer.full_tile_solid_masks = full_tile;
+        renderer.full_tile_stencils = full_tile;
         let mesh = ConvexMesh::sphere(24, 12);
         for (id, x, color) in [
             (1, 42., Color::rgba(1., 0., 0., 1.)),
@@ -12094,7 +12244,7 @@ fn contained_solid_masks_return_on_motion_clip_changes_and_removal() {
         let device = backend.device.clone();
         let mut renderer = WgpuRenderer::new(backend);
         renderer.force_ordered_spatial = true;
-        renderer.full_tile_solid_masks = reference;
+        renderer.full_tile_stencils = reference;
         let mesh = ConvexMesh::cube();
         renderer.begin_node(3, 3, 0);
         renderer.set_node_depth_plane(3, Some(DepthPlane::default()));

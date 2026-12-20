@@ -304,18 +304,7 @@ impl WgpuRenderer<'_> {
             })
             .collect();
         occluders.sort_by(|(_, a), (_, b)| b.area().total_cmp(&a.area()));
-        let [dx, dy] = self.render_backend.globals.dpr;
-        // Include a device pixel for rasterization and f32 rounding at the chart origin.
-        let chart_extent = [
-            viewport.min.x,
-            viewport.min.y,
-            viewport.max.x,
-            viewport.max.y,
-        ]
-        .into_iter()
-        .map(f32::abs)
-        .fold(0., f32::max);
-        let sample_margin = dx.min(dy).recip() + 8. * f32::EPSILON * chart_extent;
+        let sample_margin = raster_margin(viewport, self.render_backend.globals.dpr);
         // Standalone renderer users have no runtime facade. They use the same
         // bounded service, scoped to this renderer rather than per mesh/pose.
         if !solids.is_empty() && self.coverage_chart.is_none() {
@@ -327,11 +316,7 @@ impl WgpuRenderer<'_> {
         let mut tessellator = FillTessellator::new();
         for id in planar {
             let plane = self.depth_planes.get(&id).copied().unwrap_or_default();
-            let receiver_bounds = match &self.scene[&id] {
-                #[cfg(feature = "shaders")]
-                RetainedNode::Effect(effect) => effect.paint_bounds,
-                node => node.bounds(),
-            };
+            let receiver_bounds = self.scene[&id].paint_bounds();
             let raster_bounds = Some(ScissorRect {
                 min_x: receiver_bounds.min.x,
                 min_y: receiver_bounds.min.y,
@@ -339,7 +324,7 @@ impl WgpuRenderer<'_> {
                 max_y: receiver_bounds.max.y,
             });
             #[cfg(test)]
-            let raster_bounds = raster_bounds.filter(|_| !self.full_tile_solid_masks);
+            let raster_bounds = raster_bounds.filter(|_| !self.full_tile_stencils);
             let mut outside_first_mask = None;
             for (solid_id, solid_bounds) in &occluders {
                 if receiver_bounds.intersection(solid_bounds).is_none() {
@@ -351,7 +336,7 @@ impl WgpuRenderer<'_> {
                     .get(&id)
                     .and_then(|clips| clips.first());
                 #[cfg(test)]
-                let first = first.filter(|_| !self.full_tile_solid_masks);
+                let first = first.filter(|_| !self.full_tile_stencils);
                 if let Some(ClipReference::Stencil { clip_id }) = first {
                     // The inverse clip's actual triangles include every camera cut and
                     // hard clip. Only their samples can reach the receiver. A solid

@@ -55,6 +55,7 @@ pub struct CubePose {
     pub yaw: f64,
     pub bank: f64,
     pub visible: Vec<f64>,
+    pub outline: Vec<PathElement>,
     pub width: f64,
     pub height: f64,
     pub depth: f64,

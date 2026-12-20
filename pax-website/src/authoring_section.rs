@@ -1,19 +1,19 @@
 use crate::{hero_outlines::paper_ink::Print, pleated_blind::PleatedBlind, SiteTheme};
-use increment_cube::IncrementCube;
+use increment_cube::{CubePose, IncrementCube};
 use pax_kit::*;
 
 const RETURN_MS: f64 = 1375.;
 const IMPACT_MS: f64 = 1040.;
 const HANDOFF_MS: f64 = IMPACT_MS + 310.;
 const CUBE_MS: f64 = 1850.;
-const TURN: f64 = 0.355;
+const SWING: f64 = 0.19;
 const DROP: f64 = 0.555;
 const LAND: f64 = 0.73;
-const OPEN_MS: f64 = HANDOFF_MS + CUBE_MS * (1. + (DROP - TURN) + (1. - LAND));
+const OPEN_MS: f64 = HANDOFF_MS + CUBE_MS * (1. + (DROP - SWING) + (1. - LAND));
 const NAV_CLEARANCE: f64 = 82.;
 
-// Play the turn and the recovery at half speed. Blend the speed changes
-// in mid-air; at floor contact the change in velocity is intentional.
+// Stretch the rod's swing through the cube's turn, then the recovery.
+// Blend the speed changes except at floor contact.
 fn cube_progress(ms: f64) -> f64 {
     if ms >= OPEN_MS {
         return 1.;
@@ -27,8 +27,8 @@ fn cube_progress(ms: f64) -> f64 {
             delta.max(0.)
         }
     };
-    let extra = DROP - TURN;
-    t - 0.5 * ramp(t - TURN) + 0.5 * ramp(t - DROP - extra) - 0.5 * (t - LAND - extra).max(0.)
+    let extra = DROP - SWING;
+    t - 0.5 * ramp(t - SWING) + 0.5 * ramp(t - DROP - extra) - 0.5 * (t - LAND - extra).max(0.)
 }
 
 #[pax]
@@ -88,7 +88,7 @@ impl Sheet {
     fn new(width: f64, viewport: f64, bottom: f64, animate: bool) -> Self {
         let compact = width < 900. && width < viewport;
         let top = if animate { 0. } else { bottom + 32. };
-        let available = (viewport - NAV_CLEARANCE - 20.).max(320.);
+        let available = (viewport - NAV_CLEARANCE).max(320.);
         let mut panel = if compact {
             (available / 2.).max(320.)
         } else {
@@ -102,7 +102,7 @@ impl Sheet {
         } else {
             panel
         };
-        let height = top + panel + if compact { source } else { 0. } + 20.;
+        let height = top + panel + if compact { source } else { 0. };
         // Trigger relative to the floating nav.
         // Keep the last line readable even if the visitor has zoomed in.
         let aligned = top - NAV_CLEARANCE;
@@ -170,7 +170,7 @@ impl Sheet {
         // Close the gaps once, even as the stack rebounds. Hold the solid
         // silhouette through the handoff so pleats and grain never overlap.
         let closed = ease(IMPACT_MS - 75., IMPACT_MS);
-        let steel = smooth(((progress - 0.10) / 0.38).clamp(0., 1.));
+        let steel = CubePose::compression(progress);
         FoldPose {
             release,
             entrance: 1. - progress,
@@ -308,6 +308,12 @@ mod tests {
         for (w, h) in [(1280., 760.), (1800., 1000.), (390., 844.), (720., 360.)] {
             let print = Print::layout(w, h, true);
             let sheet = Sheet::new(w, h, print.bottom, true);
+            let stage = if sheet.compact {
+                sheet.panel + sheet.source
+            } else {
+                sheet.panel
+            };
+            assert_eq!(sheet.top + stage, sheet.height);
             if w >= 900. {
                 assert_eq!(sheet.height - sheet.top + NAV_CLEARANCE, h);
                 assert_eq!(sheet.top - sheet.trigger, NAV_CLEARANCE + 0.045 * h);
@@ -361,15 +367,36 @@ mod tests {
             assert_eq!(at(IMPACT_MS - 100.).bar_opacity, 0.);
             let closing = at(IMPACT_MS - 40.).bar_opacity;
             assert!(closing > 0. && closing < 1.);
-            for ms in IMPACT_MS as u32..=HANDOFF_MS as u32 + 130 {
+            for ms in IMPACT_MS as u32..=HANDOFF_MS as u32 + 400 {
                 let pose = at(ms as f64);
                 assert_eq!(pose.fold, 1.);
                 assert_eq!(pose.bar_opacity, 1.);
             }
-            let turning = at(HANDOFF_MS + 500.).bar_opacity;
-            let falling = at(HANDOFF_MS + 900.).bar_opacity;
-            assert!(1. > turning && turning > falling && falling > 0.);
-            assert_eq!(at(HANDOFF_MS + 1200.).bar_opacity, 0.);
+            // The dark fill recedes in lockstep with the rod's length.
+            let length = |pose: &FoldPose| {
+                let cube = CubePose::sample(
+                    1. - pose.entrance,
+                    [0.; 3],
+                    (stage_width, sheet.panel),
+                    1.,
+                    sheet.compact,
+                );
+                if sheet.compact {
+                    cube.width
+                } else {
+                    cube.height
+                }
+            };
+            let full = length(&at(HANDOFF_MS));
+            let crouch = at(HANDOFF_MS + 960.);
+            let short = length(&crouch);
+            assert_eq!(crouch.bar_opacity, 0.);
+            for ms in [500., 675., 900.] {
+                let pose = at(HANDOFF_MS + ms);
+                let remaining = (length(&pose) - short) / (full - short);
+                assert!(0. < remaining && remaining < 1.);
+                assert!((pose.bar_opacity - remaining).abs() < 1e-6);
+            }
             assert_eq!(at(0.).pairs, at(HANDOFF_MS + 500.).pairs);
             assert_eq!(end.entrance, 0.);
             assert_eq!(end.source_x, w - stage_width);
@@ -378,12 +405,13 @@ mod tests {
     }
 
     #[test]
-    fn half_speed_turn_and_recovery_keep_the_drop_at_full_speed() {
+    fn half_speed_swing_turn_and_recovery_keep_the_drop_at_full_speed() {
         let rate = |ms| (cube_progress(ms + 1.) - cube_progress(ms)) * CUBE_MS;
         let check = |ms, speed: f64| assert!((rate(ms) - speed).abs() < 1e-8);
-        check(HANDOFF_MS + 400., 1.);
-        check(HANDOFF_MS + 920., 0.5);
-        check(HANDOFF_MS + 1550., 1.);
+        check(HANDOFF_MS + 200., 1.);
+        check(HANDOFF_MS + 600., 0.5);
+        check(HANDOFF_MS + 1200., 0.5);
+        check(HANDOFF_MS + 1850., 1.);
         check(OPEN_MS - 500., 0.5);
         for ms in HANDOFF_MS as u32..OPEN_MS as u32 {
             assert!(cube_progress(ms as f64 + 1.) > cube_progress(ms as f64));
@@ -399,7 +427,7 @@ mod tests {
         let pose = sheet.pose(1.);
         assert_eq!(pose.entrance, 0.);
         assert!(pose.demo_y > print.bottom);
-        assert_eq!(pose.demo_y + sheet.panel + sheet.source + 20., sheet.height);
+        assert_eq!(pose.demo_y + sheet.panel + sheet.source, sheet.height);
     }
 
     #[test]

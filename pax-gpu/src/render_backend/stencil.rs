@@ -24,7 +24,7 @@ struct CachedStencilGeometry {
     index_format: wgpu::IndexFormat,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct StencilStackEntry {
     clip_id: u32,
     geometry_signature: u64,
@@ -41,6 +41,23 @@ pub(crate) struct PreparedStencilSync {
 impl PreparedStencilSync {
     pub(crate) fn is_empty(&self) -> bool {
         self.popped.is_empty() && self.pushed.is_empty()
+    }
+
+    fn cancel_matching_clips(&mut self) {
+        // A new spatial fragment changes the stack prefix but often keeps the
+        // same enclosing clips. No paint sees the intervening decrements.
+        // Match once per occurrence; only the GPU work, not the stack, changes.
+        if self.popped.is_empty() {
+            return;
+        }
+        self.pushed.retain(|push| {
+            if let Some(i) = self.popped.iter().position(|pop| pop == push) {
+                self.popped.swap_remove(i);
+                false
+            } else {
+                true
+            }
+        });
     }
 }
 
@@ -67,6 +84,7 @@ pub struct StencilRenderer {
     attachment_uses: Option<AttachmentUses>,
     shared_samples: RefCell<Option<SurfaceSamples>>,
     stencil_layer: u32,
+    stencil_may_have_saturated: bool,
     stencil_geometry_stack: Vec<StencilStackEntry>,
     cached_geometry: HashMap<u64, CachedStencilGeometry>,
     #[cfg(target_arch = "wasm32")]
@@ -209,6 +227,7 @@ impl StencilRenderer {
             height,
             sample_count,
             stencil_layer: 0,
+            stencil_may_have_saturated: false,
             stencil_geometry_stack: vec![],
             cached_geometry: HashMap::new(),
             #[cfg(target_arch = "wasm32")]
@@ -600,7 +619,7 @@ impl StencilRenderer {
         globals: GpuGlobals,
     ) -> PreparedStencilSync {
         let (width, height) = (self.width, self.height);
-        self.prepare_stack(
+        let mut prepared = self.prepare_stack(
             device,
             depth,
             clips.iter().map(|clip| {
@@ -613,7 +632,11 @@ impl StencilRenderer {
                 );
                 (&clip.draw, scissor)
             }),
-        )
+        );
+        if !self.stencil_may_have_saturated {
+            prepared.cancel_matching_clips();
+        }
+        prepared
     }
 
     fn prepare_stack<'a, I: Pod + Into<u32>>(
@@ -623,6 +646,11 @@ impl StencilRenderer {
         clips: impl Iterator<Item = (&'a ClipDraw<'a, I>, Option<(u32, u32, u32, u32)>)>,
     ) -> PreparedStencilSync {
         let mut prepared = PreparedStencilSync::default();
+        // After Stencil8 clamps, a pop and push need not be inverses, even
+        // after returning to a shallower stack. Empty starts at zero again.
+        if self.stencil_layer == 0 {
+            self.stencil_may_have_saturated = false;
+        }
         while self.stencil_layer > depth {
             let Some(entry) = self.stencil_geometry_stack.pop() else {
                 log::error!("geometry stack shouldn't be embty when stencil layer > 0");
@@ -644,6 +672,7 @@ impl StencilRenderer {
             prepared.pushed.push(entry);
         }
 
+        self.stencil_may_have_saturated |= self.stencil_layer > u8::MAX as u32;
         prepared
     }
 
@@ -898,6 +927,63 @@ impl StencilRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(clip_id: u32) -> StencilStackEntry {
+        StencilStackEntry {
+            clip_id,
+            geometry_signature: 7,
+            scissor: Some((0, 0, 40, 60)),
+        }
+    }
+
+    #[test]
+    fn spatial_region_change_reuses_shared_clips_once_per_occurrence() {
+        let [old, new, a, b] = [1, 2, 3, 4].map(entry);
+        let mut sync = PreparedStencilSync {
+            popped: vec![b, a, a, old],
+            pushed: vec![new, b, b, a],
+        };
+        sync.cancel_matching_clips();
+        assert_eq!(sync.popped.len(), 2);
+        assert!(sync.popped.contains(&old) && sync.popped.contains(&a));
+        assert_eq!(sync.pushed, [new, b]);
+    }
+
+    #[test]
+    fn stencil_reuse_requires_identical_geometry_transform_and_scissor() {
+        let a = entry(1);
+        for changed in [
+            entry(2),
+            StencilStackEntry {
+                geometry_signature: 8,
+                ..a
+            },
+            StencilStackEntry {
+                scissor: Some((1, 0, 40, 60)),
+                ..a
+            },
+            StencilStackEntry { scissor: None, ..a },
+        ] {
+            let mut sync = PreparedStencilSync {
+                popped: vec![a],
+                pushed: vec![changed],
+            };
+            sync.cancel_matching_clips();
+            assert_eq!(sync.popped, [a]);
+            assert_eq!(sync.pushed, [changed]);
+        }
+    }
+
+    #[test]
+    fn rearranging_the_same_stencil_clips_needs_no_draws() {
+        let [a, b] = [1, 2].map(entry);
+        let mut sync = PreparedStencilSync {
+            popped: vec![b, a],
+            pushed: vec![b, a],
+        };
+        sync.cancel_matching_clips();
+        assert!(sync.is_empty());
+    }
 
     #[test]
     fn empty_stencil_geometry_is_not_submitted_to_wgpu() {

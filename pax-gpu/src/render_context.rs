@@ -440,7 +440,7 @@ pub struct WgpuRenderer<'w> {
     #[cfg(test)]
     pub(crate) split_opaque_batches: bool,
     #[cfg(all(test, feature = "3d"))]
-    pub(crate) full_tile_solid_masks: bool,
+    pub(crate) full_tile_stencils: bool,
     #[cfg(test)]
     pub(crate) opaque_batch_flushes: usize,
 }
@@ -977,7 +977,7 @@ impl<'w> WgpuRenderer<'w> {
             #[cfg(test)]
             split_opaque_batches: false,
             #[cfg(all(test, feature = "3d"))]
-            full_tile_solid_masks: false,
+            full_tile_stencils: false,
             #[cfg(test)]
             opaque_batch_flushes: 0,
         }
@@ -4135,6 +4135,21 @@ fn transform_box(bounds: Box2D, transform: &Transform2D) -> Box2D {
         min: point(min_x, min_y),
         max: point(max_x, max_y),
     }
+}
+
+#[cfg(feature = "3d")]
+fn raster_margin(viewport: Box2D, [dx, dy]: [f32; 2]) -> f32 {
+    // Include a device pixel for rasterization and f32 rounding at the chart origin.
+    let chart_extent = [
+        viewport.min.x,
+        viewport.min.y,
+        viewport.max.x,
+        viewport.max.y,
+    ]
+    .into_iter()
+    .map(f32::abs)
+    .fold(0., f32::max);
+    dx.min(dy).recip() + 8. * f32::EPSILON * chart_extent
 }
 
 fn expand_box(bounds: Box2D, inset: f32) -> Box2D {

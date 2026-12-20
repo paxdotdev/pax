@@ -39,7 +39,60 @@ fn foot([x, y, z]: [f64; 3], width: f64, height: f64, depth: f64) -> f64 {
     0.5 * (width * x.abs() + height * y.abs() + depth * z.abs())
 }
 
+const REAR_INSET: f64 = 0.09;
+
+// Measure length from the planted end: bottom on desktop, left on mobile.
+fn barrel_outline(coil: f64, from_top: bool) -> Vec<pax_kit::PathElement> {
+    use pax_kit::{PathElement::*, Size};
+    let xy = |x: f64, y: f64| {
+        let p = |v: f64| Size::Percent(v.into());
+        if from_top {
+            (p(y), p(x))
+        } else {
+            (p(x), p(100. - y))
+        }
+    };
+    let point = |x, y| {
+        let (x, y) = xy(x, y);
+        Point(x, y)
+    };
+    let edge = |x| {
+        if coil == 0. {
+            return Line;
+        }
+        let (x, y) = xy(x, 30.);
+        Quadratic(x, y)
+    };
+    // With the control point one geometric mean outside the edge, the
+    // curve just touches it. The wider rear carries the weight of the bend.
+    let rear = 100. * REAR_INSET * coil;
+    let front = 25. * coil;
+    let bow = (rear * front).sqrt();
+    vec![
+        point(rear, 0.),
+        Line,
+        point(100. - rear, 0.),
+        edge(100. + bow),
+        point(100. - front, 100.),
+        Line,
+        point(front, 100.),
+        edge(-bow),
+        point(rear, 0.),
+        Close,
+    ]
+}
+
 impl crate::CubePose {
+    const LOADED: f64 = 0.353;
+
+    /// Fraction of the rod's shortening completed at `progress = 1 - entrance`.
+    /// Hosts can fade the front-face artwork in sync with the change of shape.
+    pub fn compression(progress: f64) -> f64 {
+        let start = 0.205;
+        let u = ((progress - start) / (Self::LOADED - start)).clamp(0., 1.);
+        u * u * (3. - 2. * u)
+    }
+
     /// The host can sample the same pose in either direction, without a clock
     /// or accumulated simulation state. The click-driven roll owns the rest pose.
     pub fn sample(
@@ -50,81 +103,95 @@ impl crate::CubePose {
         from_top: bool,
     ) -> Self {
         let t = progress.clamp(0., 1.);
+        let ramp = |a: f64, b: f64| ((t - a) / (b - a)).clamp(0., 1.);
         let ease = |a: f64, b: f64| {
-            let f = ((t - a) / (b - a)).clamp(0., 1.);
+            let f = ramp(a, b);
             f * f * (3. - 2. * f)
         };
         // Both hinges must join exactly the same dimensions at u = 1.
         let mix = |a: f64, b: f64, u: f64| (1. - u) * a + u * b;
 
-        // Ease off the hinge once, slowly at first. Most of the swing
-        // happens just before the bar turns broadside to the viewer.
         let unit = scale.max(0.001);
         let (w, h) = (bounds.0 / unit, bounds.1 / unit);
         let edge = crate::IncrementCube::folded_width(bounds.0) / unit;
-        let pivot = (t / 0.505).min(1.);
-        let tip = pivot.powi(5) * (6. - 5. * pivot);
-        let free = ease(0.32, 0.59);
-        let formed = ease(0.365, 0.58);
+        // Let the full-length rod tip before it shortens. The bend catches
+        // up as the spring loads, then holds until the launch.
+        let release = 0.382;
+        let launch = 0.405;
+        let gather = Self::compression(t);
+        let bend = ramp(0.23, Self::LOADED);
+        let coil = 1. - (1. - bend).powi(3) * (1. + 3. * bend) - ramp(release, launch).powi(3);
+        let tip = |time: f64| {
+            let pivot = (time / Self::LOADED).min(1.);
+            let kick = ((time - release) / (0.477 - release)).clamp(0., 1.);
+            40. * pivot.powi(5) * (6. - 5. * pivot) + 26. * kick * kick * (3. - 2. * kick)
+        };
+        let peak = 0.625;
+        let leap = ease(launch, peak);
+        // The loaded spring launches at speed, clearing the corner before
+        // the growing prism turns broadside. Travel and turn brake together.
+        let flight = ramp(launch, peak);
+        let travel = 1. - (1. - flight).powi(3);
+        let formed = ease(launch, 0.55);
         let landing = 0.73;
-        let fall = ((t - 0.555) / (landing - 0.555)).clamp(0., 1.);
-        // Let the desktop turn coast at its peak, then gather speed on
-        // the way home. Braking only at the end avoids a second kick.
-        let settle = |start: f64| {
-            let u = ((t - start) / (0.99 - start)).clamp(0., 1.);
-            u.powi(3) * (4. - 3. * u)
-        };
-        let level = if from_top {
-            ease(landing, 0.815)
-        } else {
-            settle(landing)
-        };
+        let fall = ramp(peak, landing);
+        // The same impulse carries position and rotation past the rest pose.
+        // Coast at the peak, then gather speed on the way back.
+        let u = ramp(peak, 0.99);
+        let settle = u.powi(3) * (4. - 3. * u);
+        let overshoot = leap - settle;
         let hover = ease(0.835, 1.);
 
-        // Shorten the free end as it swings. The close pass stretches
-        // toward the viewer, then the steel squashes against the floor.
+        // The close pass stretches toward the viewer, then the steel
+        // squashes against the floor.
         let approach = ((w.min(h) - 400.) * 0.36).clamp(0., 36.);
         let side = 210. + approach * (ease(0.37, 0.58) - ease(0.58, landing));
         let squash = 0.105 * (ease(landing, 0.766) - ease(0.766, 0.824))
             - 0.04 * (ease(0.79, 0.836) - ease(0.836, 0.914));
         let wide = side * (1. + squash * 0.5);
         let tall = side * (1. - squash);
-        let (width, height) = if from_top {
-            (mix(w, wide, ease(0.26, 0.50)), mix(edge, tall, formed))
+        let length = mix(if from_top { w } else { h }, 178., gather);
+        let thickness = edge * (1. + 0.38 * gather + 0.30 * coil);
+        let (bar_w, bar_h) = if from_top {
+            (length, thickness)
         } else {
-            (mix(edge, wide, formed), mix(h, tall, ease(0.26, 0.58)))
+            (thickness, length)
         };
-        let depth = mix(edge * 0.72, wide, formed);
+        let width = mix(bar_w, wide, formed);
+        let height = mix(bar_h, tall, formed);
+        let depth = mix(thickness * 0.72, wide, formed);
 
         // Overlap the tumble with the end of the swing. The tag comes
         // into view as the cube turns back towards its landing.
         let nearest = |angle: f64| (angle + 180.).rem_euclid(360.) - 180.;
-        let pitch = (nearest(x) + 5.1 - INVITATION[0]) * free
-            + 16. * (ease(0.32, 0.53) - ease(0.53, landing))
-            + (INVITATION[0] - 5.1) * level;
-        let turn_start = if from_top { 0.355 } else { 0.295 };
-        let unwind = if from_top { level } else { settle(0.625) };
-        let yaw = (180. + nearest(y - 180.)) * ease(turn_start, 0.625)
-            + (180. - INVITATION[1] + 17.) * (free - unwind);
-        let rebound = if from_top {
-            5. * (ease(0.784, 0.83) - ease(0.83, 0.916))
-        } else {
-            0.
-        };
-        let bank =
-            66. * tip - 83. * ease(0.477, landing) + 17. * level + rebound + nearest(z) * free;
+        let pitch = nearest(x) * leap
+            + (5.1 - INVITATION[0]) * overshoot
+            + 16. * (ease(launch, 0.53) - ease(0.53, landing));
+        let yaw = (180. + nearest(y - 180.)) * leap + (180. - INVITATION[1] + 17.) * overshoot;
+        // Lean into the same diagonal as the launch: down-right from
+        // the ceiling, up-right from the floor.
+        let lean = if from_top { 17. } else { -17. };
+        let bank = tip(t) + (lean - 66.) * ease(0.477, peak) - lean * settle + nearest(z) * leap;
         let angles = [pitch, yaw, bank];
 
-        let (sin, cos) = bank.to_radians().sin_cos();
-        let hinge_x = (width * cos + height * sin - w) * 0.5;
-        let hinge_y = (h - height * cos - width * sin) * if from_top { -0.5 } else { 0.5 };
+        // Once airborne, tumbling about the center cannot steer the flight.
+        let (sin, cos) = tip(t.min(launch)).to_radians().sin_cos();
+        // Pin the corner of the end cap, not the wider belly of the bend.
+        let cap = 1. - 2. * REAR_INSET * coil;
+        let (cw, ch) = if from_top {
+            (bar_w, bar_h * cap)
+        } else {
+            (bar_w * cap, bar_h)
+        };
+        let hinge_x = (cw * cos + ch * sin - w) * 0.5;
+        let hinge_y = (h - ch * cos - cw * sin) * if from_top { -0.5 } else { 0.5 };
         // Leave a margin above even the longest projection of the turning
         // cube: a corner is half the space diagonal from the center.
         let radius = (210. + approach) * 3.0_f64.sqrt() * 0.5;
         let apex = -(0.5 * h - radius - 18.).clamp(0., 92.);
         let sweep = (0.10 * (w - 350.)).clamp(6., 45.);
-        let center_x = mix(hinge_x, 0., free) + sweep * (ease(0.415, 0.60) - ease(0.60, 0.805));
-        let air = mix(hinge_y, apex, ease(0.32, 0.565));
+        let center_x = mix(hinge_x, 0., travel) + sweep * overshoot;
+        let air = mix(hinge_y, if from_top { -14. } else { apex }, travel);
         let gravity = down(angles);
         let center_y = mix(air, 145. - foot(gravity, width, height, depth), fall * fall);
 
@@ -144,22 +211,28 @@ impl crate::CubePose {
             tag_pitch += hover * (-gz).max(0.).atan2(gx.hypot(gy)).to_degrees();
         }
 
+        let reveal = ease(0.505, 0.59);
         Self {
             pitch,
             yaw,
             bank,
+            outline: if reveal < 1. {
+                barrel_outline(coil, from_top)
+            } else {
+                vec![]
+            },
             visible: normals
                 .map(|nz| if nz > f64::EPSILON { 1.0 } else { 0.0 })
                 .to_vec(),
             width,
             height,
             depth,
-            reveal: ease(0.505, 0.59),
+            reveal,
             x: center_x,
             y: mix(center_y, -30., hover),
             hover,
             contact: fall * fall * (1. - hover),
-            shadow: ease(0.36, 0.575),
+            shadow: ease(launch, 0.575),
             swing,
             tag_pitch,
         }
@@ -315,10 +388,10 @@ mod tests {
             crate::IncrementCube::folded_width(640.),
         );
         assert_eq!(initial.visible[1], 0.);
-        assert!(sample(0.2).bank < 3.);
+        assert!(sample(0.1).bank < 1.);
         for step in 1..=470 {
             let t = step as f64 / 1000.;
-            assert!(sample(t).bank > sample(t - 0.001).bank);
+            assert!(sample(t).bank >= sample(t - 0.001).bank);
         }
         assert!(sample(0.49).bank > 60.);
         close(sample(0.49).reveal, 0.);
@@ -393,7 +466,87 @@ mod tests {
     }
 
     #[test]
-    fn ceiling_stack_pivots_down_then_joins_the_same_landing() {
+    fn the_crouch_brakes_holds_then_launches_at_speed() {
+        for top in [false, true] {
+            let at = |t| crate::CubePose::sample(t, INVITATION, (600., 640.), 1., top);
+            let length = |t| if top { at(t).width } else { at(t).height };
+            close(length(0.205), length(0.));
+            assert!(at(0.205).bank > 8.);
+            assert!(length(0.23) > 0.9 * length(0.));
+            assert!(length(0.26) - length(0.30) > length(0.30) - length(0.34));
+            assert_eq!(at(0.353), at(0.382));
+            assert!(at(0.405).bank > at(0.382).bank);
+            let stride = |a, b| (at(b).x - at(a).x).hypot(at(b).y - at(a).y);
+            assert!(stride(0.405, 0.455) > 1.5 * stride(0.455, 0.505));
+        }
+    }
+
+    #[test]
+    fn barrel_is_confined_to_the_face_on_windup() {
+        for top in [false, true] {
+            let pose = |t| crate::CubePose::sample(t, INVITATION, (600., 640.), 1., top);
+            let full = pose(0.37);
+            let straight = pose(0.405);
+            let arcs = full
+                .outline
+                .iter()
+                .filter(|e| matches!(e, pax_kit::PathElement::Quadratic(..)));
+            assert_eq!(arcs.count(), 2);
+            assert!(full.width.min(full.height) > straight.width.min(straight.height) * 1.2);
+            for i in 0..=1000 {
+                let p = pose(i as f64 / 1000.);
+                if i > 230 && i < 405 {
+                    assert_ne!(p.outline, straight.outline);
+                    assert_eq!(p.visible, [1., 0., 0., 0., 0., 0.]);
+                } else if p.reveal < 1. {
+                    assert_eq!(p.outline, straight.outline);
+                } else {
+                    assert!(p.outline.is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_bar_gathers_against_its_hinge_then_pounces_into_the_turn() {
+        for (bounds, scale, top) in [((900., 928.), 1.25, false), ((390., 371.), 0.77, true)] {
+            let at = |t| crate::CubePose::sample(t, INVITATION, bounds, scale, top);
+            let start = at(0.);
+            let crouch = at(0.4);
+            let leap = at(0.55);
+            assert!(crouch.depth > start.depth * 1.3);
+            assert!(crouch.width.max(crouch.height) < 0.5 * start.width.max(start.height));
+            let direction = if top { -1. } else { 1. };
+            for step in 0..=405 {
+                let p = at(step as f64 / 1000.);
+                let (s, c) = p.bank.to_radians().sin_cos();
+                let pax_kit::PathElement::Point(a, b) = &p.outline[0] else {
+                    panic!()
+                };
+                let pax_kit::Size::Percent(inset) = (if top { b } else { a }) else {
+                    panic!()
+                };
+                let cap = 1. - inset.to_float() / 50.;
+                let (w, h) = if top {
+                    (p.width, p.height * cap)
+                } else {
+                    (p.width * cap, p.height)
+                };
+                close(p.x - 0.5 * (c * w + s * h), -bounds.0 / (2. * scale));
+                close(
+                    direction * p.y + 0.5 * (c * h + s * w),
+                    bounds.1 / (2. * scale),
+                );
+            }
+            assert!(leap.x > crouch.x + 100.);
+            assert!(direction * (crouch.y - leap.y) > 80.);
+            assert_eq!(crouch.visible[1], 0.);
+            assert_eq!(leap.visible[1], 1.);
+        }
+    }
+
+    #[test]
+    fn ceiling_stack_pivots_down_then_lands_at_the_same_rest_pose() {
         let at = |t, top| crate::CubePose::sample(t, INVITATION, (390., 371.), 0.77, top);
         let initial = at(0., true);
         close(initial.width * 0.77, 390.);
@@ -405,8 +558,30 @@ mod tests {
         close((initial.y - initial.height / 2.) * 0.77, -371. / 2.);
         let tip = at(0.19, true);
         assert!(tip.y > initial.y && tip.bank > 0.);
-        assert_eq!(at(0.625, true), at(0.625, false));
         assert_eq!(at(1., true), at(1., false));
+    }
+
+    #[test]
+    fn the_leap_carries_the_turn_past_center_then_rocks_back() {
+        for (bounds, scale, top) in [((900., 928.), 1.25, false), ((390., 371.), 0.77, true)] {
+            let at = |t| crate::CubePose::sample(t, INVITATION, bounds, scale, top);
+            let direction = if top { 1. } else { -1. };
+            let peak = at(0.625);
+            assert!(peak.x > 0. && peak.yaw > 180. && peak.bank * direction > 0.);
+            let mut prev = at(0.405);
+            for i in 406..=1000 {
+                let p = at(i as f64 / 1000.);
+                if i <= 625 {
+                    assert!(p.x > prev.x && p.yaw > prev.yaw);
+                    assert!(direction * (p.y - prev.y) > 0.);
+                } else {
+                    assert!(p.x <= prev.x && p.x >= 0.);
+                    assert!(p.yaw <= prev.yaw && p.yaw >= INVITATION[1]);
+                    assert!(p.bank.abs() <= prev.bank.abs());
+                }
+                prev = p;
+            }
+        }
     }
 
     #[test]
@@ -427,24 +602,30 @@ mod tests {
     }
 
     #[test]
-    fn the_close_pass_clears_the_top_rail() {
-        for (w, h) in [(640., 658.), (900., 898.), (390., 552.), (460., 480.)] {
+    fn the_pounce_clears_the_frame_as_the_bar_expands() {
+        for (w, h, top) in [
+            (640., 658., false),
+            (900., 898., false),
+            (460., 480., false),
+            (390., 552., true),
+            (390., 371., true),
+            (320., 320., true),
+        ] {
             let scale = (w / 400.0_f64).min(h / 480.).min(1.25);
-            for step in 580..=730 {
-                let pose = crate::CubePose::sample(
-                    step as f64 / 1000.,
-                    INVITATION,
-                    (w, h),
-                    scale,
-                    w == 390.,
-                );
-                let extent = foot(
-                    down([pose.pitch, pose.yaw, pose.bank]),
-                    pose.width,
-                    pose.height,
-                    pose.depth,
-                );
-                assert!(h / 2. + scale * (pose.y - extent) >= 15.);
+            for step in 405..=730 {
+                let pose =
+                    crate::CubePose::sample(step as f64 / 1000., INVITATION, (w, h), scale, top);
+                let extent = |bank| {
+                    foot(
+                        down([pose.pitch, pose.yaw, bank]),
+                        pose.width,
+                        pose.height,
+                        pose.depth,
+                    )
+                };
+                let above = h / 2. + scale * (pose.y - extent(pose.bank));
+                assert!(above >= if step >= 580 { 15. } else { -1e-6 });
+                assert!(scale * (pose.x.abs() + extent(pose.bank + 90.)) <= w / 2. + 1e-6);
             }
         }
     }

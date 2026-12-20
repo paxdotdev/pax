@@ -11,17 +11,26 @@
                 <Cuboid width=100% height=100% depth={(self.pose.depth)px} fill=[]>
                     for (face, i) in self.faces {
                         <CuboidFace width=100% height=100% side={face.side} opacity={self.pose.visible[i]}>
-                            if face.side == CuboidSide::Front {
-                                slot()
+                            if face.side == CuboidSide::Front && self.pose.reveal < 1 {
+                                // Keep the same surface mounted until it turns out of view.
+                                <Mask width=100% height=100% _raycastable=false>
+                                    <Group width=100% height=100%>
+                                        slot()
+                                        <Path class="rim" elements={self.pose.outline}/>
+                                        <BrushedSteel class="steel"/>
+                                    </Group>
+                                    <Path width=100% height=100% elements={self.pose.outline} fill=WHITE _raycastable=false/>
+                                </Mask>
+                            } else {
+                                if face.side == CuboidSide::Front {
+                                    slot()
+                                }
+                                if face.label != "" {
+                                    <Text class="count" opacity={self.pose.reveal} wrap=false>{face.label}</Text>
+                                }
+                                <Rectangle class="rim"/>
+                                <BrushedSteel class="steel"/>
                             }
-                            if face.label != "" {
-                                <Text class="count" opacity={self.pose.reveal} wrap=false>{face.label}</Text>
-                            }
-                            <Rectangle class="rim"/>
-                            <BrushedSteel width=100% height=100% rectangular_coverage=true
-                                base_color=rgb(136, 133, 132) grain_strength=1.25>
-                                <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
-                            </BrushedSteel>
                         </CuboidFace>
                     }
                 </Cuboid>
@@ -81,6 +90,12 @@
         x: 50%  y: 50%  z: {(-0.5 * self.pose.depth - 1)px}  rotate_y: 180deg
         opacity: {self.pose.visible[1]}
         swing: {self.pose.swing}  pitch: {self.pose.tag_pitch}
+    }
+    .steel {
+        width: 100%  height: 100%
+        rectangular_coverage: true
+        base_color: rgb(136, 133, 132)
+        grain_strength: 1.25
     }
     .rim {
         x: 50%  y: 50%  width: {100% - 1px}  height: {100% - 1px}

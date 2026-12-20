@@ -19,8 +19,8 @@ impl OpeningStory {
         runtime: f64,
     ) -> Self {
         let height = viewport.1.max(1.0);
-        // Reserve space before staged mounting. Once the language section is
-        // measured, its bottom margin determines where the runtime section starts.
+        // Reserve space before staged mounting, then start the runtime section
+        // at the measured bottom edge of the language section.
         let hero_span = height.max(if hero > 0.0 { hero } else { 580.0 });
         let editorial_floor = if viewport.0 < 900. && viewport.0 < height {
             1.5 * height
