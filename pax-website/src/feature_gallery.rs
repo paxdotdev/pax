@@ -26,6 +26,10 @@ const TITLE_GAP: f64 = 24.0;
 const DESKTOP_RAIL_HEIGHT: f64 = 483.48 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
 const COMPACT_RAIL_HEIGHT: f64 = 507.96 + 2.0 * RAIL_INSET + SCROLLER_CHROME_PX;
 const NATIVE_SCROLL_SETTLE_MILLIS: f64 = 600.0;
+// The browser needs room for a long uninterrupted gesture independently of
+// how many cards we author. Only the visible window needs painted tiles.
+const WEB_RUNWAY_PX: f64 = 131_072.0;
+const WEB_EDGE_GUARD_PX: f64 = 8_192.0;
 const OUTER_SCROLL_SETTLE_MILLIS: f64 = crate::site_theme::SCROLL_SETTLE_MS as f64;
 
 // Nearby artboards receive geometry samples as the rail moves. Only crossing
@@ -223,7 +227,7 @@ impl MarqueeCarousel {
         let can_march = !offscreen && !outer_scroll_paused;
         let moved = if cfg!(target_arch = "wasm32") {
             self._can_march.set_if_neq(can_march);
-            self.follow_web_marquee(content_width)
+            self.follow_web_marquee()
         } else {
             self.advance_marquee(now, !can_march || self.held.get(), content_width)
         };
@@ -234,19 +238,18 @@ impl MarqueeCarousel {
         }
     }
 
-    fn follow_web_marquee(&mut self, content_width: f64) -> bool {
+    fn follow_web_marquee(&mut self) -> bool {
         let x = self._scroll_pos_x.get();
         let origin = self._content_origin_x.get();
         let manual = self._user_scrolling_x.get();
         let moved = manual && x != self._previous_scroll_x.get();
-        // A rebase preserves the content-space viewport, but writing scrollLeft
-        // during a native gesture would interrupt the browser's momentum.
-        if !manual {
-            let (next_x, next_origin) = rebase_loop_scroll(x, origin, content_width);
-            self._content_origin_x.set_if_neq(next_origin);
+        // Leave native momentum alone unless we're about to hit the hard stop.
+        let (next_x, next_origin) = rebase_web_scroll(x, origin, manual);
+        if next_x != x {
+            self._content_origin_x.set(next_origin);
             self._scroll_pos_x.set_if_neq(next_x);
         }
-        self._previous_scroll_x.set_if_neq(self._scroll_pos_x.get());
+        self._previous_scroll_x.set_if_neq(next_x);
         self.sync_window_for_scroll(x + origin);
         moved
     }
@@ -331,32 +334,31 @@ impl MarqueeCarousel {
         }
 
         let content_width = count as f64 * stride;
-        let next_scroll_x = if content_width <= viewport_width {
-            0.0
-        } else if previous_content_width > 0.0 {
-            let phase = self._scroll_pos_x.get().rem_euclid(previous_content_width)
-                / previous_content_width;
-            content_width * (1.0 + phase)
+        let content_x = resized_content_x(
+            self._scroll_pos_x.get() + self._content_origin_x.get(),
+            previous_content_width,
+            content_width,
+            viewport_width,
+        );
+        let (next_scroll_x, travel) = if content_width <= viewport_width {
+            (0.0, 0.0)
+        } else if cfg!(target_arch = "wasm32") {
+            (WEB_RUNWAY_PX, 2.0 * WEB_RUNWAY_PX)
         } else {
-            content_width
+            (content_x, 3.0 * content_width)
         };
         self._last_projected_child_count.set_if_neq(count);
         self._last_viewport_width_px.set_if_neq(viewport_width);
         self._last_stride_px.set_if_neq(stride);
         self._content_width_px.set_if_neq(content_width);
         // Resize/content edits are real geometry changes, not equivalent resets.
-        self._content_origin_x.set_if_neq(0.0);
-        self._scroll_width_px
-            .set_if_neq(if content_width > viewport_width {
-                content_width * 3.0 + viewport_width
-            } else {
-                viewport_width
-            });
+        self._content_origin_x.set_if_neq(content_x - next_scroll_x);
+        self._scroll_width_px.set_if_neq(travel + viewport_width);
         self._scroll_pos_x.set_if_neq(next_scroll_x);
         self._previous_scroll_x.set_if_neq(next_scroll_x);
         self._expected_scroll_x.set_if_neq(next_scroll_x);
         let base = if stride > 0.0 {
-            (next_scroll_x / stride).floor() as i64
+            (content_x / stride).floor() as i64
         } else {
             0
         };
@@ -459,18 +461,31 @@ fn reconcile_cells(
     cells
 }
 
-fn rebase_loop_scroll(scroll_x: f64, origin: f64, content_width: f64) -> (f64, f64) {
-    let normalized = normalize_loop_scroll(scroll_x, content_width);
-    // Preserve content-space position, including subpixel phase. Do not rewrite
-    // the origin on ordinary motion (or accumulate roundoff on every idle tick).
-    (
-        normalized,
-        if normalized == scroll_x {
-            origin
-        } else {
-            origin + (scroll_x - normalized)
-        },
-    )
+fn resized_content_x(x: f64, old_cycle: f64, cycle: f64, viewport: f64) -> f64 {
+    if cycle <= viewport {
+        0.0
+    } else if old_cycle > 0.0 {
+        cycle * (1.0 + x.rem_euclid(old_cycle) / old_cycle)
+    } else {
+        cycle
+    }
+}
+
+fn rebase_web_scroll(x: f64, origin: f64, manual: bool) -> (f64, f64) {
+    let offset = x - WEB_RUNWAY_PX;
+    let limit = if manual {
+        WEB_RUNWAY_PX - WEB_EDGE_GUARD_PX
+    } else {
+        WEB_RUNWAY_PX * 0.5
+    };
+    if offset.abs() < limit {
+        return (x, origin);
+    }
+    // Transfer whole CSS pixels between the native offset and the host
+    // origin. Their sum (the viewport in card space) stays fixed, even
+    // when the card stride and the browser's scroll position are fractional.
+    let shift = offset.round();
+    (x - shift, origin + shift)
 }
 
 fn normalize_loop_scroll(scroll_x: f64, content_width: f64) -> f64 {
@@ -825,18 +840,28 @@ mod tests {
     }
 
     #[test]
-    fn web_marquee_waits_for_host_ownership_to_end_before_recentering() {
+    fn web_marquee_keeps_momentum_until_release_except_near_a_hard_stop() {
         let mut rail = MarqueeCarousel::default();
-        rail._scroll_pos_x.set(20.0);
+        let x = WEB_EDGE_GUARD_PX + 20.0;
+        rail._scroll_pos_x.set(x);
         rail._user_scrolling_x.set(true);
-        assert!(rail.follow_web_marquee(PERIOD));
-        assert!(!rail.follow_web_marquee(PERIOD));
-        assert_eq!(rail._scroll_pos_x.get(), 20.0);
+        assert!(rail.follow_web_marquee());
+        assert!(!rail.follow_web_marquee());
+        assert_eq!(rail._scroll_pos_x.get(), x);
         assert_eq!(rail._content_origin_x.get(), 0.0);
         rail._user_scrolling_x.set(false);
-        assert!(!rail.follow_web_marquee(PERIOD));
-        assert_eq!(rail._scroll_pos_x.get(), PERIOD + 20.0);
-        assert_eq!(rail._content_origin_x.get(), -PERIOD);
+        assert!(!rail.follow_web_marquee());
+        assert_eq!(rail._scroll_pos_x.get(), WEB_RUNWAY_PX);
+        assert_eq!(rail._content_origin_x.get(), x - WEB_RUNWAY_PX);
+    }
+
+    #[test]
+    fn web_marquee_resize_keeps_phase_after_crossing_the_origin() {
+        let compact = 54.0 * (COMPACT_CARD_WIDTH_PX + CARD_GAP_PX);
+        let desktop = 54.0 * (DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX);
+        let x = resized_content_x(-0.75 * desktop, desktop, compact, 390.0);
+        assert!((x - 1.25 * compact).abs() < 1e-6);
+        assert_eq!(resized_content_x(x, compact, 300.0, 390.0), 0.0);
     }
 
     #[test]
@@ -1266,19 +1291,19 @@ mod tests {
 
     #[test]
     fn pane_recentering_does_not_reposition_or_remount_cards() {
-        let stride: f64 = 374.0;
-        let cycle = 43.0 * stride;
-        let mut origin = 0.0;
+        let stride = COMPACT_CARD_WIDTH_PX + CARD_GAP_PX;
+        let mut origin = 43.0 * stride - WEB_RUNWAY_PX;
         for browser_x in [
-            cycle * 2.75 + 0.25,
-            cycle * 0.25 + 0.5,
-            cycle * 0.25,
-            cycle * 2.75,
+            2.0 * WEB_RUNWAY_PX - 500.25,
+            2.0 * WEB_RUNWAY_PX - 125.0,
+            800.5,
+            10.0,
         ] {
             let content_x = browser_x + origin;
             let base = (content_x / stride).floor() as i64;
             let before = reconcile_cells(vec![], 43, 1800.0, stride, base);
-            let (next_x, next_origin) = super::rebase_loop_scroll(browser_x, origin, cycle);
+            let (next_x, next_origin) = rebase_web_scroll(browser_x, origin, true);
+            assert!((next_x - WEB_RUNWAY_PX).abs() <= 0.5);
             assert_eq!(next_x + next_origin, content_x);
             let after = reconcile_cells(
                 before.clone(),
@@ -1291,7 +1316,7 @@ mod tests {
             origin = next_origin;
         }
         assert_eq!(
-            super::rebase_loop_scroll(cycle + 0.1, origin, cycle).1,
+            rebase_web_scroll(WEB_RUNWAY_PX + 0.1, origin, false).1,
             origin
         );
     }

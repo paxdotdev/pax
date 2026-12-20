@@ -777,9 +777,7 @@ pub(crate) fn update_node_occlusion_observed(
     state.structural_nodes.clear();
     state.structural_unknown = false;
     completed("occlusion.topology");
-    let rebuild = if (structural && !reconciled) || state.records.is_empty() {
-        Some(("structure", None))
-    } else {
+    let validate = |state: &OcclusionState, dirty: &HashSet<u32>| {
         dirty
             .iter()
             .find_map(|id| {
@@ -841,6 +839,27 @@ pub(crate) fn update_node_occlusion_observed(
                 })
             })
     };
+    let mut rebuild = if (structural && !reconciled) || state.records.is_empty() {
+        Some(("structure", None))
+    } else {
+        validate(state, &dirty)
+    };
+    // A Frame can become a clip parent without mounting or moving any
+    // children. Reuse the structural walk to repair their inherited clips
+    // and native parents. Revalidate the whole dirty set, including moves.
+    if !structural
+        && matches!(rebuild, Some(("clip-topology", _)))
+        && try_reconcile_structure(
+            root_node,
+            ctx,
+            state,
+            &mut dirty,
+            &mut affected,
+            &mut containers,
+        )
+    {
+        rebuild = validate(state, &dirty);
+    }
     completed("occlusion.coverage.validate");
     if let Some((reason, node)) = rebuild {
         state.stats.rebuild_origins = std::mem::take(&mut state.invalidations);
@@ -1147,6 +1166,7 @@ fn try_reconcile_structure(
 ) -> bool {
     struct Walk {
         added: HashMap<u32, OcclusionRecord>,
+        clip_changes: HashMap<u32, Option<Rc<BezPath>>>,
         migrated: HashMap<u32, (usize, Vec<u32>)>,
         // Inspected nodes populate topology.positions. Unchanged branches
         // already have unique traversal indices, independent of node IDs.
@@ -1345,11 +1365,11 @@ fn try_reconcile_structure(
             .get()
             .unwrap_or(false);
         let has_clip = if let Some(old) = old {
+            let clips_content = instance.clips_content(node);
             if old.layer != layer
                 || old.scrolls != scrolls
                 || old.before_children != before
                 || old.unclippable != unclippable
-                || old.clips_content != instance.clips_content(node)
                 || !old
                     .instance
                     .upgrade()
@@ -1358,13 +1378,33 @@ fn try_reconcile_structure(
             {
                 return false;
             }
-            if dirty.contains(&id) {
-                let has_clip = if node.has_perspective_camera() {
+            let mut has_clip = old.clip.is_some();
+            if clips_content != old.clips_content {
+                // Only a non-painting affine clip on an existing island can
+                // enter/leave the order without changing layer ownership.
+                if !dirty.contains(&id)
+                    || layer != Layer::DontCare
+                    || layer_id == 0
+                    || scrolls
+                    || unclippable
+                    || node.has_perspective_camera()
+                    || has_clip != old.clips_content
+                {
+                    return false;
+                }
+                let clip = node.world_clip_geometry.get().0;
+                has_clip = clip.is_some();
+                if has_clip != clips_content {
+                    return false;
+                }
+                walk.clip_changes.insert(id, clip);
+            } else if dirty.contains(&id) {
+                let resolved = if node.has_perspective_camera() {
                     ctx.presented_clip_path(node).is_some()
                 } else {
                     instance.resolve_effect_clip_path(node).is_some()
                 };
-                if has_clip != old.clip.is_some() {
+                if resolved != has_clip {
                     return false;
                 }
             }
@@ -1378,7 +1418,7 @@ fn try_reconcile_structure(
             {
                 walk.migrated.insert(id, (layer_id, clips.to_vec()));
             }
-            old.clip.is_some()
+            has_clip
         } else {
             // Only a clipped, independently composited scroller can publish a new
             // layer without reclassifying shared or escaped coverage.
@@ -1527,25 +1567,26 @@ fn try_reconcile_structure(
         walk.topology.end(index, walk.next_layer);
         true
     }
-    // Canvas and native z are local to a clipped Web island. During incremental
-    // mounting, inserting a sibling ahead of it must not replace its GPU lease.
-    // Only append to a complete, dense owner map. Never reuse a vacated slot.
+    // A complete, dense map of clipped Web islands keeps canvas and native
+    // order local to their respective owners.
     let globals = ctx.shared_globals();
-    let append = globals.platform.is_web()
+    let isolated_web = globals.platform.is_web()
         && globals.renderer_is_gpu
-        && (state.topology.appended_slots || {
-            let startup = ctx.startup.borrow();
-            startup.is_active() && startup.retain_scroller_layers
-        })
         && state.unsafe_layers.is_empty()
         && state.isolated_scrollers.len() == state.owned_layers.len()
         && state.owned_layers.len() + 1 == ctx.layer_count.get();
+    // Only append during opted-in startup or while preserving earlier
+    // appended slots. Never reuse a vacated slot.
+    let append = isolated_web
+        && (state.topology.appended_slots || {
+            let startup = ctx.startup.borrow();
+            startup.is_active() && startup.retain_scroller_layers
+        });
     if state.topology.appended_slots && !append {
         return false;
     }
-    // A complete clip subtree can leave a Web island without changing any
-    // scroller's position in traversal. Rebuilding here would also renumber
-    // unrelated startup slots and discard their in-flight submissions.
+    // A whole clip subtree can leave an island without changing any owner,
+    // whether its slot was assigned in traversal order or appended at startup.
     let mut retired_clip = false;
     for record in &state.removed {
         if state.unsafe_layers.contains(&record.render_layer_id) {
@@ -1553,7 +1594,7 @@ fn try_reconcile_structure(
         }
         if complex(record) {
             if !local
-                || !state.topology.appended_slots
+                || !isolated_web
                 || record.render_layer_id == 0
                 || record.layer != Layer::DontCare
                 || !record.clips_content
@@ -1570,6 +1611,7 @@ fn try_reconcile_structure(
     let capacity = state.topology.branches.len() + origins;
     let mut walk = Walk {
         added: HashMap::new(),
+        clip_changes: HashMap::new(),
         migrated: HashMap::new(),
         copied: if local {
             vec![None; state.topology.branches.len()]
@@ -1603,6 +1645,11 @@ fn try_reconcile_structure(
         local.then_some(&changed),
         &mut walk,
     ) || walk.next_layer != ctx.layer_count.get() + walk.inserted_layers
+    {
+        return false;
+    }
+    if !walk.clip_changes.is_empty()
+        && (!local || !isolated_web || !walk.changed_owners.is_empty() || retired_clip)
     {
         return false;
     }
@@ -1683,13 +1730,21 @@ fn try_reconcile_structure(
     // real moves, repair overlaps only in the changed surviving order interval.
     // A rebuild can drop a detached record while keeping its traversal entry.
     let complete = missing.is_empty() && state.topology.positions.len() == state.records.len();
-    let is_survivor = |id: &u32| complete || (visited(id) && state.records.contains_key(id));
+    // A clip toggle preserves the record but inserts or retires its order
+    // entry. Neither direction changes the relative order of survivors.
+    let is_survivor = |id: &u32| {
+        !walk.clip_changes.contains_key(id)
+            && (complete || (visited(id) && state.records.contains_key(id)))
+    };
     let mut previous = state.topology.order.iter().map(|&(id, _)| id).peekable();
     let mut changed_range = None;
     for (i, &(id, _)) in walk.topology.order.iter().enumerate() {
         // A matching pair can be consumed together, including a same-slot
         // remount. Only a mismatch needs to look up deleted records.
-        if previous.next_if_eq(&id).is_some() || walk.added.contains_key(&id) {
+        if previous.next_if_eq(&id).is_some()
+            || walk.added.contains_key(&id)
+            || walk.clip_changes.contains_key(&id)
+        {
             continue;
         }
         let Some(old) = previous.find(is_survivor) else {
@@ -1759,7 +1814,15 @@ fn try_reconcile_structure(
         state.removed.push(state.records.remove(&id).unwrap());
     }
     let migrated = !walk.migrated.is_empty();
-    let refresh_membership = retired_clip || migrated;
+    let refresh_membership = retired_clip || migrated || !walk.clip_changes.is_empty();
+    for (id, clip) in walk.clip_changes {
+        let record = state.records.get_mut(&id).unwrap();
+        record.clips_content = clip.is_some();
+        record.clip = clip;
+        // The dirty clip pass records the settled transform and emptiness
+        // for new clips. A retired clip no longer participates in that pass.
+        record.empty_local_clip = false;
+    }
     let mut removed_clips = HashSet::new();
     for record in std::mem::take(&mut state.removed) {
         include_old_overlaps(&record, ctx, affected);
@@ -3198,11 +3261,13 @@ fn update_node_occlusion_recursive(
             .or(active_container)
     };
     let descendant_scroll_transform = active_scroll_transform * scroll_transform;
-    let presented_bounds = OcclusionBox::for_node(node, ctx);
+    // Only scrollports contribute their own projected rectangle to descendant
+    // clipping. A Frame contributes its clip path, not its layout bounds.
+    let scroll_bounds = scrolls_content.then(|| OcclusionBox::for_node(node, ctx));
     let mut descendant_clip_bounds = active_clip_bounds;
-    if scrolls_content {
+    if let Some(bounds) = scroll_bounds {
         descendant_clip_bounds = descendant_clip_bounds
-            .intersect(&presented_bounds)
+            .intersect(&bounds)
             .unwrap_or(descendant_clip_bounds);
     }
     if let Some(effect_clip_bounds) = effect_clip_path
@@ -3281,7 +3346,7 @@ fn update_node_occlusion_recursive(
         parent_frame: active_container,
     };
 
-    if scrolls_content {
+    if let Some(presented_bounds) = scroll_bounds {
         let content_layer_id = allow_scroller_vector_layers.then_some(descendant_layer_id as u32);
         state.remember_scroller_projection(node);
         let presentation_hash =
@@ -3314,6 +3379,7 @@ fn update_node_occlusion_recursive(
     }
 
     if has_effect_clip && !globals.platform.is_web() {
+        let presented_bounds = scroll_bounds.unwrap_or_else(|| OcclusionBox::for_node(node, ctx));
         let presentation_hash =
             hash_node_presentation(node, ctx, Some(presented_bounds), presented_clip_bounds);
         if node.presentation_cache_hash.get() != presentation_hash {

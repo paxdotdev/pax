@@ -6,6 +6,17 @@ const DEVICES: usize = 7;
 const SLOT_MS: f64 = 3200. / 0.85;
 const STAGGER: f64 = 0.28;
 
+// Measured in slots. Leave the incoming hardware at least one long tick
+// offstage to mount. Wider spacing on phones puts both neighbors out of
+// view when the middle device is centered.
+fn hardware_window(compact: bool) -> f64 {
+    if compact {
+        0.98
+    } else {
+        1.49
+    }
+}
+
 #[pax]
 #[derive(PartialEq)]
 pub struct DevicePose {
@@ -95,9 +106,13 @@ impl Device {
     }
 
     fn pose(self, d: f64, compact: bool, (w, h): (f64, f64), still: bool) -> DevicePose {
-        if d.abs() >= 1.65 || (still && d != 0.) {
+        if d.abs() >= hardware_window(compact) || (still && d != 0.) {
             return DevicePose::default();
         }
+        self.projected_pose(d, compact, (w, h), still)
+    }
+
+    fn projected_pose(self, d: f64, compact: bool, (w, h): (f64, f64), still: bool) -> DevicePose {
         // On phones, leave room for the deck of a folding laptop to swing
         // past the next tablet. Keep the face-on point fixed in stage space.
         let (spacing_pct, bias_pct) = if compact { (82., 4.5) } else { (50., 8.) };
@@ -355,8 +370,10 @@ mod tests {
 
     // Project the full enclosures, including the deck as it swings away
     // from the display. Testing just the video rect misses this collision.
-    fn mobile_edges(device: Device, d: f64, stage: (f64, f64)) -> (f64, f64) {
-        let p = device.pose(d, true, stage, false);
+    fn edges(device: Device, d: f64, stage: (f64, f64), compact: bool) -> (f64, f64) {
+        // Measure the unclipped pose: checking a culled zero-size body
+        // would prove neither clearance nor the offstage warm-up interval.
+        let p = device.projected_pose(d, compact, stage, false);
         let body = Transform3::<Generic>::rotate_z(p.roll.to_radians())
             * Transform3::<Generic>::rotate_y(p.yaw.to_radians())
             * Transform3::<Generic>::rotate_x(p.pitch.to_radians());
@@ -373,7 +390,8 @@ mod tests {
                 }
             }
         };
-        measure(body, [-p.height / 2., p.height / 2.], 30.);
+        // Include the phone's raised lenses as well as the enclosure.
+        measure(body, [-p.height / 2., p.height / 2.], 50.);
         if device.deck {
             let deck = body
                 * Transform3::<Generic>::translate(Vector3::new(0., p.height / 2., 20.))
@@ -390,12 +408,31 @@ mod tests {
                 let next = LINEUP[(slot + 1) % DEVICES];
                 for tick in 0..=100 {
                     let d = tick as f64 / 100.;
-                    let (_, right) = mobile_edges(*device, -d, stage);
-                    let (left, _) = mobile_edges(next, 1. - d, stage);
+                    let (_, right) = edges(*device, -d, stage, true);
+                    let (left, _) = edges(next, 1. - d, stage, true);
                     assert!(
                         left > right,
                         "{stage:?}, slot {slot}, tick {tick}: {right} >= {left}"
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hardware_mounts_before_any_edge_reaches_the_stage() {
+        // Maximum stage height/width in each layout. Shorter stages can
+        // only reduce the scale of these closed devices.
+        for (compact, stage) in [(true, (390., 398.)), (false, (900., 744.))] {
+            let buffer = 160. / SLOT_MS;
+            let limit = hardware_window(compact);
+            for device in LINEUP {
+                for sign in [-1., 1.] {
+                    for step in 0..=1000 {
+                        let d = sign * (limit - buffer + step as f64 * 0.001);
+                        let (left, right) = edges(device, d, stage, compact);
+                        assert!(right < 0. || left > 100., "{compact} {d}: {left}..{right}");
+                    }
                 }
             }
         }
@@ -435,7 +472,8 @@ mod tests {
                     }
                 }
                 assert!(screens <= 1 && (1..=2).contains(&players));
-                assert!((3..=4).contains(&bodies));
+                let max_bodies = if compact { 2 } else { 3 };
+                assert!((max_bodies - 1..=max_bodies).contains(&bodies));
             }
         }
     }

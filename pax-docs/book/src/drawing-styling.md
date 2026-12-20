@@ -710,7 +710,11 @@ LightFrame. A primitive without eligible direct lights or authored ambient
 keeps its unlit appearance.
 
 Light positions and properties update reactively as they animate or their
-containers scroll. Offscreen lights can still illuminate visible surfaces.
+containers scroll. On the web, when the root `Scroller` uses page scrolling,
+a point light outside it stays fixed to the window as the artwork scrolls
+past. A light inside it moves with the artwork.
+
+Offscreen lights can still illuminate visible surfaces.
 For flat vector artwork, WGPU can reuse a tile while every eligible point
 light stays beyond the entire tile’s bounds. Crossing the edge of a light’s
 radius redraws the tile, including when a highlight disappears. This

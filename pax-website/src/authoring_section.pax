@@ -3,25 +3,46 @@
     // The row reserves the sheet height. The moving scene must not add
     // its overflow to the page stack, even when clipped by this frame.
     <Frame id=authoring_content width=100% height={(self.sheet_height)px} layout_role=LayoutRole::Breakout>
+        ///@reader.ignore
+        // Blend the dust above native code on a separate, seam-sized surface.
+        // Release it as soon as the viewer accepts input.
+        if self.animate && self.smoke_age > 0 && (self.editor.intro || self.editor.sliding) {
+            <Scroller id=charge_strip x=100% y=100% z=321px width={self.compact ? 100% : 8.7%} height={self.compact ? 10% : 100%}
+                scroll_width=100% scroll_height=100% _raycastable=false>
+                <ChargeSmoke width=100% height=100% age={self.smoke_age} vertical={self.compact}
+                    light_mode={self.light_mode} _raycastable=false/>
+            </Scroller>
+        }
         <Frame id=authoring_intro width=100% anchor_y=0px
-            height={!self.animate ? (self.pose.demo_y)px : (self.pose.release == 0 ? (self.panel_height)px : 0px)}>
-            ///@reader.h2
-            <Text id=language_title class="headline" y={(self.top)px}>A declarative language for interactive graphics</Text>
-            ///@reader.h3
-            <Text id=language_subtitle class="subhead" y={(self.subtitle)px}>Designed as a companion to Rust</Text>
+            height={!self.animate ? (self.editor.demo_y)px : (self.editor.intro ? 100% : 0px)}>
+            // The unmarked plunger folds with the blind. Keep a native name for assistive tech.
+            if self.animate && self.editor.intro && !self.showing {
+                <Button id=example_button label="Press the red button" x=50% y={(self.button_y)px} anchor_y=0%
+                    width={(self.button_size)px} height={(self.button_size)px} corner_radius={self.button_size / 2}
+                    color=TRANSPARENT hover_color=TRANSPARENT style={fill: TRANSPARENT, font_size: 1px}
+                    @mouse_down=self.press @mouse_up=self.release @mouse_cancel=self.cancel
+                    @touch_start=self.touch_start @touch_end=self.touch_end @touch_cancel=self.touch_cancel
+                    @button_click=self.show_example/>
+            }
+            <Group class="copy" @viewport_proximity_change=self.copy_visibility>
+                ///@reader.h2
+                <Text id=language_title class="headline">A declarative language for interactive graphics</Text>
+                ///@reader.h3
+                <Text id=language_subtitle class="subhead">Designed as a companion to Rust.</Text>
+            </Group>
         </Frame>
         ///@reader.ignore
         if !self.animate {
-            <Rectangle width=100% height=1px anchor_y=0px y={(self.pose.demo_y - 1)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
-            <Rectangle class="site_ink" width=100% height={(self.pose.demo_y)px} _raycastable=false/>
+            <Rectangle width=100% height=1px anchor_y=0px y={(self.editor.demo_y - 1)px} fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
+            <Rectangle class="site_ink" width=100% height={(self.editor.demo_y)px} _raycastable=false/>
         }
         <Rectangle width=100% height=1px y=100% fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
-        <Frame id=cube_stage width=100% height={100% - (self.pose.demo_y)px} y={(self.pose.demo_y)px} anchor_y=0%>
-            if self.pose.sliding {
-                <EventBlocker x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
+        <Frame id=cube_stage width=100% height={100% - (self.editor.demo_y)px} y={(self.editor.demo_y)px} anchor_y=0%>
+            if self.editor.sliding {
+                <EventBlocker x={(self.editor.source_x)px} y={(self.editor.source_y)px} anchor=0px
                     width={self.compact ? 100% : 50%} height={(self.source_height)px}/>
             }
-            <ExampleSourceViewer x={(self.pose.source_x)px} y={(self.pose.source_y)px} anchor=0px
+            <ExampleSourceViewer x={(self.editor.source_x)px} y={(self.editor.source_y)px} anchor=0px
                 width={self.compact ? 100% : 50%} height={(self.source_height)px}
                 title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
                 show_expand=true expanded=bind:self.source_open show_theme_toggle=false
@@ -37,7 +58,17 @@
                     if self.pose.fold < 1 {
                         <PleatedBlind width=100% height=100% vertical={self.compact} light_mode={self.light_mode}
                             fold={self.pose.fold} pairs={self.pose.pairs}>
-                            <Path width=100% height=100% fill=WHITE elements={self.ink} smoothing=PathSmoothing::None _raycastable=false/>
+                            // Jolt the print, not the native button under the pointer.
+                            <Group width=100% height=100% anchor=0px
+                                x={self.compact ? 0px : (self.shake)px} y={self.compact ? (self.shake)px : 0px}>
+                                // Light the cap on the page plane, before the sheet flattens it above the room.
+                                <ArcadeButton x=50% y={(self.button_y)px} anchor_y=0% z=-320px
+                                    width={(self.button_size)px} height={(self.button_size)px} press={self.depression}/>
+                                <Group class="copy" _raycastable=false>
+                                    <Path class=["headline", "print_ink"] elements={self.title_ink}/>
+                                    <Path class=["subhead", "print_ink"] elements={self.subtitle_ink}/>
+                                </Group>
+                            </Group>
                         </PleatedBlind>
                     }
                 </Group>
@@ -49,7 +80,7 @@
                     <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
                     <IncrementCube width=100% height=100% count=bind:self.cube_count dark_mode={!self.light_mode}
                         reduced_motion={!self.animate} entrance={self.pose.entrance} from_top={self.compact}>
-                        // Mount the dark face during the rebound, before the rod takes over.
+                        // Mount the dark face during compression, before the rod takes over.
                         if self.animate && self.pose.bar_opacity > 0 {
                             <Rectangle class="closed_blind"/>
                         }
@@ -66,22 +97,49 @@
         width: 100% height: 100% _raycastable: false
         fill: {paint: {SiteTheme::ink(false)}, material: {Material::unlit()}, opacity: {self.pose.bar_opacity}}
     }
+    .copy {
+        y: {(self.top)px} anchor_y: 0% width: 100%
+        height: {(self.subtitle - self.top + self.subtitle_height)px}
+    }
+    .print_ink {
+        smoothing: PathSmoothing::None _raycastable: false
+        fill: {paint: {SiteTheme::paper(self.light_mode)}, material: {Material::unlit()}}
+    }
     .headline {
-        x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
-        style: {
-            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
-            font_size: {(self.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
+        x: 50% width: {(self.title_width)px} height: {(self.title_height)px}
+        opacity: {1.0 - self.lift_heading}
+        transform: {HeroSection::lift(self.lift_heading, 14.0)}
     }
     .subhead {
         x: {(self.margin)px} anchor_x: 0% width: {100% - (self.margin * 2)px}
+        y: {(self.subtitle - self.top)px} anchor_y: 0% height: {(self.subtitle_height)px}
+        opacity: {1.0 - self.lift_subtitle}
+        transform: {HeroSection::lift(self.lift_subtitle, 12.0)}
+    }
+    #language_title {
+        style: {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
+            font_size: {(self.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
+        }
+    }
+    #language_subtitle {
         style: {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
             font_size: {(self.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
+            align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
         }
+    }
+}
+
+@timeline copy_fade {
+    duration: 1000,
+    playhead: {self.copy_playhead},
+    loop: false,
+    self {
+        lift_heading: { 0%: 1, Linear, 24%: 0, Hold, 50%: 0, Linear, 80%: 1, 100%: 1, }
+        lift_subtitle: { 0%: 1, Hold, 18%: 1, Linear, 43%: 0, Hold, 76%: 0, Linear, 98%: 1, 100%: 1, }
     }
 }

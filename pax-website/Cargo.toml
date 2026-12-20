@@ -30,10 +30,11 @@ social_image_alt = "Pax logo"
 [features]
 default = ["app"]
 # Embedded headers share the component source without demo cartridges or filters.
-app = ["dep:living-quilt", "dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:circuit-board", "dep:pax-film-art", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:glass-bricks", "dep:dlmalloc", "pax-kit/shaders", "pax-kit/3d"]
+app = ["dep:living-quilt", "dep:led-oscilloscope", "dep:calculator", "dep:paxflix", "dep:circuit-board", "dep:pax-film-art", "dep:increment-cube", "dep:watercolor", "dep:rand", "dep:kurbo", "dep:glass-bricks", "dep:dlmalloc", "pax-kit/shaders", "pax-kit/3d"]
 standalone = ["app", "pax-kit/host"]
 
 [dependencies]
+kurbo = { version = "0.11.1", optional = true }
 circuit-board = { path = "../examples/fixtures/circuit-board", default-features = false, optional = true }
 pax-film-art = { path = "../pax-film/art", optional = true }
 glass-bricks = { version = "0.39.2", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }

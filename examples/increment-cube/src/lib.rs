@@ -54,8 +54,10 @@ pub struct CubePose {
     pub pitch: f64,
     pub yaw: f64,
     pub bank: f64,
+    pub flank_ink: f64,
     pub visible: Vec<f64>,
     pub outline: Vec<PathElement>,
+    pub flank_outline: Vec<PathElement>,
     pub width: f64,
     pub height: f64,
     pub depth: f64,
@@ -88,7 +90,6 @@ pub struct IncrementCube {
     pub stage_scale: Property<f64>,
     pub pulse: Property<f64>,
     pub lift: Property<f64>,
-    pub visible: Property<bool>,
     pub reduced_motion: Property<bool>,
     pub rotation_x: Property<f64>,
     pub rotation_y: Property<f64>,
@@ -181,13 +182,9 @@ impl IncrementCube {
         self.tick(ctx);
     }
 
-    pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.visible.set_if_neq(event.current.is_in_viewport());
-    }
-
     pub fn tick(&mut self, ctx: &NodeContext) {
         let now = ctx.elapsed_time_millis() as f64;
-        if self.visible.get() {
+        if self.entrance.get() < 1. {
             let hover = if self.reduced_motion.get() {
                 0.
             } else {

@@ -5,6 +5,9 @@ const {chromium, devices} = require('playwright');
 
 const text = (page, value) => page.locator('.native-leaf').filter({hasText: value}).first();
 async function enterGallery(page) {
+    // The rail can already be measurable while the loader still owns touches.
+    await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
+        || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});
     const heading = text(page, /^Meet your Creative Toolkit$/);
     await page.mouse.move(8, 690);
     for (let i = 0; i < 65; i++) {
@@ -118,6 +121,33 @@ test('horizontal input owns the gallery gutter through momentum', async () => {
             assert((after - before) * sign > 220, `native movement: ${before} → ${after}`);
             assert.deepEqual(writes, [], 'no automatic offsets during the wheel burst or its quiet period');
             await page.waitForFunction(({rail, after}) => rail.scrollLeft > after + 3, {rail, after});
+        }
+    } finally { await browser.close(); }
+});
+
+test('gallery wheel travel survives both runway edges and immediate reversals', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        const y = await rail.evaluate(e => e.getBoundingClientRect().top + 7);
+        await page.mouse.move(425, y);
+        const host = await rail.evaluateHandle(e => e.querySelector('[data-role="scroller-canvas-host"]'));
+        const middle = await rail.evaluate(e => (e.scrollWidth - e.clientWidth) / 2);
+        assert(middle > 50000, 'one long wheel burst fits without recentering');
+        for (const sign of [1, -1]) {
+            // Start just outside the guard, then cross it with native input.
+            const x = middle + sign * (middle - 9216);
+            const origin = await host.evaluate(e => Number(e.dataset.contentOriginX));
+            await rail.evaluate((e, x) => { e.scrollLeft = x; }, x);
+            await page.mouse.wheel(sign * 2048, 0);
+            await page.waitForFunction(({rail, middle}) => Math.abs(rail.scrollLeft - middle) < 1,
+                {rail, middle}, {timeout: 5000});
+            await page.mouse.wheel(-sign * 200, 0);
+            await page.waitForFunction(({rail, host, expected}) =>
+                Math.abs(rail.scrollLeft + Number(host.dataset.contentOriginX) - expected) < 1,
+                {rail, host, expected: x + origin + sign * (2048 - 200)}, {timeout: 5000});
         }
     } finally { await browser.close(); }
 });
@@ -317,12 +347,6 @@ for (const [width, renderer, theme, motion] of [
             page.on('pageerror', error => errors.push(error.message));
             await context.route('https://docs.pax.dev/**', route => route.fulfill({body: 'Documentation'}));
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href, {waitUntil: 'domcontentloaded'});
-            // WebGPU accepts scrolling while the offscreen gallery is still mounting.
-            // Enter through the same first-viewport handoff as the Increment Cube.
-            await page.waitForFunction(renderer =>
-                document.querySelector('[data-pax-loading="active"]')
-                || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
-                renderer, {timeout: 120000});
             const rail = await enterGallery(page);
             assert.equal(await page.getByRole('button', {name: /^(Pause|Resume) carousel$/}).count(), 0);
             const railHeight = await rail.evaluate(e => e.clientHeight);

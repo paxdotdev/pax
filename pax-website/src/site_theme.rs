@@ -228,6 +228,17 @@ mod tests {
 
     #[cfg(feature = "app")]
     #[test]
+    fn shared_surface_clock_keeps_thirty_samples_and_a_twelve_second_sweep() {
+        let mut samples = (0..120)
+            .map(|tick| surface_phase(tick * 1000 / 120))
+            .collect::<Vec<_>>();
+        samples.dedup();
+        assert_eq!(samples.len(), 30);
+        assert_eq!(surface_phase(12_000), 12. * WAVE_SPEED);
+    }
+
+    #[cfg(feature = "app")]
+    #[test]
     fn idle_effects_resume_without_replaying_scrolled_time() {
         let mut clock = IdleClock::default();
         clock.hold(100);
@@ -391,6 +402,22 @@ pub(crate) fn idle_paused(ctx: &NodeContext) -> bool {
         .unwrap_or(false)
 }
 
+#[cfg(feature = "app")]
+const WAVE_SPEED: f64 = 1.25;
+
+#[cfg(feature = "app")]
+fn surface_phase(elapsed_ms: u64) -> f64 {
+    (elapsed_ms * 30 / 1000) as f64 * (WAVE_SPEED / 30.)
+}
+
+// The light and the button paint into one navigation tile. Read the same
+// sample so neither invalidates the tile between the other's frames.
+#[cfg(feature = "app")]
+pub(crate) fn surface_millis(ctx: &NodeContext) -> f64 {
+    ctx.with_store(|phase: &mut ButtonSurfacePhase| phase.0.get() * (1000. / WAVE_SPEED))
+        .unwrap_or_else(|_| idle_millis(ctx))
+}
+
 /// Share the OS motion preference and a 30 Hz phase across visible pool-floor buttons. An OS preference change
 /// disconnects the runtime clock so a frozen face can reuse its retained output.
 #[cfg(feature = "app")]
@@ -420,7 +447,7 @@ pub(crate) fn connect_motion(ctx: &NodeContext, scroll_y: &Property<f64>) {
                 phase.replace_with(LocalProperty::computed(
                     move || {
                         let elapsed = clock.elapsed(millis.get());
-                        held + (elapsed.saturating_sub(start) * 30 / 1000) as f64 * (1.25 / 30.)
+                        held + surface_phase(elapsed.saturating_sub(start))
                     },
                     &deps,
                 ));

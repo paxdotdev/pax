@@ -349,6 +349,49 @@ fn disabled_frame_resizes_without_repainting_fixed_children() {
 }
 
 #[test]
+fn animated_frame_clip_reuses_fixed_paint_but_updates_coverage_and_fluid_children() {
+    use pax_runtime::api::math::Point2;
+
+    for nested_layers in [false, true] {
+        let mut f = Fixture::new(2, nested_layers);
+        let ctx = f.engine.runtime_context.clone();
+        let width = f.inner.get_common_properties().borrow().width.clone();
+        let fixed = f.cards[0].clone();
+        let fluid = f.cards[1].clone();
+        for (card, size) in [
+            (&fixed, Size::Pixels(200.into())),
+            (&fluid, Size::Percent(100.into())),
+        ] {
+            let props = card.get_common_properties();
+            props.borrow().width.set(Some(size));
+            props.borrow().height.set(Some(Size::Pixels(32.into())));
+        }
+        width.set(Some(Size::Pixels(240.into())));
+        f.settle();
+        let fixed_revision = ctx.canvas_geometry_for_node(&fixed).local_paint_revision;
+        for px in [168., 218.] {
+            f.clear();
+            let fluid_revision = ctx.canvas_geometry_for_node(&fluid).local_paint_revision;
+            width.set(Some(Size::Pixels(px.into())));
+            f.settle();
+            assert!(ctx.is_canvas_node_dirty(&fixed.id));
+            assert_eq!(
+                ctx.canvas_geometry_for_node(&fixed).local_paint_revision,
+                fixed_revision
+            );
+            let resized = ctx.canvas_geometry_for_node(&fluid);
+            assert_eq!(resized.bounds.0, px);
+            assert_ne!(resized.local_paint_revision, fluid_revision);
+            let hit = ctx
+                .get_elements_beneath_ray(None, Point2::new(184., 12.), false, vec![], false)
+                .iter()
+                .any(|n| n.id == fixed.id);
+            assert_eq!(hit, px > 184.);
+        }
+    }
+}
+
+#[test]
 fn resizing_an_outer_scrollport_preserves_fixed_shelf_drawings() {
     let mut f = Fixture::new(8, true);
     let root_scroll = f.engine.root_expanded_node.as_ref().unwrap().children.get()[0].clone();

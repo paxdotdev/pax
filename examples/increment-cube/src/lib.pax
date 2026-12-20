@@ -1,4 +1,8 @@
-<Group id=stage @viewport_proximity_change=self.visibility>
+// Increment Cube
+// A counter on a floating cube. Click or tap to add one
+// and roll the cube to show the new count.
+
+<Group id=stage>
     <Group id=counter
         @mouse_over=self.hover @mouse_out=self.leave
         @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
@@ -11,15 +15,21 @@
                 <Cuboid width=100% height=100% depth={(self.pose.depth)px} fill=[]>
                     for (face, i) in self.faces {
                         <CuboidFace width=100% height=100% side={face.side} opacity={self.pose.visible[i]}>
-                            if face.side == CuboidSide::Front && self.pose.reveal < 1 {
-                                // Keep the same surface mounted until it turns out of view.
+                            if self.pose.reveal < 1 && (face.side == CuboidSide::Front || face.side == (self.from_top ? CuboidSide::Top : CuboidSide::Right)) {
+                                // The two sides bow outward but meet along a straight ridge.
                                 <Mask width=100% height=100% _raycastable=false>
                                     <Group width=100% height=100%>
-                                        slot()
-                                        <Path class="rim" elements={self.pose.outline}/>
+                                        if face.side == CuboidSide::Front {
+                                            slot()
+                                        } else {
+                                            <Rectangle width=100% height=100% _raycastable=false
+                                                fill={paint: rgb(17, 17, 15), material: {Material::unlit()}, opacity: {self.pose.flank_ink}}/>
+                                        }
+                                        <Path class="rim" elements={face.side == CuboidSide::Front ? self.pose.outline : self.pose.flank_outline}/>
                                         <BrushedSteel class="steel"/>
                                     </Group>
-                                    <Path width=100% height=100% elements={self.pose.outline} fill=WHITE _raycastable=false/>
+                                    <Path width=100% height=100% fill=WHITE _raycastable=false
+                                        elements={face.side == CuboidSide::Front ? self.pose.outline : self.pose.flank_outline}/>
                                 </Mask>
                             } else {
                                 if face.side == CuboidSide::Front {
@@ -62,13 +72,15 @@
     </Group>
 </Group>
 
+// Background
 <Room width=100% height=100% z=-300px dark_mode={self.dark_mode} _raycastable=false/>
 
 @settings {
     @mount: mount
     @tick: tick
     #stage {
-        x: 50%  y: 50%  width: 400px  height: 480px
+        // Track the moving artwork, not the extra headroom reserved for the entrance.
+        x: 50%  y: 50%  width: 400px  height: 400px
         scale: {(100 * self.stage_scale)%}
         layout_role: LayoutRole::Breakout
     }

@@ -201,6 +201,7 @@ function observe({root, fixture, titles}) {
         if (event.isTrusted && delta) wheel[delta > 0 ? 'forward' : 'reverse'].push(performance.now());
     }
     const leaves = root.getElementsByClassName('native-leaf');
+    const galleryHost = gallery && root.querySelector(':scope > .inner-pane > [data-role="scroller-canvas-host"]');
     const limit = () => home ? document.scrollingElement.scrollHeight - innerHeight :
         gallery ? root.scrollWidth - root.clientWidth : root.scrollHeight - root.clientHeight;
     const distance = gallery ? 8200 : limit();
@@ -230,15 +231,14 @@ function observe({root, fixture, titles}) {
     }
     const labels = new Map();
     function galleryCards(box, pos) {
-        // MarqueeCarousel spans three copies with an 8px gap per card.
+        // The native runway is independent of the desktop fixture's card count.
+        const cardWidth = 385, stride = cardWidth + 8;
         // Only score centers clear of the gallery's two 12% edge fades.
-        const stride = limit() / (3 * titles.length);
-        if (!(stride > 8)) { issues.add('invalid gallery stride'); return []; }
         const cards = [];
         for (let k = Math.floor(pos / stride); k * stride < pos + box.width; k++) {
-            const x = k * stride - pos, center = x + (stride - 8) / 2;
+            const x = k * stride - pos, center = x + cardWidth / 2;
             if (center < box.width * 0.12 || center >= box.width * 0.88) continue;
-            const title = titles[k % titles.length];
+            const title = titles[((k % titles.length) + titles.length) % titles.length];
             let node = labels.get(title);
             if (!node?.isConnected || node.textContent.trim() !== title) {
                 node = Array.prototype.find.call(leaves, leaf => leaf.textContent.trim() === title);
@@ -278,7 +278,9 @@ function observe({root, fixture, titles}) {
         }
         return rows;
     }
-    const position = () => home ? scrollY : gallery ? root.scrollLeft : root.scrollTop;
+    // A native recenter transfers distance to the origin without moving the cards.
+    const position = () => home ? scrollY : gallery
+        ? root.scrollLeft + Number(galleryHost.dataset.contentOriginX ?? 0) : root.scrollTop;
     const initialPageY = scrollY;
     function checkPage() {
         if (!home && Math.abs(scrollY - initialPageY) > 2) issues.add('page moved');

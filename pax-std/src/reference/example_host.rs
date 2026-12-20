@@ -107,7 +107,7 @@ pub struct ExampleHost {
     pub _drawer_target_open: Property<bool>,
     // Layout reservation is deliberately independent of animated position.
     pub _preview_reserved_width_px: Property<f64>,
-    // Projected children keep their layout width while the drawer clips their visible area.
+    // The preview and its clip share one width, independent of the moving drawer edge.
     pub _preview_layout_width_px: Property<f64>,
     // Remember arrival for one UI tick before committing the preview reflow.
     pub _drawer_arrived: Property<bool>,
@@ -497,7 +497,10 @@ impl ExampleSourceViewer {
             .replace_with(LocalProperty::computed(
                 // Hidden tabs can contain large generated geometry files. Do
                 // not highlight those merely to open or recolor this panel.
-                move || selected_source_markup(&sources.get(), selected.get(), light.get()),
+                move || {
+                    let (index, light) = (selected.get(), light.get());
+                    sources.read(|files| selected_source_markup(files, index, light))
+                },
                 &deps,
             ));
     }
@@ -949,10 +952,35 @@ mod tests {
                 SourcePalette::for_light_mode(light),
                 &mut markup,
             );
-            assert!(markup.starts_with("value "));
-            assert!(markup.contains(" path<span"));
+            assert!(markup.starts_with("value == other "));
+            assert!(markup.contains(" path::<span"));
             assert!(markup.contains("&lt;é &amp; &gt;"));
             assert!(!markup.contains(&format!("color:{CODE_PROPERTY}\">value</span>")));
+        }
+    }
+
+    #[test]
+    fn punctuation_inherits_the_pre_color_without_changing_strings_or_comments() {
+        let source = ExampleSource {
+            label: "test.rs".into(),
+            language: "rust".into(),
+            code: r#"<>!(){}[] &lt; "**<&>**"; // </pre> & <script>"#.into(),
+        };
+        for light in [false, true] {
+            let palette = SourcePalette::for_light_mode(light);
+            let markup = highlighted_code_markup(&source, light);
+            assert!(markup.contains(&format!(
+                "color:{0};\">&lt;&gt;!(){{}}[] <span style=\"color:{0}\">&amp;</span>lt; ",
+                palette.foreground
+            )));
+            assert!(markup.contains(&format!(
+                "<span style=\"color:{CODE_STRING}\">&quot;**&lt;&amp;&gt;**&quot;</span>; "
+            )));
+            assert!(markup.ends_with(&format!(
+                "<span style=\"color:{}\">// &lt;/pre&gt; &amp; &lt;script&gt;</span>\n</pre>",
+                palette.comment
+            )));
+            assert_eq!(markup.matches("<span").count(), 3);
         }
     }
 
@@ -1215,7 +1243,9 @@ fn highlight_line(line: &str, language: &str, palette: SourcePalette, out: &mut 
             index += len;
             continue;
         }
-        if "{}[]()<>=+-*/.,:;!&|?%@".contains(ch) {
+        // Plain punctuation inherits the pre's foreground. Keep '&' isolated:
+        // Swift decodes entities per run, so merging "&amp;lt;" would yield "<".
+        if ch == '&' {
             push_span(out, palette.foreground, &rest[..ch.len_utf8()]);
             index += ch.len_utf8();
             continue;

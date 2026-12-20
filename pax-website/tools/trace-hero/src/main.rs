@@ -138,9 +138,10 @@ fn paper_ink(
         let space = font.shape_line(" ")?;
         writeln!(
             out,
-            "    Paragraph {{ space: {:?}, ascent: {:?}, line: {:?}, words: &[",
+            "    Paragraph {{ space: {:?}, ascent: {:?}, cap_height: {:?}, line: {:?}, words: &[",
             space.advance,
             space.ascent,
+            space.cap_height,
             space.ascent - space.descent
         )?;
         for word in text.split_whitespace() {

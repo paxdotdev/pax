@@ -2497,9 +2497,35 @@ impl RuntimeContext {
         frames
     }
 
+    fn lighting_scroll_delta(&self, owner: &ExpandedNode) -> [f64; 3] {
+        // The browser moves the root's document-space canvas, so its paint
+        // offset is zero. Window-space lights and the eye still need the
+        // page displacement, already in window axes (excluding pinch pan).
+        if self.get_root_scroller_id() == Some(owner.id.to_u32()) {
+            if let Some(viewport) = self.get_visual_viewport_state() {
+                return [-viewport.page_scroll_x, -viewport.page_scroll_y, 0.];
+            }
+        }
+        // A tilted scroller contributes all three components of its local scroll vector.
+        let (x, y) = self.scroller_presentation_offset(owner);
+        #[cfg(feature = "3d")]
+        {
+            let m = owner.spatial_geometry.get().world_transform().coeffs();
+            [
+                -m[0] * x - m[4] * y,
+                -m[1] * x - m[5] * y,
+                -m[2] * x - m[6] * y,
+            ]
+        }
+        #[cfg(not(feature = "3d"))]
+        {
+            let m = owner.transform_and_bounds.get().transform.m;
+            [-m[0] * x - m[2] * y, -m[1] * x - m[3] * y, 0.0]
+        }
+    }
+
     // Lighting stays in world axes. Subtract the target layer's scroll displacement
     // from lights so retained local geometry needs no replay merely because it scrolls.
-    // A tilted scroller contributes all three components of its local scroll vector.
     fn lighting_layer_scrolls(&self, layer: usize) -> HashMap<usize, [f64; 3]> {
         let mut chain = Vec::new();
         let mut current = layer;
@@ -2511,22 +2537,7 @@ impl RuntimeContext {
             else {
                 break;
             };
-            let (x, y) = self.scroller_presentation_offset(&owner);
-            #[cfg(feature = "3d")]
-            let delta = {
-                let m = owner.spatial_geometry.get().world_transform().coeffs();
-                [
-                    -m[0] * x - m[4] * y,
-                    -m[1] * x - m[5] * y,
-                    -m[2] * x - m[6] * y,
-                ]
-            };
-            #[cfg(not(feature = "3d"))]
-            let delta = {
-                let m = owner.transform_and_bounds.get().transform.m;
-                [-m[0] * x - m[2] * y, -m[1] * x - m[3] * y, 0.0]
-            };
-            chain.push((current, delta));
+            chain.push((current, self.lighting_scroll_delta(&owner)));
             current = owner.occlusion.get().render_layer_id;
         }
         let mut result = HashMap::from([(current, [0.; 3])]);
@@ -5224,6 +5235,55 @@ mod light_scope_tests {
             .lights
             .is_empty());
         assert_eq!(context.canvas_node_light_mask(node.id), 0);
+    }
+
+    #[test]
+    fn delegated_page_scroll_moves_window_lighting_but_not_document_lights() {
+        use TestLightingRole::{Light, Scroller, Surface};
+
+        let leaf = |role| TestLightingNode::new(role, vec![]).as_instance();
+        let host = TestLightingNode::new(Scroller, vec![leaf(Light(2.)), leaf(Surface)]);
+        let (ctx, root) = mount_test_tree(vec![leaf(Light(1.)), host.as_instance()]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|globals| globals.platform = Platform::Web);
+        let host = root.children.get()[1].clone();
+        assert_eq!(ctx.get_layer_scroller_owner(1), Some(host.id));
+        ctx.set_root_scroller_id(Some(host.id.to_u32()));
+        let viewport = VisualViewportState {
+            width: 100.,
+            height: 100.,
+            offset_x: 7.,
+            offset_y: 12.,
+            ..Default::default()
+        };
+        ctx.set_visual_viewport_state(viewport);
+        #[cfg(feature = "3d")]
+        {
+            let mut view = root.presentation_view.get();
+            view.lighting_view = [50., 50., 500., 1.];
+            root.presentation_view
+                .replace_with(LocalProperty::new(view));
+        }
+        let before = ctx.collect_scene_lighting_for_layer(1);
+        ctx.take_scene_lighting_dirty();
+        ctx.set_visual_viewport_state(VisualViewportState {
+            page_scroll_x: 25.,
+            page_scroll_y: 1024.,
+            ..viewport
+        });
+        assert!(ctx.take_scene_lighting_dirty());
+        assert_eq!(ctx.scroller_presentation_offset(&host), (0., 0.));
+        let after = ctx.collect_scene_lighting_for_layer(1);
+        let displacement = |intensity| {
+            let matches = |light: &&SceneLight| light.intensity == intensity;
+            let from = before.lights.iter().find(matches).unwrap().position;
+            let to = after.lights.iter().find(matches).unwrap().position;
+            (to.x - from.x, to.y - from.y)
+        };
+        assert_eq!(displacement(1.), (25., 1024.));
+        assert_eq!(displacement(2.), (0., 0.));
+        #[cfg(feature = "3d")]
+        assert_eq!(ctx.lighting_view_for_layer(1), [75., 1074., 500., 1.]);
     }
 
     #[test]

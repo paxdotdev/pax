@@ -250,14 +250,16 @@ test('detect page leaks between samples and late target motion, then detach the 
 test('a full canvas and stable leaf count can hide missing and misplaced gallery titles', () => {
     const titles = galleryTitles();
     const period = 393 * titles.length;
+    const midpoint = 131072, start = 2 * midpoint - 8200;
+    const host = {dataset: {contentOriginX: String(-period - start)}};
     const box = {left: 0, top: 0, right: 1040, bottom: 543, width: 1040, height: 543};
     const tile = {...box, visibility: 'visible', opacity: '1', dataset: {layerId: '1'}, getBoundingClientRect: () => box};
-    const root = {clientWidth: 1040, offsetWidth: 1040, clientHeight: 543, scrollWidth: 1040 + 3 * period,
-        isConnected: true, scrollLeft: period, getBoundingClientRect: () => box,
+    const root = {clientWidth: 1040, offsetWidth: 1040, clientHeight: 543, scrollWidth: 1040 + 2 * midpoint,
+        isConnected: true, scrollLeft: start, getBoundingClientRect: () => box, querySelector: () => host,
         getElementsByClassName: () => leaves, querySelectorAll: () => [tile]};
     const leaves = titles.map((textContent, i) => ({isConnected: true, textContent,
         visibility: 'visible', opacity: '1', getBoundingClientRect() {
-            const left = period + i * 393 + 20 - root.scrollLeft;
+            const left = -period + i * 393 + 20 - root.scrollLeft - Number(host.dataset.contentOriginX);
             return {left, top: 253, bottom: 288, width: 345, height: 35};
         }}));
     leaves[0].visibility = 'hidden';
@@ -265,13 +267,18 @@ test('a full canvas and stable leaf count can hide missing and misplaced gallery
     leaves[0].visibility = 'visible';
     leaves[2].textContent = 'Recycled';
     move(100);
+    // Recenter mid-sweep while content coordinates are still negative.
+    root.scrollLeft = midpoint;
+    host.dataset.contentOriginX = String(-period + 100 - midpoint);
     leaves[2].textContent = titles[2];
     const position = leaves[3].getBoundingClientRect;
     leaves[3].getBoundingClientRect = leaves[2].getBoundingClientRect;
     move(400);
     leaves[3].getBoundingClientRect = position;
     for (const dx of [400, -400, -400, -100]) move(dx);
-    const result = summarize({...stop(), distance: 900}, 'gallery');
+    const data = stop();
+    assert.deepEqual(Array.from(data.samples, s => s.pos + period), [0, 100, 500, 900, 500, 100, 0]);
+    const result = summarize({...data, distance: 900}, 'gallery');
     assert.ok(result.valid);
     assert.equal(result.first.missingFraction, 0);
     assert.deepEqual(result.first.cards, {initialUnready: 1, observations: 6, unreadyObservations: 2,

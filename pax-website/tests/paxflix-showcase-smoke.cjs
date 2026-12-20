@@ -131,6 +131,9 @@ for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
             const heading = await title.elementHandle();
             const players = await clips.elementHandles();
             const beyond = page.viewportSize().height * 3;
+            // On phones the cube's scrollable editor can still occupy the
+            // top strip. Wheel beside the device heading, not over its code.
+            await page.mouse.move(8, y + 4);
             await page.mouse.wheel(0, beyond);
             await page.waitForFunction(({heading, players}) => (
                 (!heading.isConnected || heading.getBoundingClientRect().bottom < 0)

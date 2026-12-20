@@ -40,11 +40,10 @@
             show_theme_toggle={self.show_theme_toggle} chrome_light_mode={self.chrome_light_mode}/>
     }
     if !(self.inline_source_viewer && self._compact_drawer && (self.drawer_open || self._drawer_progress > 0.001)) {
-        <Frame width={self.inline_source_viewer && !self._compact_drawer ? (100% - (self._drawer_width_px * self._drawer_progress)px) : 100%}
-            height=100% _clip_content={self.inline_source_viewer && !self._compact_drawer && self._drawer_progress > 0}>
-            <Group width={(self._preview_layout_width_px)px} height=100%>
-                slot()
-            </Group>
+        // The opaque drawer covers the preview as it slides. Change the
+        // preview clip and its layout together only after it comes to rest.
+        <Frame width={(self._preview_layout_width_px)px} height=100% _clip_content={self._preview_reserved_width_px > 0}>
+            slot()
         </Frame>
     }
 </Group>

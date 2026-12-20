@@ -10,9 +10,9 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     let uv = pos / extent;
     let light = parameters.light;
     let sheet = mix(vec3<f32>(0.067, 0.067, 0.059), vec3<f32>(0.988, 0.976, 0.949), light);
-    let ink = mix(vec3<f32>(0.988, 0.976, 0.949), vec3<f32>(0.09, 0.09, 0.082), light);
     if parameters.fold == 0.0 {
-        return vec4<f32>(mix(sheet, ink, sample_input0(p).a), 1.0);
+        let ink = sample_input0(p);
+        return vec4<f32>(ink.rgb + sheet * (1. - ink.a), 1.0);
     }
 
     let wave = parameters.fold - 0.46 * (1. - uv.x);
@@ -33,8 +33,8 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     let shift = vec2<f32>(pressure * 4. * sin(6.283185 * phase),
         depth * (0.5 - uv.y) * 32.);
     let print = p + select(shift, shift.yx, vertical);
-    let coverage = sample_input0(print).a * (1. - smoothstep(0.78, 1., parameters.fold));
-    let paper = mix(sheet, ink, coverage);
+    let ink = sample_input0(print) * (1. - smoothstep(0.78, 1., parameters.fold));
+    let paper = ink.rgb + sheet * (1. - ink.a);
     let shade = mix(0.55, 0.95, facet) + 0.14 * ridge - 0.29 * groove;
     let reflection = (0.032 + 0.16 * facet + 0.24 * lip + 0.65 * bow) * ridge * (1. - 0.74 * light);
     let color = paper * mix(1., shade, pressure) + vec3<f32>(reflection * pressure);

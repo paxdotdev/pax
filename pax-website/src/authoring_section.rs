@@ -1,24 +1,38 @@
-use crate::{hero_outlines::paper_ink::Print, pleated_blind::PleatedBlind, SiteTheme};
+use crate::{
+    arcade_button::ArcadeButton, charge_smoke::ChargeSmoke, copy_fade,
+    hero_outlines::paper_ink::Print, pleated_blind::PleatedBlind, HeroSection, SiteTheme,
+};
 use increment_cube::{CubePose, IncrementCube};
 use pax_kit::*;
 
+const HOLD_MS: f64 = 420.;
 const RETURN_MS: f64 = 1375.;
 const IMPACT_MS: f64 = 1040.;
 const HANDOFF_MS: f64 = IMPACT_MS + 310.;
 const CUBE_MS: f64 = 1850.;
-const SWING: f64 = 0.19;
+const COIL_HOLD_MS: f64 = 100.;
+// Half speed, midway through the fully compressed pose before launch.
+const COILED_AT_MS: f64 = HANDOFF_MS + 2. * CUBE_MS * 0.4;
 const DROP: f64 = 0.555;
 const LAND: f64 = 0.73;
-const OPEN_MS: f64 = HANDOFF_MS + CUBE_MS * (1. + (DROP - SWING) + (1. - LAND));
+const OPEN_MS: f64 = HANDOFF_MS + COIL_HOLD_MS + CUBE_MS * (1. + DROP + (1. - LAND));
 const NAV_CLEARANCE: f64 = 82.;
 
-// Stretch the rod's swing through the cube's turn, then the recovery.
-// Blend the speed changes except at floor contact.
+// A short impulse along the fold axis. The plate settles before the pleats start.
+fn tremor(age: f64, compact: bool) -> f64 {
+    let amplitude = if compact { 4. } else { 7. };
+    let t = (age / 0.36).clamp(0., 1.);
+    amplitude * (1. - t).powi(2) * (std::f64::consts::TAU * (3.8 - t) * t).sin()
+}
+
+// Run the rod and turn at a steady half speed so the falling rod never
+// brakes mid-arc. Blend into the cube's full-speed drop, then slow at landing.
 fn cube_progress(ms: f64) -> f64 {
     if ms >= OPEN_MS {
         return 1.;
     }
-    let t = ((ms - HANDOFF_MS) / CUBE_MS).max(0.);
+    let held = (ms - COILED_AT_MS).clamp(0., COIL_HOLD_MS);
+    let t = ((ms - HANDOFF_MS - held) / CUBE_MS).max(0.);
     let ramp = |delta: f64| {
         let radius = 0.055;
         if delta.abs() < radius {
@@ -27,8 +41,7 @@ fn cube_progress(ms: f64) -> f64 {
             delta.max(0.)
         }
     };
-    let extra = DROP - SWING;
-    t - 0.5 * ramp(t - SWING) + 0.5 * ramp(t - DROP - extra) - 0.5 * (t - LAND - extra).max(0.)
+    0.5 * t + 0.5 * ramp(t - 2. * DROP) - 0.5 * (t - LAND - DROP).max(0.)
 }
 
 #[pax]
@@ -53,19 +66,41 @@ pub struct AuthoringSection {
     pub subtitle: Property<f64>,
     pub subtitle_size: Property<f64>,
     pub title_size: Property<f64>,
-    pub ink: Property<Vec<PathElement>>,
+    pub title_width: Property<f64>,
+    pub title_height: Property<f64>,
+    pub subtitle_height: Property<f64>,
+    pub title_ink: Property<Vec<PathElement>>,
+    pub subtitle_ink: Property<Vec<PathElement>>,
+    pub copy_target: Property<f64>,
+    pub copy_playhead: Property<f64>,
+    pub lift_heading: Property<f64>,
+    pub lift_subtitle: Property<f64>,
+    pub button_size: Property<f64>,
+    pub button_y: Property<f64>,
+    pub depression: Property<f64>,
+    pub smoke_age: Property<f64>,
+    pub shake: Property<f64>,
+    pub showing: Property<bool>,
+    pub progress: Property<f64>,
     pub pose: Property<FoldPose>,
+    pub editor: Property<EditorPose>,
+}
+
+#[pax]
+#[derive(PartialEq)]
+pub struct EditorPose {
+    pub intro: bool,
+    pub demo_y: f64,
+    pub source_x: f64,
+    pub source_y: f64,
+    pub sliding: bool,
 }
 
 #[pax]
 #[derive(PartialEq)]
 pub struct FoldPose {
-    pub release: f64,
+    pub editor: EditorPose,
     pub entrance: f64,
-    pub demo_y: f64,
-    pub source_x: f64,
-    pub source_y: f64,
-    pub sliding: bool,
     pub panel_scale: f64,
     pub fold: f64,
     pub pairs: f64,
@@ -79,48 +114,45 @@ struct Sheet {
     top: f64,
     panel: f64,
     source: f64,
-    trigger: f64,
-    reset: f64,
     compact: bool,
 }
 
 impl Sheet {
+    fn compact(width: f64, viewport: f64) -> bool {
+        width < 900. && width < viewport
+    }
+
+    fn available_height(width: f64, viewport: f64) -> f64 {
+        let minimum = if Self::compact(width, viewport) {
+            640.
+        } else {
+            320.
+        };
+        (viewport - NAV_CLEARANCE).max(minimum)
+    }
+
     fn new(width: f64, viewport: f64, bottom: f64, animate: bool) -> Self {
-        let compact = width < 900. && width < viewport;
+        let compact = Self::compact(width, viewport);
         let top = if animate { 0. } else { bottom + 32. };
-        let available = (viewport - NAV_CLEARANCE).max(320.);
-        let mut panel = if compact {
-            (available / 2.).max(320.)
-        } else {
-            available
-        };
+        // In portrait the closed blind spans both the cube and editor rows.
+        let mut stage = Self::available_height(width, viewport);
         if animate {
-            panel = panel.max(bottom + 24.);
+            stage = stage.max(bottom + 24.);
         }
-        let source = if compact {
-            (available / 2.).max(320.)
-        } else {
-            panel
-        };
-        let height = top + panel + if compact { source } else { 0. };
-        // Trigger relative to the floating nav.
-        // Keep the last line readable even if the visitor has zoomed in.
-        let aligned = top - NAV_CLEARANCE;
-        let trigger = (aligned - 0.045 * viewport).max(top + bottom + 20. - viewport);
+        let panel = if compact { stage / 2. } else { stage };
         Self {
             width,
-            height,
+            height: top + stage,
             top,
             panel,
-            source,
-            trigger,
-            reset: trigger - 0.30 * viewport,
+            source: panel,
             compact,
         }
     }
 
-    fn is_open(self, offset: f64, was_open: bool) -> bool {
-        offset >= self.trigger || (was_open && offset > self.reset)
+    fn visible_fraction(self, offset: f64, viewport: f64) -> f64 {
+        let overlap = self.height.min(offset + viewport) - offset.max(0.);
+        (overlap / self.height.min(viewport).max(1.)).clamp(0., 1.)
     }
 
     fn pose(self, release: f64) -> FoldPose {
@@ -144,7 +176,8 @@ impl Sheet {
         // pleats keep accelerating while the editor brakes at the split.
         let run = segment(0., IMPACT_MS);
         let pull = run.powi(4) * (1.8 - 0.8 * run);
-        let distance = (span - 0.64 * stack) * pull;
+        let compressed = 0.82 * stack;
+        let distance = (span - compressed) * pull;
         let drive = distance / travel;
         // Stop at the split. Recoil toward the clipped edge when the
         // pleats hit the wall, keeping the outside of the editor covered.
@@ -157,27 +190,27 @@ impl Sheet {
         };
         let editor = span - travel * push;
 
-        // The entire stack compresses, fans back open and rings down to
-        // exactly the cuboid's starting thickness with zero final velocity.
-        let bounce = segment(IMPACT_MS, HANDOFF_MS);
-        let (sin, cos) = (bounce * 2.3 * std::f64::consts::PI).sin_cos();
+        // Keep the hinge planted. Recover the lost thickness once, braking
+        // to a stop at the exact width of the rod that takes over.
         let folded = if ms < IMPACT_MS {
             span - distance
         } else {
-            stack * (1. + (3.25 * sin - 0.36 * cos) * (1. - bounce).powi(3))
+            stack - (stack - compressed) * (1. - segment(IMPACT_MS, HANDOFF_MS)).powi(3)
         };
         let progress = cube_progress(ms);
-        // Close the gaps once, even as the stack rebounds. Hold the solid
+        // Close the gaps once, even as the stack relaxes. Hold the solid
         // silhouette through the handoff so pleats and grain never overlap.
         let closed = ease(IMPACT_MS - 75., IMPACT_MS);
         let steel = CubePose::compression(progress);
         FoldPose {
-            release,
+            editor: EditorPose {
+                intro: release == 0.,
+                demo_y: self.top,
+                source_x: if self.compact { 0. } else { editor },
+                sliding: ms > 0. && ms < HANDOFF_MS,
+                source_y: if self.compact { editor } else { 0. },
+            },
             entrance: 1. - progress,
-            demo_y: self.top,
-            source_x: if self.compact { 0. } else { editor },
-            sliding: ms > 0. && ms < HANDOFF_MS,
-            source_y: if self.compact { editor } else { 0. },
             panel_scale: folded / span.max(1.),
             fold: ease(0., IMPACT_MS),
             pairs: (span / 108.).round().clamp(7., 20.),
@@ -187,7 +220,81 @@ impl Sheet {
 }
 
 impl AuthoringSection {
+    // Only the native button can qualify a click, tap or keyboard activation.
+    // Until then the cap is the only thing that moves.
+    pub fn show_example(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
+        if !self.animate.get() || self.showing.get() || !self.editor.get().intro {
+            return;
+        }
+        self.showing.set(true);
+        // Dust and tremor share a clock, independent of the reversible fold.
+        self.smoke_age
+            .local()
+            .ease_to(2., Duration::Seconds(2.into()), EasingCurve::Linear);
+        let progress = self.progress.local();
+        progress.ease_to(
+            0.,
+            Duration::Milliseconds(HOLD_MS.into()),
+            EasingCurve::Linear,
+        );
+        progress.ease_to_later(
+            1.,
+            Duration::Milliseconds(OPEN_MS.into()),
+            EasingCurve::Linear,
+        );
+    }
+
+    fn depress(&self) {
+        self.depression.local().ease_to(
+            1.,
+            Duration::Milliseconds(76.into()),
+            EasingCurve::OutQuad,
+        );
+    }
+
+    fn spring_back(&self) {
+        // Even a tap shorter than one frame should visibly bottom out.
+        self.depression.local().ease_to_later(
+            0.,
+            Duration::Milliseconds(162.into()),
+            EasingCurve::OutBack,
+        );
+    }
+
+    pub fn press(&mut self, _: &NodeContext, event: Event<MouseDown>) {
+        if event.mouse.button == MouseButton::Left {
+            self.depress();
+        }
+    }
+
+    pub fn release(&mut self, _: &NodeContext, event: Event<MouseUp>) {
+        if event.mouse.button == MouseButton::Left {
+            self.spring_back();
+        }
+    }
+
+    pub fn cancel(&mut self, _: &NodeContext, _: Event<MouseCancel>) {
+        self.spring_back();
+    }
+
+    pub fn touch_start(&mut self, _: &NodeContext, _: Event<TouchStart>) {
+        self.depress();
+    }
+
+    pub fn touch_end(&mut self, _: &NodeContext, _: Event<TouchEnd>) {
+        self.spring_back();
+    }
+
+    pub fn touch_cancel(&mut self, _: &NodeContext, _: Event<TouchCancel>) {
+        self.spring_back();
+    }
+
+    pub fn copy_visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        self.copy_target.set_if_neq(copy_fade::target(ctx, event));
+    }
+
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
+        copy_fade::bind(ctx, &self.copy_target, &self.copy_playhead);
         if let Ok(reduced) =
             ctx.with_store(|motion: &mut crate::site_theme::ReducedMotion| motion.0.clone())
         {
@@ -201,6 +308,14 @@ impl AuthoringSection {
         let deps = [viewport.untyped(), gpu.untyped(), reduced.untyped()];
         let animate = self.animate.local();
         let compact = self.compact.local();
+        let age = self.smoke_age.local();
+        let portrait = compact.clone();
+        let shake_deps = [age.untyped(), portrait.untyped()];
+        self.shake.replace_with(LocalProperty::computed_with_cutoff(
+            move || tremor(age.get(), portrait.get()),
+            &shake_deps,
+            PartialEq::eq,
+        ));
         let content_height = self.content_height.local();
         let sheet_height = self.sheet_height.local();
         let panel_height = self.panel_height.local();
@@ -210,13 +325,20 @@ impl AuthoringSection {
         let subtitle = self.subtitle.local();
         let subtitle_size = self.subtitle_size.local();
         let title_size = self.title_size.local();
-        let ink = self.ink.local();
+        let title_width = self.title_width.local();
+        let title_height = self.title_height.local();
+        let subtitle_height = self.subtitle_height.local();
+        let title_ink = self.title_ink.local();
+        let subtitle_ink = self.subtitle_ink.local();
+        let button_size = self.button_size.local();
+        let button_y = self.button_y.local();
         let printed_bottom = LocalProperty::new(0.);
         let bottom = printed_bottom.clone();
         let arrange = move || {
             let view = viewport.get();
             let enabled = gpu.get() && !reduced.get();
-            let print = Print::layout(view.width, view.height, enabled);
+            let stage = Sheet::available_height(view.width, view.height);
+            let print = Print::layout(view.width, stage, enabled);
             let sheet = Sheet::new(view.width, view.height, print.bottom, enabled);
             bottom.set_if_neq(print.bottom);
             compact.set_if_neq(sheet.compact);
@@ -234,7 +356,13 @@ impl AuthoringSection {
             subtitle.set_if_neq(print.subtitle);
             subtitle_size.set_if_neq(print.subtitle_size);
             title_size.set_if_neq(print.title_size);
-            ink.set(print.ink);
+            title_width.set_if_neq(print.title_width);
+            title_height.set_if_neq(print.title_height);
+            subtitle_height.set_if_neq(print.subtitle_height);
+            title_ink.set(print.title_ink);
+            subtitle_ink.set(print.subtitle_ink);
+            button_size.set_if_neq(print.button_size);
+            button_y.set_if_neq(print.button_y);
         };
         arrange();
         ctx.subscribe(&deps, arrange);
@@ -248,32 +376,42 @@ impl AuthoringSection {
             animate.untyped(),
             printed_bottom.untyped(),
         ];
-        let release = LocalProperty::new(0.0_f64);
+        let release = self.progress.local();
         let clock = release.clone();
         let layout = viewport.clone();
         let bottom = printed_bottom.clone();
         let scroll = offset.clone();
         let enabled = animate.clone();
-        let open = std::cell::Cell::new(false);
+        let showing = self.showing.local();
+        let depression = self.depression.local();
+        let smoke_age = self.smoke_age.local();
+        let was_active = std::cell::Cell::new(false);
         let update = move || {
             let view = layout.get();
             let active = enabled.get();
             let sheet = Sheet::new(view.width, view.height, bottom.get(), active);
-            let y = scroll.get();
-            let next = !active || sheet.is_open(y, open.get());
-            let changed = open.replace(next) != next;
-            let target = if next { 1. } else { 0. };
-            if !active || y >= sheet.height || y <= -view.height {
-                if changed || clock.get() != target {
+            let visible = sheet.visible_fraction(scroll.get(), view.height);
+            let changed_mode = was_active.replace(active) != active;
+            if !active || changed_mode || visible == 0. {
+                let target = if active { 0. } else { 1. };
+                if showing.get() || clock.get() != target {
                     clock.cancel_transitions();
                     clock.set_if_neq(target);
+                    showing.set_if_neq(false);
                 }
-            } else if changed {
-                let ms = if next { OPEN_MS } else { RETURN_MS };
-                clock.cancel_transitions();
+                depression.cancel_transitions();
+                depression.set_if_neq(0.);
+                smoke_age.cancel_transitions();
+                smoke_age.set_if_neq(0.);
+            } else if visible <= 0.2 && showing.get() {
+                // Reverse from the current pose on either exit. Re-entering
+                // the viewport never opens the example on the reader's behalf.
+                showing.set(false);
+                smoke_age.cancel_transitions();
+                smoke_age.set_if_neq(0.);
                 clock.ease_to(
-                    target,
-                    Duration::Milliseconds((ms * (target - clock.get()).abs()).max(1.).into()),
+                    0.,
+                    Duration::Milliseconds((RETURN_MS * clock.get()).max(1.).into()),
                     EasingCurve::Linear,
                 );
             }
@@ -296,6 +434,15 @@ impl AuthoringSection {
             &deps,
             PartialEq::eq,
         ));
+        // Once the editor lands, only the cube should invalidate paint.
+        let pose = self.pose.local();
+        let deps = [pose.untyped()];
+        self.editor
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || pose.get().editor,
+                &deps,
+                PartialEq::eq,
+            ));
     }
 }
 
@@ -304,9 +451,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_single_scroll_threshold_runs_the_whole_transition_in_place() {
+    fn tremor_settles_before_the_fold_on_both_axes() {
+        for compact in [false, true] {
+            assert_eq!(tremor(0., compact), 0.);
+            assert!(tremor(0.024, compact) > 3.);
+            assert!(tremor(0.077, compact) < -2.);
+            assert_eq!(tremor(HOLD_MS / 1000., compact), 0.);
+            assert_eq!(tremor(2., compact), 0.);
+        }
+    }
+
+    #[test]
+    fn the_example_opens_in_place_on_both_axes() {
         for (w, h) in [(1280., 760.), (1800., 1000.), (390., 844.), (720., 360.)] {
-            let print = Print::layout(w, h, true);
+            let print = Print::layout(w, Sheet::available_height(w, h), true);
             let sheet = Sheet::new(w, h, print.bottom, true);
             let stage = if sheet.compact {
                 sheet.panel + sheet.source
@@ -316,24 +474,25 @@ mod tests {
             assert_eq!(sheet.top + stage, sheet.height);
             if w >= 900. {
                 assert_eq!(sheet.height - sheet.top + NAV_CLEARANCE, h);
-                assert_eq!(sheet.top - sheet.trigger, NAV_CLEARANCE + 0.045 * h);
             }
-            assert!(sheet.panel >= print.bottom);
-            assert!(sheet.top + print.bottom - sheet.trigger <= h - 19.);
-            assert!(sheet.is_open(sheet.trigger, false));
-            assert!(sheet.is_open(sheet.trigger - 0.2 * h, true));
-            assert!(!sheet.is_open(sheet.trigger - 0.2 * h, false));
-            assert!(!sheet.is_open(sheet.reset, true));
+            assert!(stage >= print.bottom);
+            assert_eq!(sheet.visible_fraction(0., h), 1.);
+            assert_eq!(sheet.visible_fraction(-h, h), 0.);
+            assert_eq!(sheet.visible_fraction(stage, h), 0.);
+            let sliver = 0.15 * stage.min(h);
+            for offset in [sliver - h, stage - sliver] {
+                assert!((sheet.visible_fraction(offset, h) - 0.15).abs() < 1e-6);
+            }
             let at = |ms| sheet.pose(ms / OPEN_MS);
             let before = at(0.);
             let end = at(OPEN_MS);
-            assert_eq!(before.demo_y, 0.);
-            assert_eq!(before.demo_y, end.demo_y);
+            assert_eq!(before.editor.demo_y, 0.);
+            assert_eq!(before.editor.demo_y, end.editor.demo_y);
             let axis = |pose: FoldPose| {
                 if sheet.compact {
-                    pose.source_y
+                    pose.editor.source_y
                 } else {
-                    pose.source_x
+                    pose.editor.source_x
                 }
             };
             let extent = if sheet.compact {
@@ -359,8 +518,13 @@ mod tests {
             assert!(axis(at(IMPACT_MS)) > split);
             let stage_width = if sheet.compact { w } else { w / 2. };
             let stack = IncrementCube::folded_width(stage_width);
-            assert!(length(IMPACT_MS) < stack);
-            assert!(length(IMPACT_MS + 60.) > 2. * stack);
+            let mut previous = length(IMPACT_MS);
+            assert!(previous > 0.8 * stack && previous < stack);
+            for ms in IMPACT_MS as u32 + 1..=HANDOFF_MS as u32 {
+                let width = length(ms as f64);
+                assert!(width >= previous && width <= stack + 1e-6);
+                previous = width;
+            }
             assert_eq!(axis(at(HANDOFF_MS)), split);
             assert!((length(HANDOFF_MS) - stack).abs() < 1e-6);
             assert_eq!(at(HANDOFF_MS).entrance, 1.);
@@ -372,7 +536,8 @@ mod tests {
                 assert_eq!(pose.fold, 1.);
                 assert_eq!(pose.bar_opacity, 1.);
             }
-            // The dark fill recedes in lockstep with the rod's length.
+            // Fitting the rod to the floor does not expose steel. The dark
+            // fill recedes with the shortening that happens on the rebound.
             let length = |pose: &FoldPose| {
                 let cube = CubePose::sample(
                     1. - pose.entrance,
@@ -387,11 +552,12 @@ mod tests {
                     cube.height
                 }
             };
-            let full = length(&at(HANDOFF_MS));
-            let crouch = at(HANDOFF_MS + 960.);
+            let full = stage_width.min(sheet.panel);
+            assert_eq!(at(HANDOFF_MS + 1020.).bar_opacity, 1.);
+            let crouch = at(HANDOFF_MS + 1450.);
             let short = length(&crouch);
             assert_eq!(crouch.bar_opacity, 0.);
-            for ms in [500., 675., 900.] {
+            for ms in [1100., 1250., 1400.] {
                 let pose = at(HANDOFF_MS + ms);
                 let remaining = (length(&pose) - short) / (full - short);
                 assert!(0. < remaining && remaining < 1.);
@@ -399,8 +565,12 @@ mod tests {
             }
             assert_eq!(at(0.).pairs, at(HANDOFF_MS + 500.).pairs);
             assert_eq!(end.entrance, 0.);
-            assert_eq!(end.source_x, w - stage_width);
-            assert_eq!(end.source_y, if sheet.compact { sheet.panel } else { 0. });
+            assert!(at(HANDOFF_MS + 1.).editor == end.editor);
+            assert_eq!(end.editor.source_x, w - stage_width);
+            assert_eq!(
+                end.editor.source_y,
+                if sheet.compact { sheet.panel } else { 0. }
+            );
         }
     }
 
@@ -408,26 +578,37 @@ mod tests {
     fn half_speed_swing_turn_and_recovery_keep_the_drop_at_full_speed() {
         let rate = |ms| (cube_progress(ms + 1.) - cube_progress(ms)) * CUBE_MS;
         let check = |ms, speed: f64| assert!((rate(ms) - speed).abs() < 1e-8);
-        check(HANDOFF_MS + 200., 1.);
+        check(HANDOFF_MS + 200., 0.5);
         check(HANDOFF_MS + 600., 0.5);
         check(HANDOFF_MS + 1200., 0.5);
-        check(HANDOFF_MS + 1850., 1.);
+        assert_eq!(CubePose::compression(cube_progress(COILED_AT_MS)), 1.);
+        check(COILED_AT_MS - 1., 0.5);
+        check(COILED_AT_MS + COIL_HOLD_MS, 0.5);
+        check(HANDOFF_MS + COIL_HOLD_MS + 2200., 1.);
         check(OPEN_MS - 500., 0.5);
         for ms in HANDOFF_MS as u32..OPEN_MS as u32 {
-            assert!(cube_progress(ms as f64 + 1.) > cube_progress(ms as f64));
+            let ms = ms as f64;
+            if (COILED_AT_MS..COILED_AT_MS + COIL_HOLD_MS).contains(&ms) {
+                check(ms, 0.);
+            } else {
+                assert!(cube_progress(ms + 1.) > cube_progress(ms));
+            }
         }
         assert_eq!(cube_progress(OPEN_MS), 1.);
     }
 
     #[test]
     fn without_motion_the_copy_precedes_the_working_demo() {
-        let print = Print::layout(390., 844., false);
-        assert!(print.ink.is_empty());
+        let print = Print::layout(390., Sheet::available_height(390., 844.), false);
+        assert!(print.title_ink.is_empty() && print.subtitle_ink.is_empty());
         let sheet = Sheet::new(390., 844., print.bottom, false);
         let pose = sheet.pose(1.);
         assert_eq!(pose.entrance, 0.);
-        assert!(pose.demo_y > print.bottom);
-        assert_eq!(pose.demo_y + sheet.panel + sheet.source, sheet.height);
+        assert!(pose.editor.demo_y > print.bottom);
+        assert_eq!(
+            pose.editor.demo_y + sheet.panel + sheet.source,
+            sheet.height
+        );
     }
 
     #[test]
@@ -447,9 +628,11 @@ mod tests {
 
         let section = include_str!("authoring_section.pax");
         assert!(!section.contains("<Overlay"));
-        // A child scroll surface would composite the room over the
-        // folding panel, even while the cube itself has zero scale.
-        assert!(!section.contains("<Scroller"));
+        // Only the dust needs its own foreground surface. A scroll surface
+        // around the room would composite it over the folding panel.
+        let (foreground, stage) = section.split_once("<Frame id=cube_stage").unwrap();
+        assert!(foreground.contains("<Scroller id=charge_strip"));
+        assert!(!stage.contains("<Scroller"));
         assert!(!section.contains("<HeroCurtain"));
         assert!(!section.contains("<Impressionist"));
         assert!(!section.contains("<WetPane"));

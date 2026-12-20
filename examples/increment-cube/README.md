@@ -59,18 +59,29 @@ entrance pose.
 The standalone demo starts ready to click, tilted slightly to show the top
 and side behind the tag. A host can scrub the entrance by
 setting `entrance` from `1` (hidden) down to `0` (the default). For example,
-the website binds `entrance={self.pose.entrance}` to the last 3.02 seconds of
-its concertina animation. The cuboid starts as a tall stack at the left
-edge of the room. It pivots slowly around its lower corner, accelerates,
-then shortens and bows near the hinge. After a brief pause it springs
-straight and leaps into the shape of a cube. Its turn carries just past the resting
-angle and eases back once as it lands, squashes and floats up. With `from_top=true` it
-instead starts as a horizontal bar hinged at the top left. Use
+the website binds `entrance={self.pose.entrance}` to the last 3.38 seconds of
+its concertina animation. The rigid, dark bar makes a quarter turn around
+its long axis as it falls, shortening only enough to fit the room.
+By default it swings clockwise from the left wall onto the floor. The right
+end takes the weight as the left end rises, and the bar coils and springs
+up and to the left. With `from_top=true` the horizontal bar rolls around
+its local X axis and swings down the left wall from the ceiling. Its far
+end strikes the floor at bottom left, where it crouches and springs up
+and to the right.
+
+The bar tips slowly at first, covering more than a quarter of its arc in
+the last tenth of the fall. It squashes briefly against the floor.
+The free end kicks up, slows almost to a stop, then tucks into a crouch.
+The bar rolls an eighth turn back and holds that angle through the crouch.
+After a brief hold, the leap unwinds the roll as the bow travels from the
+planted end to the tip. The tip stays full until the bar squares up and
+turns into a cube. The cube turns just past
+its resting angle and eases back once as it lands, squashes and floats up. Use
 `IncrementCube::folded_width(room_width)` to match the starting width
 in pixels (the bar's thickness for a top entrance). On GPU, children of
-`IncrementCube` decorate the front face. The website keeps this face dark
-through the initial pivot, then fades the fill to reveal steel as the rod
-shortens. It sets the fill opacity to `1. - CubePose::compression(progress)`,
+`IncrementCube` decorate the front face. The website keeps the bar dark
+through the strike, then fades the fill to reveal steel as the rod gathers
+on the rebound. It sets the fill opacity to `1. - CubePose::compression(progress)`,
 where `progress` is `1. - entrance`.
 
 A damped pendulum approximation swings the tag around the string attachment and limits its pitch

@@ -226,7 +226,9 @@ The `.hero_sweep` settings bind the same artwork-space position and brightness
 to both components. The curtain maps that position onto its own width and height,
 while the logo uses it directly for its `Radiance` projection. The GPU cloth pass
 runs at half resolution and samples its declared solid color. Its clock pauses
-offscreen and resumes from the held pose. CPU rendering uses the plain cloth color.
+when less than 20% of the curtain's viewable height remains and resumes from
+the held pose at 25%. This keeps the faded hem from repainting the page while
+the cube animates. CPU rendering uses the plain cloth color.
 Only the curtain’s bottom edge fades; the hero copy and controls sit above it.
 
 The language introduction and Increment Cube share the page theme and gutters.
@@ -306,14 +308,15 @@ light and dark faces in light mode.
 In dark mode the View Source tabs use a pool surface at density 1.70.
 In light mode they use a solid fill. Both themes leave the rim disabled.
 
-The website supplies the pointer light and one shared 30 Hz wave clock.
+The website supplies the pointer light and one shared 30 Hz clock for
+the waves and the sticky logo's 12-second light sweep.
 During page scrolling or a manual swipe through the feature gallery,
 the water faces, sticky
 logo light, animated gallery studies, acrostic's idle light and footer
 curtain hold their current phase. They resume from that phase 150 ms
 after motion stops. This leaves drawing time for arriving tiles.
 The gallery's automatic movement does not pause them.
-Reduced motion freezes the waves while the pointer light can still move.
+Reduced motion freezes the waves and sticky logo light while the pointer light can still move.
 Each water face uses one half-resolution
 GPU pass. The projected rectangle or path
 supplies the shape, with labels and hit targets above it. The Get Started
@@ -500,9 +503,12 @@ On web, the host integrates that velocity at browser refresh time, preserving
 fractional progress even when the browser reports whole pixels. Horizontal
 wheel input or a touch anywhere on the rail, including a gutter, takes
 priority. The host reports manual ownership alongside the measured offset
-so the gallery can defer recentering. After release and 600ms without
-further input or momentum, the host resumes from the actual offset if the
-request is still nonzero. Other targets use the `@pre_render` fallback.
+so the gallery can defer recentering. The Web rail starts with 131,072 CSS px
+of native travel on either side, independent of card count. After release
+and 600ms without further input or momentum, it recenters if at least half
+that travel has been used. Only the last 8,192px at either end force a reset
+during a gesture, which can interrupt native momentum. Automatic motion
+resumes if the request is still nonzero. Other targets use the `@pre_render` fallback.
 The internal `ScrollerHost` origin and velocity integration is web-only, not a public
 cross-platform infinite-scroller API. Resize and authored content changes remain
 real layout changes and may require repainting.
@@ -712,6 +718,8 @@ example in the same tab.
 On desktop, device centers are half a stage width apart. On mobile they
 are 82% of the stage width apart so a folding laptop clears the next
 device without shrinking the featured screen or changing the cadence.
+The ring mounts at most three enclosures on desktop and two on mobile.
+The incoming hardware mounts just beyond the edge before it comes into view.
 The [hardware](src/showcase_device.pax) uses beveled path extrusions on
 WebGPU and flat silhouettes on CPU. The laptop decks hinge independently
 of the displays. Each screen shares its enclosure's three-axis rotation
@@ -1344,6 +1352,9 @@ Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).
 Both the Solarized code palette and the source chrome follow the page. Other
 ExampleHost consumers still default to light code, dark chrome and a visible switch.
 Source selections and open states remain independent. Syntax accent colors stay consistent across modes.
+On desktop the opaque drawer slides over a stationary preview. The preview
+and its clip resize together once the drawer lands, and return to full width
+before it slides closed.
 The bold title takes one tab width in a 48px horizontally scrollable strip with the source files.
 Hover or tap a clipped label to read through to the end; leave or tap again
 to rewind. The fixed expand button opens the source over the page. Closing
@@ -1382,15 +1393,32 @@ the source sits below the cube. The whole section travels with the page.
 With reduced motion or CPU rendering the introduction precedes the
 already-open demo.
 
-[AuthoringSection](src/authoring_section.rs) starts a 4.07-second animation
-when the section is nearly aligned with the viewport and the last line
-is visible. The ridges catch the light before the editor accelerates and drives
+[AuthoringSection](src/authoring_section.rs) stays on the introduction until
+the visitor activates the red button. Pressing only lowers the cap. Releasing
+on the button or activating it from the keyboard jolts the printed panel
+along the fold axis for 360 ms (sideways on desktop, up and down in portrait)
+and vents
+[dust](src/charge_smoke.wgsl) from five fixed points along the right edge
+(the bottom edge in portrait). A narrow foreground Scroller lets the plumes
+drift over the native source text. It leaves when the panel accepts input.
+The dust has a 420 ms head start
+before the 4.83-second fold and turn. A cancelled press or swipe lets the
+cap spring back without starting any of these effects.
+The transparent native button provides the accessible name **Press the red button**
+and handles activation, including keyboard input.
+The [painted button](src/arcade_button.wgsl) uses the global pointer light
+on its dished face and rounded lip. Its red bezel, cap and reflections
+fold with the headings, outside the cube's local lighting scope.
+
+The ridges catch the light before the editor accelerates and drives
 the pleats into the left wall. In a narrow portrait layout the editor rises
 from below, gathering the panel into a bar that swings down from the
-ceiling. The editor settles after 1,350 ms; the cube finishes
-its entrance independently. The [shader](src/pleated_blind.wgsl) folds the ink
+ceiling. After 1,350 ms of folding the editor and its clip stop moving.
+The [shader](src/pleated_blind.wgsl) folds the ink
 and paper together. The cube and scrollable source are outside the shader.
-The native headings use transparent ink over the print at rest.
+The heading and subtitle use the site's staggered proximity fade. Their
+selectable text and printed outlines share a pivot for each block. The
+red button stays at full size and opacity as the copy comes into view.
 The editor stops at the split and rebounds toward the clipped edge, keeping
 its outer edge covered. The room extends under the editor throughout its
 entrance, with charcoal walls in dark mode and ivory in light mode. Edit
@@ -1399,14 +1427,25 @@ the two headings in [the template](src/authoring_section.pax) and
 
 The cube is the [Increment Cube example](../examples/increment-cube).
 During the last 75 ms of compression, the pleats close into a solid dark
-bar. At impact the fold shader stops. The bar stays dark through the rebound
-and the start of the pivot, then the fill on the cuboid's front face fades
-to reveal brushed steel. The two patterns never overlap.
+bar. At impact the fold shader stops. The bar compresses to 82% of its
+resting thickness, then grows back once against the wall. Still dark and
+rigid, it rolls a quarter turn around its long axis as it accelerates
+into impact over just under a second. On desktop
+it swings clockwise onto the floor. The right end takes the weight, the
+left end rises, and the bar coils and springs up to the left. In portrait
+the bar swings down the left wall, plants its far end at bottom left and
+springs up to the right. In both layouts the bar rolls an eighth turn back
+after impact and holds that angle as it crouches and turns to brushed steel.
+The free end kicks up and hangs briefly before the bar pulls into a
+crouch. After about 220 ms at full compression it leaps, throwing the bulge
+from the planted end to the tip. The sides stay bowed until the turn into the cube.
 The turn and recovery play at half speed around a full-speed drop. The desktop
 turn holds its overshoot briefly, then unwinds once through landing. The cube
 squashes on landing and floats up again. The motion continues even if scrolling stops.
-Scrolling back up by 30% of the viewport past the initial trigger reverses
-the transition from its current pose. Click or tap the settled cube to roll it.
+Leaving the section in either direction reverses the transition from its
+current pose when only 20% remains visible. Once fully offscreen, the section
+resets immediately so the button is ready on return. Click or tap the settled
+cube to roll it.
 The viewer shows the actual example source, shares the site's Solarized
 theme and keeps the selected file when expanded. Scroll over the source
 to read it or over the cube to move through the page.

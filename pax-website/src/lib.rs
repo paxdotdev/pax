@@ -22,6 +22,8 @@ use pax_kit::*;
 #[cfg(feature = "app")]
 pub mod acrostic;
 #[cfg(feature = "app")]
+pub mod arcade_button;
+#[cfg(feature = "app")]
 pub mod art_study;
 #[cfg(feature = "app")]
 mod ai_prompt;
@@ -35,6 +37,8 @@ pub mod book_spread;
 pub mod brand_mark;
 #[cfg(feature = "app")]
 pub mod calculator_preview;
+#[cfg(feature = "app")]
+pub mod charge_smoke;
 #[cfg(feature = "app")]
 pub mod pleated_blind;
 // Parked experiment: retained with tests, but not mounted or wired into the site.

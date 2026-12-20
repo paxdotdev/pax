@@ -19,8 +19,15 @@ impl HeroCurtain {
         self.phase.set(Sateen::INITIAL_PHASE);
     }
 
-    pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.visible.set_if_neq(event.current.is_in_viewport());
+    pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        let sample = event.current;
+        let visible = sample.viewport_intersection.map_or(0., |r| r.height());
+        let available = sample.bounds.height().min(ctx.viewport.get().height);
+        // Hold the cloth when only the faded hem remains behind the nav.
+        // A small hysteresis keeps the clock mounted across scroll jitter.
+        let threshold = if self.visible.get() { 0.20 } else { 0.25 };
+        self.visible
+            .set_if_neq(available > 0. && visible >= available * threshold);
     }
 
     pub fn reset_clock(&mut self, ctx: &NodeContext) {

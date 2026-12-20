@@ -11,7 +11,7 @@
             <Text opacity={1.0 - self.lift_intro} transform={HeroSection::lift(self.lift_intro, 10.0)}
                 class="editorial_lead" width=100%>Pax is free and open source.</Text>
             <Text opacity={1.0 - self.lift_mission} transform={HeroSection::lift(self.lift_mission, 10.0)}
-                class="editorial_lead" x=50% width={self.compact || self.panel_width < 464 ? 100% : 400px}>The goal of the project is to elevate user interfaces as a medium for art.</Text>
+                class="editorial_lead" x=50% width={self.compact || self.panel_width < 480 ? 100% : 416px}>The goal of the project is to elevate the user interface as a medium for art.</Text>
             <Text opacity={1.0 - self.lift_link} transform={HeroSection::lift(self.lift_link, 10.0)}
                 class="editorial_body" width=100% markdown=true>[Check out Pax on GitHub 💌](https://github.com/paxdotdev/pax)</Text>
         </Stacker>

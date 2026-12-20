@@ -20,7 +20,11 @@ enum ClipSurface {
     Layer(usize),
 }
 
-fn mark_canvas_descendants_dirty(expanded_node: &ExpandedNode, context: &Rc<RuntimeContext>) {
+fn mark_canvas_descendants_dirty(
+    expanded_node: &ExpandedNode,
+    context: &Rc<RuntimeContext>,
+    resize_only: bool,
+) {
     for child in expanded_node.presentation_children(context).iter() {
         // This Frame clips its own canvas layer. A nested native scroll surface
         // owns its clipping/exposure and must not have its contents re-recorded.
@@ -32,10 +36,14 @@ fn mark_canvas_descendants_dirty(expanded_node: &ExpandedNode, context: &Rc<Runt
             continue;
         }
         if borrow!(child.instance_node).base().flags().layer == Layer::Canvas {
-            context.mark_canvas_node_dirty(child.id);
+            if resize_only {
+                context.mark_canvas_node_clip_dirty(child);
+            } else {
+                context.mark_canvas_node_dirty(child.id);
+            }
             context.set_canvas_dirty(child.occlusion.get().render_layer_id);
         }
-        mark_canvas_descendants_dirty(child, context);
+        mark_canvas_descendants_dirty(child, context, resize_only);
     }
 }
 
@@ -443,22 +451,32 @@ impl InstanceNode for FrameInstance {
                             });
                         // A disabled clip has no shape. Children that depend on the
                         // Frame's dimensions still observe their own layout changes.
-                        let canvas_clip = (
+                        let clip_context = (
                             transform,
-                            clips.then_some((size, clamped_radius)),
+                            clips.then_some(clamped_radius),
                             expanded_node.computed_opacity.get(),
                             surface,
                             expanded_node.parent_frame.get(),
                         );
-                        let canvas_changed =
-                            last_canvas_clip.borrow().as_ref() != Some(&canvas_clip);
+                        let canvas_clip = (clip_context, clips.then_some(size));
+                        // Resizing just the aperture needs fresh coverage but not fresh
+                        // local paint. Resized children invalidate their own bounds.
+                        let previous = last_canvas_clip.borrow();
+                        let canvas_changed = previous.as_ref() != Some(&canvas_clip);
+                        let resize_only = canvas_changed
+                            && previous.as_ref().is_some_and(|old| old.0 == canvas_clip.0);
+                        drop(previous);
                         *last_canvas_clip.borrow_mut() = Some(canvas_clip);
                         if canvas_changed
                             || (native_canvas_changed
                                 && local_clip_transform.is_none()
                                 && !expanded_node.has_surface_local_canvas_placement())
                         {
-                            mark_canvas_descendants_dirty(&expanded_node, &cloned_context);
+                            mark_canvas_descendants_dirty(
+                                &expanded_node,
+                                &cloned_context,
+                                resize_only,
+                            );
                         }
                     });
                 },

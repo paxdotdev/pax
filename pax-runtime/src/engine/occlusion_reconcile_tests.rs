@@ -17,6 +17,7 @@ enum Kind {
     HitTarget,
     Group,
     ResponsiveGroup,
+    ResponsiveClip,
     Aperture,
     Clip,
     Scroller,
@@ -124,9 +125,11 @@ impl InstanceNode for Probe {
             .then(|| Rect::new(0., 0., 40., 40.).to_path(0.1))
     }
     fn resolve_local_clip_path(&self, node: &ExpandedNode) -> Option<BezPath> {
-        if matches!(self.kind, Kind::Aperture) {
+        if matches!(self.kind, Kind::Aperture | Kind::ResponsiveClip) {
             let (w, h) = node.layout_bounds.get();
-            return Some(Rect::new(0., 0., w, h).to_path(0.1));
+            return self
+                .clips_content(node)
+                .then(|| Rect::new(0., 0., w, h).to_path(0.1));
         }
         (self.retained && matches!(self.kind, Kind::Clip | Kind::Scroller)).then(|| {
             let (w, h) = if matches!(self.kind, Kind::Scroller) {
@@ -154,8 +157,9 @@ impl InstanceNode for Probe {
     fn materializes_native_surface_before_children(&self, _: &ExpandedNode) -> bool {
         matches!(self.kind, Kind::BeforeNative)
     }
-    fn clips_content(&self, _: &ExpandedNode) -> bool {
+    fn clips_content(&self, node: &ExpandedNode) -> bool {
         matches!(self.kind, Kind::Scroller | Kind::Clip | Kind::Aperture)
+            || (matches!(self.kind, Kind::ResponsiveClip) && node.layout_bounds.get().0 < 160.)
     }
     fn accepts_transferred_children(&self) -> bool {
         matches!(self.kind, Kind::Group | Kind::Clip | Kind::Scroller)
@@ -167,6 +171,11 @@ impl InstanceNode for Probe {
         })
     }
     fn resolve_effect_clip_path(&self, node: &ExpandedNode) -> Option<BezPath> {
+        if matches!(self.kind, Kind::ResponsiveClip) {
+            return self
+                .resolve_local_clip_path(node)
+                .map(|path| Affine::from(node.transform_and_bounds.get().transform) * path);
+        }
         let clips = matches!(self.kind, Kind::Clip | Kind::Scroller)
             || (matches!(self.kind, Kind::ResponsiveGroup)
                 && (80.0..160.0).contains(&node.layout_bounds.get().0));
@@ -1530,12 +1539,21 @@ fn delegated_page_footprint_keeps_its_document_coordinates() {
 
 #[test]
 fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() {
+    check_clipped_scroller_presentation(Platform::Web);
+}
+
+#[test]
+fn native_container_presentation_keeps_frame_bounds_and_scroller_clips() {
+    check_clipped_scroller_presentation(Platform::Native);
+}
+
+fn check_clipped_scroller_presentation(platform: Platform) {
     use pax_message::NativeMessage;
     let (ctx, root) = mount(vec![probe(
         Kind::Clip,
         vec![probe(Kind::Scroller, vec![probe(Kind::Canvas, vec![])])],
     )]);
-    ctx.edit_globals(|g| g.platform = Platform::Web);
+    ctx.edit_globals(|g| g.platform = platform);
     let clip = root.children.get()[0].children.get()[0].clone();
     let scroller = clip.children.get()[0].clone();
     for (x, full) in [(12., true), (13., false)] {
@@ -1544,7 +1562,7 @@ fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() 
             .x
             .set(Some(Size::Pixels(x.into())));
         if full {
-            // mount() populated the index before this test selected Web.
+            // mount() populated the index before this test selected a platform.
             // A structural dirty bit alone can reuse that earlier index.
             ctx.occlusion_state.borrow_mut().records.clear();
             ctx.mark_occlusion_dirty();
@@ -1552,16 +1570,39 @@ fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() 
         settle(&root, &ctx);
         {
             let state = ctx.occlusion_state.borrow();
-            assert!(!state.presentation_containers.contains(&clip.id.to_u32()));
+            assert_eq!(
+                state.presentation_containers.contains(&clip.id.to_u32()),
+                !platform.is_web()
+            );
             assert!(state
                 .presentation_containers
                 .contains(&scroller.id.to_u32()));
         }
         let messages = ctx.take_native_messages();
-        assert!(!messages
-            .iter()
-            .any(|m| matches!(m, NativeMessage::FrameUpdate(p)
-            if p.presented_bounds.is_some() || p.presented_clip_bounds.is_some())));
+        let frame = messages.iter().find_map(|m| match m {
+            NativeMessage::FrameUpdate(p)
+                if p.presented_bounds.is_some() || p.presented_clip_bounds.is_some() =>
+            {
+                Some(p)
+            }
+            _ => None,
+        });
+        if platform.is_web() {
+            assert!(frame.is_none());
+        } else {
+            let frame = frame.unwrap();
+            assert_eq!(frame.id, clip.id.to_u32());
+            assert_eq!(
+                frame.presented_bounds,
+                Some(OcclusionBox::for_node(&clip, &ctx).as_array())
+            );
+            // The rounded path's Bezier extrema can differ from the ideal
+            // edge by a few ulps before intersection with the scroller.
+            let clipped = frame.presented_clip_bounds.unwrap();
+            for (edge, expected) in clipped.into_iter().zip([x, 0., x + 60., 60.]) {
+                assert!((edge - expected).abs() <= 1.0e-9);
+            }
+        }
         let patch = messages
             .iter()
             .find_map(|m| match m {
@@ -1574,7 +1615,14 @@ fn web_container_presentation_reports_scroller_bounds_through_clipping_frames() 
             })
             .unwrap();
         assert_eq!(patch.presented_clip_bounds, Some([x, 0., x + 60., 60.]));
-        assert_eq!(patch.content_layer_id, None);
+        if platform.is_web() {
+            assert_eq!(patch.content_layer_id, None);
+        } else {
+            assert_eq!(
+                patch.content_layer_id,
+                scroller.browser_content_layer_id.get()
+            );
+        }
     }
 }
 
@@ -3306,8 +3354,152 @@ fn retired_web_clip_keeps_other_islands_and_repairs_masks_and_lighting() {
 }
 
 #[test]
+fn frame_clip_toggle_repairs_native_and_canvas_descendants_only_in_web_gpu_islands() {
+    for (platform, gpu, islands) in [
+        (Platform::Web, true, true),
+        (Platform::Web, true, false),
+        (Platform::Web, false, true),
+        (Platform::Native, true, true),
+    ] {
+        let (ctx, root) = mount(vec![
+            retained_probe(
+                Kind::Scroller,
+                vec![
+                    retained_probe(
+                        Kind::ResponsiveClip,
+                        vec![
+                            retained_probe(Kind::Canvas, vec![]),
+                            retained_probe(Kind::Native, vec![]),
+                            retained_probe(
+                                Kind::Scroller,
+                                vec![
+                                    retained_probe(Kind::Canvas, vec![]),
+                                    retained_probe(Kind::Native, vec![]),
+                                ],
+                            ),
+                        ],
+                    ),
+                    retained_probe(Kind::Native, vec![]),
+                ],
+            ),
+            retained_probe(Kind::Scroller, vec![retained_probe(Kind::Canvas, vec![])]),
+        ]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|g| {
+            g.platform = platform;
+            g.renderer_is_gpu = gpu;
+            g.browser_allows_scroller_vector_layers.set(islands);
+        });
+        ctx.occlusion_state.borrow_mut().records.clear();
+        ctx.mark_occlusion_dirty();
+        settle_occlusion_effects(&root, &ctx);
+        let group = root.children.get()[0].clone();
+        let page = group.children.get()[0].clone();
+        let frame = page.children.get()[0].clone();
+        let native = frame.children.get()[1].clone();
+        let nested = frame.children.get()[2].clone();
+        let behind = page.children.get()[1].clone();
+        let sibling = group.children.get()[1].children.get()[0].clone();
+        let owners = ctx.occlusion_state.borrow().owned_layers.clone();
+        let initial_mask = behind.native_mask_hash.get();
+        assert_ne!(initial_mask, 0);
+
+        // Shrink past the point where a Frame starts clipping, then let
+        // its content overflow again without remounting the subtree.
+        for (width, clipped) in [(20, true), (300, false)] {
+            clear(&ctx);
+            let paint = ctx.canvas_geometry_for_node(&sibling).local_paint_revision;
+            let before = ctx.occlusion_stats();
+            frame
+                .get_common_properties()
+                .borrow()
+                .width
+                .set(Some(Size::Pixels(width.into())));
+            settle_occlusion_effects(&root, &ctx);
+            let after = ctx.occlusion_stats();
+            if platform.is_web() && gpu && islands {
+                assert_eq!(after.rebuilds, before.rebuilds);
+                assert!(after.structural_reconciliations > before.structural_reconciliations);
+                assert!(after.topology_nodes_reused > before.topology_nodes_reused);
+                assert_eq!(ctx.occlusion_state.borrow().owned_layers, owners);
+                assert_eq!(
+                    ctx.canvas_geometry_for_node(&sibling).local_paint_revision,
+                    paint
+                );
+            } else {
+                assert!(after.rebuilds > before.rebuilds);
+            }
+            let parent = if clipped { frame.id } else { page.id };
+            for node in [&native, &nested] {
+                assert_eq!(node.occlusion.get().parent_frame, Some(parent.to_u32()));
+            }
+            assert_eq!(behind.native_mask_hash.get() != initial_mask, clipped);
+            assert_full_rebuild_matches(&root, &ctx);
+        }
+    }
+}
+
+#[test]
+fn canonical_clip_retirement_requires_stable_web_gpu_islands() {
+    for (platform, gpu, insert_owner) in [
+        (Platform::Web, true, false),
+        (Platform::Web, true, true),
+        (Platform::Web, false, false),
+        (Platform::Native, true, false),
+    ] {
+        let (ctx, root) = mount(vec![
+            retained_probe(
+                Kind::Scroller,
+                vec![
+                    retained_probe(Kind::Clip, vec![retained_probe(Kind::Canvas, vec![])]),
+                    retained_probe(Kind::Native, vec![]),
+                ],
+            ),
+            retained_probe(Kind::Scroller, vec![retained_probe(Kind::Canvas, vec![])]),
+        ]);
+        ctx.register_root_expanded_node(&root);
+        ctx.edit_globals(|g| {
+            g.platform = platform;
+            g.renderer_is_gpu = gpu;
+        });
+        ctx.occlusion_state.borrow_mut().records.clear();
+        ctx.mark_occlusion_dirty();
+        settle_occlusion_effects(&root, &ctx);
+        let group = root.children.get()[0].clone();
+        let page = group.children.get()[0].clone();
+        let native = page.children.get()[1].clone();
+        assert_ne!(native.native_mask_hash.get(), 0);
+        let owners = ctx.occlusion_state.borrow().owned_layers.clone();
+        assert_eq!(owners.len(), 2);
+        assert!(!ctx.occlusion_state.borrow().topology.appended_slots);
+        let before = ctx.occlusion_stats();
+        attach(&page, vec![native.clone()], &ctx);
+        if insert_owner {
+            add(&group, Kind::Scroller, &ctx);
+        }
+        settle_occlusion_effects(&root, &ctx);
+        assert_eq!(native.native_mask_hash.get(), 0);
+        let after = ctx.occlusion_stats();
+        if platform.is_web() && gpu && !insert_owner {
+            assert_eq!(after.rebuilds, before.rebuilds);
+            assert!(after.structural_reconciliations > before.structural_reconciliations);
+            assert_eq!(ctx.occlusion_state.borrow().owned_layers, owners);
+            for (id, layer) in owners {
+                assert_eq!(
+                    ctx.get_layer_scroller_owner(layer),
+                    Some(crate::ExpandedNodeIdentifier(id))
+                );
+            }
+        } else {
+            assert!(after.rebuilds > before.rebuilds);
+        }
+        assert_full_rebuild_matches(&root, &ctx);
+    }
+}
+
+#[test]
 fn retired_web_clip_requires_a_known_departure_without_moving_descendants() {
-    for transfer in [true, false] {
+    for (transfer, appended) in [(true, true), (false, true), (true, false), (false, false)] {
         let (ctx, root) = mount(vec![retained_probe(
             Kind::Scroller,
             vec![retained_probe(
@@ -3322,9 +3514,14 @@ fn retired_web_clip_requires_a_known_departure_without_moving_descendants() {
         let clip = page.children.get()[0].clone();
         let leaf = clip.children.get()[0].clone();
         settle_occlusion_effects(&root, &ctx);
-        add(&group, Kind::Scroller, &ctx);
-        reconcile_web_startup_grant(&root, &ctx);
-        assert!(ctx.occlusion_state.borrow().topology.appended_slots);
+        if appended {
+            add(&group, Kind::Scroller, &ctx);
+            reconcile_web_startup_grant(&root, &ctx);
+        }
+        assert_eq!(
+            ctx.occlusion_state.borrow().topology.appended_slots,
+            appended
+        );
         let before = ctx.occlusion_stats();
 
         if transfer {
