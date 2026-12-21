@@ -580,7 +580,7 @@ mod tests {
                 assert_eq!(pose.fold, 1.);
                 assert_eq!(pose.bar_opacity, 1.);
             }
-            // Fitting the rod to the floor does not expose steel. The dark
+            // Fitting the rod to the floor does not expose steel. The sheet
             // fill recedes with the shortening that happens on the rebound.
             let length = |pose: &FoldPose| {
                 let cube = RodPose::sample(

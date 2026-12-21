@@ -16,7 +16,7 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
             // This fixed clip has no scroll range. Park it offscreen only when fully hidden,
             // so it can't intercept the hero while its logo twin remains mounted.
             <Scroller id=site_nav x=50% y={(self.nav_reveal > 0 ? self.safe_top + self.island_gap : -self.island_height)px}
-                width={(self.island_width)px} height={self.menu_open ? 248px : (self.island_height)px}
+                width={(self.island_width)px} height={self.menu_open ? 204px : (self.island_height)px}
                 scroll_width=100% scroll_height=100%>
                 <Frame y={((self.nav_reveal - 1) * self.island_height)px} width=100% height=100% corner_radius=26>
                     <SiteHeader updates_open=bind:self.updates_open menu_open=bind:self.menu_open

@@ -190,7 +190,7 @@ includes the parked navigation in its initial mount so its links and Get Started
 action are ready for the first scroll. Native buttons mount only as the
 bar slides into view, keeping them out of the tab order while the bar is hidden.
 Below 760px of available width the logo and Get Started flank a folding menu
-button. The same four links stack below the island. Closing the menu, tapping
+button. Docs, GitHub, and Follow stack below the island. Closing the menu, tapping
 outside it, pressing Escape or crossing back into desktop layout removes the rows.
 Only a full-screen source sheet hides the nav, including during its exit animation.
 With an inline drawer open, the nav still appears as the hero scrolls away.
@@ -281,8 +281,8 @@ The entrance runs once and motion pauses out
 of view or while the dialog is open. Reduced motion shows the completed
 scene with stationary lights and no composer or moving accents.
 
-GET NOTIFIED and the navigation’s Updates action open
-**Stay in the loop** with YouTube, Discord, GitHub and Blog. The embedded blog header opens the dialog on
+GET NOTIFIED and the navigation’s Follow action open
+**Stay in the loop** with Blog, YouTube, Discord and GitHub. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
 “One codebase, many devices” leaves the page shell visible behind the carousel
@@ -349,8 +349,8 @@ nav boundary; returning requires 24px of clearance to avoid threshold jitter.
 If the compact home already overlaps the future nav, departure waits for 32px of
 scroll. Animated transforms leave the reserved home and section layout unchanged.
 
-The centered island measures 542 × 52px on desktop, 14px below the safe top.
-The space between the logo and Blog matches the other link labels; Get Started
+The centered island measures 474 × 52px on desktop, 14px below the safe top.
+The space between the logo and Docs matches the other link labels; Get Started
 stays inset 6px from the right edge. Below 760px, the island shows just the
 logo, menu button, and Get Started in at most 232 × 48px, with an 8px top gap and at
 least 10px on either side. Pages without a hero show the static `NavLogo`.
@@ -1448,10 +1448,11 @@ the two headings in [the template](src/authoring_section.pax) and
 The site owns the [rod artwork](src/demolition.pax) and [its motion](src/demolition.rs).
 It matches the [Increment Cube example](../examples/increment-cube)'s count,
 lighting and idle phase before handing off to the standalone counter.
-During the last 75 ms of compression, the pleats close into a solid dark
-bar. At impact the fold shader stops. The bar compresses to 82% of its
-resting thickness, then grows back once against the wall. Still dark and
-rigid, it rolls a quarter turn around its long axis as it accelerates
+During the last 75 ms of compression, the pleats close into a solid bar
+that keeps the sheet’s color: ivory in light mode, charcoal in dark mode.
+At impact the fold shader stops. The bar compresses to 82% of its
+resting thickness, then grows back once against the wall. Still rigid,
+it rolls a quarter turn around its long axis as it accelerates
 into impact over just under a second. On desktop
 it swings clockwise onto the floor. The right end takes the weight, the
 left end rises, and the bar coils and springs up to the left. In portrait

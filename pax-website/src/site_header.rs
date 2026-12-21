@@ -1,6 +1,8 @@
 use crate::{NavLogo, SiteTheme, WaveAction};
 use pax_kit::*;
 
+pub(crate) const DESKTOP_NAV_WIDTH: f64 = 474.0;
+
 #[pax]
 #[file("nav_link.pax")]
 pub struct NavLink {
@@ -78,7 +80,7 @@ impl SiteHeader {
         let compact = self.compact.local();
         let deps = [bounds.untyped()];
         let update = move || {
-            compact.set_if_neq(bounds.get().0 < 542.0);
+            compact.set_if_neq(bounds.get().0 < DESKTOP_NAV_WIDTH);
         };
         update();
         ctx.subscribe(&deps, update);

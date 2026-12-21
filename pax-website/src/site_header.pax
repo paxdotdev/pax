@@ -13,7 +13,7 @@
             slot()
         }
     </Group>
-    // Links can mount behind the parked clip. Create the native Updates
+    // Links can mount behind the parked clip. Create the native Follow
     // button only when visible so it stays out of keyboard navigation.
     if self.controls_visible || self.prepare_links {
         if self.compact {
@@ -30,9 +30,6 @@
         }
         if !self.compact || self.menu_open {
             <Stacker id=nav_options @click=self.dismiss_menu>
-                <NavLink width=100% height=100% light_mode={self.light_mode} url="/blog/" target=Target::Current>
-                    <Text class="nav_link" width=100% height=100% selectable=false>Blog</Text>
-                </NavLink>
                 <NavLink width=100% height=100% light_mode={self.light_mode} url="https://docs.pax.dev" target=Target::New>
                     <Text class="nav_link" width=100% height=100% selectable=false>Docs</Text>
                 </NavLink>
@@ -41,12 +38,12 @@
                 </NavLink>
                 <Group width=100% height=100%>
                     if self.controls_visible {
-                        <Button class="nav_updates" width=100% height=100% label="Updates" @button_click=self.updates/>
+                        <Button class="nav_follow" width=100% height=100% label="Follow" @button_click=self.updates/>
                     }
                 </Group>
             </Stacker>
             if self.compact {
-                <Rectangle x=50% y=56px width={100% - 1px} height=191px corner_radius=24
+                <Rectangle x=50% y=56px width={100% - 1px} height=147px corner_radius=24
                     fill={SiteTheme::ink(self.light_mode)} stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}/>
             }
         }
@@ -68,14 +65,14 @@
         _raycastable: false
     }
     #nav_options {
-        x: {100% - 6px - 112px - 22px} anchor_x: 100% y: 50% width: 290px height: 44px
-        direction: StackerDirection::Horizontal gutter: 22px sizes: [Some(46px), Some(51px), Some(62px), None]
+        x: {100% - 6px - 112px - 22px} anchor_x: 100% y: 50% width: 222px height: 44px
+        direction: StackerDirection::Horizontal gutter: 22px sizes: [Some(51px), Some(62px), None]
     }
     if self.compact {
         #nav_options {
             x: 50% anchor_x: 50% y: {(56 + 8 * self.menu_progress)px} anchor_y: 0%
-            width: {100% - 30px} height: 176px
-            direction: StackerDirection::Vertical gutter: 0px sizes: [None, None, None, None]
+            width: {100% - 30px} height: 132px
+            direction: StackerDirection::Vertical gutter: 0px sizes: [None, None, None]
         }
     }
     .nav_link {
@@ -89,7 +86,7 @@
             align_multiline: TextAlignHorizontal::Center
         }
     }
-    .nav_updates {
+    .nav_follow {
         color: TRANSPARENT
         hover_color: {SiteTheme::raised(self.light_mode)}
         corner_radius: 22

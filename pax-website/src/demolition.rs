@@ -15,6 +15,7 @@ pub fn folded_width(width: f64) -> f64 {
 pub struct Demolition {
     pub count: Property<u64>,
     pub dark_mode: Property<bool>,
+    pub sheet_color: Property<Color>,
     pub entrance: Property<f64>,
     pub from_top: Property<bool>,
     pub pose: Property<RodPose>,
@@ -368,7 +369,7 @@ impl RodPose {
             pitch,
             yaw,
             bank,
-            // Let a little of the lit flank show as the dark rod turns.
+            // Let a little of the lit flank show as the rod turns.
             front_ink: 1. - gather,
             flank_ink: (1. - 0.18 * ct) * (1. - gather),
             outline: if reveal < 1. {

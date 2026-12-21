@@ -32,7 +32,7 @@ pre { border: 1px solid var(--divider-color); }
 time { font-family: ui-monospace, monospace; }
 a:focus-visible { outline: 2px solid var(--text-color); outline-offset: 5px; }
 .pax-site-header {
-  --island-width: 542px;
+  --island-width: 474px;
   --island-height: 52px;
   --island-gap: 14px;
   position: sticky;
@@ -75,10 +75,9 @@ a:focus-visible { outline: 2px solid var(--text-color); outline-offset: 5px; }
 .pax-header-links, .pax-desktop-links { display: flex; align-items: center; gap: 22px; }
 .pax-header-links a { display: grid; place-items: center; height: 44px; font: 600 13px 'Manrope', sans-serif; text-decoration: none; color: var(--text-color); }
 .pax-desktop-links a:hover, .pax-menu a:hover { background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 22px; }
-.pax-desktop-links a:nth-child(1) { width: 46px; }
-.pax-desktop-links a:nth-child(2) { width: 51px; }
-.pax-desktop-links a:nth-child(3) { width: 62px; }
-.pax-desktop-links a:nth-child(4) { width: 65px; }
+.pax-desktop-links a:nth-child(1) { width: 51px; }
+.pax-desktop-links a:nth-child(2) { width: 62px; }
+.pax-desktop-links a:nth-child(3) { width: 65px; }
 .pax-header-links .pax-get-started { width: 112px; height: 40px; border-radius: 999px; background: var(--text-color); color: var(--background-color); font-weight: 700; }
 .pax-menu { display: none; }
 /* Keep real HTML links in the accessibility tree. Keyboard focus restores the

@@ -129,12 +129,12 @@ impl SiteShell {
             let available = width - left.get() - right.get();
             let small = available < COMPACT_BREAKPOINT_PX;
             compact.set_if_neq(small);
-            // Match the visible logo-to-Blog gap to the other links, including
+            // Match the visible logo-to-Docs gap to the other links, including
             // the space inside their centered click targets.
             island_width.set_if_neq(if small {
                 (available - 20.0).clamp(0.0, 232.0)
             } else {
-                542.0
+                crate::site_header::DESKTOP_NAV_WIDTH
             });
             island_height.set_if_neq(if small { 48.0 } else { DESKTOP_NAV_HEIGHT });
             island_gap.set_if_neq(if small { 8.0 } else { DESKTOP_NAV_GAP });

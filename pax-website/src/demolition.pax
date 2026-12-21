@@ -12,7 +12,7 @@
                             <Mask width=100% height=100% _raycastable=false>
                                 <Group width=100% height=100%>
                                     <Rectangle width=100% height=100% _raycastable=false
-                                        fill={paint: rgb(17, 17, 15), material: {Material::unlit()}, opacity: {face.side == CuboidSide::Front ? self.pose.front_ink : self.pose.flank_ink}}/>
+                                        fill={paint: {self.sheet_color}, material: {Material::unlit()}, opacity: {face.side == CuboidSide::Front ? self.pose.front_ink : self.pose.flank_ink}}/>
                                     <Path class="rim" elements={face.side == CuboidSide::Front ? self.pose.outline : self.pose.flank_outline}/>
                                     <BrushedSteel class="steel"/>
                                 </Group>

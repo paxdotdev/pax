@@ -37,11 +37,11 @@ test('hero and returning navigation links keep the pointer over their labels and
             await page.mouse.move(...await center.jsonValue());
             await pointer(true);
         };
-        const updates = page.getByRole('button', {name: 'Updates', exact: true, includeHidden: true});
+        const follow = page.getByRole('button', {name: 'Follow', exact: true, includeHidden: true});
         const parked = async () => {
             // The navigation artwork is mounted outside the viewport. Only
             // the hero action can be reached, and there is no parked tab stop.
-            await updates.waitFor({state: 'detached'});
+            await follow.waitFor({state: 'detached'});
             const target = await page.waitForFunction(() => {
                 for (const leaf of document.querySelectorAll('.native-leaf')) {
                     if (leaf.textContent !== 'Get Started') continue;
@@ -63,7 +63,7 @@ test('hero and returning navigation links keep the pointer over their labels and
         for (const label of ['Get Started', 'GitHub', 'icon']) await hover(label);
         for (const scroll of [342, -342, 342]) {
             await hover('Get Started', scroll);
-            if (scroll > 0) await updates.waitFor({state: 'visible'});
+            if (scroll > 0) await follow.waitFor({state: 'visible'});
             else await parked();
         }
     } finally {
@@ -83,7 +83,7 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
         const heroTitle = page.locator('.native-leaf').filter({hasText: /^Build user interfaces$/});
         const waitForNav = visible => page.waitForFunction(expected => {
             const docked = [...document.querySelectorAll('.native-leaf')].some(el => {
-                if (el.textContent !== (innerWidth < 760 ? 'Open menu' : 'Updates')) return false;
+                if (el.textContent !== (innerWidth < 760 ? 'Open menu' : 'Follow')) return false;
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.top >= 0 && r.bottom <= 80;
             });
@@ -97,13 +97,17 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
         await page.mouse.move(50, 750);
         await page.mouse.wheel(0, 950);
         await waitForNav(true);
-        const island = await page.locator('.native-leaf').filter({hasText: /^Blog$/}).first().evaluate(el => {
+        const island = await page.getByRole('button', {name: 'Follow', exact: true}).evaluate(el => {
             const surface = el.closest('.scroller-container');
             const {x, y, width, height} = surface.getBoundingClientRect();
-            const blogLeft = el.getBoundingClientRect().left - x;
-            return {x, y, width, height, blogLeft, coversGutter: surface.contains(document.elementFromPoint(8, 35))};
+            const links = [...surface.querySelectorAll('.native-leaf')].filter(link => link.textContent.trim())
+                .sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
+            const docsLeft = links[0].getBoundingClientRect().left - x;
+            return {x, y, width, height, docsLeft, labels: links.map(link => link.textContent.trim()),
+                coversGutter: surface.contains(document.elementFromPoint(8, 35))};
         });
-        assert.deepEqual(island, {x: 369, y: 14, width: 542, height: 52, blogLeft: 112, coversGutter: false});
+        assert.deepEqual(island, {x: 403, y: 14, width: 474, height: 52, docsLeft: 112,
+            labels: ['Docs', 'GitHub', 'Follow', 'Get Started'], coversGutter: false});
 
         // The same open drawer becomes a viewport-sized sheet at compact widths.
         await page.setViewportSize({width: 390, height: 850});

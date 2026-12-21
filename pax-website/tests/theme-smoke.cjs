@@ -139,7 +139,7 @@ test('compact nav leaves the gutters open and the footer appearance link respond
         await page.waitForFunction(() => [...document.querySelectorAll('.native-leaf')].some(el =>
             el.textContent === 'Open menu' && Math.abs(el.getBoundingClientRect().y - 10) < 1));
         const menu = page.getByRole('button', {name: 'Open menu', exact: true});
-        const updates = page.getByRole('button', {name: 'Updates', exact: true});
+        const follow = page.getByRole('button', {name: 'Follow', exact: true});
         const box = await menu.boundingBox();
         const island = await menu.evaluate(el => {
             const r = el.closest('.scroller-container').getBoundingClientRect();
@@ -148,32 +148,41 @@ test('compact nav leaves the gutters open and the footer appearance link respond
         assert.equal(island.x, 44);
         assert.equal(island.width, 232);
         assert(box && Math.abs(island.x + island.width - (box.x + box.width) - 110) < 1);
-        assert.equal(await updates.count(), 0);
+        assert.equal(await follow.count(), 0);
         await menu.tap();
-        await updates.waitFor();
+        await follow.waitFor();
         // Wait for the vertical stack to acquire its final row sizes and position.
         await page.waitForFunction(() => [...document.querySelectorAll('button')].some(el =>
-            el.textContent === 'Updates' && Math.abs(el.getBoundingClientRect().y - 204) < 0.5));
-        const rows = [];
-        for (const label of ['Blog', 'Docs', 'GitHub', 'Updates']) {
-            const row = await page.locator('.native-leaf').filter({hasText: new RegExp('^' + label + '$')}).first().boundingBox();
-            assert(row && row.height >= 43.99 && row.y > 48 && row.y + row.height < 260);
-            rows.push(row.y);
-        }
-        assert(rows.every((y, i) => !i || y > rows[i - 1]));
+            el.textContent === 'Follow' && Math.abs(el.getBoundingClientRect().y - 160) < 0.5));
+        const rows = await follow.evaluate(el => {
+            const surface = el.closest('.scroller-container');
+            const top = surface.getBoundingClientRect().top + 48;
+            return [...surface.querySelectorAll('.native-leaf')].map(link => {
+                const {y, height} = link.getBoundingClientRect();
+                return {label: link.textContent.trim(), y, height};
+            }).filter(row => row.label && row.y >= top).sort((a, b) => a.y - b.y);
+        });
+        assert.deepEqual(rows.map(row => row.label), ['Docs', 'GitHub', 'Follow']);
+        assert(rows.every(row => row.height >= 43.99 && row.y + row.height < 212));
         await page.getByRole('button', {name: 'Close menu', exact: true}).tap();
-        await updates.waitFor({state: 'detached'});
+        await follow.waitFor({state: 'detached'});
         await menu.tap();
-        await updates.waitFor();
+        await follow.waitFor();
         await page.touchscreen.tap(10, 340);
-        await updates.waitFor({state: 'detached'});
+        await follow.waitFor({state: 'detached'});
         await menu.tap();
-        await updates.waitFor();
+        await follow.waitFor();
         await page.keyboard.press('Escape');
         await menu.waitFor();
         await menu.tap();
-        await updates.tap();
+        await follow.tap();
         await page.getByText('@PaxHQ ↗', {exact: true}).waitFor();
+        // Only the modal's destinations are outside the scrolling page and menu.
+        const destinations = await page.locator('.native-leaf').filter({hasText: /^(Blog|YouTube|Discord|GitHub)$/})
+            .evaluateAll(links => links.filter(link => !link.closest('.scroller-container'))
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+                .map(link => link.textContent));
+        assert.deepEqual(destinations, ['Blog', 'YouTube', 'Discord', 'GitHub']);
         const close = page.getByRole('button', {name: 'Close', exact: true});
         await close.tap();
         await close.waitFor({state: 'detached', timeout: 3500});
