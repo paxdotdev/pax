@@ -24,8 +24,8 @@ struct ExampleBuildPlan {
     files: Vec<String>,
 }
 
-// Invalidate bundles produced before release builds and host-controlled suspension.
-const BUILD_RECIPE: &str = "release-web-suspension-v1";
+// The cached app includes the docs-specific entry document.
+const BUILD_RECIPE: &str = "release-web-relative-base-v2";
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = parse_args()?;
@@ -263,6 +263,11 @@ fn process_example(
     if fresh_build {
         if build_src.join("index.html").exists() {
             sync_dir(&build_src, &example_out.join("app"))?;
+            // The browser can preload scripts before the pax_route bootstrap sets
+            // the base. Resolve them beside this embed, including in versioned docs.
+            let html = fs::read_to_string(&app_index)?;
+            let embedded = html.replacen(r#"<base href="/">"#, r#"<base href="./">"#, 1);
+            write_if_changed(&app_index, embedded.as_bytes())?;
         } else {
             build_error = Some("release web build produced no index.html".to_string());
         }
@@ -578,6 +583,24 @@ mod tests {
             .unwrap()
             .contains("examples/fixtures/demo"));
         assert!(f.0.join("out/demo/app/index.html").is_file());
+    }
+
+    #[test]
+    fn docs_embed_has_a_relative_base_before_scripts_run() {
+        let f = Fixture::new(
+            r#"mkdir -p examples/demo/.pax/build/release/web
+printf '%s' '<base href="/"><script src="pax-interface-web.js"></script>' > examples/demo/.pax/build/release/web/index.html"#,
+        );
+        assert_eq!(f.run(false)["app"]["available"], true);
+        let entry = f.0.join("out/demo/app/index.html");
+        let original = f.0.join("examples/demo/.pax/build/release/web/index.html");
+        assert!(fs::read_to_string(original)
+            .unwrap()
+            .starts_with(r#"<base href="/">"#));
+        assert_eq!(
+            fs::read_to_string(entry).unwrap(),
+            r#"<base href="./"><script src="pax-interface-web.js"></script>"#
+        );
     }
 
     #[test]

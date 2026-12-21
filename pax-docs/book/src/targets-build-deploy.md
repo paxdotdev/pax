@@ -762,8 +762,10 @@ The directory contains the launcher, cartridge, host SDK, assets, and `pax-app.j
 Windows App Runtime, and Linux system libraries are separate.
 
 Windows release packages omit SDK debug symbols and linker intermediates.
-For a launcher and UI in one Cargo package, available application PDBs are
-saved under `.pax/build/<mode>/windows-symbols/cartridge/` and `launcher/`.
+When the launcher and UI share a Cargo package, Cargo may warn that both
+targets write the same `.pdb` file. The Pax CLI saves the UI symbols before
+building the launcher and keeps the available PDBs separately under
+`.pax/build/<mode>/windows-symbols/cartridge/` and `launcher/`.
 Add both directories to your debugger; useful line information also requires
 a build profile that retains debug information.
 

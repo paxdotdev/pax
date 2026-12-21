@@ -1,3 +1,4 @@
+#[allow(unused_imports)] // Referenced by the template.
 use crate::circuit_pin::CircuitPin;
 use pax_kit::*;
 

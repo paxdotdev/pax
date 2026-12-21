@@ -2,7 +2,7 @@ use crate::SiteTheme;
 use pax_kit::*;
 use rand::Rng;
 
-const CLI_COMMANDS: &str = "cargo install pax-cli\npax-cli create my-app\ncd my-app && pax-cli run";
+const CLI_COMMANDS: &str = "cargo install pax-cli\npax-cli create my-app\ncd my-app\npax-cli run";
 
 #[pax]
 #[file("get_started.pax")]
@@ -150,6 +150,8 @@ mod tests {
         assert!(!cta.ai.get());
         assert_eq!(cta.active_text(), CLI_COMMANDS);
         assert!(include_str!("get_started.pax").contains(CLI_COMMANDS));
+        // Windows PowerShell 5.1 doesn't support shell chaining with &&.
+        assert!(!CLI_COMMANDS.contains("&&"));
     }
 
     #[test]

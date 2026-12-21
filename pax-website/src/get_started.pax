@@ -79,7 +79,8 @@
             } else {
                 <Text class="cta_snippet" width={100% - 38px} selectable=true markdown=false>{r"cargo install pax-cli
 pax-cli create my-app
-cd my-app && pax-cli run"}</Text>
+cd my-app
+pax-cli run"}</Text>
             }
         </Stacker>
         <Rectangle width=100% height=100% layout_role=LayoutRole::Breakout corner_radius=12

@@ -1,6 +1,5 @@
-use crate::circuit_logo::CircuitLogo;
-use crate::circuit_package::CircuitPackage;
-use crate::circuit_pin::CircuitPin;
+#[allow(unused_imports)] // Referenced by the template.
+use crate::{circuit_logo::CircuitLogo, circuit_package::CircuitPackage, circuit_pin::CircuitPin};
 use pax_kit::*;
 use rand::Rng;
 #[path = "circuit_layout.rs"]

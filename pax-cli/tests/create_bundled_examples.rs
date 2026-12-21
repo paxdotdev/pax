@@ -67,6 +67,25 @@ fn creates_bundled_examples_outside_the_monorepo() {
     let missing = temp.path().join("not-created");
 
     assert!(run_create(cli, &default, &[]).status.success());
+    let instructions = fs::read_to_string(default.join("AGENTS.md")).unwrap();
+    let chapters: Vec<_> = instructions
+        .split("`pax-cli docs open ")
+        .skip(1)
+        .map(|s| s.split_once('`').unwrap().0.trim_matches('"'))
+        .collect();
+    assert!(!chapters.is_empty());
+    for chapter in chapters {
+        let result = Command::new(cli)
+            .args(["docs", "open", chapter])
+            .current_dir(&default)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "generated docs command failed for {chapter}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
     assert!(run_create(cli, &override_project, &["--example=increment"])
         .status
         .success());

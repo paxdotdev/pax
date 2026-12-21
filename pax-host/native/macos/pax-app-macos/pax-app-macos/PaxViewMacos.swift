@@ -1472,7 +1472,7 @@ struct PaxViewMacos: View {
 
                 buffer.data.withUnsafeBytes { ptr in
                     var ffi_container = InterruptBuffer(data_ptr: ptr.baseAddress!, length: UInt64(ptr.count))
-                    withUnsafePointer(to: &ffi_container) { ffi_container_ptr in
+                    _ = withUnsafePointer(to: &ffi_container) { ffi_container_ptr in
                         self.runtime.interrupt(
                             engine,
                             ffi_container_ptr
@@ -2120,7 +2120,7 @@ struct PaxViewMacos: View {
                         guard let engineContainer = self.hostSession?.engine else {
                             return
                         }
-                        withUnsafePointer(to: &ffiContainer) { ffiContainerPtr in
+                        _ = withUnsafePointer(to: &ffiContainer) { ffiContainerPtr in
                             self.runtime.interrupt(engineContainer, ffiContainerPtr)
                         }
                     }

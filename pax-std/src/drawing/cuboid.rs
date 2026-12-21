@@ -1,5 +1,7 @@
+#[allow(unused_imports)] // Referenced by the Cuboid and CuboidFace templates.
 use super::cuboid_mesh::CuboidMesh;
-use crate::*;
+#[allow(unused_imports)]
+use crate::{Frame, Rectangle};
 use pax_engine::api::{Color, Depth, Fill, LocalProperty, Paint, Property, Store};
 use pax_engine::pax;
 use pax_runtime::api::NodeContext;

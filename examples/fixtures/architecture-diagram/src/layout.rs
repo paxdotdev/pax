@@ -7,6 +7,7 @@ pub const HEIGHT: f64 = 2160.0;
 pub struct Placement {
     pub id: &'static str,
     pub rect: [f64; 4],
+    #[cfg(test)]
     pub band: usize,
 }
 
@@ -26,6 +27,7 @@ impl CardSize {
     }
 }
 pub const CARD_HEIGHT: f64 = 88.;
+#[cfg(test)]
 pub const HEADING_BOTTOM: f64 = 75.;
 
 macro_rules! place {
@@ -33,6 +35,7 @@ macro_rules! place {
         Placement {
             id: $id,
             rect: [$x as f64, $y as f64, CardSize::$size.width(), CARD_HEIGHT],
+            #[cfg(test)]
             band: $band,
         }
     };
@@ -122,6 +125,7 @@ pub struct Connection {
     pub to: Port,
     pub via: &'static [(f64, f64)],
     pub label: &'static str,
+    #[cfg(test)]
     pub topology: &'static str,
 }
 
@@ -136,6 +140,7 @@ macro_rules! edge {
             to: $to,
             via: $via,
             label: $label,
+            #[cfg(test)]
             topology: $topology,
         }
     };

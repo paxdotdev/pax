@@ -8,10 +8,10 @@ project; do not assume the Pax framework monorepo is available.
 Use the CLI documentation before inventing syntax or architecture:
 
 - `pax-cli docs list`
-- `pax-cli docs open "Getting Started"`
-- `pax-cli docs open "Template Language & Structure"`
-- `pax-cli docs open "Data Binding & Expressions"`
-- `pax-cli docs open "Event Handling & Rust Logic"`
+- `pax-cli docs open getting-started`
+- `pax-cli docs open template-language`
+- `pax-cli docs open data-binding-expressions`
+- `pax-cli docs open event-handling-rust`
 - `pax-cli docs search <query>`
 - `pax-cli docs examples --list`
 - `pax-cli docs examples <example-name>`

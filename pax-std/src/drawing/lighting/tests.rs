@@ -1,6 +1,8 @@
 use super::*;
 use pax_runtime::api::pax_value::ToFromPaxAny;
-use pax_runtime::api::{CommonProperties, Depth, Rotation};
+#[cfg(feature = "3d")]
+use pax_runtime::api::Rotation;
+use pax_runtime::api::{CommonProperties, Depth};
 use pax_runtime::{CommonPropertiesInit, ComponentInstance, PropertiesInit, PropertiesScopeInit};
 use std::cell::RefCell;
 

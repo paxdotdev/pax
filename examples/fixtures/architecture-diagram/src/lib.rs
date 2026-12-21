@@ -476,6 +476,7 @@ mod tests {
         }
         assert!(crossings.is_empty(), "{}", crossings.join("\n"));
         for p in layout::PLACEMENTS {
+            assert!(p.band < 5, "unknown heading band {} for {}", p.band, p.id);
             let links = docs::for_part(p.id);
             assert!((2..=4).contains(&links.len()), "doc count for {}", p.id);
             for link in links {
