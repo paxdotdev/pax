@@ -168,7 +168,7 @@ on memory-constrained hosts to use one sample per pixel, including captures.
 
 ## Enums
 ### `SurfaceScratchRelease`
-Outcome of releasing a retained tile's private rendering attachments.
+Outcome of releasing a retained tile's rendering attachments.
 
 #### Variants
 ##### `Released`

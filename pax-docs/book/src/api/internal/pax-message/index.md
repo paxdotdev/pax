@@ -1271,6 +1271,11 @@ Internal web-host pane origin. Apply together with authored scroll commands.
 ##### `content_origin_y`
 Type: `Option`<`f64`>
 
+##### `auto_scroll_velocity_x`
+Type: `Option`<`f64`>
+
+Internal web-host motion in CSS pixels per second. Zero stops the clock.
+
 ##### `id`
 Type: `u32`
 
@@ -1384,10 +1389,16 @@ Type: `Option`<`u32`>
 
 A stamped axis updates its bound property. Unstamped axes in the same
 observation describe the physical pose only. Hosts without revision
-support send both fields absent and report both axes.
+support omit revisions and ownership and report both axes.
 
 ##### `scroll_revision_y`
 Type: `Option`<`u32`>
+
+##### `user_scrolling_x`
+Type: `Option`<`bool`>
+
+Manual input or momentum owns the horizontal offset. A host can
+report an ownership change without acknowledging either position.
 
 ---
 

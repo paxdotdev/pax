@@ -1,6 +1,6 @@
 [package]
 name = "pax-host"
-version = "0.39.2"
+version = "0.39.3"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Native process entry and view mounting for Pax cartridges"
@@ -11,7 +11,7 @@ native = []
 designtime = []
 
 [dependencies]
-pax-message = { version = "0.39.1", path = "../pax-message" }
+pax-message = { version = "0.39.3", path = "../pax-message" }
 include_dir = "0.7.3"
 serde_json = "1"
 sha2 = "0.10.8"

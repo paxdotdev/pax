@@ -1,6 +1,6 @@
 [package]
 name = "pax-process-host"
-version = "0.39.2"
+version = "0.39.3"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 description = "Local development session protocol and process supervision for Pax"

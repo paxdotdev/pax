@@ -93,7 +93,7 @@ Construct a component template from already-materialized storage.
 ### `ControlFlowRouteBranchDefinition`
 #### Properties
 ##### `metadata`
-Type: `Option`<`RouteMetadataDefinition`>
+Type: `Option`<[`RouteMetadataDefinition`](../../../api/internal/pax-manifest/index.md#routemetadatadefinition)>
 
 Compiler-only document metadata attached to this declarative route.
 
@@ -360,6 +360,15 @@ Type: `String`
 
 ##### `modal`
 Type: `bool`
+
+---
+
+### `RouteMetadataDefinition`
+#### Properties
+##### `markdown`
+Type: `Option`<`String`>
+
+A Markdown file relative to the project public directory for a standalone Web document.
 
 ---
 

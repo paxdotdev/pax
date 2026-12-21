@@ -1,6 +1,6 @@
 [package]
 name = "property-defaults"
-version = "0.39.2"
+version = "0.39.3"
 edition = "2021"
 publish = false
 default-run = "property-defaults"
@@ -9,7 +9,7 @@ default-run = "property-defaults"
 title = "Wave samples"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.2" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.3" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

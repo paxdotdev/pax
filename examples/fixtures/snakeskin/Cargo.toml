@@ -1,6 +1,6 @@
 [package]
 name = "snakeskin"
-version = "0.39.2"
+version = "0.39.3"
 edition = "2021"
 publish = false
 default-run = "snakeskin"
@@ -9,7 +9,7 @@ default-run = "snakeskin"
 title = "Pax / Snakeskin"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.2", features = ["shaders"] }
+pax-kit = { path = "../../../pax-kit", version = "0.39.3", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -6,8 +6,9 @@ Canonical logical-to-physical backing contract for both planning and allocation.
 
 ## Structs
 ### `RasterDensityTracker`
-Grow immediately at display-quality density, but shrink only after 500 ms
-at a stable scale. Logarithmic upward quantization bounds extra density to
+Grow immediately at display-quality density, but wait for a stable scale
+before shrinking (normally 500 ms, up to 750 ms during scroll preparation).
+Logarithmic upward quantization bounds extra density to
 about 4.5% and makes rotation/floating-point noise allocation-inert.
 
 #### Implementations

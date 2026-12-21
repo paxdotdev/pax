@@ -692,6 +692,7 @@ Submit a batch from this GPU context, then release its retired attachments.
 <pre><code class="api-signature language-rust ignore">pub fn surface_scratch_bytes(&amp;self) -&gt; u64</code></pre>
 
 Nominal bytes in this tile's primary color samples and depth/stencil attachment.
+Tiles sharing an attachment divide its bytes equally for residency estimates.
 A displayed image and retained scene can survive release of these attachments.
 
 ##### `surface_size`
