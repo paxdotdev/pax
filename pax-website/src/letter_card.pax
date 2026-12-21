@@ -1,0 +1,63 @@
+<Group x=50% y=50% anchor=50% width=100% height=100% z={(self.clearance)px}
+    rotate_x={(self.pitch)deg} rotate_y={(self.yaw)deg}>
+    <Stacker id=letter_copy width=100% autosize=true gutter={self.compact ? 10px : 16px}
+        padding_x={self.compact ? 15px : 24px} padding_y={self.compact ? 19px : 25px}>
+        <Group width=100% height={self.compact ? 38px : 66px}>
+            ///@reader.h2
+            <Text width=100% height=100% selectable=false opacity=0>A love letter to the pixel</Text>
+            ///@reader.ignore
+            <Handwriter width=100% height=100% font=HandwriterFont::EMSAllure smoothing=PathSmoothing::Strong
+                draw_end={(100 * self.ink)%} stroke={
+                    paint: @gradient {
+                        linear: {start: [0%,0%], end: [1%,100%]}
+                        0%: {self.light_mode ? rgb(147,93,12) : rgb(169,182,199)}
+                        38%: {self.light_mode ? rgb(194,137,26) : rgb(240,245,251)}
+                        64%: {self.light_mode ? rgb(164,104,10) : rgb(176,189,207)}
+                        100%: {self.light_mode ? rgb(186,126,17) : rgb(214,224,237)}
+                    }
+                    width: {self.compact ? 1.8px : 2.8px}
+                    cap: StrokeCap::Round join: StrokeJoin::Round material: {LetterCard::foil(self.light_mode)}
+                }>A love letter to the pixel</Handwriter>
+        </Group>
+        <Text class="note" width=100%>Pax is free and open source.</Text>
+        <Text class="note" x=50% width={self.compact ? 90% : 400px}>The goal of the project is to elevate the user interface as a medium for art.</Text>
+        <Text class="note" width=100% markdown=true>[Check out Pax on GitHub 💌](https://github.com/paxdotdev/pax)</Text>
+    </Stacker>
+    <Rectangle x=50% y=50% width={100% - 14px} height={100% - 14px} corner_radius=5 fill=[]
+        stroke={paint: {self.light_mode ? rgba(175,117,15,144) : rgba(194,207,225,130)},
+            width: 1px, material: {LetterCard::foil(self.light_mode)}} _raycastable=false/>
+    // A broad reflection moves with the paper even beyond the key light's reach.
+    <Rectangle width=100% height=100% corner_radius=11 _raycastable=false
+        stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px, material: {Material::unlit()}}
+        fill={material: {LetterCard::vellum(self.light_mode)}, paint: @gradient {
+            linear: {
+                start: [{(-8 + self.yaw * 4)%}, {(-15 - self.pitch * 8)%}]
+                end: [{(108 + self.yaw * 4)%}, {(115 - self.pitch * 8)%}]
+            }
+            0%: {self.light_mode ? rgba(246,236,211,214) : rgba(0,0,0,204)}
+            17%: {self.light_mode ? rgba(246,236,211,214) : rgba(0,0,0,204)}
+            37%: {self.light_mode ? rgba(255,249,231,214) : rgba(18,20,23,204)}
+            61%: {self.light_mode ? rgba(246,236,211,214) : rgba(0,0,0,204)}
+            100%: {self.light_mode ? rgba(246,236,211,214) : rgba(0,0,0,204)}
+        }}/>
+</Group>
+
+@settings {
+    @mount: mount
+    @pre_render: update
+    .note {
+        style: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {self.compact ? 17px : 22px}
+            fill: {SiteTheme::paper(self.light_mode)}
+            align_vertical: TextAlignVertical::Top
+            align_horizontal: TextAlignHorizontal::Center
+            align_multiline: TextAlignHorizontal::Center
+        }
+        _style_link: TextStyle {
+            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Normal)
+            font_size: {self.compact ? 17px : 22px}
+            fill: {SiteTheme::paper(self.light_mode)}
+        }
+    }
+}

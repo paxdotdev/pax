@@ -1,7 +1,17 @@
 <Group width=100% height=100% @viewport_proximity_change=self.visibility>
-    <Button width=100% height=100% label="Spin the acrostic"
-        color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} style={fill: TRANSPARENT}
-        @button_click=self.spin/>
+    // Only the exposed tapes should spin. Keep selection and clicks on the
+    // stationery inside the reading area, including its native link.
+    <Mask width=100% height=100%>
+        <Button width=100% height=100% label="Spin the acrostic"
+            color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} style={fill: TRANSPARENT}
+            @button_click=self.spin/>
+        <Group width=100% height=100%>
+            <Rectangle width={50% - (self.inset_width * 0.5)px} height=100% fill=BLACK/>
+            <Rectangle x=100% width={50% - (self.inset_width * 0.5)px} height=100% fill=BLACK/>
+            <Rectangle x=50% width={(self.inset_width)px} height={50% - (self.inset_height * 0.5)px} fill=BLACK/>
+            <Rectangle x=50% y=100% width={(self.inset_width)px} height={50% - (self.inset_height * 0.5)px} fill=BLACK/>
+        </Group>
+    </Mask>
     if self.ready && @gpu && !self.light_mode {
         for row in 0..4 {
             // Compact, normalized artboards keep Radiance's capture padding

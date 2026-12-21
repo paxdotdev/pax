@@ -10,6 +10,8 @@ pub struct RuntimeSection {
     pub light_mode: Property<bool>,
     pub content_height: Property<f64>,
     pub compact: Property<bool>,
+    pub cube_showing: Property<bool>,
+    pub stage_top: Property<f64>,
     pub stage_height: Property<f64>,
     pub copy_target: Property<f64>,
     pub copy_playhead: Property<f64>,
@@ -26,23 +28,22 @@ fn stage_height(width: f64, viewport: f64) -> f64 {
     }
 }
 
-// On phones the text follows the stage. Side by side, either one can be taller.
-fn section_height(compact: bool, stage: f64, copy: f64) -> f64 {
+// The mobile stack already includes the stage in its gutter. On desktop
+// the stage and copy share a row and either one can be taller.
+fn section_height(compact: bool, stage: f64, stack: f64) -> f64 {
     let content = if compact {
-        stage + 32. + copy
+        stack + 32.
     } else {
-        stage.max(copy)
+        stage.max(stack)
     };
     content.ceil() + crate::section_layout::SECTION_EDGE_PX
 }
 
 pub(crate) fn pending_section_height(width: f64, viewport: f64) -> f64 {
     let compact = width < COMPACT_BREAKPOINT_PX;
-    section_height(
-        compact,
-        stage_height(width, viewport),
-        if compact { 288. } else { 500. },
-    )
+    let stage = stage_height(width, viewport);
+    let stack = if compact { 288. + stage + 18. } else { 500. };
+    section_height(compact, stage, stack)
 }
 
 impl RuntimeSection {
@@ -59,6 +60,21 @@ impl RuntimeSection {
         self.stage_height
             .replace_with(LocalProperty::computed_with_cutoff(
                 move || stage_height(bounds.get().0, viewport.get().height),
+                &deps,
+                PartialEq::eq,
+            ));
+    }
+
+    pub fn measure_heading(&mut self, ctx: &NodeContext) {
+        // Follow wrapping, not the heading's animated scale and translation.
+        let measured = ctx.measured_size.clone();
+        let deps = [measured.untyped()];
+        self.stage_top
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || {
+                    let heading = measured.get().map_or(0., |(_, h)| h);
+                    crate::section_layout::SECTION_EDGE_PX + heading + 18.
+                },
                 &deps,
                 PartialEq::eq,
             ));
@@ -85,14 +101,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn desktop_shares_the_row_but_mobile_reserves_both_heights() {
+    fn only_desktop_measures_the_stage_separately() {
         let padding = crate::section_layout::SECTION_EDGE_PX;
         assert_eq!(section_height(false, 684., 500.), 684. + padding);
         assert_eq!(section_height(false, 540., 618.), 618. + padding);
-        assert_eq!(
-            section_height(true, 398., 470.),
-            398. + 32. + 470. + padding
-        );
+        let stack = 92. + 18. + 398. + 24. + 350.;
+        assert_eq!(section_height(true, 398., stack), stack + 32. + padding);
     }
 
     #[test]

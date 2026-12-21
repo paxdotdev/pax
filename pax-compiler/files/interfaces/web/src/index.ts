@@ -100,7 +100,8 @@ export interface ApplicationSurface extends MountedApp {
     readonly mounted: Promise<void>;
     readonly region: HTMLDivElement;
     readonly chassis: PaxChassisWeb | null;
-    reveal(): boolean;
+    reveal(holdClock?: boolean): boolean;
+    releasePresentationClock(): void;
     prepareLoaderExit(deadline: number): boolean;
     prepareLoaderHandoff(): boolean;
     enableInput(): boolean;
@@ -270,6 +271,7 @@ class MountSession implements MountedApp {
     private closing = false;
     private starting = true;
     private presentationStarted = false;
+    private clockHeld = false;
     loaderExited = false;
     private startupFailure?: {reason: unknown};
     private abort = () => this.close();
@@ -336,11 +338,14 @@ class MountSession implements MountedApp {
         return (!mountYieldEnabled || startupViewportReady) && nativePool.startupTextReady()
             && nativePool.startupSurfacesReady() && (presentation?.bootstrapTilesReady() ?? true);
     }
-    reveal() {
+    reveal(holdClock = false) {
         this.checkOpen();
         if (!currentChassis || this.closing) return false;
         if (!this.options.holdPresentation) return true;
         if (!this.presentationReady()) return false;
+        // The viewport can admit background work under an opaque loader
+        // without spending the application's entrance animations.
+        this.clockHeld = holdClock;
         this.options.holdPresentation = false;
         if (!startupViewportPresented) {
             startupViewportPresented = true;
@@ -359,6 +364,11 @@ class MountSession implements MountedApp {
             startupScheduler?.dispose(); startupScheduler = undefined; startupWork = undefined;
         }
         return true;
+    }
+    releasePresentationClock() {
+        this.checkOpen();
+        this.clockHeld = false;
+        if (startupPresented) this.startPresentation();
     }
     prepareLoaderExit(deadline: number) {
         return admission?.prepareLoaderExit(deadline) ?? false;
@@ -383,7 +393,7 @@ class MountSession implements MountedApp {
         return this.enableInput();
     }
     private startPresentation() {
-        if (this.presentationStarted) return;
+        if (this.clockHeld || this.presentationStarted) return;
         this.presentationStarted = true;
         currentChassis?.publish_application();
     }

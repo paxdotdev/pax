@@ -479,10 +479,11 @@ WebKit's pool of named CSS canvases. Where available, these canvases let Pax
 paint a cropped mask in the same update as its moving shape, including over
 nested scrollers.
 
-When a transform shrinks a native video, Safari and iOS WebKit can draw its
-mask at a lower resolution to match the video on screen. Pax uses the
-direction with the greatest stretch so rotation or shear keeps enough
-detail along both axes. A perspective transform keeps the full mask density.
+When a transform shrinks a `NativeImage` or `NativeVideo`, Safari and iOS
+WebKit can draw its mask at a lower resolution to match its size on screen.
+Pax uses the direction with the greatest stretch so rotation or shear keeps
+enough detail along both axes. A perspective transform keeps the full mask
+density.
 
 Large masks and scenes with many overlapping surfaces can exceed the canvas
 budget. Pax then prepares a bitmap and keeps the previous coverage until the

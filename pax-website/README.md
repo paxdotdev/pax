@@ -187,8 +187,11 @@ The full transition between them takes 360 ms. Reversing midway retraces
 the same motion from the current pose. The hidden clip is parked
 outside the viewport so it cannot intercept clicks. The homepage
 includes the parked navigation in its initial mount so its links and Get Started
-action are ready for the first scroll. The native Updates button mounts only as the
-bar slides into view, keeping it out of the tab order while the bar is hidden.
+action are ready for the first scroll. Native buttons mount only as the
+bar slides into view, keeping them out of the tab order while the bar is hidden.
+Below 760px of available width the logo and Get Started flank a folding menu
+button. The same four links stack below the island. Closing the menu, tapping
+outside it, pressing Escape or crossing back into desktop layout removes the rows.
 Only a full-screen source sheet hides the nav, including during its exit animation.
 With an inline drawer open, the nav still appears as the hero scrolls away.
 The homepage starts without a reserved nav gap;
@@ -279,7 +282,7 @@ of view or while the dialog is open. Reduced motion shows the completed
 scene with stationary lights and no composer or moving accents.
 
 GET NOTIFIED and the navigation’s Updates action open
-**Stay in the loop** with Blog and Discord. The embedded blog header opens the dialog on
+**Stay in the loop** with YouTube, Discord, GitHub and Blog. The embedded blog header opens the dialog on
 the main site at `/?updates`. Close dismisses it. Keyboard focus management is deferred.
 
 “One codebase, many devices” leaves the page shell visible behind the carousel
@@ -290,7 +293,8 @@ light.
 
 The `ModularityRain` backdrop is available for reuse but is not mounted.
 
-The outer native scroller triggers the language demo and drives the toolkit reveal.
+The pink button triggers the language demo. The outer native scroller resets it
+on departure and drives the toolkit reveal.
 `scroll_story.rs` accounts for the measured heights of earlier sections,
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
@@ -310,8 +314,8 @@ In light mode they use a solid fill. Both themes leave the rim disabled.
 
 The website supplies the pointer light and one shared 30 Hz clock for
 the waves and the sticky logo's 12-second light sweep.
-During page scrolling or a manual swipe through the feature gallery,
-the water faces, sticky
+During page scrolling, a manual swipe through the feature gallery, or
+active iPhone device-carousel animation, the water faces, sticky
 logo light, animated gallery studies, acrostic's idle light and footer
 curtain hold their current phase. They resume from that phase 150 ms
 after motion stops. This leaves drawing time for arriving tiles.
@@ -348,7 +352,7 @@ scroll. Animated transforms leave the reserved home and section layout unchanged
 The centered island measures 542 × 52px on desktop, 14px below the safe top.
 The space between the logo and Blog matches the other link labels; Get Started
 stays inset 6px from the right edge. Below 760px, the island shows just the
-logo, Updates, and Get Started in at most 232 × 48px, with an 8px top gap and at
+logo, menu button, and Get Started in at most 232 × 48px, with an 8px top gap and at
 least 10px on either side. Pages without a hero show the static `NavLogo`.
 On first reveal, the logo starts unfurling
 after its layout height has been stable for 100 ms, including on slower displays.
@@ -373,11 +377,6 @@ limitation in PAX-1041.
 
 The HTML background uses `package.metadata.pax.web.background_color` to match
 the loader's black backdrop, including under translucent mobile browser chrome.
-The hero logo holds its
-initial pose until frames and hero height have stayed stable for 100 ms, then
-runs the usual reveal. Long startup frames restart that settling interval;
-a five-second ceiling prevents a persistently slow frame rate from suppressing
-the logo indefinitely. There is no fixed delay added to every page load.
 
 On the generated Web page, the inline Pax logo and bar appear while the
 bootstrap module loads. The built-in loader takes over at 15% when its first
@@ -393,7 +392,9 @@ visible section. Existing preview links can drop `pax_mount_policy` and
 hero pose until mounting completes.
 
 On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
-nearby sections up to 1,280 ms to mount before the fade starts. Preparation
+nearby sections up to 1,280 ms to mount before the fade starts. The main
+animation clock stays at zero during this work, so it doesn't consume the
+logo's layout settling interval or unfurl. Preparation
 can finish early, and a single unit of work can overrun the deadline.
 A direct load of `/paxflix` has its own 640 ms budget.
 On iPhone Safari, spare capacity during the hold can prepare up to
@@ -485,7 +486,7 @@ The home page reserves space for the gallery title, rail and padding before
 the gallery mounts. Once its stack reports a height, the measurement takes
 precedence. The gallery uses its own native-scroller-backed marquee. Card geometry
 has a valid initial value and is published through the local property view before
-descendants mount. All 54 authored cards are projected at startup, with one keyed
+descendants mount. All 47 authored cards are projected at startup, with one keyed
 slot each, rather than mounting on first encounter during horizontal scrolling.
 The shared yielded-startup scheduler handles their initialization. Each card
 remains mounted until the gallery or that authored child is removed. Looping,
@@ -530,32 +531,34 @@ in one direction on an iPhone or iPad through several repeats of the gallery, th
 reverse. Check that the tab stays open and the illustrations match their
 titles when you stop.
 
-The opening cards are monochrome, self-playing illustrations. A sailboat
-and a quay clock borrow one reactive tide level from a component store.
-A paper theater illustrates a camera truck with local perspective projection:
-the curtain moves farther than the hillside or moon without moving the site's
-root camera. Two clock hands sweep through the same angle around different
-anchors; paired film mounts show the same photograph with `ImageFit::Fit` and
-`ImageFit::Paint`; three typewriter keys share a playhead but return on Linear,
-OutQuad and OutBack curves. Moving a visible artboard doesn't restart its clock;
-returning from offscreen starts a fresh time interval. Three
-coat-check tickets reorder in a keyed loop; the punched ticket keeps its local
-state. A projector uses `slot(index)` to display three caller-supplied slides.
-A terminal sign illustrates 3D router transitions with two live cuboid faces
-(a flat slide on CPU). Its route label is local: the demo never navigates the site.
-The moon
-carries a mesh anchor across a postcard (a linear sky on CPU); a passenger
-tag swings an editable native name field through perspective (an in-plane tilt
-on CPU). Editing the name holds the carousel; its Resume button restarts it.
+The gallery opens with a paper theater. Local perspective projection makes
+the curtain travel farther than the hillside or moon without moving the site's
+root camera. Next, a passenger tag swings an editable native name field through
+perspective (an in-plane tilt on CPU). Editing holds the carousel until the
+field commits. A moon carries a mesh anchor across a postcard (a linear sky
+on CPU), and a cuckoo clock uses mount and exit timelines to send out its bird.
 
-The stopwatch moves between two illustrated docks without losing a beat.
-Two trains diagram request replacement without starting timers or network
-requests. The reader card pairs an annotated Pax template with its HTML
-heading, leaving out a decorative shape. The drawings share the visible-only
-study clock and hold a still pose for reduced motion. Each card links to its
-documentation; on the luggage tag, only the area below the artwork is a link.
+Tap or click the envelope to stamp a wax seal. The illustration maps the
+pointer to local coordinates as the card moves and scales. On the envelope
+and the passenger tag, only the area below the artwork links to documentation.
 
-Further along the rail, the cuckoo uses mount and exit timelines, three keyed
+A sailboat and a quay clock borrow one reactive tide level from a component
+store. Three typewriter keys share a playhead but return on Linear, OutQuad
+and OutBack curves. Moving a visible artboard doesn't restart its clock;
+returning from offscreen starts a fresh time interval. The animated studies
+hold a still pose for reduced motion.
+
+Two clock hands sweep through the same angle around different anchors;
+paired film mounts show the same photograph with `ImageFit::Fit` and
+`ImageFit::Paint`. Three coat-check tickets reorder in a keyed loop; the punched
+ticket keeps its local state. A projector uses `slot(index)` to display three
+caller-supplied slides. A terminal sign illustrates 3D router transitions with two
+live cuboid faces (a flat slide on CPU). Its route label is local: the demo never
+navigates the site. The stopwatch moves between two illustrated docks without
+losing a beat. Two trains diagram request replacement without starting timers
+or network requests.
+
+The scrolling study moves exactly one tile to illustrate snapping. Three keyed
 books reflow on a shelf, the race plate switches ordered classes, and a deli
 receipt sizes its paper around its order. The pinball table illustrates a
 template edit without restarting the game. The coins and jeweler’s trays use
@@ -570,13 +573,14 @@ The paperclip proof uses editable geometry ejected from `assets/gallery/papercli
 The moon finder binds one `Image.source` to three local plates; the shop sign
 rings a silent bell through a property subscription. The duck pond and ticket
 punch are illustrations: they neither call the scene inspector nor modify
-browser history. The pocket guide pairs local documentation with example source
-and stamps both with the same edition.
+browser history.
 
 Card allocation waits for positive, finite card and viewport dimensions. The
 mounted set changes only when authored children change, not when scrolling.
-The viewport plus two cards of overscan on each side determines which loop
-occurrences must be positioned nearby, not which components exist. Rails shorter
+To absorb fast swipes between layout updates, the rail positions a third of
+its spare cards ahead of the viewport in each direction. The remaining cards
+keep their positions until needed, so reversing direction rarely moves a slot.
+This changes placement, not how many cards mount or animate. Rails shorter
 than the viewport display once without looping or projecting the same child into
 multiple slots. Eager mounting does not eagerly rasterize the entire rail:
 offscreen drawing and surface preparation remain the renderer's responsibility.
@@ -606,14 +610,15 @@ would flatten that fade. The image follows `SiteTheme::ink(light_mode)` in both 
 asset aligned if the page background changes. These decorations do not change
 scroll capture, card hit targets, or the marquee's mounting policy.
 
-The favicon and social-preview logo use the current signboard artwork from
+The favicon, square logo and wide social preview use the current signboard artwork from
 `pax-std/src/drawing/pax_logo/pax-logo.svg`, in the site's paper-on-ink palette.
 Their checked-in exports live in `assets/branding/`; the ICO contains 16, 32,
-48, and 64px sizes. Regenerate both exports with ImageMagick after changing the
-canonical SVG or site palette:
+48, and 64px sizes. Regenerate the icons with ImageMagick and the 1200 × 630px
+link preview with Playwright and Chrome after changing the logo, palette or type:
 
 ```sh
 bash pax-website/tools/render-brand-icons.sh
+node pax-website/tools/render-social-card.cjs
 ```
 
 Ordinary website builds need no image conversion tools. The favicon is emitted
@@ -692,24 +697,30 @@ that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 
 ## Device carousel
 
-The [device carousel](src/device_carousel.pax) drops through a top fade
-beneath the section rule. On desktop the stage fills the right 75% of the
-section. The text occupies a third of the width starting at the page gutter,
-in front of a longer fade on the stage's left edge. On mobile the full-width
-stage sits above the text. Both renderers use plain edge fades behind the
-navigation buttons. The desktop fade spans 30% of the stage on the left and
-8.5% on the right; both mobile fades span 7%. The top and side fades sit
-in front of the full sweep of the laptop decks in model space, since
-fitting the devices to a phone scales their width and height but not depth.
+On desktop the [device carousel](src/device_carousel.pax) fills the right
+75% of the section. The text occupies a third of the width starting at the
+page gutter. The left and right fades cover 30% and 8.5% of the stage,
+respectively, in front of the full sweep of the laptop decks.
 
-A stationary frame observes viewport proximity. The entrance starts when
-45% of the stage (or of the viewport, if shorter) is visible. The clock
-runs for the first 96 ms of a fresh entrance before the site mounts the
-devices and their video players. A quick pass can skip that work. Reduced
-motion shows the still device immediately at the same threshold.
-Below 32%, playback pauses and the devices rise out of view.
-The devices descend and rise in a randomly
-staggered order on each pass. Reversing mid-transition retraces their motion.
+On mobile the full-width stage sits between the heading and paragraphs,
+with no gradient bands. The text fade follows the entire stack, including
+the space for the devices. While the red-button demo is open, the mobile
+stage keeps tracking proximity but releases its devices and video players
+even if they were already entering or leaving.
+
+The carousel starts when 70% of its stationary stage is visible in the
+reading area below navigation. It stops admitting devices and pauses video
+below 50%. For stages taller than the reading area, both percentages use
+the height that can fit. Leaving the viewport unmounts devices immediately.
+
+On mobile every device travels at the same speed from right to left,
+including the first arrival and the last departure. On exit, new arrivals
+stop. On return, the next device enters at the right edge without speeding
+up to close a gap. On desktop devices enter and leave through a top fade in a
+randomly staggered order. Reversing mid-transition retraces their motion.
+The first 96 ms of the desktop entrance run before devices and players
+mount, so a quick pass can skip that work. Reduced motion shows the still
+device immediately at the same threshold.
 The [clock](src/device_carousel.rs) brings
 a device through center every 3.76 seconds (26.35 seconds per lap), including
 while hovered. Click or tap a front-facing display to open its standalone
@@ -748,8 +759,9 @@ Web that route uses `window_cards=true` to mount only the visible and nearby
 columns in each of its 84 rows. Each row retains its own scroll position.
 
 The incoming player mounts behind the device before it turns toward the
-viewer. Only a front-facing screen plays. The outgoing player unmounts
-when it turns away, so at most two players exist at once. All players
+viewer. Only a front-facing screen plays. The outgoing player pauses and
+hides as it turns away, then unmounts about 450 ms later, after the next
+screen faces forward. At most two players exist at once. All players
 unmount when the slide-out finishes or the stage leaves the viewport.
 Paxflix and CircuitBoard load only the current theme’s recording and
 matching poster. CPU rendering, reduced motion and non-Web targets use a
@@ -1314,7 +1326,8 @@ browser itself restores a document from its back/forward cache.
 ## Typography
 
 The website, calculator controls, and `ExampleHost` UI use bundled
-Manrope. Source code and terminal commands use a system monospace; the calculator
+Manrope. The source viewer uses 14px monospace, and terminal commands use
+the system monospace; the calculator
 LCD retains its Courier-family lettering. Paxflix keeps its system Arial UI
 and Georgia titles, which require no downloads. The website makes no Google Fonts
 requests for these families. Manrope is also bundled in `pax-std/assets/fonts/`
@@ -1386,29 +1399,36 @@ Content and visual design history are archived in
 
 ## Increment Cube and language section
 
-On WebGPU the language section shares one framed stage between the
-introduction and the demo. The stage and its margins fit one desktop
+On WebGPU the language section shares one redraw surface between the
+introduction and the demo. The no-travel Scroller contains both the blind
+and room, preserving their stacking order and keeping animated redraws off
+the surrounding page tiles. The stage and its margins fit one desktop
 viewport unless the copy needs more room. On narrow portrait displays
 the source sits below the cube. The whole section travels with the page.
 With reduced motion or CPU rendering the introduction precedes the
 already-open demo.
 
 [AuthoringSection](src/authoring_section.rs) stays on the introduction until
-the visitor activates the red button. Pressing only lowers the cap. Releasing
+the visitor activates the pink button. Pressing only lowers the cap. Releasing
 on the button or activating it from the keyboard jolts the printed panel
 along the fold axis for 360 ms (sideways on desktop, up and down in portrait)
 and vents
 [dust](src/charge_smoke.wgsl) from five fixed points along the right edge
-(the bottom edge in portrait). A narrow foreground Scroller lets the plumes
-drift over the native source text. It leaves when the panel accepts input.
+(the bottom edge in portrait). The plumes expand into eddies. Thin pockets
+clear first and the last dense wisps disperse by two seconds.
+A narrow foreground Scroller lets the plumes
+drift over the native source text. The surface stays mounted through the
+handoff, but its width collapses to zero outside the effect so its native
+scroll area cannot intercept heading selection or source controls.
 The dust has a 420 ms head start
-before the 4.83-second fold and turn. A cancelled press or swipe lets the
+before the 4.56-second fold and turn. A cancelled press or swipe lets the
 cap spring back without starting any of these effects.
-The transparent native button provides the accessible name **Press the red button**
+The transparent native button provides the accessible name **Demo**
 and handles activation, including keyboard input.
 The [painted button](src/arcade_button.wgsl) uses the global pointer light
-on its dished face and rounded lip. Its red bezel, cap and reflections
-fold with the headings, outside the cube's local lighting scope.
+on its dished face and rounded lip. It samples [the DEMO outlines](src/demo_ink.pax)
+as a texture bowed to the dish, beneath the gloss. The pink bezel, cap and
+reflections fold with the headings, outside the cube's local lighting scope.
 
 The ridges catch the light before the editor accelerates and drives
 the pleats into the left wall. In a narrow portrait layout the editor rises
@@ -1418,14 +1438,16 @@ The [shader](src/pleated_blind.wgsl) folds the ink
 and paper together. The cube and scrollable source are outside the shader.
 The heading and subtitle use the site's staggered proximity fade. Their
 selectable text and printed outlines share a pivot for each block. The
-red button stays at full size and opacity as the copy comes into view.
+pink button stays at full size and opacity as the copy comes into view.
 The editor stops at the split and rebounds toward the clipped edge, keeping
 its outer edge covered. The room extends under the editor throughout its
 entrance, with charcoal walls in dark mode and ivory in light mode. Edit
 the two headings in [the template](src/authoring_section.pax) and
 [regenerate the printed outlines](#offline-outline-extraction) together.
 
-The cube is the [Increment Cube example](../examples/increment-cube).
+The site owns the [rod artwork](src/demolition.pax) and [its motion](src/demolition.rs).
+It matches the [Increment Cube example](../examples/increment-cube)'s count,
+lighting and idle phase before handing off to the standalone counter.
 During the last 75 ms of compression, the pleats close into a solid dark
 bar. At impact the fold shader stops. The bar compresses to 82% of its
 resting thickness, then grows back once against the wall. Still dark and
@@ -1437,13 +1459,15 @@ the bar swings down the left wall, plants its far end at bottom left and
 springs up to the right. In both layouts the bar rolls an eighth turn back
 after impact and holds that angle as it crouches and turns to brushed steel.
 The free end kicks up and hangs briefly before the bar pulls into a
-crouch. After about 220 ms at full compression it leaps, throwing the bulge
+crouch. At full compression it immediately leaps, throwing the bulge
 from the planted end to the tip. The sides stay bowed until the turn into the cube.
-The turn and recovery play at half speed around a full-speed drop. The desktop
+The pounce takes 590 ms to reach the apex, followed by a full-speed drop
+and a half-speed landing. The desktop
 turn holds its overshoot briefly, then unwinds once through landing. The cube
 squashes on landing and floats up again. The motion continues even if scrolling stops.
-Leaving the section in either direction reverses the transition from its
-current pose when only 20% remains visible. Once fully offscreen, the section
+When only 20% of the section remains visible in either direction, the flat
+sheet and pink button fade back in over 320 ms without rewinding the fold.
+The lettering still follows its proximity fade. Once fully offscreen, the section
 resets immediately so the button is ready on return. Click or tap the settled
 cube to roll it.
 The viewer shows the actual example source, shares the site's Solarized
@@ -1525,23 +1549,43 @@ with about 40px left on-screen. The logo also counts the upward travel of its na
 On return, each rendered frame closes part of the distance to the latest scroll
 sample (34ms time constant), even between input reports. Large jumps retain the
 speed limit of one full return per 400ms. There is no prediction or queued
-animation. Native scrolling and outward scrubbing remain direct, and reduced
-motion leaves the foreground at rest.
+animation. Native scrolling and fine outward scrubbing remain direct.
+Larger outward steps, such as discrete wheel notches, ease the painted
+pose over a few frames. Offscreen poses settle immediately. Reduced motion
+leaves the foreground at rest.
 
-“One codebase, many devices” and “A love letter to the pixel” use the
-[same return curve](src/copy_fade.rs) at both viewport edges. Each section
-observes its stationary copy container, not the scaling text. The device
-copy fades in reading order. The love letter's rounded backing, heading,
-two paragraphs and link appear in sequence from either direction. Reduced motion
-keeps the copy and backing fully visible. The devices and acrostic keep
-their own clocks.
+The language introduction and “One codebase, many devices”
+use the [same curves](src/copy_fade.rs) at both viewport edges. Each section
+observes its stationary copy container, not the scaling text. Both use the
+space between the floating nav and the bottom safe area, with the same inset
+at either end. Their staggered fades mirror each other on reverse approach.
+Reduced motion keeps the copy fully visible.
 
 ## Free and open source / kinetic acrostic
 
 `OpenSourceSection` follows the AI section and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
 creative mission and closes with a link to the Pax repository.
-The section and its lettering are inspectable through their own ExampleHost.
+The section, card, seal and acrostic are inspectable through their own ExampleHost.
+
+Like the device carousel, the stationary envelope opens at 70% visibility
+and starts resealing below 50% in either scroll direction. The difference
+lets the reader scroll back slightly without replaying the animation.
+The seal flips up with the outer flap around
+the top crease. The same reversible timeline lifts the card through a V-shaped
+geometric Mask. The envelope slips down and fades,
+leaving the translucent card centered over the tapes. Only the paper fill
+is translucent: the native text and GitHub link stay at full contrast.
+Handwriter traces the script over 1.5 seconds while the paragraphs
+are already readable. The wax seal matches the pink invitation tag in both themes.
+The script and inset rule use silver on black or gold on ivory. On GPU they catch the site's moving point light, as does
+the vellum's soft sheen. Beveled Extruders give the seal its relief.
+Once clear of the pocket, the card turns up to 10° on each axis toward the
+pointer or a tap outside it. Hovering over the card or starting a touch eases it flat;
+dragging to scroll moves only the light.
+Reduced motion and CPU rendering show the centered card immediately.
+Run `node --test pax-website/tests/letter-smoke.cjs` with `PAX_SITE_URL`
+set to the preview to check the mobile link and exposed tape hit targets.
 
 `Acrostic` uses four retained cyclic tapes containing MAKE, PLAY, OPEN, FREE,
 and CODE. A deterministic solver chooses matching letter occurrences for each
@@ -1553,8 +1597,8 @@ scrolling through an active spin lets the rows finish moving.
 The field sizes its four rows against the viewport height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
-width, so the row tapes reach both edges. The centered copy card uses a
-640px desktop measure with 32px padding, independent of the letter widths.
+width, so the row tapes reach both edges. The centered envelope uses a
+640px desktop measure, independent of the letter widths.
 It is at least
 as wide as the floating nav, unless its own pane is narrower.
 If even three full-height columns would overflow, the field fits three to the

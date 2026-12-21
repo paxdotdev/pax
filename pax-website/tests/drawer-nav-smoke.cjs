@@ -83,7 +83,7 @@ test('only a full-screen hero source sheet suppresses the scroll navigation', as
         const heroTitle = page.locator('.native-leaf').filter({hasText: /^Build user interfaces$/});
         const waitForNav = visible => page.waitForFunction(expected => {
             const docked = [...document.querySelectorAll('.native-leaf')].some(el => {
-                if (el.textContent !== 'Updates') return false;
+                if (el.textContent !== (innerWidth < 760 ? 'Open menu' : 'Updates')) return false;
                 const r = el.getBoundingClientRect();
                 return r.width > 0 && r.top >= 0 && r.bottom <= 80;
             });

@@ -3,10 +3,10 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium, devices} = require('playwright');
 
-const exampleButton = page => page.getByRole('button', {name: 'Press the red button', exact: true});
+const exampleButton = page => page.getByRole('button', {name: 'Demo', exact: true});
 // The tag can have layout bounds before its face turns toward us.
-// Allow for the 420 ms hold, 4.83 s entrance and the return to idle.
-const entranceWait = 5600;
+// Allow for the 420 ms hold, 4.56 s entrance and the return to idle.
+const entranceWait = 5410;
 
 async function selectTitle(page, intro) {
     // Use real drag selection: a DOM Range alone won't detect a surface
@@ -26,7 +26,7 @@ async function selectTitle(page, intro) {
     await page.evaluate(() => window.getSelection().removeAllRanges());
 }
 
-async function scrollToCube(page, prompt, animated, mobile) {
+async function scrollToCube(page, prompt, animated, mobile, deviceMedia) {
     const {height} = page.viewportSize();
     // The intrinsic filename width is fractional; offsetWidth rounds to whole pixels.
     const tab = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: /^lib\.pax$/});
@@ -36,13 +36,25 @@ async function scrollToCube(page, prompt, animated, mobile) {
         // the floating navigation. Align the sheet without clicking it.
         const intro = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: /^A declarative language/}).first();
         const button = exampleButton(page);
+        // The mobile sheet can be entirely below the fold. Its parked
+        // scroller hides the native button until the sheet enters view.
+        if (mobile) await page.evaluate(() => scrollTo(0, innerHeight * 0.8));
         await button.waitFor();
         const heading = await intro.boundingBox();
         const cap = await button.boundingBox();
-        const stop = Math.round((heading.y + cap.y + cap.height - height - 82) / 2);
+        const offset = await page.evaluate(() => scrollY);
+        // On short phones the minimum sheet height can put the charge strip
+        // below the viewport even when the button is centered. Frame the seam.
+        const stop = mobile
+            ? await button.evaluate(e => Math.round(scrollY + e.closest('.scroller-container').getBoundingClientRect().bottom - innerHeight))
+            : Math.round(offset + (heading.y + cap.y + cap.height - height - 82) / 2);
         await page.evaluate(y => scrollTo(0, y), stop);
         await page.waitForTimeout(500);
         assert(await button.isVisible(), 'scrolling into the section leaves the introduction in place');
+        const partialExit = await button.evaluate(e => {
+            const sheet = e.closest('.scroller-container').getBoundingClientRect();
+            return Math.round(scrollY + sheet.bottom - 0.12 * Math.min(sheet.height, innerHeight));
+        });
         const {x, y, width, height: diameter} = await button.boundingBox();
         const cx = x + width / 2, cy = y + diameter / 2;
         assert(Math.abs(cx - page.viewportSize().width / 2) < 2, 'the button is centered');
@@ -90,19 +102,28 @@ async function scrollToCube(page, prompt, animated, mobile) {
         await prompt.waitFor({state: 'visible', timeout: 6000});
         assert(Math.abs(await page.evaluate(() => scrollY) - stop) < 2, 'the page stayed still during the turn');
         assert.equal(await page.locator('video').count(), 0, 'the ring stays unloaded during the turn');
-        // Leave toward the devices and return without touching the demo.
+        if (mobile) assert.deepEqual(deviceMedia, [], 'no device media requested approaching or playing the first turn');
+        // Leave a strip of the demo visible so the button must rearm via
+        // the fade, not the immediate reset when the sheet is offscreen.
         // Test the left half of the cap, above the cube's resting area.
         // Target the page, not the full-width mobile source scroller.
-        await page.evaluate(y => scrollTo(0, y), stop + height + 100);
+        await page.evaluate(y => scrollTo(0, y), partialExit);
         await button.waitFor({timeout: 3000});
         await page.evaluate(y => scrollTo(0, y), stop);
         await page.waitForFunction(([button, y]) => Math.abs(button.getBoundingClientRect().y - y) < 1,
             [await button.elementHandle(), y]);
+        // At 12% sheet visibility the carousel is centered and may load.
+        // Count new requests from the return to the button, not that visit.
+        deviceMedia.length = 0;
         const replayX = cx - width / 4;
         if (mobile) await page.touchscreen.tap(replayX, cy);
         else await page.mouse.click(replayX, cy);
         await button.waitFor({state: 'hidden', timeout: 3000});
         await page.waitForTimeout(entranceWait);
+        if (mobile) {
+            assert.deepEqual(deviceMedia, [], 'no device media requested during replay');
+            assert.equal(await page.locator('video').count(), 0, 'the ring is unmounted during replay');
+        }
     }
     for (let step = 0; step < 40; step++) {
         const box = (await prompt.count()) ? await prompt.boundingBox() : null;
@@ -141,8 +162,12 @@ for (const [renderer, mobile, reduced = false] of [
                 reducedMotion: reduced ? 'reduce' : 'no-preference',
             });
             // Cover the light sheet and its contrasting ink on the vertical fold.
+            const deviceMedia = [];
             if (mobile && animated) {
                 await page.addInitScript(() => localStorage.setItem('pax-site-theme', 'light'));
+                page.on('request', req => {
+                    if (req.url().includes('/assets/devices/')) deviceMedia.push(req.url());
+                });
             }
             await page.goto(new URL('/?pax_renderer=' + renderer, process.env.PAX_SITE_URL).href);
             // On GPU the page accepts input as soon as the loader exits. For the
@@ -152,7 +177,7 @@ for (const [renderer, mobile, reduced = false] of [
                 || (renderer === 'gpu' && document.querySelector('.pax-loading-overlay')?.hidden),
                 renderer, {timeout: 120000});
             const prompt = page.locator('.native-leaf:not(.scroller-container)').filter({hasText: mobile ? /^Tap$/ : /^Click$/});
-            const box = await scrollToCube(page, prompt, animated, mobile);
+            const box = await scrollToCube(page, prompt, animated, mobile, deviceMedia);
             assert(box && box.width > 0 && box.height > 0);
             const x = box.x + box.width / 2, y = box.y + box.height / 2;
             const {width, height} = page.viewportSize();
@@ -206,19 +231,24 @@ for (const [renderer, mobile, reduced = false] of [
 async function verifyCubeSource(page, animated, cube) {
     await page.locator('.native-leaf').filter({hasText: /^room\.pax$/}).waitFor({state: 'attached'});
     const scene = page.locator('pre[data-pax-code-markup="example-host"]').filter({hasText: '<Group id=stage'});
+    assert.equal(await scene.evaluate(el => getComputedStyle(el).fontSize), '14px');
     assert.match(await scene.textContent(), /^\/\/ Increment Cube\s+\/\/ A counter[\s\S]*<Group id=stage>/);
     assert.match(await scene.textContent(), /\/\/ Background\s+<Room /);
     assert.match(await scene.textContent(), /CPU fallback:/);
+    assert.match(await scene.textContent(), /<Pressable id=counter @submit=self.roll>/);
+    assert.doesNotMatch(await scene.textContent(), /slot\(|<Mask |flank_outline|entrance/);
     const tab = page.locator('.native-leaf').filter({hasText: /^lib\.rs$/});
     if (page.viewportSize().width >= 900) {
         // scrollIntoView alone bypasses the native wheel hit test.
         const strip = await tab.evaluateHandle(e => e.closest('.scroller-container'));
         const box = await strip.boundingBox();
         await page.mouse.move(box.x + box.width / 2, box.y + 24);
-        await page.mouse.wheel(500, 0);
+        const distance = await strip.evaluate(e => e.scrollWidth - e.clientWidth);
+        assert(distance > 0, 'the file list overflows the drawer');
+        await page.mouse.wheel(distance, 0);
         await page.waitForFunction(e => e.scrollLeft > 0 && e.scrollLeft + e.clientWidth >= e.scrollWidth - 1,
             strip, {timeout: 4000});
-        await page.mouse.wheel(-500, 0);
+        await page.mouse.wheel(-distance, 0);
         await page.waitForFunction(e => e.scrollLeft === 0, strip, {timeout: 4000});
     }
     await tab.scrollIntoViewIfNeeded();
@@ -276,10 +306,11 @@ async function verifyCubeSource(page, animated, cube) {
     await page.waitForFunction(({e, homeY}) => e.scrollTop + window.scrollY === homeY + 64, {e: outer, homeY});
     await page.waitForFunction(({e, y}) => Math.abs(e.getBoundingClientRect().y - y) < 1,
         {e: await button.elementHandle(), y: before.y - 64});
-    await page.mouse.move(3, page.viewportSize().height / 2);
+    // The stacked editor may now cover the middle of a short phone.
+    await page.mouse.move(3, cube.y - 64);
     await page.mouse.wheel(0, -(homeY + 64));
     await page.waitForFunction(e => e.scrollTop + window.scrollY === 0, outer);
-    // The panel slides beyond the stage; it no longer shrinks to zero.
+    // Fully offscreen, the source resets beyond the stage immediately.
     await page.waitForFunction(({e, stacked, homeY}) => {
         const r = e.getBoundingClientRect();
         return !e.isConnected || !r.width || !r.height

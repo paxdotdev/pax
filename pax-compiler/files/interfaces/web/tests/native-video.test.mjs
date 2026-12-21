@@ -74,7 +74,7 @@ function harness() {
     const layers = {
         addElement(leaf, frame, layer) { this.placement = [leaf, frame, layer]; },
         removeElementMask(leaf, id) { this.released = [leaf, id]; },
-        updateVideoMaskTransform(leaf, transform) { this.maskTransform = [leaf, transform]; },
+        updateMediaMaskTransform(leaf, transform) { this.maskTransform = [leaf, transform]; },
         disposeMaskImages() {},
     };
     const pool = new NativeElementPool({getFromPool: key => key === 'layers' ? layers : new Element()});
@@ -110,6 +110,18 @@ test('native video shares native placement and changes playback without recreati
     assert.equal(video.plays, 1, 'unrelated patches preserve a user pause');
     update({controls: false, autoplay: false});
     assert.equal(leaf.style.pointerEvents, 'none');
+});
+
+test('native images forward their own transform to the same mask path as video', () => {
+    const {pool, layers, update} = harness();
+    pool.nativeImageCreate({id: 1, parentFrame: 3, renderLayerId: 1});
+    const image = pool.admissionNode(1);
+    update({transform: [1, 0, 0, 1, 0, 0]});
+    const transform = [0.12, -0.04, 0.06, 0.22, 15, 30];
+    pool.nativeImageUpdate({id: 1, transform});
+    assert.deepEqual(layers.maskTransform, [image, transform]);
+    pool.nativeImageUpdate({id: 1, url: 'wallpaper.svg'});
+    assert.deepEqual(layers.maskTransform, [image, transform]);
 });
 
 test('a blocked autoplay attempt leaves controls available and never retries on layout changes', async () => {

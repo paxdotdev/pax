@@ -6,6 +6,7 @@ const {align, videos, waitForPlayback} = require('../tools/profile_device_carous
 
 const tabletImage = 'img[src*="assets/devices/catalog"]';
 const posters = 'img[src*="assets/devices/"][src$=".jpg"]';
+const stageFades = 'img[src*="carousel-edge-fade"],img[src*="device-fade"],img[src*="device-copy-fade"]';
 const destinations = {
     catalog: 'paxflix', calculator: 'calculator', art: 'art',
     board: 'circuit-board', scope: 'oscilloscope', redo: 'redo', quilt: 'living-quilt',
@@ -35,6 +36,34 @@ async function approach(page, renderer, requests = []) {
     return align(page);
 }
 
+test('returning from a playing mobile carousel gives the demo button the stage', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({
+            viewport: {width: 440, height: 956}, hasTouch: true, reducedMotion: 'no-preference',
+        });
+        await approach(page, 'gpu');
+        await waitForPlayback(page);
+        // Overshoot, then reverse and tap while the devices are still leaving.
+        await page.evaluate(() => scrollBy(0, -innerHeight / 2));
+        const button = page.getByRole('button', {name: 'Demo', exact: true});
+        await button.waitFor();
+        const bottom = await button.evaluate(e => scrollY + e.closest('.scroller-container').getBoundingClientRect().bottom);
+        await button.tap();
+        await button.waitFor({state: 'hidden'});
+        await page.locator(videos).first().waitFor({state: 'detached', timeout: 1000});
+
+        // Put the stage back inside its entry window, but keep enough of the
+        // cube visible that it hasn't rearmed. Playback must not restart yet.
+        await page.evaluate(y => scrollTo(0, y - innerHeight * 0.24), bottom);
+        // Allow time for a normal-speed arrival to turn its screen forward.
+        await page.waitForTimeout(2000);
+        assert.equal(await page.locator(videos).count(), 0);
+        await align(page);
+        await waitForPlayback(page);
+    } finally { await browser.close(); }
+});
+
 async function openScreen(page, box, path, mobile) {
     const requested = page.waitForRequest(req => req.isNavigationRequest(), {timeout: 5000});
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
@@ -61,7 +90,7 @@ async function observeLap(page, checkHover) {
         if (!box.width || !box.height || y <= 0 || y >= innerHeight) return false;
         const last = state.passes.at(-1);
         if (last?.file === file) {
-            last.travel = Math.max(last.travel, Math.abs(last.x - x));
+            last.travel = Math.max(last.travel, last.x - x);
             return false;
         }
         if (Math.abs(x - center) > innerWidth * 0.04) return false;
@@ -80,7 +109,7 @@ async function observeLap(page, checkHover) {
     assert.equal(passes[0].file, passes.at(-1).file, 'one full lap');
     // The first and last passes may be incomplete.
     const complete = passes.slice(1, -1);
-    assert(complete.every(p => p.travel > 5), 'videos move horizontally through center');
+    assert(complete.every(p => p.travel > 5), 'videos move right to left through center');
     assert.equal(await state.evaluate(s => s.first.isConnected), false, 'the original player was released');
     if (checkHover) {
         const last = passes.at(-1);
@@ -114,6 +143,9 @@ for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
             const title = await approach(page, renderer, requests);
             const clips = page.locator(videos);
             await waitForPlayback(page);
+            const fades = await clips.first().evaluate((el, selector) =>
+                el.closest('.scroller-container').querySelectorAll(selector).length, stageFades);
+            assert.equal(fades, mobile ? 0 : 3, 'only the desktop stage uses top and side fades');
             const {y} = await title.boundingBox();
             const files = await observeLap(page, renderer === 'gpu' && !mobile);
             const expected = slots.map(file =>
@@ -131,9 +163,8 @@ for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
             const heading = await title.elementHandle();
             const players = await clips.elementHandles();
             const beyond = page.viewportSize().height * 3;
-            // On phones the cube's scrollable editor can still occupy the
-            // top strip. Wheel beside the device heading, not over its code.
-            await page.mouse.move(8, y + 4);
+            // Keep the pointer inside the stage at either width.
+            await page.mouse.move(8, page.viewportSize().height / 2);
             await page.mouse.wheel(0, beyond);
             await page.waitForFunction(({heading, players}) => (
                 (!heading.isConnected || heading.getBoundingClientRect().bottom < 0)
@@ -150,9 +181,11 @@ for (const [renderer, width] of [['gpu', 1280], ['gpu', 390]]) {
                 const box = el.getBoundingClientRect();
                 const x = box.x + box.width / 2, y = box.y + box.height / 2;
                 if (Math.abs(x - center) > innerWidth * 0.04) return false;
-                // A centered screen can already be playing above the stage,
+                // A centered screen can already be playing outside the stage,
                 // with its hit area still clipped by the entrance.
                 if (!box.width || !box.height || box.top < 80 || box.bottom > innerHeight) return false;
+                const stage = el.closest('.scroller-container').getBoundingClientRect();
+                if (box.top < stage.top || box.bottom > stage.bottom) return false;
                 return {box: box.toJSON(), file: el.src.split('/').pop()};
             }, {selector: videos, center: stageCenter(width)})).jsonValue();
             await openScreen(page, active.box, destinations[active.file.replace(/(?:-light)?\.mp4$/, '')], mobile);
@@ -205,7 +238,10 @@ for (const [renderer, reducedMotion, width] of [
             const body = await paragraph.boundingBox();
             assert(heading.y + heading.height <= body.y);
             if (mobile) {
-                assert(box.y + box.height <= heading.y, 'mobile copy follows the stage');
+                const stage = await tablet.evaluate(el => el.closest('.scroller-container').getBoundingClientRect().toJSON());
+                assert(heading.y + heading.height <= stage.top && stage.bottom <= body.y,
+                    'mobile stage sits between the heading and the paragraphs');
+                assert(stage.top <= box.y && box.y + box.height <= stage.bottom);
             } else {
                 for (const block of [heading, body]) {
                     assert(Math.abs(block.x - width * 0.06) < 2, 'copy follows the site gutter');

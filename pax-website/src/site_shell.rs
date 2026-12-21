@@ -1,6 +1,6 @@
 #![allow(unused_imports)]
 
-use crate::{SiteHeader, SiteLogo, SiteTheme};
+use crate::{site_header::NavLink, SiteHeader, SiteLogo, SiteTheme};
 use pax_kit::*;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
@@ -45,6 +45,7 @@ pub(crate) struct LogoNavigation {
     pub hero_present: Property<bool>,
     pub hero_docked: Property<bool>,
     pub nav_bottom: LocalProperty<f64>,
+    pub safe_bottom: LocalProperty<f64>,
     pub hidden: Property<bool>,
     pub portal_progress: Property<f64>,
     pub nav_logo_width: LocalProperty<f64>,
@@ -57,6 +58,7 @@ impl Store for LogoNavigation {}
 pub struct SiteShell {
     pub light_mode: Property<bool>,
     pub updates_open: Property<bool>,
+    pub menu_open: Property<bool>,
     pub has_hero: Property<bool>,
     pub hide_nav: Property<bool>,
     pub nav_shown: Property<bool>,
@@ -107,6 +109,7 @@ impl SiteShell {
             hero_present: self.hero_present.clone(),
             hero_docked: self.hero_docked.clone(),
             nav_bottom,
+            safe_bottom: self.safe_bottom.local(),
             hidden: self.hide_nav.clone(),
             portal_progress: self.portal_progress.clone(),
             nav_logo_width,
@@ -170,8 +173,21 @@ impl SiteShell {
         self.nav_light_y.local().set_if_neq(y);
     }
 
+    pub fn dismiss_menu(&mut self, _: &NodeContext, _: Event<Click>) {
+        self.menu_open.set(false);
+    }
+
+    pub fn key_down(&mut self, _: &NodeContext, event: Event<KeyDown>) {
+        if event.keyboard.key == "Escape" {
+            self.menu_open.set_if_neq(false);
+        }
+    }
+
     pub fn handle_pre_render(&mut self, _ctx: &NodeContext) {
         let shown = self.should_show_nav();
+        if self.menu_open.get() && (!shown || !self.compact.get()) {
+            self.menu_open.set(false);
+        }
         if self.hide_nav.get() {
             self.nav_shown.local().set(false);
             self.portal_progress.local().cancel_transitions();
@@ -212,6 +228,10 @@ pub struct StayInLoop {
 }
 
 impl StayInLoop {
+    pub fn dismiss(&mut self, _: &NodeContext, _: Event<Click>) {
+        self.open.set(false);
+    }
+
     pub fn close(&mut self, _: &NodeContext, _: Event<ButtonClick>) {
         self.open.set(false);
     }

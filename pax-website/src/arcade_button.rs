@@ -4,17 +4,22 @@ use pax_kit::pax_engine::pax_runtime::{
 use pax_kit::*;
 use std::rc::Rc;
 
-/// A stationary red bezel with a spring-loaded, concave cap.
+/// A stationary pink bezel with a spring-loaded, concave cap.
 #[pax]
 #[primitive("pax_website::arcade_button::ArcadeButtonInstance")]
 pub struct ArcadeButton {
     pub press: Property<f64>,
 }
 
+/// The flat silkscreen that the cap shader maps into its dish.
+#[pax]
+#[file("demo_ink.pax")]
+pub struct DemoInk {}
+
 static BUTTON: ShaderProgram = ShaderProgram {
     label: "Arcade button",
     passes: &[ShaderPass {
-        label: "Candy red plunger",
+        label: "Candy pink plunger",
         source: include_str!("arcade_button.wgsl"),
         parameters: &[ShaderParameter {
             name: "press",

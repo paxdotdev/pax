@@ -62,27 +62,31 @@ a:focus-visible { outline: 2px solid var(--text-color); outline-offset: 5px; }
   pointer-events: auto;
 }
 .pax-header-mount { visibility: hidden; overflow: hidden; }
-.pax-header-fallback {
-  display: flex;
-  align-items: center;
-  padding: 0 6px 0 18px;
+.pax-header-fallback, .pax-menu-panel {
   background: var(--background-color);
   box-shadow: inset 0 0 0 1px var(--divider-color);
   box-sizing: border-box;
 }
+.pax-header-fallback { display: flex; align-items: center; padding: 0 6px 0 18px; }
 .pax-home { display: flex; width: 63.5px; height: 44px; align-items: center; }
+.pax-home:hover { background: transparent; }
 .pax-home img { width: 100%; height: 32px; object-fit: cover; margin: 0; }
-.pax-header-links { margin-inline-start: auto; display: flex; align-items: center; gap: 22px; }
-.pax-header-links a { display: grid; place-items: center; height: 44px; font: 600 13px 'Manrope', sans-serif; text-decoration: none; color: var(--meta-color); }
-.pax-header-links a:nth-child(1) { width: 46px; }
-.pax-header-links a:nth-child(2) { width: 51px; }
-.pax-header-links a:nth-child(3) { width: 62px; }
-.pax-header-links a:nth-child(4) { width: 65px; }
+.pax-header-links { margin-inline-start: auto; }
+.pax-header-links, .pax-desktop-links { display: flex; align-items: center; gap: 22px; }
+.pax-header-links a { display: grid; place-items: center; height: 44px; font: 600 13px 'Manrope', sans-serif; text-decoration: none; color: var(--text-color); }
+.pax-desktop-links a:hover, .pax-menu a:hover { background: color-mix(in srgb, currentColor 8%, transparent); border-radius: 22px; }
+.pax-desktop-links a:nth-child(1) { width: 46px; }
+.pax-desktop-links a:nth-child(2) { width: 51px; }
+.pax-desktop-links a:nth-child(3) { width: 62px; }
+.pax-desktop-links a:nth-child(4) { width: 65px; }
 .pax-header-links .pax-get-started { width: 112px; height: 40px; border-radius: 999px; background: var(--text-color); color: var(--background-color); font-weight: 700; }
+.pax-menu { display: none; }
 /* Keep real HTML links in the accessibility tree. Keyboard focus restores the
-   fallback visually; Pax handles ordinary pointer/touch input once ready. */
-[data-pax-ready="true"]:not([data-html-focus="true"]) .pax-header-fallback { clip-path: inset(50%); pointer-events: none; }
-[data-pax-ready="true"]:not([data-html-focus="true"]) .pax-header-mount { visibility: visible; }
+   desktop fallback. On compact screens the menu must escape the clipped mount. */
+@media (min-width: 760px) {
+  [data-pax-ready="true"]:not([data-html-focus="true"]) .pax-header-fallback { clip-path: inset(50%); pointer-events: none; }
+  [data-pax-ready="true"]:not([data-html-focus="true"]) .pax-header-mount { visibility: visible; }
+}
 body > .content, body > footer { width: min(100% - 48px, 760px); margin-inline: auto; }
 body > .content { padding-top: 64px; min-height: 60vh; }
 .article-title, .page-header { font-size: clamp(36px, 5vw, 60px); font-weight: 800; margin-top: 24px; line-height: 1.1; }
@@ -95,13 +99,49 @@ body > .content { padding-top: 64px; min-height: 60vh; }
   .pax-header-fallback { padding-left: 14px; }
   .pax-home { width: 51.6px; }
   .pax-home img { height: 26px; }
-  .pax-header-links { gap: 4px; }
-  .pax-header-links .pax-updates { width: 54px; }
-  .pax-header-links .pax-get-started { width: 94px; height: 36px; }
-  .pax-header-links .pax-desktop-link { display: none; }
+  .pax-header-mount { clip-path: inset(50%); pointer-events: none; }
+  .pax-desktop-links { display: none; }
+  .pax-header-links { gap: 10px; }
+  .pax-header-links .pax-get-started { width: 94px; height: 44px; box-sizing: border-box; border-block: 4px solid transparent; background-clip: padding-box; }
+  .pax-menu { display: block; }
+  .pax-menu summary {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    list-style: none;
+    border-radius: 50%;
+    color: var(--text-color);
+  }
+  .pax-menu summary::-webkit-details-marker { display: none; }
+  .pax-menu :focus-visible { outline: 2px solid var(--text-color); outline-offset: -2px; border-radius: 22px; }
+  .pax-menu summary::before, .pax-menu summary span, .pax-menu summary::after {
+    content: "";
+    grid-area: 1 / 1;
+    width: 20px;
+    height: 2px;
+    border-radius: 1px;
+    background: currentColor;
+  }
+  .pax-menu summary::before { transform: translateY(-6px); }
+  .pax-menu summary::after { transform: translateY(6px); }
+  .pax-menu[open] summary::before { transform: rotate(45deg); }
+  .pax-menu[open] summary span { transform: scaleX(0); }
+  .pax-menu[open] summary::after { transform: rotate(-45deg); }
+  .pax-menu-panel {
+    position: absolute;
+    inset: calc(100% + 8px) 0 auto;
+    padding: 8px 15px;
+    border-radius: 24px;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .pax-menu summary::before, .pax-menu summary span, .pax-menu summary::after { transition: transform 190ms ease-out; }
+    .pax-menu[open] .pax-menu-panel a { animation: pax-menu-enter 190ms ease-out; }
+  }
   body > .content { padding-top: 32px; }
   .body { font-size: 17px; }
 }
+@keyframes pax-menu-enter { from { transform: translateY(-8px); } }
 @media print {
   .pax-site-header, #skip-link { display: none; }
   body > .content { width: 100%; padding-top: 0; }

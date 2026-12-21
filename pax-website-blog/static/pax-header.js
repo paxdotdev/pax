@@ -7,7 +7,38 @@ export function navigationDestination(detail, base) {
     return {url: url.href, newTab: detail.target === 'new'};
 }
 
-export async function enhanceHeader(header, loadPax) {
+export function enhanceHeader(header, loadPax) {
+    const menu = header.querySelector('.pax-menu');
+    const compact = window.matchMedia('(max-width: 759px)');
+    const dismissOutside = event => {
+        if (menu.open && !menu.contains(event.target)) menu.open = false;
+    };
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', event => {
+        if (event.key !== 'Escape' || !menu.open) return;
+        menu.open = false;
+        menu.querySelector('summary').focus();
+    });
+    menu.addEventListener('click', event => {
+        if (event.target.closest('a')) menu.open = false;
+    });
+    // The compact disclosure needs no Wasm. Enhance once, on first desktop
+    // layout, and reuse that mount after subsequent rotations.
+    let started = false;
+    const syncLayout = () => {
+        if (compact.matches) return;
+        menu.open = false;
+        if (!started) {
+            started = true;
+            void mountDesktopHeader(header, loadPax, compact);
+        }
+    };
+    compact.addEventListener('change', syncLayout);
+    syncLayout();
+}
+
+async function mountDesktopHeader(header, loadPax, compact) {
     const mount = header.querySelector('[data-pax-header-mount]');
     const fallback = header.querySelector('.pax-header-fallback');
     const controller = new AbortController();
@@ -40,8 +71,9 @@ export async function enhanceHeader(header, loadPax) {
         const syncFocus = () => {
             const focused = fallback.contains(document.activeElement);
             header.dataset.htmlFocus = String(focused);
-            mount.inert = focused;
+            mount.inert = compact.matches || focused;
         };
+        compact.addEventListener('change', syncFocus);
         header.addEventListener('focusin', syncFocus);
         header.addEventListener('focusout', () => queueMicrotask(syncFocus));
         syncFocus();

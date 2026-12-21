@@ -1,21 +1,30 @@
+use crate::demolition::{folded_width, Demolition, RodPose};
 use crate::{
-    arcade_button::ArcadeButton, charge_smoke::ChargeSmoke, copy_fade,
-    hero_outlines::paper_ink::Print, pleated_blind::PleatedBlind, HeroSection, SiteTheme,
+    arcade_button::{ArcadeButton, DemoInk},
+    charge_smoke::ChargeSmoke,
+    copy_fade,
+    hero_outlines::paper_ink::Print,
+    pleated_blind::PleatedBlind,
+    HeroSection, SiteTheme,
 };
-use increment_cube::{CubePose, IncrementCube};
+use increment_cube::IncrementCube;
 use pax_kit::*;
 
 const HOLD_MS: f64 = 420.;
-const RETURN_MS: f64 = 1375.;
+const RETURN_MS: f64 = 320.;
 const IMPACT_MS: f64 = 1040.;
 const HANDOFF_MS: f64 = IMPACT_MS + 310.;
 const CUBE_MS: f64 = 1850.;
-const COIL_HOLD_MS: f64 = 100.;
-// Half speed, midway through the fully compressed pose before launch.
-const COILED_AT_MS: f64 = HANDOFF_MS + 2. * CUBE_MS * 0.4;
 const DROP: f64 = 0.555;
 const LAND: f64 = 0.73;
-const OPEN_MS: f64 = HANDOFF_MS + COIL_HOLD_MS + CUBE_MS * (1. + DROP + (1. - LAND));
+// Splice the identical end poses of the rod's anticipation beat.
+const WINDUP_MS: f64 = 2. * CUBE_MS * RodPose::LOADED;
+const LAUNCH_MS: f64 = 2. * CUBE_MS * RodPose::LAUNCH;
+// The pounce runs from RodPose's launch to the apex, crossing the speed ramp.
+const FLIGHT_TRIM_MS: f64 = 50.;
+const APEX_MS: f64 = CUBE_MS * (0.625 + DROP) - FLIGHT_TRIM_MS;
+const OPEN_MS: f64 =
+    HANDOFF_MS + WINDUP_MS + CUBE_MS * (1. + DROP + (1. - LAND)) - LAUNCH_MS - FLIGHT_TRIM_MS;
 const NAV_CLEARANCE: f64 = 82.;
 
 // A short impulse along the fold axis. The plate settles before the pleats start.
@@ -25,14 +34,19 @@ fn tremor(age: f64, compact: bool) -> f64 {
     amplitude * (1. - t).powi(2) * (std::f64::consts::TAU * (3.8 - t) * t).sin()
 }
 
-// Run the rod and turn at a steady half speed so the falling rod never
-// brakes mid-arc. Blend into the cube's full-speed drop, then slow at landing.
+// Run the falling rod at half speed. Borrow time only from the middle
+// of the pounce so the pickup and the full-speed drop retain their rates.
 fn cube_progress(ms: f64) -> f64 {
     if ms >= OPEN_MS {
         return 1.;
     }
-    let held = (ms - COILED_AT_MS).clamp(0., COIL_HOLD_MS);
-    let t = ((ms - HANDOFF_MS - held) / CUBE_MS).max(0.);
+    let elapsed = (ms - HANDOFF_MS).max(0.);
+    if elapsed < WINDUP_MS {
+        return elapsed / (2. * CUBE_MS);
+    }
+    let elapsed = LAUNCH_MS + (elapsed - WINDUP_MS);
+    let flight = ((elapsed - LAUNCH_MS) / (APEX_MS - LAUNCH_MS)).clamp(0., 1.);
+    let t = (elapsed + FLIGHT_TRIM_MS * flight * flight * (3. - 2. * flight)) / CUBE_MS;
     let ramp = |delta: f64| {
         let radius = 0.055;
         if delta.abs() < radius {
@@ -82,6 +96,7 @@ pub struct AuthoringSection {
     pub shake: Property<f64>,
     pub showing: Property<bool>,
     pub progress: Property<f64>,
+    pub recovery: Property<f64>,
     pub pose: Property<FoldPose>,
     pub editor: Property<EditorPose>,
 }
@@ -101,6 +116,7 @@ pub struct EditorPose {
 pub struct FoldPose {
     pub editor: EditorPose,
     pub entrance: f64,
+    pub sheet_opacity: f64,
     pub panel_scale: f64,
     pub fold: f64,
     pub pairs: f64,
@@ -165,7 +181,7 @@ impl Sheet {
         } else {
             self.width / 2.
         };
-        let stack = IncrementCube::folded_width(width);
+        let stack = folded_width(width);
         let (span, travel) = if self.compact {
             (self.panel + self.source, self.source)
         } else {
@@ -201,7 +217,7 @@ impl Sheet {
         // Close the gaps once, even as the stack relaxes. Hold the solid
         // silhouette through the handoff so pleats and grain never overlap.
         let closed = ease(IMPACT_MS - 75., IMPACT_MS);
-        let steel = CubePose::compression(progress);
+        let steel = RodPose::compression(progress);
         FoldPose {
             editor: EditorPose {
                 intro: release == 0.,
@@ -211,6 +227,7 @@ impl Sheet {
                 source_y: if self.compact { editor } else { 0. },
             },
             entrance: 1. - progress,
+            sheet_opacity: if progress == 0. { 1. } else { 0. },
             panel_scale: folded / span.max(1.),
             fold: ease(0., IMPACT_MS),
             pairs: (span / 108.).round().clamp(7., 20.),
@@ -227,7 +244,7 @@ impl AuthoringSection {
             return;
         }
         self.showing.set(true);
-        // Dust and tremor share a clock, independent of the reversible fold.
+        // Dust and tremor share a clock, independent of the fold.
         self.smoke_age
             .local()
             .ease_to(2., Duration::Seconds(2.into()), EasingCurve::Linear);
@@ -377,6 +394,16 @@ impl AuthoringSection {
             printed_bottom.untyped(),
         ];
         let release = self.progress.local();
+        let recovery = self.recovery.local();
+        let fade = recovery.clone();
+        let reset = release.clone();
+        ctx.subscribe(&[fade.untyped()], move || {
+            if fade.get() == 1. {
+                reset.set(0.);
+                fade.set(0.);
+            }
+        });
+        let fade = recovery.clone();
         let clock = release.clone();
         let layout = viewport.clone();
         let bottom = printed_bottom.clone();
@@ -393,6 +420,8 @@ impl AuthoringSection {
             let visible = sheet.visible_fraction(scroll.get(), view.height);
             let changed_mode = was_active.replace(active) != active;
             if !active || changed_mode || visible == 0. {
+                fade.cancel_transitions();
+                fade.set_if_neq(0.);
                 let target = if active { 0. } else { 1. };
                 if showing.get() || clock.get() != target {
                     clock.cancel_transitions();
@@ -404,16 +433,19 @@ impl AuthoringSection {
                 smoke_age.cancel_transitions();
                 smoke_age.set_if_neq(0.);
             } else if visible <= 0.2 && showing.get() {
-                // Reverse from the current pose on either exit. Re-entering
-                // the viewport never opens the example on the reader's behalf.
+                // Freeze the demo beneath the returning print. During the
+                // initial charge delay the print is already flat and visible.
                 showing.set(false);
                 smoke_age.cancel_transitions();
                 smoke_age.set_if_neq(0.);
-                clock.ease_to(
-                    0.,
-                    Duration::Milliseconds((RETURN_MS * clock.get()).max(1.).into()),
-                    EasingCurve::Linear,
-                );
+                clock.cancel_transitions();
+                if clock.get() > 0. {
+                    fade.ease_to(
+                        1.,
+                        Duration::Milliseconds(RETURN_MS.into()),
+                        EasingCurve::OutQuad,
+                    );
+                }
             }
         };
         update();
@@ -423,13 +455,14 @@ impl AuthoringSection {
             animate.untyped(),
             printed_bottom.untyped(),
             release.untyped(),
+            recovery.untyped(),
         ];
         self.pose.replace_with(LocalProperty::computed_with_cutoff(
             move || {
                 let view = viewport.get();
                 let sheet =
                     Sheet::new(view.width, view.height, printed_bottom.get(), animate.get());
-                sheet.pose(release.get())
+                sheet.pose(release.get()).recover(recovery.get())
             },
             &deps,
             PartialEq::eq,
@@ -443,6 +476,17 @@ impl AuthoringSection {
                 &deps,
                 PartialEq::eq,
             ));
+    }
+}
+
+impl FoldPose {
+    fn recover(mut self, opacity: f64) -> Self {
+        if opacity > 0. {
+            self.panel_scale = 1.;
+            self.fold = 0.;
+            self.sheet_opacity = opacity;
+        }
+        self
     }
 }
 
@@ -517,7 +561,7 @@ mod tests {
             assert!(axis(at(IMPACT_MS)) > axis(at(IMPACT_MS - 130.)));
             assert!(axis(at(IMPACT_MS)) > split);
             let stage_width = if sheet.compact { w } else { w / 2. };
-            let stack = IncrementCube::folded_width(stage_width);
+            let stack = folded_width(stage_width);
             let mut previous = length(IMPACT_MS);
             assert!(previous > 0.8 * stack && previous < stack);
             for ms in IMPACT_MS as u32 + 1..=HANDOFF_MS as u32 {
@@ -539,7 +583,7 @@ mod tests {
             // Fitting the rod to the floor does not expose steel. The dark
             // fill recedes with the shortening that happens on the rebound.
             let length = |pose: &FoldPose| {
-                let cube = CubePose::sample(
+                let cube = RodPose::sample(
                     1. - pose.entrance,
                     [0.; 3],
                     (stage_width, sheet.panel),
@@ -575,24 +619,47 @@ mod tests {
     }
 
     #[test]
+    fn the_print_returns_in_place_over_a_stationary_demo() {
+        for (w, h) in [(1280., 800.), (390., 844.)] {
+            let sheet = Sheet::new(w, h, 0., true);
+            for progress in [0.18, 0.65, 1.] {
+                let frozen = sheet.pose(progress);
+                for opacity in [0.1, 0.5, 0.9] {
+                    let pose = sheet.pose(progress).recover(opacity);
+                    assert!(pose.editor == frozen.editor);
+                    assert_eq!(pose.entrance, frozen.entrance);
+                    assert_eq!(pose.panel_scale, 1.);
+                    assert_eq!(pose.fold, 0.);
+                    assert_eq!(pose.sheet_opacity, opacity);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn half_speed_swing_turn_and_recovery_keep_the_drop_at_full_speed() {
         let rate = |ms| (cube_progress(ms + 1.) - cube_progress(ms)) * CUBE_MS;
         let check = |ms, speed: f64| assert!((rate(ms) - speed).abs() < 1e-8);
         check(HANDOFF_MS + 200., 0.5);
         check(HANDOFF_MS + 600., 0.5);
         check(HANDOFF_MS + 1200., 0.5);
-        assert_eq!(CubePose::compression(cube_progress(COILED_AT_MS)), 1.);
-        check(COILED_AT_MS - 1., 0.5);
-        check(COILED_AT_MS + COIL_HOLD_MS, 0.5);
-        check(HANDOFF_MS + COIL_HOLD_MS + 2200., 1.);
+        let launch = HANDOFF_MS + WINDUP_MS;
+        for (bounds, portrait) in [((720., 820.), false), ((390., 360.), true)] {
+            let pose = |t| RodPose::sample(t, [0.; 3], bounds, 1., portrait);
+            assert!(pose(RodPose::LOADED) == pose(RodPose::LAUNCH));
+            assert!(pose(cube_progress(launch - 8.)) != pose(RodPose::LOADED));
+            assert!(pose(cube_progress(launch + 8.)) != pose(RodPose::LAUNCH));
+        }
+        assert!(cube_progress(launch - 1.) < RodPose::LOADED);
+        assert!((cube_progress(launch) - RodPose::LAUNCH).abs() < 1e-8);
+        assert!(cube_progress(launch + 1.) > RodPose::LAUNCH);
+        assert!((cube_progress(launch + 590.1) - 0.625).abs() < 1e-8);
+        assert!((OPEN_MS - 4557.85).abs() < 1e-8);
+        check(launch + 657.1, 1.);
         check(OPEN_MS - 500., 0.5);
         for ms in HANDOFF_MS as u32..OPEN_MS as u32 {
             let ms = ms as f64;
-            if (COILED_AT_MS..COILED_AT_MS + COIL_HOLD_MS).contains(&ms) {
-                check(ms, 0.);
-            } else {
-                assert!(cube_progress(ms + 1.) > cube_progress(ms));
-            }
+            assert!(cube_progress(ms + 1.) > cube_progress(ms));
         }
         assert_eq!(cube_progress(OPEN_MS), 1.);
     }

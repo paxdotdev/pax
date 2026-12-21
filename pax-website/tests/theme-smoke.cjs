@@ -88,7 +88,8 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
         const go = path => page.goto(new URL(path, url).href);
         const mode = value => page.waitForFunction(v => document.documentElement.dataset.paxTheme === v, value);
         const button = name => page.getByRole('button', {name, exact: true});
-        await go('/?pax_renderer=cpu');
+        // The CPU hero deliberately keeps the first word static.
+        await go('/?pax_renderer=gpu');
         await mode('dark');
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
         const word = text => page.locator('.native-leaf').filter({hasText: new RegExp('^' + text + '$')}).first();
@@ -136,16 +137,47 @@ test('compact nav leaves the gutters open and the footer appearance link respond
         await page.mouse.move(8, 550);
         await page.mouse.wheel(0, 900);
         await page.waitForFunction(() => [...document.querySelectorAll('.native-leaf')].some(el =>
-            el.textContent === 'Updates' && Math.abs(el.getBoundingClientRect().y - 10) < 1));
-        const updates = page.locator('.native-leaf').filter({hasText: /^Updates$/}).first();
-        const box = await updates.boundingBox();
-        const island = await updates.evaluate(el => {
+            el.textContent === 'Open menu' && Math.abs(el.getBoundingClientRect().y - 10) < 1));
+        const menu = page.getByRole('button', {name: 'Open menu', exact: true});
+        const updates = page.getByRole('button', {name: 'Updates', exact: true});
+        const box = await menu.boundingBox();
+        const island = await menu.evaluate(el => {
             const r = el.closest('.scroller-container').getBoundingClientRect();
             return {x: r.x, width: r.width};
         });
         assert.equal(island.x, 44);
         assert.equal(island.width, 232);
-        assert(box && Math.abs(island.x + island.width - (box.x + box.width) - 104) < 1);
+        assert(box && Math.abs(island.x + island.width - (box.x + box.width) - 110) < 1);
+        assert.equal(await updates.count(), 0);
+        await menu.tap();
+        await updates.waitFor();
+        // Wait for the vertical stack to acquire its final row sizes and position.
+        await page.waitForFunction(() => [...document.querySelectorAll('button')].some(el =>
+            el.textContent === 'Updates' && Math.abs(el.getBoundingClientRect().y - 204) < 0.5));
+        const rows = [];
+        for (const label of ['Blog', 'Docs', 'GitHub', 'Updates']) {
+            const row = await page.locator('.native-leaf').filter({hasText: new RegExp('^' + label + '$')}).first().boundingBox();
+            assert(row && row.height >= 43.99 && row.y > 48 && row.y + row.height < 260);
+            rows.push(row.y);
+        }
+        assert(rows.every((y, i) => !i || y > rows[i - 1]));
+        await page.getByRole('button', {name: 'Close menu', exact: true}).tap();
+        await updates.waitFor({state: 'detached'});
+        await menu.tap();
+        await updates.waitFor();
+        await page.touchscreen.tap(10, 340);
+        await updates.waitFor({state: 'detached'});
+        await menu.tap();
+        await updates.waitFor();
+        await page.keyboard.press('Escape');
+        await menu.waitFor();
+        await menu.tap();
+        await updates.tap();
+        await page.getByText('@PaxHQ ↗', {exact: true}).waitFor();
+        const close = page.getByRole('button', {name: 'Close', exact: true});
+        await close.tap();
+        await close.waitFor({state: 'detached', timeout: 3500});
+        await menu.waitFor();
         await (await visitFooter(page, 'Light mode')).tap();
         await page.waitForFunction(() => document.documentElement.dataset.paxTheme === 'light');
     } finally { await browser.close(); }

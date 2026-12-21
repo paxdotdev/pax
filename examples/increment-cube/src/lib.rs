@@ -1,8 +1,9 @@
 use pax_kit::*;
 use rand::Rng;
 extern crate self as increment_cube;
-mod input;
-mod motion;
+pub mod input;
+pub mod motion;
+pub use input::Pressable;
 
 pax_kit::runnable! { root: crate::Example }
 
@@ -43,6 +44,7 @@ impl Room {
 }
 
 #[pax]
+
 pub struct CubeFace {
     pub side: CuboidSide,
     pub label: String,
@@ -54,19 +56,7 @@ pub struct CubePose {
     pub pitch: f64,
     pub yaw: f64,
     pub bank: f64,
-    pub flank_ink: f64,
     pub visible: Vec<f64>,
-    pub outline: Vec<PathElement>,
-    pub flank_outline: Vec<PathElement>,
-    pub width: f64,
-    pub height: f64,
-    pub depth: f64,
-    pub reveal: f64,
-    pub x: f64,
-    pub y: f64,
-    pub hover: f64,
-    pub contact: f64,
-    pub shadow: f64,
     pub swing: f64,
     pub tag_pitch: f64,
 }
@@ -78,34 +68,23 @@ pub struct IncrementCube {
     pub count: Property<u64>,
     /// Use the charcoal room instead of the default ivory room.
     pub dark_mode: Property<bool>,
-    /// Remaining fraction of a host-driven entrance. Zero shows the interactive demo.
-    pub entrance: Property<f64>,
-    /// Start the entrance at the ceiling rather than the left wall.
-    pub from_top: Property<bool>,
     pub pose: Property<CubePose>,
     pub count_font_size: Property<f64>,
     pub faces: Property<Vec<CubeFace>>,
     pub tag_attached: Property<bool>,
     pub rolling: Property<bool>,
     pub stage_scale: Property<f64>,
-    pub pulse: Property<f64>,
     pub lift: Property<f64>,
     pub reduced_motion: Property<bool>,
-    pub rotation_x: Property<f64>,
-    pub rotation_y: Property<f64>,
-    pub rotation_z: Property<f64>,
     #[pax(rust)]
     pub motion: motion::Roll,
     #[pax(rust)]
     pub history: motion::History,
-    #[pax(rust)]
-    pub poke: input::Poke,
 }
 
 impl IncrementCube {
-    /// Width of the folded starting pose in host pixels.
-    pub fn folded_width(width: f64) -> f64 {
-        (width * 0.09).clamp(28., 68.)
+    pub fn scale_to_fit((width, height): (f64, f64)) -> f64 {
+        (width / 400.).min(height / 480.).min(1.25)
     }
 
     pub fn mount(&mut self, ctx: &NodeContext) {
@@ -115,16 +94,12 @@ impl IncrementCube {
             move || (270.0 / count.get().to_string().len() as f64).min(106.0),
             &deps,
         ));
-        self.pulse.set(1.0);
         self.history = motion::History::new(self.count.get());
         self.publish_faces();
         let bounds = ctx.bounds_self.clone();
         let deps = [bounds.untyped()];
         self.stage_scale.replace_with(LocalProperty::computed(
-            move || {
-                let (width, height) = bounds.get();
-                (width / 400.0).min(height / 480.0).min(1.25)
-            },
+            move || Self::scale_to_fit(bounds.get()),
             &deps,
         ));
         // Start on the invitation opposite 1, so the first click is a real roll too.
@@ -133,42 +108,12 @@ impl IncrementCube {
         } else {
             motion::Roll::at_face(0)
         };
-        self.rotate(self.motion.sample(0.0));
-
-        // The host's playhead is computed in this graph. Reading its published
-        // snapshot here would leave the cube one frame behind the host.
-        let remaining = self.entrance.local();
-        let from_top = self.from_top.local();
-        let x = self.rotation_x.local();
-        let y = self.rotation_y.local();
-        let z = self.rotation_z.local();
-        let bounds = ctx.bounds_self.clone();
-        let scale = self.stage_scale.local();
-        let deps = [
-            remaining.untyped(),
-            from_top.untyped(),
-            x.untyped(),
-            y.untyped(),
-            z.untyped(),
-            bounds.untyped(),
-            scale.untyped(),
-        ];
-        self.pose.replace_with(LocalProperty::computed_with_cutoff(
-            move || {
-                CubePose::sample(
-                    1.0 - remaining.get(),
-                    [x.get(), y.get(), z.get()],
-                    bounds.get(),
-                    scale.get(),
-                    from_top.get(),
-                )
-            },
-            &deps,
-            PartialEq::eq,
-        ));
+        self.pose.set(CubePose::new(self.motion.sample(0.)));
+        self.tick(ctx);
     }
 
-    fn roll(&mut self, ctx: &NodeContext) {
+    pub fn roll(&mut self, ctx: &NodeContext, event: Event<Submit>) {
+        event.stop_propagation();
         let Some(count) = self.count.get().checked_add(1) else {
             return;
         };
@@ -184,169 +129,53 @@ impl IncrementCube {
 
     pub fn tick(&mut self, ctx: &NodeContext) {
         let now = ctx.elapsed_time_millis() as f64;
-        if self.entrance.get() < 1. {
-            let hover = if self.reduced_motion.get() {
-                0.
-            } else {
-                self.pose.get().hover
-            };
-            let phase = if hover > 0. {
-                std::f64::consts::TAU * now / 4000.
-            } else {
-                0.
-            };
-            self.lift.set_if_neq(phase.sin());
-            if self.count.get() == 0 {
-                // Keep the first roll's starting pose in step with the visible tag.
-                self.motion = motion::Roll::invitation(phase, hover);
-                self.rotate(self.motion.sample(now));
-            }
+        let phase = if self.reduced_motion.get() {
+            0.
+        } else {
+            std::f64::consts::TAU * now / 4000.
+        };
+        self.lift.set_if_neq(phase.sin());
+        if self.count.get() == 0 {
+            // Start the first roll at the angle the user actually pressed.
+            self.motion =
+                motion::Roll::invitation(phase, if self.reduced_motion.get() { 0. } else { 1. });
+        } else if !self.rolling.get() {
+            return;
         }
-        if self.rolling.get() {
-            self.rotate(self.motion.sample(now));
-            self.rolling.set(!self.motion.finished(now));
-        }
-    }
-
-    fn rotate(&mut self, angles: [f64; 3]) {
-        self.rotation_x.set_if_neq(angles[0].rem_euclid(360.0));
-        self.rotation_y.set_if_neq(angles[1].rem_euclid(360.0));
-        self.rotation_z.set_if_neq(angles[2].rem_euclid(360.0));
+        self.pose.set_if_neq(CubePose::new(self.motion.sample(now)));
+        self.rolling.set_if_neq(!self.motion.finished(now));
     }
 
     fn publish_faces(&mut self) {
-        // The invitation covers the 2 until that face rolls back into view.
         let count = self.count.get();
+        self.tag_attached.set_if_neq(count < 2);
+        self.faces.set(self.history.faces(count));
+    }
+}
+
+impl motion::History {
+    pub fn faces(&self, count: u64) -> Vec<CubeFace> {
+        // The invitation covers the 2 until that face rolls back into view.
         let tagged = count < 2;
-        self.tag_attached.set_if_neq(tagged);
-        self.faces.set(
-            [
-                CuboidSide::Front,
-                CuboidSide::Back,
-                CuboidSide::Right,
-                CuboidSide::Left,
-                CuboidSide::Top,
-                CuboidSide::Bottom,
-            ]
-            .into_iter()
-            .zip(self.history.numbers)
-            .map(|(side, number)| CubeFace {
-                label: if count == 0 || (tagged && matches!(side, CuboidSide::Back)) {
-                    String::new()
-                } else {
-                    number.map(|n| n.to_string()).unwrap_or_default()
-                },
-                side,
-            })
-            .collect(),
-        );
-    }
-
-    pub fn hover(&mut self, ctx: &NodeContext, _: Event<MouseOver>) {
-        ctx.set_cursor(cursor::CursorStyle::Pointer);
-    }
-
-    pub fn leave(&mut self, ctx: &NodeContext, _: Event<MouseOut>) {
-        ctx.set_cursor(cursor::CursorStyle::Auto);
-    }
-
-    pub fn down(&mut self, _: &NodeContext, event: Event<MouseDown>) {
-        if matches!(event.mouse.button, MouseButton::Left) {
-            self.press(None, event.mouse.x, event.mouse.y);
-        }
-    }
-
-    pub fn up(&mut self, ctx: &NodeContext, event: Event<MouseUp>) {
-        if matches!(event.mouse.button, MouseButton::Left) {
-            self.end_press(ctx, None, event.mouse.x, event.mouse.y);
-        }
-    }
-
-    pub fn mouse_move(&mut self, _: &NodeContext, event: Event<MouseMove>) {
-        if self.poke.moved(None, event.mouse.x, event.mouse.y) {
-            self.relax();
-        }
-    }
-    pub fn mouse_cancel(&mut self, _: &NodeContext, event: Event<MouseCancel>) {
-        if event.mouse.button == MouseButton::Left && self.poke.cancel(None) {
-            self.relax();
-        }
-    }
-    pub fn touch_start(&mut self, _: &NodeContext, event: Event<TouchStart>) {
-        if let Some(touch) = event.touches.first() {
-            self.press(Some(touch.identifier), touch.x, touch.y);
-        }
-    }
-    pub fn touch_move(&mut self, _: &NodeContext, event: Event<TouchMove>) {
-        for touch in &event.touches {
-            if self.poke.moved(Some(touch.identifier), touch.x, touch.y) {
-                self.relax();
-            }
-        }
-    }
-    pub fn touch_end(&mut self, ctx: &NodeContext, event: Event<TouchEnd>) {
-        for touch in &event.touches {
-            if self.end_press(ctx, Some(touch.identifier), touch.x, touch.y) {
-                // A handled tap must not generate a second, compatibility mouse poke.
-                event.prevent_default();
-            }
-        }
-    }
-    pub fn touch_cancel(&mut self, _: &NodeContext, event: Event<TouchCancel>) {
-        for touch in &event.touches {
-            if self.poke.cancel(Some(touch.identifier)) {
-                self.relax();
-            }
-        }
-    }
-
-    fn press(&mut self, id: Option<i64>, x: f64, y: f64) {
-        if self.entrance.get() <= 0.0 && self.poke.begin(id, x, y) {
-            self.compress();
-        }
-    }
-
-    fn end_press(&mut self, ctx: &NodeContext, id: Option<i64>, x: f64, y: f64) -> bool {
-        if !self.poke.owns(id) {
-            return false;
-        }
-        let activated = self.poke.end(id, x, y);
-        if activated {
-            self.release();
-            self.roll(ctx);
-        } else {
-            self.relax();
-        }
-        activated
-    }
-
-    fn compress(&mut self) {
-        self.pulse.local().ease_to(
-            0.88,
-            Duration::Milliseconds(90.into()),
-            EasingCurve::OutQuad,
-        );
-    }
-
-    fn release(&mut self) {
-        self.pulse.local().ease_to(
-            1.10,
-            Duration::Milliseconds(130.into()),
-            EasingCurve::OutQuad,
-        );
-        self.pulse.local().ease_to_later(
-            1.0,
-            Duration::Milliseconds(230.into()),
-            EasingCurve::InOutQuad,
-        );
-    }
-
-    fn relax(&mut self) {
-        self.pulse.local().ease_to(
-            1.0,
-            Duration::Milliseconds(160.into()),
-            EasingCurve::OutQuad,
-        );
+        [
+            CuboidSide::Front,
+            CuboidSide::Back,
+            CuboidSide::Right,
+            CuboidSide::Left,
+            CuboidSide::Top,
+            CuboidSide::Bottom,
+        ]
+        .into_iter()
+        .zip(self.numbers)
+        .map(|(side, number)| CubeFace {
+            label: if count == 0 || (tagged && matches!(side, CuboidSide::Back)) {
+                String::new()
+            } else {
+                number.map(|n| n.to_string()).unwrap_or_default()
+            },
+            side,
+        })
+        .collect()
     }
 }
 
@@ -387,6 +216,7 @@ pub fn sources() -> Vec<ExampleSource> {
             include_str!("invitation_tag.pax"),
         ),
         ("motion.rs", "rust", include_str!("motion.rs")),
+        ("input.pax", "pax", include_str!("input.pax")),
         ("input.rs", "rust", include_str!("input.rs")),
         ("example.pax", "pax", include_str!("example.pax")),
         ("Cargo.toml", "toml", include_str!("../Cargo.toml")),

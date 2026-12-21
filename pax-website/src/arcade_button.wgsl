@@ -17,21 +17,32 @@ fn enamel(p: vec2<f32>, q: vec2<f32>, cap: bool) -> vec3<f32> {
     let arc = max(dot(q, vec2<f32>(0.39, -0.92)), 0.0);
     let rim = exp(-band * band) * pow(arc, 5.0);
     var shine = 0.78 * pow(sky, 85.0) + 0.5 * pow(fill, 120.0) + 1.2 * rim;
-    var red = 0.13 + 0.66 * key + 0.21 * n.z - 0.15 * q.y;
+    var light = 0.13 + 0.66 * key + 0.21 * n.z - 0.15 * q.y;
     var coating = 1.0;
     var pigment = smoothstep(0.807, 0.865, r) * (1.0 - 0.3 * smoothstep(0.954, 1.0, r));
     if cap {
         let bounce = (q - vec2<f32>(0.14, 0.64)) * vec2<f32>(1.73, 6.63);
         shine += 0.27 * exp(-dot(bounce, bounce));
-        red += (1.0 - smoothstep(0.69, 0.84, r)) * (0.57 * q.y - 0.14 * r * r - 0.03);
+        light += (1.0 - smoothstep(0.69, 0.84, r)) * (0.57 * q.y - 0.14 * r * r - 0.03);
         pigment = 1.0 - 0.23 * smoothstep(0.94, 1.0, r);
         // The dish spreads the reflection, while the rolled lip catches a hard glint.
         coating = 0.32 + 0.68 * smoothstep(0.53, 0.67, r * r);
     }
     let glint = scene_specular(p, n, 128.0 * coating);
     let gloss = vec3<f32>(shine) + 2.6 * coating * glint;
-    let color = vec3<f32>(0.84, 0.024, 0.043) * red + vec3<f32>(0.60, 0.77, 0.71) * gloss;
-    return clamp(vec3<f32>(0.135, 0.0, 0.012) + pigment * color, vec3<f32>(0.), vec3<f32>(1.));
+    // The two ends of the invitation tag's pink gradient, under clear lacquer.
+    let pink = mix(vec3<f32>(255., 191., 202.), vec3<f32>(234., 139., 166.),
+        clamp(0.5 + 0.32 * (q.x + q.y), 0., 1.)) / 255.;
+    let rim_shadow = vec3<f32>(0.35, 0.055, 0.15);
+    var paint = mix(rim_shadow, pink * (0.27 + 0.87 * light), pigment);
+    if cap {
+        // Just a hint of curvature: D and O keep 95% of the middle cap height.
+        let span = 1.0 - 0.14 * q.x * q.x;
+        let uv = vec2<f32>(0.5) + vec2<f32>(q.x * 0.57, q.y * 0.84 / span);
+        let ink = sample_input0(uv * domain.local_size.xy).a;
+        paint = mix(paint, vec3<f32>(0.115, 0.032, 0.082), ink);
+    }
+    return clamp(paint + pigment * vec3<f32>(0.68, 0.79, 0.81) * gloss, vec3<f32>(0.), vec3<f32>(1.));
 }
 
 fn effect(p: vec2<f32>) -> vec4<f32> {
@@ -47,7 +58,7 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     let lift = vec2<f32>(0.0, 0.092 - 0.064 * parameters.press);
     let cap = (q + lift) / 0.824;
     let edge = (length(cap) - 1.0) * 0.824;
-    var color = vec3<f32>(0.28 + 0.16 * abs(q.x), 0.006, 0.015);
+    var color = vec3<f32>(0.34, 0.056, 0.15) + 0.18 * abs(q.x);
     if r > 0.824 - aa && edge > -aa {
         color = mix(color, enamel(p, q, false), smoothstep(0.824 - aa, 0.824 + aa, r));
     }

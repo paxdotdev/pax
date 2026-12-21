@@ -30,6 +30,8 @@ pub struct RowJourney {
 #[file("acrostic.pax")]
 pub struct Acrostic {
     pub light_mode: Property<bool>,
+    pub inset_width: Property<f64>,
+    pub inset_height: Property<f64>,
     pub columns: Property<usize>,
     pub glyphs: Property<Vec<AcrosticGlyph>>,
     pub phases: Property<Vec<f64>>,

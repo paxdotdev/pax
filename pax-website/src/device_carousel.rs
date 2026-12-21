@@ -1,4 +1,6 @@
-use crate::{showcase_device::ShowcaseDevice, site_theme::ReducedMotion, SiteTheme};
+use crate::{
+    copy_fade::ReadingArea, showcase_device::ShowcaseDevice, site_theme::ReducedMotion, SiteTheme,
+};
 use pax_kit::*;
 use rand::seq::SliceRandom;
 
@@ -67,11 +69,47 @@ impl Orbit {
     }
 }
 
-// Delay both mounting and playback until the ring has room to enter.
-// A smaller return threshold keeps small scroll corrections from restarting it.
-fn show_ring(visible: f64, stage: f64, viewport: f64, showing: bool) -> bool {
-    let available = stage.min(viewport);
-    available > 0. && visible >= available * if showing { 0.32 } else { 0.45 }
+// Space the stream in slots, just like the desktop orbit. A missed launch
+// leaves a wider gap; returning never pulls a device forward to catch up.
+#[derive(Clone, Debug, Default)]
+struct MobileFlight {
+    positions: [Option<f64>; DEVICES],
+}
+
+impl MobileFlight {
+    fn advance(&mut self, orbit: &mut Orbit, near: bool, dt: f64) -> bool {
+        let edge = hardware_window(true);
+        let mut trailing = None;
+        for (slot, position) in self.positions.iter_mut().enumerate() {
+            let Some(d) = position else { continue };
+            *d -= dt / SLOT_MS;
+            if *d <= -edge {
+                *position = None;
+            } else if trailing.is_none_or(|(_, last)| *d > last) {
+                trailing = Some((slot, *d));
+            }
+        }
+
+        if near {
+            // Launch just offscreen, keeping any fractional step when the
+            // previous device crossed the one-slot mark during this frame.
+            let (slot, d) = match trailing {
+                Some((last, d)) => ((last + 1) % DEVICES, d + 1.),
+                None => (orbit.phase.round() as usize % DEVICES, edge),
+            };
+            if d <= edge {
+                let start = d.max(edge - dt / SLOT_MS);
+                self.positions[slot] = Some(start);
+                trailing = Some((slot, start));
+            }
+        }
+        let Some((slot, d)) = trailing else {
+            return false;
+        };
+        // Share the current device with the poster and desktop layouts.
+        orbit.phase = (slot as f64 - d).rem_euclid(DEVICES as f64);
+        true
+    }
 }
 
 // Signed distance in device slots, independent of the stage width.
@@ -136,11 +174,13 @@ impl Device {
         let height = self.height + deck;
         let fit = (w * width / self.width).min(h * (0.79 - 0.19 * recede) / height);
         let open = 1. - ease((turn / 0.57).min(1.));
+        // Center the full silhouette (including the deck) between the two mobile text blocks.
+        let center_y = if compact { 50. } else { 54. };
         DevicePose {
             width: self.width,
             height: self.height,
             x: 50. + spacing_pct * d,
-            y: 54. + 0.18 * self.roll * bank - 50. * deck * fit * open / h,
+            y: center_y + 0.18 * self.roll * bank - 50. * deck * fit * open / h,
             zoom: 100. * fit,
             pitch: self.pitch * (turn * 2.7).sin(),
             yaw,
@@ -148,9 +188,9 @@ impl Device {
             hinge: 180. - (180. - OPEN_HINGE_DEG) * open,
             visible: true,
             front,
-            // Warm only the incoming display. Never keep a hidden decoder
-            // around the rest of the lap.
-            mounted: front || (offset > 0. && offset < 0.67),
+            // Preload the incoming screen. Pause the outgoing one at the
+            // turn, but retire it between the next face and hardware mounts.
+            mounted: front || (!still && offset > -0.59 && offset < 0.67),
         }
     }
 }
@@ -169,6 +209,7 @@ const ANDROID: Device = Device::new((412., 910.), false, 1., 32., -21.);
 pub struct DeviceCarousel {
     pub light_mode: Property<bool>,
     pub compact: Property<bool>,
+    pub suspended: Property<bool>,
     pub active: Property<bool>,
     pub gpu: Property<bool>,
     pub animate: Property<bool>,
@@ -182,6 +223,8 @@ pub struct DeviceCarousel {
     pub quilt: Property<DevicePose>,
     #[pax(rust)]
     orbit: Orbit,
+    #[pax(rust)]
+    flight: MobileFlight,
     #[pax(rust)]
     last: f64,
     #[pax(rust)]
@@ -206,10 +249,14 @@ impl DeviceCarousel {
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         let sample = event.current;
-        let near = show_ring(
-            sample.viewport_intersection.map_or(0., |r| r.height()),
+        if !sample.is_in_viewport() {
+            self.near = false;
+            self.withdraw();
+            return;
+        }
+        let near = ReadingArea::from_context(ctx).engaged(
+            sample.bounds.y0,
             sample.bounds.height(),
-            ctx.viewport.get().height,
             self.near,
         );
         if near && !self.near && !self.active.get() {
@@ -218,26 +265,47 @@ impl DeviceCarousel {
             self.entrance = 0.;
         }
         self.near = near;
-        if !sample.is_in_viewport() {
-            self.withdraw();
-        }
     }
 
     fn withdraw(&mut self) {
         self.active.set_if_neq(false);
         self.playing.set_if_neq(false);
         self.entrance = 0.;
+        self.flight = MobileFlight::default();
     }
 
     pub fn update(&mut self, ctx: &NodeContext) {
         let now = ctx.elapsed_time_millis() as f64;
         let dt = (now - self.last).clamp(0., 120.);
         self.last = now;
+        // Keep observing proximity while the preceding demo owns the frame
+        // budget, so resuming doesn't require another scroll event.
+        if self.suspended.get() {
+            self.withdraw();
+            return;
+        }
         if !self.near && !self.active.get() {
             self.entrance = 0.;
             return;
         }
         let still = !self.animate.get();
+        let compact = self.compact.get();
+        if compact && !still {
+            if !self.flight.advance(&mut self.orbit, self.near, dt) {
+                self.withdraw();
+                return;
+            }
+            self.entrance = 1.;
+        } else {
+            self.flight = MobileFlight::default();
+            if !self.advance_entrance(dt, still) {
+                return;
+            }
+        }
+        self.present(ctx, compact, still);
+    }
+
+    fn advance_entrance(&mut self, dt: f64, still: bool) -> bool {
         // Reverse an interrupted transition in place. Only shuffle on a
         // fresh departure from either end, never while a device is moving.
         if !still && ((self.near && self.entrance == 0.) || (!self.near && self.entrance == 1.)) {
@@ -256,27 +324,41 @@ impl DeviceCarousel {
         };
         if self.entrance == 0. {
             self.withdraw();
-            return;
+            return false;
         }
-        // The entrance starts a full stage above the resting position. Let
-        // the travel clock run through its lead-in without opening video
-        // decoders for a stage the reader may already be scrolling past.
+        // Devices start one stage above their landing point. During the
+        // clipped lead-in, advance the clock without opening video decoders
+        // for a stage the reader may already be scrolling past.
         if !still && !self.active.get() && self.entrance < 0.10 {
-            return;
+            return false;
         }
         if !still && self.entrance == 1. {
             self.orbit.advance(dt);
         }
-        let compact = self.compact.get();
+        true
+    }
+
+    fn present(&mut self, ctx: &NodeContext, compact: bool, still: bool) {
         let (width, height) = ctx.bounds_self.get();
         let stage = (width, height);
         if width <= 0. || height <= 0. {
             return;
         }
+        // On iPhone, let the devices use the frame budget instead of
+        // repainting the navigation and source button on every pass.
+        if !still && ctx.os.is_iphone() {
+            let _ = ctx.with_store(|idle: &mut crate::site_theme::IdleMotion| {
+                idle.hold(ctx.elapsed_millis.get());
+            });
+        }
         if still {
             self.orbit.step(0.);
         }
-        let place = |slot, device: Device| {
+        let place = |slot: usize, device: Device| {
+            if compact && !still {
+                return self.flight.positions[slot]
+                    .map_or_else(DevicePose::default, |d| device.pose(d, true, stage, false));
+            }
             let d = distance(slot, self.orbit.phase);
             let mut pose = device.pose(d, compact, stage, still);
             if pose.visible && self.entrance < 1. {
@@ -320,6 +402,42 @@ mod tests {
     ];
 
     #[test]
+    fn mobile_entry_cruise_and_exit_cover_equal_distances_per_tick() {
+        let mut flight = MobileFlight::default();
+        let mut orbit = Orbit::default();
+        let edge = hardware_window(true);
+        assert!(flight.advance(&mut orbit, true, 0.));
+        let dt = SLOT_MS / 100.;
+        for tick in 1..=195 {
+            assert!(flight.advance(&mut orbit, tick < 100, dt));
+            let d = flight.positions[0].unwrap();
+            assert!((d - (edge - tick as f64 / 100.)).abs() < 1e-10);
+            assert!(flight.positions[1..].iter().all(Option::is_none));
+        }
+        assert!(!flight.advance(&mut orbit, false, dt * 2.));
+    }
+
+    #[test]
+    fn returning_after_a_missed_launch_never_rewinds_or_skips_a_device() {
+        let mut flight = MobileFlight::default();
+        let mut orbit = Orbit::default();
+        orbit.step(-1.);
+        flight.advance(&mut orbit, true, 0.);
+        let dt = SLOT_MS / 50.;
+        for tick in 1..=70 {
+            flight.advance(&mut orbit, tick < 40, dt);
+        }
+        assert!(flight.positions[0].is_none());
+        let outgoing = flight.positions[DEVICES - 1].unwrap();
+        flight.advance(&mut orbit, true, dt);
+        let incoming = flight.positions[0].unwrap();
+        assert!(incoming > hardware_window(true) - 0.03);
+        let last = flight.positions[DEVICES - 1].unwrap();
+        assert!((outgoing - last - dt / SLOT_MS).abs() < 1e-10);
+        assert!(incoming - last >= 1.);
+    }
+
+    #[test]
     fn stagger_separates_neighbors_and_preserves_both_endpoints() {
         let mut orbit = Orbit::default();
         orbit.stagger();
@@ -333,18 +451,6 @@ mod tests {
             });
             heights.sort_by(f64::total_cmp);
             assert!(heights[0] < heights[1] && heights[1] < heights[2]);
-        }
-    }
-
-    #[test]
-    fn the_ring_waits_for_room_and_does_not_restart_at_the_entry_threshold() {
-        for (stage, viewport) in [(684., 900.), (398., 844.), (500., 320.)] {
-            let extent = f64::min(stage, viewport);
-            let show = |fraction, showing| show_ring(extent * fraction, stage, viewport, showing);
-            assert!(!show(0.44, false));
-            assert!(show(0.45, false));
-            assert!(show(0.33, true));
-            assert!(!show(0.31, true));
         }
     }
 
@@ -434,6 +540,21 @@ mod tests {
                         assert!(right < 0. || left > 100., "{compact} {d}: {left}..{right}");
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn outgoing_player_retires_after_the_next_screen_turns_forward() {
+        for (compact, stage, d) in [(true, (390., 398.), -0.50), (false, (1440., 684.), -0.40)] {
+            let outgoing = TABLET.pose(d, compact, stage, false);
+            let incoming = PHONE.pose(d + 1., compact, stage, false);
+            assert!(outgoing.mounted && !outgoing.front);
+            assert!(incoming.mounted && incoming.front);
+            assert!(!TABLET.pose(d - 0.06, compact, stage, false).mounted);
+            for slot in [-1., 0., 1.] {
+                let poster = TABLET.pose(slot, compact, stage, true);
+                assert_eq!(poster.mounted, slot == 0.);
             }
         }
     }

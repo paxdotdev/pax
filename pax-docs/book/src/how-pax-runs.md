@@ -214,8 +214,9 @@ With a [loading screen](components-composition.md#loading-context-components-exp
 the loader and main application have separate clocks and reactive graphs.
 By default, the main clock stays paused until mounting completes.
 `loader_exit = "first_viewport"` lets the main WebGPU application advance
-once the initial viewport is ready. The loader normally starts its exit at
-that point. Nearby mounting can continue for up to `loader_prep_headroom_ms`
+once the initial viewport is ready. If a route reserves time with
+`before_exit_ms`, nearby mounting proceeds while the main clock stays at
+zero until the loader starts its exit. Mounting can continue for up to `loader_prep_headroom_ms`
 (default 200 ms) after the exit before input opens. A document can
 [choose preparation time before and after the exit by route](components-composition.md#loading-context-components-experimental).
 Before the first scroll, the scheduler uses the revealed viewport to

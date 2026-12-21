@@ -17,7 +17,7 @@ test('a partially mounted feature card owns its visible title and preserves scro
             function watch() {
                 const title = [...document.querySelectorAll('[data-pax-rendered-content-signature]')].find(el => {
                     const r = el.getBoundingClientRect();
-                    return el.textContent.trim() === 'Component stores'
+                    return el.textContent.trim() === 'Perspective and animatable cameras'
                         && r.x >= 0 && r.x < innerWidth && r.y > 0 && r.y + r.height < innerHeight
                         && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
                 });
@@ -60,7 +60,7 @@ test('a partially mounted feature card owns its visible title and preserves scro
             return {x: r.x + r.width / 2, y: r.y + r.height / 2};
         });
         await page.mouse.click(x, y);
-        const destination = ['https://docs.pax.dev/components-composition.html#provide-and-borrow-a-store', '_blank'];
+        const destination = ['https://docs.pax.dev/2d-and-3d.html#controlling-the-root-camera', '_blank'];
         const expected = [destination];
         await page.waitForFunction(() => window.cardNavigations.length);
         assert.deepEqual(await page.evaluate(() => window.cardNavigations), expected);

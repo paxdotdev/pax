@@ -50,6 +50,8 @@ pub mod cmy_ribbon;
 #[cfg(feature = "app")]
 pub mod demo_studies;
 #[cfg(feature = "app")]
+pub mod demolition;
+#[cfg(feature = "app")]
 pub mod device_frame;
 #[cfg(feature = "app")]
 pub mod feature_gallery;
@@ -78,6 +80,10 @@ pub mod portal_section;
 #[cfg(feature = "app")]
 pub mod steerable_section;
 pub mod nav_logo;
+#[cfg(feature = "app")]
+pub mod heart_seal;
+#[cfg(feature = "app")]
+pub mod letter_card;
 #[cfg(feature = "app")]
 pub mod open_source_section;
 #[cfg(feature = "app")]
@@ -188,6 +194,8 @@ impl Example {
     pub fn mount(&mut self, ctx: &NodeContext) {
         site_theme::connect_preference(ctx, &self.light_mode);
         site_theme::connect_motion(ctx, &self.page_scroll_y);
+        ctx.provide_store(letter_card::ReadingPointer::default())
+            .expect("website owns the reading pointer");
         #[cfg(target_arch = "wasm32")]
         if web_sys::window()
             .and_then(|window| window.location().search().ok())
@@ -199,10 +207,21 @@ impl Example {
     }
 
     pub fn move_pointer_light(&mut self, ctx: &NodeContext, event: Event<MouseMove>) {
+        self.aim(ctx, Some((event.mouse.x, event.mouse.y)));
         self.place_pointer_light(ctx, event.mouse.x, event.mouse.y);
     }
 
+    fn aim(&self, ctx: &NodeContext, point: Option<(f64, f64)>) {
+        let _ = ctx.with_store(|pointer: &mut letter_card::ReadingPointer| pointer.0 = point);
+    }
+
+    pub fn tap_pointer(&mut self, ctx: &NodeContext, event: Event<Click>) {
+        self.aim(ctx, Some((event.mouse.x, event.mouse.y)));
+    }
+
     pub fn touch_pointer_light(&mut self, ctx: &NodeContext, event: Event<TouchStart>) {
+        // A drag can move the light, but only a completed tap can tip the paper.
+        self.aim(ctx, None);
         if let Some(touch) = event.touches.first() {
             self.place_pointer_light(ctx, touch.x, touch.y);
         }

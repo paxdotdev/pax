@@ -291,6 +291,9 @@ Hover over a clipped label or tap it to read through to the end. Move the
 pointer away or tap again to return to the start. The file icon uses
 `ExampleSource.language` (`pax`, `rust` or `rs`, otherwise a document).
 
+The drawer and expanded viewer show selectable code in 14px monospace.
+Long lines scroll horizontally rather than wrapping.
+
 Set `drawer_width=50%` for an even split, or use a pixel width (430px by default).
 Dragging the divider saves a pixel width for that mounted host. The layout
 keeps at least 280px for code and 320px for the preview; below 600px, the inline
@@ -839,8 +842,12 @@ when the deadline expires can also delay input handoff.
 
 For a page where readers may scroll immediately, you can give the scheduler
 more time to mount the next screenfuls **before** the loader starts its exit.
-Use this with a static, opaque loading screen. The application clock can
-already advance underneath it, and larger mounting batches can slow animations.
+Use a static, opaque loading screen here: larger mounting batches can slow
+the loader's own animations. With a positive `before_exit_ms`, the main
+application's animation clock stays at zero while nearby content mounts.
+It starts when the loader begins its exit, so the first viewport's entrance
+animations play during the reveal. Time reserved **after** the exit delays
+input, not the clock.
 
 ```toml
 [package.metadata.pax.web]

@@ -38,6 +38,7 @@ pub struct HomePage {
     pub authoring_source_open: Property<bool>,
     pub authoring_source_selected: Property<usize>,
     pub authoring_height: Property<f64>,
+    pub cube_showing: Property<bool>,
     pub authoring_sources: Property<Vec<ExampleSource>>,
     pub steerable_source_open: Property<bool>,
     pub steerable_source_expanded: Property<bool>,
@@ -191,9 +192,11 @@ impl HomePage {
         let mut gallery = sources!("", ["feature_gallery"]);
         gallery.extend(sources!(
             "feature_gallery/",
+            ["wax_seal"],
             "marquee.pax",
             "card.pax",
             "field_tag.pax",
+            "instrument_ink.pax",
         ));
         gallery.extend(sources!(
             "../../examples/fixtures/watercolor/src/",
@@ -212,7 +215,8 @@ impl HomePage {
         self.steerable_sources.set(steerable);
         self.open_source_sources.set(sources!(
             "",
-            ["open_source_section", "acrostic"],
+            ["open_source_section", "letter_card", "heart_seal", "acrostic"],
+            "envelope_pocket.pax",
             "acrostic_row.pax",
         ));
         self.resource_sources.set(sources!(
@@ -247,6 +251,7 @@ mod content_tests {
         let cube = home.authoring_sources.get();
         assert_eq!(cube[0].label, "lib.pax");
         assert!(cube[0].code.contains("<Cuboid "));
+        assert!(!cube.iter().any(|file| file.label.starts_with("input.")));
     }
 
     #[test]
@@ -284,7 +289,7 @@ mod content_tests {
         assert!(!resources.contains("<FrameworkSection"));
         let links = resources.find("[Docs](https://docs.pax.dev/)").unwrap();
         let snippet = resources.find("<GetStarted").unwrap();
-        for label in ["Get Started", "GitHub"] {
+        for label in ["Read the guide", "GitHub"] {
             let action = resources.find(&format!("label=\"{label}\"")).unwrap();
             assert!(snippet < action && action < links);
         }

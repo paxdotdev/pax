@@ -2,28 +2,66 @@ use crate::{hero_section::follow_exit_clock, site_theme::ReducedMotion};
 use pax_kit::*;
 use std::cell::Cell;
 
+// Measure against the space a reader actually sees, independent of the
+// animated nav's current pose. Leave the same breathing room at both ends.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadingArea {
+    pub top: f64,
+    pub bottom: f64,
+}
+
+impl ReadingArea {
+    pub fn from_context(ctx: &NodeContext) -> Self {
+        let (nav, bottom) = ctx
+            .with_store(|nav: &mut crate::site_shell::LogoNavigation| {
+                (nav.nav_bottom.get(), nav.safe_bottom.get())
+            })
+            .unwrap_or_default();
+        Self::new(ctx.viewport.get().height, nav, bottom)
+    }
+
+    pub fn new(viewport: f64, nav: f64, safe_bottom: f64) -> Self {
+        let available = (viewport - nav - safe_bottom).max(0.);
+        let gap = (available * 0.04).min(32.);
+        Self {
+            top: nav + gap,
+            bottom: nav + available - gap,
+        }
+    }
+
+    pub fn height(self) -> f64 {
+        self.bottom - self.top
+    }
+
+    // Measure the stationary frame, not the animated paper or hardware.
+    // On short screens use the most that can fit as the full extent.
+    pub fn engaged(self, top: f64, height: f64, active: bool) -> bool {
+        let extent = height.min(self.height());
+        let visible = (top + height).min(self.bottom) - top.max(self.top);
+        extent > 0. && visible >= extent * if active { 0.50 } else { 0.70 }
+    }
+}
+
 // 0 = below the viewport, 500 = reading, 1000 = above. Measure only
 // the stationary parent; the children's painted scale must not feed back.
 pub(crate) fn target(ctx: &NodeContext, event: Event<ViewportProximityChange>) -> f64 {
     let bounds = event.current.bounds;
-    position(bounds.y0, bounds.height(), ctx.viewport.get().height)
+    position(bounds.y0, bounds.height(), ReadingArea::from_context(ctx))
 }
 
-fn position(top: f64, height: f64, viewport: f64) -> f64 {
-    if height <= 0. || viewport <= 0. {
+fn position(top: f64, height: f64, area: ReadingArea) -> f64 {
+    if height <= 0. || area.height() <= 0. {
         return 0.;
     }
-    // End the exit beneath the floating navigation. On short screens reserve
-    // a reading interval even if the copy is taller than the viewport.
-    let header = (viewport * 0.2).min(96.);
-    let travel = height.min((viewport - header) * 0.8);
-    let entering = ((viewport - top) / travel).clamp(0., 1.);
-    let leaving = (1. - (top + height - header) / travel).clamp(0., 1.);
+    // Reserve a reading interval even if the copy is taller than the screen.
+    let travel = height.min(area.height() * 0.8);
+    let entering = ((area.bottom - top) / travel).clamp(0., 1.);
+    let leaving = (1. - (top + height - area.top) / travel).clamp(0., 1.);
     (entering + leaving) * 500.
 }
 
-// Track departure directly. Only ease the return, just like the hero, and
-// stop listening to frame time as soon as the copy has caught up.
+// Share the hero's departure and return curves on both sides of the reading
+// interval. Stop listening to frame time as soon as the copy catches up.
 pub(crate) fn bind(ctx: &NodeContext, target: &Property<f64>, playhead: &Property<f64>) {
     let reduced = ctx
         .with_store(|motion: &mut ReducedMotion| motion.0.clone())
@@ -43,9 +81,10 @@ fn follow(
         move |[tick]| {
             let (previous, at) = last.get();
             let requested = if reduced.get() { 500. } else { target.get() };
-            let returning = (previous < 500. && previous < requested && requested <= 500.)
-                || (previous > 500. && previous > requested && requested >= 500.);
-            if !returning || reduced.get() {
+            let from = previous - 500.;
+            let to = requested - 500.;
+            // Never replay an offscreen exit or a skipped reading interval.
+            if reduced.get() || previous == requested || to.abs() >= 500. || from * to < 0. {
                 tick(false);
                 last.set((requested, None));
                 return requested;
@@ -53,12 +92,12 @@ fn follow(
             tick(true);
             let now = clock.get();
             let elapsed = now.saturating_sub(at.unwrap_or(now)) as f64;
-            let distance = follow_exit_clock(
-                (previous - 500.).abs(),
-                (requested - 500.).abs(),
-                elapsed,
-            );
-            let next = 500. + (previous - 500.).signum() * distance;
+            let distance = follow_exit_clock(from.abs(), to.abs(), elapsed);
+            let next = if from < 0. || to < 0. {
+                500. - distance
+            } else {
+                500. + distance
+            };
             let settled = (next - requested).abs() < 0.001;
             if settled {
                 tick(false);
@@ -79,14 +118,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn letter_and_carousel_open_at_seventy_percent_and_hold_to_half() {
+        let area = ReadingArea {
+            top: 80.,
+            bottom: 680.,
+        };
+        for height in [240_f64, 400., 800.] {
+            let extent = height.min(area.height());
+            for from_top in [true, false] {
+                let at = |fraction, active| {
+                    let visible = fraction * extent;
+                    let top = if from_top {
+                        area.top + visible - height
+                    } else {
+                        area.bottom - visible
+                    };
+                    area.engaged(top, height, active)
+                };
+                assert!(!at(0.69, false));
+                assert!(at(0.70, false));
+                assert!(at(0.50, true));
+                assert!(!at(0.49, true));
+            }
+        }
+        assert!(!area.engaged(80., 0., false));
+        assert!(!ReadingArea::new(0., 56., 0.).engaged(0., 240., true));
+    }
+
+    #[test]
     fn copy_has_a_reading_interval_even_when_taller_than_the_screen() {
         for (height, viewport) in [(340., 800.), (680., 380.)] {
-            assert_eq!(position(viewport, height, viewport), 0.);
-            assert_eq!(position(-height, height, viewport), 1000.);
-            let center = (viewport - height + (viewport * 0.2_f64).min(96.)) / 2.;
+            let area = ReadingArea::new(viewport, 66., 12.);
+            assert_eq!(position(viewport, height, area), 0.);
+            assert_eq!(position(-height, height, area), 1000.);
+            let center = (area.top + area.bottom - height) / 2.;
             for delta in [-24., 0., 24.] {
-                assert_eq!(position(center + delta, height, viewport), 500.);
+                assert_eq!(position(center + delta, height, area), 500.);
             }
+            for distance in [20., 80., 160.] {
+                let below = position(area.bottom - distance, height, area);
+                let above = position(area.top + distance - height, height, area);
+                assert!((below + above - 1000.).abs() < 1e-8);
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_steps_start_fresh_on_either_edge_and_reverse_without_a_queue() {
+        for side in [-1., 1.] {
+            let clock = LocalProperty::new(0);
+            let target = LocalProperty::new(500.);
+            let reduced = LocalProperty::new(true);
+            let playhead = follow(clock.clone(), target.clone(), reduced.clone());
+            assert_eq!(playhead.get(), 500.);
+            reduced.set(false);
+            assert_eq!(playhead.get(), 500.);
+            clock.set(50_000);
+            target.set(500. + side * 190.);
+            assert_eq!(playhead.get(), 500. + side * 20.);
+            clock.set(50_008);
+            let midway = (playhead.get() - 500.) * side;
+            assert!(20. < midway && midway < 190.);
+            target.set(500.);
+            clock.set(50_016);
+            assert!((playhead.get() - 500.) * side < midway);
+            target.set(500. + side * 500.);
+            assert_eq!(playhead.get(), target.get());
+            clock.set(90_000);
+            target.set(500.);
+            assert_eq!(playhead.get(), 500. + side * 500.);
+            reduced.set(true);
+            assert_eq!(playhead.get(), 500.);
         }
     }
 

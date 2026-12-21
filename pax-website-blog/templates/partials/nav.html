@@ -5,10 +5,11 @@
             <img src="{{ get_url(path='_pax/header/assets/branding/pax-logo.png') }}" alt="Pax" width="64" height="32">
         </a>
         <div class="pax-header-links">
-            <a class="pax-desktop-link no-hover-padding" href="{{ get_url(path='/') }}">Blog</a>
-            <a class="pax-desktop-link no-hover-padding" href="https://docs.pax.dev/" target="_blank" rel="noopener">Docs</a>
-            <a class="pax-desktop-link no-hover-padding" href="https://github.com/paxdotdev/pax" target="_blank" rel="noopener">GitHub</a>
-            <a class="pax-updates no-hover-padding" href="/?updates">Updates</a>
+            <div class="pax-desktop-links">{% include "partials/pax-links.html" %}</div>
+            <details class="pax-menu">
+                <summary aria-label="Menu"><span aria-hidden="true"></span></summary>
+                <div class="pax-menu-panel">{% include "partials/pax-links.html" %}</div>
+            </details>
             <a class="pax-get-started no-hover-padding" href="https://docs.pax.dev/getting-started/" target="_blank" rel="noopener">Get Started</a>
         </div>
     </nav>

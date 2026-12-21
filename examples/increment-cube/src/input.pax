@@ -1,0 +1,18 @@
+<Group x=50% y=50% width=100% height=100% scale={(100 * self.pulse)%}>
+    slot()
+</Group>
+
+// Listen on the component so a press on any of the moving faces reaches us.
+@settings {
+    @mount: mount
+    @mouse_over: hover
+    @mouse_out: leave
+    @mouse_down: down
+    @mouse_move: mouse_move
+    @mouse_up: up
+    @mouse_cancel: mouse_cancel
+    @touch_start: touch_start
+    @touch_move: touch_move
+    @touch_end: touch_end
+    @touch_cancel: touch_cancel
+}

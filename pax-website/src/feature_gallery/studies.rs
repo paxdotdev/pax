@@ -2,7 +2,7 @@ use super::instruments::{
     Bookshelf, CoatTicket, CoinTray, ComposingStick, CuckooClock, DeliSlip, DepartureBoard,
     Dollhouse, DuckPond, FieldTag, FilmMounts, GateBoard, IndexDividers, JewelTrays, Letterpress,
     MapDesk, MeshPostcard, MixingDesk, MoonFinder, PaperclipProof, PaperTheater, Pinball, PivotDials,
-    PocketGuide, PortraitLocket, RacePlate, ReaderStudy, ShopBell, SlideProjector, SourceWindmill,
+    PortraitLocket, RacePlate, ShopBell, SlideProjector, SourceWindmill,
     TicketPunch, TideHarbor, TypeKeys, WatchCradle,
 };
 use crate::site_theme::ReducedMotion;
@@ -272,7 +272,6 @@ mod tests {
             include_str!("moon_finder.pax"),
             include_str!("ticket_punch.pax"),
             include_str!("shop_bell.pax"),
-            include_str!("pocket_guide.pax"),
             include_str!("paper_theater.pax"),
             include_str!("pivot_dials.pax"),
             include_str!("film_mounts.pax"),
@@ -287,10 +286,10 @@ mod tests {
             include_str!("gate_face.pax"),
             include_str!("mesh_postcard.pax"),
             include_str!("field_tag.pax"),
+            include_str!("wax_seal.pax"),
             include_str!("pocket_watch.pax"),
             include_str!("watch_cradle.pax"),
             include_str!("departure_board.pax"),
-            include_str!("reader_study.pax"),
             include_str!("pinball.pax"),
             include_str!("coin_tray.pax"),
             include_str!("cuckoo_clock.pax"),
@@ -330,8 +329,10 @@ mod tests {
             );
             count += 1;
         }
-        assert_eq!(count, 50);
-        assert_eq!(gallery.matches("<FeatureCard ").count(), 54);
+        assert_eq!(count, 44);
+        assert_eq!(gallery.matches("<FeaturePaintDemo ").count(), 2);
+        assert_eq!(gallery.matches("<WaxSeal ").count(), 1);
+        assert_eq!(gallery.matches("<FeatureCard ").count(), 47);
         assert!(!gallery.contains("&amp;"));
         assert!(!gallery.contains("SiteTheme::cyan"));
     }
@@ -380,7 +381,6 @@ mod tests {
             include_str!("moon_finder.pax"),
             include_str!("ticket_punch.pax"),
             include_str!("shop_bell.pax"),
-            include_str!("pocket_guide.pax"),
             include_str!("composing_stick.pax"),
             include_str!("index_dividers.pax"),
             include_str!("tide_harbor.pax"),
@@ -399,7 +399,6 @@ mod tests {
             include_str!("watch_cradle.pax"),
             include_str!("pocket_watch.pax"),
             include_str!("departure_board.pax"),
-            include_str!("reader_study.pax"),
             include_str!("pinball.pax"),
             include_str!("coin_tray.pax"),
             include_str!("cuckoo_clock.pax"),

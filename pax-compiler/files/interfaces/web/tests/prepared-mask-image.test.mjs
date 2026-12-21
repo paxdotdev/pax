@@ -191,39 +191,56 @@ test('DPR changes update existing Safari masks', async () => {
     assert.equal(requests[1].request.scale, 2);
 });
 
-test('Safari video masks follow projected density across transform and display changes', async () => {
+test('Safari media masks follow projected density across transform and display changes', async () => {
     const {manager, element, requests} = managerFixture();
     manager.updateMaskPixelRatio(3);
-    manager.updateVideoMaskTransform(element, [0, 0.4, -0.3, 0, 12, 34]);
+    manager.updateMediaMaskTransform(element, [0, 0.4, -0.3, 0, 12, 34]);
     manager.updateElementMask(element, 1, entries(), 800, 450);
     assert.equal(requests[0].request.scale, 1.25);
     requests[0].resolve(); await drain();
-    manager.updateVideoMaskTransform(element, [0.38, 0, 0, -0.3, 56, 7]);
+    manager.updateMediaMaskTransform(element, [0.38, 0, 0, -0.3, 56, 7]);
     await drain();
     assert.equal(requests.length, 1);
     manager.updateMaskPixelRatio(2);
     assert.equal(requests[1].request.scale, 1);
     requests[1].resolve(); await drain();
-    manager.updateVideoMaskTransform(element, [0.5, 0, 0.5, 0.5, 0, 0]);
+    manager.updateMediaMaskTransform(element, [0.5, 0, 0.5, 0.5, 0, 0]);
     await drain();
     assert.equal(requests[2].request.scale, 1.75);
     requests[2].resolve(); await drain();
-    manager.updateVideoMaskTransform(element, [0.3, 0, 0, 0.001, 0, 0.3, 0, 0, 0, 0, 1, 0, 50, 50, 0, 1]);
+    manager.updateMediaMaskTransform(element, [0.3, 0, 0, 0.001, 0, 0.3, 0, 0, 0, 0, 1, 0, 50, 50, 0, 1]);
     await drain();
     assert.equal(requests[3].request.scale, 2);
+});
+
+test('a minified desktop image keeps moving Safari cutouts on the live canvas at 3× DPR', () => {
+    const {manager, element, requests} = managerFixture();
+    element.ownerDocument = webkitDocument();
+    manager.updateMaskPixelRatio(3);
+    manager.updateMediaMaskTransform(element, [0.12, -0.04, 0.06, 0.22, 15, 30]);
+    // A folding keyboard sweeps across the screen. Rasterizing at the full
+    // device ratio would put both shapes over the per-canvas pixel budget.
+    for (const top of [430, 225]) {
+        const path = `M0,${top}L1152,${top + 70}L1152,720L0,720Z`;
+        manager.updateElementMask(element, 1, [{path, clips: []}], 1152, 720);
+        const ctx = element.ownerDocument.contexts.get(canvasName(element));
+        assert.equal(ctx.paint[0], path);
+        assert.deepEqual(ctx.canvas, {width: 1152, height: 720 - top + 1});
+    }
+    assert.equal(requests.length, 0);
 });
 
 test('a zoom crossing the Safari canvas limit prepares only the new shape in the same turn', async () => {
     const {manager, element, requests} = managerFixture();
     element.ownerDocument = webkitDocument();
     manager.updateMaskPixelRatio(3);
-    manager.updateVideoMaskTransform(element, [0.4, 0, 0, 0.4, 0, 0]);
+    manager.updateMediaMaskTransform(element, [0.4, 0, 0, 0.4, 0, 0]);
     manager.updateElementMask(element, 1, entries('M0,0L800,0L0,450Z'), 800, 450);
     const previous = canvasName(element);
     assert.ok(previous);
 
     const next = 'M0,0L800,0L800,450Z';
-    manager.updateVideoMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
+    manager.updateMediaMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
     manager.updateElementMask(element, 1, entries(next), 800, 450);
     assert.equal(requests.length, 1);
     assert.equal(requests[0].request.scale, 1.5);
@@ -234,22 +251,22 @@ test('a zoom crossing the Safari canvas limit prepares only the new shape in the
     assert.equal(requests.length, 1);
 });
 
-test('a same-turn video zoom reversal keeps the current mask', async () => {
+test('a same-turn media zoom reversal keeps the current mask', async () => {
     const {manager, element, requests} = managerFixture();
     manager.updateMaskPixelRatio(3);
     manager.updateElementMask(element, 1, entries(), 800, 450);
     requests[0].resolve(); await drain();
-    manager.updateVideoMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
-    manager.updateVideoMaskTransform(element, [1, 0, 0, 1, 0, 0]);
+    manager.updateMediaMaskTransform(element, [0.5, 0, 0, 0.5, 0, 0]);
+    manager.updateMediaMaskTransform(element, [1, 0, 0, 1, 0, 0]);
     await drain();
     assert.equal(requests.length, 1);
 });
 
-test('a Safari video zoom reversal restores overlapping clips before a late bitmap arrives', async () => {
+test('a Safari media zoom reversal restores overlapping clips before a late bitmap arrives', async () => {
     const {manager, element, requests} = managerFixture();
     element.ownerDocument = webkitDocument();
     manager.updateMaskPixelRatio(3);
-    const zoom = s => manager.updateVideoMaskTransform(element, [s, 0, 0, s, 0, 0]);
+    const zoom = s => manager.updateMediaMaskTransform(element, [s, 0, 0, s, 0, 0]);
     const mask = shapes => manager.updateElementMask(element, 1, shapes, 800, 450);
     const path = 'M0,0L800,0L800,450L0,450Z';
     const shapes = [
@@ -281,12 +298,12 @@ test('a Safari video zoom reversal restores overlapping clips before a late bitm
 });
 
 for (const clear of ['delete', 'teardown']) {
-    test(`video ${clear} clears projection and pending resize before a leaf is reused`, async () => {
+    test(`media ${clear} clears projection and pending resize before a leaf is reused`, async () => {
         const {manager, element, requests} = managerFixture();
         manager.updateMaskPixelRatio(3);
         manager.updateElementMask(element, 1, entries(), 800, 450);
         requests[0].resolve(); await drain();
-        manager.updateVideoMaskTransform(element, [0.3, 0, 0, 0.3, 0, 0]);
+        manager.updateMediaMaskTransform(element, [0.3, 0, 0, 0.3, 0, 0]);
         if (clear === 'delete') manager.removeElementMask(element, 1);
         else manager.disposeMaskImages();
         manager.updateElementMask(element, 2, entries('B'), 800, 450);

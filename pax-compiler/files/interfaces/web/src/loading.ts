@@ -109,12 +109,12 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
                 await waitFrame(attempt.signal);
                 // Both policies require settled native content and submitted
                 // visible surfaces. Revealing also releases deferred mounting.
-                while (!main.reveal()) await waitFrame(attempt.signal);
+                const beforeExit = options.loaderExit === 'first_viewport' ? options.loaderPrepBeforeExitMs ?? 0 : 0;
+                while (!main.reveal(beforeExit > 0)) await waitFrame(attempt.signal);
                 if (options.loaderExit !== 'first_viewport') await abortable(main.mounted, attempt.signal);
                 update('ready');
                 await waitFrame(attempt.signal);
-                const beforeExit = options.loaderPrepBeforeExitMs ?? 0;
-                if (options.loaderExit === 'first_viewport' && beforeExit > 0) {
+                if (beforeExit > 0) {
                     const deadline = performance.now() + beforeExit;
                     try {
                         while (!document.hidden && performance.now() < deadline && main.prepareLoaderExit(deadline)) {
@@ -123,6 +123,7 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
                     } finally {
                         main.prepareLoaderExit(0);
                     }
+                    main.releasePresentationClock();
                 }
                 update('revealing');
                 loaderExiting = true;

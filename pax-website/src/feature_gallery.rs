@@ -13,13 +13,14 @@ pub mod studies;
 use crate::feature_gallery::studies::FeatureStudy;
 pub mod feature_poster;
 pub mod instruments;
+pub mod wax_seal;
+use crate::feature_gallery::wax_seal::WaxSeal;
 
 const COMPACT_BREAKPOINT_PX: f64 = 760.0;
 const DESKTOP_CARD_WIDTH_PX: f64 = 385.0;
 const COMPACT_CARD_WIDTH_PX: f64 = 314.6;
 const CARD_GAP_PX: f64 = 8.0;
 const MARQUEE_SPEED_PX_PER_SECOND: f64 = 34.5;
-const OVERSCAN_CARDS: i64 = 2;
 const SCROLLER_CHROME_PX: f64 = 12.0;
 const RAIL_INSET: f64 = 18.0;
 const TITLE_GAP: f64 = 24.0;
@@ -421,42 +422,43 @@ fn reconcile_cells(
     stride: f64,
     base: i64,
 ) -> Vec<MarqueeCell> {
-    // Only an actual change to the authored children can remove a retained card.
-    cells.retain(|cell| cell.slot_index < count);
+    // Cells stay in slot order even when their positions wrap.
+    cells.truncate(count);
     if count == 0 {
         return cells;
     }
-    let looping = count as f64 * stride > viewport_width;
-    let first = if looping { base - OVERSCAN_CARDS } else { 0 };
-    // Project every authored child once. The shared startup scheduler owns
-    // mounting; scrolling only chooses which loop occurrence occupies its slot.
+    // Native scrolling can move several screens between geometry updates.
+    // Position a third of the spare slots ahead in each direction and leave
+    // the rest parked for reversals. This doesn't enlarge the paint viewport
+    // or start clocks on offscreen illustrations.
+    let visible = ((viewport_width / stride).ceil() as usize)
+        .saturating_add(1) // the viewport can begin partway through a card
+        .min(count);
+    let lead = (count - visible) / 3;
+    let first = if count as f64 * stride > viewport_width {
+        base - lead as i64
+    } else {
+        0
+    };
+    let required = visible + 2 * lead;
     for slot_index in 0..count {
-        if !cells.iter().any(|cell| cell.slot_index == slot_index) {
+        let offset = (slot_index as i64 - first).rem_euclid(count as i64);
+        let virtual_index = first + offset;
+        if let Some(cell) = cells.get_mut(slot_index) {
+            // A change to the authored count can invalidate even a parked index.
+            if offset < required as i64
+                || cell.virtual_index.rem_euclid(count as i64) != slot_index as i64
+            {
+                cell.virtual_index = virtual_index;
+            }
+            cell.x_px = cell.virtual_index as f64 * stride;
+        } else {
             cells.push(MarqueeCell {
                 slot_index,
-                virtual_index: first + (slot_index as i64 - first).rem_euclid(count as i64),
-                x_px: 0.0,
+                virtual_index,
+                x_px: virtual_index as f64 * stride,
             });
         }
-    }
-    let required = ((viewport_width / stride).ceil() as usize)
-        .saturating_add((OVERSCAN_CARDS * 2 + 2) as usize)
-        .min(count);
-    for offset in 0..required {
-        let virtual_index = first + offset as i64;
-        let slot_index = virtual_index.rem_euclid(count as i64) as usize;
-        if let Some(cell) = cells.iter_mut().find(|cell| cell.slot_index == slot_index) {
-            cell.virtual_index = virtual_index;
-        }
-    }
-    for cell in &mut cells {
-        // Keep trailing cards in place for reversals. Only the requested window
-        // above needs to wrap; moving every offscreen card invalidates useful
-        // rendered regions. A changed authored count can invalidate an old index.
-        if cell.virtual_index.rem_euclid(count as i64) as usize != cell.slot_index {
-            cell.virtual_index = first + (cell.slot_index as i64 - first).rem_euclid(count as i64);
-        }
-        cell.x_px = cell.virtual_index as f64 * stride;
     }
     cells
 }
@@ -857,8 +859,9 @@ mod tests {
 
     #[test]
     fn web_marquee_resize_keeps_phase_after_crossing_the_origin() {
-        let compact = 54.0 * (COMPACT_CARD_WIDTH_PX + CARD_GAP_PX);
-        let desktop = 54.0 * (DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX);
+        let cards = include_str!("feature_gallery.pax").matches("<FeatureCard ").count() as f64;
+        let compact = cards * (COMPACT_CARD_WIDTH_PX + CARD_GAP_PX);
+        let desktop = cards * (DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX);
         let x = resized_content_x(-0.75 * desktop, desktop, compact, 390.0);
         assert!((x - 1.25 * compact).abs() < 1e-6);
         assert_eq!(resized_content_x(x, compact, 300.0, 390.0), 0.0);
@@ -1165,6 +1168,35 @@ mod tests {
     }
 
     #[test]
+    fn fast_native_swipes_have_cards_before_the_next_geometry_update() {
+        let count = include_str!("feature_gallery.pax").matches("<FeatureCard ").count();
+        for (width, stride) in [
+            (390., COMPACT_CARD_WIDTH_PX + CARD_GAP_PX),
+            (1280., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
+            (1920., DESKTOP_CARD_WIDTH_PX + CARD_GAP_PX),
+        ] {
+            let mut cells = vec![];
+            for base in (-80..80).chain((-80..80).rev()) {
+                let previous = cells.clone();
+                cells = reconcile_cells(cells, count, width, stride, base);
+                // Three coalesced 1,250px wheel deltas can arrive before Pax
+                // gets a chance to move slots. Check both directions at rest.
+                for dx in [-3750., 3750.] {
+                    let left = (base as f64 + 0.9) * stride + dx;
+                    let first = (left / stride).floor() as i64;
+                    let end = ((left + width) / stride).ceil() as i64;
+                    for index in first..end {
+                        let slot = index.rem_euclid(count as i64) as usize;
+                        assert_eq!(cells[slot].virtual_index, index);
+                    }
+                }
+                let moved = cells.iter().zip(previous).filter(|(a, b)| a.x_px != b.x_px);
+                assert!(moved.count() <= 1, "one stride moves at most one slot");
+            }
+        }
+    }
+
+    #[test]
     fn leaving_overscan_and_reversing_preserve_visited_card_positions() {
         let mut cells = reconcile_cells(vec![], 43, 1280.0, 374.0, 43);
         let original: Vec<_> = cells.iter().map(|c| (c.slot_index, c.x_px)).collect();
@@ -1194,7 +1226,8 @@ mod tests {
         for base in [85, 41, 107, 25, 100, 42, 86, 43] {
             let before = cells.clone();
             cells = reconcile_cells(cells, 43, 1280.0, 374.0, base);
-            let required = base - OVERSCAN_CARDS..base - OVERSCAN_CARDS + 10;
+            // Five potentially visible slots and twelve parked ahead on each side.
+            let required = base - 12..base + 17;
             for index in required.clone() {
                 assert!(cells.iter().any(|c| c.virtual_index == index));
             }
@@ -1229,9 +1262,8 @@ mod tests {
         assert_eq!(recentered.len(), narrow.len());
         for (a, b) in narrow.iter().zip(&recentered) {
             assert_eq!(a.slot_index, b.slot_index);
-            // Only the nine cards required by the narrow viewport need the
-            // new loop occurrence; previously visited offscreen cards stay put.
-            let needed = (84..93).any(|index| index % 43 == a.slot_index);
+            // Four potentially visible slots and thirteen ahead on each side.
+            let needed = (73..103).any(|index| index % 43 == a.slot_index);
             assert_eq!(b.x_px - a.x_px, if needed { 43.0 * 310.0 } else { 0.0 });
         }
     }

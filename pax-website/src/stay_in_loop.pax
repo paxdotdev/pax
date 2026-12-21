@@ -1,30 +1,60 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    <Group x=50% y=50% width={(Math::min(428, @viewport.width - 32))px} height=238px>
-        <Text x=24px y=25px width={100% - 110px} height=74px
+    <Group x=50% y=50%
+        width={(Math::min(420, @viewport.width - 32))px} height=288px>
+        <Text x=20px y=14px width={100% - 94px} height=44px wrap=false
             style={font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold),
-                font_size: 30px, fill: {SiteTheme::paper(self.light_mode)}}>Stay in the loop</Text>
-        <Button x={100% - 14px} anchor_x=100% y=18px width=64px height=44px label="Close"
-            color={SiteTheme::raised(self.light_mode)} corner_radius=22
-            style={font_size: 14px, fill: {SiteTheme::paper(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center}
+                font_size: {@viewport.width < 380 ? 20px : 25px}, fill: {SiteTheme::paper(self.light_mode)},
+                align_vertical: TextAlignVertical::Center}>Stay in the loop</Text>
+        <Button x={100% - 12px} anchor_x=100% y=14px width=62px height=44px label="Close"
+            color=TRANSPARENT hover_color={SiteTheme::raised(self.light_mode)} corner_radius=22
+            style={font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold),
+                font_size: 14px, fill: {SiteTheme::muted(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center, align_vertical: TextAlignVertical::Center}
             @button_click=self.close/>
-        <Link x=24px y=100px width={100% - 48px} height=48px url={@target.web ? "/blog/" : "https://www.pax.dev/blog/"} target=Target::Current>
-            <Text class="destination" width=100% height=100%>Blog</Text>
-        </Link>
-        <Link x=24px y=155px width={100% - 48px} height=48px url="https://discord.com/invite/Eq8KWAUc6b" target=Target::New>
-            <Text class="destination" width=100% height=100%>Discord</Text>
-        </Link>
-        <Rectangle class="site_rule" x=24px y=96px width={100% - 48px} height=1px/>
-        <Rectangle class="site_rule" x=24px y=151px width={100% - 48px} height=1px/>
-        <Rectangle width=100% height=100% corner_radius=18 fill={SiteTheme::surface(self.light_mode)}
-            stroke={paint: {SiteTheme::muted(self.light_mode)}, width: 1px}/>
+        <Rectangle x=20px y=69px width={100% - 40px} height=1px fill={SiteTheme::rule(self.light_mode)}/>
+        <Stacker x=20px y=78px width={100% - 40px} height=192px gutter=4px>
+            <NavLink width=100% height=100% light_mode={self.light_mode}
+                url="https://www.youtube.com/@PaxHQ" target=Target::New>
+                <Text class="destination">YouTube</Text>
+                <Text class="caption">@PaxHQ ↗</Text>
+            </NavLink>
+            <NavLink width=100% height=100% light_mode={self.light_mode}
+                url="https://discord.com/invite/Eq8KWAUc6b" target=Target::New>
+                <Text class="destination">Discord</Text>
+                <Text class="caption">Community ↗</Text>
+            </NavLink>
+            <NavLink width=100% height=100% light_mode={self.light_mode}
+                url="https://github.com/paxdotdev/pax" target=Target::New>
+                <Text class="destination">GitHub</Text>
+                <Text class="caption">paxdotdev/pax ↗</Text>
+            </NavLink>
+            <NavLink width=100% height=100% light_mode={self.light_mode}
+                url={@target.web ? "/blog/" : "https://www.pax.dev/blog/"} target=Target::Current>
+                <Text class="destination">Blog</Text>
+                <Text class="caption">From the team ↗</Text>
+            </NavLink>
+        </Stacker>
+        // Give the panel its own surface above the page's native and 3D layers.
+        // Keep all controls in the overlay's coordinate system.
+        <Scroller width=100% height=100% scroll_width=100% scroll_height=100% _raycastable=false>
+            <Rectangle width=100% height=100% corner_radius=22
+                fill={paint: {SiteTheme::surface(self.light_mode)}, material: {Material::unlit()}}
+                stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}/>
+        </Scroller>
     </Group>
-    <EventBlocker width=100% height=100% background=rgba(0,0,0,164)/>
+    <EventBlocker width=100% height=100% background=rgba(0,0,0,164) @click=self.dismiss/>
 </Group>
 @settings {
     @key_down: key_down
     .destination {
-        style: {font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::SemiBold),
-            font_size: 20px, fill: {SiteTheme::paper(self.light_mode)}, align_vertical: TextAlignVertical::Center}
+        x: 6px width: 88px height: 100% selectable: false _raycastable: false
+        style: {font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold),
+            font_size: 17px, fill: {SiteTheme::paper(self.light_mode)}, align_vertical: TextAlignVertical::Center}
+    }
+    .caption {
+        x: {100% - 6px} anchor_x: 100% width: {100% - 100px} height: 100% selectable: false _raycastable: false
+        style: {font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Medium),
+            font_size: 14px, fill: {SiteTheme::muted(self.light_mode)}, align_vertical: TextAlignVertical::Center,
+            align_horizontal: TextAlignHorizontal::Right}
     }
 }

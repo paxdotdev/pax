@@ -63,7 +63,7 @@ export class RenderLayerManager {
     private maskImages = new Map<HTMLElement, PreparedMaskImage>();
     private maskRasterizer?: NativeMaskRasterizer;
     private maskPixelRatio = 1;
-    private videoMagnification = new WeakMap<HTMLElement, number>();
+    private mediaMagnification = new WeakMap<HTMLElement, number>();
 
     constructor(objectManager: ObjectManager) {
         this.objectManager = objectManager;
@@ -183,7 +183,7 @@ export class RenderLayerManager {
     }
 
     removeElementMask(element: HTMLElement, id: number) {
-        this.videoMagnification.delete(element);
+        this.mediaMagnification.delete(element);
         this.releaseMaskImage(element);
         this.effects.updateMask(id, [], 0, 0);
         element.classList.remove(MASKED_NATIVE_LEAF_CLASS);
@@ -202,7 +202,7 @@ export class RenderLayerManager {
     disposeMaskImages() {
         this.maskImages.forEach(image => image.dispose());
         this.maskImages.clear();
-        this.videoMagnification = new WeakMap();
+        this.mediaMagnification = new WeakMap();
         this.maskRasterizer?.dispose();
         this.maskRasterizer = undefined;
     }
@@ -236,16 +236,16 @@ export class RenderLayerManager {
         this.maskImages.forEach((image, element) => image.setPixelRatio(this.maskDensity(element)));
     }
 
-    // A large video can occupy just a small part of the viewport. Rasterizing
-    // its cutout at source density can push a moving mask into the async path.
+    // A large image or video can occupy just a small part of the viewport.
+    // Rasterizing at source density can push a moving mask into the async path.
     // Round up to stable tiers so a smooth zoom does not resize it every tick.
     private maskDensity(element: HTMLElement) {
-        const factor = this.videoMagnification.get(element);
+        const factor = this.mediaMagnification.get(element);
         if (factor === undefined) return this.maskPixelRatio;
         return Math.min(this.maskPixelRatio, Math.max(1, Math.ceil(4 * factor * this.maskPixelRatio) / 4));
     }
 
-    updateVideoMaskTransform(element: HTMLElement, transform: number[]) {
+    updateMediaMaskTransform(element: HTMLElement, transform: number[]) {
         if (!requiresWebkitSvgReferenceFallback()) return;
         const previous = this.maskDensity(element);
         // The largest singular value bounds stretch in every direction, even
@@ -253,8 +253,8 @@ export class RenderLayerManager {
         const [a, b, c, d] = transform;
         const stretch = transform.length === 6
             ? (Math.hypot(a + d, b - c) + Math.hypot(a - d, b + c)) / 2 : 1;
-        if (stretch > 0 && stretch < 1) this.videoMagnification.set(element, stretch);
-        else this.videoMagnification.delete(element);
+        if (stretch > 0 && stretch < 1) this.mediaMagnification.set(element, stretch);
+        else this.mediaMagnification.delete(element);
         const image = this.maskImages.get(element);
         if (!image || previous === this.maskDensity(element)) return;
         // A mask patch later in this batch uses the new density immediately.

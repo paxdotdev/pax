@@ -646,10 +646,11 @@ export class NativeElementPool {
 
     
     nativeImageUpdate(patch: NativeImageUpdatePatch) {
-        let leaf = this.nodesLookup.get(patch.id!);
-        let nativeImage = leaf!.firstChild as HTMLImageElement;
-        this.applyLeafPlacement(leaf!, patch);
-        updateCommonProps(leaf!, patch);
+        const leaf = this.nodesLookup.get(patch.id!)!;
+        const nativeImage = leaf.firstChild as HTMLImageElement;
+        this.applyLeafPlacement(leaf, patch);
+        updateCommonProps(leaf, patch);
+        if (patch.transform) this.layers.updateMediaMaskTransform(leaf, patch.transform);
         if (patch.url != null) {
             nativeImage.setAttribute("src", patch.url);
         }
@@ -684,7 +685,7 @@ export class NativeElementPool {
             this.applyLeafPlacement(video.leaf, {parentFrame: patch.parent_frame, zIndex: patch.z_index});
         }
         updateCommonProps(video.leaf, patch);
-        if (patch.transform) this.layers.updateVideoMaskTransform(video.leaf, patch.transform);
+        if (patch.transform) this.layers.updateMediaMaskTransform(video.leaf, patch.transform);
         video.update(patch);
     }
 

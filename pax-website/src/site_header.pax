@@ -1,4 +1,4 @@
-<Group width=100% height=100%>
+<Group width=100% height={self.compact ? 48px : 52px}>
     <ImportSettings>
         <SiteTheme light_mode={self.light_mode}/>
     </ImportSettings>
@@ -18,27 +18,37 @@
     if self.controls_visible || self.prepare_links {
         if self.compact {
             if self.controls_visible {
-                <Button class="nav_updates" x={100% - 6px - 94px - 4px} anchor_x=100% y=50% width=54px height=44px
-                    label="Updates" @button_click=self.updates/>
+                <Group x={100% - 110px} anchor_x=100% y=50% width=44px height=44px>
+                    <Button width=100% height=100% label={self.menu_open ? "Close menu" : "Open menu"}
+                        color=TRANSPARENT hover_color=TRANSPARENT style={fill: TRANSPARENT, font_size: 1px}
+                        @button_click=self.toggle_menu/>
+                    <Rectangle class="menu_bar" y={(22 - 6 * (1 - self.menu_progress))px} rotate={(45 * self.menu_progress)deg}/>
+                    <Rectangle class="menu_bar" y=50% scale_x={((1 - self.menu_progress) * 100)%}/>
+                    <Rectangle class="menu_bar" y={(22 + 6 * (1 - self.menu_progress))px} rotate={(-45 * self.menu_progress)deg}/>
+                </Group>
             }
-        } else {
-            <Stacker x={100% - 6px - 112px - 22px} anchor_x=100% y=50% width=290px height=44px
-                direction=StackerDirection::Horizontal gutter=22px sizes=[Some(46px), Some(51px), Some(62px), None]>
-                <Link width=100% height=100% url="/blog/" target=Target::Current>
+        }
+        if !self.compact || self.menu_open {
+            <Stacker id=nav_options @click=self.dismiss_menu>
+                <NavLink width=100% height=100% light_mode={self.light_mode} url="/blog/" target=Target::Current>
                     <Text class="nav_link" width=100% height=100% selectable=false>Blog</Text>
-                </Link>
-                <Link width=100% height=100% url="https://docs.pax.dev" target=Target::New>
+                </NavLink>
+                <NavLink width=100% height=100% light_mode={self.light_mode} url="https://docs.pax.dev" target=Target::New>
                     <Text class="nav_link" width=100% height=100% selectable=false>Docs</Text>
-                </Link>
-                <Link width=100% height=100% url="https://github.com/paxdotdev/pax" target=Target::New>
+                </NavLink>
+                <NavLink width=100% height=100% light_mode={self.light_mode} url="https://github.com/paxdotdev/pax" target=Target::New>
                     <Text class="nav_link" width=100% height=100% selectable=false>GitHub</Text>
-                </Link>
+                </NavLink>
                 <Group width=100% height=100%>
                     if self.controls_visible {
                         <Button class="nav_updates" width=100% height=100% label="Updates" @button_click=self.updates/>
                     }
                 </Group>
             </Stacker>
+            if self.compact {
+                <Rectangle x=50% y=56px width={100% - 1px} height=191px corner_radius=24
+                    fill={SiteTheme::ink(self.light_mode)} stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}/>
+            }
         }
         <WaveAction x={100% - 6px} anchor_x=100% y=50% width={self.compact ? 94px : 112px} height=44px
             url="https://docs.pax.dev/getting-started/" dark_face={self.light_mode} face_radius=24 face_inset={self.compact ? 8 : 4}>
@@ -52,11 +62,28 @@
 
 @settings {
     @mount: handle_mount
+    .menu_bar {
+        x: 50% anchor: 50% width: 20px height: 2px corner_radius: 1
+        fill: {SiteTheme::paper(self.light_mode)}
+        _raycastable: false
+    }
+    #nav_options {
+        x: {100% - 6px - 112px - 22px} anchor_x: 100% y: 50% width: 290px height: 44px
+        direction: StackerDirection::Horizontal gutter: 22px sizes: [Some(46px), Some(51px), Some(62px), None]
+    }
+    if self.compact {
+        #nav_options {
+            x: 50% anchor_x: 50% y: {(56 + 8 * self.menu_progress)px} anchor_y: 0%
+            width: {100% - 30px} height: 176px
+            direction: StackerDirection::Vertical gutter: 0px sizes: [None, None, None, None]
+        }
+    }
     .nav_link {
+        _raycastable: false
         style: TextStyle {
             font: {Font::Web("Manrope", self.font_url, FontStyle::Normal, FontWeight::SemiBold)}
             font_size: 13px
-            fill: {SiteTheme::muted(self.light_mode)}
+            fill: {SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Center
             align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
@@ -68,7 +95,7 @@
         corner_radius: 22
         outline: {width: 0px}
         style: {font: {Font::Web("Manrope", self.font_url, FontStyle::Normal, FontWeight::SemiBold)},
-            font_size: 13px, fill: {SiteTheme::muted(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center,
+            font_size: 13px, fill: {SiteTheme::paper(self.light_mode)}, align_horizontal: TextAlignHorizontal::Center,
             align_vertical: TextAlignVertical::Center}
     }
     .nav_cta_label {

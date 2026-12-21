@@ -62,7 +62,14 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             finish() { finish(); }, fail(error) { fail(error); },
             data: [...options.startupData],
             close() { this.isClosed = true; acknowledge(); },
-            reveal() { this.reveals++; return ready && !this.isClosed; },
+            clockReleases: [],
+            reveal(holdClock) { this.reveals++; this.clockHeld = holdClock; return ready && !this.isClosed; },
+            releasePresentationClock() {
+                assert.equal(this.clockHeld, true);
+                assert.equal(exits, 0);
+                this.clockHeld = false;
+                this.clockReleases.push(now);
+            },
             prepareLoaderExit(deadline) { exitDeadlines.push(deadline); return nearby && deadline > now; },
             prepareLoaderHandoff: () => nearby,
             enableInput() {
@@ -307,15 +314,18 @@ test('closing a view during async installation never mounts it when the shared i
 test('preparation starts after the ready frame and keeps one deadline before the authored exit', async () => {
     const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, loaderPrepHeadroomMs: 10, nearby: true});
     await flush(); await h.frame(); await h.advance(25);
+    assert.equal(h.applications[0].clockHeld, true);
     assert.equal(h.phases.at(-1), 'ready');
     assert.deepEqual(h.exitDeadlines, []);
     await h.frame(); await h.advance(200); await h.frame(); await h.advance(399);
     assert.equal(h.phases.at(-1), 'ready');
     assert.equal(h.exits(), 0);
+    assert.equal(h.applications[0].clockHeld, true);
     await h.advance(1);
     assert.deepEqual(h.exitDeadlines, [625, 625, 0]);
     assert.equal(h.phases.at(-1), 'revealing');
     assert.equal(h.exits(), 1);
+    assert.deepEqual(h.applications[0].clockReleases, [625]);
     await h.frame();
     assert.equal(h.applications[0].inputEnabled, false, 'post-exit headroom has its own deadline');
     await h.advance(10); await h.pending;
@@ -327,8 +337,10 @@ test('finishing nearby work or hiding the document ends preparation before the d
         const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, nearby: true});
         await flush(); await h.frame(); await h.frame();
         if (hidden) h.setHidden(true); else h.setNearby(false);
+        await h.advance(50);
         await h.frame();
         assert.equal(h.exits(), 1);
+        assert.deepEqual(h.applications[0].clockReleases, [50]);
         assert.equal(h.exitDeadlines[0], 600);
         assert.equal(h.exitDeadlines.at(-1), 0);
         await h.frame(); await h.pending;
@@ -343,6 +355,7 @@ test('a failure or cancellation during preparation clears the deadline and keeps
         else { h.request('cancel'); await h.frame(); }
         assert.equal(h.phases.at(-1), phase);
         assert.deepEqual(h.exitDeadlines, [600, 0]);
+        assert.deepEqual(h.applications[0].clockReleases, []);
         assert.equal(h.exits(), 0);
         assert.equal(h.loaders(), 1);
         assert.equal(h.applications[0].inputEnabled, false);
@@ -378,6 +391,8 @@ test('no extra refresh is required with no nearby work, a zero cap, or full_moun
         const h = harness({loaderExit, loaderPrepHeadroomMs, nearby, loaderPrepBeforeExitMs});
         await flush(); await h.frame(); await h.frame(); await h.frame();
         assert.deepEqual(h.exitDeadlines, []);
+        assert.equal(h.applications[0].clockHeld, false);
+        assert.deepEqual(h.applications[0].clockReleases, []);
         assert.equal(h.applications[0].inputEnabled, true);
         await h.pending;
     }

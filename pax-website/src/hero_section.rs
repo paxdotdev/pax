@@ -466,13 +466,22 @@ impl FrameSettle {
 
 const HERO_BOTTOM_INSET: f64 = 26.0 + 28.0 + 8.0;
 
-// Only the return pose is filtered; neither native scrolling nor the outward
-// exit should lag its viewport landmark. Ease the remaining gap on each
-// rendered frame, including frames where no new scroll sample arrived.
+// Filter only the painted pose. Follow the latest scroll sample, never a
+// queue of wheel events, so reversing immediately changes direction.
 pub(crate) fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f64 {
     const CLOCK_UNITS_PER_MS: f64 = 500.0 / 400.0;
     const RETURN_TAU_MS: f64 = 34.0;
     let gap = visible - target;
+    if gap < 0.0 {
+        // Keep fine scrubbing direct. Spread a coarse detent over a few
+        // frames, spending at most one 60 Hz frame after an idle interval.
+        if target >= 500.0 {
+            return target;
+        }
+        let dt = elapsed_ms.clamp(0.0, 16.0);
+        let step = (gap * (-dt / 32.0).exp_m1()).max(20.0);
+        return target.min(visible + step);
+    }
     if gap <= 0.1 {
         return target;
     }
@@ -547,6 +556,29 @@ mod portal_tests {
             drain_effects(1000);
             assert_eq!(visual.get(), sample);
             assert_eq!(reads.get(), expected_reads);
+        }
+    }
+
+    #[test]
+    fn coarse_departures_bridge_a_detent_without_delaying_fine_scrubbing() {
+        assert_eq!(follow_exit_clock(60., 71., 0.), 71.);
+        assert_eq!(follow_exit_clock(60., 500., 8.), 500.);
+        assert_eq!(
+            follow_exit_clock(60., 250., 1500.),
+            follow_exit_clock(60., 250., 16.)
+        );
+        for dt in [8., 16.] {
+            let mut pose = follow_exit_clock(60., 250., 0.);
+            assert_eq!(pose, 80.);
+            let mut ms = 0.;
+            while pose < 250. {
+                let next = follow_exit_clock(pose, 250., dt);
+                assert!(pose < next && next <= 250.);
+                pose = next;
+                ms += dt;
+                assert!(ms <= 80.);
+            }
+            assert!(ms >= 48.);
         }
     }
 

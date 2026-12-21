@@ -8,17 +8,20 @@ async function align(page) {
     const {width, height} = await page.evaluate(() => ({width: innerWidth, height: innerHeight}));
     const mobile = width < 760;
     const title = page.locator('.native-leaf').filter({hasText: /^One codebase, many devices$/}).first();
-    const tail = page.locator('.native-leaf').filter({hasText: /^Pax renders on the GPU/}).first();
-    // Desktop centers the copy beside the stage, while mobile stacks it below.
-    // Measure the actual wrapping rather than tracking a moving device.
+    const paragraph = page.locator('.native-leaf').filter({
+        hasText: mobile ? /^Pax compiles into machine code/ : /^Pax renders on the GPU/,
+    }).first();
+    // Center the gap between heading and body on phones, or the whole
+    // copy column on desktop. Neither measurement tracks a moving device.
     await page.mouse.move(8, 30);
     for (let i = 0; i < 36; i++) {
         const box = await title.count() ? await title.boundingBox() : null;
-        const end = !mobile && await tail.count() ? await tail.boundingBox() : null;
+        const body = await paragraph.count() ? await paragraph.boundingBox() : null;
         const step = height * 0.6;
         let delta = step;
-        if (box?.width && mobile) delta = box.y - height * 0.70;
-        if (box?.width && end?.height) delta = (box.y + end.y + end.height - height) / 2;
+        if (box?.width && body?.height) {
+            delta = (box.y + body.y + (mobile ? box.height : body.height) - height) / 2;
+        }
         if (Math.abs(delta) < 4) return title;
         const dy = Math.round(Math.max(-step, Math.min(step, delta)));
         // Small synthetic wheel deltas can be swallowed on touch layouts.

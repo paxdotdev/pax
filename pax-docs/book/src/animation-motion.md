@@ -406,8 +406,10 @@ first roll starts from that moving pose.
 Each activation restarts a one-second deadline. Rust samples the current pose
 and eases toward the new face. Quick taps add spin in the current direction,
 with a cap on the remaining travel. The cube settles with the latest count
-upright. Inspect `src/motion.rs` for the interruption math and `src/input.rs`
-for the captured press/release handling.
+upright. Inspect `src/motion.rs` for the interruption math. The `Pressable`
+wrapper in `src/input.pax` and `src/input.rs` captures mouse and touch
+gestures and submits once on a valid release. The counter handles that
+`@submit` with one method, `roll`.
 
 ```sh
 pax-cli run --path examples/increment-cube --target web
@@ -424,7 +426,7 @@ for the cube's spatial composition.
   path="increment-cube"
   title="Increment Cube"
   height="540"
-  files="src/lib.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.rs,src/example.pax">
+  files="src/lib.pax,src/lib.rs,src/room.pax,src/invitation_tag.pax,src/motion.rs,src/input.pax,src/input.rs,src/example.pax">
 </pax-example>
 
 <a id="structural-transitions"></a>

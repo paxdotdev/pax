@@ -64,7 +64,7 @@ test('startup service failure preserves its original error and closes the region
     assert.equal(h.disposals(), 1);
 });
 
-for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 'a complete scene'} releases input independently after loader exit`, () => {
+function heldSession(partial, admit = false) {
     const state = {ready: false, captured: false, partial, unpaused: 0, frames: 0, disposed: 0, resumes: 0, inputReleased: false};
     const attributes = new Map();
     const region = {
@@ -74,7 +74,7 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
     };
     const module = {exports: {}};
     vm.runInNewContext(transformSync(`
-        let admission;
+        const admission = admit ? {begin() { state.resumes++; return true; }, enableInput() {}} : undefined;
         let liveSession = null;
         function captureStartupProfile() {}
         const currentChassis = {
@@ -95,17 +95,21 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
         export function prepare() { startupViewportReady = true; }
         export function finish() { startupPresented = true; app.didMount(); }
     `, {loader: 'ts', format: 'cjs'}).code, {
-        module, exports: module.exports, state,
+        module, exports: module.exports, state, admit,
         document: {createElement: () => region},
     });
-    const {app} = module.exports;
+    return {state, attributes, region, ...module.exports};
+}
+
+for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 'a complete scene'} releases input independently after loader exit`, () => {
+    const {app, state, attributes, region, prepare, finish} = heldSession(partial);
     assert.equal(app.enableInput(), false, 'an unrevealed region cannot accept input');
     assert.equal(state.inputReleased, false);
     assert.equal(app.reveal(), false);
     assert.ok(attributes.has('data-pax-preparing'));
     state.ready = true;
     assert.equal(app.reveal(), false, 'new settlement requires a fresh rendered viewport checkpoint');
-    module.exports.prepare();
+    prepare();
     assert.equal(app.reveal(), false, 'the visible GPU submission still owes its bitmap');
     assert.ok(attributes.has('data-pax-preparing'));
     state.captured = true;
@@ -127,7 +131,7 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
         assert.equal(app.publish(), false);
         assert.equal(state.disposed, 0, 'the remainder keeps its scheduler');
         assert.equal(region.inert, false);
-        module.exports.finish();
+        finish();
     }
     assert.equal(app.reveal(), true);
     assert.equal(app.publish(), true);
@@ -135,6 +139,21 @@ for (const partial of [false, true]) test(`revealing ${partial ? 'a viewport' : 
     assert.equal(attributes.has('aria-hidden'), false);
     assert.equal(state.unpaused, 1);
     assert.equal(state.disposed, partial ? 0 : 1);
+});
+
+for (const finishEarly of [false, true]) test(`background mounting can finish ${finishEarly ? 'before' : 'after'} the loader starts its exit`, () => {
+    const {app, state, finish} = heldSession(true, true);
+    state.ready = state.captured = true;
+    assert.equal(app.reveal(true), true);
+    assert.equal(state.resumes, 1, 'release deferred work immediately');
+    if (finishEarly) finish();
+    assert.equal(state.unpaused, 0, 'neither reveal nor completion can spend the intro');
+    app.releasePresentationClock();
+    assert.equal(state.unpaused, 1);
+    assert.equal(state.inputReleased, false);
+    if (!finishEarly) finish();
+    assert.equal(app.publish(), true);
+    assert.equal(state.unpaused, 1);
 });
 
 

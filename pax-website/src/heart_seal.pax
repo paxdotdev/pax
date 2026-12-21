@@ -1,0 +1,95 @@
+<LightFrame width=100% height=100% _raycastable=false>
+    // Narrow reflections on the lobes carry the relief even on the flat renderer.
+    <Path width=100% height=100% z=7.1px stroke=[] fill=rgba(255,247,250,202) elements=[
+        PathElement::Point(29%,41%), PathElement::Cubic(30%,34%,37%,31%), PathElement::Point(42%,34%),
+        PathElement::Cubic(35%,33%,33%,37%), PathElement::Point(29%,41%), PathElement::Close,
+        PathElement::Point(55%,36%), PathElement::Cubic(58%,32%,64%,32%), PathElement::Point(68%,36%),
+        PathElement::Cubic(63%,34%,60%,34%), PathElement::Point(55%,36%), PathElement::Close]/>
+    if @gpu {
+        <StripLight x=22% y=-40px width=68% height=1px anchor=50% rotate=-18deg
+            z=66px radius=360px intensity=0.72 color=rgb(255,235,241)/>
+        <Extruder width=100% height=100% start=4.3px end=7px _raycastable=false
+            profile=[{t: 0.0, scale: 1.0}, {t: 0.54, scale: 0.98}, {t: 0.86, scale: 0.93}, {t: 1.0, scale: 0.85}]>
+            <Path class="heart"/>
+        </Extruder>
+    } else {
+        <Path class="heart"/>
+    }
+    <Path class="heart" y=1.5px z=4.25px fill=rgb(129,42,79)/>
+
+    // The circular die leaves a hairline inside the irregular poured edge.
+    <Ellipse x=50% y=50% width=64% height=64% z=4.2px fill=TRANSPARENT
+        stroke={paint: rgba(255,222,237,155), width: 0.8px}/>
+    <Ellipse x=50% y=50% width=72% height=72% z=4.15px fill={material: {HeartSeal::wax()}, paint: @gradient {
+        linear: {start: [32%,0%], end: [70%,100%]}
+        0%: rgb(134,43,78)
+        17%: rgb(195,88,125)
+        72%: rgb(234,139,166)
+        100%: rgb(255,191,202)
+    }}/>
+    <Ellipse x=50% y=50% width=77% height=77% z=4.1px fill={material: {HeartSeal::wax()}, paint: @gradient {
+        linear: {start: [20%,0%], end: [68%,100%]}
+        0%: rgb(122,37,67)
+        45%: rgb(194,83,122)
+        90%: rgb(255,173,192)
+        100%: rgb(255,223,229)
+    }}/>
+    if @gpu {
+        <Extruder width=100% height=100% start=0.1px end=4px _raycastable=false
+            profile=[{t: 0.0, scale: 0.965}, {t: 0.35, scale: 1.0}, {t: 0.69, scale: 0.984},
+                {t: 0.89, scale: 0.945}, {t: 1.0, scale: 0.88}]>
+            <Path class="pool"/>
+        </Extruder>
+    } else {
+        <Path class="pool"/>
+    }
+    <Path class="pool" y=2px fill=rgba(117,35,71,124)/>
+    <Path class="pool" y=4px fill=rgba(38,13,26,40)/>
+</LightFrame>
+
+@settings {
+    .heart {
+        width: 100% height: 100% stroke: []
+        elements: [
+            PathElement::Point(50%,36%),
+            PathElement::Cubic(40%,20%,22%,29%), PathElement::Point(23%,43%),
+            PathElement::Cubic(24%,55%,37%,63%), PathElement::Point(48%,73%),
+            PathElement::Quadratic(50%,75%), PathElement::Point(52%,73%),
+            PathElement::Cubic(63%,63%,76%,55%), PathElement::Point(77%,43%),
+            PathElement::Cubic(78%,29%,60%,20%), PathElement::Point(50%,36%), PathElement::Close
+        ]
+        fill: {material: {HeartSeal::wax()}, paint: @gradient {
+            linear: {start: [32%,0%], end: [63%,100%]}
+            0%: rgb(255,228,234)
+            19%: rgb(255,191,202)
+            49%: rgb(246,163,184)
+            83%: rgb(234,139,166)
+            100%: rgb(177,66,110)
+        }}
+    }
+    .pool {
+        width: 100% height: 100% stroke: []
+        elements: [
+            PathElement::Point(42%,2%),
+            PathElement::Cubic(54%,4%,59%,0%), PathElement::Point(68%,5%),
+            PathElement::Cubic(80%,11%,87%,11%), PathElement::Point(92%,25%),
+            PathElement::Cubic(95%,35%,101%,44%), PathElement::Point(98%,55%),
+            PathElement::Cubic(93%,66%,97%,71%), PathElement::Point(84%,81%),
+            PathElement::Cubic(71%,91%,73%,97%), PathElement::Point(55%,97%),
+            PathElement::Cubic(42%,97%,38%,102%), PathElement::Point(26%,93%),
+            PathElement::Cubic(17%,86%,7%,84%), PathElement::Point(6%,70%),
+            PathElement::Cubic(5%,61%,-2%,55%), PathElement::Point(2%,41%),
+            PathElement::Cubic(6%,30%,8%,23%), PathElement::Point(16%,17%),
+            PathElement::Cubic(25%,11%,30%,0%), PathElement::Point(42%,2%), PathElement::Close
+        ]
+        fill: {material: {HeartSeal::wax()}, paint: @gradient {
+            linear: {start: [29%,0%], end: [65%,100%]}
+            0%: rgb(248,154,179)
+            9%: rgb(255,210,220)
+            22%: rgb(255,191,202)
+            53%: rgb(234,139,166)
+            81%: rgb(204,98,138)
+            100%: rgb(153,49,93)
+        }}
+    }
+}

@@ -22,8 +22,10 @@ Pressing compresses the cube. Releasing makes it expand briefly and return to
 normal; cancellation relaxes it without incrementing. Mouse and touch share
 this feedback. There is no separate button or keyboard activation control.
 Captured press/release events keep rapid pokes reliable while faces move under
-the pointer. Moving more than 12 window pixels cancels the poke; `src/input.rs`
-owns this small gesture recognizer and its tests.
+the pointer. Moving more than 12 window pixels cancels the poke; the `Pressable`
+wrapper in [input.pax](src/input.pax) and [input.rs](src/input.rs)
+owns this gesture. It emits one `@submit` on a valid release, leaving the
+counter responsible only for rolling to the next number.
 
 From the repository root:
 
@@ -51,46 +53,13 @@ The standalone room is ivory. Set `dark_mode=true` on `IncrementCube` for
 charcoal walls and a matching floor shadow. The website binds this property
 to its theme.
 
-`src/lib.rs` owns input and publishes the lift, pose and labels.
+`src/lib.rs` owns the counter and publishes the lift, pose and labels.
 `src/example.pax` adds the frame and lights for the standalone demo.
-`src/motion.rs` contains face history, interrupted-roll math, and the optional
-entrance pose.
-
-The standalone demo starts ready to click, tilted slightly to show the top
-and side behind the tag. A host can scrub the entrance by
-setting `entrance` from `1` (hidden) down to `0` (the default). For example,
-the website binds `entrance={self.pose.entrance}` to the last 3.38 seconds of
-its concertina animation. The rigid, dark bar makes a quarter turn around
-its long axis as it falls, shortening only enough to fit the room.
-By default it swings clockwise from the left wall onto the floor. The right
-end takes the weight as the left end rises, and the bar coils and springs
-up and to the left. With `from_top=true` the horizontal bar rolls around
-its local X axis and swings down the left wall from the ceiling. Its far
-end strikes the floor at bottom left, where it crouches and springs up
-and to the right.
-
-The bar tips slowly at first, covering more than a quarter of its arc in
-the last tenth of the fall. It squashes briefly against the floor.
-The free end kicks up, slows almost to a stop, then tucks into a crouch.
-The bar rolls an eighth turn back and holds that angle through the crouch.
-After a brief hold, the leap unwinds the roll as the bow travels from the
-planted end to the tip. The tip stays full until the bar squares up and
-turns into a cube. The cube turns just past
-its resting angle and eases back once as it lands, squashes and floats up. Use
-`IncrementCube::folded_width(room_width)` to match the starting width
-in pixels (the bar's thickness for a top entrance). On GPU, children of
-`IncrementCube` decorate the front face. The website keeps the bar dark
-through the strike, then fades the fill to reveal steel as the rod gathers
-on the rebound. It sets the fill opacity to `1. - CubePose::compression(progress)`,
-where `progress` is `1. - entrance`.
-
-A damped pendulum approximation swings the tag around the string attachment and limits its pitch
-at the steel surface. The tag shares the back face's visibility, so it turns
-into view edge-on without fading in. Mounting it outside the rectangular `CuboidFace`
-clip lets it swing past the edge. All of this motion is a function of the
-playhead, so reversing it needs no simulation history. Leave `entrance` at
-zero on CPU and for reduced motion; host-driven progress is independent of
-the idle animation.
+`src/motion.rs` contains face history, gravity and interrupted-roll math.
+The tag shares the back face's visibility. Mounting it outside the rectangular
+`CuboidFace` clip lets it swing past the edge. The example starts ready
+to click and takes no slotted content. The site's [folding introduction](../../pax-website/src/demolition.pax)
+is a separate scene that hands off to this one.
 
 With `3d` and `shaders` enabled on WGPU, each `CuboidFace` has an opaque
 `BrushedSteel` finish. The face loop sets `rectangular_coverage=true` on the

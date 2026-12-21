@@ -1,23 +1,28 @@
 <Group width=100% height=100%>
     <ImportSettings><SiteTheme light_mode={self.light_mode}/></ImportSettings>
-    // The row reserves the sheet height. The moving scene must not add
-    // its overflow to the page stack, even when clipped by this frame.
-    <Frame id=authoring_content width=100% height={(self.sheet_height)px} layout_role=LayoutRole::Breakout>
+    // Keep the blind and room on one surface so the falling rod redraws
+    // only this sheet, even when it straddles two page tiles.
+    <Scroller id=authoring_content width=100% height={(self.sheet_height)px}
+        scroll_width=100% scroll_height=100% layout_role=LayoutRole::Breakout>
         ///@reader.ignore
-        // Blend the dust above native code on a separate, seam-sized surface.
-        // Release it as soon as the viewer accepts input.
-        if self.animate && self.smoke_age > 0 && (self.editor.intro || self.editor.sliding) {
-            <Scroller id=charge_strip x=100% y=100% z=321px width={self.compact ? 100% : 8.7%} height={self.compact ? 10% : 100%}
+        // Keep the surface mounted across the handoff to the rod, but collapse
+        // its native hit area before the source controls accept input.
+        if self.animate {
+            <Scroller id=charge_strip x=100% y=100% z=321px
+                width={self.showing && (self.editor.intro || self.editor.sliding) ? (self.compact ? 100% : 8.7%) : 0px}
+                height={self.compact ? 10% : 100%}
                 scroll_width=100% scroll_height=100% _raycastable=false>
-                <ChargeSmoke width=100% height=100% age={self.smoke_age} vertical={self.compact}
-                    light_mode={self.light_mode} _raycastable=false/>
+                if self.smoke_age > 0 && (self.editor.intro || self.editor.sliding) {
+                    <ChargeSmoke width=100% height=100% age={self.smoke_age} vertical={self.compact}
+                        light_mode={self.light_mode} _raycastable=false/>
+                }
             </Scroller>
         }
         <Frame id=authoring_intro width=100% anchor_y=0px
             height={!self.animate ? (self.editor.demo_y)px : (self.editor.intro ? 100% : 0px)}>
-            // The unmarked plunger folds with the blind. Keep a native name for assistive tech.
+            // The printed plunger folds with the blind. Keep a native name for assistive tech.
             if self.animate && self.editor.intro && !self.showing {
-                <Button id=example_button label="Press the red button" x=50% y={(self.button_y)px} anchor_y=0%
+                <Button id=example_button label="Demo" x=50% y={(self.button_y)px} anchor_y=0%
                     width={(self.button_size)px} height={(self.button_size)px} corner_radius={self.button_size / 2}
                     color=TRANSPARENT hover_color=TRANSPARENT style={fill: TRANSPARENT, font_size: 1px}
                     @mouse_down=self.press @mouse_up=self.release @mouse_cancel=self.cancel
@@ -38,7 +43,7 @@
         }
         <Rectangle width=100% height=1px y=100% fill={SiteTheme::rule(self.light_mode)} _raycastable=false/>
         <Frame id=cube_stage width=100% height={100% - (self.editor.demo_y)px} y={(self.editor.demo_y)px} anchor_y=0%>
-            if self.editor.sliding {
+            if self.editor.sliding || self.recovery > 0 {
                 <EventBlocker x={(self.editor.source_x)px} y={(self.editor.source_y)px} anchor=0px
                     width={self.compact ? 100% : 50%} height={(self.source_height)px}/>
             }
@@ -47,12 +52,12 @@
                 title="Increment Cube" sources={self.sources} selected_source=bind:self.selected_source
                 show_expand=true expanded=bind:self.source_open show_theme_toggle=false
                 chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}
-                open=true show_close_tab=false/>
-            if self.animate && self.pose.entrance == 1 {
-                <Group width=100% height=100% anchor=0px z=320px
+                open=true show_close_tab=false opacity={1 - self.recovery}/>
+            if self.animate && self.pose.sheet_opacity > 0 {
+                <Group width=100% height=100% anchor=0px z=320px opacity={self.pose.sheet_opacity}
                     scale_x={self.compact ? 100% : (100 * self.pose.panel_scale)%}
                     scale_y={self.compact ? (100 * self.pose.panel_scale)% : 100%}>
-                    if self.pose.bar_opacity > 0 {
+                    if self.pose.bar_opacity > 0 && self.recovery == 0 {
                         <Rectangle class="closed_blind"/>
                     }
                     if self.pose.fold < 1 {
@@ -63,7 +68,9 @@
                                 x={self.compact ? 0px : (self.shake)px} y={self.compact ? (self.shake)px : 0px}>
                                 // Light the cap on the page plane, before the sheet flattens it above the room.
                                 <ArcadeButton x=50% y={(self.button_y)px} anchor_y=0% z=-320px
-                                    width={(self.button_size)px} height={(self.button_size)px} press={self.depression}/>
+                                    width={(self.button_size)px} height={(self.button_size)px} press={self.depression}>
+                                    <DemoInk width=100% height=100% _raycastable=false/>
+                                </ArcadeButton>
                                 <Group class="copy" _raycastable=false>
                                     <Path class=["headline", "print_ink"] elements={self.title_ink}/>
                                     <Path class=["subhead", "print_ink"] elements={self.subtitle_ink}/>
@@ -78,17 +85,17 @@
                 <LightFrame width={self.compact ? 100% : 50%} height=100%>
                     <AmbientLight intensity=0.72 color=WHITE/>
                     <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
-                    <IncrementCube width=100% height=100% count=bind:self.cube_count dark_mode={!self.light_mode}
-                        reduced_motion={!self.animate} entrance={self.pose.entrance} from_top={self.compact}>
-                        // Mount the dark face during compression, before the rod takes over.
-                        if self.animate && self.pose.bar_opacity > 0 {
-                            <Rectangle class="closed_blind"/>
-                        }
-                    </IncrementCube>
+                    if self.animate && self.pose.entrance > 0 {
+                        <Demolition width=100% height=100% count={self.cube_count} dark_mode={!self.light_mode}
+                            entrance={self.pose.entrance} from_top={self.compact}/>
+                    } else {
+                        <IncrementCube width=100% height=100% count=bind:self.cube_count
+                            dark_mode={!self.light_mode} reduced_motion={!self.animate}/>
+                    }
                 </LightFrame>
             </Frame>
         </Frame>
-    </Frame>
+    </Scroller>
 </Group>
 
 @settings {
@@ -139,7 +146,7 @@
     playhead: {self.copy_playhead},
     loop: false,
     self {
-        lift_heading: { 0%: 1, Linear, 24%: 0, Hold, 50%: 0, Linear, 80%: 1, 100%: 1, }
-        lift_subtitle: { 0%: 1, Hold, 18%: 1, Linear, 43%: 0, Hold, 76%: 0, Linear, 98%: 1, 100%: 1, }
+        lift_heading: { 0%: 1, Hold, 3%: 1, Linear, 26%: 0, Hold, 56%: 0, Linear, 79%: 1, 100%: 1, }
+        lift_subtitle: { 0%: 1, Hold, 21%: 1, Linear, 44%: 0, Hold, 74%: 0, Linear, 97%: 1, 100%: 1, }
     }
 }

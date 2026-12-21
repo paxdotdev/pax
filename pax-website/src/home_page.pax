@@ -41,14 +41,14 @@
                 <HeroSection light_mode=bind:self.light_mode content_height=bind:self.hero_height scroll_y=bind:self.scroll_y radiance_enabled=true/>
             </ExampleHost>
             <AuthoringSection id=authoring_row light_mode={self.light_mode} width=100% height={(self.authoring_span)px} content_height=bind:self.authoring_height
-                offset={self.scroll_y - self.hero_span} gpu={@gpu}
+                offset={self.scroll_y - self.hero_span} gpu={@gpu} showing=bind:self.cube_showing
                 sources={self.authoring_sources} selected_source=bind:self.authoring_source_selected
                 source_open=bind:self.authoring_source_open/>
             <ExampleHost id=runtime_row class="site_source_tab" width=100% height={(self.runtime_span)px} title="One codebase, many devices" sources={self.runtime_sources}
                 drawer_open=bind:self.runtime_source_open inline_source_viewer={!self.compact_sources}
                 show_expand=true expanded=bind:self.runtime_source_expanded
                 selected_source=bind:self.runtime_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height/>
+                <RuntimeSection light_mode=bind:self.light_mode content_height=bind:self.runtime_height cube_showing={self.cube_showing}/>
             </ExampleHost>
             <ExampleHost id=gallery_row class="site_source_tab" width=100% height={(FeatureGallery::section_height(@viewport.width, @viewport.height, @gpu, self.gallery_height))px} title="Meet your Creative Toolkit"
                 sources={self.feature_gallery_sources} drawer_open=bind:self.gallery_source_open
@@ -74,7 +74,7 @@
                 inline_source_viewer={!self.compact_sources} show_expand=true expanded=bind:self.open_source_source_expanded
                 selected_source=bind:self.open_source_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <OpenSourceSection light_mode={self.light_mode} content_height=bind:self.open_source_height/>
+                <OpenSourceSection light_mode={self.light_mode} gpu={@gpu} content_height=bind:self.open_source_height/>
             </ExampleHost>
             <ExampleHost class="site_source_tab" width=100% height={(self.resource_height > 0 ? self.resource_height : @viewport.height)px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}

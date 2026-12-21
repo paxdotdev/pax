@@ -3,44 +3,20 @@
 // and roll the cube to show the new count.
 
 <Group id=stage>
-    <Group id=counter
-        @mouse_over=self.hover @mouse_out=self.leave
-        @mouse_down=self.down @mouse_up=self.up @mouse_move=self.mouse_move @mouse_cancel=self.mouse_cancel
-        @touch_start=self.touch_start @touch_end=self.touch_end @touch_move=self.touch_move @touch_cancel=self.touch_cancel>
+    <Pressable id=counter @submit=self.roll>
         if @gpu {
             <Group id=cube>
                 if self.tag_attached {
                     <InvitationTag id=tag width=100% height=100%/>
                 }
-                <Cuboid width=100% height=100% depth={(self.pose.depth)px} fill=[]>
+                <Cuboid width=100% height=100% depth=210px fill=[]>
                     for (face, i) in self.faces {
                         <CuboidFace width=100% height=100% side={face.side} opacity={self.pose.visible[i]}>
-                            if self.pose.reveal < 1 && (face.side == CuboidSide::Front || face.side == (self.from_top ? CuboidSide::Top : CuboidSide::Right)) {
-                                // The two sides bow outward but meet along a straight ridge.
-                                <Mask width=100% height=100% _raycastable=false>
-                                    <Group width=100% height=100%>
-                                        if face.side == CuboidSide::Front {
-                                            slot()
-                                        } else {
-                                            <Rectangle width=100% height=100% _raycastable=false
-                                                fill={paint: rgb(17, 17, 15), material: {Material::unlit()}, opacity: {self.pose.flank_ink}}/>
-                                        }
-                                        <Path class="rim" elements={face.side == CuboidSide::Front ? self.pose.outline : self.pose.flank_outline}/>
-                                        <BrushedSteel class="steel"/>
-                                    </Group>
-                                    <Path width=100% height=100% fill=WHITE _raycastable=false
-                                        elements={face.side == CuboidSide::Front ? self.pose.outline : self.pose.flank_outline}/>
-                                </Mask>
-                            } else {
-                                if face.side == CuboidSide::Front {
-                                    slot()
-                                }
-                                if face.label != "" {
-                                    <Text class="count" opacity={self.pose.reveal} wrap=false>{face.label}</Text>
-                                }
-                                <Rectangle class="rim"/>
-                                <BrushedSteel class="steel"/>
+                            if face.label != "" {
+                                <Text class="count" wrap=false>{face.label}</Text>
                             }
+                            <Rectangle class="rim"/>
+                            <BrushedSteel class="steel"/>
                         </CuboidFace>
                     }
                 </Cuboid>
@@ -54,15 +30,15 @@
             }
             <Rectangle width=100% height=100% fill=rgb(168, 174, 179)/>
         }
-    </Group>
+    </Pressable>
 
     // A circular shadow seen at a shallow angle. Higher means wider and softer.
-    <Group x={50% + (self.pose.x)px} anchor_x=50% y={50% + (205 - 60 * self.pose.contact - 25 * self.pose.hover)px} anchor=50% width=240px height=240px
+    <Group x=50% y={50% + 180px} anchor=50% width=240px height=240px
         scale_y=22% z=-280px _raycastable=false>
         <Ellipse x=50% y=50% width=100% height=100% _raycastable=false
-            scale={(130 - 30 * self.pose.hover - 37 * self.pose.contact + 7 * self.lift * self.pose.hover)%}
+            scale={(100 + 7 * self.lift)%}
             fill={
-                opacity: {(self.pose.shadow * (15 + 25 * self.pose.hover + 58 * self.pose.contact - 10 * self.lift * self.pose.hover))%}
+                opacity: {(40 - 10 * self.lift)%}
                 paint: @gradient {
                     radial: { start: [50%, 50%], end: [50%, 50%], radius: 120 }
                     0%: {self.dark_mode ? BLACK : rgb(56, 42, 24)}
@@ -79,15 +55,13 @@
     @mount: mount
     @tick: tick
     #stage {
-        // Track the moving artwork, not the extra headroom reserved for the entrance.
         x: 50%  y: 50%  width: 400px  height: 400px
         scale: {(100 * self.stage_scale)%}
         layout_role: LayoutRole::Breakout
     }
     #counter {
-        x: {50% + (self.pose.x)px}  y: {50% + (self.pose.y - 8 * self.lift * self.pose.hover)px}  anchor: 50%
-        width: {(self.pose.width)px}  height: {(self.pose.height)px}
-        scale: {self.entrance >= 1 ? 0% : (100 * self.pulse)%}
+        x: 50%  y: {50% - (30 + 8 * self.lift)px}  anchor: 50%
+        width: 210px  height: 210px
     }
     #cube {
         // The resting face sits just above the UI plane, beneath a host pointer light.
@@ -99,7 +73,7 @@
     }
     // Hang the tag from the back, outside the face clip so the cord can swing free.
     #tag {
-        x: 50%  y: 50%  z: {(-0.5 * self.pose.depth - 1)px}  rotate_y: 180deg
+        x: 50%  y: 50%  z: -106px  rotate_y: 180deg
         opacity: {self.pose.visible[1]}
         swing: {self.pose.swing}  pitch: {self.pose.tag_pitch}
     }

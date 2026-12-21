@@ -93,20 +93,6 @@ impl ShopBell {
     }
 }
 
-#[pax]
-#[file("feature_gallery/pocket_guide.pax")]
-pub struct PocketGuide {
-    pub light_mode: Property<bool>,
-    pub spread: Property<f64>,
-    pub edition: Property<String>,
-}
-
-impl PocketGuide {
-    pub fn mount(&mut self, _: &NodeContext) {
-        self.edition.set(concat!("v", env!("CARGO_PKG_VERSION")).into());
-    }
-}
-
 struct HarborTide(LocalProperty<f64>);
 impl Store for HarborTide {}
 
@@ -335,13 +321,6 @@ pub struct PocketWatch {
 pub struct DepartureBoard {
     pub light_mode: Property<bool>,
     pub phase: Property<f64>,
-}
-
-#[pax]
-#[file("feature_gallery/reader_study.pax")]
-pub struct ReaderStudy {
-    pub light_mode: Property<bool>,
-    pub travel: Property<f64>,
 }
 
 #[pax]

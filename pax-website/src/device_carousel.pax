@@ -1,18 +1,22 @@
 // Keep the moving devices on their own surface. CPU and reduced motion
 // show one linked poster at a time, stepped with the arrow buttons.
 <Scroller width=100% height=100% scroll_width=100% scroll_height=100% @viewport_proximity_change=self.visibility>
-    <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
-        width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
-        url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
+    if !self.compact {
+        <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
+            width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
+            url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
+    }
     if self.active {
         if !self.animate {
             <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
             <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
         }
-        <NativeImage class=["fade", "wing"] x=0% width={self.compact ? 7% : 30%}
-            url={self.compact ? (self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg")
-                : (self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg")}/>
-        <NativeImage class=["fade", "wing"] x=100% scale_x=-100% anchor_x=0%/>
+        if !self.compact {
+            <NativeImage class=["fade", "wing"] x=0% width=30%
+                url={self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg"}/>
+            <NativeImage class=["fade", "wing"] x=100% width=8.5% scale_x=-100% anchor_x=0%
+                url={self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}/>
+        }
         <LightFrame width=100% height=100%>
             <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
                 route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
@@ -54,9 +58,7 @@
         fit: ImageFit::Stretch
     }
     .wing {
-        width: {self.compact ? 7% : 8.5%}
         height: 100%
-        url: {self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}
     }
     .device {
         width: 100% height: 100%

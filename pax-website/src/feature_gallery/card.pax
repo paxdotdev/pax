@@ -1,5 +1,4 @@
-<Group width=100% height=100%
-    @mouse_over=self.pause_marquee_for_mouse @mouse_out=self.resume_marquee_for_mouse>
+<Group width=100% height=100%>
     ///@reader.ignore
     if !self.editable_art {
         <Link width=100% height=190px z={@gpu ? (self.art_hit_z)px : 0px} url={self.docs_url} target=Target::New/>
@@ -25,6 +24,9 @@
 </Group>
 
 @settings {
+    // Include the artwork projected through the slot in the card's hover region.
+    @mouse_over: pause_marquee_for_mouse
+    @mouse_out: resume_marquee_for_mouse
     .feature_card_surface {
         fill: {paint: {SiteTheme::surface(self.light_mode)}, opacity: 80%, material: {Material::unlit()}}
         stroke: Stroke {

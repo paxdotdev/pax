@@ -1,12 +1,21 @@
-use crate::{copy_fade, Acrostic, HeroSection, SiteTheme};
+use crate::{
+    copy_fade::ReadingArea, heart_seal::HeartSeal, letter_card::LetterCard,
+    site_theme::ReducedMotion, Acrostic, SiteTheme,
+};
 use pax_kit::*;
 
 #[pax]
+#[file("envelope_pocket.pax")]
+pub struct EnvelopePocket {
+    pub light_mode: Property<bool>,
+}
+
+#[pax]
+#[has_helpers]
 #[file("open_source_section.pax")]
 pub struct OpenSourceSection {
     pub light_mode: Property<bool>,
     pub content_height: Property<f64>,
-    pub compact: Property<bool>,
     pub panel_height: Property<f64>,
     pub columns: Property<usize>,
     pub artwork_width: Property<f64>,
@@ -14,35 +23,118 @@ pub struct OpenSourceSection {
     pub artwork_scale_y: Property<f64>,
     pub artwork_height: Property<f64>,
     pub panel_width: Property<f64>,
-    pub copy_target: Property<f64>,
-    pub copy_playhead: Property<f64>,
-    pub lift_backing: Property<f64>,
-    pub lift_heading: Property<f64>,
-    pub lift_intro: Property<f64>,
-    pub lift_mission: Property<f64>,
-    pub lift_link: Property<f64>,
-    pub _height_bound: Property<bool>,
+    pub pocket_height: Property<f64>,
+    pub gpu: Property<bool>,
+    pub reading: Property<bool>,
+    pub playhead: Property<f64>,
+    pub flap: Property<f64>,
+    pub lift: Property<f64>,
+    pub drop: Property<f64>,
+    pub seal: Property<f64>,
+    pub ink: Property<f64>,
+    pub envelope: Property<f64>,
+}
+
+#[helpers]
+impl OpenSourceSection {
+    // The mask and inner flap use projected height. Recover the hinge angle
+    // so the wax keeps its depth as the outer face turns edge-on.
+    pub fn hinge_degrees(flap: f64) -> f64 {
+        (flap / 100.).clamp(-1., 1.).acos().to_degrees()
+    }
+}
+
+// The card rises 34% of the pocket height while the envelope drops 68%.
+// Reserve the moving silhouette and keep the script below View Source.
+fn stationery_height(pocket: f64) -> f64 {
+    (2.36 * pocket).max(1.68 * pocket + 126.)
 }
 
 impl OpenSourceSection {
-    pub fn copy_visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        self.copy_target.set_if_neq(copy_fade::target(ctx, event));
+    pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        let sample = event.current;
+        self.reading.set_if_neq(
+            sample.is_in_viewport()
+                && ReadingArea::from_context(ctx).engaged(
+                    sample.bounds.y0,
+                    sample.bounds.height(),
+                    self.reading.get(),
+                ),
+        );
     }
 
     pub fn mount(&mut self, ctx: &NodeContext) {
-        copy_fade::bind(ctx, &self.copy_target, &self.copy_playhead);
-        crate::section_layout::bind_compact(ctx, &self.compact, 760.0);
+        let reduced = ctx
+            .with_store(|motion: &mut ReducedMotion| motion.0.clone())
+            .unwrap_or_else(|_| LocalProperty::new(false));
+        let gpu = self.gpu.local();
+        let reading = self.reading.local();
+        let playhead = self.playhead.local();
+        let ink = self.ink.local();
+        let deps = [gpu.untyped(), reduced.untyped(), reading.untyped()];
+        let animate = move || {
+            playhead.cancel_transitions();
+            ink.cancel_transitions();
+            if !gpu.get() || reduced.get() {
+                playhead.set_if_neq(1000.);
+                ink.set_if_neq(1.);
+                return;
+            }
+            let t = playhead.get();
+            if reading.get() {
+                // Only erase the ink when the flap completely covers the card.
+                // Otherwise a reversal can blank a line that is still visible.
+                if t <= 70. {
+                    ink.set(0.);
+                }
+                if t < 390. && ink.get() == 0. {
+                    ink.ease_to(
+                        0.,
+                        Duration::Milliseconds((390. - t).into()),
+                        EasingCurve::Linear,
+                    );
+                }
+                if ink.get() < 1. {
+                    ink.ease_to_later(
+                        1.,
+                        Duration::Milliseconds((1500. * (1. - ink.get())).into()),
+                        EasingCurve::Linear,
+                    );
+                }
+                playhead.ease_to(
+                    1000.,
+                    Duration::Milliseconds((1000. - t).max(1.).into()),
+                    EasingCurve::Linear,
+                );
+            } else {
+                // Leave the ink on the card as it slips back inside.
+                playhead.ease_to(
+                    0.,
+                    Duration::Milliseconds((t * 0.78).max(1.).into()),
+                    EasingCurve::Linear,
+                );
+            }
+        };
+        animate();
+        ctx.subscribe(&deps, animate);
         let bounds = ctx.bounds_self.clone();
-        let nav_width = ctx.with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
+        let nav_width = ctx
+            .with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
             .unwrap_or_else(|_| LocalProperty::new(0.0));
         // Fit against the viewport, never the height we publish to the parent.
         let viewport = ctx.viewport.clone();
         let panel_height = self.panel_height.local();
-        let deps = [bounds.untyped(), nav_width.untyped(), viewport.untyped(), panel_height.untyped()];
+        let deps = [
+            bounds.untyped(),
+            nav_width.untyped(),
+            viewport.untyped(),
+            panel_height.untyped(),
+        ];
         let content_height = self.content_height.local();
         let art_scale_y = self.artwork_scale_y.local();
         let columns = self.columns.local();
         let panel_width = self.panel_width.local();
+        let pocket_height = self.pocket_height.local();
         let art_width = self.artwork_width.local();
         let art_scale_x = self.artwork_scale_x.local();
         let art_height = self.artwork_height.local();
@@ -51,9 +143,15 @@ impl OpenSourceSection {
             let (count, width, panel) = mission_layout(section, nav_width.get());
             columns.set_if_neq(count);
             art_width.set_if_neq(width);
-            art_scale_x.set_if_neq(if width > 0.0 { 100.0 * section.0 / width } else { 100.0 });
+            art_scale_x.set_if_neq(if width > 0.0 {
+                100.0 * section.0 / width
+            } else {
+                100.0
+            });
             let height = Acrostic::height(width, count);
-            let (scale_y, extent) = mission_height(height, panel_height.get());
+            let pocket = panel_height.get() + 12.;
+            pocket_height.set_if_neq(pocket);
+            let (scale_y, extent) = mission_height(height, stationery_height(pocket));
             art_height.set_if_neq(height);
             art_scale_y.set_if_neq(scale_y);
             content_height.set_if_neq(extent);
@@ -61,17 +159,6 @@ impl OpenSourceSection {
         };
         update();
         ctx.subscribe(&deps, update);
-    }
-
-    pub fn on_pre_render(&mut self, ctx: &NodeContext) {
-        if !self._height_bound.get() {
-            self._height_bound.set(crate::section_layout::bind_height_with_padding(
-                ctx,
-                "open_source_content",
-                &self.panel_height,
-                &Property::new(0.),
-            ));
-        }
     }
 }
 
@@ -88,9 +175,8 @@ fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f
     let field = width.max(0.0);
     let (columns, art) = Acrostic::fit_four_rows(field, height);
     let clear_sides = field * (1.0 - 2.0 / columns as f64);
-    // A single-line heading plus its insets sets the measure, not the
-    // number of acrostic cells behind it.
-    let minimum = (field - 32.0).clamp(0.0, 300.0);
+    // At phone widths reserve a gutter without squeezing the script.
+    let minimum = (field - 40.).clamp(0., 390.);
     let panel = clear_sides.clamp(minimum, 640.0);
     // The source drawer can leave the artwork narrower than the site's nav.
     (columns, art, panel.max(nav_width).min(field))
@@ -99,6 +185,15 @@ fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letter_has_room_to_clear_the_envelope_and_source_tab() {
+        for pocket in [180., 222., 294.] {
+            let half = stationery_height(pocket) / 2.;
+            assert!(half - 0.84 * pocket >= 63.);
+            assert!(half >= 1.18 * pocket);
+        }
+    }
 
     #[test]
     fn vertical_margins_match_the_gutter_even_with_tall_copy() {
@@ -119,7 +214,7 @@ mod tests {
         assert!((Acrostic::height(art, cols) - 900.).abs() < 1e-8);
         assert!(panel >= 300. && panel <= 1440. - 2. * 1440. / cols as f64);
         let (cols, art, panel) = mission_layout((390., 844.), 216.);
-        assert_eq!((cols, art, panel), (3, 390., 300.));
+        assert_eq!((cols, art, panel), (3, 390., 350.));
         assert_eq!(Acrostic::height(art, cols), 455.);
         let (cols, art, _) = mission_layout((1920., 500.), 542.);
         assert_eq!(cols, 12);

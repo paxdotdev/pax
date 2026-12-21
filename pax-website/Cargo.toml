@@ -20,8 +20,8 @@ title = "Pax — Build user interfaces"
 favicon = "assets/branding/pax-favicon.ico"
 site_name = "Pax"
 site_url = "https://pax.dev"
-social_image = "assets/branding/pax-logo.png"
-social_image_alt = "Pax logo"
+social_image = "assets/branding/pax-share.png"
+social_image_alt = "Pax — A declarative UI language for Rust"
 
 [package.metadata.pax.web.loader_prep_by_route]
 "/" = { before_exit_ms = 1280, after_exit_ms = 0 }

@@ -105,6 +105,7 @@
     @mouse_move: move_pointer_light
     @touch_start: touch_pointer_light
     @touch_move: drag_pointer_light
+    @tap: tap_pointer
 
     .pointer_light {
         x: {self.pointer_light_active ? (self.pointer_light_x)px : 65%}

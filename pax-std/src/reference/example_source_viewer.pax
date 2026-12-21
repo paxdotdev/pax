@@ -57,7 +57,7 @@
     .viewer_code {
         style: {
             font: Font::Web("JetBrains Mono", "assets/pax-example-host-fonts/JetBrainsMono.ttf", FontStyle::Normal, FontWeight::Normal)
-            font_size: 13px
+            font_size: 14px
             fill: {ExampleSourceViewer::source_foreground(self.source_light_mode)}
             align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left

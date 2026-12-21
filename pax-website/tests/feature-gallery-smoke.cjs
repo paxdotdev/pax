@@ -125,6 +125,40 @@ test('horizontal input owns the gallery gutter through momentum', async () => {
     } finally { await browser.close(); }
 });
 
+test('coalesced swipes have cards in place before scroll feedback', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 1440, height: 900}, reducedMotion: 'reduce'});
+        await page.goto(process.env.PAX_SITE_URL);
+        const rail = await enterGallery(page);
+        // Wait for the last authored card, not just the first painted tile.
+        await text(page, /^Custom Cursors$/).waitFor({state: 'attached'});
+        const samples = await rail.evaluate(e => {
+            const labels = [...e.querySelectorAll('.native-leaf')]
+                .filter(el => / DOCS\s*→$/.test(el.textContent.trim()));
+            const start = e.scrollLeft;
+            const viewport = e.getBoundingClientRect();
+            // A native swipe can move several screens before Pax receives
+            // the next scroll event. Sample synchronously, without yielding.
+            const samples = [];
+            for (const dx of [-1250, -2500, -3750, 0, 1250, 2500, 3750, 0]) {
+                e.scrollLeft = start + dx;
+                const visible = labels.filter(el => {
+                    const box = el.getBoundingClientRect();
+                    const center = box.x + box.width / 2;
+                    return center >= viewport.left && center < viewport.right;
+                });
+                samples.push([dx, e.scrollLeft - start, visible.length]);
+            }
+            return samples;
+        });
+        for (const [dx, actual, cards] of samples) {
+            assert.equal(actual, dx);
+            assert(cards >= 3, `only ${cards} card centers at ${dx}px before scroll feedback`);
+        }
+    } finally { await browser.close(); }
+});
+
 test('gallery wheel travel survives both runway edges and immediate reversals', async () => {
     const browser = await chromium.launch({channel: 'chrome'});
     try {
@@ -252,22 +286,22 @@ async function checkKeyReturns(page, clip, reduced) {
 }
 
 const scenes = [
-    ['Component stores', null, 'components-composition.html#provide-and-borrow-a-store'],
     ['Perspective and animatable cameras', null, '2d-and-3d.html#controlling-the-root-camera'],
+    ['3D-transformed forms', null, '2d-and-3d.html#add-depth-to-a-flat-interface'],
+    ['Mesh gradients', /^Fill\s*\/\s*(mesh|linear) gradient/, 'drawing-styling.html#mesh-gradients'],
+    ['Enter & Exit Transitions', /^Cuckoo\s*\//, 'animation-motion.html#in-transitions'],
+    ['Tap and click events', null, 'event-handling-rust.html#events-and-coordinates'],
+    ['Component stores', null, 'components-composition.html#provide-and-borrow-a-store'],
+    ['Keyframe easing', null, 'animation-motion.html#easing'],
     ['Transform origins', null, 'layout-responsiveness.html#transforms-and-origins'],
     ['Image fitting', null, 'text-fonts-images.html#fit-an-image-into-its-bounds'],
-    ['Keyframe easing', null, 'animation-motion.html#easing'],
     ['Keyed lists', /^List order\s*\//, 'components-composition.html#keyed-lists'],
     ['Component slots', /^Projection\s*\/\s*slot\(/, 'components-composition.html#slots'],
     ['3D router transitions', /^Location\s*\/(arrivals|departures)$/, 'routing.html#cuboid-route-transitions'],
-    ['Mesh gradients', /^Fill\s*\/\s*(mesh|linear) gradient/, 'drawing-styling.html#mesh-gradients'],
-    ['3D-transformed forms', null, '2d-and-3d.html#add-depth-to-a-flat-interface'],
     ['Fixed overlays and component transfers', /^Transfer\s*\/\s*state preserved$/, 'compositing-effects.html#fixed-overlays'],
     ['Async execution', /^Request [12]\s*\//, 'application-lifecycle-async.html#load-retry-replace-and-cancel-a-request'],
-    ['Reader and crawler text', /^Build time\s*\//, 'accessibility.html#reading-static-web-content'],
     ['Template Hot Reload', /^Pinball\s*\//, 'getting-started.html#hot-reloading'],
     ['Vector Materials', /^Assay tray\s*\//, 'api/pax-runtime-api/drawing.html#material'],
-    ['Enter & Exit Transitions', /^Cuckoo\s*\//, 'animation-motion.html#in-transitions'],
     ['Animated Reflow', /^Shelf\s*\//, 'animation-motion.html#container-owned-motion'],
     ['Dynamic Classes', /^Plate\s*\//, 'template-language.html#ids-and-classes'],
     ['Content Autosizing', /^Deli ticket\s*\//, 'layout-responsiveness.html#autosize'],
@@ -285,8 +319,6 @@ const scenes = [
     ['Reactive Image Sources', null, 'text-fonts-images.html#image-sources'],
     ['History-Aware Links', null, 'routing.html#routes-and-history'],
     ['Subscriptions & Effects', null, 'state-properties.html#subscriptions-and-effects'],
-    ['Local Docs & Examples', null, 'developer-workflow.html#read-docs-and-example-source-locally'],
-    ['Project Metadata', null, 'targets-build-deploy.html#project-metadata'],
 ];
 
 // Measure from the card title: the media frame's center is 136px above it,
@@ -296,6 +328,39 @@ function artClip(heading) {
     return {x: Math.round(heading.x + heading.width / 2 - 120 * scale),
         y: Math.round(heading.y - 136 - 64 * scale),
         width: Math.round(240 * scale), height: Math.round(120 * scale)};
+}
+
+async function checkSeal(page, rail, context) {
+    const postmark = n => text(page, new RegExp('^PAX POST / ' + n + '$'));
+    // Target the scaled envelope itself, using the postmark as a registration mark.
+    const mark = await postmark(0).boundingBox();
+    const x = Math.round(mark.x), y = Math.round(mark.y + mark.width * 0.58);
+    const checkWax = at => waitForWash(page, {x: at - 14, y: y - 14, width: 28, height: 28},
+        ({lit, pixels}) => lit < pixels * 0.6, 'the dark wax covers the pressed spot at ' + at + ', ' + y);
+    await page.mouse.click(x, y);
+    await postmark(1).waitFor({timeout: 3000});
+    await checkWax(x);
+
+    if (page.viewportSize().width === 390) {
+        const right = Math.round(mark.x + mark.width);
+        await page.touchscreen.tap(right, y);
+        await postmark(2).waitFor({timeout: 3000});
+        await checkWax(right);
+        const before = await rail.evaluate(e => e.scrollLeft);
+        const cdp = await context.newCDPSession(page);
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x: right, y}]});
+        for (let dx = 15; dx <= 90; dx += 15) {
+            await cdp.send('Input.dispatchTouchEvent', {type: 'touchMove', touchPoints: [{x: right - dx, y}]});
+            await page.waitForTimeout(25);
+        }
+        await page.waitForTimeout(150);
+        await cdp.send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+        await page.waitForFunction(([el, start]) => el.scrollLeft > start + 25, [rail, before], {timeout: 2500});
+        await showCard(page, rail, 'Tap and click events');
+        assert(await postmark(2).isVisible(), 'swiping the envelope scrolls without stamping');
+        await cdp.detach();
+    }
+    assert.equal(context.pages().length, 1, 'the envelope is independent of the docs link');
 }
 
 async function artworkPixels([first, second]) {
@@ -340,7 +405,7 @@ for (const [width, renderer, theme, motion] of [
     test(`carousel illustrations and editable tag: ${renderer}, ${theme}, ${motion}, ${width}px`, async () => {
         const browser = await chromium.launch({channel: 'chrome'});
         try {
-            const context = await browser.newContext({viewport: {width, height: 840}, reducedMotion: motion});
+            const context = await browser.newContext({viewport: {width, height: 840}, reducedMotion: motion, hasTouch: width === 390});
             const page = await context.newPage();
             if (theme === 'light') await page.addInitScript(() => localStorage.setItem('pax-site-theme', 'light'));
             const errors = [];
@@ -373,7 +438,10 @@ for (const [width, renderer, theme, motion] of [
             for (const [title, retiredCaption, docs] of scenes) {
                 await showCard(page, rail, title);
                 // Hover the newly centered card to hold the rail while its illustration runs.
-                await page.mouse.move(width / 2, 480);
+                const stamp = title === 'Tap and click events';
+                // The interactive seal lives in the projected slot, above the docs link.
+                const hoverY = stamp ? (await text(page, /^PAX POST \/ 0$/).boundingBox()).y + 60 : 480;
+                await page.mouse.move(width / 2, hoverY);
                 await page.waitForTimeout(300);
                 // The page also has a text measurement surface. Check the rendered label.
                 const description = page.locator('.native-leaf').getByText(summaries[title], {exact: true}).first();
@@ -385,7 +453,7 @@ for (const [width, renderer, theme, motion] of [
                 assert(body.y >= box.y + box.height + 8, title + ': title and description have room to wrap');
                 const railBottom = await rail.evaluate(e => e.getBoundingClientRect().bottom);
                 assert(body.y + body.height <= railBottom - 85, title + ': description clears the documentation link');
-                const editable = title === '3D-transformed forms';
+                const editable = stamp || title === '3D-transformed forms';
                 const clip = artClip(box);
                 if (title === 'Subscriptions & Effects') {
                     await page.waitForFunction(({x, y, width, height}) =>
@@ -409,7 +477,21 @@ for (const [width, renderer, theme, motion] of [
                     assert(lit >= 40 * scale * scale, 'an illuminated lunar plate is visible inside the aperture');
                 }
                 const capture = () => page.screenshot({clip});
-                const first = await capture();
+                const hoverStart = stamp && await rail.evaluate(e => e.scrollLeft);
+                let first = await capture();
+                if (motion === 'reduce') {
+                    // A newly visible plate can still be mounting details like the footlights.
+                    // Wait for a painted, stable baseline before the 600ms comparison.
+                    const deadline = Date.now() + 3000;
+                    do {
+                        await page.waitForTimeout(150);
+                        const next = await capture();
+                        const {moved, range} = await page.evaluate(artworkPixels,
+                            [next.toString('base64'), first.toString('base64')]);
+                        first = next;
+                        if (range > 85 && moved < 10) break;
+                    } while (Date.now() < deadline);
+                }
                 if (process.env.PAX_GALLERY_PROOFS) {
                     // Capture the full media frame, excluding neighboring cards.
                     await page.screenshot({clip: {x: Math.round(box.x - 12), y: Math.round(box.y - 227),
@@ -417,20 +499,26 @@ for (const [width, renderer, theme, motion] of [
                         path: require('node:path').join(process.env.PAX_GALLERY_PROOFS, theme + '-' + title + '.png')});
                 }
                 let result;
-                // Allow a short endpoint hold without mistaking it for a frozen plate.
-                for (let i = 0; i < (motion === 'reduce' ? 1 : 4); i++) {
+                // Scoped Lighting switches trays every 3.2s. Observe a full hold
+                // before calling it frozen, even if the first shot just missed a switch.
+                const samples = motion === 'reduce' || stamp ? 1 : title === 'Scoped Lighting' ? 7 : 4;
+                for (let i = 0; i < samples; i++) {
                     await page.waitForTimeout(600);
                     result = await page.evaluate(artworkPixels,
                         [first.toString('base64'), (await capture()).toString('base64')]);
                     if (result.moved > 55) break;
                 }
+                if (stamp) assert.equal(await rail.evaluate(e => e.scrollLeft), hoverStart,
+                    'holding the pointer over the envelope pauses the rail');
                 assert(result.colored < result.pixels * 0.006 && result.range > 85,
                     title + ' should have neutral ink and visible contrast: ' + JSON.stringify(result));
-                assert(motion === 'reduce' ? result.moved < 10 : result.moved > 55,
+                assert(motion === 'reduce' || stamp ? result.moved < 10 : result.moved > 55,
                     title + ' ' + motion + ': ' + JSON.stringify(result));
                 if (title === 'Keyframe easing') await checkKeyReturns(page, clip, motion === 'reduce');
                 let docPoint = {x: clip.x + clip.width / 2, y: clip.y + clip.height / 2};
-                if (editable) {
+                if (stamp) {
+                    await checkSeal(page, rail, context);
+                } else if (editable) {
                     assert.equal(await text(page, /^Baggage claim\s*\//i).count(), 0);
                     assert(await text(page, /^PASSENGER \/ 01$/).isVisible());
                     const input = page.getByPlaceholder('Passenger name', {exact: true});
@@ -443,7 +531,9 @@ for (const [width, renderer, theme, motion] of [
                     await page.waitForTimeout(700);
                     assert.equal(await input.inputValue(), 'Miso Jr.');
                     assert.equal(context.pages().length, 1, 'editing does not open docs');
-                    const footerLabel = text(page, /^SPATIAL TRANSFORMS DOCS\s*→$/);
+                }
+                if (editable) {
+                    const footerLabel = text(page, stamp ? /^INPUT EVENTS DOCS\s*→$/ : /^SPATIAL TRANSFORMS DOCS\s*→$/);
                     let footer = await footerLabel.boundingBox();
                     const bottom = page.viewportSize().height - 24;
                     for (let i = 0; i < 3 && footer.y + footer.height > bottom; i++) {
@@ -453,7 +543,7 @@ for (const [width, renderer, theme, motion] of [
                         await page.waitForTimeout(200);
                         footer = await footerLabel.boundingBox();
                     }
-                    assert(footer.y + footer.height <= bottom, 'the tag documentation link is in the viewport');
+                    assert(footer.y + footer.height <= bottom, title + ': documentation link is in the viewport');
                     docPoint = {x: footer.x + 30, y: footer.y + footer.height / 2};
                 }
                 const [doc] = await Promise.all([context.waitForEvent('page', {timeout: 7000}).catch(() => {
@@ -474,8 +564,12 @@ for (const [width, renderer, theme, motion] of [
                 await waitForWash(page, {x: width / 4, y: 530, width: width / 2, height: 24},
                     ({colored, pixels}) => colored > pixels * 0.7, 'the last wash reaches the lower edge of the gallery');
             }
-            assert.match(catalog.documents['/'], /<h3>Reader and crawler text<\/h3>/);
+            assert.match(catalog.documents['/'], /<h3>Tap and click events<\/h3>/);
             assert.doesNotMatch(catalog.documents['/'], /Painterly rendering|Static HTML extraction/);
+            for (const retired of ['Relative Property Values', 'Multi-Axis Properties', 'Reader and crawler text',
+                'Screenshot Sequences', 'Pax Formatter', 'Local Docs & Examples', 'Project Metadata', 'Scroll Snapping']) {
+                assert(!Object.hasOwn(summaries, retired), retired + ' is no longer in the gallery');
+            }
             assert.match(catalog.documents['/print-room'], /<h1>After Hours<\/h1>/);
             assert.match(catalog.documents['/print-room'], /<a href="\/gallery\/ticket.txt"/);
             assert.deepEqual(errors, []);

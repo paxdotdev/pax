@@ -34,7 +34,7 @@ reviewing the version, source, digest, and compatibility together.
 
 ### Shared Pax header
 
-The navigation's single source is `pax-website/src/site_header.{rs,pax}`.
+The Pax navigation component lives in `pax-website/src/site_header.{rs,pax}`.
 The website's `SiteShell` composes it alongside the homepage logo-transfer
 destination. `pax-website-blog/header` is only a runnable host with a local Cargo path
 dependency on `pax-website`; it does not contain another header implementation.
@@ -86,6 +86,13 @@ The blog's ordinary HTML remains readable and scrollable throughout startup.
 Published top-level blog documents use the [website analytics tag](../pax-website/README.md#website-and-blog-analytics). Drafts, local previews, and the embedded header run without it.
 The website’s staging publisher leaves the `/blog/` prefix untouched and checks
 that its index, header script, and Wasm are still served after invalidation.
+At 759px and below, the 232 × 48px island uses a native HTML disclosure.
+Its menu opens below the clipped Pax mount and works without JavaScript.
+Escape returns focus to the toggle, and clicking or tabbing outside dismisses it
+when JS is available. The two HTML layouts share `templates/partials/pax-links.html`.
+Keep those destinations and the compact breakpoint in sync with the website.
+
+Pax loads on the first desktop layout and stays mounted across resizes.
 The mount uses `init_web` without page-scroll/history ownership and handles
 `pax-navigate` as document navigation. The HTML header is the startup/error
 fallback and remains the keyboard/screen-reader navigation after enhancement;
