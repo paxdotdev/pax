@@ -1,12 +1,12 @@
 [package]
 name = "contextual-components"
-version = "0.39.3"
+version = "0.39.4"
 edition = "2021"
 default-run = "run"
 
 [dependencies]
-pax-engine = { version = "0.39.3",  path = ".pax/pkg/pax-engine" }
-pax-std = { version = "0.39.3",  path = ".pax/pkg/pax-std" }
+pax-engine = { version = "0.39.4",  path = ".pax/pkg/pax-engine" }
+pax-std = { version = "0.39.4",  path = ".pax/pkg/pax-std" }
 
 [[bin]]
 name = "run"

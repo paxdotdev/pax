@@ -1,7 +1,7 @@
 [package]
 publish = false
 name = "native-font-sources"
-version = "0.39.3"
+version = "0.39.4"
 edition = "2021"
 default-run = "native-font-sources"
 
@@ -13,7 +13,7 @@ family = "Source Sans 3"
 url = "https://fonts.googleapis.com/css2?family=Source+Sans+3:ital,wght@0,300;1,700&display=swap"
 
 [dependencies]
-pax-kit = { path = "../../../pax-kit", version = "0.39.3" }
+pax-kit = { path = "../../../pax-kit", version = "0.39.4" }
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -1,6 +1,6 @@
 [package]
 name = "pax-film"
-version = "0.39.3"
+version = "0.39.4"
 edition = "2021"
 publish = false
 
@@ -18,12 +18,12 @@ default = ["designtime"]
 designtime = ["pax-kit/designtime"]
 
 [dependencies]
-pax-film-art = { path = "art", version = "0.39.3"}
-calculator = { path = "../examples/calculator", default-features = false, version = "0.39.3"}
+pax-film-art = { path = "art", version = "0.39.4"}
+calculator = { path = "../examples/calculator", default-features = false, version = "0.39.4"}
 kurbo = "0.11.1"
-led-oscilloscope = { path = "../examples/led-oscilloscope", default-features = false, version = "0.39.3"}
-paxflix = { path = "../examples/paxflix", default-features = false, version = "0.39.3"}
-pax-kit = { path = "../pax-kit", features = ["shaders", "3d"], version = "0.39.3"}
+led-oscilloscope = { path = "../examples/led-oscilloscope", default-features = false, version = "0.39.4"}
+paxflix = { path = "../examples/paxflix", default-features = false, version = "0.39.4"}
+pax-kit = { path = "../pax-kit", features = ["shaders", "3d"], version = "0.39.4"}
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Document", "Element", "Location", "UrlSearchParams", "Window"] }

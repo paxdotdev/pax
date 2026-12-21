@@ -1,6 +1,6 @@
 [package]
 name = "pax-cli"
-version = "0.39.3"
+version = "0.39.4"
 authors = ["Zack Brown <zack@pax.dev>"]
 edition = "2021"
 license = "MIT OR Apache-2.0"
@@ -24,12 +24,12 @@ color-eyre = "0.6.2"
 colored = "2.0.0"
 ctrlc = { version = "3.4.4", features = ["termination"] }
 nix = "0.20.2"
-pax-compiler = {path = "../pax-compiler", version = "0.39.3"}
-pax-docs = {path = "../pax-docs", version = "0.39.3"}
-pax-language = {path = "../pax-language", version = "0.39.3"}
-pax-language-server = {path = "../pax-language-server", version = "0.39.3"}
-pax-manifest = {path = "../pax-manifest", version = "0.39.3", features=["json"]}
-pax-message = {path = "../pax-message", version = "0.39.3"}
+pax-compiler = {path = "../pax-compiler", version = "0.39.4"}
+pax-docs = {path = "../pax-docs", version = "0.39.4"}
+pax-language = {path = "../pax-language", version = "0.39.4"}
+pax-language-server = {path = "../pax-language-server", version = "0.39.4"}
+pax-manifest = {path = "../pax-manifest", version = "0.39.4", features=["json"]}
+pax-message = {path = "../pax-message", version = "0.39.4"}
 reqwest = { version = "0.11.18", features = ["blocking", "json"] }
 rustc_version = "0.4.0"
 semver = "1.0"
@@ -45,7 +45,7 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_
 tempfile = "3.9.0"
 
 [target.'cfg(any(target_os = "macos", target_os = "linux", windows))'.dependencies]
-pax-process-host = {path = "../pax-process-host", version = "0.39.3"}
+pax-process-host = {path = "../pax-process-host", version = "0.39.4"}
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSWorkspace"] }

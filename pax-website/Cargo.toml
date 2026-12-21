@@ -1,6 +1,6 @@
 [package]
 name = "pax-website"
-version = "0.39.3"
+version = "0.39.4"
 edition = "2021"
 default-run = "run"
 description = "The Pax declarative UI language and Rust GUI framework website"
@@ -35,17 +35,17 @@ standalone = ["app", "pax-kit/host"]
 
 [dependencies]
 kurbo = { version = "0.11.1", optional = true }
-circuit-board = { path = "../examples/fixtures/circuit-board", default-features = false, optional = true, version = "0.39.3"}
-pax-film-art = { path = "../pax-film/art", optional = true, version = "0.39.3"}
-glass-bricks = { version = "0.39.3", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }
+circuit-board = { path = "../examples/fixtures/circuit-board", default-features = false, optional = true, version = "0.39.4"}
+pax-film-art = { path = "../pax-film/art", optional = true, version = "0.39.4"}
+glass-bricks = { version = "0.39.4", path = "../examples/fixtures/glass-bricks", default-features = false, optional = true }
 rand = { version = "0.8", optional = true }
-increment-cube = { version = "0.39.3", path = "../examples/increment-cube", default-features = false, optional = true }
-living-quilt = { version = "0.39.3", path = "../examples/living-quilt", default-features = false, optional = true }
-led-oscilloscope = { version = "0.39.3", path = "../examples/led-oscilloscope", default-features = false, optional = true }
-pax-kit = { version = "0.39.3", path = "../pax-kit" }
-calculator = { version = "0.39.3", path = "../examples/calculator", default-features = false, optional = true }
-paxflix = { version = "0.39.3", path = "../examples/paxflix", default-features = false, optional = true }
-watercolor = { version = "0.39.3", path = "../examples/fixtures/watercolor", default-features = false, optional = true }
+increment-cube = { version = "0.39.4", path = "../examples/increment-cube", default-features = false, optional = true }
+living-quilt = { version = "0.39.4", path = "../examples/living-quilt", default-features = false, optional = true }
+led-oscilloscope = { version = "0.39.4", path = "../examples/led-oscilloscope", default-features = false, optional = true }
+pax-kit = { version = "0.39.4", path = "../pax-kit" }
+calculator = { version = "0.39.4", path = "../examples/calculator", default-features = false, optional = true }
+paxflix = { version = "0.39.4", path = "../examples/paxflix", default-features = false, optional = true }
+watercolor = { version = "0.39.4", path = "../examples/fixtures/watercolor", default-features = false, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-sys = { version = "0.3", features = ["Window", "Location", "UrlSearchParams", "Storage", "Document", "MediaQueryList", "Element", "EventTarget", "Event"] }

@@ -1,6 +1,6 @@
 [package]
 name = "watercolor"
-version = "0.39.3"
+version = "0.39.4"
 edition = "2021"
 publish = false
 default-run = "watercolor"
@@ -13,7 +13,7 @@ background_color = "#000000"
 
 [dependencies]
 kurbo = "0.11.1"
-pax-kit = { path = "../../../pax-kit", version = "0.39.3", features = ["shaders"] }
+pax-kit = { path = "../../../pax-kit", version = "0.39.4", features = ["shaders"] }
 
 [lib]
 crate-type = ["cdylib", "rlib"]
