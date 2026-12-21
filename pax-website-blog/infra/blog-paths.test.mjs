@@ -6,7 +6,7 @@ const context = vm.createContext({});
 vm.runInContext(readFileSync(new URL('./blog-paths.js',import.meta.url),'utf8'),context);
 test('blog paths resolve without changing query parameters, origin selection, or unrelated paths', () => {
     for (const [input,expected] of [['/blog','/index.html'], ['/blog/','/index.html'],
-        ['/blog/pax-0-39-0','/pax-0-39-0/index.html'], ['/blog/pax-0-39-0/','/pax-0-39-0/index.html'],
+        ['/blog/pax-0-40-0','/pax-0-40-0/index.html'], ['/blog/pax-0-40-0/','/pax-0-40-0/index.html'],
         ['/blog/atom.xml','/atom.xml'], ['/blog/main.css','/main.css'],
         ['/blog/images/a.b/picture.png','/images/a.b/picture.png'], ['/blogger','/blogger'], ['/','/']]) {
         const querystring = {h:{value:'a%20b'},tag:{multiValue:[{value:'one'},{value:'two'}]}};

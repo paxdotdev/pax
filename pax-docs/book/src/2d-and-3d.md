@@ -466,7 +466,9 @@ default, even when declared inside a scrolling or transformed component.
 Use `<Overlay screen_space=true>` for controls that should stay in screen
 coordinates as the camera moves.
 
-### Experimental perspective
+<a id="experimental-perspective"></a>
+
+### Perspective
 
 Give a perspective camera a positive Z position to view content around Z=0.
 The camera looks along its local negative Z axis:
@@ -603,7 +605,7 @@ for the general capture and filtering rules.
 
 ## Platform and renderer limits
 
-Spatial rendering is experimental. Choose the target and renderer deliberately:
+Support for 3D features depends on the target and renderer.
 
 | Capability | Support |
 | --- | --- |

@@ -4,7 +4,7 @@
 
 ## Structs
 ### `Impressionist`
-Experimental painterly filter with deterministic marks anchored to the container.
+Painterly filter with deterministic marks anchored to the container.
 
 Requires WGPU and captures vectors and renderer-backed images. Native descendants
 are unsupported. Source colors update independently of the procedural brush motion.

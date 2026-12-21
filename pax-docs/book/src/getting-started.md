@@ -21,7 +21,7 @@ pax-cli run --target web
 
 Open the local URL printed by the last command. You should see an animated Pax
 logo with a slider and replay controls. The CLI builds and serves the application,
-then reloads `.pax` edits as you save them. The managed project server rebuilds
+then reloads `.pax` edits as you save them. Pax Process Host rebuilds
 active previews after Rust edits. For a direct run, rebuild and restart
 the app, then refresh the browser.
 
@@ -198,6 +198,18 @@ before the command finishes.
 If you already ran the quick-start commands, continue to
 [Project anatomy](#project-anatomy).
 
+### CLI telemetry
+
+The first public command, such as `pax-cli create`, shows a notice and sends
+no telemetry. Later commands send usage data by default, including the command
+name, target, outcome, CLI version, OS and architecture. A random installation
+ID links events over time. The service derives an approximate city, region
+and country from the connection. Events exclude source, paths, command
+arguments and error text.
+
+Check the setting with `pax-cli telemetry status`. Run `pax-cli telemetry off`
+to opt out, or set `PAX_TELEMETRY=off` for the current shell.
+
 ## Create a project
 
 From the directory where you keep your projects, run:
@@ -224,7 +236,10 @@ ready, the terminal prints a local URL beginning with `http://127.0.0.1:`. Open
 that URL in your browser. Use the address from your current run, since the port
 can change between sessions.
 
-On macOS, Linux and Windows, the CLI starts **Pax Process Host** for your user account on the first managed development run. Each project directory gets one server, so separate worktrees can run side by side. Web and native previews of the same project share a server.
+On macOS, Linux and Windows, the CLI starts **Pax Process Host** for your user
+account on the first managed development run. Each project directory gets one
+server, so separate worktrees can run side by side. Web and native previews of
+the same project share a server.
 
 | Command | What happens |
 | --- | --- |
@@ -233,15 +248,18 @@ On macOS, Linux and Windows, the CLI starts **Pax Process Host** for your user a
 | `pax-cli run --fg` | Run directly in this terminal. Ctrl-C ends the run. |
 | `pax-cli stop` | Stop the managed project in the current directory for all clients. Use `--path` to select another project. |
 
-The long flag names are `--background` and `--foreground`. Managed native targets are `linux` on Linux, `windows` on Windows and `macos`, `ios` and `ipados` on macOS. Pax Portal is an optional macOS desktop app for browsing or editing these projects. [Workstation services and managed previews](developer-workflow.md#optimized-development-previews).
+The long flag names are `--background` and `--foreground`. Managed native targets
+are `linux` on Linux, `windows` on Windows and `macos`, `ios` and `ipados` on
+macOS. See [Pax Process Host and managed previews](developer-workflow.md#optimized-development-previews)
+for workstation requirements and how to run several targets together.
 
 Use a browser with WebAssembly SIMD support, such as Safari 16.4 or newer.
 See [web build profiles](developer-workflow.md#web-build-profiles) for the
 scalar build option and custom compiler flags.
 
-Leave the command running while you use the app. To stop the development session,
-press **Ctrl-C** in its terminal. You can start it again with
-`pax-cli run --target web` from the project directory.
+For an attached run, leave the terminal open while you use the app and press
+**Ctrl-C** when finished. For a background run, use `pax-cli stop` from the
+project directory.
 
 ## Run it natively on macOS
 
@@ -258,25 +276,6 @@ separate packaging step, even when Cargo builds optimized artifacts.
 
 Use `--target=ios` or `--target=ipados` for a simulator session; see
 [mobile development](targets-build-deploy.md#ios-and-ipados-development).
-
-### Open the project in Pax Portal
-
-With the Pax Portal desktop app installed on macOS, you can open a native
-preview directly from the directory containing your project's `Cargo.toml`.
-
-```sh
-pax-cli portal
-```
-
-The path defaults to `.`. To open a project elsewhere, pass its directory,
-for example `pax-cli portal "../My Project"`. Portal launches if needed and
-opens the native preview in a project tab. Opening the same directory again
-brings its tab forward. Separate worktrees get separate tabs.
-
-The command prints the runtime session ID when the preview is ready. You can
-close the terminal or use that ID with `pax-cli dev inspect tree --session <ID>`.
-To select a specific local build of the desktop app, set `PAX_PORTAL_APP` to
-the path of its `.app` bundle.
 
 ## Project anatomy
 
@@ -345,7 +344,7 @@ not start a reload server. See [Hot reloading](developer-workflow.md#hot-reloadi
 | `wasm-pack` is not found | Run `cargo install wasm-pack --version 0.15.0`, then check `wasm-pack --version`. |
 | A compiler, linker, or system library is missing | Revisit your [workstation setup](#prepare-your-workstation). On Windows, use the PowerShell session where you loaded the MSVC environment. |
 | The project destination already exists | Choose a new directory name. Keep any existing project files. |
-| The browser cannot connect | Use the URL printed by the run. Check the terminal for an attached run or Portal’s Sessions view for a background run. |
+| The browser cannot connect | Use the URL printed by the run. For a background preview, run `pax-cli dev servers --path .` in the project directory to check the server's current port. |
 
 For more build detail, run `pax-cli run --target=web --verbose`. If compilation
 fails, start with the first reported error. When asking for help, include that

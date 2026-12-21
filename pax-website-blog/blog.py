@@ -19,7 +19,8 @@ GENERATOR = "pax-website-blog/blog.py"
 KNOWN_GENERATORS = (GENERATOR, "pax-blog/blog.py")
 # Explicit deployment closure for SiteHeader. Keep the font license with the
 # bytes; other website assets are not used by this embedded instance.
-HEADER_ASSETS = ("fonts/Manrope.ttf", "fonts/OFL-Manrope.txt", "fonts/README.md", "branding/pax-logo.png")
+HEADER_ASSETS = ("fonts/Manrope.ttf", "fonts/OFL-Manrope.txt", "fonts/README.md",
+                 "branding/pax-logo.png", "branding/pax-favicon.ico")
 
 
 def unpack(dependency, destination, strip_root=False):

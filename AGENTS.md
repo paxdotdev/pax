@@ -219,10 +219,6 @@ Windows, plus Apple mobile previews on macOS. A flagless run uses the same
 host and keeps the terminal attached. Use `--fg` for direct foreground runs,
 including on Linux machines without a systemd user manager.
 
-With Pax Portal installed on macOS, run `pax-cli portal .` in the project
-directory to open or focus its native preview tab. To use a worktree build
-from the monorepo root, run `target/debug/pax-cli portal examples/fixtures/increment`.
-
 Save compatible file-backed `.pax` edits (text, layout, bindings or styles)
 and verify the change in the mounted preview. If parsing fails, fix the
 reported location and save again in the same session.
@@ -332,6 +328,13 @@ Before commits, the user may ask for a cleanup pass.  Follow this protocol at th
 - Keep tests, examples, and docs aligned with behavior changes.
 - If a partial implementation must stay, make the boundary explicit with a short comment or follow-up issue reference.
 - Choose the narrowest check that verifies the change. Follow the [Rust test guidance](#running-rust-tests) for package checks and include broader validation for shared compiler/runtime changes.
+- Before cleaning up a worktree for a visible change, capture the feature in
+  a working example on the relevant target. Use a still for appearance or a
+  short, silent clip with a poster for motion or interaction. Save the final
+  media where the changelog and docs can reuse it, and link it from the owning
+  Linear issue or release handoff. Include alt text, the example and steps to
+  reproduce, revision, target, renderer, build mode and viewport. Verify the
+  saved files before deleting builds or intermediate captures.
 - When we're ready to merge and close out the ticket, run `scripts/clean-temp-files.sh` from the monorepo root to remove generated temp directories (`target`, `examples/**/target`, and relevant `.pax` dirs). These cost gigabytes per worktree and are best to remove when we are about to wrap up work on a branch, as this workstation's 1TB drive fills up surprisingly quickly.
 - Check this task's output under `~/.codex/visualizations/` separately. During
   long capture or benchmark runs, keep representative frames and summaries

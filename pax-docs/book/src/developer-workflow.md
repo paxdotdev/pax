@@ -13,182 +13,18 @@ web examples need an open browser tab connected to the running application.
 
 ## Editing a component definition
 
-A tool editing the active component with an empty stage selection targets the
-declaring type and a public property. An assignment on a selected child belongs
-to that child's node in the containing template. For example, changing a
-`WaveSample` declaration affects callers that inherit it. Changing
-`<WaveSample amplitude=9/>` affects that use. See
+To change the default for a component, edit its `@defaults` block. To change
+one instance, set the property on its tag in the containing template. For
+example, editing the default amplitude in `WaveSample` affects every instance
+that inherits it. An instance written as `<WaveSample amplitude=9/>` keeps
+its override. Remove the assignment to inherit the default again. See
 [default precedence](state-properties.md#precedence-and-reset).
 
-On macOS, drag **Pax Portal** from its disk image into **Applications**. Open
-it from Spotlight and choose a project from **Projects**, or use **Open
-Project…** to pick a folder containing `Cargo.toml`. From a terminal,
-`pax-cli portal .` opens the current project in the same app. Portal shows
-the current step and elapsed time while it opens the native preview. Choose
-**Show build output** to follow a cold build or read a failed attempt.
+Save a standalone `.pax` file to update compatible previews through
+[hot reload](#hot-reloading). Changes to templates embedded in Rust or to
+primitive field defaults require a rebuild.
 
-If a managed Web rebuild fails, the last successful preview can keep serving.
-Choose **Log** on the project row for the compiler output. After correcting
-the cause, choose **Retry Web** to rebuild on the same server. **Stop** ends
-the managed session and **Resume** starts it again.
-
-**Projects** lists sessions by their most recent run, successful build, or live
-template edit. Older dev servers report live edits through connected previews.
-Opening a browser tab or reading the log keeps the order stable.
-A managed `pax-cli run --bg` appears here automatically. **Find servers** can
-attach a separately launched Pax dev server. A static HTTP server serving a
-release build has no Pax development session to discover.
-
-Each project in **Projects** shows its last captured preview. While the desktop app is running, Portal
-can take a small frame from a visible Mac preview in **Play**, or from a visible
-Web preview built with thumbnail support. Opening a preview or applying an
-edit makes it eligible for capture. Portal refreshes the thumbnail at most
-once every three minutes per project. The image stays on the project row
-after you stop the server or reopen Portal. A project with no capture shows
-its initial. Browsing these images reads the local cache.
-
-Choose **Design** in the project tab. Source editing uses the project's
-designtime build and design server. If **Layers** shows **Preview update
-needed**, Portal asks the managed server to check the project's dependencies.
-An older runtime may still provide selection outlines and properties.
-If it lacks support for Layers or cannot provide geometry for marquee
-selection and transform handles, update the project's Pax dependencies
-and rebuild. Portal uses the versions the project selects. If the server
-itself predates these checks, update its CLI and restart that session once.
-
-You can keep working in the last successful Mac preview during a rebuild.
-Choose **Show build output** to follow it. On success, the guest app starts
-with fresh state in the same tab. Portal keeps **Play** or **Design** active
-and tries to restore the component and selection from the template.
-
-The breadcrumb shows the active component. With nothing selected, **Component
-defaults** edits that component’s top-level `@defaults`. Double-click a component
-to enter its definition. In a property cell, enter a literal such as `0.40` or
-a formula such as `=self.density * 0.5`. **Reset** removes the declaration and
-reveals the Rust default. A caller that sets its own amplitude keeps that value.
-
-Select an element to edit the assignment in the containing template. Entering
-`=outer_amp` on a selected instance writes `amplitude={outer_amp}` on that
-tag. **Reset** (↺) removes the assignment so the instance inherits its value again.
-Both editors support **Undo**. A saved file-backed Pax template reloads in
-connected development previews. Changes to an inline template or a primitive’s
-Rust property declaration take effect after a rebuild.
-
-**Moving and resizing in Design mode**
-
-With the Design canvas focused, press Tab to hide the project tabs, tools,
-selection outlines and bottom bar. Press Tab again to restore the same
-workspace. The top toolbar stays visible. Use **Hide UI** and **Show UI**
-there when the running app or a text field handles Tab.
-
-On Mac, hold Space and drag to pan the canvas, or scroll with two fingers
-over the stage. Use ⌘+ and ⌘− to zoom around the center. Press ⌘0 to fit
-the whole stage between Layers and Properties. To zoom into a region,
-hold Z and drag a box at least 50 pixels wide and tall. Release to fit it
-or press Escape to cancel. Click the zoom percentage to recenter at 100%.
-
-These controls leave the project layout, selection and undo history alone.
-**Play** shows the app at its normal scale. Return to **Design** to resume
-the same view. To scroll inside the project while designing, hold Option
-as you scroll.
-
-Click an element on the canvas or in **Layers**. The tree shows mounted
-elements in the active component. Expand a parent to reach an element hidden
-behind another. Double-click a component to enter it, or use **Back** to return.
-Toggle **Layers** to make more room for the canvas.
-
-The inspector pairs X and Y under **Position** and width and height under
-**Layout** when there is room. Click a value to edit it across the full
-row. Use **ƒx** beside the value for a formula or click a color swatch
-for the picker. **More properties** reveals additional transform, sizing
-and input settings. The available controls depend on the element and its
-source.
-
-In a Mac editor with **Commands**, hold Shift and click to add or remove an
-element on the canvas or in Layers. The inspector shows the last element
-selected. Switching to Play and back remembers the selection and component
-when the preview can still identify them. **Undo** (⌘Z) steps through
-selection changes and edits saved in Design. Undoing a selection leaves
-the files alone.
-
-Open **Commands** with the button or ⌘K. From Play this also enters Design.
-Search for **Duplicate** to copy one selected element. Choose **Color Picker**
-for an element with one editable, unbound `Color` property or a shape with
-an inline color such as `fill=rgb(22, 133, 145)`. Check the label, adjust
-the color and choose **Apply Color** to save an RGB or RGBA literal. Cancel
-or close the picker to discard the draft. Reopen it if the selection changes.
-Edit gradients, formulas and explicit [fill lists](drawing-styling.md)
-directly in the template.
-
-To make a
-[geometric mask](compositing-effects.md#shape-content-with-a-mask), select
-the content first and the shape second. For example, select a rectangle,
-then Shift-click a star path. Choose **Mask Selection**, check the two roles
-and swap them if needed. **Apply Mask** wraps both elements in one full-size
-`Mask` and selects the wrapper after the preview reloads. **Undo** restores
-the original source and selection if the file still matches the saved edit.
-
-This operation needs a development build that already includes the standard
-`Mask` component. Choose two separately authored siblings with only whitespace
-between them in the template. They can be at the template root or nested
-inside standard Groups and Frames with explicit inline width and height.
-For auto layouts, repeated items or more complex subtrees, edit the template
-directly.
-
-For an editor that writes a template directly, the development server can
-record one external change for **Undo**. Take a
-[`Checkpoint`](api/internal/pax-message/authoring.md) for the component and
-its current source stamp first. After one compatible reload, send
-`RecordExternal` with the ticket and the full Git blob IDs reported by the
-editing tool for the original and updated contents. This records an inverse
-without writing the file a second time. If either version differs, the
-ticket expires, or another edit intervenes, review the source directly.
-The server keeps up to four checkpoints for four minutes each, for
-project-owned `.pax` files of up to 1 MiB. It does not lock out other writers.
-
-In the GPU preview of Increment Cube, click the cube once in **Play** and
-switch to **Design**. Double-click the cube to enter `IncrementCube`. Clicking
-the number selects the face's `Text` element. Choose `#cube` in **Layers** to
-resize the whole cuboid. When the cube faces away from you, dragging its
-right handle still keeps the left edge in place. This example also embeds
-`lib.pax` in Rust for the website's source viewer, so saving an edit
-triggers a [rebuild](#hot-reloading) and can reset the counter.
-
-| Gesture | Result |
-| --- | --- |
-| Drag an element | Move it. Hold Shift to lock the dominant axis. |
-| Drag a square handle | Resize an edge or corner. Hold Shift to keep the aspect ratio. |
-| Drag the round handle | Rotate around the Pax anchor. Hold Shift for 45° steps. |
-| Option-drag an element | Leave the original in place and preview a copy as an outline. |
-| Option-drag a resize handle | Resize around the element’s anchor. |
-| Command-click an element | Duplicate the element and its children. |
-| Hold Command while dragging | Temporarily disable alignment snapping. |
-| Press Escape during a drag | Cancel without writing to disk. |
-
-Guides show alignments with nearby edges and centers, including the edges
-of a rectangle with `_raycastable=false`.
-Releasing the pointer saves one edit in the containing template. **Undo**
-reverses the whole gesture.
-For example, dragging a rectangle with `x=50%` and `y=20px` keeps the
-horizontal position in percent and the vertical position in pixels. An
-omitted position usually becomes a percentage. A full-size child without an
-explicit anchor uses pixels so it can move.
-
-Command-click normally offsets the copy slightly. If a formula controls
-either position, Portal keeps the binding and the copy can cover the
-original. Use **Layers** to select between them.
-
-Drag handles and property cells edit one template element at a time.
-Use the property cell to change a formula. A drag leaves the binding intact.
-If the file changes during a drag, Portal cancels the gesture so you can
-retry against the updated preview.
-Moving within a Stacker keeps the element in its current cell. Use the
-inspector for elements with an additional `transform` chain or perspective.
-
-A repeated element shares its authored settings with every occurrence.
-After a reload, if Portal cannot identify the occurrence you entered, it
-returns to the containing component. Double-click the row in **Layers**
-to enter it again.
+### Editing through the design server
 
 The local design server accepts JSON `POST` requests at
 `/_pax/authoring/defaults`. A local client reads the server's grant from
@@ -212,6 +48,17 @@ transaction ID returns its result while it remains in the server's recent
 history. After a successful save, `activation` indicates template reload,
 rebuild, required restart, or an unchanged document. Reopen Rust-backed
 definitions after rebuilding.
+
+For an editor that writes a template directly, the development server can
+record one external change for undo. Take a
+[`Checkpoint`](api/internal/pax-message/authoring.md) for the component and
+its current source stamp first. After one compatible reload, send
+`RecordExternal` with the ticket and the full Git blob IDs reported by the
+editing tool for the original and updated contents. This records an inverse
+without writing the file a second time. If either version differs, the
+ticket expires, or another edit intervenes, review the source directly.
+The server keeps up to four checkpoints for four minutes each, for
+project-owned `.pax` files of up to 1 MiB. It does not lock out other writers.
 
 ## Hot reloading
 
@@ -476,7 +323,10 @@ runtime produces an error.
 
 ### Optimized development previews
 
-The CLI installs Pax Process Host on the first managed run. It owns a server for each project directory and lets several clients attach. For example, on Linux you can keep a Web preview running while you try the native app in another terminal.
+The CLI installs **Pax Process Host** on the first managed run. It manages
+one server per project directory, so several clients can share a session.
+For example, on Linux you can keep a Web preview running while you try
+the native app in another terminal.
 
 ```sh
 pax-cli run --bg --target web
@@ -485,7 +335,7 @@ pax-cli run --target linux
 
 Use `--target windows` on Windows or `--target macos` on Mac. The commands print the Web URL or the connected native runtime ID. Closing the native terminal closes its preview when its last owner disconnects. The background Web preview stays available at the same URL. Run `pax-cli stop` in the project directory to stop both.
 
-On macOS, a Process Host upgrade waits for launchd to release the old service
+On macOS, a Pax Process Host upgrade waits for launchd to release the old service
 before registering its replacement. Running project servers keep their URLs.
 
 Projects in the same Cargo workspace share build outputs. If you put Cargo's
@@ -539,12 +389,14 @@ Rust rebuild.
 
 When you restart a managed Web or macOS preview after editing a template,
 Pax can reuse the previous Wasm or Mac bundle and mount the updated template
-on the first frame. For example, stop the `pool-floor` fixture, edit its
-density binding in `src/lib.pax`, and reopen it in Portal. The project log
-reports reuse or the reason for rebuilding. The first run with this capability
-builds each target and records its inputs. When you refresh a browser tab on a
-running managed Web server, a compatible template snapshot is applied before
-the scene mounts. The browser reports which revision it mounted. If it is
+on the first frame. For example, stop a Web preview of the `pool-floor`
+fixture, edit its density binding in `src/lib.pax`, then run `pax-cli run --bg`
+again from the fixture directory. The project log reports reuse or the reason
+for rebuilding. The first run builds each target and records its inputs.
+
+When you refresh a browser tab on a running managed Web server, the app
+applies a compatible template snapshot before the scene mounts. The browser
+reports which revision it mounted. If it is
 still current, the server confirms the revision and starts streaming edits.
 If a template changed while the page was opening, the server sends the
 current snapshot first. Older previews still receive a full snapshot on join.
@@ -684,8 +536,7 @@ Scaling the capture does not resize the application's viewport.
 Use `pax-cli dev look --thumbnail --format jpeg` to capture a visible Web or
 macOS project at up to 320 pixels on its longest edge. Web thumbnails sample
 the displayed canvases and approximate native text and controls. For detailed
-inspection of native overlays, use `pax-cli dev look` in a visible tab. When a
-Mac guest is embedded in Portal, switch to **Play** to capture the guest viewport. Use
+inspection of native overlays, use `pax-cli dev look` in a visible tab. Use
 `--path` and `--session` to select a particular connected preview.
 
 Web capture combines rendered layers and native content inside the Pax mount.

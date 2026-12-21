@@ -206,8 +206,8 @@ server_owned_prefixes = ["/blog", "/downloads"]
 Existing links and Rust handlers then use their ordinary URLs:
 
 ```pax
-<Link url="/blog/pax-0-39-0/" target=Target::Current>
-    <Text>Read the announcement</Text>
+<Link url="/blog/pax-0-40-0/" target=Target::Current>
+    <Text>Read the changelog</Text>
 </Link>
 ```
 

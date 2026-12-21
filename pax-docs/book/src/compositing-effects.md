@@ -184,7 +184,7 @@ Both sides use the Mask's coordinate space. Percentage dimensions resolve
 against that space; positions, rotations, and nested transforms carry
 through to the resulting coverage. Bind a source shape's position or size
 to a property to move the visible window, or animate those values with a
-[timeline](animation-motion.md#timelines). Moving the source changes the
+[timeline](animation-motion.md#declarative-timelines). Moving the source changes the
 window without moving the content underneath it.
 
 When the renderer applies a geometric mask directly, it tracks subpixel
@@ -641,9 +641,9 @@ requires the WGPU renderer; Vello CPU shows the unlit fills and strokes.
   files="src/lib.pax,src/lib.rs">
 </pax-example>
 
-An experimental GPU subtree blur is available through
-[`GaussianBlur`](shaders-gpu-effects.md#gaussianblur). Configurable blend modes
-and portable backdrop materials are not part of the current public toolkit.
+Use [`GaussianBlur`](shaders-gpu-effects.md#gaussianblur) to blur a subtree
+on the GPU. Configurable blend modes and portable backdrop materials are
+not part of the current public toolkit.
 You can also build depth with offset shapes, gradients, transparency, and
 motion. Keep authored shadows and glows distinct from a sampled backdrop
 effect when explaining what an example demonstrates.

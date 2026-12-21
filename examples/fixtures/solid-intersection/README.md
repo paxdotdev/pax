@@ -74,7 +74,7 @@ sources; their captures use the same depth/group compositor in an isolated scene
 Shader containers resolve internal solid depth and present a planar result.
 Alpha-masked solid content, translucent
 solid materials and arbitrary concave meshes are not supported. Root cameras,
-including experimental GPU perspective, apply to the solids and their fades.
+including GPU perspective, apply to the solids and their fades.
 Native transparency stacking remains approximate; this checkpoint does not
 rasterize native text or controls into those scene views. Native/scroller layers
 keep their existing stacking limits; intersections resolve within one logical

@@ -44,7 +44,7 @@ The shared renderer's Metal pixel regressions cover intersecting translucent
 paint, projected clips, coplanar back-face reversal, and opacity cache changes.
 The same fixture also runs on the macOS chassis. Its native textbox and button,
 state preservation, tilted presentation, back-face masking, and aperture clipping
-have been exercised there. The experimental perspective adapter retains AppKit
+have been exercised there. The perspective adapter retains AppKit
 editing, projects focus feedback and text geometry, and masks live controls.
 iOS has not yet been validated.
 
@@ -52,7 +52,7 @@ Current limits: native surfaces still fade independently; native/native
 intersections and intersections across independently composited scroller layers
 are not general spatial composition. GPU group fades preserve interleaving within one logical canvas layer using
 a bounded compositor (up to eight scene views per tile); native transparency
-stacking remains approximate. Multiple cameras remain deferred. Perspective is experimental.
+stacking remains approximate. Multiple cameras remain deferred.
 Native Windows, Linux, and Android currently support the orthographic path only.
 Selecting perspective there emits an unsupported-capability diagnostic and uses
 the default orthographic view; Reset pose restores the authored orthographic

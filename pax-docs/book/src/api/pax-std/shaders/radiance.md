@@ -4,7 +4,7 @@
 
 ## Structs
 ### `Radiance`
-Experimental point-light projection through a two-color rendered stencil.
+Point-light projection through a two-color rendered stencil.
 
 Foreground coverage emits the full light field; background-colored coverage
 can transmit it and catch a polished sheen. The full-resolution silhouette

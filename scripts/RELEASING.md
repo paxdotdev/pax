@@ -16,9 +16,9 @@ Use Python 3.11+ with `tomlkit`, Cargo 1.93+, the workstation prerequisites in
 environment, install it in a virtual environment and use that Python executable.
 
 The macOS, Linux and Windows CLIs link the public `pax-process-host` crate.
-The CLI provisions its per-user background service on the first managed run.
+The CLI installs Pax Process Host as a per-user service on the first managed run.
 The source crate includes the macOS bundle metadata and the Linux and Windows
-service adapters. The desktop Portal installer ships separately.
+service adapters.
 
 ```sh
 source ~/.zshrc

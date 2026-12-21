@@ -230,7 +230,7 @@ pub trait RenderContext {
         false
     }
 
-    /// Begin an experimental GPU-only subtree effect. Returns whether source draws need replay.
+    /// Begin a GPU-only subtree effect. Returns whether source draws need replay.
     /// GPU adapters must implement this hook. The runtime bypasses it on CPU,
     /// preserving ordinary children and reporting a bounded diagnostic.
     /// Available with the opt-in `shaders` Cargo feature.

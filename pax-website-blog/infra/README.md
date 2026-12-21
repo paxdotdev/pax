@@ -76,7 +76,7 @@ retain the blog prefix:
 | Public URL | Bucket object key |
 | --- | --- |
 | `/blog/` | `blog/index.html` |
-| `/blog/pax-0-39-0/` | `blog/pax-0-39-0/index.html` |
+| `/blog/pax-0-40-0/` | `blog/pax-0-40-0/index.html` |
 | `/blog/main.css?h=…` | `blog/main.css` |
 | `/blog/atom.xml` | `blog/atom.xml` |
 

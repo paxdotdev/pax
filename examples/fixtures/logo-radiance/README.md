@@ -92,7 +92,7 @@ the material values come from `Radiance::default()` so the library and harness
 stay aligned. The main logo and website retain their choreographed brightness
 1.70 ambient idle; this inspection harness uses the mode-specific values above.
 
-`Radiance` is an experimental standard-library primitive exported through
+`Radiance` is a standard-library primitive exported through
 `pax_std::shaders` and `pax_kit::*` with the `shaders` feature, alongside `Corona`. It uses the shader-container extension point with
 two passes: a half-resolution projection and a full-resolution composite.
 The projector integrates expanded copies of the current rendered aperture

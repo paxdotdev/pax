@@ -5,7 +5,7 @@ use pax_runtime::api::{
     ShaderValue,
 };
 
-/// Experimental, colorable corona around a two-color GPU-rendered stencil.
+/// Colorable corona around a two-color GPU-rendered stencil.
 ///
 /// Supply the distinct, opaque foreground/background colors actually used by the
 /// source. Foreground coverage emits independently of its luminance, including

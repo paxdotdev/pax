@@ -33,7 +33,7 @@ treatment. **Tuned default** restores the initial slider values, while
 | Motion | 2.00× |
 | Surface | 0.04 |
 
-`Corona` is an experimental standard-library shader container, exported by
+`Corona` is a standard-library shader container exported by
 `pax_std::shaders` and `pax_kit::*` with the `shaders` feature. Its default
 emission, reach, amplitude, falloff, and surface match the table above. The
 fixture owns motion speed and advances `phase` at 0.08 cycles per second with

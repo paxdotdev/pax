@@ -74,14 +74,10 @@ before editing:
 
 Local project instructions take precedence over this general primer.
 
-On supported workstations, check `pax-cli run --help` for background support on your OS. Use
-`pax-cli run --bg --target web` to keep a project's Web preview running after
-the terminal exits. The CLI supplies Pax Process Host for this workflow.
-
-On macOS, if Pax Portal is installed and `pax-cli --help` lists `portal`,
-run `pax-cli portal .` to open or focus the current project's native preview
-tab. The path defaults to the current directory. From the project's parent
-directory, use `pax-cli portal ./my-app`.
+On macOS, Linux and Windows, Pax Process Host manages a server for each
+project directory. Use `pax-cli run --bg --target web` to keep a Web preview
+running after the terminal exits. Run `pax-cli dev servers --path .` to find
+the project's server and `pax-cli stop` to stop it.
 
 If no project exists, create one with the released CLI:
 

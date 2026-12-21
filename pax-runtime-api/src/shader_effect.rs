@@ -1,4 +1,4 @@
-//! Experimental, renderer-owned subtree filters for userland primitives.
+//! Renderer-owned subtree filters for userland primitives.
 //!
 //! Programs are Rust resources, not template values. Expose ordinary `Property<T>` inputs on
 //! a primitive and resolve them into an instance through `InstanceNode::shader_effect`.
@@ -88,7 +88,7 @@ pub enum ShaderInput {
     Pass(usize),
 }
 
-/// An experimental WGSL fragment pass. Implement `fn effect(p: vec2<f32>) -> vec4<f32>`.
+/// A WGSL fragment pass. Implement `fn effect(p: vec2<f32>) -> vec4<f32>`.
 /// `p` and `sample_input0/1(p)` use effect-local logical pixels; output is premultiplied RGBA.
 /// The engine supplies entry points, texture bindings, transparent-outside sampling and uniforms.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

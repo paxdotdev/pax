@@ -1,8 +1,8 @@
 # shader_effect
-<!-- summary: Runtime glue for experimental GPU-only subtree filters. -->
+<!-- summary: Runtime support for GPU-only subtree filters. -->
 <!-- tags: api, pax-runtime -->
 
-Runtime glue for experimental GPU-only subtree filters.
+Runtime support for GPU-only subtree filters.
 Available with the opt-in `shaders` Cargo feature.
 
 ## Functions

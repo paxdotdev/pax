@@ -6,8 +6,8 @@ Shader containers transform pixels: soften a background, paint an image with
 brush marks, or catch light on a glass edge. Their parameters are ordinary Pax
 properties, so bindings and timelines can control them.
 
-This chapter covers the experimental shader feature. For clips, masks, and
-subtree opacity, see [Compositing & Effects](compositing-effects.md).
+For clips, masks, and subtree opacity, see
+[Compositing & Effects](compositing-effects.md).
 
 <a id="experimental-shader-containers"></a>
 
@@ -314,9 +314,9 @@ glints, and light motion:
 pax-cli run --path examples/fixtures/flashy --target web
 ```
 
-Migration from the earlier experimental recipe: replace Flashy's `light_x`,
-`light_y`, `light_depth`, and `light_color` with a sibling `LightSource` inside
-a common `LightFrame`; put `Material::frosted(sheen)` on the child fill/stroke.
+If you used the earlier Flashy recipe, replace `light_x`, `light_y`,
+`light_depth`, and `light_color` with a sibling `LightSource` inside a shared
+`LightFrame`. Apply `Material::frosted(sheen)` to the child’s fill or stroke.
 Light coordinates are now in the scene's transformed frame. `brightness` only
 scales glints; `LightSource.intensity` scales both responses. Retune intensity
 and radius for the scene light's finite-radius falloff.
@@ -671,12 +671,12 @@ On the CPU renderer, the children retain their original colors.
 
 ### The primitive contract
 
-`InstanceNode::shader_effect` is an experimental extension point for a
-GPU-only subtree filter. Return `Some(ShaderEffect)` from a primitive with
-`Layer::Canvas`. Keep returning `Some` throughout the node's mounted lifetime;
-use an identity pass or parameter value to disable filtering. The renderer replaces the descendants’ GPU presentation with the final pass
-output. It captures their pixels when a pass requests a subtree input. The original nodes remain
-responsible for native coverage and hit testing.
+To filter a subtree on the GPU, implement `InstanceNode::shader_effect` on a
+primitive with `Layer::Canvas`. Return `Some(ShaderEffect)` for as long as the
+node is mounted. Use an identity pass or parameter value to disable filtering.
+The renderer captures descendant pixels when a pass requests a subtree input
+and displays the final pass output. The original nodes remain responsible for
+native coverage and hit testing.
 
 The default mount hook expands children and calls
 `bind_shader_effect` to subscribe to inputs. If you override mount, preserve

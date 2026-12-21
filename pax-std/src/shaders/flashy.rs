@@ -4,7 +4,7 @@ use pax_runtime::api::{
     ShaderProgram, ShaderValue as V,
 };
 
-/// Experimental, surface-anchored specular glints with soft atmospheric flares.
+/// Surface-anchored specular glints with soft atmospheric flares.
 ///
 /// A seeded field samples the captured children's alpha to place tiny reflectors.
 /// Reflector positions stay fixed. Scoped scene `LightSource`s drive the glints;

@@ -20,7 +20,7 @@ python3 pax-website-blog/blog.py setup
 python3 pax-website-blog/blog.py serve
 ```
 
-Open **http://127.0.0.1:8095/blog/a-place-for-notes/**. Zola watches content, templates,
+Open the [local blog index](http://127.0.0.1:8095/blog/). Zola watches content, templates,
 and styles and reloads the browser. `--port 8100` selects another port and updates
 the generated base URL. The server binds to loopback only.
 
@@ -63,7 +63,7 @@ python3 pax-website-blog/blog.py serve
 The staged bundle lives in ignored `static/_pax/header/`, then Zola includes it
 at `/blog/_pax/header/`. Staging preserves the matching JS, Wasm, CSS, and snippets,
 but packages only the assets explicitly listed in `blog.py`'s `HEADER_ASSETS`:
-Manrope, its license/provenance, and the HTML fallback logo. Update that list when the header acquires
+Manrope, its license/provenance, the HTML fallback logo and the favicon. Update that list when the header acquires
 another local asset. This is an explicit header deployment closure, not automatic
 asset tree-shaking: the underlying Pax build still copies component-package assets.
 Staging relocates website-root font preloads to the header's deployment prefix
@@ -105,14 +105,31 @@ the repository's Node version selected)
 `python3 pax-website-blog/blog.py stage-header --profile release`. Production blog builds
 reject a staged debug header. This copies local artifacts; it does not deploy.
 
-`content/a-place-for-notes.md` is a lorem ipsum reading-layout draft, available at
-`/blog/a-place-for-notes/` in draft previews. It is not launch copy.
-The old 0.39.0 announcement is an explicitly marked draft stub. Its date and byline are
-layout placeholders, not a publication decision. Replace its body with the
-approved Markdown from PAX-978, confirm metadata, and only then remove
-`draft = true`. PAX-985 is a different article. Historical imports and any
-embedded Pax demos remain follow-up content work; this project makes no new
-release claims and imports no subscriber data.
+### Release posts
+
+[Pax 0.40.0 (Preview)](content/pax-0-40-0/index.md) covers the
+changes since 0.38.3 in October 2024 through 0.39.4. Preview it at
+[http://127.0.0.1:8095/blog/pax-0-40-0/](http://127.0.0.1:8095/blog/pax-0-40-0/).
+At the 0.40.0 bump, add the remaining changes, update the coverage line,
+switch the links to the 0.40.0 docs and remove `(Preview)` from both titles.
+Use the updated anchors `animation-motion.html#declarative-timelines`,
+`2d-and-3d.html#perspective` and `getting-started.html#cli-telemetry` once
+those docs are published. Keep the existing post URL and media paths.
+
+After 0.40.0, keep the changelog append-only. Preserve earlier posts and
+repository entries, including their versioned links. Give each subsequent
+patch release a short post covering its own changes.
+A minor release can bring some or all of the intervening patch entries back
+into a larger post. State the starting version, group changes by topic and
+combine overlapping entries. Keep each entry short, lead with an emoji and
+link its feature name to the relevant section of that release’s docs. For
+longer posts, link to the topics at the top and keep every section expanded.
+
+Keep the text aligned with the [repository changelog](../CHANGELOG.md).
+Use a Zola page bundle so the draft and its example captures stay together.
+In the repository copy, link each video poster to its clip.
+Confirm the final release changes, documentation links, date and byline before
+removing `draft = true` for approved publication. PAX-985 is a separate essay.
 
 ## Build and content
 
@@ -168,8 +185,9 @@ python3 pax-website-blog/blog.py stage --port 59881
 ```
 
 This generates a **local draft preview** in the website's ignored `public/blog/`.
-Portal serves a build snapshot: stage before the next website build to pick up
-the new files. For immediate blog-only iteration use `blog.py serve`. Click **PAX NOTES**
+The development server reads the staged files directly. Refresh the browser
+after staging. A standalone website build copies the files at build time.
+For immediate blog-only iteration use `blog.py serve`. Click **PAX NOTES**
 near the bottom of the homepage, then the announcement. Check Back, Forward,
 refresh, and direct article links. `/blog/missing` should return 404; `/blogger`
 should remain an application path. Header script/Wasm requests must use the

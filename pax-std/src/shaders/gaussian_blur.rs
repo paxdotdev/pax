@@ -4,7 +4,7 @@ use pax_runtime::api::{
     ShaderProgram, ShaderValue as V,
 };
 
-/// Experimental Gaussian blur of GPU-rendered descendants.
+/// Gaussian blur of GPU-rendered descendants.
 ///
 /// WGPU captures vectors and renderer-backed images. Native descendants are
 /// unsupported in GPU captures; native overlap masks retain original coverage.

@@ -262,8 +262,8 @@ Software rendering and reduced motion show the finished canvas with stationary
 foil, the sent picker command and an operable picker. On CPU the swatch changes
 the solid canvas color instead of the snakeskin shader.
 
-The Portal announcement types its heading into an empty selection centered
-over the button. The heading stays centered as the selection expands and
+The “Coming soon: Pax Portal” announcement types its heading into an empty
+selection centered over the button. The heading stays centered as the selection expands and
 “Turn it neon” lights two hand-drawn runs of tubing and traces the underline.
 The paragraph and its selection grow from the same centerline. At the column
 width the selection grows downward and each wrapped line stays centered.
@@ -299,7 +299,7 @@ on departure and drives the toolkit reveal.
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
 
-The hero, footer, navigation and Pax Portal CTAs have pill-shaped pool-floor
+The hero, footer, navigation and announcement buttons have pill-shaped pool-floor
 faces without a refractive rim. The centered GET NOTIFIED button keeps its
 white surface in both themes and opens Stay in the loop. Hovering or holding
 a touch raises wave amplitude on that button alone,
@@ -1278,8 +1278,8 @@ each column, poster pixels, transparency, stale artwork or display FPS.
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **One codebase, many devices** with its device carousel and Paxflix.
 **Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**,
-then the Pax Portal announcement and the mission/acrostic section. **Get started** contains the
-shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
+then the “Coming soon: Pax Portal” announcement and the mission/acrostic section.
+**Get started** contains the shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
 buttons, then the footer links. The section follows the measured height of its contents.
 
 The carousel shows a recording of the calculator. For the live example, open
@@ -1358,7 +1358,7 @@ request for `/assets/devices/art.mp4` returns `206 Partial Content`.
 With WebGPU available, run `pax-website/tests/button-rim-smoke.cjs` the same
 way to check the hero CTA’s pill silhouette and the neutral edges of the
 CTA and View Source tab at both wide and narrow widths.
-Run `pax-website/tests/portal-smoke.cjs` to check the Portal prompts, spacing,
+Run `pax-website/tests/portal-smoke.cjs` to check the announcement’s prompts, spacing,
 reduced motion and native button on a phone-sized viewport.
 
 Website hosts omit their own moon/sun switch (`show_theme_toggle=false`).

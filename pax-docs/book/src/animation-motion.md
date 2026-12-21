@@ -21,8 +21,9 @@ For a hands-on preview, try [Transition Grid](#try-it-transition-grid):
 insert, remove, and reorder tiles while comparing their motion policies.
 
 <a id="timelines-and-easing"></a>
+<a id="timelines"></a>
 
-## Timelines
+## Declarative Timelines
 
 A timeline is a sequence of property values at positions in time. Pax
 samples between those values as its playhead moves. Here, a small marker

@@ -293,8 +293,8 @@ inspection support. Ordinary playback also works with older guests.
 A local editor can use the guest's selection to change a setting on a specific
 instance in its containing `.pax` template. For example, a numeric control can
 preview a literal on the live occurrence while dragging. On release, the
-editor sends one edit to the project design server. Entering `=outer_amp` in
-an inspector formula cell authors `amplitude={outer_amp}` on that instance.
+editor sends one edit to the project design server. To bind the amplitude
+to a caller property, write `amplitude={outer_amp}` on that instance.
 The server checks the revision and source fingerprint, writes the edit, and
 delivers the resulting template to compatible connected runtimes. Undo uses
 the same checks so concurrent source edits remain recoverable. This workflow
@@ -317,11 +317,10 @@ Declare an effect for a compiled component that renders `slot()` through its
 effect. Use `applies_to` to list the element types it supports. Omit this list
 for a wrapper that can accept any element, such as a group applying opacity.
 GPU subtree shaders require GPU-drawn descendants. A native button can use
-the opacity wrapper and handles clicks in Play mode.
-Adding a supported effect in the inspector wraps the selected element and preserves
-the element’s content, bindings, and handlers. These hints describe the editor
-controls. The [component defaults editor](developer-workflow.md#editing-a-component-definition)
-authors values in the declaring component.
+the opacity wrapper and still receive clicks. An editor can apply a supported
+effect by wrapping the element and preserving its content, bindings and handlers.
+To change a default for all instances that inherit it, edit the
+[component definition](developer-workflow.md#editing-a-component-definition).
 
 For a host that opens guests after startup, call
 `host.allow_inline_session_directory(&directory)?` with a private directory

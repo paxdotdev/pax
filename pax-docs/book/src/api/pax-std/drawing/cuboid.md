@@ -12,7 +12,7 @@ centered around local Z=0. The default depth is 100 logical pixels. All faces
 receive `fill`; add [`CuboidFace`] children to place live content on individual
 faces. Face content keeps its mounted identity when the solid rotates.
 
-Uses the experimental GPU spatial compositor, including its native-layer
+Uses the GPU spatial compositor, including its native-layer
 restrictions. On GPU, a single opaque solid fill uses one retained mesh with
 sharp face normals. Layered paints, gradients, translucent fills, alpha-masked
 content, and collapsed dimensions retain the rectangular-face rendering path.

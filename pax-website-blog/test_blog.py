@@ -107,6 +107,8 @@ class WebsiteStagingTests(unittest.TestCase):
             self.invoke("stage-header")
         run.assert_not_called()
         destination = self.root / "static/_pax/header"
+        for name in ("pax-logo.png", "pax-favicon.ico"):
+            self.assertTrue((destination / "assets/branding" / name).is_file())
         for name in blog.HEADER_ASSETS:
             self.assertEqual((destination / "assets" / name).read_text(), name)
         self.assertFalse((destination / "assets/unused-demo.png").exists())

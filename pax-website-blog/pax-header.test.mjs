@@ -6,7 +6,7 @@ const source = await readFile(new URL('./static/pax-header.js', import.meta.url)
 const {enhanceHeader, navigationDestination} = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 
 test('embedded links use document navigation with normal URLs and targets', () => {
-    const base = 'https://www.pax.dev/blog/a-place-for-notes/';
+    const base = 'https://www.pax.dev/blog/pax-0-40-0/';
     assert.deepEqual(navigationDestination({url: '/', target: 'current'}, base), {url: 'https://www.pax.dev/', newTab: false});
     assert.deepEqual(navigationDestination({url: '/blog/?tag=Notes#posts', target: 'current'}, base), {url: 'https://www.pax.dev/blog/?tag=Notes#posts', newTab: false});
     assert.deepEqual(navigationDestination({url: 'https://docs.pax.dev/', target: 'new'}, base), {url: 'https://docs.pax.dev/', newTab: true});

@@ -4,7 +4,7 @@
 
 ## Structs
 ### `RimRefraction`
-Experimental CMY contour glints from a caller-positioned sphere or scoped scene lights.
+CMY contour glints from a caller-positioned sphere or scoped scene lights.
 
 By default, follows the alpha silhouette of GPU-rendered children. For internal
 contours in two-color artwork, set `surface_color` and `contrast_color` to its

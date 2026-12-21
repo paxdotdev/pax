@@ -50,13 +50,9 @@ pax-cli run --bg
 ```
 
 Keep it running across edits and leave it available for review. Use
-`pax-cli stop` in the project when finished with the session. On macOS,
-Linux and Windows, Web and local desktop development runs use Pax Process
-Host. A flagless run keeps the terminal attached. Use `--fg` for a direct run.
-
-With Pax Portal installed on macOS, run `pax-cli portal .` in this project
-to open or focus its native preview tab. You can omit `.` or pass another
-project directory.
+`pax-cli stop` in the project when finished with the session. Pax Process Host
+manages Web and local desktop previews on macOS, Linux and Windows. A flagless
+run keeps the terminal attached. Use `--fg` for a direct run.
 
 The CLI handles platform packaging.
 `cargo build` compiles without launching. On macOS, `cargo run` runs the native
