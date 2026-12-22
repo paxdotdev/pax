@@ -6,8 +6,10 @@ outputs and Cargo caches live on EBS. A session uses the existing Oregon lab.
 Its current admission checks cover the pinned NVIDIA guests. See the [foundation
 runbook](README.md) for access and image provisioning.
 
-Use Python 3.9+, Git, and the AWS CLI and Terraform versions in
-[pins/toolchain.json](pins/toolchain.json) on the operator's machine. Copy
+Use Python 3.11+ for the operator shell (`python3` below). Older macOS Python
+3.9 cannot parse the UTC offset in the expiry function's AWS timestamp.
+Use Git and the AWS CLI and Terraform versions in
+[pins/toolchain.json](pins/toolchain.json). Copy
 [the configuration example](examples/session.example.json) into a private
 directory outside Git. Set both instance identities from the authoritative
 lab state, the artifact bucket for each OS, and the paths to each lab's
@@ -18,7 +20,9 @@ for the single shared execution lease. The guest role cannot write the lease.
 ## Approved Windows and Linux test images
 
 Use these private EC2 development AMIs for Pax desktop changes in Oregon
-(`us-west-2`). Both use NVIDIA vGPU 21.1 on a T4 (`g4dn.xlarge`).
+(`us-west-2`). Both were qualified with NVIDIA vGPU 21.1 on a T4
+(`g4dn.xlarge`). Review [task sizing](#task-sizing-and-build-concurrency)
+before planning.
 
 | Target | Promoted development AMI | Qualified desktop |
 | --- | --- | --- |
@@ -53,7 +57,7 @@ task plan --promoted "$os" --issue "$issue" --owner "$owner" \
 
 An existing provider mirror can be selected by adding
 `--plugin-dir "$installed_providers"` to the plan command. Review
-the one-instance plan and the printed AMI before `task launch`. Then run
+the one-instance plan, printed AMI and instance type before `task launch`. Then run
 `task upload-source "$private/source"`, [stage the checkout](#stage-the-checkout-on-the-guest), and follow
 [build, inspect and export](#build-inspect-and-export).
 The [Windows probes](../../tests/src/native-platform-probes/windows/README.md)
@@ -68,6 +72,38 @@ on GitHub-hosted runners. Use an operator-run GPU session for rendering, desktop
 input and offline package acceptance. The lab shares one execution lease across
 both operating systems. For distribution checks, follow the
 [clean runtime guest procedure](#verify-a-relocated-distribution-on-a-clean-runtime-guest).
+
+### Task sizing and build concurrency
+
+The default is `g4dn.xlarge` (4 vCPUs, 16 GiB). For a cold
+[published-channel check](../RELEASING.md#published-channel-acceptance),
+use a fresh promoted guest, omit `--source` and skip checkout staging.
+Run the public installer and generated project as the build user.
+Set Cargo jobs in each build shell, including separate SSM commands,
+not in the AMI or global Cargo config.
+
+- **Linux:** start with `export CARGO_BUILD_JOBS=3` on the default size.
+  Try 4 on a comparable cold run if CPU is still available and memory and disk
+  are not limiting. Two jobs used about half the CPU during 0.39.4 acceptance.
+- **Windows:** the three-job baseline on the default size reached 94–99% CPU
+  during Web and native builds. For the next approved sizing trial, add
+  `--instance-type g4dn.2xlarge` to `task plan --promoted windows` and set
+  `$env:CARGO_BUILD_JOBS = '6'`. This gives 8 vCPUs and 32 GiB with the same
+  T4. Try 7 only if measurements show headroom. On the default size use 3.
+
+Get explicit approval for the larger guest, its price and retirement before
+planning. Check the current Oregon Windows rate, available G-family vCPU
+quota and instance offering in the task subnet's zone. If unavailable, review
+a new default-size plan. Never resize a guest in place. The single execution
+lease and four-hour maximum still apply. The larger size is disposable only:
+export evidence, stop and retire it. Parking, resuming, image builds, candidate
+qualification and runtime-only checks stay on the original size.
+
+For each install, Web build and native package, capture elapsed time, CPU,
+available memory, paging and disk waits alongside the AMI, instance type,
+job count, toolchain, version and cache state. Compare like-for-like cold
+runs, including total billed runtime and cost. Keep warm rebuilds separate.
+Reserve at least 15 minutes for evidence and shutdown.
 
 ## Prepare a session
 
@@ -185,8 +221,9 @@ from the task checkout as the development user. Choose a new evidence path
 outside the checkout. The probe builds the CLI and fixture, drives real
 input, checks template reload, rebuilds after a Rust edit, and checks the
 restarted program's execution marker. It retains timings and the dependency
-lockfile on the guest. Keep the known two-job Cargo concurrency on the T4
-pilot. Inspect free space before adding another build profile.
+lockfile on the guest. Keep two Cargo jobs on the retained pilot; use the
+[cold-build settings](#task-sizing-and-build-concurrency) for fresh release
+checks. Inspect free space before adding another build profile.
 
 On the retained Ubuntu guest, set `session_root` to a new directory on EBS
 for this session's desktop and evidence. Set `checkout` to the verified task
@@ -414,16 +451,17 @@ task stop
 ### Stop, park or retire a task guest
 
 Inspect the instance ID from `task launch` and retain the evidence under
-`runs/<issue>/<task-id>/`. The stop operation verifies EC2 shutdown and
-keeps the task lease. For an approved disposable qualification guest, revoke
-task access, close its tunnel, export evidence, then retire the exact
-instance and release its lease.
+`runs/<issue>/<task-id>/`. Export evidence, revoke task access and close
+tunnels before stopping. Run `task stop` even if export fails; it verifies
+EC2 shutdown and keeps the lease. Reconcile the export before retirement.
+For an approved disposable guest, including a larger Windows trial, retire
+the exact stopped instance and release its lease:
 
 ```bash
 task retire --instance "$instance_id" --evidence-key "$evidence_key" --sha256 "$evidence_sha256"
 ```
 
-To keep a stopped guest for the same task, revoke its access, verify its export,
+To keep a stopped `g4dn.xlarge` guest for the same task, verify its export
 and park it. The receipt allows another OS lane to use the GPU. Keep the task
 directory and its backend key. For a later approved session, select a new
 deadline and inspect the saved in-place tag update before starting.

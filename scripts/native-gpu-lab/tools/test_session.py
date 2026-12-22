@@ -14,7 +14,7 @@ from plan_resume import inspect_plan
 from candidate import parked_inventory
 from session import Lab, UTC_FORMAT, claim, close, image_inventory, now, start
 from session_source import pack
-from task_instance import check_network, plan as plan_task, recover_image
+from task_instance import check_network, identity, inspect, main as task_cli, plan as plan_task, recover_image
 
 STAGE = Path(__file__).resolve().parents[1] / "guest/stage-source.sh"
 
@@ -42,7 +42,8 @@ class ImageTests(unittest.TestCase):
             candidate = Path(directory)
             folder = candidate / "new-task"
             lab = Mock(config={"lanes": {"linux": {}}})
-            args = SimpleNamespace(candidate=candidate, promoted=None, runtime_only=True, source=None)
+            args = SimpleNamespace(candidate=candidate, promoted=None, runtime_only=True, source=None,
+                                   instance_type="g4dn.xlarge")
             vendor = {"linux": {"ami_id": "reviewed"}}
             for parent, source in [("other", None), ("reviewed", Path("source.json"))]:
                 args.source = source
@@ -91,6 +92,77 @@ class ImageTests(unittest.TestCase):
         lab.config["lanes"]["linux"]["ami"] = "different"
         with self.assertRaises(ValueError):
             image_inventory(lab, {"linux": pin})
+
+
+class TaskSizingTests(unittest.TestCase):
+    def setUp(self):
+        self.legacy = dict(os="windows", promoted=True, ami="ami", id="session", lab="lab",
+                           subnet="subnet", group="sg", profile="profile", expires="deadline")
+        self.trial = dict(self.legacy, instance_type="g4dn.2xlarge")
+
+    def cli(self, *args):
+        with tempfile.TemporaryDirectory() as directory, patch("sys.argv", [
+                "task_instance.py", "--config", "config.json", "--directory", directory, *args]):
+            task_cli()
+
+    def assert_rejected_before_connecting(self, *args):
+        with self.subTest(args=args), patch("task_instance.Lab") as lab, patch("sys.stderr"):
+            with self.assertRaises(SystemExit) as exc:
+                self.cli(*args)
+            self.assertEqual(exc.exception.code, 2)
+            lab.assert_not_called()
+
+    def test_cli_requires_explicit_windows_opt_in_before_connecting(self):
+        plan = ["plan", "--issue", "offline", "--owner", "test", "--expires", "deadline"]
+        larger = ["--instance-type", "g4dn.2xlarge"]
+        with patch("task_instance.Lab"), patch("task_instance.read"), patch("task_instance.plan") as run:
+            for os in ("linux", "windows"):
+                self.cli(*plan, "--promoted", os)
+                self.assertEqual(run.call_args.args[1].instance_type, "g4dn.xlarge")
+            self.cli(*plan, "--promoted", "windows", *larger)
+            self.assertEqual(run.call_args.args[1].instance_type, "g4dn.2xlarge")
+        for flags in [["--promoted", "linux"], ["--candidate", "build"],
+                      ["--candidate", "build", "--runtime-only"], ["--promoted", "windows", "--runtime-only"]]:
+            self.assert_rejected_before_connecting(*plan, *flags, *larger)
+
+    def test_trial_guests_cannot_be_parked_or_resumed(self):
+        with patch("task_instance.read", return_value={"task": self.trial}):
+            self.assert_rejected_before_connecting("park", "--access-revoked", "--evidence-key", "key", "--sha256", "hash")
+            self.assert_rejected_before_connecting("plan-resume", "--expires", "deadline")
+            self.assert_rejected_before_connecting("resume")
+
+    def test_launch_requires_an_approved_size_and_exact_task_match(self):
+        def check(task, size):
+            after = dict(ami="ami", instance_type=size, subnet_id="subnet", vpc_security_group_ids=["sg"],
+                         iam_instance_profile="profile", tags={"PaxExpiresAt": "deadline"},
+                         tags_all={"PaxSession": "session"}, metadata_options=[{"http_tokens": "required"}],
+                         root_block_device=[{"encrypted": True, "delete_on_termination": True}])
+            change = {"address": "aws_instance.task", "change": {"actions": ["create"], "after": after}}
+            inspect({"resource_changes": [change]}, task)
+
+        check(self.legacy, "g4dn.xlarge")
+        check(dict(self.legacy, os="linux"), "g4dn.xlarge")
+        check(self.trial, "g4dn.2xlarge")
+        for task, size in [(self.legacy, "g4dn.2xlarge"), (self.trial, "g4dn.xlarge"),
+                           (dict(self.trial, os="linux"), "g4dn.2xlarge"),
+                           (dict(self.trial, promoted=False), "g4dn.2xlarge"),
+                           (dict(self.trial, instance_type="g4dn.4xlarge"), "g4dn.4xlarge")]:
+            with self.subTest(task=task, size=size), self.assertRaises(ValueError):
+                check(task, size)
+
+    def test_live_guest_must_match_both_image_and_size(self):
+        tags = {"PaxSession": "session", "PaxPurpose": "development-task", "PaxGpuLab": "lab"}
+        guest = dict(ImageId="ami", InstanceType="g4dn.2xlarge", State={"Name": "running"},
+                     Tags=[{"Key": k, "Value": v} for k, v in tags.items()])
+        lab = Mock()
+        lab.aws.return_value = {"Reservations": [{"Instances": [guest]}]}
+        self.assertEqual(identity(lab, self.trial, "i-test"), "running")
+        with self.assertRaises(ValueError):
+            identity(lab, self.legacy, "i-test")
+        with patch.dict(guest, ImageId="other"), self.assertRaises(ValueError):
+            identity(lab, self.trial, "i-test")
+        with patch.dict(guest, InstanceType="g4dn.xlarge"):
+            self.assertEqual(identity(lab, self.legacy, "i-test"), "running")
 
 
 class SourceTests(unittest.TestCase):

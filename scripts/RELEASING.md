@@ -233,10 +233,13 @@ remote tag exists, they fetch that exact object. Tag results are journaled in
 
 ## Published-channel acceptance
 
-After publication, use the available macOS/Linux/Windows first-touch baselines:
+After publication, use the available macOS/Linux/Windows first-touch baselines.
+For EC2, review [task sizing and build concurrency](native-gpu-lab/SESSIONS.md#task-sizing-and-build-concurrency)
+before planning. Use fresh promoted guests without a source bundle; run the
+commands as the build user, substituting the approved release version:
 
 ```sh
-cargo install pax-cli --version 0.39.0 --locked
+cargo install pax-cli --version "=0.39.4" --locked
 pax-cli create my-first-project
 cd my-first-project
 pax-cli build --target=web

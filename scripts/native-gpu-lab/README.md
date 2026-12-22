@@ -14,8 +14,10 @@ Windows or Linux to Pax's supported application targets.
 
 For a new Windows or Linux desktop test, start with the
 [approved test images and launch procedure](SESSIONS.md#approved-windows-and-linux-test-images).
-The session runbook also covers retained guests, exclusive leases, source
-staging, remote builds and evidence verification.
+See [task sizing and build concurrency](SESSIONS.md#task-sizing-and-build-concurrency)
+for cold builds and the optional disposable Windows trial. This does not
+change the foundation instances or image builders. The session runbook also
+covers retained guests, exclusive leases, source staging and evidence verification.
 
 ## Files and ownership
 

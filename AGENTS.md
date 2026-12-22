@@ -135,6 +135,15 @@ Before a Node-dependent command, source `~/.zshrc` and run `nvm use` in the
 same shell; the repository's required version is recorded in `.nvmrc`. Do not
 diagnose Node/npm availability from the inherited `PATH` alone.
 
+## Windows and Linux EC2 builds
+
+Before planning a GPU lab run, follow the [task sizing and build concurrency
+guide](scripts/native-gpu-lab/SESSIONS.md#task-sizing-and-build-concurrency).
+For cold release checks, try more Cargo jobs on the existing Linux size first.
+On Windows, ask for approval of the disposable eight-vCPU trial before
+selecting it. Record timings and utilization by phase. Never resize a retained
+guest or run both lanes concurrently.
+
 ## Running Rust tests
 
 Use `cargo test --quiet -p <package>` for routine package checks, with the

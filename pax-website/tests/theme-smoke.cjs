@@ -4,6 +4,15 @@ const {test} = require('node:test');
 const {chromium} = require('playwright');
 const {align: alignDeviceRing} = require('../tools/profile_device_carousel.cjs');
 
+// Collapsing Safari's toolbar exposes the document below the fixed canvas.
+async function expectBackdrop(page, mode) {
+    const ink = mode === 'light' ? 'rgb(252, 249, 242)' : 'rgb(17, 17, 15)';
+    const colors = await page.evaluate(() =>
+        [document.documentElement, document.body, document.querySelector('#mount')]
+            .map(el => getComputedStyle(el).backgroundColor));
+    assert.deepEqual(colors, [ink, ink, ink]);
+}
+
 async function visitFooter(page, label) {
     const action = page.getByRole('button', {name: label, exact: true});
     const {width, height} = page.viewportSize();
@@ -41,15 +50,18 @@ test('the footer appearance link stays interactive and restores only the saved a
         // Use the first user-interactive frame, not an arbitrary sleep or a
         // wait for offscreen examples. The loading veil consumes earlier input.
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await expectBackdrop(page, 'dark');
         await visitFooter(page, 'Light mode');
         for (const mode of ['light', 'dark', 'light']) {
             await button(mode).click();
             await expectMode(mode);
+            await expectBackdrop(page, mode);
         }
         await button('dark').waitFor();
         await page.reload({waitUntil: 'domcontentloaded'});
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
         await expectMode('light');
+        await expectBackdrop(page, 'light');
         assert.deepEqual(await page.evaluate(() => [...new Set(window.observedTheme)]), ['light']);
         assert.deepEqual(errors, []);
     } finally { await browser.close(); }

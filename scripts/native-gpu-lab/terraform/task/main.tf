@@ -16,7 +16,15 @@ variable "task" {
     vpc            = string, subnet = string, group = string, profile = string
     vendor_runtime = optional(object({ owner_id = string, name = string, product_code = string }))
     promoted       = optional(bool, false)
+    instance_type  = optional(string, "g4dn.xlarge")
   })
+  validation {
+    condition = var.task.instance_type == "g4dn.xlarge" || (
+      var.task.instance_type == "g4dn.2xlarge" && var.task.os == "windows" &&
+      var.task.promoted && var.task.vendor_runtime == null
+    )
+    error_message = "Only a promoted Windows development task may opt in to g4dn.2xlarge; all other tasks require g4dn.xlarge."
+  }
 }
 
 provider "aws" {
@@ -74,7 +82,7 @@ data "aws_vpc_security_group_rule" "runtime" {
 
 resource "aws_instance" "task" {
   ami                                  = data.aws_ami.development.id
-  instance_type                        = "g4dn.xlarge"
+  instance_type                        = var.task.instance_type
   subnet_id                            = var.task.subnet
   vpc_security_group_ids               = [data.aws_security_group.runtime.id]
   associate_public_ip_address          = true

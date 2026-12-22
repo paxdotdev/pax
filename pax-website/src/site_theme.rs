@@ -2,6 +2,9 @@
 
 use pax_kit::*;
 
+const DARK_INK: &str = "11110F";
+const LIGHT_INK: &str = "FCF9F2";
+
 #[pax]
 #[has_helpers]
 #[file("site_theme.pax")]
@@ -14,7 +17,7 @@ pub struct SiteTheme {
 impl SiteTheme {
     /// Monochrome foundation, matching Living Quilt's warm logo and gray tiles.
     pub fn ink(light: bool) -> Color {
-        Color::from_hex(if light { "FCF9F2" } else { "11110F" })
+        Color::from_hex(if light { LIGHT_INK } else { DARK_INK })
     }
     pub fn surface(light: bool) -> Color {
         Color::from_hex(if light { "F1EEE7" } else { "191919" })
@@ -165,13 +168,21 @@ pub(crate) fn connect_preference(ctx: &NodeContext, light_mode: &Property<bool>)
         };
         let storage = window.local_storage().ok().flatten();
         let root = window.document().and_then(|doc| doc.document_element());
-        // Canvas cannot paint the overscroll gutter or Safari's browser backdrop.
+        // Safari reveals the document beyond the fixed canvas as its toolbar
+        // collapses. Keep the loader's black backdrop until the page takes over.
         if let Some(doc) = window
             .document()
             .filter(|d| d.get_element_by_id("mount").is_some())
         {
             if let (Some(el), Ok(style)) = (&root, doc.create_element("style")) {
-                style.set_text_content(Some("html[data-pax-theme=light], html[data-pax-theme=light] body, html[data-pax-theme=light] #mount { background-color:#fcf9f2; color-scheme:light }"));
+                style.set_text_content(Some(&format!(
+                    "html[data-pax-theme=dark] {{ --site-ink: #{DARK_INK}; }}
+                     html[data-pax-theme=light] {{ --site-ink: #{LIGHT_INK}; color-scheme: light; }}
+                     html[data-pax-theme]:not(:has(#mount > .pax-loading-host > .pax-loading-overlay:not([hidden]))) {{
+                         background-color: var(--site-ink);
+                     }}
+                     html[data-pax-theme] body, html[data-pax-theme] #mount {{ background-color: inherit; }}"
+                )));
                 let _ = el.append_child(&style);
             }
         }

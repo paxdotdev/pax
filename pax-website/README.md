@@ -377,6 +377,9 @@ limitation in PAX-1041.
 
 The HTML background uses `package.metadata.pax.web.background_color` to match
 the loader's black backdrop, including under translucent mobile browser chrome.
+Once the loader clears, the document follows the site's charcoal or ivory
+background so collapsing Safari's toolbar doesn't expose a different color
+below the fixed canvas.
 
 On the generated Web page, the inline Pax logo and bar appear while the
 bootstrap module loads. The built-in loader takes over at 15% when its first

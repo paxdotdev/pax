@@ -15,6 +15,25 @@ from plan_resume import inspect_plan
 from session import Lab, deadline, now, publish_source, require_idle, UTC_FORMAT
 from session_source import file_hash
 
+DEFAULT_INSTANCE_TYPE = "g4dn.xlarge"
+WINDOWS_TRIAL_TYPE = "g4dn.2xlarge"
+
+
+def task_instance_type(task):
+    # Older saved plans and their leases predate an explicit size.
+    size = task.get("instance_type", DEFAULT_INSTANCE_TYPE)
+    if size != DEFAULT_INSTANCE_TYPE and not (
+            size == WINDOWS_TRIAL_TYPE and task.get("os") == "windows"
+            and task.get("promoted") is True and task.get("vendor_runtime") is None):
+        raise ValueError("Only --promoted windows development tasks may opt in to g4dn.2xlarge")
+    return size
+
+
+def plan_instance_type(args):
+    if args.promoted and (args.runtime_only or args.reconcile_image):
+        raise ValueError("--runtime-only and --reconcile-image apply only to --candidate plans")
+    return task_instance_type(dict(instance_type=args.instance_type, os=args.promoted, promoted=bool(args.promoted)))
+
 
 def terraform(directory, executable, *args, capture=False):
     env = dict(os.environ, TF_DATA_DIR=str(directory / ".terraform"), TF_IN_AUTOMATION="1", AWS_PROFILE="pax")
@@ -39,15 +58,16 @@ def inspect(tfplan, task, retiring=None):
     if task.get("vendor_runtime") and (task.get("source") or task["ami"] != task["parent"]
             or after["tags_all"].get("PaxTaskMode") != "runtime-only"):
         raise ValueError("A runtime-only launch requires the tagged vendor parent and no checkout")
-    if (change["actions"] != ["create"] or after["ami"] != task["ami"] or after["instance_type"] != "g4dn.xlarge"
+    if (change["actions"] != ["create"] or after["ami"] != task["ami"] or after["instance_type"] != task_instance_type(task)
             or after["subnet_id"] != task["subnet"] or after["vpc_security_group_ids"] != [task["group"]]
             or after["iam_instance_profile"] != task["profile"] or after["tags"]["PaxExpiresAt"] != task["expires"]
             or after["tags_all"]["PaxSession"] != task["id"] or after["metadata_options"][0]["http_tokens"] != "required"
             or not after["root_block_device"][0]["encrypted"] or not after["root_block_device"][0]["delete_on_termination"]):
-        raise ValueError("Task launch differs from the reviewed image, network, storage or lease")
+        raise ValueError("Task launch differs from the reviewed image, size, network, storage or lease")
 
 
 def check_network(lab, task, resuming=None):
+    task_instance_type(task)
     if task.get("promoted"):
         check_lane_available(lab, task["os"], task["expires"], resuming)
         live = task_network(lab, task["os"])
@@ -109,16 +129,15 @@ def candidate_task(lab, args):
 
 
 def plan(lab, args, folder):
+    size = plan_instance_type(args)
     recovered = None
     if args.promoted:
-        if args.runtime_only or args.reconcile_image:
-            raise ValueError("--runtime-only and --reconcile-image apply only to --candidate plans")
         pin = read(ROOT / "pins/promoted-images.json")[args.promoted]
         task = dict(task_network(lab, args.promoted), **pin, promoted=True)
     else:
         task, recovered = candidate_task(lab, args)
     lane = lab.config["lanes"][task["os"]]
-    task.update(id=uuid.uuid4().hex, issue=args.issue, owner=args.owner, expires=args.expires)
+    task.update(id=uuid.uuid4().hex, issue=args.issue, owner=args.owner, expires=args.expires, instance_type=size)
     if args.source:
         task["source"] = read(args.source)
     # Preparing the isolated saved plan consumes no GPU. Recheck the live
@@ -140,7 +159,7 @@ def plan(lab, args, folder):
     inspect(terraform(folder, args.terraform, "show", "-json", "launch.tfplan", capture=True), task)
     save(folder / "review.json", {"backend_key": key, "sha256": file_hash(folder / "launch.tfplan"),
                                   "task_sha256": file_hash(folder / "task.auto.tfvars.json")})
-    print(task["id"], task["ami"], "1 create, 0 updates, 0 removals")
+    print(task["id"], task["ami"], size, "1 create, 0 updates, 0 removals")
 
 
 def owned(lab, task):
@@ -151,10 +170,11 @@ def owned(lab, task):
 
 
 def identity(lab, task, instance):
+    size = task_instance_type(task)
     raw = lab.aws("ec2", "describe-instances", "--instance-ids", instance)["Reservations"][0]["Instances"][0]
     tags = {t["Key"]: t["Value"] for t in raw["Tags"]}
-    if (tags.get("PaxSession"), tags.get("PaxPurpose"), tags.get("PaxGpuLab"), raw["ImageId"]) != (
-            task["id"], "development-task", task["lab"], task["ami"]):
+    if (tags.get("PaxSession"), tags.get("PaxPurpose"), tags.get("PaxGpuLab"), raw["ImageId"], raw["InstanceType"]) != (
+            task["id"], "development-task", task["lab"], task["ami"], size):
         raise ValueError("Refusing to operate on an instance outside this task")
     return raw["State"]["Name"]
 
@@ -174,6 +194,8 @@ def main():
     image_mode.add_argument("--runtime-only", action="store_true",
                             help="Launch the exact NVIDIA vendor parent to check prebuilt packages without a checkout")
     image_mode.add_argument("--reconcile-image", help="Recover the exact EC2 image after a Packer image-wait timeout")
+    create.add_argument("--instance-type", choices=(DEFAULT_INSTANCE_TYPE, WINDOWS_TRIAL_TYPE), default=DEFAULT_INSTANCE_TYPE,
+                        help="Default: g4dn.xlarge. Use g4dn.2xlarge only for approved disposable --promoted windows trials.")
     create.add_argument("--expires", required=True)
     create.add_argument("--issue", required=True)
     create.add_argument("--owner", required=True)
@@ -198,10 +220,18 @@ def main():
     folder = args.directory.resolve()
     if folder.is_relative_to(ROOT.parents[1]):
         raise ValueError("Store private task plans outside the checkout")
-    lab = Lab(read(args.config), args.aws)
     if args.action == "plan":
-        return plan(lab, args, folder)
+        # Reject unsupported requests before Lab checks the AWS account.
+        try:
+            plan_instance_type(args)
+        except ValueError as error:
+            parser.error(str(error))
+        return plan(Lab(read(args.config), args.aws), args, folder)
     task = read(folder / "task.auto.tfvars.json")["task"]
+    size = task_instance_type(task)
+    if size != DEFAULT_INSTANCE_TYPE and args.action in ("park", "plan-resume", "resume"):
+        parser.error("A g4dn.2xlarge trial cannot be parked or resumed; export evidence, stop and retire it")
+    lab = Lab(read(args.config), args.aws)
     if args.action in ("plan-resume", "resume"):
         instance = terraform(folder, args.terraform, "output", "-json", "machine_id", capture=True)
         if identity(lab, task, instance) != "stopped":

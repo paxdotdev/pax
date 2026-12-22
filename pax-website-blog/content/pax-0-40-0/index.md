@@ -4,7 +4,7 @@ description = "Changes since Pax 0.38.3 (October 2024), including the 0.39.x rel
 date = 2026-12-21
 authors = ["Pax"]
 slug = "pax-0-40-0"
-draft = true
+draft = false
 [taxonomies]
 tags = ["Releases"]
 +++
