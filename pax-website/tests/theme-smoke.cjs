@@ -195,6 +195,21 @@ test('compact nav leaves the gutters open and the footer appearance link respond
                 .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
                 .map(link => link.textContent));
         assert.deepEqual(destinations, ['Blog', 'YouTube', 'Discord', 'GitHub']);
+        // Exercise the actual canvas links without leaving the local preview.
+        await page.evaluate(() => {
+            window.followLinks = [];
+            window.open = (url, target) => { window.followLinks.push([url, target]); return null; };
+        });
+        for (const [caption, url] of [
+            ['@PaxHQ ↗', 'https://www.youtube.com/@PaxHQ'],
+            ['Community ↗', 'https://discord.com/invite/Eq8KWAUc6b'],
+            ['paxdotdev/pax ↗', 'https://github.com/paxdotdev/pax'],
+        ]) {
+            const rect = await page.getByText(caption, {exact: true}).boundingBox();
+            await page.touchscreen.tap(rect.x + rect.width / 2, rect.y + rect.height / 2);
+            await page.waitForFunction(() => window.followLinks.length > 0, null, {timeout: 3000});
+            assert.deepEqual(await page.evaluate(() => window.followLinks.splice(0)), [[url, '_blank']]);
+        }
         const close = page.getByRole('button', {name: 'Close', exact: true});
         await close.tap();
         await close.waitFor({state: 'detached', timeout: 3500});

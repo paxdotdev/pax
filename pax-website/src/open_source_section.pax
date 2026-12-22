@@ -1,69 +1,89 @@
-<Group width=100% height=100%>
-    // The trigger stays at the reading position throughout the handoff.
-    <Group x=50% y=50% width={(self.panel_width)px} height={(self.pocket_height)px}
-        @viewport_proximity_change=self.visibility>
-        <Group class="sleeve">
-            // The wax and the outer paper face share the crease at the top.
-            if self.flap > 0 {
-                <Group width=100% height=100% anchor_y=0% _raycastable=false
-                    rotate_x={(OpenSourceSection::hinge_degrees(self.flap))deg}>
-                    <HeartSeal x=50% y=46%
-                        width={(Math::min(self.panel_width * 0.17, 86))px}
-                        height={(Math::min(self.panel_width * 0.17, 86))px}
-                        scale={(self.seal)%} rotate={((self.seal - 100) * -0.5)deg}/>
-                    <Path class="flap" stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
-                        fill={material: {Material::unlit()}, paint: @gradient {
-                            linear: {start: [38%,0%], end: [50%,60%]}
-                            0%: {self.light_mode ? rgb(255,254,250) : rgb(60,60,59)}
-                            100%: {self.light_mode ? rgb(231,227,220) : rgb(29,29,28)}
-                        }}/>
-                    <Path class="flap" y=4px fill=rgba(0,0,0,58)/>
-                </Group>
+if self.study {
+    <Group width=100% height=100% _raycastable=false @viewport_proximity_change=self.scrub/>
+}
+<Group width=100% height={100% - (self.travel)px} y={(self.travel * self.progress)px} anchor_y=0%>
+    <Group x=50% y=50% width={self.study ? 100% : (self.panel_width)px}
+        height={self.study ? 100% : (self.pocket_height)px} @viewport_proximity_change=self.visibility>
+        if self.study {
+            if self.sheet.seal_pitch < 90 {
+                <HeartSeal x=50% y={(self.sheet.seal_y)px} anchor=50%
+                    width={(Math::min(self.panel_width * 0.17, 86))px}
+                    height={(Math::min(self.panel_width * 0.17, 86))px}
+                    rotate_x={(self.sheet.seal_pitch)deg} _raycastable=false/>
             }
-            <EnvelopePocket width=100% height=100% light_mode={self.light_mode}/>
-        </Group>
-
-        // The V travels with the envelope, then continues out of the way
-        // while the paper settles. Native text and ink share the same clip.
-        <Mask x=50% y=50% width=100% height=200%>
-            <LetterCard x=50% y={50% - (self.lift * 50)%} anchor_y=50%
-                follow_pointer={self.gpu && self.reading && self.playhead >= 950}
-                width=91% height={50% - 12px} light_mode={self.light_mode} ink={self.ink} content_height=bind:self.panel_height/>
-            // Once the pocket fades, extend the clip past the whole card and leave it stationary.
-            <Path width=100% height=100% fill=BLACK elements={[
-                PathElement::Point(0%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
-                PathElement::Line, PathElement::Point(0%, self.flap > 0 ? 25% : 0%),
-                PathElement::Line, PathElement::Point(50%, self.flap > 0 ? 25% + (Math::min(21.5, self.flap * 0.26))% : 0%),
-                PathElement::Line, PathElement::Point(100%, self.flap > 0 ? 25% : 0%),
-                PathElement::Line, PathElement::Point(100%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
-                PathElement::Line, PathElement::Point(50%, self.envelope > 0 ? (46.5 + self.drop * 50)% : 100%), PathElement::Close
-            ]}/>
+            <Crane width=100% height=100% faces={self.sheet.front} light_mode={self.light_mode}/>
+        } else {
+            <Group class="sleeve">
+                // The wax and the outer paper face share the crease at the top.
+                if self.flap > 0 {
+                    <Group width=100% height=100% anchor_y=0% _raycastable=false
+                        rotate_x={(OpenSourceSection::hinge_degrees(self.flap))deg}>
+                        <HeartSeal x=50% y=46%
+                            width={(Math::min(self.panel_width * 0.17, 86))px}
+                            height={(Math::min(self.panel_width * 0.17, 86))px}
+                            scale={(self.seal)%} rotate={((self.seal - 100) * -0.5)deg}/>
+                        <Path class="flap" stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
+                            fill={material: {Material::unlit()}, paint: @gradient {
+                                linear: {start: [38%,0%], end: [50%,60%]}
+                                0%: {self.light_mode ? rgb(255,254,250) : rgb(60,60,59)}
+                                100%: {self.light_mode ? rgb(231,227,220) : rgb(29,29,28)}
+                            }}/>
+                        <Path class="flap" y=4px fill=rgba(0,0,0,58)/>
+                    </Group>
+                }
+                <EnvelopePocket width=100% height=100% light_mode={self.light_mode}/>
+            </Group>
+        }
+        // Keep one card in the static reader and both animated layouts.
+        <Mask x=50% y=50% width=100% height={self.study ? 100% : 200%}>
+            <LetterCard x=50% y={self.study ? (self.sheet.card_y)px : 50% - (self.lift * 50)%} anchor_y=50%
+                follow_pointer={!self.study && self.gpu && self.reading && self.playhead >= 950}
+                width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
+                light_mode={self.light_mode} ink={self.study ? self.sheet.ink : self.ink} content_height=bind:self.panel_height/>
+            if self.study {
+                <Path width=100% height=100% fill=BLACK elements={self.sheet.opening}/>
+            } else {
+                // Once the pocket fades, extend the clip past the whole card and leave it stationary.
+                <Path width=100% height=100% fill=BLACK elements={[
+                    PathElement::Point(0%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
+                    PathElement::Line, PathElement::Point(0%, self.flap > 0 ? 25% : 0%),
+                    PathElement::Line, PathElement::Point(50%, self.flap > 0 ? 25% + (Math::min(21.5, self.flap * 0.26))% : 0%),
+                    PathElement::Line, PathElement::Point(100%, self.flap > 0 ? 25% : 0%),
+                    PathElement::Line, PathElement::Point(100%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
+                    PathElement::Line, PathElement::Point(50%, self.envelope > 0 ? (46.5 + self.drop * 50)% : 100%), PathElement::Close
+                ]}/>
+            }
         </Mask>
-
-        <Group class="sleeve">
-            <Rectangle width=100% height=100% corner_radius=8 _raycastable=false
-                fill={material: {Material::unlit()}, paint: @gradient {
-                    linear: {start: [50%,0%], end: [50%,60%]}
-                    0%: {self.light_mode ? rgb(201,197,190) : rgb(34,34,32)}
-                    100%: {self.light_mode ? rgb(168,163,155) : rgb(10,10,10)}
-                }}/>
-            if self.flap < 0 {
-                <Path class="flap" anchor_y=0% scale_y={(self.flap)%}
-                    stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
+        if self.study {
+            <Crane width=100% height=100% faces={self.sheet.back} light_mode={self.light_mode}/>
+        } else {
+            <Group class="sleeve">
+                <Rectangle width=100% height=100% corner_radius=8 _raycastable=false
                     fill={material: {Material::unlit()}, paint: @gradient {
-                        linear: {start: [50%,0%], end: [50%,62%]}
-                        0%: {self.light_mode ? rgb(207,203,195) : rgb(31,31,30)}
-                        100%: {self.light_mode ? rgb(248,246,240) : rgb(56,56,53)}
+                        linear: {start: [50%,0%], end: [50%,60%]}
+                        0%: {self.light_mode ? rgb(201,197,190) : rgb(34,34,32)}
+                        100%: {self.light_mode ? rgb(168,163,155) : rgb(10,10,10)}
                     }}/>
-            }
-            <Rectangle y=6px width=100% height=100% corner_radius=9 fill=rgba(0,0,0,42) _raycastable=false/>
-        </Group>
+                if self.flap < 0 {
+                    <Path class="flap" anchor_y=0% scale_y={(self.flap)%}
+                        stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
+                        fill={material: {Material::unlit()}, paint: @gradient {
+                            linear: {start: [50%,0%], end: [50%,62%]}
+                            0%: {self.light_mode ? rgb(207,203,195) : rgb(31,31,30)}
+                            100%: {self.light_mode ? rgb(248,246,240) : rgb(56,56,53)}
+                        }}/>
+                }
+                <Rectangle y=6px width=100% height=100% corner_radius=9 fill=rgba(0,0,0,42) _raycastable=false/>
+            </Group>
+        }
     </Group>
     ///@reader.ignore
-    <Acrostic light_mode={self.light_mode} x=50% y=50% anchor=50% scale_x={(self.artwork_scale_x)%} scale_y={(self.artwork_scale_y)%} width={(self.artwork_width)px}
-        height={(self.artwork_height)px} columns={self.columns}
-        inset_width={self.panel_width * (self.envelope > 0 ? 100 : 91) / Math::max(1, self.artwork_scale_x)}
-        inset_height={(self.envelope > 0 ? self.pocket_height * 2.36 : self.panel_height) * 100 / Math::max(1, self.artwork_scale_y)}/>
+    if !self.study {
+        <Acrostic light_mode={self.light_mode} x=50% y=50% anchor=50% scale_x={(self.artwork_scale_x)%} scale_y={(self.artwork_scale_y)%} width={(self.artwork_width)px}
+            height={(self.artwork_height)px} columns={self.columns}
+            inset_width={self.panel_width * (self.envelope > 0 ? 100 : 91) / Math::max(1, self.artwork_scale_x)}
+            inset_height={(self.envelope > 0 ? self.pocket_height * 2.36 : self.panel_height) * 100 / Math::max(1, self.artwork_scale_y)}/>
+    }
     <Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
 </Group>
 

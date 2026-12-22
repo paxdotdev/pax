@@ -58,6 +58,7 @@ pub struct HomePage {
     pub portal_stack_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
+    pub crane_study: Property<bool>,
     pub open_source_height: Property<f64>,
     pub resource_height: Property<f64>,
     pub hero_sources: Property<Vec<ExampleSource>>,
@@ -213,13 +214,18 @@ impl HomePage {
         );
         steerable.extend(sources!("../../pax-std/src/shaders/", "scales.wgsl"));
         self.steerable_sources.set(steerable);
-        self.open_source_sources.set(sources!(
+        let mut letter = sources!(
             "",
-            ["open_source_section", "letter_card", "heart_seal", "acrostic"],
+            [
+                "open_source_section",
+                "letter_card",
+                "heart_seal",
+                "acrostic"
+            ],
             "envelope_pocket.pax",
             "acrostic_row.pax",
-        ));
-        self.resource_sources.set(sources!(
+        );
+        let mut resources = sources!(
             "",
             [
                 "resource_section",
@@ -227,7 +233,14 @@ impl HomePage {
                 "wave_action",
                 "hero_curtain"
             ],
-        ));
+        );
+        if cfg!(debug_assertions) && crate::open_source_section::study_requested() {
+            letter.extend(sources!("", "crane.pax"));
+            letter.extend(sources!("open_source_section/", "crane.rs", "paper.rs"));
+            resources.extend(sources!("", ["acrostic"], "acrostic_row.pax"));
+        }
+        self.open_source_sources.set(letter);
+        self.resource_sources.set(resources);
     }
 }
 

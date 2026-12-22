@@ -1567,7 +1567,7 @@ Reduced motion keeps the copy fully visible.
 
 ## Free and open source / kinetic acrostic
 
-`OpenSourceSection` follows the AI section and precedes the final CTA.
+`OpenSourceSection` follows the Pax Portal announcement and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
 creative mission and closes with a link to the Pax repository.
 The section, card, seal and acrostic are inspectable through their own ExampleHost.
@@ -1590,6 +1590,21 @@ dragging to scroll moves only the light.
 Reduced motion and CPU rendering show the centered card immediately.
 Run `node --test pax-website/tests/letter-smoke.cjs` with `PAX_SITE_URL`
 set to the preview to check the mobile link and exposed tape hit targets.
+
+In a debug Web preview, append `?crane` to try the scroll-driven paper
+study. It needs GPU rendering, motion enabled, a section at least 320px wide
+and a viewport at least 650px tall. Scroll past the Portal announcement to
+release the card and unfold the envelope. Reverse at any point to retrace the
+folds. The acrostic frames the Get started panel. Only the exposed
+parts of the tapes respond to taps. The normal URL keeps the original
+envelope. CPU and reduced motion still show the fully written card immediately.
+
+The editable model in [paper.rs](src/open_source_section/paper.rs) follows
+[Origami-Fun’s traditional crane guide](https://www.911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf).
+It samples creases, moving layers and signed turns from scroll progress.
+The neck, tail and head turn as folded packets. Their inner tucks are
+simplified. [crane.rs](src/open_source_section/crane.rs) projects the
+faces, clips the card and places the bird on its upper-right corner.
 
 `Acrostic` uses four retained cyclic tapes containing MAKE, PLAY, OPEN, FREE,
 and CODE. A deterministic solver chooses matching letter occurrences for each

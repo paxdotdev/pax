@@ -4,6 +4,30 @@ use crate::{
 };
 use pax_kit::*;
 
+pub mod crane;
+mod paper;
+use crate::open_source_section::crane::{Crane, Stationery};
+
+pub(crate) fn study_requested() -> bool {
+    #[cfg(all(target_arch = "wasm32", debug_assertions))]
+    {
+        web_sys::window()
+            .and_then(|window| window.location().search().ok())
+            .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
+            .is_some_and(|params| params.has("crane"))
+    }
+    #[cfg(not(all(target_arch = "wasm32", debug_assertions)))]
+    false
+}
+
+fn progress(top: f64, area: ReadingArea, travel: f64) -> f64 {
+    if travel > 0. && top.is_finite() {
+        ((area.top - top) / travel).clamp(0., 1.)
+    } else {
+        0.
+    }
+}
+
 #[pax]
 #[file("envelope_pocket.pax")]
 pub struct EnvelopePocket {
@@ -26,6 +50,10 @@ pub struct OpenSourceSection {
     pub pocket_height: Property<f64>,
     pub gpu: Property<bool>,
     pub reading: Property<bool>,
+    pub study: Property<bool>,
+    pub sheet: Property<Stationery>,
+    pub travel: Property<f64>,
+    pub progress: Property<f64>,
     pub playhead: Property<f64>,
     pub flap: Property<f64>,
     pub lift: Property<f64>,
@@ -51,7 +79,49 @@ fn stationery_height(pocket: f64) -> f64 {
 }
 
 impl OpenSourceSection {
+    fn bind_sheet(&mut self, ctx: &NodeContext) {
+        let progress = self.progress.local();
+        let width = self.panel_width.local();
+        let height = self.panel_height.local();
+        let bounds = ctx.bounds_self.clone();
+        let travel = self.travel.local();
+        let light = self.light_mode.local();
+        let deps = [
+            progress.untyped(),
+            width.untyped(),
+            height.untyped(),
+            bounds.untyped(),
+            travel.untyped(),
+            light.untyped(),
+        ];
+        self.sheet.replace_with(LocalProperty::computed(
+            move || {
+                let (w, h) = bounds.get();
+                crane::arrange(
+                    progress.get(),
+                    (w, h - travel.get()),
+                    width.get(),
+                    height.get(),
+                    light.get(),
+                )
+            },
+            &deps,
+        ));
+    }
+
+    pub fn scrub(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        // Only observe the stationary section. A moving sheet cannot drive itself.
+        self.progress.set_if_neq(progress(
+            event.current.bounds.y0,
+            ReadingArea::from_context(ctx),
+            self.travel.get(),
+        ));
+    }
+
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
+        if self.study.get() {
+            return;
+        }
         let sample = event.current;
         self.reading.set_if_neq(
             sample.is_in_viewport()
@@ -67,7 +137,15 @@ impl OpenSourceSection {
         let reduced = ctx
             .with_store(|motion: &mut ReducedMotion| motion.0.clone())
             .unwrap_or_else(|_| LocalProperty::new(false));
+        let requested = study_requested();
+        if requested {
+            self.bind_sheet(ctx);
+        }
+        let study = self.study.local();
+        let travel = self.travel.local();
         let gpu = self.gpu.local();
+        let study_gpu = gpu.clone();
+        let study_reduced = reduced.clone();
         let reading = self.reading.local();
         let playhead = self.playhead.local();
         let ink = self.ink.local();
@@ -129,6 +207,8 @@ impl OpenSourceSection {
             nav_width.untyped(),
             viewport.untyped(),
             panel_height.untyped(),
+            study_gpu.untyped(),
+            study_reduced.untyped(),
         ];
         let content_height = self.content_height.local();
         let art_scale_y = self.artwork_scale_y.local();
@@ -140,7 +220,16 @@ impl OpenSourceSection {
         let art_height = self.artwork_height.local();
         let update = move || {
             let section = (bounds.get().0, viewport.get().height);
-            let (count, width, panel) = mission_layout(section, nav_width.get());
+            let enabled = requested
+                && study_gpu.get()
+                && !study_reduced.get()
+                && section.1 >= 650.
+                && section.0 >= 320.;
+            study.set_if_neq(enabled);
+            let (count, width, mut panel) = mission_layout(section, nav_width.get());
+            if enabled {
+                panel = panel.min((section.1 - 108.) * 0.75);
+            }
             columns.set_if_neq(count);
             art_width.set_if_neq(width);
             art_scale_x.set_if_neq(if width > 0.0 {
@@ -152,6 +241,14 @@ impl OpenSourceSection {
             let pocket = panel_height.get() + 12.;
             pocket_height.set_if_neq(pocket);
             let (scale_y, extent) = mission_height(height, stationery_height(pocket));
+            let (scale_y, extent) = if enabled {
+                let stage = section.1 - 108.;
+                travel.set_if_neq(stage * 1.5);
+                (100. * stage / height.max(1.), stage + travel.get())
+            } else {
+                travel.set_if_neq(0.);
+                (scale_y, extent)
+            };
             art_height.set_if_neq(height);
             art_scale_y.set_if_neq(scale_y);
             content_height.set_if_neq(extent);
@@ -185,6 +282,16 @@ fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_uses_the_presented_section_top_and_clamps_both_ends() {
+        let area = ReadingArea::new(900., 66., 12.);
+        for (offset, expected) in [(-1., 0.), (0., 0.), (180., 0.25), (720., 1.), (800., 1.)] {
+            assert_eq!(progress(area.top - offset, area, 720.), expected);
+        }
+        assert_eq!(progress(area.top - 100., area, 0.), 0.);
+        assert_eq!(progress(f64::NAN, area, 720.), 0.);
+    }
 
     #[test]
     fn letter_has_room_to_clear_the_envelope_and_source_tab() {

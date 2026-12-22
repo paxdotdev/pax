@@ -12,6 +12,10 @@ test('the mobile letter tilts on outside taps and flattens for reading without b
         const url = new URL('/?pax_renderer=gpu', process.env.PAX_SITE_URL);
         await page.route('**/*', route => new URL(route.request().url()).origin === url.origin
             ? route.continue() : route.abort());
+        const metadata = await page.request.get(new URL('/route-metadata.json', url).href);
+        const article = (await metadata.json()).documents['/'];
+        assert.equal(article.match(/<h2>A love letter to the pixel<\/h2>/g)?.length, 1);
+        assert.equal(article.match(/<a href="https:\/\/github.com\/paxdotdev\/pax">Check out Pax on GitHub/g)?.length, 1);
         await page.goto(url.href, {waitUntil: 'domcontentloaded'});
         await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
             || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});

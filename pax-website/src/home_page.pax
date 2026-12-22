@@ -74,13 +74,13 @@
                 inline_source_viewer={!self.compact_sources} show_expand=true expanded=bind:self.open_source_source_expanded
                 selected_source=bind:self.open_source_source_selected
                 show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <OpenSourceSection light_mode={self.light_mode} gpu={@gpu} content_height=bind:self.open_source_height/>
+                <OpenSourceSection study=bind:self.crane_study light_mode={self.light_mode} gpu={@gpu} content_height=bind:self.open_source_height/>
             </ExampleHost>
             <ExampleHost class="site_source_tab" width=100% height={(self.resource_height > 0 ? self.resource_height : @viewport.height)px} title="Get started" sources={self.resource_sources}
                 drawer_open=bind:self.resource_source_open inline_source_viewer={!self.compact_sources}
                 show_expand=true expanded=bind:self.resource_source_expanded
                 selected_source=bind:self.resource_source_selected show_theme_toggle=false chrome_light_mode={self.light_mode} source_light_mode={self.light_mode}>
-                <ResourceSection light_mode=bind:self.light_mode content_height=bind:self.resource_height/>
+                <ResourceSection study={self.crane_study} light_mode=bind:self.light_mode content_height=bind:self.resource_height/>
             </ExampleHost>
         </Stacker>
     </Scroller>

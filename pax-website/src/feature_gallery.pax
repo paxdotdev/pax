@@ -23,7 +23,7 @@
                 @textbox_input=self.hold_for_edit @textbox_change=self.finish_edit>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="SPACE · 3D" title="Perspective and animatable cameras"
-                    summary="Animate camera position and zoom without changing layout. In perspective, nearby objects appear larger and move farther across the view as the camera pans."
+                    summary="Pan and zoom without moving the layout. On GPU web, macOS and iOS, perspective makes nearby objects appear larger."
                     docs_label="CAMERAS" docs_url="https://docs.pax.dev/2d-and-3d.html#controlling-the-root-camera">
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="theater"/>
                 </FeatureCard>
@@ -95,19 +95,19 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="COMPOSITION" title="Fixed overlays and component transfers"
-                    summary="Keep content fixed to the viewport while the page scrolls. Move a component into or out of an overlay without resetting its state."
+                    summary="Keep a control in view as the page scrolls. Move it into or out of an overlay without resetting its state."
                     docs_label="FIXED OVERLAYS" docs_url="https://docs.pax.dev/compositing-effects.html#fixed-overlays">
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="watch"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="APPLICATION LOGIC" title="Async execution"
-                    summary="Run custom async work with Tokio on native targets or with browser futures on the web. Tie tasks to a component’s lifetime and cancel or replace requests without publishing stale results."
+                    summary="Load data with Tokio on native targets or browser futures on the web. Tie requests to a component and cancel stale work."
                     docs_label="ASYNC WORK" docs_url="https://docs.pax.dev/application-lifecycle-async.html#load-retry-replace-and-cancel-a-request">
                     <FeatureStudy width=100% height=100% light_mode={self.light_mode} kind="departures"/>
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="DEV TOOLING" title="Template Hot Reload"
-                    summary="Reload Pax templates in debug CLI sessions on supported targets while keeping the app running. Rust logic changes require a rebuild and restart."
+                    summary="Edit a file-backed template in a debug preview and see compatible changes in place. Rust edits need a rebuild."
                     docs_label="HOT RELOADING" docs_url="https://docs.pax.dev/getting-started.html#hot-reloading">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="hot"/>
                 </FeatureCard>
@@ -153,7 +153,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="NATIVE · PLATFORM" title="Accelerometer & Gyro"
-                    summary="Bind device orientation and acceleration directly into reactive expressions; mobile WebKit permission remains an app-owned user gesture."
+                    summary="Bind tilt and acceleration to your UI on supported devices. Mobile WebKit requires a user gesture to request access."
                     docs_label="BUILT-IN GLOBALS"
                     docs_url="https://docs.pax.dev/data-binding-expressions.html#built-in-globals">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="gyro"/>
@@ -206,7 +206,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="RENDERING" title="SVG Ejection"
-                    summary="Convert a supported SVG subset at build time into editable Pax Path source that can be styled, inspected, and animated."
+                    summary="Use pax-cli svg-import to turn supported SVG artwork into editable Pax paths. Restyle or animate the paths in your template."
                     docs_label="SVG IMPORT" docs_url="https://docs.pax.dev/drawing-styling.html#bring-in-an-svg">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="svg"/>
                 </FeatureCard>
@@ -219,7 +219,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="NATIVE · PLATFORM" title="Photo Picker"
-                    summary="Open the platform photo picker from slotted Pax content and receive the selected image through a typed event."
+                    summary="Let people choose photos on the web, macOS, iOS and iPadOS. Use the returned image handle to show a preview."
                     docs_label="PHOTO PICKER"
                     docs_url="https://docs.pax.dev/user-interface-controls.html#photopicker">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="photo_picker"/>
@@ -246,7 +246,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="LANGUAGE" title="Target-Aware Settings"
-                    summary="Branch settings on viewport and target globals to make deliberate platform, orientation, and responsive adaptations inside one declarative component."
+                    summary="Use the viewport size and target platform to change spacing, layout or controls in one template."
                     docs_label="CONDITIONAL SETTINGS"
                     docs_url="https://docs.pax.dev/template-language.html#conditional-settings">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="responsive"/>
@@ -272,7 +272,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="RUNTIME · APPLICATION" title="Computed Properties"
-                    summary="Build typed derived state in Rust's reactive property graph when template expressions are not the right ownership boundary."
+                    summary="Derive a value from other properties in Rust. When a dependency changes, Pax updates the result where it’s used."
                     docs_label="COMPUTED PROPERTIES"
                     docs_url="https://docs.pax.dev/state-properties.html#computed-properties">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="computed"/>
@@ -291,7 +291,7 @@
                 </FeatureCard>
                 <FeatureCard light_mode={self.light_mode} width=100% height=100% marquee_hovered=bind:marquee_hovered
                     category="TEXT · MEDIA" title="Reactive Image Sources"
-                    summary="Bind asset paths or URL-backed image sources to state so rendered imagery can change without imperative host-element management."
+                    summary="Bind an image to an asset path or URL. Change the bound value to show a different image."
                     docs_label="IMAGE SOURCES" docs_url="https://docs.pax.dev/text-fonts-images.html#image-sources">
                     <FeatureStudy light_mode={self.light_mode} width=100% height=100% kind="moon"/>
                 </FeatureCard>

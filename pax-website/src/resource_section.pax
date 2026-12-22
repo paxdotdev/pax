@@ -3,20 +3,35 @@
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
     <Stacker id=footer_content width=100% y=100% anchor_y=100% autosize=true gutter=40px>
-        <Stacker class="footer_column" autosize=true gutter=20px>
-            ///@reader.h2
-            <Text class="editorial_title" width=100%>Get started</Text>
-            <Text class="editorial_body" width=100% markdown=true>Start with a prompt or [set up Rust](https://docs.pax.dev/getting-started/) and run your first Pax app.</Text>
-            <GetStarted light_mode={self.light_mode} width=100% height={self.get_started_height > 0 ? (self.get_started_height)px : 128px}
-                ai=false placement="footer" content_height=bind:self.get_started_height/>
-            <Stacker width=100% height=56px direction=StackerDirection::Horizontal gutter=12px>
-                <GlassAction light_mode={self.light_mode} width=100% height=100% label="Read the guide" url="https://docs.pax.dev/getting-started/" primary=true/>
-                <GlassAction light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
+        <Group id=closing_copy width=100% autosize=true autosize_x=false autosize_y=true>
+            <Stacker id=cta_column class="footer_column" autosize=true gutter=20px
+                padding_y={self.study ? 90px : 0px}>
+                ///@reader.h2
+                <Text class="editorial_title" width=100%>Get started</Text>
+                <Text class="editorial_body" width=100% markdown=true>Start with a prompt or [set up Rust](https://docs.pax.dev/getting-started/) and run your first Pax app.</Text>
+                <GetStarted light_mode={self.light_mode} width=100% height={self.get_started_height > 0 ? (self.get_started_height)px : 128px}
+                    ai=false placement="footer" content_height=bind:self.get_started_height/>
+                <Stacker width=100% height=56px direction=StackerDirection::Horizontal gutter=12px>
+                    <GlassAction light_mode={self.light_mode} width=100% height=100% label="Read the guide" url="https://docs.pax.dev/getting-started/" primary=true/>
+                    <GlassAction light_mode={self.light_mode} width=100% height=100% label="GitHub" url="https://github.com/paxdotdev/pax" github=true/>
+                </Stacker>
             </Stacker>
-        </Stacker>
+            ///@reader.ignore
+            if self.study {
+                <Rectangle x=50% y=50% width={(self.copy_width + 32)px} height={100% - 140px}
+                    layout_role=LayoutRole::Breakout corner_radius=20 _raycastable=false
+                    fill={paint: {SiteTheme::ink(self.light_mode)}, opacity: 96%, material: {Material::unlit()}}
+                    stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}/>
+                <Acrostic x=50% y=50% anchor=50% width=100% height={(self.art_height)px}
+                    layout_role=LayoutRole::Breakout light_mode={self.light_mode} columns={self.columns}
+                    scale_y={(100 * self.copy_height / Math::max(1, self.art_height))%}
+                    inset_width={self.copy_width + 32}
+                    inset_height={Math::max(0,self.copy_height - 140) * self.art_height / Math::max(1,self.copy_height)}/>
+            }
+        </Group>
         <Group id=footer_panel width=100% autosize=true>
-            <Rectangle class="footer_column site_rule" height=1px layout_role=LayoutRole::Breakout/>
-            <Stacker class="footer_column" autosize=true padding_y={(Math::max(40, @viewport.height * 0.07))px}>
+            <Rectangle class=["footer_column", "site_rule"] height=1px layout_role=LayoutRole::Breakout/>
+            <Stacker class="footer_column" autosize=true padding_y={self.study && self.compact ? 40px : (Math::max(40, @viewport.height * 0.07))px}>
                 <Stacker id=footer_links autosize=true autosize_y=true gutter={self.compact ? 4px : 6px}
                     direction={self.compact ? StackerDirection::Vertical : StackerDirection::Horizontal}>
                     <Text id=footer_destinations class="editorial_body" markdown=true wrap={self.compact}
@@ -45,6 +60,9 @@
     .footer_column {
         x: 50%
         width: {self.compact ? (100% - 48px) : 88%}
+    }
+    if self.study {
+        #cta_column { width: {(self.copy_width)px} }
     }
     if self.compact {
         #footer_links { width: 100% }
