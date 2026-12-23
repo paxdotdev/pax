@@ -2072,34 +2072,61 @@ impl PaxChassisWeb {
     // compare against the displayed view, with dispatch's live scroll offsets.
     #[doc(hidden)]
     pub fn can_publish_page_tile(&mut self, page: u32, key: &str) -> Result<bool, JsValue> {
-        if !self.surface_policy.browser.iphone_safari_webgpu()
-            || self.has_pending_properties()
-            || !self.render_work_is_settled()
-            || self.installed_surfaces.borrow().updating
-            || !self.engine.borrow().first_scroll_surface_ready(
-                &self.render_work,
-                self.render_context.as_ref(),
-                page,
-                key,
-            )
-        {
+        if self.page_tile_paint_blocker(page, key).is_some() {
             return Ok(false);
         }
         let Some(candidate) = self.capture_displayed_input()? else {
             return Ok(false);
         };
+        Ok(self.matches_displayed_page(&candidate, page))
+    }
+
+    // Only for a still-sealed revision, before repair reopens it. Taking a
+    // fresh capture here would consume changes from the input publisher.
+    #[doc(hidden)]
+    pub fn review_sealed_page_tile(&self, page: u32, key: &str) -> String {
+        if let Some(reason) = self.page_tile_paint_blocker(page, key) {
+            return reason.into();
+        }
+        match &self.prepared_input {
+            Some(view) if self.matches_displayed_page(view, page) => "eligible",
+            _ => "input",
+        }
+        .into()
+    }
+
+    fn page_tile_paint_blocker(&self, page: u32, key: &str) -> Option<&'static str> {
+        if !self.surface_policy.browser.iphone_safari_webgpu()
+            || self.has_pending_properties()
+            || !self.render_work_is_settled()
+            || self.installed_surfaces.borrow().updating
+        {
+            return Some("unsettled");
+        }
+        if !self.engine.borrow().first_scroll_surface_ready(
+            &self.render_work,
+            self.render_context.as_ref(),
+            page,
+            key,
+        ) {
+            return Some("paint");
+        }
+        None
+    }
+
+    fn matches_displayed_page(&self, candidate: &CapturedInputView, page: u32) -> bool {
         let Some(displayed) = &self.displayed_input else {
-            return Ok(false);
+            return false;
         };
         let Ok(offsets) = self.displayed_scroll_offsets() else {
-            return Ok(false);
+            return false;
         };
-        Ok(candidate.matches_displayed_scroll(
+        candidate.matches_displayed_scroll(
             displayed,
             &self.engine.borrow().runtime_context,
             page,
             &offsets,
-        ))
+        )
     }
 
     #[doc(hidden)]

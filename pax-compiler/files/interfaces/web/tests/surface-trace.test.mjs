@@ -338,6 +338,21 @@ test('extended recording doubles both rings for one capture and still reports ov
     }
 });
 
+test('selection reports the shared-context wait only for the selected lease', () => {
+    const h = harness();
+    const emit = h.listeners.get('pax-surface-trace');
+    const canvas = {id:'row', dataset:{surfaceGeneration:'7', surfaceContentRevision:'8',
+        surfaceContextWaitMs:'0.75', replayPriority:'-3'}};
+    for (const name of ['initialization-considered', 'initialization-selected', 'configuration-acknowledged']) {
+        canvas.dataset.surfaceEvent = name;
+        emit({target:canvas});
+    }
+    const events = h.mount.paxSurfaceTrace;
+    assert.deepEqual(Array.from(events, e => e.contextWaitMs), [undefined, 0.75, undefined]);
+    assert.ok(events.every(e => e.generation === '7' && e.contentRevision === '8' && e.priority === -3));
+    h.trace.dispose();
+});
+
 test('finite capture includes service gates and is stopped and detached on disposal', () => {
     const h = harness();
     const controls = h.mount.paxCapture;
@@ -350,13 +365,17 @@ test('finite capture includes service gates and is stopped and detached on dispo
     assert.equal(service.pending,true);
     assert.equal(service.hostMs,0.5);
     h.trace.recordRenderWork({pending:true, units:1, setup_ms:2, ordinary_ms:0,
-        preparation:{initializations:1,submitted:0,elapsed_ms:3},
+        preparation:{initializations:1,submitted:0,elapsed_ms:3,visible_wait:[1,'initialization'],deferred:2},
+        preparing_behind_submission:true,
         host:{fromFrame:false,epoch:7,remainingMs:0}},5);
     const work=h.mount.paxSurfaceCapture.events.filter(e=>e.event==='render-service').at(-1);
     assert.equal(work.initialized,1);
     assert.equal(work.setupMs,2);
     assert.equal(work.preparationMs,3);
     assert.equal(work.host.epoch,7);
+    assert.deepEqual(Array.from(work.visibleWait),[1,'initialization']);
+    assert.equal(work.deferred,2);
+    assert.equal(work.behindSubmission,true);
     h.trace.dispose();
     assert.equal(capture.active,false);
     assert.equal(h.mount.paxSurfaceCapture,undefined);

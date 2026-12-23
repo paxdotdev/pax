@@ -3,6 +3,7 @@
 async function homeScroll({smoothSteps, duration, settle, reverse = false, manual = false, trace = false,
     shouldStop = () => false} = {}) {
     const smooth = smoothSteps !== undefined;
+    const roundTrip = manual && reverse;
     if (smooth && (!Number.isInteger(smoothSteps) || smoothSteps < 1 || smoothSteps > 7)) {
         throw Error('Expected smoothSteps to be an integer from 1 to 7');
     }
@@ -65,14 +66,14 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
                 gaps: intervals(true), fullWidth: intervals(false),
                 approvedY: Number(host.dataset.approvedScrollY)});
             views.push({tiles, width: innerWidth});
-            if (smooth) {
+            if (smooth || roundTrip) {
                 const previous = samples.at(-2);
                 const sample = samples.at(-1);
                 if (!Number.isFinite(sample.ms) || !Number.isFinite(sample.sampledMs) ||
                     (previous && (sample.ms <= previous.ms || sample.sampledMs < previous.sampledMs))) {
-                    throw Error('Invalid smooth scroll timestamps');
+                    throw Error('Invalid scroll timestamps');
                 }
-                if (!Number.isFinite(end) || end <= 1 || !Number.isFinite(y)) throw Error('Invalid smooth scroll range');
+                if (!Number.isFinite(end) || end <= 1 || !Number.isFinite(y)) throw Error('Invalid scroll range');
             }
             if (!target) {
                 if (now - begin >= ms) break;
@@ -115,7 +116,7 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
     }
     try {
         await leg(manual ? 'manual' : 'first', duration, manual ? null : end => end);
-        await leg('bottom', settle);
+        await leg(roundTrip ? 'top' : 'bottom', settle);
         if (reverse && !manual) {
             await leg('return', duration, () => 0);
             await leg('top', topSettle);
@@ -147,9 +148,32 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
         }
         samples[i].missingFraction = missing / (width * height);
     }
+    // A real swipe can turn between two callbacks. Keep one observation per
+    // timestamp and use the turn as the shared boundary of both integrals.
+    let turn, complete;
+    if (roundTrip) {
+        const travel = samples.filter(s => s.phase === 'manual');
+        turn = travel.reduce((peak, s) => s.y > peak.y ? s : peak);
+        complete = Math.abs(travel[0].y) < 2 && turn.end > 2 && Math.abs(turn.y - turn.end) < 2
+            && Math.abs(travel.at(-1).y) < 2 && samples.slice(travel.length).every(s => Math.abs(s.y) < 2);
+        let down = true, edge = travel[0].y;
+        for (const s of travel) {
+            s.phase = down ? 'first' : 'return';
+            // A second excursion would mix directions in a single score.
+            edge = down ? Math.max(edge, s.y) : Math.min(edge, s.y);
+            if (Math.abs(s.y - edge) >= 2) complete = false;
+            if (s === turn) down = false;
+        }
+    }
+    // Coverage and publication timing must use the same phase boundaries.
+    const phaseRows = new Map();
+    for (const sample of samples) {
+        if (!phaseRows.has(sample.phase)) phaseRows.set(sample.phase, []);
+        phaseRows.get(sample.phase).push(sample);
+    }
+    if (turn) phaseRows.get('return')?.unshift(turn);
     const summary = {};
-    for (const phase of new Set(samples.map(s => s.phase))) {
-        const rows = samples.filter(s => s.phase === phase);
+    for (const [phase, rows] of phaseRows) {
         const gaps = rows.filter(s => s.gaps.length);
         const intervals = rows.slice(1).map((s, i) => s.ms - rows[i].ms);
         // Integrate the fraction missing over distance so extra callbacks
@@ -173,14 +197,17 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
             lastY: rows.at(-1).y,
         };
     }
-    const bottom = samples.filter(s => s.phase === 'bottom').at(-1);
-    const complete = bottom.end > 0 && Math.abs(bottom.y - bottom.end) < 2 &&
-        (!summary.top || Math.abs(summary.top.lastY) < 2);
+    if (!roundTrip) {
+        const bottom = phaseRows.get('bottom').at(-1);
+        complete = bottom.end > 0 && Math.abs(bottom.y - bottom.end) < 2 &&
+            (!summary.top || Math.abs(summary.top.lastY) < 2);
+    }
     const sparse = samples.some((s, i) => i && (Math.abs(s.y - samples[i - 1].y) >= s.height ||
-        (smooth && s.y !== samples[i - 1].y && s.sampledMs - samples[i - 1].sampledMs >= 100)));
+        ((smooth || roundTrip) && s.y !== samples[i - 1].y && s.sampledMs - samples[i - 1].sampledMs >= 100)));
     const mode = smooth ? 'smooth' : manual ? 'manual' : 'timed';
     const report = {startTime: performance.timeOrigin + start, height, layer, mode, smoothSteps,
         duration, settle, topSettle, complete, sparse, summary, samples};
+    if (roundTrip) report.reverse = true;
     if (trace) {
         if (!recording) throw Error('Surface capture unavailable');
         delete recording.metadata.url;
@@ -208,8 +235,9 @@ async function homeScroll({smoothSteps, duration, settle, reverse = false, manua
                 sample.sincePublicationMs = next ? at - published[next - 1] : null;
             }
             for (const [phase, leg] of Object.entries(summary)) {
-                const from = start + samples.find(s => s.phase === phase).sampledMs;
-                const to = start + samples.findLast(s => s.phase === phase).sampledMs;
+                const rows = phaseRows.get(phase);
+                const from = start + rows[0].sampledMs;
+                const to = start + rows.at(-1).sampledMs;
                 let last = from, longest = 0, batches = 0, reopened = 0, tiles = 0, maxReadyWaitMs = null;
                 for (const event of recording.events) {
                     if (!(event.at > from && event.at <= to)) continue;

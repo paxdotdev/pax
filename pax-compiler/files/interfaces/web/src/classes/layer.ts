@@ -357,5 +357,6 @@ export class Layer {
         canvas.removeAttribute("data-surface-init-started-at");
         canvas.removeAttribute("data-surface-init-completed-at");
         canvas.removeAttribute("data-surface-queued-revision");
+        if (canvas.dataset.surfaceTrace === '1') canvas.removeAttribute("data-surface-considered-generation");
     }
 }

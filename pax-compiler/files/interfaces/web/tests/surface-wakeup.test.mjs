@@ -72,6 +72,7 @@ function harness(search = "", webGpu = false, sessionOptions, view, chassisOverr
     function dependency(name) {
         if (name === './shared-work-budget' || name === './utils/shared-work-budget') return budget;
         if (name === './classes/web-presentation') return load('classes/web-presentation');
+        if (name === './presentation-plan') return load('classes/presentation-plan');
         if (name === './firefox-tile-capture') return load('classes/firefox-tile-capture');
         if (name === './classes/admission-groups') return load('classes/admission-groups');
         if (name === './classes/native-element-pool') return {NativeElementPool: Pool};
@@ -876,6 +877,31 @@ test('the ordinary WebGPU URL holds one animation sample and observes the latest
     assert.equal(h.publications(), 2);
     assert.equal(h.calls.tick, 2);
     assert.deepEqual(h.scrollState(), {observedScroll: 400, publishedScroll: 400});
+});
+
+test('retry tracing distinguishes notification, delivery and supersession without polling again', () => {
+    for (const superseded of [false, true]) {
+        const h = harness('', true);
+        const phases = [];
+        h.pool.publicationCapture = {
+            publication() {},
+            fenceRetry(retry, phase) { phases.push([retry, phase]); },
+        };
+        h.gpuReady(false);
+        h.controls.refresh();
+        h.controls.refresh();
+        h.controls.refresh();
+        assert.equal(h.chassis.wakes.length, 1);
+        h.gpuReady(true);
+        h.chassis.wakes[0].callback();
+        assert.deepEqual(phases.map(p => p[1]), ['requested', 'woken']);
+        assert.equal(h.publications(), 1);
+        if (superseded) h.controls.refresh();
+        h.drain();
+        assert.deepEqual(phases.map(p => p[1]), ['requested', 'woken', superseded ? 'superseded' : 'checking']);
+        assert.ok(phases.every(([retry]) => retry === phases[0][0]));
+        assert.equal(h.publications(), 2);
+    }
 });
 
 test('a late fence can publish and sample one successor before the next refresh', () => {

@@ -1098,16 +1098,33 @@ function retryAfterFence(chassis: PaxChassisWeb, mount: Element) {
     if (admission && !admission.canRetrySubmission) return;
     const retry = {serial: fence};
     fenceRetry = retry;
-    const wake = () => enqueueRenderTask(() => {
-        if (chassis !== currentChassis || mount !== currentMount || fenceRetry !== retry) return;
+    nativePool.publicationCapture?.fenceRetry(retry, 'requested');
+    const check = () => {
+        if (chassis !== currentChassis || mount !== currentMount) return;
+        if (fenceRetry !== retry) {
+            nativePool.publicationCapture?.fenceRetry(retry, 'superseded');
+            return;
+        }
         fenceRetry = undefined;
         if (document.hidden || frameScheduler.suspended || frameInProgress || paintPending ||
-            presentation?.pendingFence !== fence || !chassis.web_submission_complete(fence)) return;
-        if (admission && !admission.canRetrySubmission) return;
+            presentation?.pendingFence !== fence || !chassis.web_submission_complete(fence)
+            || (admission && !admission.canRetrySubmission)) {
+            nativePool.publicationCapture?.fenceRetry(retry, 'held');
+            return;
+        }
+        nativePool.publicationCapture?.fenceRetry(retry, 'checking');
         runFrame(chassis, mount, false, true);
-    });
-    if (chassis.web_submission_complete(fence)) wake();
-    else if (!chassis.wake_on_web_submission(fence, wake)) fenceRetry = undefined;
+    };
+    if (chassis.web_submission_complete(fence)) {
+        nativePool.publicationCapture?.fenceRetry(retry, 'ready');
+        enqueueRenderTask(check);
+    } else if (!chassis.wake_on_web_submission(fence, () => {
+        nativePool.publicationCapture?.fenceRetry(retry, 'woken');
+        enqueueRenderTask(check);
+    })) {
+        nativePool.publicationCapture?.fenceRetry(retry, 'unavailable');
+        fenceRetry = undefined;
+    }
 }
 
 function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromFence = false) {

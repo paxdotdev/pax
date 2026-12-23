@@ -18,6 +18,7 @@ test('only an explicitly planned layer outside current demand can skip initial G
     sync(0);
     assert.deepEqual(Array.from(installed.layersWithoutVisibleTiles), [1, 2]);
     assert.ok(installed.pending.includes('missing'));
+    assert.deepEqual(Array.from(owner.presentationDemand(), t => [t.id, t.canvas]), [['missing', undefined]]);
     assert.equal(owner.presentationReady(), false);
 });
 
@@ -39,6 +40,7 @@ test('visible tile priority can reverse while the same frame is in flight', () =
     assert.equal(owner.presentationCoverage().signature, sealed.signature);
     canvases.get('right').dataset.surfaceContentRevision = '8';
     assert.equal(owner.presentationCoverage(), undefined);
+    assert.deepEqual(Array.from(owner.presentationDemand(), t => t.canvas), [canvases.get('left'), canvases.get('right')]);
     canvases.get('right').dataset.surfaceSubmittedRevision = '8';
     assert.notEqual(owner.presentationCoverage().signature, sealed.signature);
     sync(['left']);

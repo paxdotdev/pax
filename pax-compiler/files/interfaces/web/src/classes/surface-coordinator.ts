@@ -65,6 +65,12 @@ export class SurfaceCoordinator {
         return ready;
     }
 
+    // A pending initializer or draw must not hide the rest of the visible
+    // assignments from a diagnostic. Do not advance the submission watchdog.
+    presentationDemand() {
+        return Array.from(this.requiredForPresentation, id => ({id, canvas: this.canvases.get(id)}));
+    }
+
     isRequiredTile(canvas: HTMLCanvasElement) {
         return this.requiredForPresentation.has(canvas.id) && this.canvases.get(canvas.id) === canvas;
     }

@@ -1140,6 +1140,21 @@ pass `trace: true` and save the returned `trace` alongside the other fields.
 Use `await homeScroll({manual: true, duration: 5000})` for an actual top-to-bottom
 swipe. The probe writes no scroll positions in manual mode.
 
+For a single down-and-back gesture in Safari, start at the top and run
+`await homeScroll({manual: true, reverse: true, duration: 10000, trace: true})`
+on a page loaded with `?pax_surface_trace=1`. Swipe to the bottom and back
+to the top within a single ten-second window. Hold still for the final
+`settle` interval. Repeat on the same page after it has settled. For timing,
+reload without `?pax_surface_trace=1` and omit `trace`.
+
+The manual round trip reports `reverse: true`. The highest observed offset
+ends `first` and starts `return`. Both summaries include that boundary sample,
+which appears once in `samples`. A pause at the turn belongs to the return.
+`top` covers the final settling interval. A missed endpoint or an extra
+reversal of at least two CSS pixels makes the trip incomplete. A moving
+observation gap of 100 ms or more makes it sparse. Inspect both directions
+separately and repeat incomplete or sparse trips.
+
 In `report.json`, inspect `complete`, `sparse` and each phase separately.
 Compare the same `mode` (`timed`, `smooth` or `manual`) and `smoothSteps`.
 The requested `duration` is `null` for smooth runs. Each phase's `durationMs`
@@ -1563,12 +1578,14 @@ Larger outward steps, such as discrete wheel notches, ease the painted
 pose over a few frames. Offscreen poses settle immediately. Reduced motion
 leaves the foreground at rest.
 
-The language introduction and “One codebase, many devices”
-use the [same curves](src/copy_fade.rs) at both viewport edges. Each section
-observes its stationary copy container, not the scaling text. Both use the
-space between the floating nav and the bottom safe area, with the same inset
-at either end. Their staggered fades mirror each other on reverse approach.
-Reduced motion keeps the copy fully visible.
+The language introduction and “One codebase, many devices” share a
+[staggered fade](src/copy_fade.rs) at both viewport edges. Each section
+measures its stationary copy container between the floating nav and the
+bottom safe area, with the same inset at either end. As the copy enters,
+its opacity and scale follow the measured position immediately. A fast
+scroll into the reading interval reveals all the copy in one update.
+Departures ease out using the hero’s exit curve. Reduced motion keeps the
+copy fully visible.
 
 ## Free and open source / kinetic acrostic
 

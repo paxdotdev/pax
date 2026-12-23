@@ -74,6 +74,7 @@ pub struct PreparedWebRenderer {
 // One device/resource service, with independent retained scene/layer state.
 pub(crate) struct WebRendererFamily {
     solids_prepared: std::cell::Cell<bool>,
+    trace_surfaces: bool,
     window: Window,
     policy: WebSurfacePolicy,
     gpu: std::rc::Rc<futures_util::lock::Mutex<Option<pax_gpu::render_backend::SharedGpuContext>>>,
@@ -152,6 +153,7 @@ impl PreparedWebRenderer {
                 policy.clone(),
                 installed.clone(),
                 family.gpu.clone(),
+                family.trace_surfaces,
             ))
         };
         Self {
@@ -243,6 +245,7 @@ pub async fn prepare_renderer() -> Result<PreparedWebRenderer, JsValue> {
     policy.observe_backend_limit(limit);
     let family = std::rc::Rc::new(WebRendererFamily {
         solids_prepared: std::cell::Cell::new(false),
+        trace_surfaces: params.has("pax_surface_trace"),
         window,
         policy,
         gpu: std::rc::Rc::new(futures_util::lock::Mutex::new(shared)),
@@ -352,6 +355,7 @@ fn get_gpu_render_context(
     browser_context: std::rc::Rc<
         futures_util::lock::Mutex<Option<pax_gpu::render_backend::SharedGpuContext>>,
     >,
+    trace_surfaces: bool,
 ) -> impl RenderContext {
     let surface_policy = policy.browser;
     use pax_gpu::{
@@ -376,10 +380,12 @@ fn get_gpu_render_context(
             let document = window.document().unwrap();
             // Waiting for a shared context is not permission to retain stale
             // urgency. Select from the latest committed plan after the await.
+            let waiting_since = trace_surfaces.then(web_time::Instant::now);
             let mut browser_context = browser_context.lock().await;
-            let current_priority = installed
-                .borrow()
-                .initialization_priority(None, |s| unowned_installed_canvas(&document, s));
+            let context_wait = waiting_since.map(|start| start.elapsed().as_secs_f64() * 1000.0);
+            let current_priority = installed.borrow().initialization_priority(None, |s| {
+                unowned_installed_canvas(&document, s, trace_surfaces)
+            });
             let initial_targets = query_layer_canvas_targets(
                 &installed,
                 &document,
@@ -411,6 +417,14 @@ fn get_gpu_render_context(
                 }
                 if !request.needs_surface(&target.key, &target.host_signature) {
                     continue;
+                }
+                // The lock covers a layer request. Only the target selected
+                // after the await can be associated with that wait.
+                if let Some(ms) = context_wait {
+                    let attr = "data-surface-context-wait-ms";
+                    let _ = target.canvas.set_attribute(attr, &ms.to_string());
+                    trace_surface(&target.canvas, "initialization-selected");
+                    let _ = target.canvas.remove_attribute(attr);
                 }
                 // The backend syncs backing dimensions after acquiring the lease.
                 // Redundant DOM width/height writes reset even an equal-sized canvas.
@@ -459,6 +473,9 @@ fn get_gpu_render_context(
                 }
 
                 mark_canvas_configured(&target.canvas);
+                if trace_surfaces {
+                    trace_surface(&target.canvas, "configuration-acknowledged");
+                }
                 let mut renderer = WgpuRenderer::new(backend);
                 let ipad = surface_policy.ipad_safari_webgpu();
                 let bitmap_front = target.canvas.has_attribute("data-pax-bitmap-front");
@@ -579,7 +596,7 @@ fn get_gpu_render_context(
         priority_installed
             .borrow()
             .initialization_priority(Some(layer), |s| {
-                unowned_installed_canvas(&priority_document, s)
+                unowned_installed_canvas(&priority_document, s, trace_surfaces)
             })
     });
     if surface_policy.reclaim_scroller_scratch() {
@@ -589,21 +606,38 @@ fn get_gpu_render_context(
     }
 }
 
-fn unowned_installed_canvas(document: &Document, surface: &InstalledSurface) -> bool {
-    // Most candidates in a live layout already have an owner. Reject those
-    // before resolving the canvas generation and walking its physical host.
-    document
-        .get_element_by_id(&surface.id)
-        .is_some_and(|element| {
-            element
-                .get_attribute("data-pax-surface-owners")
-                .and_then(|v| v.parse::<u32>().ok())
-                .unwrap_or(0)
-                == 0
-                && element
-                    .dyn_ref::<HtmlCanvasElement>()
-                    .is_some_and(|c| matches_installation(c, surface))
-        })
+fn unowned_installed_canvas(
+    document: &Document,
+    surface: &InstalledSurface,
+    trace_surfaces: bool,
+) -> bool {
+    // Reject owned canvases before resolving the generation and physical host.
+    let Some(element) = document.get_element_by_id(&surface.id) else {
+        return false;
+    };
+    if element
+        .get_attribute("data-pax-surface-owners")
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(0)
+        != 0
+    {
+        return false;
+    }
+    let Some(canvas) = element.dyn_ref::<HtmlCanvasElement>() else {
+        return false;
+    };
+    if !matches_installation(canvas, surface) {
+        return false;
+    }
+    // A priority scan can inspect a lease many times before dispatch.
+    if trace_surfaces {
+        let attr = "data-surface-considered-generation";
+        if canvas.get_attribute(attr).as_deref() != Some(surface.generation.as_str()) {
+            let _ = canvas.set_attribute(attr, &surface.generation);
+            trace_surface(canvas, "initialization-considered");
+        }
+    }
+    true
 }
 
 fn matches_installation(canvas: &HtmlCanvasElement, surface: &InstalledSurface) -> bool {

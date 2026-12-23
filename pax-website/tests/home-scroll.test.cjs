@@ -217,6 +217,63 @@ test('stationary manual input and interrupted passes cannot look clean', async (
     await assert.rejects(probe({shouldStop: () => true}), /interrupted/);
 });
 
+function manualTrip(positions, options = {}) {
+    const {probe, env, host, tiles} = fixture();
+    env.scrollTo = () => assert.fail('manual input must never write a scroll offset');
+    const frame = env.requestAnimationFrame;
+    // The first callback sets the time origin. Sampling starts on the second.
+    let index = -2;
+    env.requestAnimationFrame = fn => frame(at => {
+        index++;
+        env.scrollY = positions[index] ?? env.scrollY;
+        if (index === positions.length && options.moveDuringSettle) env.scrollY = 20;
+        if (index > positions.length && options.moveDuringSettle) env.scrollY = 0;
+        if (index === options.hideAt) tiles[3].visibility = 'hidden';
+        else tiles[3].visibility = 'visible';
+        fn(at);
+    });
+    if (options.delayAt !== undefined) {
+        const clock = env.performance.now;
+        env.performance.now = () => clock() + (index >= options.delayAt ? 100 : 0);
+    }
+    host.paxCapture = {start() {}, stop: () => ({startedAt: 10, endedAt: 500, metadata: {},
+        events: [{at: 105, event: 'publication', phase: 'published'}], observations: [{}],
+        overwritten: {events: 0, observations: 0}})};
+    return probe({manual: true, reverse: true, duration: (positions.length - 1) * 10,
+        settle: 10, trace: !!options.trace});
+}
+
+test('manual round trip scores the first return step and its publications without writing offsets', async () => {
+    const path = [0, 50, 100, 150, 200, 250, 300, 350, 400, 350, 300, 250, 200, 150, 100, 50, 0];
+    const result = await manualTrip(path, {hideAt: 9, trace: true});
+    const {samples, summary} = result;
+    assert.ok(result.reverse && result.complete && !result.sparse && result.traceComplete);
+    assert.equal(result.mode, 'manual');
+    assert.deepEqual(Array.from(samples, s => s.y), [...path, 0, 0]);
+    assert.equal(summary.first.lastY, 400);
+    assert.equal(summary.first.missingFraction, 0);
+    assert.equal(summary.first.publication.batches, 0);
+    // One half-missing view at y=350, with 50px on either side of it.
+    assert.equal(summary.return.missingFraction, 25 / 400);
+    assert.equal(summary.return.publication.batches, 1);
+    assert.equal(summary.return.publication.durationMs, 80);
+    assert.equal(summary.top.lastY, 0);
+});
+
+test('manual round trip requires both endpoints and one turn, and flags sparse observations', async () => {
+    const down = [0, 80, 160, 240, 320, 400];
+    const back = [320, 240, 160, 80, 0];
+    for (const path of [[0, 0], down, [...down.slice(1), ...back], [...down.slice(0, -1), ...back],
+        [...down, ...back.slice(0, -1)], [...down, 320, 400, ...back]]) {
+        assert.equal((await manualTrip(path)).complete, false, path.join(','));
+    }
+    assert.ok((await manualTrip([...down, 400, ...back])).complete);
+    assert.equal((await manualTrip([...down, ...back], {moveDuringSettle: true})).complete, false);
+    await assert.rejects(manualTrip([...down, NaN, ...back]), /range/);
+    assert.ok((await manualTrip([...down, 0])).sparse);
+    assert.ok((await manualTrip([...down, ...back], {delayAt: 6})).sparse);
+});
+
 test('a narrow visible tile rules out full-width gaps but not center gaps', async () => {
     const {probe, tiles} = fixture();
     const rect = tiles[2].getBoundingClientRect;

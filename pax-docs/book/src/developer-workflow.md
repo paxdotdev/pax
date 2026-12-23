@@ -197,11 +197,27 @@ Publication records the update to the displayed canvas. Use a screen recording
 to measure the first frame in which the visitor actually sees the image, and
 repeat the interaction with capture off for frame timings.
 
+For a late first draw on WebGPU, follow the tile ID and generation.
+`initialization-queued` marks an unowned assignment in the host plan.
+`initialization-considered` records the first time a renderer priority scan
+finds the assignment available. The renderer rechecks priorities after
+acquiring the shared context. The chosen tile's `initialization-selected`
+event includes the layer request's `contextWaitMs`. Compare these events
+with `render-service` to see which work ran between them.
+
+`initialization-start` follows drawing buffer acquisition.
+`initialization-complete` means backend creation finished. Check for
+`configuration-acknowledged` after assignment revalidation, then
+`first-submit` for the content revision. A recycled canvas can have the
+same ID and a different generation.
+
 If a tile was submitted on time but appeared late, start a Web recording
 with `mount.paxCapture.start({extended: true, publication: true})`. This adds
-events to the same bounded ring. Follow a `submission` to
-`tile-snapshot-ready` when the presenter receives the image or clear, then
-look for it in the `submissions` of a `publication` event with phase `sealed`
+events to the same bounded ring. Follow a `submission` from `tile-submitted`
+to `tile-snapshot-requested` to measure synchronous snapshot setup. The
+`method` identifies a 2D canvas copy, GPU copy, bitmap request or transparent
+clear. `tile-snapshot-ready` records delivery to the presenter. Look for the
+submission in the `submissions` of a `publication` event with phase `sealed`
 or `retained-submit`. Compare its tile ID with the batch's `required` IDs.
 An already displayed tile can be required without a new submission.
 
@@ -213,6 +229,27 @@ the same submission and fence. `published` records the handoff of the
 batch and input geometry. These timestamps mark main-thread checks.
 They cannot time GPU completion or display refresh directly. A batch
 sealed before recording began has no capture-local number.
+
+For a scheduled WebGPU retry, group `fence-retry` events by `attempt`.
+`ready` means the fence was already complete when checked. `woken` records
+the completion callback. The subsequent host task can start a new check
+(`checking`), defer it (`held`), or find another turn has already replaced
+the request (`superseded`). An ordinary refresh can publish without a retry.
+
+On a WebGPU `coverage-changed` event, inspect `review.demand` for the
+current visible assignments, including those still waiting for configuration
+or drawing. Match each `submission` to its snapshot and publication. The
+`review.fence` value reports whether the sealed batch had a fence and whether
+the main thread had observed its completion at this check. A ready image
+can still be waiting for that fence. A `clear` is a transparent submission.
+
+For an image, `fill` reports the first obstacle to filling an empty page cell.
+On iPhone Safari, `eligible` means the recorded page placement, paint and
+input checks passed at that instant. The check leaves the displayed frame
+alone. Compare its timestamp with the next uncovered sample and the actual
+`tile-published` event while the cell remains visible. Count each submission
+once even if several probes saw it. A `review.scene` of `unverified-scene`
+means the images alone cannot establish that the whole frame is coherent.
 
 For the repository's Paxflix benchmark, use `--gesture sustained` for the
 original route or `--gesture sustained-full` to reach all 84 shelves. To check

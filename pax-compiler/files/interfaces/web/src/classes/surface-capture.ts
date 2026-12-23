@@ -71,6 +71,8 @@ export class SurfaceCapture {
     private nextSubmission = 0;
     private batches = new WeakMap<object, number>();
     private nextBatch = 0;
+    private retries = new WeakMap<object, number>();
+    private nextRetry = 0;
     private admission?: unknown;
     private events: TraceRing<Record<string, unknown>>;
     private observations: TraceRing<Record<string, unknown>>;
@@ -122,25 +124,40 @@ export class SurfaceCapture {
         if (observation.layers.some(l => l.unsubmittedArea > 0)) this.unsubmittedObservations++;
         this.observations.push({at,event:'planned-coverage',...observation});
     }
-    tile(event: string, tile: {id: string; generation: string; content: string}, frame?: number) {
+    tile(event: string, tile: {id: string; generation: string; content: string}, frame?: number,
+        method?: 'clear' | 'gpu-copy' | 'canvas-2d' | 'bitmap') {
         if (!this.active) return;
         if (event === 'tile-submitted') this.submissionIds.set(tile, ++this.nextSubmission);
         // A submission made before recording can publish inside this window.
         this.event(performance.now(), event, {id: tile.id, generation: tile.generation,
-            contentRevision: tile.content, submission: this.submissionIds.get(tile), frame});
+            contentRevision: tile.content, submission: this.submissionIds.get(tile), frame, method});
     }
+    // A serial can be reused after repair. A callback from before capture
+    // cannot be attributed to an attempt in this recording.
+    fenceRetry(retry: {serial: bigint}, phase: 'requested' | 'ready' | 'woken' | 'unavailable'
+        | 'superseded' | 'held' | 'checking') {
+        if (!this.active || !this.publicationEnabled) return;
+        if (phase === 'requested') this.retries.set(retry, ++this.nextRetry);
+        const attempt = this.retries.get(retry);
+        if (attempt !== undefined) {
+            this.event(performance.now(), 'fence-retry', {attempt, fence: retry.serial.toString(), phase});
+        }
+    }
+
+    submissionOf(tile: object) { return this.submissionIds.get(tile); }
+
     // A repair can reuse the same tiles and even the same fence. Number
     // the seal, and keep only scalar receipts in the recording.
     publication(phase: 'sealed' | 'retained-submit' | 'coverage-changed' | 'waiting-fence'
         | 'waiting-snapshot' | 'lost-snapshot' | 'reopened' | 'published', sealed: {
             fence?: bigint; coverage: {required: ReadonlySet<string>};
             batch: {tiles: {values(): IterableIterator<{id: string}>}};
-        }, tile?: {id: string}) {
+        }, tile?: {id: string}, review?: Record<string, unknown>) {
         if (!this.active || !this.publicationEnabled) return;
         if (phase === 'sealed') this.batches.set(sealed, ++this.nextBatch);
         const membership = phase === 'sealed' || phase === 'retained-submit';
         this.event(performance.now(), 'publication', {
-            phase, batch: this.batches.get(sealed), fence: sealed.fence?.toString(),
+            phase, batch: this.batches.get(sealed), fence: sealed.fence?.toString(), review,
             required: membership ? [...sealed.coverage.required] : undefined,
             submissions: membership ? Array.from(sealed.batch.tiles.values(),
                 t => ({id: t.id, submission: this.submissionIds.get(t)})) : undefined,

@@ -143,16 +143,34 @@ test('publication capture separates snapshot, fence and coverage waits across a 
     // the batch intact until an ordinary turn could repair its coverage.
     const {events} = JSON.parse(JSON.stringify(capture.snapshot()));
     assert.deepEqual(events.map(e => e.phase ?? e.event), [
-        'tile-submitted', 'sealed', 'waiting-fence', 'waiting-snapshot', 'tile-snapshot-ready',
+        'tile-submitted', 'tile-snapshot-requested', 'sealed', 'waiting-fence', 'waiting-snapshot',
+        'tile-snapshot-ready',
         'coverage-changed', 'coverage-changed', 'reopened', 'sealed', 'tile-published', 'published',
     ]);
     assert.deepEqual(events.filter(e => e.event === 'publication').map(e => e.batch), [1,1,1,1,1,1,2,2]);
-    assert.deepEqual(events.filter(e => e.id).map(e => e.submission), [1,1,1,1]);
+    assert.deepEqual(events.filter(e => e.id).map(e => e.submission), [1,1,1,1,1]);
+    assert.equal(events[1].method, 'bitmap');
     for (const e of events.filter(e => e.phase === 'sealed')) {
         assert.equal(e.fence, state.fence.toString());
         assert.deepEqual(e.required, ['tile']);
         assert.deepEqual(e.submissions, [{id: 'tile', submission: 1}]);
     }
+});
+
+test('capture identifies synchronous canvas snapshots and transparent clears before delivery', async () => {
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    const doc = {createElement: () => ({getContext: () => ({drawImage() {}})})};
+    const {canvas, owner, submit} = harness(undefined, undefined, true, {publicationCapture: capture}, doc);
+    owner.observeTile = (event, tile) => capture.tile(event, tile);
+    submit({width: 80, height: 40});
+    canvas.submitClear();
+    const events = Array.from(capture.snapshot().events);
+    assert.deepEqual(events.filter(e => e.event === 'tile-snapshot-requested')
+        .map(e => [e.submission, e.method]), [[1, 'canvas-2d'], [2, 'clear']]);
+    assert.ok(!events.some(e => e.event === 'tile-snapshot-ready'));
+    await Promise.resolve();
+    assert.deepEqual(Array.from(capture.snapshot().events).filter(e => e.event === 'tile-snapshot-ready')
+        .map(e => e.submission), [2]);
 });
 
 test('a capture starting after retention sees submitted tiles without inventing a seal', () => {
@@ -1285,18 +1303,122 @@ test('GPU copy support alone does not reserve a pending boundary for bitmap fall
     }
 });
 
-function pageFill(positions = [0, 500, 250]) {
-    const h = webkitFront(true, {requiredPageTileOwner: c => h.state.required.has(c.id) ? 99 : undefined});
+function pageFill(positions = [0, 500, 250], capture) {
+    const h = webkitFront(true, {requiredPageTileOwner: c => h.state.required.has(c.id) ? 99 : undefined,
+        publicationCapture: capture, presentationDemand: () => [{id: h.canvas.id, canvas: h.canvas}]});
+    if (capture) h.owner.observeTile = (event, tile) => capture.tile(event, tile);
     h.canvas.parentElement = {children: []};
     Object.assign(h.canvas.dataset, {surfaceConfiguredGeneration: '1', surfaceSubmittedRevision: '1',
         hostSignature: 'scroller:99', tileKey: '0-7', surfaceSignature: 'row', transformSignature: 'flat',
         tileOriginX: '0', tileOriginY: '280', logicalWidth: '80', logicalHeight: '40'});
     h.chassis.can_publish_page_tile = (id, key) => id === 99 && (key === '0-7' || key === '0-8');
+    if (capture) {
+        h.chassis.can_publish_page_tile = () => assert.fail('a diagnostic must not capture input');
+        h.chassis.review_sealed_page_tile = () => 'eligible';
+    }
     h.state.complete = h.state.fence;
     for (let i = 1; i < positions.length; i++) h.owner.observePageScroll(99, positions[i - 1], positions[i]);
     h.submit({width: 80, height: 40});
     return h;
 }
+
+test('repair distinguishes a clear from missing work and preserves the native prefix through repeated reversals', async () => {
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    const {owner, canvas, state, log, chassis} = harness(undefined, undefined, true, {
+        publicationCapture: capture, publishInitialText() {},
+        presentationDemand: () => [{id: canvas.id, canvas}, {id: 'missing'}],
+    });
+    owner.observeTile = (event, tile) => capture.tile(event, tile);
+    Object.assign(canvas.dataset, {surfaceConfiguredGeneration: '1', surfaceSubmittedRevision: '1'});
+    owner.receive([{FrameUpdate: {id: 1}}]);
+    canvas.submitClear();
+    await Promise.resolve();
+    chassis.request_publication_boundary = (copies, promoted) => assert.deepEqual([copies, promoted], [false, false]);
+    state.complete = state.fence;
+    for (let i = 0; i < 10; i++) {
+        assert.ok(owner.settled(false));
+        state.coverage = i % 2 ? 'A' : 'B';
+        assert.equal(owner.publish(), false);
+    }
+    assert.deepEqual(log, []);
+    assert.ok(owner.settled());
+    assert.deepEqual(log, ['FrameUpdate', 'input']);
+    const events = JSON.parse(JSON.stringify(capture.snapshot())).events;
+    const checks = events.filter(e => e.phase === 'coverage-changed');
+    assert.equal(checks.length, 10);
+    for (const {review} of checks) {
+        assert.equal(review.scene, 'assignment');
+        assert.deepEqual(review.demand, [{id: 'tile', state: 'clear', submission: 1}, {id: 'missing', state: 'assignment'}]);
+    }
+    assert.equal(events.filter(e => e.event === 'tile-cleared').length, 1);
+    owner.dispose();
+});
+
+test('a coverage change with capture off does not probe demand or poll the fence', () => {
+    const {owner, state, chassis} = harness(undefined, undefined, true, {
+        presentationDemand: () => assert.fail('untraced demand'),
+    });
+    assert.ok(owner.settled(false));
+    chassis.web_submission_complete = () => assert.fail('untraced poll');
+    state.coverage = 'B';
+    assert.equal(owner.tryPublishSubmitted(), false);
+    assert.equal(owner.publish(), false);
+    owner.dispose();
+});
+
+test('a late fence can qualify a promoted first image without displaying it or consuming repair', async () => {
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    const {owner, state, canvas, log} = pageFill([0, 250], capture);
+    await Promise.resolve();
+    state.required = new Set();
+    state.complete = 0n;
+    assert.ok(owner.settled(false));
+    state.required = new Set([canvas.id]);
+    state.coverage = 'promoted';
+    assert.equal(owner.tryPublishSubmitted(), false);
+    state.complete = state.fence;
+    assert.equal(owner.tryPublishSubmitted(), false);
+    assert.equal(owner.publish(), false);
+    const events = JSON.parse(JSON.stringify(capture.snapshot())).events;
+    const checks = events.filter(e => e.phase === 'coverage-changed').map(e => e.review);
+    assert.deepEqual(checks.map(c => c.fence), ['pending', 'complete', 'complete']);
+    assert.deepEqual(checks.map(c => c.demand[0].fill), ['fence', 'eligible', 'eligible']);
+    assert.ok(checks.every(c => c.demand[0].submission === 1));
+    assert.equal(checks[1].scene, 'unverified-scene');
+    assert.equal(events.filter(e => e.phase === 'reopened').length, 1);
+    owner.publishFirstPageTiles();
+    assert.equal(canvas.front, undefined, 'a first descent never arms a real fill');
+    assert.deepEqual(log, []);
+    assert.ok(owner.settled());
+    assert.ok(canvas.front);
+    assert.deepEqual(log, ['input']);
+    owner.dispose();
+});
+
+test('observing repair never qualifies a changed assignment, dependency or input view', async () => {
+    for (const [reason, change] of [
+        ['stale', h => h.canvas.dataset.surfaceGeneration = '2'],
+        ['placement', h => h.canvas.dataset.transformSignature = 'scaled'],
+        ['owner', h => h.state.required = new Set()],
+        ['native', h => h.owner.receive([{FrameUpdate: {id: 99}}])],
+        ['input', h => h.chassis.review_sealed_page_tile = () => 'input'],
+        ['paint', h => h.chassis.review_sealed_page_tile = () => 'paint'],
+        ['superseded', h => h.submit({width: 80, height: 40})],
+        ['lost', h => h.invalidateCopy(true)],
+    ]) {
+        const capture = new SurfaceCapture(0, {}, undefined, true);
+        const h = pageFill([0, 250], capture);
+        await Promise.resolve();
+        assert.ok(h.owner.settled(false));
+        change(h);
+        h.state.coverage = 'changed';
+        assert.equal(h.owner.tryPublishSubmitted(), false);
+        const {review} = capture.snapshot().events.find(e => e.phase === 'coverage-changed');
+        assert.equal(review.demand[0].fill ?? review.demand[0].state, reason);
+        assert.deepEqual(h.log, []);
+        h.owner.dispose();
+    }
+});
 
 test('independent page publication is limited to revisiting an observed vertical range', async () => {
     for (const [positions, expected] of [

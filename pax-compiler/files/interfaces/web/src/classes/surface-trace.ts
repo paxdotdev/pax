@@ -85,6 +85,7 @@ export class SurfaceTrace {
             contentRevision: canvas.dataset.surfaceContentRevision ?? canvas.dataset.surfaceRetiredRevision,
             width: canvas.width, height: canvas.height,
             owners: Number(canvas.dataset.paxSurfaceOwners ?? 0),
+            ...(name === 'initialization-selected' ? {contextWaitMs: Number(canvas.dataset.surfaceContextWaitMs)} : {}),
             coverage: this.demand.get(id)?.coverage, owner: this.demand.get(id)?.owner,
             ...(name === 'retirement' ? {
                 admission: !this.demand.has(id) ? 'not-candidate'
@@ -416,6 +417,8 @@ export class SurfaceTrace {
             blocked:report.blocked, blocker:report.blocker, exhausted:report.allowance_exhausted,
             units:report.units, elapsedMs:report.elapsed_ms, maxUnitMs:report.max_unit_ms,
             submitted:report.preparation?.submitted, initialized:report.preparation?.initializations,
+            visibleWait:report.preparation?.visible_wait, deferred:report.preparation?.deferred,
+            behindSubmission:report.preparing_behind_submission,
             setupMs:report.setup_ms, ordinaryMs:report.ordinary_ms, preparationMs:report.preparation?.elapsed_ms,
             preparationStages:report.preparation?.diagnostics?.stages,
             host:report.host});

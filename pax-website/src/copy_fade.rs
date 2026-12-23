@@ -68,8 +68,8 @@ fn position(top: f64, height: f64, area: ReadingArea) -> f64 {
     (entering + leaving) * 500.
 }
 
-// Share the hero's departure and return curves on both sides of the reading
-// interval. Stop listening to frame time as soon as the copy catches up.
+// Ease departures at either edge. On approach the measured position sets
+// the minimum visibility, even on the first sample after an idle interval.
 pub(crate) fn bind(ctx: &NodeContext, target: &Property<f64>, playhead: &Property<f64>) {
     let reduced = ctx
         .with_store(|motion: &mut ReducedMotion| motion.0.clone())
@@ -91,8 +91,9 @@ fn follow(
             let requested = if reduced.get() { 500. } else { target.get() };
             let from = previous - 500.;
             let to = requested - 500.;
-            // Never replay an offscreen exit or a skipped reading interval.
-            if reduced.get() || previous == requested || to.abs() >= 500. || from * to < 0. {
+            // Only ease motion farther from the reading pose on the same side.
+            // A jump across the reading interval or offscreen must settle too.
+            if to.abs() <= from.abs() || from * to < 0. || to.abs() >= 500. {
                 tick(false);
                 last.set((requested, None));
                 return requested;
@@ -189,39 +190,45 @@ mod tests {
             clock.set(50_008);
             let midway = (playhead.get() - 500.) * side;
             assert!(20. < midway && midway < 190.);
-            target.set(500.);
+            target.set(500. + side * 10.);
+            assert_eq!(playhead.get(), target.get());
             clock.set(50_016);
-            assert!((playhead.get() - 500.) * side < midway);
+            assert_eq!(playhead.get(), target.get());
             target.set(500. + side * 500.);
             assert_eq!(playhead.get(), target.get());
             clock.set(90_000);
             target.set(500.);
-            assert_eq!(playhead.get(), 500. + side * 500.);
-            reduced.set(true);
             assert_eq!(playhead.get(), 500.);
         }
     }
 
     #[test]
-    fn both_edges_follow_the_hero_and_reduced_motion_bypasses_the_lift() {
+    fn approach_tracks_partial_and_full_visibility_without_waiting_for_a_tick() {
         let clock = LocalProperty::new(0);
         let target = LocalProperty::new(0.);
+        let playhead = follow(clock.clone(), target.clone(), LocalProperty::new(false));
+        for pose in [0., 120., 315., 500., 1000., 880., 685., 500.] {
+            target.set(pose);
+            assert_eq!(playhead.get(), pose);
+        }
+        clock.set(16);
+        assert_eq!(playhead.get(), 500.);
+    }
+
+    #[test]
+    fn skipped_reading_interval_and_reduced_motion_settle_immediately() {
+        let clock = LocalProperty::new(0);
+        let target = LocalProperty::new(400.);
         let reduced = LocalProperty::new(false);
         let playhead = follow(clock.clone(), target.clone(), reduced.clone());
-        assert_eq!(playhead.get(), 0.);
-        target.set(500.);
-        assert_eq!(playhead.get(), 0.);
-        clock.set(16);
-        assert_eq!(playhead.get(), 20.);
-        target.set(5.);
-        assert_eq!(playhead.get(), 5.);
-        target.set(1000.);
-        assert_eq!(playhead.get(), 1000.);
-        target.set(500.);
-        assert_eq!(playhead.get(), 1000.);
-        clock.set(32);
-        assert_eq!(playhead.get(), 980.);
+        assert_eq!(playhead.get(), 400.);
+        target.set(800.);
+        assert_eq!(playhead.get(), 800.);
+        target.set(950.);
+        assert_eq!(playhead.get(), 820.);
         reduced.set(true);
+        assert_eq!(playhead.get(), 500.);
+        clock.set(16);
         target.set(0.);
         assert_eq!(playhead.get(), 500.);
         reduced.set(false);

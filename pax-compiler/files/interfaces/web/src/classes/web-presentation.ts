@@ -4,6 +4,7 @@ import type {NativeElementPool} from './native-element-pool';
 import type {PresentationCoverage} from './surface-coordinator';
 import type {SurfaceCanvasDescriptor} from './surface-host-policy';
 import {FirefoxTileCapture, type GpuTileImage} from './firefox-tile-capture';
+import {demandState, planCoverage, planSnapshot, reviewScene} from './presentation-plan';
 import {SCROLLER_CONTAINER} from '../utils/constants';
 
 type CanvasImage = GpuTileImage & {lost?: () => boolean};
@@ -15,6 +16,7 @@ type Tile = {
     image?: TileImage | null;
     gpuCopy?: boolean;
     firstDraw?: {parent: HTMLElement; placement: string; pose: number};
+    observedDraw?: Tile['firstDraw'];
     error?: Error;
     discarded?: boolean;
     id: string;
@@ -472,7 +474,7 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'
-            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture' | 'requiredPageTileOwner'>,
+            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture' | 'requiredPageTileOwner' | 'presentationDemand'>,
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
@@ -515,6 +517,11 @@ export class WebPresentation {
             const placement = scrollerTilePlacement(canvas);
             if (placement) tile.firstDraw = {parent: canvas.parentElement, placement, pose: this.pose};
         }
+        // A diagnostic on the first descent must never arm a real revisit fill.
+        if (this.pageFills && this.native?.publicationCapture && canvas.parentElement && !this.hasDisplayedContent(canvas)) {
+            const placement = scrollerTilePlacement(canvas);
+            if (placement) tile.observedDraw = {parent: canvas.parentElement, placement, pose: this.pose};
+        }
         const previous = batch.tiles.get(canvas);
         if (previous) discard(previous);
         batch.tiles.set(canvas, tile);
@@ -540,6 +547,9 @@ export class WebPresentation {
                 ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined;
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);
+            // A canvas copy can spend most of the host turn before the promise exists.
+            this.native?.publicationCapture?.tile('tile-snapshot-requested', tile, undefined,
+                clear ? 'clear' : copy ? 'gpu-copy' : detached ? 'canvas-2d' : 'bitmap');
             if (this.retireBitmapSources) trackBitmapSource(canvas, submission.detail, clear ? undefined : snapshot);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }
@@ -857,6 +867,54 @@ export class WebPresentation {
         for (const [canvas, tile] of later.tiles) this.working.tiles.set(canvas, tile);
     }
 
+    // Test the existing empty-cell proof without the return-trip scheduling
+    // hint. Neither the native prefix nor prepared input can advance on a fill.
+    private reviewFill(sealed: NonNullable<WebPresentation['sealed']>, tile: Tile, complete: boolean) {
+        const canvas = tile.canvas;
+        if (this.hasDisplayedContent(canvas)) return 'occupied';
+        if (!complete) return 'fence';
+        if (!this.pageFills || !this.native || tile.gpuCopy) return 'unsupported';
+        const page = this.native.requiredPageTileOwner(canvas);
+        if (page == null || !canvas.dataset.tileKey) return 'owner';
+        const first = tile.observedDraw;
+        if (!first || first.pose !== this.pose || first.parent !== canvas.parentElement
+            || first.placement !== scrollerTilePlacement(canvas)) return 'placement';
+        if (this.publishedInTurn || sealed.textFeedbackRevision !== this.native.textFeedbackRevision) return 'feedback';
+        for (const batch of [sealed.batch, this.working]) {
+            if (batch.messages.length || batch.scrollCommands?.size || batch.scrollObservations.size > 1
+                || (batch.scrollObservations.size && !batch.scrollObservations.has('offset/' + page))) return 'native';
+            for (const peer of batch.tiles.keys()) {
+                if (this.overlapsReplacement(canvas, peer)) return 'shared-paint';
+            }
+        }
+        if (this.chassis.web_submission_fence() !== sealed.fence) return 'newer-fence';
+        return this.chassis.review_sealed_page_tile?.(page, canvas.dataset.tileKey) ?? 'unknown';
+    }
+
+    private reviewCoverage(sealed: NonNullable<WebPresentation['sealed']>, stale: boolean) {
+        const capture = this.native?.publicationCapture;
+        const required = this.native?.presentationDemand?.();
+        if (!capture || !required) return;
+        const fence = sealed.fence === undefined ? 'absent'
+            : this.chassis.web_submission_complete(sealed.fence) ? 'complete' : 'pending';
+        const demand = required.map(({id, canvas}) => {
+            const tile = canvas && sealed.batch.tiles.get(canvas);
+            const d = canvas?.dataset;
+            const lease = canvas?.isConnected && canvas.id === id && d?.surfaceGeneration && d.surfaceContentRevision
+                ? {configured: d.surfaceConfiguredGeneration === d.surfaceGeneration,
+                    submitted: d.surfaceSubmittedRevision === d.surfaceContentRevision,
+                    displayed: this.hasPublished(canvas), newer: this.working.tiles.has(canvas)}
+                : undefined;
+            const state = demandState(lease, tile && {
+                current: !tile.discarded && current(tile), lost: !!lostSnapshot(tile), failed: !!tile.error,
+                image: tile.image === undefined ? (tile.gpuCopy ? 'copy' : 'pending') : tile.image ? 'image' : 'clear',
+            });
+            return {id, state, submission: tile && capture.submissionOf(tile),
+                fill: tile && state === 'image' ? this.reviewFill(sealed, tile, fence === 'complete') : undefined};
+        });
+        return {fence, demand, scene: reviewScene(fence, demand, stale || !!this.working.messages.length)};
+    }
+
     private publishReady(submitRetained?: () => boolean, allowRepair = true) {
         const sealed = this.sealed;
         if (!sealed) return false;
@@ -869,10 +927,13 @@ export class WebPresentation {
         // replacement with the original native prefix and keep the display intact.
         const required = sealed.coverage.required;
         const live = sealed.fence === undefined ? undefined : this.coverage();
-        if (sealed.fence === undefined || live?.signature !== sealed.coverage.signature
-            || [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile))) {
-            this.native?.publicationCapture?.publication('coverage-changed', sealed);
-            if (!allowRepair) return false;
+        const stale = live?.signature === sealed.coverage.signature
+            && [...sealed.batch.tiles.values()].some(tile => required.has(tile.id) && !current(tile));
+        const decision = planCoverage(sealed.coverage.signature, live?.signature, stale, allowRepair);
+        if (decision !== 'check-fence') {
+            this.native?.publicationCapture?.publication('coverage-changed', sealed, undefined,
+                this.reviewCoverage(sealed, stale));
+            if (decision === 'hold') return false;
             // A pan can invalidate coverage faster than Firefox completes GPU
             // copies. Seal the next visible set before adding more offscreen
             // work to the queue. The new fence and all tile checks still apply.
@@ -894,26 +955,29 @@ export class WebPresentation {
             this.reopenForRepair(sealed);
             return false;
         }
-        if (!this.chassis.web_submission_complete(sealed.fence)) {
+        if (sealed.fence === undefined || !this.chassis.web_submission_complete(sealed.fence)) {
             this.native?.publicationCapture?.publication('waiting-fence', sealed);
             return false;
         }
         let waiting: Tile | undefined;
         for (const tile of sealed.batch.tiles.values()) {
-            if (this.canvasSnapshots && lostSnapshot(tile)) {
-                this.native?.publicationCapture?.publication('lost-snapshot', sealed, tile);
-                if (!allowRepair) return false;
-                this.rejectSnapshot(sealed.batch, tile);
-                if (required.has(tile.id)) {
-                    this.reopenForRepair(sealed);
-                    return false;
-                }
+            const step = planSnapshot(required.has(tile.id), this.canvasSnapshots && !!lostSnapshot(tile),
+                allowRepair, tile);
+            if (step === 'continue') continue;
+            if (step === 'error') throw tile.error;
+            if (step === 'wait-copy' || step === 'wait-image') {
+                this.native?.publicationCapture?.publication('waiting-snapshot', sealed, tile);
+                if (step === 'wait-image') return false;
+                waiting = tile;
                 continue;
             }
-            if (!required.has(tile.id) || captured(tile)) continue;
-            this.native?.publicationCapture?.publication('waiting-snapshot', sealed, tile);
-            if (!tile.gpuCopy) return false;
-            waiting = tile;
+            this.native?.publicationCapture?.publication('lost-snapshot', sealed, tile);
+            if (step === 'hold') return false;
+            this.rejectSnapshot(sealed.batch, tile);
+            if (step === 'repair') {
+                this.reopenForRepair(sealed);
+                return false;
+            }
         }
         if (waiting) {
             sealed.waitingCopy = waiting;

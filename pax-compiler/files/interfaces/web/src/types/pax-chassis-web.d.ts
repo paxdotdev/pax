@@ -139,6 +139,7 @@ export class PaxChassisWeb {
   set_displayed_scroll_reader(reader: () => [number, number, number][]): void;
   prepare_displayed_input(): boolean;
   can_publish_page_tile?(page: number, key: string): boolean;
+  review_sealed_page_tile?(page: number, key: string): 'unsettled' | 'paint' | 'input' | 'eligible';
   retain_visible_frame(): boolean;
   submit_retained_frame(slice_ms: number): boolean;
   publish_displayed_input(): void;

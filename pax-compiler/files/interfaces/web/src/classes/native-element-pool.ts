@@ -1489,6 +1489,10 @@ export class NativeElementPool {
         });
     }
 
+    presentationDemand() {
+        return this.surfaceCoordinator?.presentationDemand();
+    }
+
     presentationCoverage() {
         return this.surfaceCoordinator?.presentationCoverage();
     }

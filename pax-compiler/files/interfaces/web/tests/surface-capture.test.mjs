@@ -9,6 +9,25 @@ const dataset = () => ({hostSignature:'host',surfaceSignature:'size',transformSi
     surfaceGeneration:'2',surfaceConfiguredGeneration:'2',surfaceContentRevision:'3',surfaceSubmittedRevision:'3',paxSurfaceOwners:'1'});
 const clips = () => new Map([[7,[20,10,150,60]]]);
 
+test('retry IDs belong to one capture even when repair reuses the serial', () => {
+    const serial = 2n ** 60n + 1n;
+    const a = {serial}, b = {serial};
+    const off = new SurfaceCapture(0, {});
+    off.fenceRetry(a, 'requested');
+    assert.equal(off.snapshot().events.length, 0);
+    const capture = new SurfaceCapture(0, {}, undefined, true);
+    capture.fenceRetry(a, 'woken');
+    capture.fenceRetry(a, 'requested');
+    capture.fenceRetry(b, 'requested');
+    capture.fenceRetry(b, 'ready');
+    capture.fenceRetry(a, 'superseded');
+    capture.stop(5);
+    capture.fenceRetry(b, 'checking');
+    const events = JSON.parse(JSON.stringify(capture.snapshot())).events;
+    assert.deepEqual(events.map(e => e.attempt), [1, 2, 2, 1]);
+    assert.ok(events.every(e => e.fence === serial.toString() && e.event === 'fence-retry'));
+});
+
 test('union clips overlap without double counting and ignores invalid geometry', () => {
     assert.equal(rectUnionArea([[0,0,100,100],[50,0,150,100],[20,20,30,30]]),15000);
     assert.equal(rectUnionArea([[0,0,0,10],[0,0,NaN,10],[0,0,10,10]]),100);
