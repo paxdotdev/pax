@@ -41,8 +41,8 @@ async function waitForPlayback(page) {
     }, videos);
 }
 
-async function sample(page) {
-    return page.evaluate(async selector => {
+async function sample(page, tiles) {
+    return page.evaluate(async ({selector, tiles}) => {
         // A screen only exists during the front of its pass. Compare the same
         // player across callbacks so a mount/unmount never counts as motion
         // or subtracts a departed player's decoded frames from the total.
@@ -68,15 +68,36 @@ async function sample(page) {
         }
         observe(0);
         const times = [];
+        // Count the backing pixels sent for copying, including neighboring
+        // cells that never intersect the stationary carousel.
+        const submissions = new Map();
+        function submitted(event) {
+            const id = event.target.id;
+            const host = event.target.dataset.hostSignature;
+            const {width, height} = event.detail;
+            const key = `${host}/${id}/${width}/${height}`;
+            let tile = submissions.get(key);
+            if (!tile) {
+                tile = {host, id, width, height, draws: 0, clears: 0};
+                submissions.set(key, tile);
+            }
+            if (event.paxTransparentClear) tile.clears++;
+            else tile.draws++;
+        }
+        if (tiles) document.addEventListener('pax-tile-submission', submitted, true);
         let last = performance.now();
         const begin = last, from = scrollY;
         performance.mark('flight-start');
-        while (last - begin < 1750) {
-            await new Promise(requestAnimationFrame);
-            const now = performance.now();
-            observe(now - last);
-            times.push(now - last);
-            last = now;
+        try {
+            while (last - begin < 1750) {
+                await new Promise(requestAnimationFrame);
+                const now = performance.now();
+                observe(now - last);
+                times.push(now - last);
+                last = now;
+            }
+        } finally {
+            if (tiles) document.removeEventListener('pax-tile-submission', submitted, true);
         }
         performance.mark('flight-end');
         if (scrollY !== from) {
@@ -87,11 +108,13 @@ async function sample(page) {
         const loading = document.querySelector('[data-pax-loading]')?.dataset.paxLoading;
         return {scrollY, loading, elapsedMs: Math.round(last - begin), screenMs: Math.round(screenMs),
             poses, videoFrames, callbacks: times.length,
+            ...(tiles && {tileSubmissions: [...submissions.values()]}),
             p50Ms: percentile(0.5), p95Ms: percentile(0.95), over50Ms: times.filter(t => t > 50).length};
-    }, videos);
+    }, {selector: videos, tiles});
 }
 
 async function profile() {
+    const tiles = process.argv.includes('--tiles');
     const freeze = process.argv.includes('--freeze-video');
     const settled = process.argv.includes('--settled');
     const headed = process.argv.includes('--headed');
@@ -130,7 +153,7 @@ async function profile() {
         });
         await session.send('Tracing.start', {categories: 'blink.user_timing,disabled-by-default-devtools.timeline.frame'});
         const results = [];
-        for (let i = 0; i < 4; ++i) results.push(await sample(page));
+        for (let i = 0; i < 4; ++i) results.push(await sample(page, tiles));
         const complete = once(session, 'Tracing.tracingComplete');
         await session.send('Tracing.end');
         await complete;

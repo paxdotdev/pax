@@ -848,6 +848,7 @@ node pax-website/tools/profile_device_carousel.cjs --freeze-video
 node pax-website/tools/profile_device_carousel.cjs --settled
 node pax-website/tools/profile_device_carousel.cjs --settled --freeze-video
 node pax-website/tools/profile_device_carousel.cjs --settled --headed
+node pax-website/tools/profile_device_carousel.cjs --settled --headed --tiles
 ```
 
 The profiler holds the page still for four 1.75-second samples. Headless
@@ -864,6 +865,16 @@ the loader reports `active`. Compare runs at the same loading stage and
 window mode. Divide `poses` by `screenMs / 1000` to count distinct position
 updates per second while a player can be tracked across callbacks. This
 does not measure frames presented by the display.
+
+Use `--tiles` to check how much of the page redraws during the turn.
+Each sample adds `tileSubmissions` for all layers, grouped by surface host,
+tile ID and backing dimensions in physical pixels. For a settled sample
+with a tracked screen throughout and at least one pose change, sum
+`width × height × draws` for the carousel host and divide by `poses`.
+Compare this estimate of submitted pixels per position update with the
+visible stage area at the same display scale. Transparent clears are
+counted separately. Submissions can include offscreen neighbors and
+do not imply a displayed frame.
 
 The generated `/paxflix/index.html` is a standalone document entry into the
 website's demo route. Its server-owned navigation policy deliberately reloads
