@@ -1591,15 +1591,21 @@ Reduced motion and CPU rendering show the centered card immediately.
 Run `node --test pax-website/tests/letter-smoke.cjs` with `PAX_SITE_URL`
 set to the preview to check the mobile link and exposed tape hit targets.
 
-In a debug Web preview, append `?crane` to try the scroll-driven paper
-study. It needs GPU rendering, motion enabled, a section at least 320px wide
+In a debug Web preview, append `?crab` or `?crane` to try the scroll-driven paper
+studies. Both need GPU rendering, motion enabled, a section at least 320px wide
 and a viewport at least 650px tall. Scroll past the Portal announcement to
 release the card and unfold the envelope. Reverse at any point to retrace the
 folds. The acrostic frames the Get started panel. Only the exposed
 parts of the tapes respond to taps. The normal URL keeps the original
 envelope. CPU and reduced motion still show the fully written card immediately.
 
-The editable model in [paper.rs](src/open_source_section/paper.rs) follows
+The [crab study](src/open_source_section/crab.rs) adapts Jun Maekawa’s
+*√2 Manju Crab* (2007). The envelope opens to a landscape sheet with
+a 1:√2 short-to-long edge ratio. The two short edges fold to the center.
+Later reverse folds and tucks are grouped into hinged layers. This
+study condenses the original 47 steps.
+
+The editable crane model in [paper.rs](src/open_source_section/paper.rs) follows
 [Origami-Fun’s traditional crane guide](https://www.911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf).
 It samples creases, moving layers and signed turns from scroll progress.
 The neck, tail and head turn as folded packets. Their inner tucks are

@@ -1,11 +1,11 @@
-//! Rigid paper in model space. The sheet has unit half-diagonal, +Y down
+//! Rigid paper in model space. The crane uses a unit half-diagonal, +Y down
 //! and +Z toward the reader. Each sample starts from the unfolded sheet.
 use pax_kit::math::Point3;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
 
 pub(super) type Point = Point3;
 
-fn xy(x: f64, y: f64) -> Point {
+pub(super) fn xy(x: f64, y: f64) -> Point {
     Point::new(x, y, 0.)
 }
 
@@ -17,13 +17,16 @@ pub(super) enum Layer {
     Body,
     Wing,
     Leg,
+    Claw,
+    Shell,
+    Foot,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Face {
     pub points: Vec<Point>,
     pub layer: Layer,
-    // Half of the square base, and which side of its stack this leaf belongs to.
+    // Half of the base, and which side of its stack this leaf belongs to.
     pub side: f64,
     pub leaf: f64,
 }
@@ -35,31 +38,58 @@ pub(super) fn beat(p: f64, start: f64, end: f64) -> f64 {
 
 // Signed right-hand rotation about an oriented crease. A positive turn
 // brings the left half-plane toward the reader.
-fn turn(point: Point, a: Point, b: Point, radians: f64) -> Point {
+pub(super) fn turn(point: Point, a: Point, b: Point, radians: f64) -> Point {
     let axis = (b - a).try_normalize().expect("distinct crease endpoints");
     let v = point - a;
     let (sin, cos) = radians.sin_cos();
     a + v * cos + axis.cross(v) * sin + axis * (axis.dot(v) * (1. - cos))
 }
 
-struct Fold {
-    a: Point,
-    b: Point,
-    moving: Point,
-    angle: f64,
+pub(super) struct Fold {
+    pub(super) a: Point,
+    pub(super) b: Point,
+    pub(super) moving: Point,
+    pub(super) angle: f64,
 }
 
 impl Fold {
     // The incoming packet is flat. Split *every* moving layer on the same
     // line before rotating it, including pieces left by earlier folds.
-    fn apply(&self, faces: &mut Vec<Face>, layers: impl Fn(&Face) -> bool) {
+    pub(super) fn apply(&self, faces: &mut Vec<Face>, layers: impl Fn(&Face) -> bool) {
+        self.hinge(faces, layers, None);
+    }
+
+    // Only the turned layers participate in the next crease of a pleat.
+    pub(super) fn apply_packet(
+        &self,
+        faces: &mut Vec<Face>,
+        layers: impl Fn(&Face) -> bool,
+        next: impl FnOnce(&mut Vec<Face>),
+    ) {
+        let mut packet = Vec::new();
+        self.hinge(faces, layers, Some(&mut packet));
+        if !packet.is_empty() {
+            next(&mut packet);
+            faces.extend(packet);
+        }
+    }
+
+    fn hinge(
+        &self,
+        faces: &mut Vec<Face>,
+        layers: impl Fn(&Face) -> bool,
+        mut packet: Option<&mut Vec<Face>>,
+    ) {
         if self.angle == 0. {
             return;
         }
         let distance = |p: Point| (self.b - self.a).cross(p - self.a).z;
         let sign = distance(self.moving).signum();
-        for i in 0..faces.len() {
+        let mut i = 0;
+        let mut end = faces.len();
+        while i < end {
             if !layers(&faces[i]) {
+                i += 1;
                 continue;
             }
             let face = &mut faces[i];
@@ -84,6 +114,7 @@ impl Fold {
                 prev = pt;
             }
             if hinged.len() < 3 {
+                i += 1;
                 continue;
             }
             for p in &mut hinged {
@@ -91,14 +122,24 @@ impl Fold {
             }
             if fixed.len() < 3 {
                 face.points = hinged;
+                if let Some(packet) = packet.as_mut() {
+                    packet.push(faces.remove(i));
+                    end -= 1;
+                    continue;
+                }
             } else {
                 face.points = fixed;
                 let moving = Face {
                     points: hinged,
                     ..*face
                 };
-                faces.push(moving);
+                if let Some(packet) = packet.as_mut() {
+                    packet.push(moving);
+                } else {
+                    faces.push(moving);
+                }
             }
+            i += 1;
         }
     }
 }
@@ -279,19 +320,20 @@ pub(super) fn pose(p: f64, pocket: f64) -> Vec<Face> {
 }
 
 #[cfg(test)]
+pub(super) fn area(face: &Face) -> f64 {
+    let anchor = face.points[0];
+    face.points[1..]
+        .windows(2)
+        .map(|pair| {
+            let n = (pair[0] - anchor).cross(pair[1] - anchor);
+            n.dot(n).sqrt() * 0.5
+        })
+        .sum()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn area(face: &Face) -> f64 {
-        let anchor = face.points[0];
-        face.points[1..]
-            .windows(2)
-            .map(|pair| {
-                let n = (pair[0] - anchor).cross(pair[1] - anchor);
-                n.dot(n).sqrt() * 0.5
-            })
-            .sum()
-    }
 
     #[test]
     fn arbitrary_seeks_reproduce_the_sheet_and_preserve_its_area() {

@@ -4,20 +4,33 @@ use crate::{
 };
 use pax_kit::*;
 
+mod crab;
 pub mod crane;
 mod paper;
 use crate::open_source_section::crane::{Crane, Stationery};
 
-pub(crate) fn study_requested() -> bool {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Study {
+    Crane,
+    Crab,
+}
+
+pub(crate) fn study_requested() -> Option<Study> {
     #[cfg(all(target_arch = "wasm32", debug_assertions))]
     {
         web_sys::window()
             .and_then(|window| window.location().search().ok())
             .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
-            .is_some_and(|params| params.has("crane"))
+            .and_then(|params| {
+                if params.has("crab") {
+                    Some(Study::Crab)
+                } else {
+                    params.has("crane").then_some(Study::Crane)
+                }
+            })
     }
     #[cfg(not(all(target_arch = "wasm32", debug_assertions)))]
-    false
+    None
 }
 
 fn progress(top: f64, area: ReadingArea, travel: f64) -> f64 {
@@ -79,7 +92,11 @@ fn stationery_height(pocket: f64) -> f64 {
 }
 
 impl OpenSourceSection {
-    fn bind_sheet(&mut self, ctx: &NodeContext) {
+    fn bind_sheet(&mut self, ctx: &NodeContext, model: Study) {
+        let arrange = match model {
+            Study::Crane => crane::arrange,
+            Study::Crab => crab::arrange,
+        };
         let progress = self.progress.local();
         let width = self.panel_width.local();
         let height = self.panel_height.local();
@@ -97,7 +114,7 @@ impl OpenSourceSection {
         self.sheet.replace_with(LocalProperty::computed(
             move || {
                 let (w, h) = bounds.get();
-                crane::arrange(
+                arrange(
                     progress.get(),
                     (w, h - travel.get()),
                     width.get(),
@@ -138,8 +155,8 @@ impl OpenSourceSection {
             .with_store(|motion: &mut ReducedMotion| motion.0.clone())
             .unwrap_or_else(|_| LocalProperty::new(false));
         let requested = study_requested();
-        if requested {
-            self.bind_sheet(ctx);
+        if let Some(model) = requested {
+            self.bind_sheet(ctx, model);
         }
         let study = self.study.local();
         let travel = self.travel.local();
@@ -220,7 +237,7 @@ impl OpenSourceSection {
         let art_height = self.artwork_height.local();
         let update = move || {
             let section = (bounds.get().0, viewport.get().height);
-            let enabled = requested
+            let enabled = requested.is_some()
                 && study_gpu.get()
                 && !study_reduced.get()
                 && section.1 >= 650.
@@ -243,7 +260,12 @@ impl OpenSourceSection {
             let (scale_y, extent) = mission_height(height, stationery_height(pocket));
             let (scale_y, extent) = if enabled {
                 let stage = section.1 - 108.;
-                travel.set_if_neq(stage * 1.5);
+                let screens = if requested == Some(Study::Crane) {
+                    1.5
+                } else {
+                    2.6
+                };
+                travel.set_if_neq(stage * screens);
                 (100. * stage / height.max(1.), stage + travel.get())
             } else {
                 travel.set_if_neq(0.);

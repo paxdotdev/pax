@@ -58,7 +58,7 @@ pub struct HomePage {
     pub portal_stack_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
-    pub crane_study: Property<bool>,
+    pub paper_study: Property<bool>,
     pub open_source_height: Property<f64>,
     pub resource_height: Property<f64>,
     pub hero_sources: Property<Vec<ExampleSource>>,
@@ -234,9 +234,12 @@ impl HomePage {
                 "hero_curtain"
             ],
         );
-        if cfg!(debug_assertions) && crate::open_source_section::study_requested() {
+        if let Some(model) = crate::open_source_section::study_requested() {
             letter.extend(sources!("", "crane.pax"));
             letter.extend(sources!("open_source_section/", "crane.rs", "paper.rs"));
+            if model == crate::open_source_section::Study::Crab {
+                letter.extend(sources!("open_source_section/", "crab.rs"));
+            }
             resources.extend(sources!("", ["acrostic"], "acrostic_row.pax"));
         }
         self.open_source_sources.set(letter);

@@ -28,7 +28,7 @@ pub struct Crane {
     pub faces: Property<Vec<PaperFace>>,
 }
 
-fn mix(a: f64, b: f64, t: f64) -> f64 {
+pub(super) fn mix(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
@@ -59,9 +59,9 @@ fn paint(face: &Face, light: bool, p: f64) -> Color {
         Layer::Flap => 0.30,
         Layer::Pocket if face.side == 0. => 0.12,
         Layer::Pocket => -0.08,
-        Layer::Body => 0.04,
-        Layer::Leg => -0.12,
-        Layer::Wing => 0.30,
+        Layer::Body | Layer::Shell => 0.04,
+        Layer::Leg | Layer::Foot => -0.12,
+        Layer::Wing | Layer::Claw => 0.30,
     };
     let crease = 1. - beat(p, 0.34, 0.40) + beat(p, 0.425, 0.54);
     let k = (lit + crease * (tone + 0.10 * face.side + 0.07 * face.leaf)).clamp(0., 1.);
@@ -79,7 +79,7 @@ fn paint(face: &Face, light: bool, p: f64) -> Color {
     )
 }
 
-fn outline(points: impl IntoIterator<Item = (f64, f64)>) -> Vec<PathElement> {
+pub(super) fn outline(points: impl IntoIterator<Item = (f64, f64)>) -> Vec<PathElement> {
     let mut path = Vec::new();
     for (x, y) in points {
         if !path.is_empty() {
