@@ -2,10 +2,11 @@
     <ImportSettings>
         <SiteTheme light_mode={self.light_mode} />
     </ImportSettings>
-    <Stacker id=footer_content width=100% y=100% anchor_y=100% autosize=true gutter=40px>
+    <Stacker id=footer_content width=100% y=100% anchor_y=100% autosize=true gutter={self.study ? (self.margin)px : 40px}>
         <Group id=closing_copy width=100% autosize=true autosize_x=false autosize_y=true>
             <Stacker id=cta_column class="footer_column" autosize=true gutter=20px
-                padding_y={self.study ? 90px : 0px}>
+                padding_y={self.study ? (@viewport.width < 760 ? 22px : 32px) : 0px}
+                padding_x={self.study ? (@viewport.width < 760 ? 16px : 36px) : 0px}>
                 ///@reader.h2
                 <Text class="editorial_title" width=100%>Get started</Text>
                 <Text class="editorial_body" width=100% markdown=true>Start with a prompt or [set up Rust](https://docs.pax.dev/getting-started/) and run your first Pax app.</Text>
@@ -18,15 +19,14 @@
             </Stacker>
             ///@reader.ignore
             if self.study {
-                <Rectangle x=50% y=50% width={(self.copy_width + 32)px} height={100% - 140px}
-                    layout_role=LayoutRole::Breakout corner_radius=20 _raycastable=false
-                    fill={paint: {SiteTheme::ink(self.light_mode)}, opacity: 96%, material: {Material::unlit()}}
-                    stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}/>
+                <Rectangle x=50% y=50% width={(self.panel_width)px} height=100%
+                    layout_role=LayoutRole::Breakout corner_radius=15 _raycastable=false
+                    fill={paint: {SiteTheme::ink(self.light_mode)}, material: {Material::unlit()}}/>
                 <Acrostic x=50% y=50% anchor=50% width=100% height={(self.art_height)px}
                     layout_role=LayoutRole::Breakout light_mode={self.light_mode} columns={self.columns}
-                    scale_y={(100 * self.copy_height / Math::max(1, self.art_height))%}
-                    inset_width={self.copy_width + 32}
-                    inset_height={Math::max(0,self.copy_height - 140) * self.art_height / Math::max(1,self.copy_height)}/>
+                    scale_y={(100 * self.grid_height / Math::max(1, self.art_height))%}
+                    inset_width={self.panel_width}
+                    inset_height={self.copy_height * self.art_height / Math::max(1,self.grid_height)}/>
             }
         </Group>
         <Group id=footer_panel width=100% autosize=true>
@@ -62,7 +62,7 @@
         width: {self.compact ? (100% - 48px) : 88%}
     }
     if self.study {
-        #cta_column { width: {(self.copy_width)px} }
+        #cta_column { width: {(self.panel_width)px} }
     }
     if self.compact {
         #footer_links { width: 100% }

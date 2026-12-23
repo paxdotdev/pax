@@ -151,7 +151,7 @@ pub(super) fn lid_angle(p: f64) -> f64 {
     PI * (1. - beat(p, 0.01, 0.135))
 }
 
-fn envelope(p: f64, b: f64) -> Vec<Face> {
+pub(super) fn envelope(p: f64, b: f64) -> Vec<Face> {
     // The rectangle's four corners lie on the edges of the same diamond.
     let a = 1. - b;
     let mut paper = Vec::with_capacity(5);
@@ -196,7 +196,7 @@ fn envelope(p: f64, b: f64) -> Vec<Face> {
 // Traditional crane, Origami-Fun steps 1–7. The diagonals are valleys
 // and the two bisectors are mountains when seen from the colored face.
 // Collapse all four corners about the common spine, then close the pages.
-fn base(p: f64) -> Vec<Face> {
+pub(super) fn base(p: f64) -> Vec<Face> {
     let (h, r) = (FRAC_PI_2 * beat(p, 0.425, 0.535)).sin_cos();
     // Each midpoint is half a diagonal from its two corners and the center.
     // Solve those constraints together so neighboring triangles never separate.

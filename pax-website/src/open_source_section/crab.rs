@@ -415,6 +415,7 @@ pub(super) fn arrange(
         seal_y: lip - (R - b) * unit * 0.87 * lid_angle(p).cos(),
         seal_pitch: pitch,
         opening: outline([(0., 0.), (w, 0.), (w, clip), (0., clip)]),
+        ..Default::default()
     };
     // Keep the shell over the stacked limbs at contact. Quantize the
     // depth key so the two sides agree even at a flat half-turn.
@@ -439,10 +440,10 @@ pub(super) fn arrange(
         } else {
             &mut sheet.back
         };
-        pass.push(PaperFace {
-            fill: tint(&f, p, light),
-            outline: outline(f.points.iter().map(|v| (x + scale * v.x, y + scale * v.y))),
-        });
+        pass.push(PaperFace::new(
+            outline(f.points.iter().map(|v| (x + scale * v.x, y + scale * v.y))),
+            tint(&f, p, light),
+        ));
     }
     sheet
 }

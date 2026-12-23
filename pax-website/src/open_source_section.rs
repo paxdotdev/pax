@@ -6,6 +6,7 @@ use pax_kit::*;
 
 mod crab;
 pub mod crane;
+mod fish;
 mod paper;
 use crate::open_source_section::crane::{Crane, Stationery};
 
@@ -13,6 +14,7 @@ use crate::open_source_section::crane::{Crane, Stationery};
 pub(crate) enum Study {
     Crane,
     Crab,
+    Fish,
 }
 
 pub(crate) fn study_requested() -> Option<Study> {
@@ -22,7 +24,9 @@ pub(crate) fn study_requested() -> Option<Study> {
             .and_then(|window| window.location().search().ok())
             .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
             .and_then(|params| {
-                if params.has("crab") {
+                if params.has("fish") {
+                    Some(Study::Fish)
+                } else if params.has("crab") {
                     Some(Study::Crab)
                 } else {
                     params.has("crane").then_some(Study::Crane)
@@ -67,6 +71,9 @@ pub struct OpenSourceSection {
     pub sheet: Property<Stationery>,
     pub travel: Property<f64>,
     pub progress: Property<f64>,
+    pub playing: Property<bool>,
+    #[pax(rust)]
+    pub timed: bool,
     pub playhead: Property<f64>,
     pub flap: Property<f64>,
     pub lift: Property<f64>,
@@ -93,7 +100,34 @@ fn stationery_height(pocket: f64) -> f64 {
 
 impl OpenSourceSection {
     fn bind_sheet(&mut self, ctx: &NodeContext, model: Study) {
+        self.timed = model == Study::Fish;
+        if self.timed {
+            let playing = self.playing.local();
+            let enabled = self.study.local();
+            let now = ctx.elapsed_millis.clone();
+            let start = std::cell::Cell::new(None);
+            self.progress
+                .replace_with(LocalProperty::computed_with_optional_inputs_and_cutoff(
+                    &[playing.untyped(), enabled.untyped()],
+                    [now.untyped()],
+                    move |[tick]| {
+                        let active = playing.get() && enabled.get();
+                        tick(active);
+                        if !active {
+                            start.set(None);
+                            return 0.;
+                        }
+                        let ms = now.get();
+                        let first = start.get().unwrap_or(ms);
+                        start.set(Some(first));
+                        ms.saturating_sub(first) as f64 / 1000.
+                    },
+                    PartialEq::eq,
+                    "angelfish playback",
+                ));
+        }
         let arrange = match model {
+            Study::Fish => fish::arrange,
             Study::Crane => crane::arrange,
             Study::Crab => crab::arrange,
         };
@@ -128,6 +162,21 @@ impl OpenSourceSection {
 
     pub fn scrub(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         // Only observe the stationary section. A moving sheet cannot drive itself.
+        if self.timed {
+            // Trigger once at the reading threshold. Rearm only after the
+            // entire section leaves, so scrolling cannot seek or restart it.
+            let sample = event.current;
+            self.playing.set_if_neq(
+                sample.is_in_viewport()
+                    && (self.playing.get()
+                        || ReadingArea::from_context(ctx).engaged(
+                            sample.bounds.y0,
+                            sample.bounds.height(),
+                            false,
+                        )),
+            );
+            return;
+        }
         self.progress.set_if_neq(progress(
             event.current.bounds.y0,
             ReadingArea::from_context(ctx),
@@ -260,7 +309,9 @@ impl OpenSourceSection {
             let (scale_y, extent) = mission_height(height, stationery_height(pocket));
             let (scale_y, extent) = if enabled {
                 let stage = section.1 - 108.;
-                let screens = if requested == Some(Study::Crane) {
+                let screens = if requested == Some(Study::Fish) {
+                    0.
+                } else if requested == Some(Study::Crane) {
                     1.5
                 } else {
                     2.6
@@ -290,7 +341,7 @@ fn mission_height(art: f64, panel: f64) -> (f64, f64) {
     (scale, height * (1. + GUTTER))
 }
 
-fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f64) {
+pub(crate) fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f64) {
     let field = width.max(0.0);
     let (columns, art) = Acrostic::fit_four_rows(field, height);
     let clear_sides = field * (1.0 - 2.0 / columns as f64);

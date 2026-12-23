@@ -1,5 +1,4 @@
 use super::paper::{self, beat, Face, Layer, Point};
-use crate::SiteTheme;
 use pax_kit::*;
 
 #[pax]
@@ -7,6 +6,19 @@ use pax_kit::*;
 pub struct PaperFace {
     pub outline: Vec<PathElement>,
     pub fill: Color,
+    pub edge: Color,
+}
+
+impl PaperFace {
+    pub(super) fn new(outline: Vec<PathElement>, fill: Color) -> Self {
+        let [r, g, b, a] = fill.to_rgba_0_1();
+        let edge = Color::from_rgba_0_1([r * 0.955, g * 0.955, b * 0.955, a]);
+        Self {
+            outline,
+            fill,
+            edge,
+        }
+    }
 }
 
 #[pax]
@@ -19,12 +31,15 @@ pub struct Stationery {
     pub seal_pitch: f64,
     pub card_y: f64,
     pub ink: f64,
+    pub shadow_x: f64,
+    pub shadow_y: f64,
+    pub shadow_size: f64,
+    pub shadow_opacity: f64,
 }
 
 #[pax]
 #[file("crane.pax")]
 pub struct Crane {
-    pub light_mode: Property<bool>,
     pub faces: Property<Vec<PaperFace>>,
 }
 
@@ -96,7 +111,14 @@ pub(super) fn outline(points: impl IntoIterator<Item = (f64, f64)>) -> Vec<PathE
 
 // Native copy and ink must clear the same pocket. Trace the upper edges of
 // the two gussets and bottom flap, then clip against the turning lid.
-fn opening(p: f64, w: f64, h: f64, panel: f64, pocket: f64, envelope_y: f64) -> Vec<PathElement> {
+pub(super) fn opening(
+    p: f64,
+    w: f64,
+    h: f64,
+    panel: f64,
+    pocket: f64,
+    envelope_y: f64,
+) -> Vec<PathElement> {
     if p >= paper::RELEASE {
         return outline([(0., 0.), (w, 0.), (w, h), (0., h)]);
     }
@@ -192,6 +214,7 @@ pub(super) fn arrange(
         ink: beat(p, 0.14, 0.335),
         seal_y: envelope_y - pocket / 2. - panel * 0.41 * paper::lid_angle(p).cos(),
         seal_pitch: 180. - paper::lid_angle(p).to_degrees(),
+        ..Default::default()
     };
     // Keep authored layer order at contact, even with floating point
     // round-off at a half turn. The first Pax element paints on top.
@@ -216,10 +239,7 @@ pub(super) fn arrange(
         } else {
             &mut sheet.back
         };
-        pass.push(PaperFace {
-            outline,
-            fill: paint(&f, light, p),
-        });
+        pass.push(PaperFace::new(outline, paint(&f, light, p)));
     }
     sheet
 }

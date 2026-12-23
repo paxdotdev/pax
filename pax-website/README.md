@@ -1591,12 +1591,18 @@ Reduced motion and CPU rendering show the centered card immediately.
 Run `node --test pax-website/tests/letter-smoke.cjs` with `PAX_SITE_URL`
 set to the preview to check the mobile link and exposed tape hit targets.
 
-In a debug Web preview, append `?crab` or `?crane` to try the scroll-driven paper
-studies. Both need GPU rendering, motion enabled, a section at least 320px wide
-and a viewport at least 650px tall. Scroll past the Portal announcement to
-release the card and unfold the envelope. Reverse at any point to retrace the
-folds. The acrostic frames the Get started panel. Only the exposed
-parts of the tapes respond to taps. The normal URL keeps the original
+In a debug Web preview, append `?fish` for the [angelfish study](src/open_source_section/fish.rs).
+When 70% of the letter enters the reading area, the envelope opens and the card
+slides out. The sheet folds for five seconds, takes on color and swims behind
+the card. Scrolling away completely and returning starts it again. The study
+adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
+folds and adding the eye, bars and trailing pelvic fins as separate details.
+
+The `?crab` and `?crane` studies follow scroll position in both directions.
+All three studies need GPU rendering, motion enabled, a section at least 320px
+wide and a viewport at least 650px tall. The acrostic frames the Get started
+panel, which uses the original letter’s width and adapts to the selected setup
+mode. Only the exposed tapes respond to taps. The normal URL keeps the original
 envelope. CPU and reduced motion still show the fully written card immediately.
 
 The [crab study](src/open_source_section/crab.rs) adapts Jun Maekawa’s
