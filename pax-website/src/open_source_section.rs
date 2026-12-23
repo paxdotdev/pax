@@ -2,6 +2,7 @@ use crate::{
     copy_fade::ReadingArea, heart_seal::HeartSeal, letter_card::LetterCard,
     site_theme::ReducedMotion, Acrostic, SiteTheme,
 };
+use pax_kit::math::Point2;
 use pax_kit::*;
 
 mod crab;
@@ -74,6 +75,8 @@ pub struct OpenSourceSection {
     pub playing: Property<bool>,
     #[pax(rust)]
     pub timed: bool,
+    #[pax(rust)]
+    feeding: LocalProperty<fish::Feeding>,
     pub playhead: Property<f64>,
     pub flap: Property<f64>,
     pub lift: Property<f64>,
@@ -104,6 +107,14 @@ impl OpenSourceSection {
         if self.timed {
             let playing = self.playing.local();
             let enabled = self.study.local();
+            let queue = self.feeding.clone();
+            let active = playing.clone();
+            let study = enabled.clone();
+            ctx.subscribe(&[active.untyped(), study.untyped()], move || {
+                if !active.get() || !study.get() {
+                    queue.set(fish::Feeding::default());
+                }
+            });
             let now = ctx.elapsed_millis.clone();
             let start = std::cell::Cell::new(None);
             self.progress
@@ -126,11 +137,7 @@ impl OpenSourceSection {
                     "angelfish playback",
                 ));
         }
-        let arrange = match model {
-            Study::Fish => fish::arrange,
-            Study::Crane => crane::arrange,
-            Study::Crab => crab::arrange,
-        };
+        let feeding = self.feeding.clone();
         let progress = self.progress.local();
         let width = self.panel_width.local();
         let height = self.panel_height.local();
@@ -144,20 +151,46 @@ impl OpenSourceSection {
             bounds.untyped(),
             travel.untyped(),
             light.untyped(),
+            feeding.untyped(),
         ];
         self.sheet.replace_with(LocalProperty::computed(
             move || {
                 let (w, h) = bounds.get();
-                arrange(
-                    progress.get(),
-                    (w, h - travel.get()),
-                    width.get(),
-                    height.get(),
-                    light.get(),
-                )
+                let bounds = (w, h - travel.get());
+                let (t, panel, card, light) =
+                    (progress.get(), width.get(), height.get(), light.get());
+                match model {
+                    Study::Fish => {
+                        feeding.read(|food| fish::arrange(food, t, bounds, panel, card, light))
+                    }
+                    Study::Crane => crane::arrange(t, bounds, panel, card, light),
+                    Study::Crab => crab::arrange(t, bounds, panel, card, light),
+                }
             },
             &deps,
         ));
+    }
+
+    pub fn feed(&mut self, ctx: &NodeContext, event: Event<Click>) {
+        if !self.timed
+            || !self.study.get()
+            || !self.playing.get()
+            || event.mouse.button != MouseButton::Left
+        {
+            return;
+        }
+        let seconds = self.progress.get();
+        if seconds < fish::SWIMMING {
+            return;
+        }
+        let point = ctx.local_point(Point2::new(event.mouse.x, event.mouse.y));
+        let water = fish::Water::new(
+            ctx.bounds_self.get(),
+            self.panel_width.get(),
+            self.panel_height.get(),
+        );
+        self.feeding
+            .update(|food| food.add(seconds, water, (point.x, point.y)));
     }
 
     pub fn scrub(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {

@@ -238,7 +238,7 @@ impl HomePage {
             letter.extend(sources!("", "crane.pax"));
             letter.extend(sources!("open_source_section/", "crane.rs", "paper.rs"));
             if model == crate::open_source_section::Study::Fish {
-                letter.extend(sources!("open_source_section/", "fish.rs"));
+                letter.extend(sources!("open_source_section/", "fish.rs", "feeding.rs"));
             }
             if model == crate::open_source_section::Study::Crab {
                 letter.extend(sources!("open_source_section/", "crab.rs"));

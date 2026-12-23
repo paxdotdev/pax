@@ -1593,9 +1593,14 @@ set to the preview to check the mobile link and exposed tape hit targets.
 
 In a debug Web preview, append `?fish` for the [angelfish study](src/open_source_section/fish.rs).
 When 70% of the letter enters the reading area, the envelope opens and the card
-slides out. The sheet folds for five seconds, takes on color and swims behind
-the card. Scrolling away completely and returning starts it again. The study
-adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
+slides out. The sheet folds into a fish in about 3.76 seconds, takes on color
+and swims behind the card. Click or tap the water to drop a sinking pellet
+once the fish starts swimming. It eats pellets in order, beating its tail
+harder for longer dashes. The section clips the fish and its shadow at the
+edges so a dive keeps the page still. A swipe scrolls the page. Leaving the
+section completely clears the pellets and returning replays the opening.
+
+The study adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
 folds and adding the eye, bars and trailing pelvic fins as separate details.
 
 The `?crab` and `?crane` studies follow scroll position in both directions.

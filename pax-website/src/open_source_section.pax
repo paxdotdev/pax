@@ -55,21 +55,47 @@ if self.study {
             }
         </Mask>
         if self.study {
-            <Crane width=100% height=100% faces={self.sheet.back}/>
-            if self.sheet.shadow_size > 0 {
-                // Project a soft disk onto the floor, as in Increment Cube.
-                <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
-                    width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
-                    scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
-                    <Ellipse width=100% height=100% _raycastable=false
-                        fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
-                            paint: @gradient {
-                                radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
-                                0%: {self.light_mode ? rgb(61,42,26) : BLACK}
-                                100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
+            // Keep moving paper and the shadow's unscaled bounds out of page layout.
+            <Frame width=100% height=100% layout_role=LayoutRole::Breakout _clip_content={self.sheet.swimming}>
+                // The same qualified click handles mouse and touch, leaving drags to the scroller.
+                if self.sheet.swimming {
+                    <Rectangle width=100% height=100% fill=TRANSPARENT @click=self.feed/>
+                }
+                for pellet in self.sheet.food {
+                    <Group width=14px height=14px anchor=50% x={(pellet.x)px} y={(pellet.y)px}
+                        _raycastable=false scale={(pellet.size * 100)%}>
+                        if pellet.ripple < 1 {
+                            <Ellipse x=50% y=50% width=100% height=100% scale={(100 + 240 * pellet.ripple)%}
+                                _raycastable=false fill=[] opacity={(65 * (1 - pellet.ripple))%}
+                                stroke={width: 1px, paint: rgb(232,123,55), material: {Material::unlit()}}/>
+                        }
+                        <Ellipse width=100% height=100% _raycastable=false
+                            stroke={width: 1px, paint: rgb(150,64,29), material: {Material::unlit()}}
+                            fill={material: {Material::unlit()}, paint: @gradient {
+                                radial: { start: [32%,27%], end: [32%,27%], radius: 11 }
+                                0%: rgb(255,239,161)
+                                36%: rgb(255,176,51)
+                                78%: rgb(237,84,30)
+                                100%: rgb(167,49,29)
                             }}/>
-                </Group>
-            }
+                    </Group>
+                }
+                <Crane width=100% height=100% faces={self.sheet.back}/>
+                if self.sheet.shadow_size > 0 {
+                    // Project a soft disk onto the floor, as in Increment Cube.
+                    <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
+                        width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
+                        scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
+                        <Ellipse width=100% height=100% _raycastable=false
+                            fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
+                                paint: @gradient {
+                                    radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
+                                    0%: {self.light_mode ? rgb(61,42,26) : BLACK}
+                                    100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
+                                }}/>
+                    </Group>
+                }
+            </Frame>
         } else {
             <Group class="sleeve">
                 <Rectangle width=100% height=100% corner_radius=8 _raycastable=false

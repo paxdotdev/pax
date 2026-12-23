@@ -23,7 +23,18 @@ impl PaperFace {
 
 #[pax]
 #[derive(PartialEq)]
+pub struct Pellet {
+    pub x: f64,
+    pub y: f64,
+    pub ripple: f64,
+    pub size: f64,
+}
+
+#[pax]
+#[derive(PartialEq)]
 pub struct Stationery {
+    pub swimming: bool,
+    pub food: Vec<Pellet>,
     pub front: Vec<PaperFace>,
     pub back: Vec<PaperFace>,
     pub opening: Vec<PathElement>,

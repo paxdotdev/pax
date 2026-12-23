@@ -1,7 +1,7 @@
 // Veiltail Angelfish, after Quentin Trollip (2015).
-// A five-second interpretation. The repeated precreases, squashes and
-// reverses are grouped into paired turns around a common square base.
-use super::crane::{mix, opening, outline, PaperFace, Stationery};
+// Group repeated precreases, squashes and reverses into paired turns
+// around a common square base.
+use super::crane::{mix, opening, outline, PaperFace, Pellet, Stationery};
 use super::paper::{self, beat, turn, xy, Face, Fold, Layer, Point};
 use pax_kit::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -15,10 +15,42 @@ fn crease(a: Point, b: Point, moving: Point, amount: f64) -> Fold {
     }
 }
 
+// After the square base closes, each crease moves an outside packet.
+// Keep it on that side of the stack, even at exact contact. The visible
+// side of the packet changes only when it passes edge-on.
+fn fold_packet(
+    sheet: &mut Vec<Face>,
+    fold: Fold,
+    front: bool,
+    layers: impl Fn(&Face) -> bool,
+    next: impl FnOnce(&mut Vec<Face>),
+) {
+    if fold.angle == 0. {
+        return;
+    }
+    let mut moving = Vec::new();
+    fold.apply_packet(sheet, layers, |packet| moving = std::mem::take(packet));
+    if fold.angle.abs() > FRAC_PI_2 {
+        moving.reverse();
+    }
+    next(&mut moving);
+    if front {
+        sheet.append(&mut moving);
+    } else if !moving.is_empty() {
+        moving.append(sheet);
+        *sheet = moving;
+    }
+}
+
 fn fold(p: f64) -> Vec<Face> {
     // Fold the four corners to the centre, then reopen the blintz.
     if p < 0.22 {
-        let mut sheet = paper::base(0.425);
+        let mut sheet = vec![Face {
+            layer: Layer::Back,
+            side: 0.,
+            leaf: 0.,
+            points: vec![xy(0., -1.), xy(1., 0.), xy(0., 1.), xy(-1., 0.)],
+        }];
         for s in [-1., 1.] {
             let bend = beat(p, 0., 0.095) - beat(p, 0.115, 0.215);
             crease(xy(s * 0.5, 0.), xy(s * 0.5, 1.), xy(s, 0.), -s * bend)
@@ -34,66 +66,83 @@ fn fold(p: f64) -> Vec<Face> {
     if p <= 0.53 {
         return sheet;
     }
+    // The front and rear leaves must travel in opposite half-spaces.
+    // Both hinges point out from the spine, so the angles have the same sign.
     for s in [-1., 1.] {
-        let delay = if s < 0. { 0.022 } else { 0. };
-        // The two outside points form the dorsal and anal fins.
-        crease(
+        let delay = if s < 0. { 0.014 } else { 0. };
+        let fin = |f: &Face| f.layer == Layer::Wing && f.leaf == s;
+        let outward = crease(
             xy(0., 0.121),
             xy(s, 0.121 - 0.571),
             xy(0., -0.414),
-            s * beat(p, 0.53 + delay, 0.655 + delay),
-        )
-        .apply(&mut sheet, |f| f.layer == Layer::Wing && f.leaf == s);
-        // Fold the leading edge of the fin back under the body.
-        crease(
+            -beat(p, 0.53 + delay, 0.633 + delay),
+        );
+        fold_packet(&mut sheet, outward, s > 0., fin, |_| {});
+        let edge = crease(
             xy(0., -0.006),
             xy(s, 0.844),
             xy(s * 0.179, 0.019),
-            -s * beat(p, 0.68, 0.8),
-        )
-        .apply(&mut sheet, |f| f.layer == Layer::Wing && f.leaf == s);
-        // Shorten the two inner points with a pleat. Turn them back on
-        // different diagonals to open the fork between the tail lobes.
-        crease(
+            -beat(p, 0.647, 0.728),
+        );
+        fold_packet(&mut sheet, edge, s > 0., fin, |_| {});
+    }
+
+    // Pleat the tail as the fin edges settle, then open the fork.
+    for s in [-1., 1.] {
+        let delay = if s < 0. { 0.014 } else { 0. };
+        let pleat = crease(
             xy(0., 0.442),
             xy(1., 0.442),
             xy(0., 1.),
-            s * beat(p, 0.60, 0.705),
-        )
-        .apply_packet(
+            s * beat(p, 0.65, 0.745),
+        );
+        let fork = crease(
+            xy(0., 0.299),
+            xy(s, 0.299 - 0.228),
+            xy(0., -0.116),
+            -beat(p, 0.745 + delay, 0.837 + delay),
+        );
+        fold_packet(
             &mut sheet,
+            pleat,
+            s > 0.,
             |f| f.layer == Layer::Leg && f.side == s,
-            |flap| {
-                crease(
-                    xy(0., 0.299),
-                    xy(s, 0.299 - 0.228),
-                    xy(0., -0.116),
-                    -s * beat(p, 0.705 + delay, 0.807 + delay),
-                )
-                .apply(flap, |_| true);
-            },
+            |tail| fold_packet(tail, fork, s > 0., |_| true, |_| {}),
         );
     }
+
     for s in [-1., 1.] {
-        // Narrow the root of the tail without touching the central diamond.
-        crease(
-            xy(s * 0.293, 0.293),
+        let tuck = crease(
+            xy(s * SHOULDER, SHOULDER),
             xy(s * 0.09, 0.442),
             xy(s * 0.236, 0.431),
-            s * beat(p, 0.83, 0.92),
-        )
-        .apply(&mut sheet, |f| {
-            f.layer == Layer::Leg && f.side == s && f.points.iter().all(|v| v.y < 0.45)
-        });
+            -beat(p, 0.851, 0.92),
+        );
+        fold_packet(
+            &mut sheet,
+            tuck,
+            s > 0.,
+            |f| f.layer == Layer::Leg && f.side == s && f.points.iter().all(|v| v.y < 0.45),
+            |_| {},
+        );
     }
     sheet
 }
 
+#[path = "feeding.rs"]
+mod feeding;
+pub(super) use feeding::{Feeding, Water};
+
 const UNWRAP: f64 = 1.55;
-const FOLD_SECONDS: f64 = 5.;
+const FOLD_SECONDS: f64 = 5. / 1.33;
+pub(super) const SWIMMING: f64 = UNWRAP + FOLD_SECONDS;
+// Offset of the nose from the final camera pivot in folded-sheet units.
+const NOSE: f64 = 0.225;
+const SHOULDER: f64 = 1. - std::f64::consts::FRAC_1_SQRT_2;
 
 // A turn has a long broadside and a brief head-on phase. Perspective on
 // the far pass also moves the fish's footprint up the receding floor.
+#[derive(Clone, Copy, Debug)]
 struct Swim {
     x: f64,
     y: f64,
@@ -104,6 +153,23 @@ struct Swim {
     diameter: f64,
     opacity: f64,
     stroke: f64,
+    effort: f64,
+}
+
+impl Swim {
+    fn mouth(self) -> (f64, f64) {
+        let reach = self.scale * NOSE * self.yaw.cos();
+        (
+            self.x + reach * self.bank.cos(),
+            self.y + reach * self.bank.sin(),
+        )
+    }
+
+    fn shadow(&mut self, h: f64, width: f64) {
+        let lift = ((self.floor - self.y) / h.max(1.)).clamp(0., 1.);
+        self.diameter = self.scale * (0.68 + 0.77 * lift) * width;
+        self.opacity = 0.68 - 0.47 * lift;
+    }
 }
 
 fn swim(seconds: f64, w: f64, h: f64, top: f64) -> Swim {
@@ -119,31 +185,73 @@ fn swim(seconds: f64, w: f64, h: f64, top: f64) -> Swim {
     let span = (0.49 * w - 0.47 * scale).max(0.);
     let floor = h * mix(0.53, 0.87, near);
     let y = top * (0.45 + 0.13 * height) + s * s * (h * 0.17).min(0.15 * w);
-    let lift = ((floor - y) / h.max(1.)).clamp(0., 1.);
-    Swim {
+    let mut pose = Swim {
         x: w * 0.5 + span * s,
         y,
         scale,
         yaw: (0.35 * s).atan2(c) + 0.095 * stroke.sin(),
         bank: 0.10 * (2. * phase + 1.4).sin() + 0.025 * stroke.cos(),
         floor,
-        diameter: scale * (0.68 + 0.77 * lift) * (1. - 0.25 * s * s),
-        opacity: 0.68 - 0.47 * lift,
+        diameter: 0.,
+        opacity: 0.,
         stroke,
+        effort: 0.,
+    };
+    pose.shadow(h, 1. - 0.25 * pose.yaw.sin().powi(2));
+    pose
+}
+
+// The collapsed base has up to four layers with the same boundary.
+// Preserve the complete sheet for the next crease, but paint only the
+// outermost copy of each coincident polygon. Compare in model space,
+// never in projection, where distinct layers can pass edge-on.
+fn surfaces(mut faces: Vec<Face>) -> Vec<Face> {
+    let mut visible: Vec<Face> = Vec::with_capacity(faces.len());
+    while let Some(face) = faces.pop() {
+        if !visible.iter().any(|other| {
+            other.layer == face.layer
+                && other.points.len() == face.points.len()
+                && face.points.iter().all(|a| {
+                    other.points.iter().any(|b| {
+                        let d = *a - *b;
+                        d.dot(d) < 1e-20
+                    })
+                })
+        }) {
+            visible.push(face);
+        }
     }
+    visible.reverse();
+    visible
+}
+
+fn render_fold(p: f64) -> Vec<Face> {
+    if p < 0.53 {
+        return fold(p);
+    }
+    if p < 0.92 {
+        return surfaces(fold(p));
+    }
+    // The sheet is fully folded. Only the fin, tail and spine hinges move.
+    static FOLDED: std::sync::OnceLock<Vec<Face>> = std::sync::OnceLock::new();
+    FOLDED.get_or_init(|| surfaces(fold(1.))).clone()
 }
 
 fn rgb([r, g, b]: [f64; 3], alpha: f64) -> Color {
     Color::from_rgba_0_1([r / 255., g / 255., b / 255., alpha])
 }
 
-fn paint(f: &Face, p: f64, light: bool) -> Color {
+fn paint(f: &Face, p: f64, light: bool, opened: f64) -> Color {
     let [a, b, c] = [f.points[0], f.points[1], f.points[2]];
     let Some(n) = (b - a).cross(c - a).try_normalize() else {
         return Color::TRANSPARENT;
     };
     let lightness = (n.z * 0.56 - n.x * 0.28 - n.y * 0.46) * n.z.signum();
-    let value = (lightness + 0.075 * f.leaf - 0.09 * f.side + 0.08 * n.z).clamp(0., 1.);
+    // The unfolded sheet is a single color. Its later triangulation has
+    // mixed winding, which must not flash through the paper on the handoff.
+    let relief = 1. - opened + beat(p, 0.22, 0.30);
+    let grain = 0.075 * f.leaf - 0.09 * f.side + 0.08 * n.z;
+    let value = (lightness + mix(0.04, grain, relief)).clamp(0., 1.);
     let grey = if light {
         157. + 88. * value
     } else {
@@ -215,28 +323,39 @@ fn details(out: &mut Vec<PaperFace>, cam: &View, p: f64, swim: &Swim) {
     let ink = [25., 31., 46.];
     let gold = [255., 171., 30.];
     let pearl = [255., 245., 210.];
-    let mut mark = |pts: &[Point], color, amount| {
-        let path = outline(pts.iter().map(|v| {
-            let ridge = 0.065 * PI * beat(p, 0.92, 1.);
-            let q = cam.project(turn(*v, xy(0., 0.), xy(0., 1.), ridge * v.x.signum()));
-            (q.x, q.y)
-        }));
-        out.push(PaperFace::new(path, rgb(color, amount * alpha)));
+    let ridge = 0.065 * PI * beat(p, 0.92, 1.);
+    let project = |v: Point| {
+        let q = cam.project(turn(v, xy(0., 0.), xy(0., 1.), ridge * v.x.signum()));
+        (q.x, q.y)
     };
-    let mut circle = |x, y, r: f64, color| {
-        let pts: Vec<_> = (0..16)
-            .map(|k| {
-                let a = TAU * k as f64 / 16.;
-                xy(x + r * a.cos(), y + r * a.sin())
-            })
-            .collect();
-        mark(&pts, color, 1.);
+    // Four cubic arcs keep the eye round with fewer animated path elements.
+    let mut circle = |x: f64, y: f64, r: f64, color| {
+        let point = |dx, dy| {
+            let (u, v) = project(xy(x + dx * r, y + dy * r));
+            (Size::Pixels(u.into()), Size::Pixels(v.into()))
+        };
+        let (u, v) = point(1., 0.);
+        let mut path = vec![PathElement::Point(u, v)];
+        let k = 0.5522847498;
+        for (dx, dy) in [(1., 0.), (0., 1.), (-1., 0.), (0., -1.)] {
+            let (a, b) = point(dx - k * dy, dy + k * dx);
+            let (c, d) = point(-dy + k * dx, dx + k * dy);
+            let (u, v) = point(-dy, dx);
+            path.push(PathElement::Cubic(a, b, c, d));
+            path.push(PathElement::Point(u, v));
+        }
+        path.push(PathElement::Close);
+        out.push(PaperFace::new(path, rgb(color, alpha)));
     };
     // Pax paints front to back.
     circle(-0.027, 0.086, 0.006, [255.; 3]);
     circle(-0.020, 0.093, 0.016, ink);
     circle(-0.020, 0.093, 0.023, gold);
     circle(-0.020, 0.093, 0.028, ink);
+    let mut mark = |pts: &[Point], color, amount| {
+        let path = outline(pts.iter().copied().map(project));
+        out.push(PaperFace::new(path, rgb(color, amount * alpha)));
+    };
     mark(&[xy(0., 0.), xy(-0.064, 0.064), xy(0.06, 0.060)], gold, 1.);
     mark(
         &[
@@ -312,36 +431,42 @@ fn details(out: &mut Vec<PaperFace>, cam: &View, p: f64, swim: &Swim) {
         ink,
         0.9,
     );
+    // The pale flank is a marking, like the bars. Paint it on the folded
+    // surface instead of pulling the underlying paper through the fins.
+    for side in [-1., 1.] {
+        mark(
+            &[xy(0., 0.), xy(side * SHOULDER, SHOULDER), xy(0., SHOULDER)],
+            pearl,
+            0.96,
+        );
+    }
     // Paired ventral streamers. Each joint trails the previous joint,
     // with the pair folding down from under the belly in the last beat.
     for side in [-1., 1.] {
         let mut a = xy(0.146, 0.159 + side * 0.017);
+        // One continuous tapered outline keeps the joints closed as the
+        // heading changes, including during a hard turn toward a pellet.
+        let mut ribbon = [a; 11];
         for i in 0..5 {
             let t = i as f64 / 5.;
             let angle = PI * (1. - beat(p, 0.88, 0.993))
                 + 0.02
                 + t * 0.58
-                + 0.16 * (swim.stroke - t * 3. + side * 0.4).sin();
-            let b = a + (xy(angle.cos(), angle.sin()) - xy(0., 0.)) * (0.063 + side * 0.003);
-            let offset = (xy(-angle.sin(), angle.cos()) - xy(0., 0.)) * 0.009;
-            mark(
-                &[
-                    a + offset * (t - 1.),
-                    b + offset * (t - 0.8),
-                    b + offset * (0.8 - t),
-                    a + offset * (1. - t),
-                ],
-                if side > 0. { ink } else { gold },
-                1.,
-            );
-            a = b;
+                + (0.16 + 0.27 * swim.effort) * (swim.stroke - t * 3. + side * 0.4).sin();
+            let (sin, cos) = angle.sin_cos();
+            let offset = (xy(-sin, cos) - xy(0., 0.)) * (0.009 * (1. - t));
+            ribbon[i] = a + offset * -1.;
+            ribbon[10 - i] = a + offset;
+            a = a + (xy(cos, sin) - xy(0., 0.)) * (0.063 + side * 0.003);
         }
+        ribbon[5] = a;
+        mark(&ribbon, if side > 0. { ink } else { gold }, 1.);
     }
 }
 
 // A shallow ridge keeps the sheet visible through a turn. The tail and
 // fins turn about their own creases with a phase lag down the tail.
-fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64) {
+fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64, effort: f64) {
     let k = beat(p, 0.92, 1.);
     if k == 0. {
         return;
@@ -351,7 +476,7 @@ fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64) {
             xy(0., axis),
             xy(1., axis),
             xy(0., 0.7),
-            0.17 * k * (stroke - delay).sin(),
+            (0.17 + 0.15 * effort) * k * (stroke - delay).sin(),
         )
         .apply(sheet, |f| f.layer == Layer::Leg);
     }
@@ -360,7 +485,7 @@ fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64) {
             xy(s * 0.299, 0.),
             xy(s * 0.299, 1.),
             xy(s * 0.46, 0.),
-            s * k * (0.085 + 0.05 * (stroke + s).sin()),
+            s * k * (0.085 + (0.05 + 0.055 * effort) * (stroke + s).sin()),
         )
         .apply(sheet, |f| f.layer == Layer::Wing);
     }
@@ -371,6 +496,7 @@ fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64) {
 }
 
 pub(super) fn arrange(
+    feeding: &Feeding,
     seconds: f64,
     (w, h): (f64, f64),
     panel: f64,
@@ -390,18 +516,13 @@ pub(super) fn arrange(
         h * 0.66,
         opened,
     );
-    let top = card_y - card * 0.5;
-    let swim = swim(seconds - UNWRAP - FOLD_SECONDS, w, h, top);
+    let (swim, food) = feeding.sample(Water::new((w, h), panel, card), seconds - SWIMMING);
     let mut faces = if q < paper::SQUARE {
         paper::envelope(q, pocket / diagonal)
-    } else if p >= 1. {
-        // Only the fin, tail and spine hinges change while swimming.
-        static FOLDED: std::sync::OnceLock<Vec<Face>> = std::sync::OnceLock::new();
-        FOLDED.get_or_init(|| fold(1.)).clone()
     } else {
-        fold(p)
+        render_fold(p)
     };
-    shape(&mut faces, p, swim.stroke);
+    shape(&mut faces, p, swim.stroke, swim.effort);
     let gather = beat(p, 0.22, 0.50);
     let spread = beat(p, 0.53, 0.83);
     let finish = beat(p, 0.83, 1.);
@@ -414,14 +535,16 @@ pub(super) fn arrange(
     let cam = View {
         x: swim.x,
         y: mix(envelope_y, mix(h * 0.316, swim.y, finish), opened),
-        center: 0.5 * beat(p, 0.22, 0.43) - 0.207 * beat(p, 0.435, 0.54) - 0.068 * spread,
+        center: 0.5 * beat(p, 0.22, 0.43) - 0.207 * beat(p, 0.435, 0.54) - (0.293 - NOSE) * spread,
         scale: mix(diagonal / 2., mix(size, swim.scale, finish), opened),
         angle: FRAC_PI_2 * beat(p, 0.54, 0.86),
-        yaw: swim.yaw * finish,
+        yaw: swim.yaw * beat(p, 0.92, 1.),
         bank: swim.bank * finish,
     };
     let pitch = 180. - paper::lid_angle(q).to_degrees();
     let mut sheet = Stationery {
+        swimming: seconds >= SWIMMING,
+        food,
         front: Vec::new(),
         back: Vec::new(),
         card_y,
@@ -446,15 +569,14 @@ pub(super) fn arrange(
     for v in faces.iter_mut().flat_map(|f| &mut f.points) {
         *v = cam.project(*v);
     }
-    faces.sort_by_key(|f| {
-        let z = f.points.iter().map(|v| v.z).sum::<f64>() / f.points.len() as f64;
-        let stack = match f.layer {
-            Layer::Body => 0.5,
-            Layer::Leg => 0.22,
-            _ => 0.,
-        };
-        ((z + cam.scale * stack * beat(p, 0.78, 0.92)) * 1e6).round() as i64
-    });
+    // Only the open square base has independently tilted facets. Keep
+    // packet order through every later contact, including the swim turns.
+    if (0.22..0.53).contains(&p) {
+        faces.sort_by_cached_key(|f| {
+            let z = f.points.iter().map(|v| v.z).sum::<f64>() / f.points.len() as f64;
+            (z * 1e6).round() as i64
+        });
+    }
     for f in faces.into_iter().rev() {
         let front = match f.layer {
             Layer::Pocket => q < paper::RELEASE,
@@ -467,7 +589,7 @@ pub(super) fn arrange(
             &mut sheet.back
         };
         let path = outline(f.points.iter().map(|pt| (pt.x, pt.y)));
-        pass.push(PaperFace::new(path, paint(&f, p, light)));
+        pass.push(PaperFace::new(path, paint(&f, p, light, opened)));
     }
     sheet
 }
@@ -480,7 +602,7 @@ mod tests {
         for i in 0..=1200 {
             let p = (i as f64 / 1000.).min(1.);
             let mut sheet = fold(p);
-            shape(&mut sheet, p, i as f64 * 0.11);
+            shape(&mut sheet, p, i as f64 * 0.11, (i as f64 / 1200.).powi(2));
             let area = sheet.iter().map(paper::area).sum::<f64>();
             assert!((area - 2.).abs() < 1e-9, "sample {i} has area {area}");
             assert!(
@@ -491,14 +613,16 @@ mod tests {
     }
 
     #[test]
-    fn five_second_fold_gives_way_to_a_loop_behind_the_written_card() {
-        let pose = |t| arrange(t, (1280., 732.), 549., 284., false);
+    fn fold_gives_way_to_a_loop_behind_the_written_card() {
+        let pose = |t| arrange(&Feeding::default(), t, (1280., 732.), 549., 284., false);
         let flat = pose(UNWRAP);
         assert!(flat.front.is_empty());
         assert_eq!(flat.ink, 1.);
         assert_eq!(flat.shadow_opacity, 0.);
         let start = UNWRAP + FOLD_SECONDS;
+        assert!(!pose(start - 0.001).swimming);
         let first = pose(start);
+        assert!(first.swimming);
         let right = pose(start + 3.);
         let far = pose(start + 6.);
         let left = pose(start + 9.);
@@ -509,5 +633,79 @@ mod tests {
             assert_eq!(sample.ink, 1.);
             assert!(sample.front.is_empty() && sample.shadow_opacity > 0.);
         }
+    }
+
+    // A proper crossing cuts the interior of both faces along a common
+    // interval. Coplanar stacks and contact along a hinge are intentional.
+    fn crosses(a: &Face, b: &Face) -> bool {
+        let normal = |f: &Face| (f.points[1] - f.points[0]).cross(f.points[2] - f.points[0]);
+        let Some(axis) = normal(a).cross(normal(b)).try_normalize() else {
+            return false;
+        };
+        let cut = |face: &Face, plane: &Face| {
+            let n = normal(plane).try_normalize()?;
+            let distance = |v: Point| n.dot(v - plane.points[0]);
+            let mut below = false;
+            let mut above = false;
+            let mut lo = f64::INFINITY;
+            let mut hi = f64::NEG_INFINITY;
+            let mut prev = *face.points.last().unwrap();
+            for &point in &face.points {
+                let (d, last) = (distance(point), distance(prev));
+                below |= d < -1e-8;
+                above |= d > 1e-8;
+                if d * last < 0. || d.abs() < 1e-10 {
+                    let hit = if d.abs() < 1e-10 {
+                        point
+                    } else {
+                        point + (prev - point) * (d / (d - last))
+                    };
+                    let t = (hit - xy(0., 0.)).dot(axis);
+                    lo = lo.min(t);
+                    hi = hi.max(t);
+                }
+                prev = point;
+            }
+            (below && above).then_some((lo, hi))
+        };
+        let (Some((a0, a1)), Some((b0, b1))) = (cut(a, b), cut(b, a)) else {
+            return false;
+        };
+        a1.min(b1) - a0.max(b0) > 1e-7
+    }
+
+    #[test]
+    fn fins_and_tail_clear_one_another_during_each_turn() {
+        for step in 530..=920 {
+            let sheet = fold(step as f64 / 1000.);
+            for (i, a) in sheet.iter().enumerate() {
+                for b in &sheet[..i] {
+                    assert!(!crosses(a, b), "crossing at {step}/1000: {a:?} and {b:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn flat_sheet_handoff_preserves_paper_color_in_both_themes() {
+        for light in [false, true] {
+            let flat = paint(&fold(0.219)[0], 0.219, light, 1.);
+            for face in fold(0.22) {
+                let color = paint(&face, 0.22, light, 1.).to_rgba_0_1();
+                for (a, b) in flat.to_rgba_0_1().into_iter().zip(color) {
+                    assert!((a - b).abs() < 1e-8);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn swimming_uses_only_the_outer_copy_of_each_packet() {
+        let mut sheet = fold(1.);
+        let mut visible = render_fold(1.);
+        shape(&mut sheet, 1., 1.5, 0.8);
+        shape(&mut visible, 1., 1.5, 0.8);
+        assert!(visible.len() < sheet.len() / 2);
+        assert_eq!(surfaces(sheet), visible);
     }
 }
