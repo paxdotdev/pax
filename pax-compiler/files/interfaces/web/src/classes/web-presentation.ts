@@ -6,6 +6,7 @@ import type {SurfaceCanvasDescriptor} from './surface-host-policy';
 import {FirefoxTileCapture, type GpuTileImage} from './firefox-tile-capture';
 import {demandState, planCoverage, planSnapshot, reviewScene} from './presentation-plan';
 import {SCROLLER_CONTAINER} from '../utils/constants';
+import {sharedWorkBudget} from '../utils/shared-work-budget';
 
 type CanvasImage = GpuTileImage & {lost?: () => boolean};
 type TileImage = ImageBitmap | CanvasImage;
@@ -195,7 +196,8 @@ function canvasSnapshot(doc: Document, source: OffscreenCanvas): Promise<CanvasI
 
 // The renderer ends the read window synchronously before its next write,
 // resize or release. A queue callback alone cannot protect a reused source.
-function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal) {
+function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal,
+    capture?: NativeElementPool['publicationCapture']) {
     if (deadline.aborted) return Promise.reject(new Error('Submitted canvas already reused'));
     let done: Promise<void>;
     try {
@@ -210,15 +212,28 @@ function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, de
     }
     return new Promise<TileImage | null>((resolve, reject) => {
         let pending = true;
+        const snapshot = () => {
+            const start = capture ? performance.now() : 0;
+            const copy = canvasSnapshot(doc, source);
+            if (!copy) trackCanvasSource(tile.canvas, source, false);
+            const image = copy ?? createImageBitmap(source);
+            if (capture) {
+                const at = performance.now();
+                capture.event(at, 'tile-snapshot-read', {submission: capture.submissionOf(tile),
+                    trigger: deadline.aborted ? 'reuse' : 'queue', method: copy ? 'canvas-2d' : 'bitmap',
+                    elapsedMs: at - start});
+            }
+            return image;
+        };
         const read = () => {
             if (!pending) return;
             pending = false;
             deadline.removeEventListener('abort', read);
             if (tile.discarded) { resolve(null); return; }
             try {
-                const copy = canvasSnapshot(doc, source);
-                if (!copy) trackCanvasSource(tile.canvas, source, false);
-                resolve(copy ?? createImageBitmap(source));
+                // Forced reads already run inside the renderer. Only the queue
+                // callback needs to charge its own time to the shared budget.
+                resolve(deadline.aborted ? snapshot() : sharedWorkBudget.run(0, snapshot));
             } catch (error) {
                 reject(error);
             }
@@ -589,7 +604,8 @@ export class WebPresentation {
             tile.gpuCopy = copy !== undefined;
             const useCanvas = this.canvasSnapshots && !clear && !copy;
             const deferred = useCanvas && submission.paxReadDeadline
-                ? deferredSnapshot(this.root.ownerDocument, submission.detail, tile, submission.paxReadDeadline) : undefined;
+                ? deferredSnapshot(this.root.ownerDocument, submission.detail, tile, submission.paxReadDeadline,
+                    this.native?.publicationCapture) : undefined;
             const detached = deferred ?? (useCanvas ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined);
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);

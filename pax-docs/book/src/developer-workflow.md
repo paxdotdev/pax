@@ -227,8 +227,17 @@ With the experiment enabled, `method: deferred-2d` means the presenter
 scheduled a read after GPU work completes. If the renderer needs the
 buffer sooner, it forces the read before reuse, resize or release. Older
 renderers and browsers without the required queue access still copy
-immediately. Compare the time to `tile-snapshot-ready` and publication
-as well as the request time. A short request can still deliver late.
+immediately.
+
+Match `tile-snapshot-read` to the same `submission` to see when a deferred
+copy actually ran. Its `trigger` is `queue` for GPU completion or `reuse`
+when the renderer needs the buffer back. `elapsedMs` measures synchronous
+copy work, including setup if the browser falls back to a bitmap request.
+A queue callback charges the shared work budget with `grantedMs: 0`.
+A read submitted before recording began can incur this charge without
+a matching read event. Compare the time to `tile-snapshot-ready` and
+publication as well as the request time. A short request can still
+deliver late.
 
 Follow the `batch` number through `waiting-fence`, `waiting-snapshot`,
 `coverage-changed` or `lost-snapshot` to see what held up publication.

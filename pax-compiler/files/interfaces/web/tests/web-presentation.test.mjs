@@ -5,8 +5,11 @@ import {buildSync} from 'esbuild';
 import {surfaceRequire} from './surface-test-loader.mjs';
 
 const {SurfaceCapture} = surfaceRequire('./surface-capture');
-const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
-    bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
+const source = buildSync({stdin: {
+    resolveDir: new URL('../src/', import.meta.url).pathname,
+    contents: `export {WebPresentation} from './classes/web-presentation';
+        export {sharedWorkBudget} from './utils/shared-work-budget';`,
+}, bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
 class TestGPUCanvasContext {}
 
@@ -76,8 +79,11 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
         }
     }
     const module = {exports: {}};
+    const frames = [];
     vm.runInNewContext(source,
         {module, exports: module.exports, URLSearchParams, GPUCanvasContext: TestGPUCanvasContext,
+            performance: snapshotDocument?.clock ?? performance, document: {hidden: false},
+            requestAnimationFrame: job => frames.push(job),
             HTMLCanvasElement: Canvas, createImageBitmap: source => source.snapshot,
             console: {warn: error => warnings.push(String(error))}});
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
@@ -104,6 +110,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     const submit = (detail, paxTransparentClear = false, paxReadDeadline) =>
         listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear, paxReadDeadline});
     return {canvas, submit, owner, chassis, state, log, applied, warnings,
+        frames, budget: module.exports.sharedWorkBudget,
         lose: target => listeners.get('contextlost')?.({target})};
 }
 
@@ -267,17 +274,20 @@ test('a detached canvas captures the submitted pixels and waits for the matching
     assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
 });
 
-function pendingCanvas(search = '?pax_defer_tile_snapshots=1') {
+function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture) {
     const reads = [], work = [];
     let fail = false;
-    const doc = {defaultView: {location: {search}, navigator: {userAgent: ''}}, createElement() {
+    let now = 0;
+    const doc = {clock: {now: () => now}, defaultView: {location: {search}, navigator: {userAgent: ''}}, createElement() {
         const target = {dataset: {}, style: {}, remove() {}, getContext: () => fail ? null : {
-            drawImage(src) { reads.push([src.ink, target.width, target.height]); },
+            drawImage(src) { now += 2; reads.push([src.ink, target.width, target.height]); },
         }};
         return target;
     }};
-    const h = harness(undefined, undefined, true, {requiredPageTileOwner() {}, publishInitialText() {}},
-        doc, false, true);
+    const h = harness(undefined, undefined, true, {
+        requiredPageTileOwner() {}, publishInitialText() {}, publicationCapture: capture,
+    }, doc, false, true);
+    if (capture) h.owner.observeTile = (event, tile) => capture.tile(event, tile);
     const queue = {onSubmittedWorkDone() {
         return new Promise((resolve, reject) => work.push({resolve, reject}));
     }};
@@ -325,16 +335,40 @@ test('an iPhone deferred copy belongs to its exact buffer until completion or th
     }
 });
 
+test('queue and forced copies each spend the shared allowance exactly once', async () => {
+    for (const force of [false, true]) {
+        const capture = new SurfaceCapture(0, {}, undefined, true);
+        const {budget, frames, owner, submit, source, work, reads} = pendingCanvas(undefined, capture);
+        const deadline = new AbortController();
+        submit(source, false, deadline.signal);
+        const before = budget.remaining;
+        if (force) budget.scrolling.run(1, () => deadline.abort());
+        work[0].resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(reads.length, 1);
+        assert.equal(budget.remaining, before - 2);
+        const timings = Array.from(capture.snapshot().events).filter(e => e.event === 'tile-snapshot-read');
+        assert.deepEqual(timings.map(e => [e.submission, e.trigger, e.method, e.elapsedMs]),
+            [[1, force ? 'reuse' : 'queue', 'canvas-2d', 2]]);
+        assert.equal(frames.length, 1);
+        frames[0]();
+        assert.equal(budget.remaining, before);
+        owner.dispose();
+    }
+});
+
 test('a discarded deferred copy never reads a later assignment or a transparent clear', async () => {
     for (const finish of ['clear', 'dispose']) {
-        const {owner, canvas, submit, source, work, reads} = pendingCanvas();
+        const {owner, canvas, submit, source, work, reads, frames} = pendingCanvas();
         const deadline = new AbortController();
         submit(source, false, deadline.signal);
         if (finish === 'clear') submit(source, true);
         else owner.dispose();
+        if (finish === 'clear') deadline.abort();
         work[0].resolve();
-        deadline.abort();
         await new Promise(resolve => setImmediate(resolve));
+        deadline.abort();
+        assert.deepEqual(frames, []);
         assert.deepEqual(reads, []);
         assert.equal(canvas.front, undefined);
         if (finish === 'clear') owner.dispose();
