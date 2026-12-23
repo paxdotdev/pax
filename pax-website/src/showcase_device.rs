@@ -1,4 +1,5 @@
-use crate::{book_spread::BookFoil, device_carousel::DevicePose};
+use crate::device_carousel::DevicePose;
+use circuit_board::circuit_logo::CircuitLogo;
 use pax_kit::*;
 
 #[pax]

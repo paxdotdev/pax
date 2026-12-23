@@ -32,27 +32,11 @@ mod analytics;
 #[cfg(feature = "app")]
 pub mod authoring_section;
 #[cfg(feature = "app")]
-pub mod book_spread;
-#[cfg(feature = "app")]
-pub mod brand_mark;
-#[cfg(feature = "app")]
-pub mod calculator_preview;
-#[cfg(feature = "app")]
 pub mod charge_smoke;
 #[cfg(feature = "app")]
 pub mod pleated_blind;
-// Parked experiment: retained with tests, but not mounted or wired into the site.
-#[cfg(feature = "app")]
-pub mod chromatic_contour;
-// Parked pinstripe treatment; no mounted instances, clock, or lighting resources.
-#[cfg(feature = "app")]
-pub mod cmy_ribbon;
-#[cfg(feature = "app")]
-pub mod demo_studies;
 #[cfg(feature = "app")]
 pub mod demolition;
-#[cfg(feature = "app")]
-pub mod device_frame;
 #[cfg(feature = "app")]
 pub mod feature_gallery;
 #[cfg(feature = "app")]
@@ -124,14 +108,6 @@ pub use art_study::ArtStudy;
 #[cfg(feature = "app")]
 pub use authoring_section::AuthoringSection;
 #[cfg(feature = "app")]
-pub use brand_mark::BrandMark;
-#[cfg(feature = "app")]
-pub use calculator_preview::CalculatorPreview;
-#[cfg(feature = "app")]
-pub use demo_studies::{MaterialStudy, NativeScrollStudy, PathStudy};
-#[cfg(feature = "app")]
-pub use device_frame::DeviceFrame;
-#[cfg(feature = "app")]
 pub use feature_gallery::{FeatureCard, FeatureGallery};
 #[cfg(feature = "app")]
 pub use feature_gallery::feature_poster::FeaturePoster;
@@ -194,8 +170,6 @@ impl Example {
     pub fn mount(&mut self, ctx: &NodeContext) {
         site_theme::connect_preference(ctx, &self.light_mode);
         site_theme::connect_motion(ctx, &self.page_scroll_y);
-        ctx.provide_store(letter_card::ReadingPointer::default())
-            .expect("website owns the reading pointer");
         #[cfg(target_arch = "wasm32")]
         if web_sys::window()
             .and_then(|window| window.location().search().ok())
@@ -207,21 +181,10 @@ impl Example {
     }
 
     pub fn move_pointer_light(&mut self, ctx: &NodeContext, event: Event<MouseMove>) {
-        self.aim(ctx, Some((event.mouse.x, event.mouse.y)));
         self.place_pointer_light(ctx, event.mouse.x, event.mouse.y);
     }
 
-    fn aim(&self, ctx: &NodeContext, point: Option<(f64, f64)>) {
-        let _ = ctx.with_store(|pointer: &mut letter_card::ReadingPointer| pointer.0 = point);
-    }
-
-    pub fn tap_pointer(&mut self, ctx: &NodeContext, event: Event<Click>) {
-        self.aim(ctx, Some((event.mouse.x, event.mouse.y)));
-    }
-
     pub fn touch_pointer_light(&mut self, ctx: &NodeContext, event: Event<TouchStart>) {
-        // A drag can move the light, but only a completed tap can tip the paper.
-        self.aim(ctx, None);
         if let Some(touch) = event.touches.first() {
             self.place_pointer_light(ctx, touch.x, touch.y);
         }

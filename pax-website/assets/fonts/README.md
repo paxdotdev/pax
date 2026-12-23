@@ -27,8 +27,8 @@ the compiler merges identical dependency assets into one output file.
 
 ## IBM Plex Mono
 
-The website bundles its existing normal-style IBM Plex Mono faces at weights
-400, 500 and 600. Each declaration names the matching Regular, Medium or SemiBold
+The website bundles normal-style IBM Plex Mono at weights 400 and 500.
+Each declaration names the matching Regular or Medium
 file under `assets/fonts/`, preserving its authored family, style and weight.
 These relative asset URLs use the generated Web document base, including a
 configured deployment subpath, and the native packaged asset roots. They replace
@@ -42,9 +42,8 @@ the adjacent `OFL-IBMPlexMono.txt`. Sources and SHA-256 checksums:
 | --- | --- | --- |
 | `IBMPlexMono-Regular.ttf` | [Regular](https://github.com/google/fonts/blob/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/ibmplexmono/IBMPlexMono-Regular.ttf) | `6a3412f058c7d8dfd9170c41e85ade48e5156ecb89356110ca57a0a27734af46` |
 | `IBMPlexMono-Medium.ttf` | [Medium](https://github.com/google/fonts/blob/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/ibmplexmono/IBMPlexMono-Medium.ttf) | `a9b4c49bb299e05b5f6c481e7fb5e78943d2793249a0c8874ab574a2d1ea6755` |
-| `IBMPlexMono-SemiBold.ttf` | [SemiBold](https://github.com/google/fonts/blob/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/ibmplexmono/IBMPlexMono-SemiBold.ttf) | `d3c38e55c78f5b0f28009fddba4834ec503278936a5986032424c9bd2d23aa46` |
 | `OFL-IBMPlexMono.txt` | [IBM Plex Mono OFL.txt](https://github.com/google/fonts/blob/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/ibmplexmono/OFL.txt) | `7e6b2818edbd8f6a01ae80641cc8f16a51080d08fb4e532be3a0b6f74adb07da` |
 
-These three faces and their license total 416,956 bytes. The shared source viewer uses the bundled Manrope face for its chrome and
+The shared source viewer uses the bundled Manrope face for its chrome and
 JetBrains Mono for code. Its monospace assets live in
 [`pax-std/assets/pax-example-host-fonts/`](../../../pax-std/assets/pax-example-host-fonts/README.md).

@@ -58,7 +58,6 @@ pub struct HomePage {
     pub portal_stack_height: Property<f64>,
     pub runtime_height: Property<f64>,
     pub gallery_height: Property<f64>,
-    pub paper_study: Property<bool>,
     pub open_source_height: Property<f64>,
     pub resource_height: Property<f64>,
     pub hero_sources: Property<Vec<ExampleSource>>,
@@ -216,35 +215,27 @@ impl HomePage {
         self.steerable_sources.set(steerable);
         let mut letter = sources!(
             "",
-            [
-                "open_source_section",
-                "letter_card",
-                "heart_seal",
-                "acrostic"
-            ],
-            "envelope_pocket.pax",
-            "acrostic_row.pax",
+            ["open_source_section", "letter_card", "heart_seal"],
+            "paper_faces.pax",
         );
-        let mut resources = sources!(
+        letter.extend(sources!(
+            "open_source_section/",
+            "paper_faces.rs",
+            "paper.rs",
+            "fish.rs",
+            "feeding.rs",
+        ));
+        let resources = sources!(
             "",
             [
                 "resource_section",
                 "get_started",
                 "wave_action",
-                "hero_curtain"
+                "hero_curtain",
+                "acrostic"
             ],
+            "acrostic_row.pax",
         );
-        if let Some(model) = crate::open_source_section::study_requested() {
-            letter.extend(sources!("", "crane.pax"));
-            letter.extend(sources!("open_source_section/", "crane.rs", "paper.rs"));
-            if model == crate::open_source_section::Study::Fish {
-                letter.extend(sources!("open_source_section/", "fish.rs", "feeding.rs"));
-            }
-            if model == crate::open_source_section::Study::Crab {
-                letter.extend(sources!("open_source_section/", "crab.rs"));
-            }
-            resources.extend(sources!("", ["acrostic"], "acrostic_row.pax"));
-        }
         self.open_source_sources.set(letter);
         self.resource_sources.set(resources);
     }

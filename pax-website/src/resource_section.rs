@@ -9,7 +9,6 @@ const COMPACT_BREAKPOINT_PX: f64 = 1000.0;
 #[file("resource_section.pax")]
 pub struct ResourceSection {
     pub light_mode: Property<bool>,
-    pub study: Property<bool>,
     pub panel_width: Property<f64>,
     pub grid_height: Property<f64>,
     pub margin: Property<f64>,
@@ -51,7 +50,6 @@ impl ResourceSection {
         let panel = self.panel_width.local();
         let grid = self.grid_height.local();
         let margin = self.margin.local();
-        let study = self.study.local();
         let nav = ctx
             .with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
             .unwrap_or_else(|_| LocalProperty::new(0.));
@@ -61,13 +59,8 @@ impl ResourceSection {
             measured.untyped(),
             viewport.untyped(),
             nav.untyped(),
-            study.untyped(),
         ];
         let layout = move || {
-            if !study.get() {
-                margin.set_if_neq(crate::section_layout::SECTION_EDGE_PX);
-                return;
-            }
             let width = bounds.get().0;
             let (count, width_px, height, edge) =
                 grid_layout(width, viewport.get().height, measured.get(), nav.get());

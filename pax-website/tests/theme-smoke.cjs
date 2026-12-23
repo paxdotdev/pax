@@ -13,6 +13,13 @@ async function expectBackdrop(page, mode) {
     assert.deepEqual(colors, [ink, ink, ink]);
 }
 
+// GPU pages can accept input while offscreen sections are still mounting.
+// The overlay is removed once the whole app becomes active.
+async function waitForInput(page) {
+    await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
+        || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 120000});
+}
+
 async function visitFooter(page, label) {
     const action = page.getByRole('button', {name: label, exact: true});
     const {width, height} = page.viewportSize();
@@ -47,9 +54,7 @@ test('the footer appearance link stays interactive and restores only the saved a
         const button = mode => page.getByRole('button', {name: mode === 'light' ? 'Light mode' : 'Dark mode', exact: true});
         await page.goto(new URL('/', process.env.PAX_SITE_URL).href, {waitUntil: 'domcontentloaded'});
         await expectMode('dark', 120000);
-        // Use the first user-interactive frame, not an arbitrary sleep or a
-        // wait for offscreen examples. The loading veil consumes earlier input.
-        await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await waitForInput(page);
         await expectBackdrop(page, 'dark');
         await visitFooter(page, 'Light mode');
         for (const mode of ['light', 'dark', 'light']) {
@@ -59,7 +64,7 @@ test('the footer appearance link stays interactive and restores only the saved a
         }
         await button('dark').waitFor();
         await page.reload({waitUntil: 'domcontentloaded'});
-        await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await waitForInput(page);
         await expectMode('light');
         await expectBackdrop(page, 'light');
         assert.deepEqual(await page.evaluate(() => [...new Set(window.observedTheme)]), ['light']);
@@ -103,7 +108,7 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
         // The CPU hero deliberately keeps the first word static.
         await go('/?pax_renderer=gpu');
         await mode('dark');
-        await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
+        await waitForInput(page);
         const word = text => page.locator('.native-leaf').filter({hasText: new RegExp('^' + text + '$')}).first();
         // Native normally advances to portable, not back to creative.
         await word('native').waitFor({state: 'visible', timeout: 30000});

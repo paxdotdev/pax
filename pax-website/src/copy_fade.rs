@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn letter_and_carousel_open_at_seventy_percent_and_hold_to_half() {
+    fn reading_area_engages_at_seventy_percent_and_holds_to_half() {
         let area = ReadingArea {
             top: 80.,
             bottom: 680.,

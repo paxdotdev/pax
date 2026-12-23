@@ -5,181 +5,102 @@ use crate::{
 use pax_kit::math::Point2;
 use pax_kit::*;
 
-mod crab;
-pub mod crane;
 mod fish;
 mod paper;
-use crate::open_source_section::crane::{Crane, Stationery};
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Study {
-    Crane,
-    Crab,
-    Fish,
-}
-
-pub(crate) fn study_requested() -> Option<Study> {
-    #[cfg(all(target_arch = "wasm32", debug_assertions))]
-    {
-        web_sys::window()
-            .and_then(|window| window.location().search().ok())
-            .and_then(|search| web_sys::UrlSearchParams::new_with_str(&search).ok())
-            .and_then(|params| {
-                if params.has("fish") {
-                    Some(Study::Fish)
-                } else if params.has("crab") {
-                    Some(Study::Crab)
-                } else {
-                    params.has("crane").then_some(Study::Crane)
-                }
-            })
-    }
-    #[cfg(not(all(target_arch = "wasm32", debug_assertions)))]
-    None
-}
-
-fn progress(top: f64, area: ReadingArea, travel: f64) -> f64 {
-    if travel > 0. && top.is_finite() {
-        ((area.top - top) / travel).clamp(0., 1.)
-    } else {
-        0.
-    }
-}
+pub mod paper_faces;
+use crate::open_source_section::paper_faces::{PaperFaces, Stationery};
 
 #[pax]
-#[file("envelope_pocket.pax")]
-pub struct EnvelopePocket {
-    pub light_mode: Property<bool>,
-}
-
-#[pax]
-#[has_helpers]
 #[file("open_source_section.pax")]
 pub struct OpenSourceSection {
     pub light_mode: Property<bool>,
     pub content_height: Property<f64>,
     pub panel_height: Property<f64>,
-    pub columns: Property<usize>,
-    pub artwork_width: Property<f64>,
-    pub artwork_scale_x: Property<f64>,
-    pub artwork_scale_y: Property<f64>,
-    pub artwork_height: Property<f64>,
     pub panel_width: Property<f64>,
-    pub pocket_height: Property<f64>,
     pub gpu: Property<bool>,
-    pub reading: Property<bool>,
-    pub study: Property<bool>,
+    pub animated: Property<bool>,
     pub sheet: Property<Stationery>,
-    pub travel: Property<f64>,
-    pub progress: Property<f64>,
     pub playing: Property<bool>,
-    #[pax(rust)]
-    pub timed: bool,
+    pub seconds: Property<f64>,
     #[pax(rust)]
     feeding: LocalProperty<fish::Feeding>,
-    pub playhead: Property<f64>,
-    pub flap: Property<f64>,
-    pub lift: Property<f64>,
-    pub drop: Property<f64>,
-    pub seal: Property<f64>,
-    pub ink: Property<f64>,
-    pub envelope: Property<f64>,
-}
-
-#[helpers]
-impl OpenSourceSection {
-    // The mask and inner flap use projected height. Recover the hinge angle
-    // so the wax keeps its depth as the outer face turns edge-on.
-    pub fn hinge_degrees(flap: f64) -> f64 {
-        (flap / 100.).clamp(-1., 1.).acos().to_degrees()
-    }
-}
-
-// The card rises 34% of the pocket height while the envelope drops 68%.
-// Reserve the moving silhouette and keep the script below View Source.
-fn stationery_height(pocket: f64) -> f64 {
-    (2.36 * pocket).max(1.68 * pocket + 126.)
 }
 
 impl OpenSourceSection {
-    fn bind_sheet(&mut self, ctx: &NodeContext, model: Study) {
-        self.timed = model == Study::Fish;
-        if self.timed {
-            let playing = self.playing.local();
-            let enabled = self.study.local();
-            let queue = self.feeding.clone();
-            let active = playing.clone();
-            let study = enabled.clone();
-            ctx.subscribe(&[active.untyped(), study.untyped()], move || {
-                if !active.get() || !study.get() {
-                    queue.set(fish::Feeding::default());
-                }
-            });
-            let now = ctx.elapsed_millis.clone();
-            let start = std::cell::Cell::new(None);
-            self.progress
-                .replace_with(LocalProperty::computed_with_optional_inputs_and_cutoff(
-                    &[playing.untyped(), enabled.untyped()],
-                    [now.untyped()],
-                    move |[tick]| {
-                        let active = playing.get() && enabled.get();
-                        tick(active);
-                        if !active {
-                            start.set(None);
-                            return 0.;
-                        }
-                        let ms = now.get();
-                        let first = start.get().unwrap_or(ms);
-                        start.set(Some(first));
-                        ms.saturating_sub(first) as f64 / 1000.
-                    },
-                    PartialEq::eq,
-                    "angelfish playback",
-                ));
-        }
+    fn bind_sheet(&mut self, ctx: &NodeContext) {
+        let playing = self.playing.local();
+        let enabled = self.animated.local();
+        let queue = self.feeding.clone();
+        let active = playing.clone();
+        let animate = enabled.clone();
+        ctx.subscribe(&[active.untyped(), animate.untyped()], move || {
+            if !active.get() || !animate.get() {
+                queue.set(fish::Feeding::default());
+            }
+        });
+        let now = ctx.elapsed_millis.clone();
+        let start = std::cell::Cell::new(None);
+        self.seconds
+            .replace_with(LocalProperty::computed_with_optional_inputs_and_cutoff(
+                &[playing.untyped(), enabled.untyped()],
+                [now.untyped()],
+                move |[tick]| {
+                    let active = playing.get() && enabled.get();
+                    tick(active);
+                    if !active {
+                        start.set(None);
+                        return 0.;
+                    }
+                    let ms = now.get();
+                    let first = start.get().unwrap_or(ms);
+                    start.set(Some(first));
+                    ms.saturating_sub(first) as f64 / 1000.
+                },
+                PartialEq::eq,
+                "angelfish playback",
+            ));
+
         let feeding = self.feeding.clone();
-        let progress = self.progress.local();
+        let seconds = self.seconds.local();
         let width = self.panel_width.local();
         let height = self.panel_height.local();
         let bounds = ctx.bounds_self.clone();
-        let travel = self.travel.local();
         let light = self.light_mode.local();
+        let animated = self.animated.local();
         let deps = [
-            progress.untyped(),
+            animated.untyped(),
+            seconds.untyped(),
             width.untyped(),
             height.untyped(),
             bounds.untyped(),
-            travel.untyped(),
             light.untyped(),
             feeding.untyped(),
         ];
         self.sheet.replace_with(LocalProperty::computed(
             move || {
-                let (w, h) = bounds.get();
-                let bounds = (w, h - travel.get());
-                let (t, panel, card, light) =
-                    (progress.get(), width.get(), height.get(), light.get());
-                match model {
-                    Study::Fish => {
-                        feeding.read(|food| fish::arrange(food, t, bounds, panel, card, light))
-                    }
-                    Study::Crane => crane::arrange(t, bounds, panel, card, light),
-                    Study::Crab => crab::arrange(t, bounds, panel, card, light),
+                if !animated.get() {
+                    return Stationery::default();
                 }
+                feeding.read(|food| {
+                    fish::arrange(
+                        food,
+                        seconds.get(),
+                        bounds.get(),
+                        width.get(),
+                        height.get(),
+                        light.get(),
+                    )
+                })
             },
             &deps,
         ));
     }
 
     pub fn feed(&mut self, ctx: &NodeContext, event: Event<Click>) {
-        if !self.timed
-            || !self.study.get()
-            || !self.playing.get()
-            || event.mouse.button != MouseButton::Left
-        {
+        if !self.animated.get() || !self.playing.get() || event.mouse.button != MouseButton::Left {
             return;
         }
-        let seconds = self.progress.get();
+        let seconds = self.seconds.get();
         if seconds < fish::SWIMMING {
             return;
         }
@@ -193,42 +114,17 @@ impl OpenSourceSection {
             .update(|food| food.add(seconds, water, (point.x, point.y)));
     }
 
-    pub fn scrub(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        // Only observe the stationary section. A moving sheet cannot drive itself.
-        if self.timed {
-            // Trigger once at the reading threshold. Rearm only after the
-            // entire section leaves, so scrolling cannot seek or restart it.
-            let sample = event.current;
-            self.playing.set_if_neq(
-                sample.is_in_viewport()
-                    && (self.playing.get()
-                        || ReadingArea::from_context(ctx).engaged(
-                            sample.bounds.y0,
-                            sample.bounds.height(),
-                            false,
-                        )),
-            );
-            return;
-        }
-        self.progress.set_if_neq(progress(
-            event.current.bounds.y0,
-            ReadingArea::from_context(ctx),
-            self.travel.get(),
-        ));
-    }
-
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
-        if self.study.get() {
-            return;
-        }
+        // Only the stationary section triggers playback. Rearm after it leaves.
         let sample = event.current;
-        self.reading.set_if_neq(
+        self.playing.set_if_neq(
             sample.is_in_viewport()
-                && ReadingArea::from_context(ctx).engaged(
-                    sample.bounds.y0,
-                    sample.bounds.height(),
-                    self.reading.get(),
-                ),
+                && (self.playing.get()
+                    || ReadingArea::from_context(ctx).engaged(
+                        sample.bounds.y0,
+                        sample.bounds.height(),
+                        false,
+                    )),
         );
     }
 
@@ -236,64 +132,8 @@ impl OpenSourceSection {
         let reduced = ctx
             .with_store(|motion: &mut ReducedMotion| motion.0.clone())
             .unwrap_or_else(|_| LocalProperty::new(false));
-        let requested = study_requested();
-        if let Some(model) = requested {
-            self.bind_sheet(ctx, model);
-        }
-        let study = self.study.local();
-        let travel = self.travel.local();
+        let animated = self.animated.local();
         let gpu = self.gpu.local();
-        let study_gpu = gpu.clone();
-        let study_reduced = reduced.clone();
-        let reading = self.reading.local();
-        let playhead = self.playhead.local();
-        let ink = self.ink.local();
-        let deps = [gpu.untyped(), reduced.untyped(), reading.untyped()];
-        let animate = move || {
-            playhead.cancel_transitions();
-            ink.cancel_transitions();
-            if !gpu.get() || reduced.get() {
-                playhead.set_if_neq(1000.);
-                ink.set_if_neq(1.);
-                return;
-            }
-            let t = playhead.get();
-            if reading.get() {
-                // Only erase the ink when the flap completely covers the card.
-                // Otherwise a reversal can blank a line that is still visible.
-                if t <= 70. {
-                    ink.set(0.);
-                }
-                if t < 390. && ink.get() == 0. {
-                    ink.ease_to(
-                        0.,
-                        Duration::Milliseconds((390. - t).into()),
-                        EasingCurve::Linear,
-                    );
-                }
-                if ink.get() < 1. {
-                    ink.ease_to_later(
-                        1.,
-                        Duration::Milliseconds((1500. * (1. - ink.get())).into()),
-                        EasingCurve::Linear,
-                    );
-                }
-                playhead.ease_to(
-                    1000.,
-                    Duration::Milliseconds((1000. - t).max(1.).into()),
-                    EasingCurve::Linear,
-                );
-            } else {
-                // Leave the ink on the card as it slips back inside.
-                playhead.ease_to(
-                    0.,
-                    Duration::Milliseconds((t * 0.78).max(1.).into()),
-                    EasingCurve::Linear,
-                );
-            }
-        };
-        animate();
-        ctx.subscribe(&deps, animate);
         let bounds = ctx.bounds_self.clone();
         let nav_width = ctx
             .with_store(|nav: &mut crate::site_shell::LogoNavigation| nav.island_width.clone())
@@ -306,72 +146,41 @@ impl OpenSourceSection {
             nav_width.untyped(),
             viewport.untyped(),
             panel_height.untyped(),
-            study_gpu.untyped(),
-            study_reduced.untyped(),
+            gpu.untyped(),
+            reduced.untyped(),
         ];
         let content_height = self.content_height.local();
-        let art_scale_y = self.artwork_scale_y.local();
-        let columns = self.columns.local();
         let panel_width = self.panel_width.local();
-        let pocket_height = self.pocket_height.local();
-        let art_width = self.artwork_width.local();
-        let art_scale_x = self.artwork_scale_x.local();
-        let art_height = self.artwork_height.local();
         let update = move || {
             let section = (bounds.get().0, viewport.get().height);
-            let enabled = requested.is_some()
-                && study_gpu.get()
-                && !study_reduced.get()
+            let enabled = cfg!(target_arch = "wasm32")
+                && gpu.get()
+                && !reduced.get()
                 && section.1 >= 650.
                 && section.0 >= 320.;
-            study.set_if_neq(enabled);
-            let (count, width, mut panel) = mission_layout(section, nav_width.get());
-            if enabled {
-                panel = panel.min((section.1 - 108.) * 0.75);
-            }
-            columns.set_if_neq(count);
-            art_width.set_if_neq(width);
-            art_scale_x.set_if_neq(if width > 0.0 {
-                100.0 * section.0 / width
-            } else {
-                100.0
-            });
-            let height = Acrostic::height(width, count);
-            let pocket = panel_height.get() + 12.;
-            pocket_height.set_if_neq(pocket);
-            let (scale_y, extent) = mission_height(height, stationery_height(pocket));
-            let (scale_y, extent) = if enabled {
-                let stage = section.1 - 108.;
-                let screens = if requested == Some(Study::Fish) {
-                    0.
-                } else if requested == Some(Study::Crane) {
-                    1.5
-                } else {
-                    2.6
-                };
-                travel.set_if_neq(stage * screens);
-                (100. * stage / height.max(1.), stage + travel.get())
-            } else {
-                travel.set_if_neq(0.);
-                (scale_y, extent)
-            };
-            art_height.set_if_neq(height);
-            art_scale_y.set_if_neq(scale_y);
-            content_height.set_if_neq(extent);
-            panel_width.set_if_neq(panel);
+            animated.set_if_neq(enabled);
+            let (_, _, panel) = mission_layout(section, nav_width.get());
+            let (width, height) = letter_layout(panel, section.1, panel_height.get(), enabled);
+            panel_width.set_if_neq(width);
+            content_height.set_if_neq(height);
         };
         update();
         ctx.subscribe(&deps, update);
+        self.bind_sheet(ctx);
     }
 }
 
-fn mission_height(art: f64, panel: f64) -> (f64, f64) {
-    // A 40-unit inset less half the 25-unit stroke leaves half a gutter
-    // inside each outside edge. Add the other half above and below.
-    const GUTTER: f64 = 55. / 3500.;
-    let height = art.max(panel / (1. - GUTTER));
-    let scale = if art > 0. { 100. * height / art } else { 100. };
-    (scale, height * (1. + GUTTER))
+fn letter_layout(panel: f64, viewport: f64, copy: f64, animated: bool) -> (f64, f64) {
+    // Size the stage from the viewport and the measured card, never the swimming paper.
+    // Leave room for View Source on short screens and when the copy wraps.
+    let stage = viewport - 108.;
+    let width = if animated {
+        panel.min(stage * 0.75)
+    } else {
+        panel
+    };
+    let height = (if animated { stage } else { 0. }).max(copy + 126.);
+    (width, height)
 }
 
 pub(crate) fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (usize, f64, f64) {
@@ -390,34 +199,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn progress_uses_the_presented_section_top_and_clamps_both_ends() {
-        let area = ReadingArea::new(900., 66., 12.);
-        for (offset, expected) in [(-1., 0.), (0., 0.), (180., 0.25), (720., 1.), (800., 1.)] {
-            assert_eq!(progress(area.top - offset, area, 720.), expected);
-        }
-        assert_eq!(progress(area.top - 100., area, 0.), 0.);
-        assert_eq!(progress(f64::NAN, area, 720.), 0.);
+    fn static_card_needs_only_its_copy_and_source_clearance() {
+        assert_eq!(letter_layout(640., 900., 260., false), (640., 386.));
+        assert_eq!(letter_layout(350., 400., 300., false), (350., 426.));
     }
 
     #[test]
-    fn letter_has_room_to_clear_the_envelope_and_source_tab() {
-        for pocket in [180., 222., 294.] {
-            let half = stationery_height(pocket) / 2.;
-            assert!(half - 0.84 * pocket >= 63.);
-            assert!(half >= 1.18 * pocket);
-        }
-    }
-
-    #[test]
-    fn vertical_margins_match_the_gutter_even_with_tall_copy() {
-        for (art, panel) in [(455., 320.), (900., 440.), (350., 415.)] {
-            let (scale, extent) = mission_height(art, panel);
-            let cell = art * scale / 350.;
-            let edge = (extent - cell * 3.5) / 2. + cell * 0.0275;
-            assert!((edge - cell * 0.055).abs() < 1e-8);
-            assert!(extent - 2. * edge >= panel - 1e-8);
-        }
-        assert_eq!(mission_height(455., 320.).0, 100.);
+    fn animated_stage_fits_the_viewport_and_keeps_tall_copy_readable() {
+        assert_eq!(letter_layout(640., 900., 260., true), (594., 792.));
+        assert_eq!(letter_layout(350., 650., 480., true), (350., 606.));
     }
 
     #[test]

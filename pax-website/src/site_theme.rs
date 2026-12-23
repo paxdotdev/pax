@@ -50,16 +50,6 @@ impl SiteTheme {
     pub fn daylight_light(hue: usize) -> Color {
         Color::from_hex(["00D8F4", "FF38A6", "FFD129"][hue % 3])
     }
-    pub fn cyan() -> Color {
-        Color::from_hex("40F3FF")
-    }
-    pub fn pink() -> Color {
-        Color::from_hex("FE32BF")
-    }
-    pub fn violet() -> Color {
-        Self::pink()
-    }
-
     /// Satin-white glass: leave headroom for both the moving sheen and the colored rim.
     pub fn frosted_face() -> Fill {
         Fill {

@@ -68,10 +68,10 @@ if self.pose.visible {
                 <Group x=50% y=50% anchor=50% z={(-1 * self.depth - 1)px} width=100% height=100% rotate_y=180deg _raycastable=false>
                     if self.model == "notebook" {
                         <Glow x=50% y=50% width=108px height=55px radius=20.0 strength=0.86>
-                            <BookFoil width=100% height=100% fill={paint: WHITE, material: {Material::unlit()}}/>
+                            <CircuitLogo width=100% height=100% fill={paint: WHITE, material: {Material::unlit()}}/>
                         </Glow>
                     } else {
-                        <BookFoil x=50% y=50% width={self.model == "phone" || self.model == "android" ? 84px : 108px}
+                        <CircuitLogo x=50% y=50% width={self.model == "phone" || self.model == "android" ? 84px : 108px}
                             height={self.model == "phone" || self.model == "android" ? 43px : 55px}
                             fill={paint: {self.model == "linux" || self.model == "laptop"
                                 ? rgba(205,213,227,90) : rgba(59,65,77,106)}, material: {Material::metallic(0.46)}}/>

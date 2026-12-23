@@ -212,8 +212,8 @@ template with its live result and explaining the Rust/Pax boundary. The
 [device carousel](#device-carousel) accompanies “One codebase, many devices” and
 brings each of seven devices to the foreground in turn. The toolkit
 carousel precedes the reusable-component section.
-“A love letter to the pixel” pairs the acrostic with the project's open-source
-mission. The closing CTA offers setup instructions and links to the docs,
+“A love letter to the pixel” introduces the project's open-source mission.
+The acrostic frames the closing CTA with setup instructions and links to the docs,
 GitHub, blog, community and platform support.
 
 The [black sateen curtain](../examples/fixtures/curtain-panel/README.md) fills
@@ -476,14 +476,9 @@ The native heading remains available for selection and reader text, and
 is visible on the CPU renderer.
 
 The hero and footer each reserve 128 px for the tabs, padding and three
-command lines until the snippet reports its height. In a short window
-this keeps the first shelf below the commands while its artwork loads.
+command lines until the snippet reports its height.
 The measured height takes over as the text wraps, the visitor switches
 tabs or a status message appears.
-
-The animated book keeps its foreground clipping frame mounted. Only the
-light inside it comes and goes as the book opens. This preserves the
-gallery’s render layers when the light switches off.
 
 The home page reserves space for the gallery title, rail and padding before
 the gallery mounts. Once its stack reports a height, the measurement takes
@@ -711,23 +706,28 @@ the space for the devices. While the red-button demo is open, the mobile
 stage keeps tracking proximity but releases its devices and video players
 even if they were already entering or leaving.
 
-The carousel starts when 70% of its stationary stage is visible in the
-reading area below navigation. It stops admitting devices and pauses video
-below 50%. For stages taller than the reading area, both percentages use
-the height that can fit. Leaving the viewport unmounts devices immediately.
+The devices descend in a randomly staggered order over 960 ms and rise
+out over 580 ms. Reversing partway retraces their motion. On mobile the
+descent starts when 45% of the stage is visible and reverses below 32%.
+The first tablet enters just right of center so the previous device can
+drop alongside it. On desktop the devices enter through a top fade at
+70% visibility in the reading area and leave below 50%. The first 96 ms
+run before the Scroller, devices and players mount, so a quick pass can
+skip that work.
 
-On mobile every device travels at the same speed from right to left,
-including the first arrival and the last departure. On exit, new arrivals
-stop. On return, the next device enters at the right edge without speeding
-up to close a gap. On desktop devices enter and leave through a top fade in a
-randomly staggered order. Reversing mid-transition retraces their motion.
-The first 96 ms of the desktop entrance run before devices and players
-mount, so a quick pass can skip that work. Reduced motion shows the still
-device immediately at the same threshold.
-The [clock](src/device_carousel.rs) brings
-a device through center every 3.76 seconds (26.35 seconds per lap), including
-while hovered. Click or tap a front-facing display to open its standalone
-example in the same tab.
+Autoplay starts after landing with 70% of the stage in the reading area.
+On mobile it also waits for 150 ms of quiet after vertical page scrolling.
+Playback pauses below 50%. These thresholds use the height that can fit
+on short screens. Leaving the viewport releases the entire rail.
+
+Swipe horizontally on a screen or in a gap, or use a trackpad. The native
+Scroller drives the orbit through the gesture and its momentum. Autoplay
+continues from the exact position where travel stops, with no centering
+or hold. Vertical swipes scroll the page. Tap a front-facing screen to
+open the live example in the same tab.
+
+The [clock](src/device_carousel.rs) brings a device through center every
+3.76 seconds (26.35 seconds per lap) during autoplay, including while hovered.
 
 On desktop, device centers are half a stage width apart. On mobile they
 are 82% of the stage width apart so a folding laptop clears the next
@@ -768,8 +768,8 @@ screen faces forward. At most two players exist at once. All players
 unmount when the slide-out finishes or the stage leaves the viewport.
 Paxflix and CircuitBoard load only the current theme’s recording and
 matching poster. CPU rendering, reduced motion and non-Web targets use a
-single linked JPEG and arrows to step through all seven examples without
-requesting the carousel videos.
+single linked JPEG. Swipe or use the arrows to step through all seven
+examples without requesting the carousel videos.
 
 | Recording | Device | Live example |
 | --- | --- | --- |
@@ -1281,7 +1281,7 @@ each column, poster pixels, transparency, stale artwork or display FPS.
 The homepage flows from the hero to the declarative-language introduction, cube,
 and **One codebase, many devices** with its device carousel and Paxflix.
 **Meet your Creative Toolkit** and the feature carousel precede **Exquisitely steerable**,
-then the “Coming soon: Pax Portal” announcement and the mission/acrostic section.
+then the “Coming soon: Pax Portal” announcement and the open-source letter.
 **Get started** contains the shared CLI-first tabbed snippet followed by the hero's Get Started and GitHub
 buttons, then the footer links. The section follows the measured height of its contents.
 
@@ -1290,7 +1290,7 @@ The carousel shows a recording of the calculator. For the live example, open
 server-owned navigation. The full-screen layout respects the safe area and
 includes a Back to Pax link. Each new demo session starts with fresh calculator state.
 Application logic remains in the canonical `examples/calculator` Cargo dependency.
-Capture provenance and refresh commands live in `assets/calculator/README.md`.
+See the [device carousel](#device-carousel) for recording and poster refresh instructions.
 
 ## Live creative example
 
@@ -1329,9 +1329,8 @@ browser itself restores a document from its back/forward cache.
 ## Typography
 
 The website, calculator controls, and `ExampleHost` UI use bundled
-Manrope. The source viewer uses 14px monospace, and terminal commands use
-the system monospace; the calculator
-LCD retains its Courier-family lettering. Paxflix keeps its system Arial UI
+Manrope. The source viewer uses 14px monospace, and the setup commands use
+IBM Plex Mono Regular. The calculator LCD retains its Courier-family lettering. Paxflix keeps its system Arial UI
 and Georgia titles, which require no downloads. The website makes no Google Fonts
 requests for these families. Manrope is also bundled in `pax-std/assets/fonts/`
 for standalone ExampleHost and demo use; the identical website asset merges into
@@ -1570,28 +1569,15 @@ Reduced motion keeps the copy fully visible.
 `OpenSourceSection` follows the Pax Portal announcement and precedes the final CTA.
 It connects Pax's free-and-open-source identity with the project's
 creative mission and closes with a link to the Pax repository.
-The section, card, seal and acrostic are inspectable through their own ExampleHost.
+Open View Source on the letter to inspect the card, seal, paper and fish.
+The Get started source includes the acrostic.
 
-Like the device carousel, the stationary envelope opens at 70% visibility
-and starts resealing below 50% in either scroll direction. The difference
-lets the reader scroll back slightly without replaying the animation.
-The seal flips up with the outer flap around
-the top crease. The same reversible timeline lifts the card through a V-shaped
-geometric Mask. The envelope slips down and fades,
-leaving the translucent card centered over the tapes. Only the paper fill
-is translucent: the native text and GitHub link stay at full contrast.
-Handwriter traces the script over 1.5 seconds while the paragraphs
-are already readable. The wax seal matches the pink invitation tag in both themes.
-The script and inset rule use silver on black or gold on ivory. On GPU they catch the site's moving point light, as does
-the vellum's soft sheen. Beveled Extruders give the seal its relief.
-Once clear of the pocket, the card turns up to 10° on each axis toward the
-pointer or a tap outside it. Hovering over the card or starting a touch eases it flat;
-dragging to scroll moves only the light.
-Reduced motion and CPU rendering show the centered card immediately.
-Run `node --test pax-website/tests/letter-smoke.cjs` with `PAX_SITE_URL`
-set to the preview to check the mobile link and exposed tape hit targets.
+The [angelfish](src/open_source_section/fish.rs) plays on the Web.
+It needs GPU rendering, motion enabled, a section at least 320px wide and
+a viewport at least 650px tall. The acrostic frames the Get started panel,
+which uses the original letter’s width and adapts to the selected setup
+mode. Only the exposed tapes respond to taps.
 
-In a debug Web preview, append `?fish` for the [angelfish study](src/open_source_section/fish.rs).
 When 70% of the letter enters the reading area, the envelope opens and the card
 slides out. The sheet folds into a fish in about 2.83 seconds, takes on color
 and swims behind the card. Click or tap the water to drop a sinking pellet
@@ -1600,28 +1586,20 @@ harder for longer dashes. The section clips the fish and its shadow at the
 edges so a dive keeps the page still. A swipe scrolls the page. Leaving the
 section completely clears the pellets and returning replays the opening.
 
-The study adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
+The model adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
 folds and adding the eye, bars and trailing pelvic fins as separate details.
 
-The `?crab` and `?crane` studies follow scroll position in both directions.
-All three studies need GPU rendering, motion enabled, a section at least 320px
-wide and a viewport at least 650px tall. The acrostic frames the Get started
-panel, which uses the original letter’s width and adapts to the selected setup
-mode. Only the exposed tapes respond to taps. The normal URL keeps the original
-envelope. CPU and reduced motion still show the fully written card immediately.
+The [paper geometry](src/open_source_section/paper.rs) uses a square base
+adapted from [Origami-Fun’s first seven folds](https://www.911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf).
+[PaperFaces](src/paper_faces.pax) draws both sides of the pocket around
+the masked card. The handwriting and inset rule are silver on black or
+gold on ivory.
 
-The [crab study](src/open_source_section/crab.rs) adapts Jun Maekawa’s
-*√2 Manju Crab* (2007). The envelope opens to a landscape sheet with
-a 1:√2 short-to-long edge ratio. The two short edges fold to the center.
-Later reverse folds and tucks are grouped into hinged layers. This
-study condenses the original 47 steps.
-
-The editable crane model in [paper.rs](src/open_source_section/paper.rs) follows
-[Origami-Fun’s traditional crane guide](https://www.911memorial.org/sites/default/files/inline-files/origami-crane_0.pdf).
-It samples creases, moving layers and signed turns from scroll progress.
-The neck, tail and head turn as folded packets. Their inner tucks are
-simplified. [crane.rs](src/open_source_section/crane.rs) projects the
-faces, clips the card and places the bird on its upper-right corner.
+Reduced motion, CPU rendering, smaller viewports and native targets show
+the fully written card immediately. In every layout the acrostic stays
+behind Get started. Run `node --test pax-website/tests/letter-smoke.cjs`
+with `PAX_SITE_URL` set to the Web preview to check the grid placement,
+the native GitHub link and the fallback layouts.
 
 `Acrostic` uses four retained cyclic tapes containing MAKE, PLAY, OPEN, FREE,
 and CODE. A deterministic solver chooses matching letter occurrences for each
@@ -1633,10 +1611,9 @@ scrolling through an active spin lets the rows finish moving.
 The field sizes its four rows against the viewport height, then fits as many
 whole columns as it can across the section (five at 1440×900, up to twelve on
 wide screens). The lettering stretches horizontally to absorb any remaining
-width, so the row tapes reach both edges. The centered envelope uses a
-640px desktop measure, independent of the letter widths.
-It is at least
-as wide as the floating nav, unless its own pane is narrower.
+width, so the row tapes reach both edges. The centered Get started panel uses a
+640px desktop measure. It is at least as wide as the floating nav unless its
+own pane is narrower.
 If even three full-height columns would overflow, the field fits three to the
 width. The section hugs the resulting grid with a full letter gutter above and
 below. If the copy needs more space, the rows grow vertically together.
@@ -1664,9 +1641,6 @@ the first and last rows can cast light beyond its edges. The selected tape paths
 remain retained but hidden while those artboards draw them, avoiding doubled
 edges. During travel only the ordinary tape paths draw; CPU retains the same
 letter/color choreography without the shader.
-The mission copy sits on a centered, translucent black panel over the field.
-Where space permits, the panel leaves a full column clear on each side.
-The grid letterboxes rather than stretching or repeating its rows.
 
 The uppercase alphabet uses the same Manrope 800 font and offline extraction as
 the hero (800 is the font's maximum supported weight). The decorative grid fits

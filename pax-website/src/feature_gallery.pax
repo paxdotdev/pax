@@ -348,19 +348,6 @@
 @settings {
     @mount: handle_mount
     @pre_render: handle_pre_render
-    .gallery_rule {
-        fill: {paint: rgba(252, 249, 242, 32), material: {Material::unlit()}}
-    }
-    .gallery_eyebrow {
-        style: TextStyle {
-            font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Medium)
-            font_size: {self.compact ? 9px : 11px}
-            fill: {SiteTheme::muted(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
     .gallery_title {
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)

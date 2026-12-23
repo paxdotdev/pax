@@ -1,4 +1,4 @@
-//! Rigid paper in model space. The crane uses a unit half-diagonal, +Y down
+//! Rigid paper in model space. The sheet has a unit half-diagonal, +Y down
 //! and +Z toward the reader. Each sample starts from the unfolded sheet.
 use pax_kit::math::Point3;
 use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI};
@@ -15,11 +15,8 @@ pub(super) enum Layer {
     Pocket,
     Flap,
     Body,
-    Wing,
-    Leg,
-    Claw,
-    Shell,
-    Foot,
+    Fin,
+    Tail,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,7 +190,7 @@ pub(super) fn envelope(p: f64, b: f64) -> Vec<Face> {
     paper
 }
 
-// Traditional crane, Origami-Fun steps 1–7. The diagonals are valleys
+// Square base, after Origami-Fun steps 1–7. The diagonals are valleys
 // and the two bisectors are mountains when seen from the colored face.
 // Collapse all four corners about the common spine, then close the pages.
 pub(super) fn base(p: f64) -> Vec<Face> {
@@ -206,18 +203,18 @@ pub(super) fn base(p: f64) -> Vec<Face> {
     let origin = xy(0., 0.);
     let mut paper = Vec::with_capacity(32);
     for side in [-1., 1.] {
-        let leg = xy(side * r, h);
+        let tail = xy(side * r, h);
         for leaf in [-1., 1.] {
-            let wing = Point::new(0., h, leaf * r);
+            let fin = Point::new(0., h, leaf * r);
             let mut edge = Point::new(
                 side * m * 2_f64.sqrt() * spread,
                 y,
                 leaf * m * 2_f64.sqrt() * depth,
             );
             let shoulder = origin + (edge - origin) * (2. - 2_f64.sqrt());
-            let heel = origin + (leg - origin) * (1. - FRAC_1_SQRT_2);
-            let hinge = origin + (wing - origin) * (1. - FRAC_1_SQRT_2);
-            let mut tip = wing;
+            let heel = origin + (tail - origin) * (1. - FRAC_1_SQRT_2);
+            let hinge = origin + (fin - origin) * (1. - FRAC_1_SQRT_2);
+            let mut tip = fin;
             if p >= 0.585 {
                 // Petal fold. Both layers share the outer edge. Its free end
                 // lies on the dihedral bisector, one fixed distance from each tip.
@@ -228,7 +225,7 @@ pub(super) fn base(p: f64) -> Vec<Face> {
                     } else {
                         beat(p, 0.605, 0.665)
                     };
-                tip = turn(wing, hinge, shoulder, side * leaf * angle);
+                tip = turn(fin, hinge, shoulder, side * leaf * angle);
                 let (sin, cos) = (angle / 2.).sin_cos();
                 let d = FRAC_1_SQRT_2 * cos;
                 let k = 2. * a * d / (a * a + d * d);
@@ -243,11 +240,11 @@ pub(super) fn base(p: f64) -> Vec<Face> {
                 })
             };
             add(Layer::Body, origin, heel, shoulder);
-            add(Layer::Leg, heel, shoulder, leg);
-            add(Layer::Leg, leg, shoulder, edge);
+            add(Layer::Tail, heel, shoulder, tail);
+            add(Layer::Tail, tail, shoulder, edge);
             add(Layer::Body, origin, hinge, shoulder);
-            add(Layer::Wing, hinge, shoulder, tip);
-            add(Layer::Wing, tip, shoulder, edge);
+            add(Layer::Fin, hinge, shoulder, tip);
+            add(Layer::Fin, tip, shoulder, edge);
         }
     }
     // Turn the entire sheet from plan to elevation during collapse.
@@ -256,65 +253,6 @@ pub(super) fn base(p: f64) -> Vec<Face> {
         for pt in paper.iter_mut().flat_map(|face| &mut face.points) {
             *pt = turn(*pt, origin, xy(1., 0.), pitch);
         }
-    }
-    paper
-}
-
-const LEG_HINGE: f64 = 0.325;
-const TAIL_SLOPE: f64 = 0.58;
-
-// The tail crease meets the outside edge of the narrowed leg here.
-pub(super) fn right_foot() -> Point {
-    let t = (PI / 16.).tan();
-    let x = (1. - LEG_HINGE) * t / (1. + TAIL_SLOPE * t);
-    xy(x, LEG_HINGE + TAIL_SLOPE * x)
-}
-
-pub(super) fn pose(p: f64, pocket: f64) -> Vec<Face> {
-    if p <= SQUARE {
-        return envelope(p, pocket);
-    }
-    let mut paper = base(p);
-    // Steps 8–9. Bisect each lower point, turning the front and back
-    // packets in opposite directions toward the spine.
-    for side in [-1., 1.] {
-        for leaf in [-1., 1.] {
-            Fold {
-                a: xy(0., 1.),
-                b: xy(side * (PI / 16.).tan(), 0.),
-                moving: xy(side, 0.),
-                angle: leaf * side * PI * beat(p, 0.665, 0.725),
-            }
-            .apply(&mut paper, |f| f.side == side && f.leaf == leaf);
-        }
-    }
-    // Steps 10–11. Turn the flattened packets at different angles to
-    // distinguish the higher neck from the lower tail.
-    for (side, slope, start, end) in [(-1., 0.415, 0.725, 0.805), (1., TAIL_SLOPE, 0.75, 0.83)] {
-        Fold {
-            a: xy(0., LEG_HINGE),
-            b: xy(side, LEG_HINGE + slope),
-            moving: xy(0., 1.),
-            angle: PI * beat(p, start, end),
-        }
-        .apply(&mut paper, |f| f.side == side && f.layer == Layer::Leg);
-    }
-    // Step 12. Tuck the head, then spread the wings from the two leaves.
-    Fold {
-        a: xy(-0.36, -0.043),
-        b: xy(-0.16, -0.021),
-        moving: xy(-0.5, -0.2),
-        angle: -PI * beat(p, 0.83, 0.885),
-    }
-    .apply(&mut paper, |f| f.layer == Layer::Leg && f.side < 0.);
-    for leaf in [-1., 1.] {
-        Fold {
-            a: xy(-1., 0.16),
-            b: xy(1., 0.16),
-            moving: xy(0., -1.),
-            angle: -leaf * 1.24 * beat(p, 0.885, 0.97),
-        }
-        .apply(&mut paper, |f| f.layer == Layer::Wing && f.leaf == leaf);
     }
     paper
 }
@@ -336,9 +274,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arbitrary_seeks_reproduce_the_sheet_and_preserve_its_area() {
+    fn unwrapping_preserves_sheet_area_in_both_directions() {
         for pocket in [0.36, 0.42] {
-            let sample = |n: i32| pose(n as f64 / 1000., pocket);
+            let sample = |n: i32| envelope(SQUARE * n as f64 / 1000., pocket);
             let forward: Vec<_> = (0..=1000).map(sample).collect();
             for n in (0..=1000).rev() {
                 let sheet = sample(n);
@@ -378,7 +316,7 @@ mod tests {
                 if f.layer == Layer::Body {
                     continue;
                 }
-                let y = if f.layer == Layer::Leg { 1. } else { expected };
+                let y = if f.layer == Layer::Tail { 1. } else { expected };
                 assert!(f.points.iter().any(|pt| {
                     let v = *pt - xy(0., y);
                     v.dot(v) < 1e-12

@@ -7,6 +7,20 @@ use rand::seq::SliceRandom;
 const DEVICES: usize = 7;
 const SLOT_MS: f64 = 3200. / 0.85;
 const STAGGER: f64 = 0.28;
+// A centered mobile screen hides both neighbors. Enter a fraction of a
+// slot before center so the preceding enclosure can descend alongside it.
+const MOBILE_LEAD: f64 = 0.27;
+// Half the horizontal travel in device_carousel.pax. Only user input
+// consumes this space, so the browser can coast freely in either direction.
+const SCROLL_CENTER: f64 = 32_768.;
+
+fn spacing(compact: bool) -> f64 {
+    if compact {
+        0.82
+    } else {
+        0.50
+    }
+}
 
 // Measured in slots. Leave the incoming hardware at least one long tick
 // offstage to mount. Wider spacing on phones puts both neighbors out of
@@ -40,75 +54,44 @@ fn ease(t: f64) -> f64 {
     t * t * (3. - 2. * t)
 }
 
-// Autoplay and the static gallery share the same position in device slots.
 #[derive(Clone, Debug, Default)]
 struct Orbit {
     phase: f64,
     delays: [f64; 3],
+    stagger_phase: f64,
+    previous_x: f64,
 }
 
 impl Orbit {
     fn stagger(&mut self) {
+        self.stagger_phase = self.phase;
         self.delays = [0., STAGGER / 2., STAGGER];
         self.delays.shuffle(&mut rand::thread_rng());
     }
 
-    fn arrival(&self, d: f64, progress: f64) -> f64 {
-        // The orbit is stationary during a transition: the nearest device
-        // and its two neighbors keep their timing even across the lap seam.
+    fn arrival(&self, slot: usize, progress: f64) -> f64 {
+        // Keep each device's delay even if a swipe crosses the lap seam
+        // or moves a different device to the center mid-descent.
+        let d = distance(slot, self.stagger_phase);
         let lane = (d + 0.5).ceil().clamp(0., 2.) as usize;
         ease(((progress - self.delays[lane]) / (1. - STAGGER)).clamp(0., 1.))
     }
 
-    fn advance(&mut self, dt: f64) {
-        self.phase = (self.phase + dt / SLOT_MS).rem_euclid(DEVICES as f64);
+    fn tick(&mut self, x: f64, stride: f64, autoplay_ms: f64) {
+        let dx = x - self.previous_x;
+        self.previous_x = x;
+        // Native travel (including momentum) replaces the clock for this
+        // frame only. The next idle frame continues at the same phase.
+        let slots = if dx != 0. {
+            dx / stride
+        } else {
+            autoplay_ms / SLOT_MS
+        };
+        self.phase = (self.phase + slots).rem_euclid(DEVICES as f64);
     }
 
     fn step(&mut self, direction: f64) {
         self.phase = (self.phase.round() + direction).rem_euclid(DEVICES as f64);
-    }
-}
-
-// Space the stream in slots, just like the desktop orbit. A missed launch
-// leaves a wider gap; returning never pulls a device forward to catch up.
-#[derive(Clone, Debug, Default)]
-struct MobileFlight {
-    positions: [Option<f64>; DEVICES],
-}
-
-impl MobileFlight {
-    fn advance(&mut self, orbit: &mut Orbit, near: bool, dt: f64) -> bool {
-        let edge = hardware_window(true);
-        let mut trailing = None;
-        for (slot, position) in self.positions.iter_mut().enumerate() {
-            let Some(d) = position else { continue };
-            *d -= dt / SLOT_MS;
-            if *d <= -edge {
-                *position = None;
-            } else if trailing.is_none_or(|(_, last)| *d > last) {
-                trailing = Some((slot, *d));
-            }
-        }
-
-        if near {
-            // Launch just offscreen, keeping any fractional step when the
-            // previous device crossed the one-slot mark during this frame.
-            let (slot, d) = match trailing {
-                Some((last, d)) => ((last + 1) % DEVICES, d + 1.),
-                None => (orbit.phase.round() as usize % DEVICES, edge),
-            };
-            if d <= edge {
-                let start = d.max(edge - dt / SLOT_MS);
-                self.positions[slot] = Some(start);
-                trailing = Some((slot, start));
-            }
-        }
-        let Some((slot, d)) = trailing else {
-            return false;
-        };
-        // Share the current device with the poster and desktop layouts.
-        orbit.phase = (slot as f64 - d).rem_euclid(DEVICES as f64);
-        true
     }
 }
 
@@ -153,7 +136,8 @@ impl Device {
     fn projected_pose(self, d: f64, compact: bool, (w, h): (f64, f64), still: bool) -> DevicePose {
         // On phones, leave room for the deck of a folding laptop to swing
         // past the next tablet. Keep the face-on point fixed in stage space.
-        let (spacing_pct, bias_pct) = if compact { (82., 4.5) } else { (50., 8.) };
+        let spacing_pct = 100. * spacing(compact);
+        let bias_pct = if compact { 4.5 } else { 8. };
         let offset = if still { d } else { d - bias_pct / spacing_pct };
         let turn = ease(((offset.abs() - 0.20) / 0.54).clamp(0., 1.));
         let drift = (offset.abs() - 0.47).max(0.);
@@ -214,6 +198,7 @@ pub struct DeviceCarousel {
     pub gpu: Property<bool>,
     pub animate: Property<bool>,
     pub playing: Property<bool>,
+    pub scroll_x: Property<f64>,
     pub tablet: Property<DevicePose>,
     pub calculator: Property<DevicePose>,
     pub notebook: Property<DevicePose>,
@@ -224,7 +209,9 @@ pub struct DeviceCarousel {
     #[pax(rust)]
     orbit: Orbit,
     #[pax(rust)]
-    flight: MobileFlight,
+    showing: bool,
+    #[pax(rust)]
+    scroll_until: f64,
     #[pax(rust)]
     last: f64,
     #[pax(rust)]
@@ -250,28 +237,42 @@ impl DeviceCarousel {
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         let sample = event.current;
         if !sample.is_in_viewport() {
+            self.showing = false;
             self.near = false;
             self.withdraw();
             return;
         }
-        let near = ReadingArea::from_context(ctx).engaged(
+        if event
+            .previous
+            .is_none_or(|p| p.bounds.y0 != sample.bounds.y0)
+        {
+            self.scroll_until =
+                ctx.elapsed_time_millis() as f64 + crate::site_theme::SCROLL_SETTLE_MS as f64;
+        }
+        self.near = ReadingArea::from_context(ctx).engaged(
             sample.bounds.y0,
             sample.bounds.height(),
             self.near,
         );
-        if near && !self.near && !self.active.get() {
-            // A long tick spent approaching the stage is outside its entrance.
+        // Start the mobile drop before the video playback threshold. Measure
+        // the stationary stage so the descent cannot change its own trigger.
+        let showing = if self.compact.get() {
+            let visible = sample.viewport_intersection.map_or(0., |r| r.height());
+            let extent = sample.bounds.height().min(ctx.viewport.get().height);
+            extent > 0. && visible >= extent * if self.showing { 0.32 } else { 0.45 }
+        } else {
+            self.near
+        };
+        if showing && !self.showing && self.entrance == 0. {
             self.last = ctx.elapsed_time_millis() as f64;
-            self.entrance = 0.;
         }
-        self.near = near;
+        self.showing = showing;
     }
 
     fn withdraw(&mut self) {
         self.active.set_if_neq(false);
         self.playing.set_if_neq(false);
         self.entrance = 0.;
-        self.flight = MobileFlight::default();
     }
 
     pub fn update(&mut self, ctx: &NodeContext) {
@@ -284,40 +285,52 @@ impl DeviceCarousel {
             self.withdraw();
             return;
         }
-        if !self.near && !self.active.get() {
-            self.entrance = 0.;
-            return;
-        }
         let still = !self.animate.get();
         let compact = self.compact.get();
-        if compact && !still {
-            if !self.flight.advance(&mut self.orbit, self.near, dt) {
-                self.withdraw();
-                return;
-            }
-            self.entrance = 1.;
-        } else {
-            self.flight = MobileFlight::default();
-            if !self.advance_entrance(dt, still) {
-                return;
-            }
+        if !self.advance_entrance(dt, still, compact) {
+            return;
         }
+        let playing =
+            !still && self.near && self.entrance == 1. && (!compact || now >= self.scroll_until);
+        let stride = ctx.bounds_self.get().0 * spacing(compact);
+        if stride <= 0. {
+            return;
+        }
+        let x = self.scroll_x.get();
+        // Replenish the native range only when mounting or at its far
+        // edges. Moving the pane and its contents together leaves phase intact.
+        if self.active.get() {
+            self.orbit.tick(x, stride, if playing { dt } else { 0. });
+        }
+        if !self.active.get() || (x - SCROLL_CENTER).abs() > SCROLL_CENTER - 4096. {
+            self.scroll_x.set_if_neq(SCROLL_CENTER);
+            self.orbit.previous_x = SCROLL_CENTER;
+        }
+        self.playing.set_if_neq(playing);
         self.present(ctx, compact, still);
     }
 
-    fn advance_entrance(&mut self, dt: f64, still: bool) -> bool {
+    fn advance_entrance(&mut self, dt: f64, still: bool, compact: bool) -> bool {
+        if !self.showing && self.entrance == 0. {
+            return false;
+        }
         // Reverse an interrupted transition in place. Only shuffle on a
         // fresh departure from either end, never while a device is moving.
-        if !still && ((self.near && self.entrance == 0.) || (!self.near && self.entrance == 1.)) {
+        if !still
+            && ((self.showing && self.entrance == 0.) || (!self.showing && self.entrance == 1.))
+        {
+            if compact && self.showing && self.orbit.phase.fract() == 0. {
+                self.orbit.phase -= MOBILE_LEAD;
+            }
             self.orbit.stagger();
         }
         self.entrance = if still {
-            if self.near {
+            if self.showing {
                 1.
             } else {
                 0.
             }
-        } else if self.near {
+        } else if self.showing {
             (self.entrance + dt / 960.).min(1.)
         } else {
             (self.entrance - dt / 580.).max(0.)
@@ -331,9 +344,6 @@ impl DeviceCarousel {
         // for a stage the reader may already be scrolling past.
         if !still && !self.active.get() && self.entrance < 0.10 {
             return false;
-        }
-        if !still && self.entrance == 1. {
-            self.orbit.advance(dt);
         }
         true
     }
@@ -351,22 +361,19 @@ impl DeviceCarousel {
                 idle.hold(ctx.elapsed_millis.get());
             });
         }
-        if still {
-            self.orbit.step(0.);
-        }
+        let phase = if still {
+            self.orbit.phase.round()
+        } else {
+            self.orbit.phase
+        };
         let place = |slot: usize, device: Device| {
-            if compact && !still {
-                return self.flight.positions[slot]
-                    .map_or_else(DevicePose::default, |d| device.pose(d, true, stage, false));
-            }
-            let d = distance(slot, self.orbit.phase);
+            let d = distance(slot, phase);
             let mut pose = device.pose(d, compact, stage, still);
             if pose.visible && self.entrance < 1. {
-                pose.y -= 100. * (1. - self.orbit.arrival(d, self.entrance));
+                pose.y -= 100. * (1. - self.orbit.arrival(slot, self.entrance));
             }
             pose
         };
-        self.playing.set_if_neq(!still && self.near);
         self.tablet.set_if_neq(place(0, TABLET));
         self.calculator.set_if_neq(place(1, PHONE));
         self.notebook.set_if_neq(place(2, NOTEBOOK));
@@ -402,52 +409,33 @@ mod tests {
     ];
 
     #[test]
-    fn mobile_entry_cruise_and_exit_cover_equal_distances_per_tick() {
-        let mut flight = MobileFlight::default();
+    fn native_scroll_overrides_only_the_frames_that_move() {
         let mut orbit = Orbit::default();
-        let edge = hardware_window(true);
-        assert!(flight.advance(&mut orbit, true, 0.));
-        let dt = SLOT_MS / 100.;
-        for tick in 1..=195 {
-            assert!(flight.advance(&mut orbit, tick < 100, dt));
-            let d = flight.positions[0].unwrap();
-            assert!((d - (edge - tick as f64 / 100.)).abs() < 1e-10);
-            assert!(flight.positions[1..].iter().all(Option::is_none));
-        }
-        assert!(!flight.advance(&mut orbit, false, dt * 2.));
-    }
-
-    #[test]
-    fn returning_after_a_missed_launch_never_rewinds_or_skips_a_device() {
-        let mut flight = MobileFlight::default();
-        let mut orbit = Orbit::default();
-        orbit.step(-1.);
-        flight.advance(&mut orbit, true, 0.);
-        let dt = SLOT_MS / 50.;
-        for tick in 1..=70 {
-            flight.advance(&mut orbit, tick < 40, dt);
-        }
-        assert!(flight.positions[0].is_none());
-        let outgoing = flight.positions[DEVICES - 1].unwrap();
-        flight.advance(&mut orbit, true, dt);
-        let incoming = flight.positions[0].unwrap();
-        assert!(incoming > hardware_window(true) - 0.03);
-        let last = flight.positions[DEVICES - 1].unwrap();
-        assert!((outgoing - last - dt / SLOT_MS).abs() < 1e-10);
-        assert!(incoming - last >= 1.);
+        let stride = 400.;
+        orbit.tick(-100., stride, 30.);
+        assert_eq!(orbit.phase, 6.75);
+        orbit.tick(-125., stride, 20.);
+        assert_eq!(orbit.phase, 6.6875);
+        orbit.tick(-125., stride, SLOT_MS / 64.);
+        assert_eq!(orbit.phase, 6.703125);
+        orbit.tick(75., stride, 16.);
+        assert_eq!(orbit.phase, 0.203125);
+        orbit.tick(75., stride, 0.);
+        assert_eq!(orbit.phase, 0.203125);
     }
 
     #[test]
     fn stagger_separates_neighbors_and_preserves_both_endpoints() {
         let mut orbit = Orbit::default();
-        orbit.stagger();
         for phase in [0., 1.5, DEVICES as f64 - 0.2] {
+            orbit.phase = phase;
+            orbit.stagger();
             let center = phase.round() as usize;
             let mut heights = [DEVICES - 1, 0, 1].map(|offset| {
-                let d = distance((center + offset) % DEVICES, phase);
-                assert_eq!(orbit.arrival(d, 0.), 0.);
-                assert_eq!(orbit.arrival(d, 1.), 1.);
-                orbit.arrival(d, 0.5)
+                let slot = (center + offset) % DEVICES;
+                assert_eq!(orbit.arrival(slot, 0.), 0.);
+                assert_eq!(orbit.arrival(slot, 1.), 1.);
+                orbit.arrival(slot, 0.5)
             });
             heights.sort_by(f64::total_cmp);
             assert!(heights[0] < heights[1] && heights[1] < heights[2]);
@@ -455,10 +443,37 @@ mod tests {
     }
 
     #[test]
+    fn mobile_descent_shows_two_devices_and_retraces_an_interrupted_entry() {
+        let mut ring = DeviceCarousel::default();
+        ring.showing = true;
+        assert!(ring.advance_entrance(480., false, true));
+        let heights = |orbit: &Orbit, t| [DEVICES - 1, 0].map(|slot| orbit.arrival(slot, t));
+        let midway = heights(&ring.orbit, ring.entrance);
+        assert_ne!(midway[0], midway[1]);
+        for slot in [DEVICES - 1, 0] {
+            let d = distance(slot, ring.orbit.phase);
+            let (left, right) = edges(LINEUP[slot], d, (430., 439.), true);
+            assert!(left < 100. && right > 0.);
+        }
+        ring.showing = false;
+        assert!(ring.advance_entrance(145., false, true));
+        ring.showing = true;
+        assert!(ring.advance_entrance(240., false, true));
+        assert_eq!(heights(&ring.orbit, ring.entrance), midway);
+        ring.orbit.tick(360., 400., 0.);
+        assert_eq!(heights(&ring.orbit, ring.entrance), midway);
+        assert!(ring.advance_entrance(480., false, true));
+        assert_eq!(ring.entrance, 1.);
+        ring.showing = false;
+        assert!(!ring.advance_entrance(580., false, true));
+        assert_eq!(ring.entrance, 0.);
+    }
+
+    #[test]
     fn constant_speed_across_the_seam() {
         let mut orbit = Orbit::default();
         for i in 1..=4 * (DEVICES + 1) {
-            orbit.advance(SLOT_MS / 4.);
+            orbit.tick(0., 400., SLOT_MS / 4.);
             assert_eq!(orbit.phase, (i % (4 * DEVICES)) as f64 / 4.);
         }
     }

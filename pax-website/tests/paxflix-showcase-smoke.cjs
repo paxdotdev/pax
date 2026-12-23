@@ -44,6 +44,7 @@ test('returning from a playing mobile carousel gives the demo button the stage',
         });
         await approach(page, 'gpu');
         await waitForPlayback(page);
+        const rail = await page.locator(videos).first().evaluateHandle(v => v.closest('.scroller-container'));
         // Overshoot, then reverse and tap while the devices are still leaving.
         await page.evaluate(() => scrollBy(0, -innerHeight / 2));
         const button = page.getByRole('button', {name: 'Demo', exact: true});
@@ -53,6 +54,7 @@ test('returning from a playing mobile carousel gives the demo button the stage',
         await button.waitFor({state: 'hidden'});
         await page.locator(videos).first().waitFor({state: 'detached', timeout: 1000});
 
+        await page.waitForFunction(rail => !rail.isConnected, rail, {timeout: 1000});
         // Put the stage back inside its entry window, but keep enough of the
         // cube visible that it hasn't rearmed. Playback must not restart yet.
         await page.evaluate(y => scrollTo(0, y - innerHeight * 0.24), bottom);
@@ -61,6 +63,81 @@ test('returning from a playing mobile carousel gives the demo button the stage',
         assert.equal(await page.locator(videos).count(), 0);
         await align(page);
         await waitForPlayback(page);
+    } finally { await browser.close(); }
+});
+
+test('mobile devices descend early and resume in place after native horizontal scroll', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({
+            viewport: {width: 430, height: 932}, hasTouch: true, reducedMotion: 'no-preference',
+        });
+        const cdp = await page.context().newCDPSession(page);
+        const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', {
+            type, touchPoints: type === 'touchEnd' ? [] : [{x, y}],
+        });
+        const swipe = async (x, y, dx, dy) => {
+            await touch('touchStart', x, y);
+            for (let i = 1; i <= 8; i++) {
+                await touch('touchMove', x + dx * i / 8, y + dy * i / 8);
+                await page.waitForTimeout(22);
+            }
+            await touch('touchEnd');
+        };
+        await approach(page, 'gpu');
+        await waitForPlayback(page);
+        // Re-enter between the mobile descent and playback thresholds.
+        const {top, partial, outside, y} = await page.locator(videos).first().evaluate(v => {
+            const r = v.closest('.scroller-container').getBoundingClientRect();
+            const outside = scrollY + r.top - innerHeight - 24;
+            return {top: scrollY, partial: outside + 24 + r.height * 0.55, outside, y: r.top + r.height / 2};
+        });
+        await page.evaluate(y => scrollTo(0, y), outside);
+        await page.locator(videos).first().waitFor({state: 'detached'});
+        await page.evaluate(y => scrollTo(0, y), partial);
+        for (const landed of [false, true]) {
+            await page.waitForFunction(({selector, landed}) => {
+                const v = document.querySelector(selector);
+                if (!v?.paused) return false;
+                const box = v.getBoundingClientRect();
+                const stage = v.closest('.scroller-container').getBoundingClientRect();
+                const height = (box.y + box.height / 2 - stage.top) / stage.height;
+                return box.width > 0 && (landed ? height > 0.48 : height > 0 && height < 0.4);
+            }, {selector: videos, landed}, {timeout: 3500});
+        }
+        const rail = await page.locator(videos).first().evaluateHandle(v => v.closest('.scroller-container'));
+        const offset = () => rail.evaluate(el => el.scrollLeft);
+        const start = await offset();
+        assert(start > 0, 'the native scroller has room for either direction');
+        await page.evaluate(y => scrollTo(0, y), top);
+        await waitForPlayback(page);
+
+        // A short trackpad movement leaves the tablet away from center.
+        // Its normal leftward motion should resume immediately from there.
+        await page.mouse.move(240, y);
+        await page.mouse.wheel(48, 0);
+        await page.waitForFunction(({rail, start}) => rail.scrollLeft >= start + 46, {rail, start});
+        await page.waitForTimeout(100);
+        const tablet = page.locator('video[src$="/catalog.mp4"]');
+        const center = () => tablet.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return r.left + r.width / 2;
+        });
+        const before = await center();
+        await page.waitForTimeout(450);
+        const travel = before - await center();
+        assert(travel > 18 && travel < 65, 'autoplay resumed at normal speed, travel ' + travel);
+
+        const afterWheel = await offset();
+        await swipe(248, y, -170, 3);
+        await page.waitForFunction(({rail, afterWheel}) => rail.scrollLeft > afterWheel + 80, {rail, afterWheel});
+        // Reverse from a gap. Native momentum may continue past touchend.
+        const afterSwipe = await offset();
+        await swipe(20, y, 210, 0);
+        await page.waitForFunction(({rail, afterSwipe}) => rail.scrollLeft < afterSwipe - 80, {rail, afterSwipe});
+        assert.equal(await page.evaluate(() => scrollY), top);
+        await swipe(212, y, 3, -148);
+        await page.waitForFunction(top => scrollY > top + 65, top);
     } finally { await browser.close(); }
 });
 

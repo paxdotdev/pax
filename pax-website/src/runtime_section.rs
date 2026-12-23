@@ -147,14 +147,12 @@ mod tests {
     fn one_carousel_shares_the_live_calculator_route_across_layouts() {
         let runtime = include_str!("runtime_section.pax");
         assert_eq!(runtime.matches("<DeviceCarousel").count(), 1);
-        assert!(!runtime.contains("<CalculatorPreview"));
-        let authoring = include_str!("authoring_section.pax");
-        assert!(!authoring.contains("<CalculatorPreview"));
         assert!(include_str!("playground_page.pax").contains("<LedOscilloscope"));
         assert!(!include_str!("resource_section.pax").contains("<LedOscilloscope"));
-        assert!(!include_str!("resource_section.pax").contains("<CalculatorPreview"));
-        // The homepage uses a recording of the calculator.
-        assert!(include_str!("device_carousel.pax").contains("assets/devices/calculator.mp4"));
+        let carousel = include_str!("device_carousel.pax");
+        assert!(carousel.contains("assets/devices/calculator.mp4"));
+        assert!(carousel.contains("route=\"/calculator/\""));
+        assert!(!carousel.contains("<Calculator "));
         assert!(include_str!("calculator_page.pax").contains("<Calculator"));
     }
 

@@ -1,51 +1,62 @@
-// Keep the moving devices on their own surface. CPU and reduced motion
-// show one linked poster at a time, stepped with the arrow buttons.
-<Scroller width=100% height=100% scroll_width=100% scroll_height=100% @viewport_proximity_change=self.visibility>
-    if !self.compact {
-        <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
-            width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
-            url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
-    }
+// Observe a stationary stage even while the mobile demo owns the frame.
+// Unmount the entire rail, including the native scroll surface, when idle.
+<Group width=100% height=100% @viewport_proximity_change=self.visibility>
     if self.active {
-        if !self.animate {
-            <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
-            <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
-        }
-        if !self.compact {
-            <NativeImage class=["fade", "wing"] x=0% width=30%
-                url={self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg"}/>
-            <NativeImage class=["fade", "wing"] x=100% width=8.5% scale_x=-100% anchor_x=0%
-                url={self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}/>
-        }
-        <LightFrame width=100% height=100%>
-            <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
-                route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
-                poster={self.light_mode ? "assets/devices/catalog-light.jpg" : "assets/devices/catalog.jpg"}/>
-            <ShowcaseDevice class="device" pose={self.calculator} model="phone" inset=13 radius=56 depth=22
-                route="/calculator/" video="assets/devices/calculator.mp4"
-                poster="assets/devices/calculator.jpg"/>
-            <ShowcaseDevice class="device" pose={self.notebook} model="notebook" inset=18 radius=20 depth=6
-                deck="assets/branding/deck-mac.png" route="/art/" video="assets/devices/art.mp4"
-                poster="assets/devices/art.jpg"/>
-            <ShowcaseDevice class=["device", "ipad"] pose={self.board} contain=true
-                matte={self.light_mode ? rgb(242,240,232) : BLACK}
-                route="/circuit-board/" video={self.light_mode ? "assets/devices/board-light.mp4" : "assets/devices/board.mp4"}
-                poster={self.light_mode ? "assets/devices/board-light.jpg" : "assets/devices/board.jpg"}/>
-            <ShowcaseDevice class="device" pose={self.laptop} model="laptop" inset=20 radius=13 depth=7
-                deck="assets/branding/deck-xps.png" route="/oscilloscope/" video="assets/devices/scope.mp4"
-                poster="assets/devices/scope.jpg"/>
-            <ShowcaseDevice class="device" pose={self.redo} model="android" inset=11 radius=36 depth=22
-                route="/redo/" video="assets/devices/redo.mp4"
-                poster="assets/devices/redo.jpg"/>
-            <ShowcaseDevice class="device" pose={self.quilt} model="linux" inset=26 radius=8 depth=9
-                deck="assets/branding/deck-carbon.png" route="/living-quilt/" video="assets/devices/quilt.mp4"
-                poster="assets/devices/quilt.jpg"/>
-            <AmbientLight intensity=0.83 color=WHITE/>
-            <LightSource x=17% y=8% width=1px height=1px z=460px radius=1450px intensity=1.35 color=rgb(255,241,219)/>
-            <LightSource x=92% y=78% width=1px height=1px z=330px radius=1250px intensity=1.15 color=rgb(206,228,255)/>
-        </LightFrame>
+        <Frame width=100% height=100% border_radius=0>
+            // Keep projected screens and their masks in local stage coordinates.
+            // Only the orbit consumes native travel, including momentum.
+            <ScrollerHost width=100% height={100% + 12px} scroll_width={100% + 65536px} scroll_height=100%
+                scroll_pos_x=bind:self.scroll_x _content_origin_x={-1 * self.scroll_x} _clip_content=true>
+                <Group width=100% height={100% - 12px}>
+                    if !self.compact {
+                        <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
+                            width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
+                            url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
+                    }
+                    if !self.animate {
+                        <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
+                        <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
+                    }
+                    if !self.compact {
+                        <NativeImage class=["fade", "wing"] x=0% width=30%
+                            url={self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg"}/>
+                        <NativeImage class=["fade", "wing"] x=100% width=8.5% scale_x=-100% anchor_x=0%
+                            url={self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}/>
+                    }
+                    <LightFrame width=100% height=100%>
+                        <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
+                            route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
+                            poster={self.light_mode ? "assets/devices/catalog-light.jpg" : "assets/devices/catalog.jpg"}/>
+                        <ShowcaseDevice class="device" pose={self.calculator} model="phone" inset=13 radius=56 depth=22
+                            route="/calculator/" video="assets/devices/calculator.mp4"
+                            poster="assets/devices/calculator.jpg"/>
+                        <ShowcaseDevice class="device" pose={self.notebook} model="notebook" inset=18 radius=20 depth=6
+                            deck="assets/branding/deck-mac.png" route="/art/" video="assets/devices/art.mp4"
+                            poster="assets/devices/art.jpg"/>
+                        <ShowcaseDevice class=["device", "ipad"] pose={self.board} contain=true
+                            matte={self.light_mode ? rgb(242,240,232) : BLACK}
+                            route="/circuit-board/" video={self.light_mode ? "assets/devices/board-light.mp4" : "assets/devices/board.mp4"}
+                            poster={self.light_mode ? "assets/devices/board-light.jpg" : "assets/devices/board.jpg"}/>
+                        <ShowcaseDevice class="device" pose={self.laptop} model="laptop" inset=20 radius=13 depth=7
+                            deck="assets/branding/deck-xps.png" route="/oscilloscope/" video="assets/devices/scope.mp4"
+                            poster="assets/devices/scope.jpg"/>
+                        <ShowcaseDevice class="device" pose={self.redo} model="android" inset=11 radius=36 depth=22
+                            route="/redo/" video="assets/devices/redo.mp4"
+                            poster="assets/devices/redo.jpg"/>
+                        <ShowcaseDevice class="device" pose={self.quilt} model="linux" inset=26 radius=8 depth=9
+                            deck="assets/branding/deck-carbon.png" route="/living-quilt/" video="assets/devices/quilt.mp4"
+                            poster="assets/devices/quilt.jpg"/>
+                        <AmbientLight intensity=0.83 color=WHITE/>
+                        <LightSource x=17% y=8% width=1px height=1px z=460px radius=1450px intensity=1.35 color=rgb(255,241,219)/>
+                        <LightSource x=92% y=78% width=1px height=1px z=330px radius=1250px intensity=1.15 color=rgb(206,228,255)/>
+                    </LightFrame>
+                    // Keep gaps draggable without taking taps away from the screen links.
+                    <Rectangle width=100% height=100% fill=[] z=-1600px/>
+                </Group>
+            </ScrollerHost>
+        </Frame>
     }
-</Scroller>
+</Group>
 
 @settings {
     @mount: mount

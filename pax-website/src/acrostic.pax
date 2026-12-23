@@ -1,6 +1,5 @@
 <Group width=100% height=100% @viewport_proximity_change=self.visibility>
-    // Only the exposed tapes should spin. Keep selection and clicks on the
-    // stationery inside the reading area, including its native link.
+    // Only exposed tapes should spin. Leave the setup controls inside the inset interactive.
     <Mask width=100% height=100%>
         <Button width=100% height=100% label="Spin the acrostic"
             color=TRANSPARENT hover_color=TRANSPARENT outline={width: 0px} style={fill: TRANSPARENT}

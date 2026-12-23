@@ -1,22 +1,6 @@
 <Group />
 
 @settings {
-    .demo_label {
-        style: TextStyle {
-            font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"}
-            font_size: 11px
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-        }
-    }
-    .demo_note {
-        style: TextStyle {
-            font: {family: "Manrope", url: "assets/fonts/Manrope.ttf"}
-            font_size: 9px
-            fill: {SiteTheme::muted(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-        }
-    }
     .editorial_title {
         style: TextStyle {
             font: Font::Web(
@@ -88,34 +72,6 @@
             align_multiline: TextAlignHorizontal::Left
         }
     }
-    .editorial_subtitle {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Bold)
-            font_size: {@viewport.width < 760 ? 22px : 26px}
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
-    .editorial_kicker {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Medium)
-            font_size: 11px
-            fill: {SiteTheme::signal(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
     .editorial_link {
         style: TextStyle {
             font: Font::Web(
@@ -126,20 +82,6 @@
             font_size: 12px
             fill: {SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
-    .editorial_code {
-        style: TextStyle {
-            font: Font::Web(
-                "IBM Plex Mono",
-                "assets/fonts/IBMPlexMono-Regular.ttf",
-                FontStyle::Normal,
-                FontWeight::Normal)
-            font_size: {@viewport.width < 760 ? 15px : 18px}
-            fill: {SiteTheme::signal(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left
         }
@@ -160,93 +102,12 @@
             material: {Material::unlit()}
         }
     }
-    .site_paper {
-        fill: {paint: {SiteTheme::paper(self.light_mode)}, material: {Material::unlit()}}
-    }
-    .site_signal {
-        fill: {SiteTheme::signal(self.light_mode)}
-    }
     .site_rule {
         fill: {paint: {SiteTheme::rule(self.light_mode)}, material: {Material::unlit()}}
-    }
-    .site_display {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::ExtraBold)
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
-    .site_body {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Normal)
-            fill: {SiteTheme::muted(self.light_mode)}
-            align_vertical: TextAlignVertical::Top
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
-    .site_mono {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Medium)
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Left
-            align_multiline: TextAlignHorizontal::Left
-        }
-    }
-    .site_button_label {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Bold)
-            font_size: 14px
-            fill: {SiteTheme::ink(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Center
-            align_multiline: TextAlignHorizontal::Center
-        }
     }
     .site_source_tab {
         source_tab_rim: false
         source_tab_pool_density: {self.light_mode ? None : Some(1.7)}
         source_tab_fill: {SiteTheme::action_surface(self.light_mode, @gpu)}
-    }
-    .site_button_outline_label {
-        style: TextStyle {
-            font: Font::Web(
-                "Manrope",
-                "assets/fonts/Manrope.ttf",
-                FontStyle::Normal,
-                FontWeight::Bold)
-            font_size: 14px
-            fill: {SiteTheme::paper(self.light_mode)}
-            align_vertical: TextAlignVertical::Center
-            align_horizontal: TextAlignHorizontal::Center
-            align_multiline: TextAlignHorizontal::Center
-        }
-    }
-    .site_button_outline {
-        fill: {SiteTheme::surface(self.light_mode)}
-        stroke: Stroke {
-            paint: {self.light_mode ? rgba(23, 23, 21, 74) : rgba(252, 249, 242, 74)}
-            width: 1px
-        }
-        corner_radius: 0px
     }
 }

@@ -1,160 +1,68 @@
-if self.study {
-    <Group width=100% height=100% _raycastable=false @viewport_proximity_change=self.scrub/>
-}
-<Group width=100% height={100% - (self.travel)px} y={(self.travel * self.progress)px} anchor_y=0%>
-    <Group x=50% y=50% width={self.study ? 100% : (self.panel_width)px}
-        height={self.study ? 100% : (self.pocket_height)px} @viewport_proximity_change=self.visibility>
-        if self.study {
-            if self.sheet.seal_pitch < 90 {
-                <HeartSeal x=50% y={(self.sheet.seal_y)px} anchor=50%
-                    width={(Math::min(self.panel_width * 0.17, 86))px}
-                    height={(Math::min(self.panel_width * 0.17, 86))px}
-                    rotate_x={(self.sheet.seal_pitch)deg} _raycastable=false/>
-            }
-            <Crane width=100% height=100% faces={self.sheet.front}/>
-        } else {
-            <Group class="sleeve">
-                // The wax and the outer paper face share the crease at the top.
-                if self.flap > 0 {
-                    <Group width=100% height=100% anchor_y=0% _raycastable=false
-                        rotate_x={(OpenSourceSection::hinge_degrees(self.flap))deg}>
-                        <HeartSeal x=50% y=46%
-                            width={(Math::min(self.panel_width * 0.17, 86))px}
-                            height={(Math::min(self.panel_width * 0.17, 86))px}
-                            scale={(self.seal)%} rotate={((self.seal - 100) * -0.5)deg}/>
-                        <Path class="flap" stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
-                            fill={material: {Material::unlit()}, paint: @gradient {
-                                linear: {start: [38%,0%], end: [50%,60%]}
-                                0%: {self.light_mode ? rgb(255,254,250) : rgb(60,60,59)}
-                                100%: {self.light_mode ? rgb(231,227,220) : rgb(29,29,28)}
-                            }}/>
-                        <Path class="flap" y=4px fill=rgba(0,0,0,58)/>
-                    </Group>
-                }
-                <EnvelopePocket width=100% height=100% light_mode={self.light_mode}/>
-            </Group>
-        }
-        // Keep one card in the static reader and both animated layouts.
-        <Mask x=50% y=50% width=100% height={self.study ? 100% : 200%}>
-            <LetterCard x=50% y={self.study ? (self.sheet.card_y)px : 50% - (self.lift * 50)%} anchor_y=50%
-                follow_pointer={!self.study && self.gpu && self.reading && self.playhead >= 950}
-                width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
-                light_mode={self.light_mode} ink={self.study ? self.sheet.ink : self.ink} content_height=bind:self.panel_height/>
-            if self.study {
-                <Path width=100% height=100% fill=BLACK elements={self.sheet.opening}/>
-            } else {
-                // Once the pocket fades, extend the clip past the whole card and leave it stationary.
-                <Path width=100% height=100% fill=BLACK elements={[
-                    PathElement::Point(0%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
-                    PathElement::Line, PathElement::Point(0%, self.flap > 0 ? 25% : 0%),
-                    PathElement::Line, PathElement::Point(50%, self.flap > 0 ? 25% + (Math::min(21.5, self.flap * 0.26))% : 0%),
-                    PathElement::Line, PathElement::Point(100%, self.flap > 0 ? 25% : 0%),
-                    PathElement::Line, PathElement::Point(100%, self.envelope > 0 ? (25 + self.drop * 50)% : 100%),
-                    PathElement::Line, PathElement::Point(50%, self.envelope > 0 ? (46.5 + self.drop * 50)% : 100%), PathElement::Close
-                ]}/>
-            }
-        </Mask>
-        if self.study {
-            // Keep moving paper and the shadow's unscaled bounds out of page layout.
-            <Frame width=100% height=100% layout_role=LayoutRole::Breakout _clip_content={self.playing}>
-                // The same qualified click handles mouse and touch, leaving drags to the scroller.
-                if self.sheet.swimming {
-                    <Rectangle width=100% height=100% fill=TRANSPARENT @click=self.feed/>
-                }
-                for pellet in self.sheet.food {
-                    <Group width=14px height=14px anchor=50% x={(pellet.x)px} y={(pellet.y)px}
-                        _raycastable=false scale={(pellet.size * 100)%}>
-                        if pellet.ripple < 1 {
-                            <Ellipse x=50% y=50% width=100% height=100% scale={(100 + 240 * pellet.ripple)%}
-                                _raycastable=false fill=[] opacity={(65 * (1 - pellet.ripple))%}
-                                stroke={width: 1px, paint: rgb(232,123,55), material: {Material::unlit()}}/>
-                        }
-                        <Ellipse width=100% height=100% _raycastable=false
-                            stroke={width: 1px, paint: rgb(150,64,29), material: {Material::unlit()}}
-                            fill={material: {Material::unlit()}, paint: @gradient {
-                                radial: { start: [32%,27%], end: [32%,27%], radius: 11 }
-                                0%: rgb(255,239,161)
-                                36%: rgb(255,176,51)
-                                78%: rgb(237,84,30)
-                                100%: rgb(167,49,29)
-                            }}/>
-                    </Group>
-                }
-                <Crane width=100% height=100% faces={self.sheet.back}/>
-                if self.sheet.shadow_size > 0 {
-                    // Project a soft disk onto the floor, as in Increment Cube.
-                    <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
-                        width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
-                        scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
-                        <Ellipse width=100% height=100% _raycastable=false
-                            fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
-                                paint: @gradient {
-                                    radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
-                                    0%: {self.light_mode ? rgb(61,42,26) : BLACK}
-                                    100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
-                                }}/>
-                    </Group>
-                }
-            </Frame>
-        } else {
-            <Group class="sleeve">
-                <Rectangle width=100% height=100% corner_radius=8 _raycastable=false
-                    fill={material: {Material::unlit()}, paint: @gradient {
-                        linear: {start: [50%,0%], end: [50%,60%]}
-                        0%: {self.light_mode ? rgb(201,197,190) : rgb(34,34,32)}
-                        100%: {self.light_mode ? rgb(168,163,155) : rgb(10,10,10)}
-                    }}/>
-                if self.flap < 0 {
-                    <Path class="flap" anchor_y=0% scale_y={(self.flap)%}
-                        stroke={paint: {SiteTheme::rule(self.light_mode)}, width: 1px}
-                        fill={material: {Material::unlit()}, paint: @gradient {
-                            linear: {start: [50%,0%], end: [50%,62%]}
-                            0%: {self.light_mode ? rgb(207,203,195) : rgb(31,31,30)}
-                            100%: {self.light_mode ? rgb(248,246,240) : rgb(56,56,53)}
-                        }}/>
-                }
-                <Rectangle y=6px width=100% height=100% corner_radius=9 fill=rgba(0,0,0,42) _raycastable=false/>
-            </Group>
-        }
-    </Group>
-    ///@reader.ignore
-    if !self.study {
-        <Acrostic light_mode={self.light_mode} x=50% y=50% anchor=50% scale_x={(self.artwork_scale_x)%} scale_y={(self.artwork_scale_y)%} width={(self.artwork_width)px}
-            height={(self.artwork_height)px} columns={self.columns}
-            inset_width={self.panel_width * (self.envelope > 0 ? 100 : 91) / Math::max(1, self.artwork_scale_x)}
-            inset_height={(self.envelope > 0 ? self.pocket_height * 2.36 : self.panel_height) * 100 / Math::max(1, self.artwork_scale_y)}/>
+if self.animated {
+    <Group width=100% height=100% _raycastable=false @viewport_proximity_change=self.visibility/>
+    if self.sheet.seal_pitch < 90 {
+        <HeartSeal x=50% y={(self.sheet.seal_y)px} anchor=50%
+            width={(Math::min(self.panel_width * 0.17, 86))px}
+            height={(Math::min(self.panel_width * 0.17, 86))px}
+            rotate_x={(self.sheet.seal_pitch)deg} _raycastable=false/>
     }
-    <Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
-</Group>
+    <PaperFaces width=100% height=100% faces={self.sheet.front}/>
+}
+<Mask width=100% height=100%>
+    <LetterCard x=50% y={self.animated ? (self.sheet.card_y)px : 50%} anchor_y=50%
+        width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
+        light_mode={self.light_mode} ink={self.animated ? self.sheet.ink : 1} content_height=bind:self.panel_height/>
+    if self.animated {
+        <Path width=100% height=100% fill=BLACK elements={self.sheet.opening}/>
+    } else {
+        <Rectangle width=100% height=100% fill=BLACK/>
+    }
+</Mask>
+if self.animated {
+    // Keep moving paper and the shadow's unscaled bounds out of page layout.
+    <Frame width=100% height=100% layout_role=LayoutRole::Breakout _clip_content={self.playing}>
+        // The same qualified click handles mouse and touch, leaving drags to the scroller.
+        if self.sheet.swimming {
+            <Rectangle width=100% height=100% fill=TRANSPARENT @click=self.feed/>
+        }
+        for pellet in self.sheet.food {
+            <Group width=14px height=14px anchor=50% x={(pellet.x)px} y={(pellet.y)px}
+                _raycastable=false scale={(pellet.size * 100)%}>
+                if pellet.ripple < 1 {
+                    <Ellipse x=50% y=50% width=100% height=100% scale={(100 + 240 * pellet.ripple)%}
+                        _raycastable=false fill=[] opacity={(65 * (1 - pellet.ripple))%}
+                        stroke={width: 1px, paint: rgb(232,123,55), material: {Material::unlit()}}/>
+                }
+                <Ellipse width=100% height=100% _raycastable=false
+                    stroke={width: 1px, paint: rgb(150,64,29), material: {Material::unlit()}}
+                    fill={material: {Material::unlit()}, paint: @gradient {
+                        radial: { start: [32%,27%], end: [32%,27%], radius: 11 }
+                        0%: rgb(255,239,161)
+                        36%: rgb(255,176,51)
+                        78%: rgb(237,84,30)
+                        100%: rgb(167,49,29)
+                    }}/>
+            </Group>
+        }
+        <PaperFaces width=100% height=100% faces={self.sheet.back}/>
+        if self.sheet.shadow_size > 0 {
+            // Project a soft disk onto the floor, as in Increment Cube.
+            <Group x={(self.sheet.shadow_x)px} y={(self.sheet.shadow_y)px} anchor=50%
+                width=240px height=240px scale_x={(self.sheet.shadow_size / 2.4)%}
+                scale_y={(self.sheet.shadow_size * 0.18 / 2.4)%} _raycastable=false>
+                <Ellipse width=100% height=100% _raycastable=false
+                    fill={material: {Material::unlit()}, opacity: {(self.sheet.shadow_opacity * 100)%},
+                        paint: @gradient {
+                            radial: { start: [50%,50%], end: [50%,50%], radius: 120 }
+                            0%: {self.light_mode ? rgb(61,42,26) : BLACK}
+                            100%: {self.light_mode ? rgba(61,42,26,0) : rgba(0,0,0,0)}
+                        }}/>
+            </Group>
+        }
+    </Frame>
+}
+<Rectangle width=100% height=100% fill={SiteTheme::ink(self.light_mode)}/>
 
 @settings {
     @mount: mount
-    .sleeve {
-        width: 100% height: 100% anchor_y: 50%
-        y: {(50 + self.drop * 100)%}
-        opacity: {self.envelope}
-        _raycastable: false
-    }
-    .flap {
-        width: 100% height: 100% _raycastable: false
-        elements: [
-            PathElement::Point(0%,0%), PathElement::Line, PathElement::Point(100%,0%),
-            PathElement::Line, PathElement::Point(54%,49%),
-            PathElement::Quadratic(50%,54%), PathElement::Point(46%,49%), PathElement::Close
-        ]
-    }
-}
-
-// Read the same mechanical beats backwards to tuck the card away.
-@timeline unfold {
-    playhead: {self.playhead},
-    duration: 1000,
-    loop: false,
-    self {
-        seal: { 0%: 100, InQuad, 7%: 94, OutQuad, 17%: 111, InOutQuad, 32%: 100, 100%: 100, }
-        flap: { 0%: 100, Hold, 7%: 100, InQuad, 22%: 0, OutQuad, 39%: -100, InOutQuad, 49%: -96, 100%: -96, }
-        drop: { 0%: 0, Hold, 25%: 0, InOutQuad, 70%: 0.68, OutQuad, 88%: 1, 100%: 1, }
-        lift: { 0%: 0, Hold, 26%: 0, InOutQuad, 63%: 0.34, InOutQuad, 95%: 0, 100%: 0, }
-        envelope: { 0%: 1, Hold, 44%: 1, InOutQuad, 70%: 0, 100%: 0, }
-    }
 }

@@ -1,8 +1,8 @@
 // Veiltail Angelfish, after Quentin Trollip (2015).
 // Group repeated precreases, squashes and reverses into paired turns
 // around a common square base.
-use super::crane::{mix, opening, outline, PaperFace, Pellet, Stationery};
 use super::paper::{self, beat, turn, xy, Face, Fold, Layer, Point};
+use super::paper_faces::{mix, opening, outline, PaperFace, Pellet, Stationery};
 use pax_kit::*;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -70,7 +70,7 @@ fn fold(p: f64) -> Vec<Face> {
     // Both hinges point out from the spine, so the angles have the same sign.
     for s in [-1., 1.] {
         let delay = if s < 0. { 0.014 } else { 0. };
-        let fin = |f: &Face| f.layer == Layer::Wing && f.leaf == s;
+        let fin = |f: &Face| f.layer == Layer::Fin && f.leaf == s;
         let outward = crease(
             xy(0., 0.121),
             xy(s, 0.121 - 0.571),
@@ -106,7 +106,7 @@ fn fold(p: f64) -> Vec<Face> {
             &mut sheet,
             pleat,
             s > 0.,
-            |f| f.layer == Layer::Leg && f.side == s,
+            |f| f.layer == Layer::Tail && f.side == s,
             |tail| fold_packet(tail, fork, s > 0., |_| true, |_| {}),
         );
     }
@@ -122,7 +122,7 @@ fn fold(p: f64) -> Vec<Face> {
             &mut sheet,
             tuck,
             s > 0.,
-            |f| f.layer == Layer::Leg && f.side == s && f.points.iter().all(|v| v.y < 0.45),
+            |f| f.layer == Layer::Tail && f.side == s && f.points.iter().all(|v| v.y < 0.45),
             |_| {},
         );
     }
@@ -264,14 +264,14 @@ fn paint(f: &Face, p: f64, light: bool, opened: f64) -> Color {
         [grey, grey + 4., grey + 11.]
     };
     let pigment = match f.layer {
-        Layer::Wing => {
+        Layer::Fin => {
             if f.side == f.leaf {
                 [255., 175., 43.]
             } else {
                 [249., 113., 18.]
             }
         }
-        Layer::Leg => {
+        Layer::Tail => {
             if f.leaf > 0. {
                 [253., 158., 29.]
             } else {
@@ -479,7 +479,7 @@ fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64, effort: f64) {
             xy(0., 0.7),
             (0.17 + 0.15 * effort) * k * (stroke - delay).sin(),
         )
-        .apply(sheet, |f| f.layer == Layer::Leg);
+        .apply(sheet, |f| f.layer == Layer::Tail);
     }
     for s in [-1., 1.] {
         crease(
@@ -488,7 +488,7 @@ fn shape(sheet: &mut Vec<Face>, p: f64, stroke: f64, effort: f64) {
             xy(s * 0.46, 0.),
             s * k * (0.085 + (0.05 + 0.055 * effort) * (stroke + s).sin()),
         )
-        .apply(sheet, |f| f.layer == Layer::Wing);
+        .apply(sheet, |f| f.layer == Layer::Fin);
     }
     crease(xy(0., 0.), xy(0., 1.), xy(1., 0.), 0.13 * k).apply(sheet, |_| true);
     for pt in sheet.iter_mut().flat_map(|f| &mut f.points) {
