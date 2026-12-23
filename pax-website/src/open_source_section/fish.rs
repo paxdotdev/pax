@@ -134,7 +134,7 @@ mod feeding;
 pub(super) use feeding::{Feeding, Water};
 
 const UNWRAP: f64 = 1.55;
-const FOLD_SECONDS: f64 = 5. / 1.33;
+const FOLD_SECONDS: f64 = 5. / (1.33 * 1.33);
 pub(super) const SWIMMING: f64 = UNWRAP + FOLD_SECONDS;
 // Offset of the nose from the final camera pivot in folded-sheet units.
 const NOSE: f64 = 0.225;
@@ -181,10 +181,11 @@ fn swim(seconds: f64, w: f64, h: f64, top: f64) -> Swim {
     let near = (c + 1.) * 0.5;
     let height = 0.5 + 0.5 * (phase * 2. + 0.8).sin();
     let stroke = TAU * (1.17 * t + 0.06 * (2. * phase).sin());
-    let scale = (w * 0.47).min((top - 20.).max(130.) * 0.94) * (0.72 + 0.28 * near);
+    // Keep the fins full size when the letter overlaps the swim path.
+    let scale = (w * 0.47).min(h * 0.415) * (0.72 + 0.28 * near);
     let span = (0.49 * w - 0.47 * scale).max(0.);
     let floor = h * mix(0.53, 0.87, near);
-    let y = top * (0.45 + 0.13 * height) + s * s * (h * 0.17).min(0.15 * w);
+    let y = top * (0.54 + 0.12 * height) + s * s * (h * 0.17).min(0.15 * w);
     let mut pose = Swim {
         x: w * 0.5 + span * s,
         y,
@@ -511,12 +512,13 @@ pub(super) fn arrange(
     let opened = beat(q, paper::RELEASE, paper::SQUARE);
     let rim = (h - pocket - 12.).max(card + 24.);
     let envelope_y = mix(h * 0.57, rim + pocket / 2., release);
+    let water = Water::new((w, h), panel, card);
     let card_y = mix(
         mix(h * 0.57, rim - card / 2. - 8., release),
-        h * 0.66,
+        water.card_y(),
         opened,
     );
-    let (swim, food) = feeding.sample(Water::new((w, h), panel, card), seconds - SWIMMING);
+    let (swim, food) = feeding.sample(water, seconds - SWIMMING);
     let mut faces = if q < paper::SQUARE {
         paper::envelope(q, pocket / diagonal)
     } else {
@@ -534,7 +536,7 @@ pub(super) fn arrange(
     );
     let cam = View {
         x: swim.x,
-        y: mix(envelope_y, mix(h * 0.316, swim.y, finish), opened),
+        y: mix(envelope_y, mix(h * 0.25, swim.y, finish), opened),
         center: 0.5 * beat(p, 0.22, 0.43) - 0.207 * beat(p, 0.435, 0.54) - (0.293 - NOSE) * spread,
         scale: mix(diagonal / 2., mix(size, swim.scale, finish), opened),
         angle: FRAC_PI_2 * beat(p, 0.54, 0.86),
@@ -616,6 +618,7 @@ mod tests {
     fn fold_gives_way_to_a_loop_behind_the_written_card() {
         let pose = |t| arrange(&Feeding::default(), t, (1280., 732.), 549., 284., false);
         let flat = pose(UNWRAP);
+        assert_eq!(flat.card_y, 732. / 2.);
         assert!(flat.front.is_empty());
         assert_eq!(flat.ink, 1.);
         assert_eq!(flat.shadow_opacity, 0.);

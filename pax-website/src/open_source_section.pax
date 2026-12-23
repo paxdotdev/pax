@@ -56,7 +56,7 @@ if self.study {
         </Mask>
         if self.study {
             // Keep moving paper and the shadow's unscaled bounds out of page layout.
-            <Frame width=100% height=100% layout_role=LayoutRole::Breakout _clip_content={self.sheet.swimming}>
+            <Frame width=100% height=100% layout_role=LayoutRole::Breakout _clip_content={self.playing}>
                 // The same qualified click handles mouse and touch, leaving drags to the scroller.
                 if self.sheet.swimming {
                     <Rectangle width=100% height=100% fill=TRANSPARENT @click=self.feed/>

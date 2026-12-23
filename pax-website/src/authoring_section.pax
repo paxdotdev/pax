@@ -84,7 +84,8 @@
             <Frame anchor=0px width=100% height={(self.panel_height)px}>
                 <LightFrame width={self.compact ? 100% : 50%} height=100%>
                     <AmbientLight intensity=0.72 color=WHITE/>
-                    <LightSource x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
+                    <LightSource enabled={self.offset + @viewport.height > 0 && self.offset < self.sheet_height}
+                        x=20% y=18% width=1px height=1px z=230px radius=1150px intensity=5 color=rgb(255,244,228)/>
                     if self.animate && self.pose.entrance > 0 {
                         <Demolition width=100% height=100% count={self.cube_count} dark_mode={!self.light_mode}
                             sheet_color={SiteTheme::ink(self.light_mode)}

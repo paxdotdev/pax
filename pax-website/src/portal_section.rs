@@ -60,6 +60,7 @@ pub struct PortalSection {
     pub button_ready: Property<bool>,
     pub selecting_wall: Property<bool>,
     pub glass: Property<f64>,
+    pub wall_visible: Property<bool>,
     pub colors: Property<Vec<Color>>,
     pub lights: Property<Vec<RoamingLight>>,
     pub selecting_title: Property<bool>,
@@ -110,6 +111,11 @@ impl PortalSection {
 
     pub fn visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
         self.visible = event.current.is_in_viewport();
+    }
+
+    // The glass extends beyond the text that controls the animation clock.
+    pub fn wall_visibility(&mut self, _: &NodeContext, event: Event<ViewportProximityChange>) {
+        self.wall_visible.set_if_neq(event.current.is_in_viewport());
     }
 
     fn layout(&self, width: f64, at_button: bool, engage: f64) {

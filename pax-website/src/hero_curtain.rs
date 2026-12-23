@@ -11,6 +11,7 @@ pub struct HeroCurtain {
     pub brightness: Property<f64>,
     pub phase: Property<f64>,
     pub visible: Property<bool>,
+    pub in_view: Property<bool>,
     pub last_ms: Property<f64>,
 }
 
@@ -21,6 +22,9 @@ impl HeroCurtain {
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         let sample = event.current;
+        // Light the hem even below the animation threshold, but release
+        // its direct-light slot when the entire curtain is offscreen.
+        self.in_view.set_if_neq(sample.is_in_viewport());
         let visible = sample.viewport_intersection.map_or(0., |r| r.height());
         let available = sample.bounds.height().min(ctx.viewport.get().height);
         // Hold the cloth when only the faded hem remains behind the nav.

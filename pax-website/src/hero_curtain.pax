@@ -7,7 +7,7 @@
             <Rectangle class="cloth_body"/>
         </Sateen>
         // Broad studio light for the cloth; the glass rims focus their own glints.
-        <LightSource shape=LightShape::Strip x={(100 * self.light_x / 920.72)%} y={(100 * self.light_y / 463.95)%}
+        <LightSource enabled={self.in_view} shape=LightShape::Strip x={(100 * self.light_x / 920.72)%} y={(100 * self.light_y / 463.95)%}
             anchor=50% width=900px height=1px rotate=-68deg z=340px intensity={self.brightness}
             radius=2300px color=rgb(244, 239, 235)/>
     } else {

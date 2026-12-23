@@ -37,10 +37,14 @@ impl Water {
         Self {
             w,
             h,
-            top: h * 0.66 - card / 2.,
-            bottom: h * 0.66 + card / 2.,
+            top: (h - card) / 2.,
+            bottom: (h + card) / 2.,
             half: panel * 0.455,
         }
+    }
+
+    pub(super) fn card_y(self) -> f64 {
+        (self.top + self.bottom) / 2.
     }
 
     fn over_letter(self, x: f64) -> bool {
@@ -222,11 +226,14 @@ mod tests {
     fn drops_wait_for_swimming_and_leave_the_card_alone() {
         let mut food = Feeding::default();
         food.add(SWIMMING - 0.01, water(), (0.1, 0.25));
-        food.add(SWIMMING, water(), (0.5, 0.66));
+        food.add(SWIMMING, water(), (0.5, 0.32));
+        food.add(SWIMMING, water(), (0.5, 0.68));
         assert!(food.dashes.is_empty());
-        food.add(SWIMMING, water(), (0.5, 0.44));
+        food.add(SWIMMING, water(), (0.5, 0.28));
         let dash = food.dashes[0];
         assert!(dash.target(water(), 2.).1 < water().top);
+        food.add(SWIMMING, water(), (0.5, 0.72));
+        assert!(food.dashes[1].target(water(), 2.).1 > water().bottom);
     }
 
     #[test]
