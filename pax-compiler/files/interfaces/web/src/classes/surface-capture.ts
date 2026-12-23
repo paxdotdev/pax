@@ -125,7 +125,7 @@ export class SurfaceCapture {
         this.observations.push({at,event:'planned-coverage',...observation});
     }
     tile(event: string, tile: {id: string; generation: string; content: string}, frame?: number,
-        method?: 'clear' | 'gpu-copy' | 'canvas-2d' | 'bitmap') {
+        method?: 'clear' | 'gpu-copy' | 'canvas-2d' | 'deferred-2d' | 'bitmap') {
         if (!this.active) return;
         if (event === 'tile-submitted') this.submissionIds.set(tile, ++this.nextSubmission);
         // A submission made before recording can publish inside this window.

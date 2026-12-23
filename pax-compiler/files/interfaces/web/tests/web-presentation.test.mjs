@@ -8,6 +8,8 @@ const {SurfaceCapture} = surfaceRequire('./surface-capture');
 const source = buildSync({entryPoints: [new URL('../src/classes/web-presentation.ts', import.meta.url).pathname],
     bundle: true, format: 'cjs', write: false}).outputFiles[0].text;
 
+class TestGPUCanvasContext {}
+
 function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument, retireBitmapSources = false,
     reuseSources = false) {
     const log = [];
@@ -75,7 +77,8 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     }
     const module = {exports: {}};
     vm.runInNewContext(source,
-        {module, exports: module.exports, HTMLCanvasElement: Canvas, createImageBitmap: source => source.snapshot,
+        {module, exports: module.exports, URLSearchParams, GPUCanvasContext: TestGPUCanvasContext,
+            HTMLCanvasElement: Canvas, createImageBitmap: source => source.snapshot,
             console: {warn: error => warnings.push(String(error))}});
     const state = {coverage: 'A', required: new Set(['tile']), complete: 0n, fence: 1n, resident: true};
     const chassis = {
@@ -98,8 +101,8 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     log.length = 0;
     const canvas = new Canvas();
     canvas.dataset.paxBitmapFront = root.presentation;
-    const submit = (detail, paxTransparentClear = false) =>
-        listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear});
+    const submit = (detail, paxTransparentClear = false, paxReadDeadline) =>
+        listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear, paxReadDeadline});
     return {canvas, submit, owner, chassis, state, log, applied, warnings,
         lose: target => listeners.get('contextlost')?.({target})};
 }
@@ -262,6 +265,109 @@ test('a detached canvas captures the submitted pixels and waits for the matching
     owner.dispose();
     assert.equal(targets[1].removed, true);
     assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
+});
+
+function pendingCanvas(search = '?pax_defer_tile_snapshots=1') {
+    const reads = [], work = [];
+    let fail = false;
+    const doc = {defaultView: {location: {search}, navigator: {userAgent: ''}}, createElement() {
+        const target = {dataset: {}, style: {}, remove() {}, getContext: () => fail ? null : {
+            drawImage(src) { reads.push([src.ink, target.width, target.height]); },
+        }};
+        return target;
+    }};
+    const h = harness(undefined, undefined, true, {requiredPageTileOwner() {}, publishInitialText() {}},
+        doc, false, true);
+    const queue = {onSubmittedWorkDone() {
+        return new Promise((resolve, reject) => work.push({resolve, reject}));
+    }};
+    const context = Object.assign(new TestGPUCanvasContext(), {
+        getConfiguration: () => ({device: {queue}}), unconfigure() { reads.push('release'); },
+    });
+    const source = {width: 80, height: 40, ink: 'first', getContext: () => context};
+    return {...h, source, context, work, reads, failCopy: () => { fail = true; }};
+}
+
+test('an iPhone deferred copy belongs to its exact buffer until completion or the next write', async () => {
+    for (const first of ['queue', 'resize', 'release']) {
+        const {owner, canvas, state, submit, work, reads, source, log} = pendingCanvas();
+        assert.equal(canvas.dataset.paxBitmapFront, 'defer');
+        const deadline = new AbortController();
+        submit(source, false, deadline.signal);
+        owner.receive([{TextUpdate: {id: 7}}]);
+        assert.ok(owner.settled());
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(reads, []);
+        if (first === 'queue') {
+            work[0].resolve();
+            await Promise.resolve();
+        } else {
+            deadline.abort();
+        }
+        assert.deepEqual(reads, [['first', 80, 40]]);
+        source.ink = 'next';
+        source.width = 120;
+        if (first === 'release') {
+            canvas.release();
+            assert.equal(canvas.paxReusableSource, source);
+        }
+        deadline.abort();
+        if (first !== 'queue') work[0].reject(new Error('old queue'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(reads.length, first === 'release' ? 2 : 1);
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(log, []);
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.equal(canvas.front.width, 80);
+        assert.deepEqual(log, ['TextUpdate', 'input']);
+        owner.dispose();
+    }
+});
+
+test('a discarded deferred copy never reads a later assignment or a transparent clear', async () => {
+    for (const finish of ['clear', 'dispose']) {
+        const {owner, canvas, submit, source, work, reads} = pendingCanvas();
+        const deadline = new AbortController();
+        submit(source, false, deadline.signal);
+        if (finish === 'clear') submit(source, true);
+        else owner.dispose();
+        work[0].resolve();
+        deadline.abort();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(reads, []);
+        assert.equal(canvas.front, undefined);
+        if (finish === 'clear') owner.dispose();
+    }
+});
+
+test('deferred fallback requests a bitmap before reuse and never recycles that source', async () => {
+    const {canvas, owner, submit, source, reads, work, failCopy} = pendingCanvas();
+    const deadline = new AbortController();
+    Object.defineProperty(source, 'snapshot', {get() { reads.push(source.ink); return Promise.resolve(null); }});
+    submit(source, false, deadline.signal);
+    failCopy();
+    deadline.abort();
+    source.ink = 'other';
+    canvas.release();
+    work[0].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads, ['first']);
+    assert.equal(canvas.paxReusableSource, undefined);
+    owner.dispose();
+});
+
+test('default iPhone, older renderer, or missing queue support preserves the synchronous copy', () => {
+    for (const mode of ['default', 'no signal', 'no configuration', 'unavailable']) {
+        const {canvas, owner, context, source, submit, reads, work} = pendingCanvas(mode === 'default' ? '' : undefined);
+        if (mode === 'default') assert.equal(canvas.dataset.paxBitmapFront, 'recycle');
+        if (mode === 'no configuration') delete context.getConfiguration;
+        if (mode === 'unavailable') context.getConfiguration = () => { throw Error('unsupported'); };
+        submit(source, false, mode === 'default' || mode === 'no signal' ? undefined : new AbortController().signal);
+        assert.deepEqual(reads, [['first', 80, 40]]);
+        assert.equal(work.length, 0);
+        owner.dispose();
+    }
 });
 
 test('a lost 2D copy keeps the old front until the current lease recovers', async () => {

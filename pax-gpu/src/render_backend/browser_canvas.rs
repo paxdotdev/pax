@@ -4,7 +4,7 @@
 use web_sys::HtmlCanvasElement;
 
 // A pooled DOM slot can hold one unconfigured source between leases.
-// web-presentation.ts returns submitted sources only after synchronous copies.
+// web-presentation.ts returns submitted sources only after the last read.
 #[cfg(target_arch = "wasm32")]
 const REUSABLE_SOURCE: &str = "paxReusableSource";
 
@@ -19,6 +19,37 @@ fn take_source(canvas: &HtmlCanvasElement) -> Option<web_sys::OffscreenCanvas> {
     source.dyn_into().ok()
 }
 
+// A read can wait for the GPU only while this submission still owns the
+// drawing buffer. Abort listeners run synchronously, including on drop.
+#[cfg(target_arch = "wasm32")]
+#[derive(Default)]
+pub(super) struct SnapshotDeadline(Option<web_sys::AbortController>);
+
+#[cfg(target_arch = "wasm32")]
+impl SnapshotDeadline {
+    pub fn finish(&mut self) {
+        if let Some(controller) = self.0.take() {
+            controller.abort();
+        }
+    }
+
+    fn offer(&mut self, event: &web_sys::CustomEvent) {
+        debug_assert!(self.0.is_none());
+        if let Ok(controller) = web_sys::AbortController::new() {
+            let signal = controller.signal();
+            self.0 = Some(controller);
+            let _ = js_sys::Reflect::set(event, &"paxReadDeadline".into(), &signal);
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Drop for SnapshotDeadline {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 pub(super) struct BrowserCanvasLease {
     pub canvas: HtmlCanvasElement,
@@ -26,6 +57,7 @@ pub(super) struct BrowserCanvasLease {
     private: Option<web_sys::OffscreenCanvas>,
     configured: bool,
     recycle: bool,
+    defer_snapshot: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -37,7 +69,8 @@ impl BrowserCanvasLease {
     ) -> Result<Self, anyhow::Error> {
         let owners = owner_count(&canvas);
         let front = canvas.get_attribute("data-pax-bitmap-front");
-        let recycle = front.as_deref() == Some("recycle");
+        let defer_snapshot = front.as_deref() == Some("defer");
+        let recycle = defer_snapshot || front.as_deref() == Some("recycle");
         let private = if front.is_some() {
             let output = canvas
                 .get_context("bitmaprenderer")
@@ -75,6 +108,7 @@ impl BrowserCanvasLease {
             private,
             configured: false,
             recycle,
+            defer_snapshot,
         })
     }
 
@@ -111,7 +145,7 @@ impl BrowserCanvasLease {
         }
     }
 
-    pub fn present(&mut self, transparent_clear: bool) {
+    pub fn present(&mut self, transparent_clear: bool, deadline: &mut SnapshotDeadline) {
         if let Some(private) = &self.private {
             if !self.presentation.handoff(
                 &self.canvas.id(),
@@ -121,8 +155,7 @@ impl BrowserCanvasLease {
             ) {
                 return;
             }
-            // The owning web host starts its snapshot during dispatch, before
-            // another submission or resize can change this drawing buffer.
+            // Without an explicit deadline the host must start its copy during dispatch.
             let options = web_sys::CustomEventInit::new();
             options.set_detail(private);
             options.set_bubbles(true);
@@ -132,6 +165,8 @@ impl BrowserCanvasLease {
             if transparent_clear {
                 // Older hosts can still snapshot the real drawing buffer in detail.
                 let _ = js_sys::Reflect::set(&event, &"paxTransparentClear".into(), &true.into());
+            } else if self.defer_snapshot {
+                deadline.offer(&event);
             }
             self.canvas
                 .dispatch_event(&event)

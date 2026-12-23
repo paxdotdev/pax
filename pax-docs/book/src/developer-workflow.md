@@ -221,6 +221,15 @@ submission in the `submissions` of a `publication` event with phase `sealed`
 or `retained-submit`. Compare its tile ID with the batch's `required` IDs.
 An already displayed tile can be required without a new submission.
 
+On iPhone Safari with WebGPU, add `pax_defer_tile_snapshots=1` to the URL
+to test deferred 2D copies. The default is to copy during submission.
+With the experiment enabled, `method: deferred-2d` means the presenter
+scheduled a read after GPU work completes. If the renderer needs the
+buffer sooner, it forces the read before reuse, resize or release. Older
+renderers and browsers without the required queue access still copy
+immediately. Compare the time to `tile-snapshot-ready` and publication
+as well as the request time. A short request can still deliver late.
+
 Follow the `batch` number through `waiting-fence`, `waiting-snapshot`,
 `coverage-changed` or `lost-snapshot` to see what held up publication.
 A probe can report changed coverage without discarding the batch.

@@ -144,8 +144,8 @@ function trackBitmapSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, s
     snapshot.then(finish, finish);
 }
 
-// On Safari a synchronous 2D copy no longer needs its source. Leave the
-// lifetime of any source used for a fallback bitmap to the browser.
+// Safari finishes every 2D read before the lease releases its source.
+// Leave the lifetime of any fallback bitmap source to the browser.
 const privateSources = new WeakMap<OffscreenCanvas, 'detached' | 'async'>();
 
 function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, detached: boolean) {
@@ -160,7 +160,7 @@ function trackCanvasSource(canvas: HTMLCanvasElement, source: OffscreenCanvas, d
             || privateSources.get(source) !== 'detached') return;
         if (!releaseDrawingBuffer(source)) return;
         privateSources.delete(source);
-        if (canvas.dataset.paxBitmapFront === 'recycle') {
+        if (canvas.dataset.paxBitmapFront === 'recycle' || canvas.dataset.paxBitmapFront === 'defer') {
             // BrowserCanvasLease takes this once, before configuring the next
             // surface. Only the unconfigured source follows the pooled slot.
             (canvas as HTMLCanvasElement & {paxReusableSource?: OffscreenCanvas}).paxReusableSource = source;
@@ -191,6 +191,46 @@ function canvasSnapshot(doc: Document, source: OffscreenCanvas): Promise<CanvasI
         // This source may still support the browser's bitmap snapshot.
     }
     close();
+}
+
+// The renderer ends the read window synchronously before its next write,
+// resize or release. A queue callback alone cannot protect a reused source.
+function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal) {
+    if (deadline.aborted) return Promise.reject(new Error('Submitted canvas already reused'));
+    let done: Promise<void>;
+    try {
+        const context = source.getContext('webgpu');
+        if (typeof GPUCanvasContext === 'undefined' || !(context instanceof GPUCanvasContext)) return;
+        const queue = context.getConfiguration?.()?.device.queue;
+        if (!queue?.onSubmittedWorkDone) return;
+        done = queue.onSubmittedWorkDone();
+    } catch {
+        // Use the immediate copy if the browser cannot provide a completion.
+        return;
+    }
+    return new Promise<TileImage | null>((resolve, reject) => {
+        let pending = true;
+        const read = () => {
+            if (!pending) return;
+            pending = false;
+            deadline.removeEventListener('abort', read);
+            if (tile.discarded) { resolve(null); return; }
+            try {
+                const copy = canvasSnapshot(doc, source);
+                if (!copy) trackCanvasSource(tile.canvas, source, false);
+                resolve(copy ?? createImageBitmap(source));
+            } catch (error) {
+                reject(error);
+            }
+        };
+        deadline.addEventListener('abort', read, {once: true});
+        done.then(read, error => {
+            if (!pending) return;
+            pending = false;
+            deadline.removeEventListener('abort', read);
+            reject(error);
+        });
+    });
 }
 
 // A 2D front cannot accept a bitmaprenderer context. Stage the fallback
@@ -481,7 +521,9 @@ export class WebPresentation {
         this.pageFills = this.canvasSnapshots && chassis.supports_early_first_publication?.() === true;
         this.retireBitmapSources = chassis.retire_bitmap_sources?.() === true;
         const recycle = this.canvasSnapshots && chassis.reuse_canvas_sources?.();
-        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : recycle ? 'recycle' : '');
+        const defer = recycle && this.pageFills
+            && new URLSearchParams(root.ownerDocument.defaultView?.location?.search).get('pax_defer_tile_snapshots') === '1';
+        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : defer ? 'defer' : recycle ? 'recycle' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         // Context loss does not bubble. Detached snapshots are checked before publication.
         if (this.canvasSnapshots) root.addEventListener('contextlost', this.snapshotLost, true);
@@ -526,10 +568,9 @@ export class WebPresentation {
         if (previous) discard(previous);
         batch.tiles.set(canvas, tile);
         this.observeTile?.('tile-submitted', tile);
-        // Snapshot the submitted source now. Transferring the WebGPU swap chain
-        // synchronously can return the preceding tile on WebKit, even when
-        // display waits for the queue. A snapshot belongs to this submission
-        // even if the renderer reuses its private canvas before delivery.
+        // A synchronous WebGPU swap chain transfer can return the preceding
+        // tile on WebKit, even when display waits for the queue. Take a
+        // snapshot while this submission still owns the drawing buffer.
         const fail = (cause: unknown) => {
             if (tile.discarded) return;
             tile.image?.close();
@@ -539,17 +580,22 @@ export class WebPresentation {
             if (current(tile)) console.warn(tile.error);
         };
         try {
-            const submission = event as CustomEvent<OffscreenCanvas> & {paxTransparentClear?: boolean};
+            const submission = event as CustomEvent<OffscreenCanvas> & {
+                paxTransparentClear?: boolean;
+                paxReadDeadline?: AbortSignal;
+            };
             const clear = submission.paxTransparentClear === true;
             const copy = clear ? undefined : this.capture?.capture(submission.detail);
             tile.gpuCopy = copy !== undefined;
-            const detached = this.canvasSnapshots && !clear && !copy
-                ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined;
+            const useCanvas = this.canvasSnapshots && !clear && !copy;
+            const deferred = useCanvas && submission.paxReadDeadline
+                ? deferredSnapshot(this.root.ownerDocument, submission.detail, tile, submission.paxReadDeadline) : undefined;
+            const detached = deferred ?? (useCanvas ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined);
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);
             // A canvas copy can spend most of the host turn before the promise exists.
             this.native?.publicationCapture?.tile('tile-snapshot-requested', tile, undefined,
-                clear ? 'clear' : copy ? 'gpu-copy' : detached ? 'canvas-2d' : 'bitmap');
+                clear ? 'clear' : copy ? 'gpu-copy' : deferred ? 'deferred-2d' : detached ? 'canvas-2d' : 'bitmap');
             if (this.retireBitmapSources) trackBitmapSource(canvas, submission.detail, clear ? undefined : snapshot);
             snapshot.then(image => {
                 if (tile.discarded) { image?.close(); return; }

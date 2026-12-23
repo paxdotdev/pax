@@ -1071,7 +1071,10 @@ pub struct RenderBackend<'w> {
     pending_capture_ids: Vec<u32>,
     completed_captures: Arc<Mutex<HashMap<u32, CapturedFrame>>>,
     memory_diagnostics: Option<MemoryDiagnostics>,
-    // Drop the surface after its commands/frames, and the canvas lease last.
+    // Flush any last browser read before the surface drops. The canvas
+    // lease must outlive the surface so its source cannot be recycled yet.
+    #[cfg(target_arch = "wasm32")]
+    snapshot_deadline: browser_canvas::SnapshotDeadline,
     target: RenderTarget<'w>,
     #[cfg(target_arch = "wasm32")]
     browser_canvas: Option<browser_canvas::BrowserCanvasLease>,
@@ -2038,6 +2041,8 @@ impl<'w> RenderBackend<'w> {
             source_domain_entries: 0,
             target,
             #[cfg(target_arch = "wasm32")]
+            snapshot_deadline: Default::default(),
+            #[cfg(target_arch = "wasm32")]
             browser_canvas: None,
             #[cfg(target_arch = "wasm32")]
             image_trace_pending: false,
@@ -2388,6 +2393,7 @@ impl<'w> RenderBackend<'w> {
         self.surface_config.height = height;
         #[cfg(target_arch = "wasm32")]
         if let Some(canvas) = self.browser_canvas.as_ref() {
+            self.snapshot_deadline.finish();
             canvas.resize(width, height);
         }
         self.stencil_renderer.resize(&self.device, width, height);
@@ -4097,6 +4103,8 @@ impl<'w> RenderBackend<'w> {
         if self.active_frame.is_none() {
             let (texture, surface) = match &self.target {
                 RenderTarget::Surface(target) => {
+                    #[cfg(target_arch = "wasm32")]
+                    self.snapshot_deadline.finish();
                     let surface = target.get_current_texture().unwrap();
                     (surface.texture.clone(), Some(surface))
                 }
@@ -4382,7 +4390,10 @@ impl<'w> RenderBackend<'w> {
                 surface.present();
                 #[cfg(target_arch = "wasm32")]
                 if let Some(lease) = &mut self.browser_canvas {
-                    lease.present(screen_surface.transparent_clear.get());
+                    lease.present(
+                        screen_surface.transparent_clear.get(),
+                        &mut self.snapshot_deadline,
+                    );
                     record_browser_surface_event(&lease.canvas, "first-submit");
                     if std::mem::take(&mut self.image_trace_pending) {
                         record_browser_surface_event(&lease.canvas, "image-content-submit");
