@@ -17,6 +17,7 @@ mod network;
 mod portal;
 mod svg_import;
 mod telemetry;
+mod web;
 
 use color_eyre::eyre::eyre;
 use color_eyre::eyre::Report;
@@ -72,6 +73,12 @@ fn main() -> Result<(), Report> {
     let background = matches
         .subcommand_matches("run")
         .is_some_and(|args| args.is_present("background"));
+    // CI must never see an interrupted verification or packaging as success.
+    let fail_on_interrupt = background
+        || matches.subcommand_matches("web").is_some()
+        || matches
+            .subcommand_matches("build")
+            .is_some_and(|args| args.is_present("precompress"));
     let cloned_version_info = Arc::clone(&new_version_info);
     let cloned_process_child_ids = Arc::clone(&process_child_ids);
     ctrlc::set_handler(move || {
@@ -81,7 +88,7 @@ fn main() -> Result<(), Report> {
             Arc::clone(&cloned_process_child_ids),
             is_libdev_mode,
         );
-        process::exit(if background { 130 } else { 0 });
+        process::exit(if fail_on_interrupt { 130 } else { 0 });
     })
     .expect("ctrl-c hook should have been set up successfully");
 
@@ -234,6 +241,9 @@ fn cli() -> App<'static, 'static> {
                 .arg( ARG_RELEASE.clone() )
                 .arg(optimized_dev.clone().conflicts_with("profiling"))
                 .arg( ARG_PROFILING.clone() )
+                .arg(Arg::with_name("precompress").long("precompress")
+                    .requires("release").conflicts_with_all(&["profiling", "optimized-dev"])
+                    .help("Write .wasm.gz and .wasm.br alongside the original Web release modules. Serve them with HTTP content negotiation."))
         )
         .subcommand(
             App::new("clean")
@@ -341,6 +351,7 @@ fn cli() -> App<'static, 'static> {
             .about("Resolve and verify native desktop font assets")
             .arg(Arg::with_name("path").long("path").takes_value(true).default_value("."))
             .arg(Arg::with_name("refresh").long("refresh").help("Resolve source URLs again and update pax-fonts.lock")))
+        .subcommand(web::command())
         .subcommand(docs::command())
         .subcommand(dev::command())
         .subcommand(svg_import::command())
@@ -500,11 +511,16 @@ fn perform_nominal_action(
                 ))
             }
         }
+        ("web", Some(args)) => web::handle(args),
         ("build", Some(args)) => {
             let target = args.value_of("target").unwrap().to_lowercase();
             let path = args.value_of("path").unwrap().to_string(); //default value "."
             let verbose = args.is_present("verbose");
             let is_libdev_mode = resolve_libdev_mode(args, Path::new(&path))?;
+            let precompress = args.is_present("precompress");
+            if precompress && target != "web" {
+                return Err(eyre!("--precompress requires a Web release build"));
+            }
             let profile_wasm_size = args.is_present("profiling");
             let is_release = args.is_present("release") || profile_wasm_size;
             let ios_device = args.value_of("ios-device").map(str::to_string);
@@ -516,7 +532,7 @@ fn perform_nominal_action(
                 ));
             }
 
-            let _ = pax_compiler::perform_build(&RunContext {
+            let ctx = RunContext {
                 template_inputs: None,
                 host_app: None,
                 host_session: None,
@@ -535,8 +551,12 @@ fn perform_nominal_action(
                 ios_device,
                 ios_development_team,
                 lifecycle_observer: None,
-            })?;
-
+            };
+            if precompress {
+                pax_compiler::perform_build_with_web_output(&ctx, web::precompress)?;
+            } else {
+                pax_compiler::perform_build(&ctx)?;
+            }
             Ok(())
         }
         ("clean", Some(args)) => {

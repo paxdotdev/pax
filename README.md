@@ -54,8 +54,9 @@ pax-cli run --target ios    # macOS, Xcode and an iOS simulator
 
 On macOS, `cargo run` runs the native app directly without a development server.
 `cargo build` compiles without launching. Use `pax-cli build --release --target web`
-to package production web output without designtime. Full macOS/iOS App Store
-delivery is not yet qualified.
+to package production web output without designtime. For smaller Wasm downloads,
+see [precompressing and verifying WebAssembly](pax-docs/book/src/targets-build-deploy.md#precompress-and-verify-webassembly).
+Full macOS/iOS App Store delivery is not yet qualified.
 From this repository, `cargo run -p increment` or `cargo run --example increment`
 runs the native macOS example; `-p` selects the narrower dependency graph.
 Use `pax-cli run --path examples/fixtures/increment --target web` for browser development.

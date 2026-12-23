@@ -678,6 +678,8 @@ include `-Ctarget-feature=+simd128` to retain that acceleration. Explicit
 Debug and `--optimized-dev` builds skip bundle-size reporting. Use `--release`
 for shipping measurements, or `--profiling` for an optimized Wasm build with
 names retained for size analysis. The gzip estimates do not change served files.
+For Web releases, use [`--precompress` and `pax-cli web verify`](targets-build-deploy.md#precompress-and-verify-webassembly)
+to prepare compressed Wasm and check the bytes a host serves.
 
 ## Read docs and example source locally
 

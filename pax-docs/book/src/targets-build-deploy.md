@@ -682,7 +682,7 @@ fails. Default CLI builds also require WebAssembly SIMD; see
 Serve Wasm as `application/wasm` for
 [streaming compilation](https://developer.mozilla.org/en-US/docs/WebAssembly/Reference/JavaScript_interface/instantiateStreaming_static),
 and use appropriate JavaScript/CSS content types. Configure transfer compression
-on the host; the CLI's gzip-size report does not enable it.
+on the host. The CLI’s gzip estimate alone leaves the files unchanged.
 
 Main output filenames are stable across builds. `Cache-Control: no-cache`
 allows storage with revalidation and is a conservative starting policy.
@@ -690,6 +690,67 @@ Reserve long-lived `immutable` caching for versioned or content-addressed URLs;
 see [HTTP caching](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/Caching).
 Deploy matching HTML, JavaScript, Wasm, and assets together, and test upgrades
 with an already-open app as well as a fresh load.
+
+### Precompress and verify WebAssembly
+
+For a host that serves precompressed files, use the following release build.
+
+```sh
+pax-cli build --target web --release --precompress
+```
+
+The CLI keeps `pax-cartridge_bg.wasm` and writes `pax-cartridge_bg.wasm.gz`
+and `pax-cartridge_bg.wasm.br` beside it. A [loading screen](components-composition.md#loading-context-components-experimental)
+adds the same two variants for `split_application.wasm`. The build checks
+that each variant decodes to its original and reports file sizes in bytes.
+The switch applies only to Web release builds. The CLI leaves other assets
+alone and fails if a generated name would overwrite a supplied file.
+
+Keep the original files. Browsers still request the `.wasm` URLs. A basic
+static server will serve the originals even if you upload the compressed
+files. If your host already compresses Wasm on demand, you can skip
+`--precompress` and verify the result with the same check below.
+
+For a local example with [Caddy](https://caddyserver.com/docs/caddyfile/directives/file_server),
+save this `Caddyfile` in the project root. Run `caddy run` there.
+
+```text
+http://127.0.0.1:8080 {
+    bind 127.0.0.1
+    root * .pax/build/release/web
+    file_server {
+        precompressed br gzip
+    }
+}
+```
+
+From another terminal in the project root, check the served release.
+
+```sh
+pax-cli web verify --dir .pax/build/release/web --base-url http://127.0.0.1:8080/ --require-br
+```
+
+For a deployed release, use the final HTTP or HTTPS **directory containing
+the modules**, including any version prefix. Use the matching local output.
+The check rejects redirects, URL credentials, query strings and fragments.
+It downloads each module five times at the same URL, requesting uncompressed
+bytes, gzip, Brotli or gzip, gzip with Brotli excluded, then uncompressed
+bytes again. Each decoded response must match the local file exactly.
+Budget for these downloads in CI. Each request has a 60-second timeout
+and a response body limit of twice the local size plus 64 KiB.
+
+A passing check requires HTTP 200, `Content-Type: application/wasm` and
+correct content negotiation. Keep cached representations separate. Vary on
+`Accept-Encoding` and send `Vary: Accept-Encoding` on all variants.
+Send `Content-Encoding: br` or `Content-Encoding: gzip` only for the
+matching compressed bytes. Check for an HTML fallback if the MIME type is
+wrong. Check the release prefix and caches if the decoded bytes differ.
+
+The command exits unsuccessfully if a required check fails. A working
+raw-only site fails the compression check. A gzip-only host can pass
+without `--require-br`. With it, the host must also serve Brotli when both
+codings are offered. Test page loading and interaction separately. The
+command checks the supplied URLs at one endpoint.
 
 <a id="experimental-windows-and-linux-desktop"></a>
 

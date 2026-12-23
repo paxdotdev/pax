@@ -232,12 +232,23 @@ pub(crate) struct PreparedCartridgeSources {
     pub userland_manifest: PaxManifest,
     pub assets_dirs: Vec<String>,
     pub project_metadata: PaxProjectMetadata,
+    has_web_loader: bool,
 }
 
 /// For the specified file path or current working directory, first compile Pax project,
 /// then run it with a patched build of the `chassis` appropriate for the specified platform
 /// See: pax-compiler-sequence-diagram.png
 pub fn perform_build(ctx: &RunContext) -> eyre::Result<(PaxManifest, Option<PathBuf>), Report> {
+    perform_build_with_web_output(ctx, |_, _| Ok(()))
+}
+
+// Internal CLI integration. Pass the selected UI library's loader decision
+// alongside the finished directory, without resolving Cargo metadata again.
+#[doc(hidden)]
+pub fn perform_build_with_web_output(
+    ctx: &RunContext,
+    package_web: fn(&Path, bool) -> eyre::Result<()>,
+) -> eyre::Result<(PaxManifest, Option<PathBuf>), Report> {
     if ctx.optimized_dev && (ctx.is_release || !ctx.target.supports_managed_preview()) {
         return Err(eyre!("Optimized development requires a supported development target for this workstation"));
     }
@@ -319,14 +330,16 @@ pub fn perform_build(ctx: &RunContext) -> eyre::Result<(PaxManifest, Option<Path
     let build_dir = if ctx.target == RunTarget::Web {
         // Wasm and its compiler-selected manifest were produced together during
         // preparation. Finish packaging without entering Cargo a second time.
-        Some(building::web::finish_web_project_with_cartridge(
+        let output = building::web::finish_web_project_with_cartridge(
             &effective_ctx,
             &prepared.pax_dir,
             prepared.assets_dirs,
             prepared.userland_manifest.clone(),
             prepared.project_metadata.manifest_dir(),
             &mut timings,
-        )?)
+        )?;
+        package_web(&output, prepared.has_web_loader)?;
+        Some(output)
     } else {
         build_project_with_cartridge(
             &prepared.pax_dir,
@@ -480,6 +493,7 @@ fn prepare_cartridge_sources_with_timings(
         fs::write(path, serde_json::to_vec(&fonts)?)?;
     }
 
+    let has_web_loader = loader_manifest.is_some();
     let mut merged_manifest = userland_manifest.clone();
     if let Some(loader) = loader_manifest {
         merged_manifest.assets_dirs.extend(loader.assets_dirs);
@@ -503,6 +517,7 @@ fn prepare_cartridge_sources_with_timings(
         userland_manifest,
         assets_dirs: merged_manifest.assets_dirs,
         project_metadata,
+        has_web_loader,
     })
 }
 

@@ -116,7 +116,7 @@ fn print_web_bundle_stats(build_dest: &std::path::Path, label: &str) {
         return;
     }
 
-    println!("{} 📦 Web bundle stats", *PAX_BADGE);
+    println!("{} 📦 Web bundle stats (gzip estimates only)", *PAX_BADGE);
     println!("{}    {}", *PAX_BADGE, label);
     let mut total_raw = 0u64;
     let mut total_gzip = 0u64;
@@ -624,7 +624,7 @@ fn copy_web_assets(
 }
 
 fn materialize_web_build_dir(
-    pax_dir: &PathBuf,
+    pax_dir: &Path,
     interface_path: &Path,
     build_mode_name: &str,
     target_str_lower: &str,
@@ -930,6 +930,41 @@ mod tests {
             snapshot
         )
         .is_err());
+    }
+
+    #[test]
+    fn release_rebuild_discards_previous_compression_and_split_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("interface/web");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("pax-cartridge_bg.wasm"), "first").unwrap();
+        fs::write(source.join("split_application.wasm"), "app").unwrap();
+        fs::write(source.join("__wasm_split.js"), "adapter").unwrap();
+        let build = || {
+            super::materialize_web_build_dir(
+                dir.path(),
+                &source,
+                "release",
+                "web",
+                &mut super::BuildTimings::start(),
+            )
+            .unwrap()
+        };
+        let dest = build();
+        for name in ["pax-cartridge_bg.wasm", "split_application.wasm"] {
+            for ext in ["gz", "br"] {
+                fs::write(dest.join(format!("{name}.{ext}")), "previous").unwrap();
+            }
+        }
+        assert_eq!(fs::read_dir(build()).unwrap().count(), 3);
+        fs::remove_file(source.join("split_application.wasm")).unwrap();
+        fs::remove_file(source.join("__wasm_split.js")).unwrap();
+        fs::write(source.join("pax-cartridge_bg.wasm"), "second").unwrap();
+        assert_eq!(fs::read_dir(build()).unwrap().count(), 1);
+        assert_eq!(
+            fs::read_to_string(dest.join("pax-cartridge_bg.wasm")).unwrap(),
+            "second"
+        );
     }
 
     #[test]

@@ -766,6 +766,9 @@ loader = true # false (the default), true, or "crate::BootScreen"
 loader initialized through `Default`; it needs no separate `runnable!`.
 Pax emits a bootstrap Wasm and `split_application.wasm`. Deploy both from the
 same build with their generated JavaScript and assets.
+[Web release precompression](targets-build-deploy.md#precompress-and-verify-webassembly)
+covers both modules. Keep their original URLs. Loading progress counts decoded
+application bytes even when the server sends compressed data.
 
 This experimental packaging uses the upstream Leptos/Yew splitter. Install
 `wasm_split_cli_support` 0.2.4 with its binary feature and a `wasm-bindgen-cli`
