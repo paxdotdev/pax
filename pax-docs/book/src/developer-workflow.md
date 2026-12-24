@@ -255,6 +255,11 @@ a matching read event. Compare the time to `tile-snapshot-ready` and
 publication as well as the request time. A short request can still
 deliver late.
 
+In either experiment, a deferred request can end without a read or a
+ready event. Check for tile retirement or a change to the canvas generation
+or content revision. The presenter skips the copy when that image can no
+longer be displayed.
+
 Follow the `batch` number through `waiting-fence`, `waiting-snapshot`,
 `coverage-changed` or `lost-snapshot` to see what held up publication.
 A probe can report changed coverage without discarding the batch.

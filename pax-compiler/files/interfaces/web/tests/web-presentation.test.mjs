@@ -671,6 +671,71 @@ test('a failed render flushes pending reads and a late fallback cannot recycle t
     assert.equal(work.length, 0);
 });
 
+test('an obsolete deferred read leaves its replacement and native prefix together', async () => {
+    for (const change of ['retire', 'generation', 'content']) for (const force of [true, false]) {
+        const {owner, canvas, submit, source, work, reads, state, log, frames} = pendingCanvas();
+        const deadline = new AbortController();
+        submit(source, false, deadline.signal);
+        owner.receive([{TextUpdate: {id: 7}}]);
+        assert.ok(owner.settled());
+
+        if (change === 'retire') {
+            canvas.id = '';
+            delete canvas.dataset.surfaceContentRevision;
+        } else if (change === 'generation') canvas.dataset.surfaceGeneration = '2';
+        else canvas.dataset.surfaceContentRevision = '2';
+        if (force) deadline.abort();
+        work[0].resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        deadline.abort();
+        assert.deepEqual(reads, []);
+        assert.deepEqual(frames, []);
+        if (change === 'retire') {
+            canvas.release();
+            assert.deepEqual(reads, ['release']);
+            assert.equal(canvas.paxReusableSource, source);
+            canvas.id = 'tile';
+            canvas.dataset.surfaceGeneration = '2';
+            canvas.dataset.surfaceContentRevision = '2';
+        }
+        state.complete = state.fence++;
+        assert.equal(owner.publish(), false);
+        assert.equal(canvas.front, undefined);
+        assert.deepEqual(log, []);
+
+        source.ink = 'next';
+        submit(source);
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(log, []);
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.deepEqual(reads.at(-1), ['next', 80, 40]);
+        assert.equal(canvas.front.width, 80);
+        assert.deepEqual(log, ['TextUpdate', 'input']);
+        owner.dispose();
+    }
+});
+
+test('a temporarily detached canvas can still owe its current image', async () => {
+    const {owner, canvas, submit, source, work, reads, state} = pendingCanvas();
+    const deadline = new AbortController();
+    submit(source, false, deadline.signal);
+    assert.ok(owner.settled());
+    canvas.isConnected = false;
+    deadline.abort();
+    work[0].resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(reads, [['first', 80, 40]]);
+    canvas.isConnected = true;
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(canvas.front.width, 80);
+    owner.dispose();
+});
+
+
 test('a discarded deferred copy never reads a later assignment or a transparent clear', async () => {
     for (const finish of ['clear', 'dispose']) {
         const {owner, canvas, submit, source, work, reads, frames} = pendingCanvas();

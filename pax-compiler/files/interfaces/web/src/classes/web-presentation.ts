@@ -66,11 +66,13 @@ function scrollObservationKey(patch: any): string | undefined {
         && patch.presented_bounds == null && patch.presented_clip_bounds == null) return 'offset/' + patch.id;
 }
 
+function sameRevision(tile: Tile) {
+    const data = tile.canvas.dataset;
+    return data.surfaceGeneration === tile.generation && data.surfaceContentRevision === tile.content;
+}
+
 function current(tile: Tile) {
-    const canvas = tile.canvas;
-    return canvas.isConnected && canvas.id === tile.id
-        && canvas.dataset.surfaceGeneration === tile.generation
-        && canvas.dataset.surfaceContentRevision === tile.content;
+    return tile.canvas.isConnected && tile.canvas.id === tile.id && sameRevision(tile);
 }
 
 function discard(tile: Tile) {
@@ -240,6 +242,10 @@ function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, de
             if (!pending) return;
             pending = false;
             deadline.removeEventListener('abort', read);
+            // Retirement removes the revision before the renderer releases
+            // its buffer. A replacement gets a new stamp even on the same
+            // canvas. Detachment alone can be temporary.
+            if (!tile.discarded && !sameRevision(tile)) discard(tile);
             if (tile.discarded) { resolve(null); return; }
             try {
                 // Forced and batched reads run within the render allowance.
