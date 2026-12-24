@@ -23,6 +23,8 @@ pub(crate) enum PlacementDependency {
     #[cfg(feature = "3d")]
     World(crate::SpatialGeometry),
     #[cfg(feature = "3d")]
+    Section(crate::SpatialGeometry),
+    #[cfg(feature = "3d")]
     Deferred((f64, f64)),
     #[cfg(not(feature = "3d"))]
     World(TransformAndBounds<NodeLocal, Window>),
@@ -51,6 +53,19 @@ impl ExpandedNode {
         &self,
         eligible: LocalProperty<bool>,
     ) -> LocalProperty<PlacementDependency> {
+        // Cross sections do not participate in the scene or input index.
+        // Their owner and generated bodies observe the world pose separately.
+        #[cfg(feature = "3d")]
+        if self.is_geometry_source() {
+            let section = self.local_spatial_geometry();
+            let deps = [section.untyped()];
+            return LocalProperty::computed_with_cutoff_and_name(
+                move || PlacementDependency::Section(section.get()),
+                &deps,
+                PartialEq::eq,
+                "extrusion section placement",
+            );
+        }
         let local = self.native_local_placement.clone();
         #[cfg(feature = "3d")]
         let world = self.presentation_geometry.clone();

@@ -628,7 +628,7 @@ impl InstanceNode for ExtruderInstance {
             &Rc::downgrade(node),
         );
         for root in node.attach_sidecar_children(roots, ctx, &node.parent_frame) {
-            root.mount_as_render_source(node, ctx);
+            root.mount_as_geometry_source(node, ctx);
             render_source::sync_layout(&root, ctx);
             let watcher = render_source::watch(node, &root, ctx, |n, ctx| {
                 ctx.mark_node_input_dirty(n.id.to_u32())

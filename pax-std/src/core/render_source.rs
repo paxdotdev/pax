@@ -37,12 +37,20 @@ pub(crate) fn watch(
 ) -> LocalProperty<()> {
     let mut deps = vec![
         source.children.untyped(),
-        source.presentation_transform_and_bounds.untyped(),
-        #[cfg(feature = "3d")]
-        source.presentation_geometry().untyped(),
         source.computed_opacity.untyped(),
         source.computed_opacity_scopes.untyped(),
     ];
+    #[cfg(feature = "3d")]
+    if source.is_geometry_source() {
+        // Each section contributes its own transform to the assembled mesh.
+        // Motion above the assembly only changes the pose of that mesh.
+        deps.push(source.local_spatial_geometry().untyped());
+    } else {
+        deps.push(source.presentation_transform_and_bounds.untyped());
+        deps.push(source.presentation_geometry().untyped());
+    }
+    #[cfg(not(feature = "3d"))]
+    deps.push(source.presentation_transform_and_bounds.untyped());
     deps.extend(
         borrow!(source.properties_scope)
             .values()

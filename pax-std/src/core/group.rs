@@ -5,7 +5,7 @@ use pax_engine::pax;
 use pax_message::{AnyCreatePatch, GlassSurfacePatch};
 use pax_runtime::api::{borrow, Layer};
 use pax_runtime::{
-    bind_content_autosize, BaseInstance, ExpandedNode, InstanceFlags, InstanceNode,
+    bind_primitive_content_autosize, BaseInstance, ExpandedNode, InstanceFlags, InstanceNode,
     InstantiationArgs, RuntimeContext,
 };
 use std::cell::{Cell, RefCell};
@@ -110,7 +110,6 @@ impl InstanceNode for GroupInstance {
         if expanded_node.content_measurement_bound.get() {
             return;
         }
-        let ctx = expanded_node.get_node_context(context);
         let (autosize, autosize_x, autosize_y) =
             expanded_node.with_properties_unwrapped(|group: &mut Group| {
                 (
@@ -119,9 +118,9 @@ impl InstanceNode for GroupInstance {
                     group.autosize_y.local(),
                 )
             });
-        bind_content_autosize(
+        bind_primitive_content_autosize(
             expanded_node,
-            &ctx,
+            context,
             "group autosize",
             autosize,
             autosize_x,

@@ -550,6 +550,43 @@ fn drawer_preview_keeps_its_padded_layout_width_during_motion() {
     assert_eq!(preview_width.get(), 176.);
 }
 
+#[test]
+fn primitive_autosize_binding_does_not_sample_world_pose() {
+    use pax_runtime::api::properties::PropertyReadScope;
+
+    let context = Rc::new(crate::test_support::runtime_context_with_target(
+        (320., 240.),
+        Platform::Web,
+        OS::Mac,
+    ));
+    let _graph = context.property_graph.enter();
+    let containers: Vec<Rc<dyn InstanceNode>> = vec![
+        GroupInstance::instantiate(args(Group::default(), child_common())),
+        FrameInstance::instantiate(args(Frame::default(), child_common())),
+    ];
+    let mut component = args(Group::default(), child_common());
+    component.component_template = Some(RefCell::new(containers.clone()));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(component), &context);
+    let children = root.children.get();
+    assert_eq!(children.len(), containers.len());
+    let sampled: Vec<_> = containers
+        .into_iter()
+        .zip(&children)
+        .map(|(instance, node)| {
+            assert!(!node.content_measurement_bound.get());
+            let pose = node.transform_and_bounds.untyped().get_id();
+            let scope = PropertyReadScope::enter(512);
+            instance.update(node, &context);
+            let reads = scope.finish().unwrap();
+            assert!(node.content_measurement_bound.get());
+            reads.iter().any(|property| property.get_id() == pose)
+        })
+        .collect();
+    context.drain_node_effects();
+    root.recurse_unmount(&context);
+    assert_eq!(sampled, [false, false]);
+}
+
 fn check_settings_discovery(build: impl Fn(Option<Rc<dyn InstanceNode>>) -> Rc<dyn InstanceNode>) {
     use crate::core::import_settings::{ImportSettings, ImportSettingsInstance};
     use pax_manifest::{LiteralBlockDefinition, SettingsBlockElement, Token, TypeId};
@@ -610,17 +647,50 @@ fn path_settings_discovery_follows_its_authored_children() {
 }
 
 #[test]
-fn native_media_do_not_trigger_settings_discovery() {
+fn native_leaves_do_not_trigger_settings_discovery() {
     check_settings_discovery(|import| {
         let mut group = args(Group::default(), child_common());
         let mut children: Vec<Rc<dyn InstanceNode>> = vec![
             NativeImageInstance::instantiate(args(NativeImage::default(), child_common())),
             NativeVideoInstance::instantiate(args(NativeVideo::default(), child_common())),
+            ButtonInstance::instantiate(args(Button::default(), child_common())),
         ];
         children.extend(import);
         group.children = Some(RefCell::new(children));
         GroupInstance::instantiate(group)
     });
+}
+
+#[test]
+fn blocker_settings_discovery_follows_its_authored_children() {
+    check_settings_discovery(|import| {
+        let mut blocker = args(EventBlocker::default(), child_common());
+        blocker.children = import.map(|child| RefCell::new(vec![child]));
+        EventBlockerInstance::instantiate(blocker)
+    });
+}
+
+#[test]
+fn mask_settings_discovery_covers_content_and_detached_source() {
+    for source in [false, true] {
+        check_settings_discovery(|import| {
+            let mut mask = args(Mask::default(), child_common());
+            let mut children = Vec::<Rc<dyn InstanceNode>>::new();
+            for is_source in [false, true] {
+                let mut group = args(Group::default(), child_common());
+                let mut content: Vec<Rc<dyn InstanceNode>> = vec![RectangleInstance::instantiate(
+                    args(Rectangle::default(), child_common()),
+                )];
+                if is_source == source {
+                    content.extend(import.clone());
+                }
+                group.children = Some(RefCell::new(content));
+                children.push(GroupInstance::instantiate(group));
+            }
+            mask.children = Some(RefCell::new(children));
+            MaskInstance::instantiate(mask)
+        });
+    }
 }
 
 #[cfg(feature = "shaders")]

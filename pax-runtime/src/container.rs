@@ -356,6 +356,27 @@ pub fn bind_content_autosize(
     autosize_x: LocalProperty<Option<bool>>,
     autosize_y: LocalProperty<Option<bool>>,
 ) {
+    bind_primitive_content_autosize(
+        node,
+        &ctx.runtime_context,
+        name,
+        autosize,
+        autosize_x,
+        autosize_y,
+    );
+}
+
+// Binding the axis switches needs only the runtime. A Group or Frame should
+// construct a NodeContext (including its current pose) only for measurement.
+#[doc(hidden)]
+pub fn bind_primitive_content_autosize(
+    node: &Rc<ExpandedNode>,
+    runtime: &Rc<crate::RuntimeContext>,
+    name: &'static str,
+    autosize: LocalProperty<bool>,
+    autosize_x: LocalProperty<Option<bool>>,
+    autosize_y: LocalProperty<Option<bool>>,
+) {
     if node.content_measurement_bound.replace(true) {
         return;
     }
@@ -371,7 +392,7 @@ pub fn bind_content_autosize(
         autosize_y.untyped(),
     ];
     let weak_node = Rc::downgrade(node);
-    let context = Rc::clone(&ctx.runtime_context);
+    let context = Rc::clone(runtime);
     let previous = std::cell::Cell::new(None);
     let mode = LocalProperty::computed_with_name(
         move || {
@@ -412,8 +433,7 @@ pub fn bind_content_autosize(
         &deps,
         "content autosize axes",
     );
-    ctx.runtime_context
-        .register_expanded_node_effect_property_named(node, &mode, "content autosize axes");
+    runtime.register_expanded_node_effect_property_named(node, &mode, "content autosize axes");
     node.subscriptions.borrow_mut().push(mode);
 }
 

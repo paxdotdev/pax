@@ -46,6 +46,15 @@ impl ParentBindingSources {
     }
 }
 
+// Detached inputs inherit their owner's coordinate space through Groups,
+// conditionals and repeats. A nested consumer starts its own source tree.
+#[derive(Clone, Copy)]
+struct RenderSourceOwner {
+    id: ExpandedNodeIdentifier,
+    #[cfg(feature = "3d")]
+    local_geometry: bool,
+}
+
 #[derive(PartialEq)]
 struct ChildStructure {
     binding_generation: u64,
@@ -371,9 +380,8 @@ pub struct ExpandedNode {
     /// logical mount lifetime; other sidecar consumers choose their own lifetime.
     pub sidecar_children: RefCell<Vec<Rc<ExpandedNode>>>,
 
-    /// Mask receiving this node's visual output, rather than the visible scene.
-    /// The identifier avoids keeping the owner alive through its descendants.
-    render_source_owner: Cell<Option<ExpandedNodeIdentifier>>,
+    // The identifier avoids keeping the owner alive through its descendants.
+    render_source_owner: Cell<Option<RenderSourceOwner>>,
 
     /// Each ExpandedNode has a unique "stamp" of computed properties
     pub properties: RefCell<Rc<RefCell<PaxAny>>>,
@@ -1008,7 +1016,7 @@ impl ExpandedNode {
         }
     }
 
-    /// Whether this live node supplies a mask rather than visible scene content.
+    /// Whether this node supplies a detached mask or an extrusion cross section.
     pub fn is_render_source(&self) -> bool {
         self.render_source_owner.get().is_some()
     }
@@ -1016,12 +1024,41 @@ impl ExpandedNode {
     /// Initialize a detached source using ordinary component lifetime machinery.
     /// Presentation and native-resource allocation remain disabled for this tree.
     pub fn mount_as_render_source(self: &Rc<Self>, owner: &Rc<Self>, context: &Rc<RuntimeContext>) {
+        self.mount_source(
+            RenderSourceOwner {
+                id: owner.id,
+                #[cfg(feature = "3d")]
+                local_geometry: false,
+            },
+            context,
+        );
+    }
+
+    // Extrusions read their cross sections in local coordinates. The generated
+    // bodies follow the owner's world pose independently of the source paths.
+    #[cfg(feature = "3d")]
+    #[doc(hidden)]
+    pub fn mount_as_geometry_source(
+        self: &Rc<Self>,
+        owner: &Rc<Self>,
+        context: &Rc<RuntimeContext>,
+    ) {
+        self.mount_source(
+            RenderSourceOwner {
+                id: owner.id,
+                local_geometry: true,
+            },
+            context,
+        );
+    }
+
+    fn mount_source(self: &Rc<Self>, owner: RenderSourceOwner, context: &Rc<RuntimeContext>) {
         assert_eq!(
             self.attached.get(),
             0,
-            "a mask cannot borrow a mounted scene node"
+            "a render source cannot borrow a mounted scene node"
         );
-        self.render_source_owner.set(Some(owner.id));
+        self.render_source_owner.set(Some(owner));
         #[cfg(feature = "3d")]
         self.bind_opaque_mesh_content();
         self.bind_occlusion_listener(context);
@@ -1029,7 +1066,15 @@ impl ExpandedNode {
     }
 
     pub(crate) fn render_source_owner(&self) -> Option<ExpandedNodeIdentifier> {
-        self.render_source_owner.get()
+        self.render_source_owner.get().map(|owner| owner.id)
+    }
+
+    #[cfg(feature = "3d")]
+    #[doc(hidden)]
+    pub fn is_geometry_source(&self) -> bool {
+        self.render_source_owner
+            .get()
+            .is_some_and(|owner| owner.local_geometry)
     }
 
     fn suppresses_native_presentation(&self) -> bool {
@@ -5031,6 +5076,10 @@ impl ExpandedNode {
     /// independently schedules pose-only replay without invalidating local paint.
     pub fn canvas_placement_dependencies(&self) -> Vec<pax_runtime_api::properties::UntypedProperty> {
         #[cfg(feature = "3d")]
+        if self.is_geometry_source() {
+            return vec![self.local_spatial_geometry.untyped()];
+        }
+        #[cfg(feature = "3d")]
         if self.motion_retained.get() {
             return vec![self.layout_bounds.untyped(), self.canvas_local_placement.untyped()];
         }
@@ -5068,7 +5117,7 @@ impl ExpandedNode {
     fn bind_opaque_mesh_content(&self) {
         let Some(parent) = self
             .render_parent_node()
-            .filter(|p| self.render_source_owner.get() != Some(p.id))
+            .filter(|p| self.render_source_owner() != Some(p.id))
         else {
             self.opaque_mesh_content_allowed
                 .replace_with_literal(true, None);

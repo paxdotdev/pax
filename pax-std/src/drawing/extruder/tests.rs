@@ -418,9 +418,157 @@ fn separate_source_roots_keep_their_centers_and_reject_off_plane_or_collapsed_le
     root.recurse_unmount(&ctx);
 }
 
+fn path_source(path: Path) -> Rc<crate::PathInstance> {
+    let mut leaf = args(path, 0., 100., 100.);
+    leaf.properties_scope = PropertiesScopeInit::Factory(Box::new(|props| {
+        let props = props.borrow();
+        let path = Path::ref_from_pax_any(&props).unwrap();
+        [
+            (
+                "elements".into(),
+                pax_runtime_api::Variable::new_from_typed_property(path.elements.clone()),
+            ),
+            (
+                "fill".into(),
+                pax_runtime_api::Variable::new_from_typed_property(path.fill.clone()),
+            ),
+        ]
+        .into()
+    }));
+    crate::PathInstance::instantiate(leaf)
+}
+
+#[test]
+fn rigid_ancestor_motion_moves_draw_and_hits_without_replaying_local_path_observers() {
+    use pax_runtime_api::PathElement::{Close, Line, Point};
+    use pax_runtime_api::{Material, MaterialParams};
+
+    let ctx = Rc::new(crate::test_support::runtime_context());
+    let _graph = ctx.property_graph.enter();
+    ctx.enable_work_profiling();
+    let outline = |width: i64| {
+        let point = |x: i64, y: i64| Point(Size::Percent(x.into()), Size::Percent(y.into()));
+        vec![
+            point(0, 0),
+            Line,
+            point(width, 0),
+            Line,
+            point(width, 20),
+            Line,
+            point(0, 20),
+            Close,
+        ]
+    };
+    let path = path_source(Path {
+        elements: Property::new(outline(20)),
+        fill: Property::new(vec![Color::BLUE.into()]),
+        ..Default::default()
+    });
+    let mut section = args(Group::default(), 0., 100., 100.);
+    section.children = Some(RefCell::new(vec![path]));
+    let mut ext = args(Extruder::default(), 0., 100., 100.);
+    ext.children = Some(RefCell::new(vec![GroupInstance::instantiate(section)]));
+    let instance = ExtruderInstance::instantiate(ext);
+    let mut group = args(Group::default(), 0., 100., 100.);
+    group.children = Some(RefCell::new(vec![instance.clone()]));
+    let mut host = args((), 0., 100., 100.);
+    host.component_template = Some(RefCell::new(vec![GroupInstance::instantiate(group)]));
+    let root = ExpandedNode::initialize_root(ComponentInstance::instantiate(host), &ctx);
+    root.recurse_update(&ctx);
+    let parent = root.children.get()[0].clone();
+    let owner = parent.children.get()[0].clone();
+    let section = owner.sidecar_children.borrow()[0].clone();
+    let source = section.children.get()[0].clone();
+    let draw = || {
+        let child = &owner.children.get()[0];
+        let instance = child.instance_node.borrow();
+        instance.resolve_opaque_mesh(child).unwrap()
+    };
+    let hit = |x| {
+        ctx.get_elements_beneath_ray(
+            Some(root.clone()),
+            Point2::new(x, 10.),
+            false,
+            Vec::new(),
+            false,
+        )
+        .iter()
+        .any(|n| n.id == owner.id)
+    };
+    let observers = || {
+        root.recurse_update(&ctx);
+        let report = ctx.take_work_profile().unwrap();
+        let watch = report
+            .effect_categories
+            .iter()
+            .any(|(name, work)| name == "render source" && work.effects > 0);
+        let listener = report.scopes.iter().any(|(node, name, work)| {
+            *node == source.id.to_u32() && *name == "path changed listener" && work.calls > 0
+        });
+        assert_eq!(report.omitted_properties, 0);
+        let placement = report.slowest_properties.iter().any(|(name, work)| {
+            work.effects > 0
+                && (name.starts_with("input geometry listener")
+                    || name.starts_with("occlusion listener"))
+                && [section.id, source.id]
+                    .iter()
+                    .any(|id| name.contains(&format!("(node id: {},", id.to_u32())))
+        });
+        (watch, listener, placement)
+    };
+    let original = draw();
+    assert!(hit(10.) && !hit(50.));
+    ctx.begin_work_profile();
+    let pose = parent.get_common_properties();
+    pose.borrow().x.set(Some(Size::Pixels(40.into())));
+    pose.borrow().z.set(Some(Depth::from(12.)));
+    assert_eq!(observers(), (false, false, false));
+    let moved = draw();
+    assert!(Rc::ptr_eq(&original.mesh, &moved.mesh));
+    assert!((moved.depth_at(50., 10.).unwrap() - 112.).abs() < 1e-6);
+    assert!(!hit(10.) && hit(50.));
+
+    // Check retained draws before querying input, which can itself refresh the assembly.
+    ctx.begin_work_profile();
+    source.with_properties_unwrapped(|p: &mut Path| p.elements.local().set(outline(40)));
+    assert_eq!(observers(), (true, true, true));
+    assert!(draw().depth_at(70., 10.).is_some());
+    source
+        .get_common_properties()
+        .borrow()
+        .width
+        .set(Some(Size::Pixels(50.into())));
+    ctx.drain_node_effects();
+    assert!(draw().depth_at(70., 10.).is_none());
+    assert!(hit(50.) && !hit(70.));
+    section
+        .get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(20.into())));
+    ctx.drain_node_effects();
+    assert!(draw().depth_at(70., 10.).is_some());
+    assert!(!hit(50.) && hit(70.));
+
+    let assembly = instance.assemblies.borrow()[&owner.id.to_u32()].clone();
+    let layer = source.with_properties_unwrapped(|p: &mut Path| p.fill.local().get()[0].clone());
+    let params = MaterialParams::default();
+    layer.material.local().set(Material::Lit(params.clone()));
+    ctx.drain_node_effects();
+    params.roughness.local().set(0.17);
+    ctx.drain_node_effects();
+    assert_eq!(
+        assembly.bodies.borrow()[0].section.material,
+        Material::Lit(params).resolve_in_graph()
+    );
+    layer.paint.local().set(Paint::Solid(Color::RED));
+    ctx.drain_node_effects();
+    assert_eq!(assembly.bodies.borrow()[0].section.paint, Color::RED.into());
+    root.recurse_unmount(&ctx);
+}
+
 #[test]
 fn compound_path_reuses_its_tessellation_and_tracks_edits_to_geometry_paint_and_extent() {
-    use crate::PathInstance;
     use pax_runtime_api::PathElement::{Close, Line, Point};
     let ctx = Rc::new(crate::test_support::runtime_context());
     let _graph = ctx.property_graph.enter();
@@ -448,24 +596,8 @@ fn compound_path_reuses_its_tessellation_and_tracks_edits_to_geometry_paint_and_
         fill: Property::new(vec![linear_paint(Color::BLUE).into()]),
         ..Default::default()
     };
-    let mut leaf = args(path, 0., 100., 100.);
-    leaf.properties_scope = PropertiesScopeInit::Factory(Box::new(|props| {
-        let props = props.borrow();
-        let path = Path::ref_from_pax_any(&props).unwrap();
-        [
-            (
-                "elements".into(),
-                pax_runtime_api::Variable::new_from_typed_property(path.elements.clone()),
-            ),
-            (
-                "fill".into(),
-                pax_runtime_api::Variable::new_from_typed_property(path.fill.clone()),
-            ),
-        ]
-        .into()
-    }));
     let mut ext = args(Extruder::default(), 0., 100., 100.);
-    ext.children = Some(RefCell::new(vec![PathInstance::instantiate(leaf)]));
+    ext.children = Some(RefCell::new(vec![path_source(path)]));
     let instance = ExtruderInstance::instantiate(ext);
     let mut host = args((), 0., 100., 100.);
     host.component_template = Some(RefCell::new(vec![instance.clone()]));

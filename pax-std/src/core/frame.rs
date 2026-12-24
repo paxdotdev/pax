@@ -8,8 +8,8 @@ use pax_engine::*;
 use pax_message::{AnyCreatePatch, FramePatch};
 use pax_runtime::api::{bez_path_to_svg_path_data, Layer, Property, RenderContext};
 use pax_runtime::{
-    bind_content_autosize, BaseInstance, ExpandedNode, ExpandedNodeIdentifier, InstanceFlags,
-    InstanceNode, InstantiationArgs, RuntimeContext,
+    bind_primitive_content_autosize, BaseInstance, ExpandedNode, ExpandedNodeIdentifier,
+    InstanceFlags, InstanceNode, InstantiationArgs, RuntimeContext,
 };
 use_RefCell!();
 use pax_runtime::api::{borrow, borrow_mut, use_RefCell};
@@ -158,7 +158,6 @@ impl InstanceNode for FrameInstance {
         if expanded_node.content_measurement_bound.get() {
             return;
         }
-        let ctx = expanded_node.get_node_context(context);
         let (autosize, autosize_x, autosize_y) =
             expanded_node.with_properties_unwrapped(|frame: &mut Frame| {
                 (
@@ -167,9 +166,9 @@ impl InstanceNode for FrameInstance {
                     frame.autosize_y.local(),
                 )
             });
-        bind_content_autosize(
+        bind_primitive_content_autosize(
             expanded_node,
-            &ctx,
+            context,
             "frame autosize",
             autosize,
             autosize_x,
