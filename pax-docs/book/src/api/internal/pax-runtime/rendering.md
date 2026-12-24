@@ -68,9 +68,10 @@ Build shared instance state from compiler-generated instantiation args.
 ##### `with_authored_children`
 <pre><code class="api-signature language-rust ignore">pub fn with_authored_children(args: <a href="../../../api/internal/pax-runtime/rendering.md#instantiationargs">InstantiationArgs</a>, flags: <a href="../../../api/internal/pax-runtime/rendering.md#instanceflags">InstanceFlags</a>) -&gt; Self</code></pre>
 
-Constructs a primitive whose rendered and sidecar children come from
-its authored children. Branching, repetition and filtering are allowed.
-Primitives that synthesize additional children should use [Self::new].
+Constructs a primitive whose settings imports can only come from its
+authored children, including those mounted as sidecars. Branching,
+repetition, filtering and generated import-free draw leaves are allowed.
+Use [Self::new] if generated children can introduce imports or slots.
 
 ---
 

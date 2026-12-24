@@ -572,7 +572,9 @@ impl InstanceNode for ExtruderInstance {
     }
     fn instantiate(args: InstantiationArgs) -> Rc<Self> {
         Rc::new(Self {
-            base: BaseInstance::new(
+            // Only the authored source sidecars can introduce settings imports.
+            // Reconciliation generates only childless, import-free ExtrudedBody draws.
+            base: BaseInstance::with_authored_children(
                 args,
                 InstanceFlags {
                     invisible_to_slot: false,

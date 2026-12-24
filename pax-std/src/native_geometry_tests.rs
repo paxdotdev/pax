@@ -550,18 +550,20 @@ fn drawer_preview_keeps_its_padded_layout_width_during_motion() {
     assert_eq!(preview_width.get(), 176.);
 }
 
-#[test]
-fn path_settings_discovery_follows_its_authored_children() {
+fn check_settings_discovery(build: impl Fn(Option<Rc<dyn InstanceNode>>) -> Rc<dyn InstanceNode>) {
     use crate::core::import_settings::{ImportSettings, ImportSettingsInstance};
-    use crate::drawing::path::{Path, PathInstance};
     use pax_manifest::{LiteralBlockDefinition, SettingsBlockElement, Token, TypeId};
 
     for with_import in [false, true] {
-        let context = Rc::new(crate::test_support::runtime_context());
+        let context = Rc::new(crate::test_support::runtime_context_with_target(
+            (320., 240.),
+            Platform::Web,
+            OS::Mac,
+        ));
+        let _graph = context.property_graph.enter();
         context.enable_work_profiling();
         context.begin_work_profile();
-        let mut path = args(Path::default(), child_common());
-        if with_import {
+        let import = with_import.then(|| {
             let mut theme = args(Group::default(), child_common());
             theme.component_settings = Some(vec![SettingsBlockElement::SelectorBlock(
                 Token::new_without_location("Path".into()),
@@ -573,12 +575,10 @@ fn path_settings_discovery_follows_its_authored_children() {
                 Some("ImportSettings"),
             ));
             import.children = Some(RefCell::new(vec![ComponentInstance::instantiate(theme)]));
-            path.children = Some(RefCell::new(vec![ImportSettingsInstance::instantiate(
-                import,
-            )]));
-        }
+            ImportSettingsInstance::instantiate(import) as Rc<dyn InstanceNode>
+        });
         let mut component = args(Group::default(), child_common());
-        component.component_template = Some(RefCell::new(vec![PathInstance::instantiate(path)]));
+        component.component_template = Some(RefCell::new(vec![build(import)]));
         let root =
             ExpandedNode::initialize_root(ComponentInstance::instantiate(component), &context);
         root.recurse_update(&context);
@@ -596,6 +596,62 @@ fn path_settings_discovery_follows_its_authored_children() {
             with_import
         );
     }
+}
+
+#[test]
+fn path_settings_discovery_follows_its_authored_children() {
+    use crate::drawing::path::{Path, PathInstance};
+
+    check_settings_discovery(|import| {
+        let mut path = args(Path::default(), child_common());
+        path.children = import.map(|child| RefCell::new(vec![child]));
+        PathInstance::instantiate(path)
+    });
+}
+
+#[test]
+fn native_media_do_not_trigger_settings_discovery() {
+    check_settings_discovery(|import| {
+        let mut group = args(Group::default(), child_common());
+        let mut children: Vec<Rc<dyn InstanceNode>> = vec![
+            NativeImageInstance::instantiate(args(NativeImage::default(), child_common())),
+            NativeVideoInstance::instantiate(args(NativeVideo::default(), child_common())),
+        ];
+        children.extend(import);
+        group.children = Some(RefCell::new(children));
+        GroupInstance::instantiate(group)
+    });
+}
+
+#[cfg(feature = "shaders")]
+#[test]
+fn shader_settings_discovery_follows_its_authored_children() {
+    use crate::shaders::glow::{Glow, GlowInstance};
+
+    check_settings_discovery(|import| {
+        let mut glow = args(Glow::default(), child_common());
+        glow.children = import.map(|child| RefCell::new(vec![child]));
+        GlowInstance::instantiate(glow)
+    });
+}
+
+#[cfg(feature = "3d")]
+#[test]
+fn extruder_settings_discovery_follows_its_authored_sources() {
+    use crate::{Extruder, ExtruderInstance};
+
+    check_settings_discovery(|import| {
+        // An import is not a sweepable shape, but discovery must still see it
+        // in the authored sidecar. A real sweep creates only inert draw leaves.
+        let source = import.unwrap_or_else(|| {
+            let rect = Rectangle::default();
+            rect.fill.set(vec![pax_runtime::api::Color::RED.into()]);
+            RectangleInstance::instantiate(args(rect, child_common()))
+        });
+        let mut extruder = args(Extruder::default(), child_common());
+        extruder.children = Some(RefCell::new(vec![source]));
+        ExtruderInstance::instantiate(extruder)
+    });
 }
 
 #[test]

@@ -1286,9 +1286,10 @@ impl BaseInstance {
         }
     }
 
-    /// Constructs a primitive whose rendered and sidecar children come from
-    /// its authored children. Branching, repetition and filtering are allowed.
-    /// Primitives that synthesize additional children should use [Self::new].
+    /// Constructs a primitive whose settings imports can only come from its
+    /// authored children, including those mounted as sidecars. Branching,
+    /// repetition, filtering and generated import-free draw leaves are allowed.
+    /// Use [Self::new] if generated children can introduce imports or slots.
     pub fn with_authored_children(args: InstantiationArgs, flags: InstanceFlags) -> Self {
         let mut base = Self::new(args, flags);
         if !base.is_import_settings && !base.flags.is_slot && !base.flags.is_component {

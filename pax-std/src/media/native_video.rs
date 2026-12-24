@@ -46,7 +46,7 @@ impl InstanceNode for NativeVideoInstance {
         // Unsupported targets have no host element to mask or hit-test.
         let web = cfg!(target_arch = "wasm32");
         Rc::new(Self {
-            base: BaseInstance::new(
+            base: BaseInstance::with_authored_children(
                 args,
                 InstanceFlags {
                     invisible_to_slot: false,

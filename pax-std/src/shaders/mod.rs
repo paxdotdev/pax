@@ -13,7 +13,7 @@ macro_rules! effect_instance {
         impl pax_runtime::InstanceNode for $instance {
             fn instantiate(args: pax_runtime::InstantiationArgs) -> std::rc::Rc<Self> {
                 std::rc::Rc::new(Self {
-                    base: pax_runtime::BaseInstance::new(
+                    base: pax_runtime::BaseInstance::with_authored_children(
                         args,
                         pax_runtime::InstanceFlags {
                             invisible_to_slot: false,
