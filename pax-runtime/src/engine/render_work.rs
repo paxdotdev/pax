@@ -70,6 +70,37 @@ impl PaxEngine {
         rcs.flush_visible_first(layer, Rc::clone(&self.runtime_context.dirty_canvases));
     }
 
+    // A newly mounted drawing can leave its provisional layer dirty after
+    // occlusion assigns its real layer. Finishing the last empty flush here
+    // avoids a host turn without admitting any more drawing or submission.
+    fn finish_empty_visible_layer(
+        &self,
+        rcs: &mut dyn RenderContext,
+        state: &mut RenderWorkState,
+    ) -> Option<(usize, i32)> {
+        let dirty = self.runtime_context.dirty_canvas_layers();
+        let &[layer] = dirty.as_slice() else {
+            return None;
+        };
+        if state.attempted_layers.contains(&layer)
+            || state.pending_lighting_flushes.contains(&layer)
+            || !rcs.retains_canvas_nodes()
+            || !rcs.layer_flush_is_empty(layer)
+            || !self
+                .runtime_context
+                .canvas_layer_has_no_drawings_pending(layer)
+        {
+            return None;
+        }
+        let rank = rcs
+            .ordinary_layer_priority(layer)
+            .filter(|rank| *rank <= 0)?;
+        // Keep the normal backend bookkeeping, including drawing retirement.
+        self.draw_and_flush_layer(rcs, layer, None);
+        state.attempted_layers.insert(layer);
+        Some((layer, rank))
+    }
+
     fn draw_layer(
         &self,
         rcs: &mut dyn RenderContext,
@@ -774,6 +805,27 @@ impl PaxEngine {
             && report.units != 0
             && report.preparation.visible_wait.is_none()
             && self.runtime_context.can_present_settled_surfaces();
+        if finished_draw
+            && !state.urgent_complete
+            && report.ordinary_drawn_layers != 0
+            && report.blocker.is_none()
+            && !state.retry_reconciliation
+        {
+            let started = now_ms();
+            if let Some((layer, rank)) = self.finish_empty_visible_layer(rcs, state) {
+                if diagnostics && report.layer_draws.len() < 32 {
+                    report.layer_draws.push((layer, Some(rank), 0, 0));
+                }
+                let elapsed = now_ms() - started;
+                report.ordinary_layers += 1;
+                report.ordinary_flush_only_layers += 1;
+                report.ordinary_ms += elapsed;
+                report.ordinary_flush_only_ms += elapsed;
+                report.max_unit_ms = report.max_unit_ms.max(elapsed);
+                report.units += 1;
+            }
+        }
+        // Recheck other lighting and retained submissions against live demand.
         report.visible_pending = report.blocker.is_some()
             || !(state.urgent_complete || finished_draw)
             || self

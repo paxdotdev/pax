@@ -3498,6 +3498,35 @@ impl RenderContext for PaxGpuRenderer {
         self.flush_layer(layer, dirty_canvases, SurfaceFlush::Retain);
     }
 
+    fn layer_flush_is_empty(&self, layer: usize) -> bool {
+        // Cooperative ordinary flushes draw only dirty physical surfaces.
+        // Removals and order changes that affected a retained tile also mark
+        // that set. A prepared, targeted or deferred submission is separate.
+        self.prepare_surface_content
+            && !self.submitting_prepared_surface
+            && self.direct_surface_layer.is_none()
+            && self.recording_layer.is_none()
+            && !self.pending_drawings.contains_key(&layer)
+            && !self
+                .failed_context_gets
+                .borrow()
+                .get(layer)
+                .copied()
+                .unwrap_or(false)
+            && self
+                .dirty_render_surfaces
+                .borrow()
+                .get(layer)
+                .is_none_or(HashSet::is_empty)
+            && self
+                .surface_replay
+                .borrow()
+                .pending_replay_indices(layer)
+                .is_none()
+            && matches!(self.backends.borrow().get(layer),
+                Some(RenderLayerState::Ready((target, _))) if target.active && target.failed_layout.is_none())
+    }
+
     fn ordinary_surface_work_drained(&self) -> bool {
         if !self.can_retain_visible_frame() || !self.visible_submissions_drained() {
             return false;
@@ -5485,6 +5514,34 @@ mod tests {
                 surfaces: Vec::new(),
             }),
         )
+    }
+
+    #[test]
+    fn empty_layer_completion_fails_closed_for_pending_or_dirty_renderers() {
+        let mut renderer = PaxGpuRenderer::new(|_, _| panic!("initialization stays queued"))
+            .with_surface_content_preparation();
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer
+            .backends
+            .borrow_mut()
+            .push(RenderLayerState::Pending);
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer.backends.borrow_mut()[0] = RenderLayerState::Ready(empty_layer(false, false));
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer.backends.borrow_mut()[0] = RenderLayerState::Ready(empty_layer(true, true));
+        assert!(renderer.layer_flush_is_empty(0));
+        renderer.failed_context_gets.borrow_mut().push(true);
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer.failed_context_gets.borrow_mut()[0] = false;
+        renderer.submitting_prepared_surface = true;
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer.submitting_prepared_surface = false;
+        renderer.pending_drawings.entry(0).or_default();
+        assert!(!renderer.layer_flush_is_empty(0));
+        renderer.pending_drawings.clear();
+        assert!(renderer.layer_flush_is_empty(0));
+        renderer.mark_render_surfaces_dirty(0, [0]);
+        assert!(!renderer.layer_flush_is_empty(0));
     }
 
     #[test]

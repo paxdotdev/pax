@@ -484,6 +484,14 @@ pub trait RenderContext {
         false
     }
 
+    /// The retained layer has no edits to submit. After independently checking
+    /// node and scene work, the scheduler may finish its empty flush during
+    /// the current draw's completion check.
+    #[doc(hidden)]
+    fn layer_flush_is_empty(&self, _layer: usize) -> bool {
+        false
+    }
+
     /// Certifies that ordinary drawing left no visible initialization, replay, or
     /// submission to service. A backend can conservatively require another turn.
     #[doc(hidden)]

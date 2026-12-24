@@ -1716,6 +1716,30 @@ impl RuntimeContext {
                 .any(|id| self.is_canvas_node_dirty(&ExpandedNodeIdentifier(*id)))
     }
 
+    pub(crate) fn canvas_layer_has_no_drawings_pending(&self, layer: usize) -> bool {
+        // End-of-slice proof only. Leave large sets and invalidated layer
+        // hints to the ordinary planner, which can install new subscriptions.
+        const MAX_DIRTY_NODES: usize = 128;
+        if !self.canvas_layer_structure_is_settled(layer)
+            || !self.queued_renders.borrow().is_empty()
+            || self.scene_lighting_dirty.get()
+        {
+            return false;
+        }
+        {
+            let dirty = self.dirty_canvas_nodes.borrow();
+            if !dirty.changes.is_empty() || dirty.ids.len() > MAX_DIRTY_NODES {
+                return false;
+            }
+        }
+        self.dirty_canvas_layer_candidates(layer)
+            .into_iter()
+            .all(|id| {
+                self.get_expanded_node_by_eid(id)
+                    .is_some_and(|node| node.occlusion.get().render_layer_id != layer)
+            })
+    }
+
     pub(crate) fn can_prepare_settled_layer(&self, layer: usize) -> bool {
         // A settled layer can contain render-dirty nodes which never had a GPU
         // target, or are awaiting decoded pixels. They need bounded capture, not

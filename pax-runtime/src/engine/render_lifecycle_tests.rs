@@ -37,6 +37,7 @@ struct RecordingRenderer {
     clip_depths: HashMap<usize, usize>,
     failed_flushes: HashSet<usize>,
     accepts_order_updates: bool,
+    unmodified_layers: HashSet<usize>,
     order_updates: Vec<(usize, Vec<(u32, i32)>)>,
     cold_preparation: bool,
     cold_records: Option<HashSet<u32>>,
@@ -114,6 +115,10 @@ impl RenderContext for RecordingRenderer {
         self.clears.push(layer);
     }
     fn flush(&mut self, layer: usize, dirty: Rc<RefCell<Vec<bool>>>) {
+        if self.unmodified_layers.contains(&layer) {
+            self.events.push(("empty", layer));
+            return;
+        }
         if let Some(clock) = &self.submission_clock {
             clock.set(clock.get() + 5.0);
         }
@@ -161,6 +166,9 @@ impl RenderContext for RecordingRenderer {
     fn retain_layer_submission(&mut self, layer: usize, _: Rc<RefCell<Vec<bool>>>) {
         self.events.push(("retain", layer));
         self.retained_submissions.push(layer);
+    }
+    fn layer_flush_is_empty(&self, layer: usize) -> bool {
+        self.unmodified_layers.contains(&layer)
     }
     fn ordinary_surface_work_drained(&self) -> bool {
         self.cold_preparation
@@ -1880,6 +1888,111 @@ fn order_only_updates_flush_without_recording_and_fallback_redraws() {
         assert_eq!(renderer.events.contains(&("draw", layer)), !accepted);
         assert!(!engine.runtime_context.has_canvas_render_work());
     }
+}
+
+#[test]
+fn a_spent_draw_can_finish_only_a_proven_empty_last_layer() {
+    for (empty, dirty, lighting, expected) in [
+        (true, false, false, true),
+        (false, false, false, false),
+        (true, true, false, false),
+        (true, false, true, false),
+    ] {
+        let (mut engine, mut renderer, nodes) = dirty_render_probe();
+        renderer.cold_preparation = true;
+        renderer.ordinary_priorities = HashMap::from([(1, -2), (0, -1)]);
+        if empty {
+            renderer.unmodified_layers.insert(0);
+        }
+        if !dirty {
+            // The node was assigned to a different layer after mounting.
+            engine.runtime_context.clear_canvas_node_dirty(&nodes[1].id);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        state.begin(1);
+        if lighting {
+            state.pending_lighting_flushes.insert(0);
+        }
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert_eq!(clock.get(), 5.0);
+        assert!(report.pending);
+        assert_eq!(report.visible_pending, !expected);
+        assert_eq!(engine.runtime_context.is_canvas_dirty(&0), !expected);
+        assert_eq!(report.ordinary_drawn_layers, 1);
+        assert_eq!(renderer.events.contains(&("empty", 0)), expected);
+        assert!(!renderer.events.contains(&("draw", 0)));
+        assert!(!renderer.events.contains(&("submit", 0)));
+        assert_eq!(renderer.events[0..2], [("draw", 1), ("submit", 1)]);
+    }
+}
+
+#[test]
+fn empty_flush_preserves_independent_lighting_and_submissions() {
+    for (rank, retained) in [
+        (Some(4), false),
+        (Some(0), false),
+        (None, false),
+        (Some(4), true),
+    ] {
+        let (mut engine, mut renderer, nodes) = dirty_render_probe();
+        engine.runtime_context.layer_count.set(3);
+        engine.runtime_context.resize_canvas_layers_to(3);
+        engine.runtime_context.dirty_canvases.borrow_mut()[2] = false;
+        engine.runtime_context.clear_canvas_node_dirty(&nodes[1].id);
+        renderer.cold_preparation = true;
+        renderer.ordinary_priorities = HashMap::from([(1, -2), (0, -1)]);
+        renderer.unmodified_layers.insert(0);
+        if let Some(rank) = rank {
+            renderer.ordinary_priorities.insert(2, rank);
+        }
+        if retained {
+            renderer.priorities.insert(0, -1);
+            renderer.retained_submissions.push(0);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        state.begin(1);
+        state.pending_lighting_flushes.insert(2);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert_eq!(clock.get(), 5.0);
+        assert!(state.pending_lighting_flushes.contains(&2));
+        assert_eq!(renderer.events, [("draw", 1), ("submit", 1), ("empty", 0)]);
+        assert_eq!(report.ordinary_flush_only_layers, 1);
+        assert!(report.pending);
+        assert_eq!(
+            report.visible_pending,
+            retained || rank.is_none_or(|r| r <= 0)
+        );
+        assert_eq!(renderer.retained_submissions.len(), usize::from(retained));
+    }
+}
+
+#[test]
+fn empty_layer_proof_rejects_reassignment_and_removals() {
+    let (engine, _, nodes) = dirty_render_probe();
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    ctx.dirty_canvases.borrow_mut()[1] = false;
+    ctx.clear_canvas_node_dirty(&nodes[1].id);
+    ctx.watch_deferred_canvas_layer(&nodes[0], 1);
+    assert!(ctx.canvas_layer_has_no_drawings_pending(0));
+    let mut occlusion = nodes[0].occlusion.get();
+    occlusion.render_layer_id = 0;
+    nodes[0].occlusion.set(occlusion);
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), vec![nodes[0].id]);
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    ctx.clear_canvas_node_dirty(&nodes[0].id);
+    ctx.enqueue_canvas_node_removal(0, nodes[0].id.to_u32());
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    assert!(ctx.is_canvas_dirty(&0));
 }
 
 #[test]
