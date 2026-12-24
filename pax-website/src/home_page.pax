@@ -69,7 +69,7 @@
                 height={(Math::max(self.portal_stack_height + (@viewport.width < 1211 ? 300 : 124), @viewport.height * (@viewport.width < 760 ? 0.67 : 0.5)))px}
                 stack_height=bind:self.portal_stack_height light_mode={self.light_mode}
                 paused={self.updates_open} @button_click=self.notify/>
-            <ExampleHost class="site_source_tab" width=100% height={(self.open_source_height > 0 ? self.open_source_height : @viewport.height)px} title="A love letter to the pixel"
+            <ExampleHost id=letter_row class="site_source_tab" width=100% height={(self.open_source_height > 0 ? self.open_source_height : @viewport.height)px} title="A love letter to the pixel"
                 sources={self.open_source_sources} drawer_open=bind:self.open_source_source_open
                 inline_source_viewer={!self.compact_sources} show_expand=true expanded=bind:self.open_source_source_expanded
                 selected_source=bind:self.open_source_source_selected

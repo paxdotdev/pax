@@ -593,12 +593,38 @@ pub(super) fn arrange(
         let path = outline(f.points.iter().map(|pt| (pt.x, pt.y)));
         pass.push(PaperFace::new(path, paint(&f, p, light, opened)));
     }
+    if !sheet.front.is_empty() {
+        // As the flap and pockets move behind the letter, they displace
+        // the backing in the rear repeat. Mount those paths while closed
+        // so a newly appended Path cannot leave a hole for one frame.
+        let slots = sheet.back.len() + sheet.front.len();
+        sheet.back.resize_with(slots, PaperFace::default);
+    }
     sheet
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn envelope_keeps_the_backing_mounted_through_both_layer_changes() {
+        for (bounds, panel, card) in [((390., 736.), 350., 226.), ((1280., 732.), 549., 284.)] {
+            let pose = |t| arrange(&Feeding::default(), t, bounds, panel, card, false);
+            for (t, front) in [(0., 4), (0.38, 3), (1.20, 0)] {
+                let sheet = pose(t);
+                assert_eq!(sheet.front.len(), front);
+                assert_eq!(sheet.back.len(), 5);
+                let (painted, spare) = sheet.back.split_at(5 - front);
+                assert!(painted.iter().all(|face| !face.outline.is_empty()));
+                assert!(spare.iter().all(|face| face.outline.is_empty()));
+            }
+            assert!(pose(UNWRAP)
+                .back
+                .iter()
+                .all(|face| !face.outline.is_empty()));
+        }
+    }
+
     #[test]
     fn square_preserves_its_area_through_shaping_and_swimming() {
         for i in 0..=1200 {

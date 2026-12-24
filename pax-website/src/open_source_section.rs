@@ -10,6 +10,8 @@ mod paper;
 pub mod paper_faces;
 use crate::open_source_section::paper_faces::{PaperFaces, Stationery};
 
+pub(crate) const HEIGHT_SOURCE: &str = "letter_card";
+
 #[pax]
 #[file("open_source_section.pax")]
 pub struct OpenSourceSection {
@@ -35,27 +37,11 @@ impl OpenSourceSection {
                 queue.set(fish::Feeding::default());
             }
         });
-        let now = ctx.elapsed_millis.clone();
-        let start = std::cell::Cell::new(None);
-        self.seconds
-            .replace_with(LocalProperty::computed_with_optional_inputs_and_cutoff(
-                &[running.untyped()],
-                [now.untyped()],
-                move |[tick]| {
-                    let active = running.get();
-                    tick(active);
-                    if !active {
-                        start.set(None);
-                        return 0.;
-                    }
-                    let ms = now.get();
-                    let first = start.get().unwrap_or(ms);
-                    start.set(Some(first));
-                    ms.saturating_sub(first) as f64 / 1000.
-                },
-                PartialEq::eq,
-                "angelfish playback",
-            ));
+        self.seconds.replace_with(playback_seconds(
+            ctx.elapsed_millis.clone(),
+            running,
+            self.panel_height.local(),
+        ));
 
         let feeding = self.feeding.clone();
         let seconds = self.seconds.local();
@@ -166,6 +152,34 @@ impl OpenSourceSection {
     }
 }
 
+fn playback_seconds(
+    now: LocalProperty<u64>,
+    running: LocalProperty<bool>,
+    card_height: LocalProperty<f64>,
+) -> LocalProperty<f64> {
+    let start = std::cell::Cell::new(None);
+    LocalProperty::computed_with_optional_inputs_and_cutoff(
+        &[running.untyped(), card_height.untyped()],
+        [now.untyped()],
+        move |[tick]| {
+            // A jump can expose the envelope before the text under its mask
+            // has mounted. Wait for real dimensions before lifting the flap.
+            let active = running.get() && card_height.get() > 0.;
+            tick(active);
+            if !active {
+                start.set(None);
+                return 0.;
+            }
+            let ms = now.get();
+            let first = start.get().unwrap_or(ms);
+            start.set(Some(first));
+            ms.saturating_sub(first) as f64 / 1000.
+        },
+        PartialEq::eq,
+        "angelfish playback",
+    )
+}
+
 fn letter_layout(panel: f64, viewport: f64, copy: f64, animated: bool) -> (f64, f64) {
     // Size the stage from the viewport and the measured card, never the swimming paper.
     // Leave room for View Source on short screens and when the copy wraps.
@@ -243,6 +257,36 @@ mod tests {
             settle();
             assert_eq!(seconds.get(), 0.);
         });
+    }
+
+    #[test]
+    fn playback_waits_for_the_card_and_rearms_after_leaving() {
+        let now = LocalProperty::new(100_u64);
+        let playing = LocalProperty::new(true);
+        let animated = LocalProperty::new(true);
+        let height = LocalProperty::new(0.);
+        let running: LocalProperty<bool> = paxel! {playing && animated};
+        let time = playback_seconds(now.clone(), running, height.clone());
+        assert_eq!(time.get(), 0.);
+        now.set(4100);
+        assert_eq!(time.get(), 0.);
+        height.set(226.);
+        assert_eq!(time.get(), 0.);
+        now.set(4450);
+        assert_eq!(time.get(), 0.35);
+        height.set(284.);
+        now.set(4600);
+        assert_eq!(time.get(), 0.5);
+
+        playing.set(false);
+        assert_eq!(time.get(), 0.);
+        now.set(8000);
+        playing.set(true);
+        assert_eq!(time.get(), 0.);
+        now.set(8250);
+        assert_eq!(time.get(), 0.25);
+        animated.set(false);
+        assert_eq!(time.get(), 0.);
     }
 
     #[test]

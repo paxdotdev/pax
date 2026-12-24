@@ -9,7 +9,7 @@ if self.animated {
     <PaperFaces width=100% height=100% faces={self.sheet.front}/>
 }
 <Mask width=100% height=100%>
-    <LetterCard x=50% y={self.animated ? (self.sheet.card_y)px : 50%} anchor_y=50%
+    <LetterCard id=letter_card x=50% y={self.animated ? (self.sheet.card_y)px : 50%} anchor_y=50%
         width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
         light_mode={self.light_mode} ink={self.animated ? self.sheet.ink : 1} content_height=bind:self.panel_height/>
     if self.animated {

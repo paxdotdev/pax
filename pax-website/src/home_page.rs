@@ -78,6 +78,10 @@ impl HomePage {
             .expect("device row projects the runtime content stack");
         ctx.declare_projected_height("gallery_row", crate::feature_gallery::HEIGHT_SOURCE)
             .expect("gallery row projects the carousel content stack");
+        // The closed mask hides the copy, but that copy sizes the paper and
+        // positions the resource row below it.
+        ctx.declare_projected_height("letter_row", crate::open_source_section::HEIGHT_SOURCE)
+            .expect("letter row projects the card that measures the copy");
         let viewport = ctx.bounds_self.clone();
         let scroll = self.scroll_y.local();
         let hero = self.hero_height.local();
