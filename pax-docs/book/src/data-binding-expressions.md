@@ -393,6 +393,44 @@ understanding when an inline assignment overrides an ordinary timeline track.
 
 ## Evaluating expressions from Rust
 
+In a mount handler, `paxel!{…}` turns a PAXEL formula into a reactive
+`LocalProperty<T>`. For example, the Field notes panel can tell when the
+reader reaches the halfway point.
+
+```rust
+let halfway: LocalProperty<bool> = paxel!{self.progress >= 0.5};
+```
+
+The macro is available through `use pax_kit::*`. It parses the formula at
+compile time and captures the property handles it reads. Pax evaluates the
+formula lazily and converts the result to the requested type as it does for
+a template binding. Keep the handle, install it with `replace_with`, or
+[watch its value](state-properties.md#watch-a-value) to keep it live.
+
+Write `self.progress` for a component field. A bare name refers to a Rust
+variable holding a `Property` or `LocalProperty`. For example, a threshold
+can itself be a property.
+
+```rust
+let threshold = LocalProperty::new(0.5_f64);
+let reached: LocalProperty<bool> = paxel!{self.progress >= threshold};
+```
+
+Rust tokenizes the macro body first. Use Rust identifiers for inputs and
+double quotes for strings. Use distinct names for local inputs and fields
+in the same formula.
+The inputs must convert to Pax values and the result must support Pax
+coercion. Syntax and missing property names are checked when Rust compiles.
+As in a template, a failed conversion at runtime logs a warning and uses
+the target type's default value.
+
+Template globals such as `@viewport`, repeat variables and `@base` have
+no implicit scope here. Pass a property handle from Rust when needed.
+Editing the macro requires a Rust rebuild. If the interface already binds
+the result to a field, watch that field directly.
+
+### Evaluate a snapshot
+
 Use `pax-language` to evaluate a formula against a map of values without
 running a Pax app. This requires the crate's default `parser` feature:
 

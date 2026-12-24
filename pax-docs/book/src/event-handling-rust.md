@@ -367,9 +367,11 @@ name, bind it explicitly, for example `@mount: initialize` in `@settings`,
 with a public `initialize(&mut self, ctx: &NodeContext)` method. An explicit
 binding replaces automatic selection for that lifecycle event.
 
-Use computed properties or mount-time subscriptions for work that depends only
-on property changes, such as resizing an artboard when its bounds change. A
-pre-render callback runs every active tick even when its inputs are unchanged.
+For work that depends on property changes, register a
+[watch or subscription](state-properties.md#watch-a-value) once during mount.
+For example, watch `&ctx.bounds_self` to resize an artboard when its bounds
+change. A pre-render callback runs every active tick even when its inputs
+are unchanged.
 
 Lifecycle bindings also work inline on a child element:
 
@@ -403,8 +405,9 @@ For ordinary visual transitions, start with the facilities in
 
 Register [subtree stores](components-composition.md#shared-state-farther-down-the-tree)
 in the provider's own mount handler with `ctx.provide_store(...)`.
-Final unmount clears stores and subscriptions. Clean up other application-owned
-resources yourself. [Exit transitions](components-composition.md#conditional-content)
+Final unmount clears stores, watches and subscriptions. Clean up other
+application-owned resources yourself.
+[Exit transitions](components-composition.md#conditional-content)
 can delay final unmount.
 
 ### Find and move existing nodes

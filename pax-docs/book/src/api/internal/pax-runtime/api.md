@@ -191,7 +191,7 @@ A saved context cannot acquire the scope of a later mount of that node.
 ##### `clear_subscriptions`
 <pre><code class="api-signature language-rust ignore">pub fn clear_subscriptions(&amp;self)</code></pre>
 
-Remove all subscriptions registered on this node.
+Remove all watches and subscriptions registered on this node.
 
 ##### `dispatch_event`
 <pre><code class="api-signature language-rust ignore">pub fn dispatch_event(&amp;self, identifier: &amp;&#39;static str) -&gt; Result&lt;(), String&gt;</code></pre>
@@ -264,6 +264,20 @@ ignored. This neither performs validation nor dismisses the keyboard.
 <pre><code class="api-signature language-rust ignore">pub fn subscribe(&amp;self, dependencies: &amp;[UntypedProperty], f: impl Fn() + &#39;static)</code></pre>
 
 Attach a dependency subscription whose callback runs when any dependency dirties.
+
+##### `watch`
+<pre><code class="api-signature language-rust ignore">pub fn watch&lt;T: <a href="../../../api/pax-runtime-api/properties.md#propertyvalue">PropertyValue</a> + PartialEq&gt;(&amp;self, source: &amp;impl <a href="../../../api/pax-runtime-api/properties.md#propertybinding">PropertyBinding</a>&lt;T&gt;, f: impl Fn(Option&lt;T&gt;, T) + &#39;static)</code></pre>
+
+Observe the value of a shared or local property for this node's lifetime.
+
+The first scheduled evaluation calls `f(None, current)`. Later evaluations
+call `f(Some(previous), current)` only for distinct values. Several writes
+can coalesce, so `previous` is the last value this watch observed. Writes
+before the first evaluation contribute to its initial value.
+
+The watch retains a local handle and one previous value. Unmounting the
+node or calling `ctx.clear_subscriptions()` removes it. Use
+`ctx.subscribe` for a list of dependencies or raw invalidation.
 
 ##### `write_clipboard_text`
 <pre><code class="api-signature language-rust ignore">pub fn write_clipboard_text(&amp;self, text: &amp;str, callback: impl FnOnce(Result&lt;(), <a href="../../../api/pax-runtime-api/clipboard.md#clipboarderror">ClipboardError</a>&gt;) + &#39;static) -&gt; Result&lt;(), <a href="../../../api/pax-runtime-api/async_runtime.md#asyncerror">AsyncError</a>&gt;</code></pre>

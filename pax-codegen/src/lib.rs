@@ -6,6 +6,8 @@
 pub mod cartridge_generation;
 #[doc(hidden)]
 pub mod configured_source;
+#[doc(hidden)]
+pub mod paxel;
 pub mod program_catalog;
 #[doc(hidden)]
 pub mod project_layout;

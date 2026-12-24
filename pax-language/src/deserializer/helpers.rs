@@ -434,13 +434,16 @@ impl<'de> de::Deserializer<'de> for PaxNumeric<'de> {
             return visitor.visit_enum(self);
         }
 
+        let text = self.ast.as_str().trim();
         match self.ast.as_rule() {
-            Rule::literal_number_float => {
-                visitor.visit_f64(self.ast.as_str().trim().parse::<f64>().unwrap())
-            }
-            Rule::literal_number_integer => {
-                visitor.visit_i64(self.ast.as_str().trim().parse::<i64>().unwrap())
-            }
+            Rule::literal_number_float => visitor.visit_f64(
+                text.parse()
+                    .map_err(|e| Error::Message(format!("invalid float `{text}`: {e}")))?,
+            ),
+            Rule::literal_number_integer => visitor.visit_i64(
+                text.parse()
+                    .map_err(|e| Error::Message(format!("invalid integer `{text}`: {e}")))?,
+            ),
             _ => Err(Error::Message("Unsupported numeric type".to_string())),
         }
     }

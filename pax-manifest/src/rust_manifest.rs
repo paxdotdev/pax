@@ -21,6 +21,12 @@ pub fn to_rust_expression(manifest: &PaxManifest) -> String {
     RustManifestWriter::new(&manifest.engine_import_path).pax_manifest(manifest)
 }
 
+/// Emit the same expression constructors for a Rust-side `paxel!` binding.
+#[doc(hidden)]
+pub fn to_rust_paxel(expression: &PaxExpression, engine_import_path: &str) -> String {
+    RustManifestWriter::new(engine_import_path).pax_expression(expression)
+}
+
 struct RustManifestWriter {
     manifest_path: String,
     api_path: String,

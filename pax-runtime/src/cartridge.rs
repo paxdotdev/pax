@@ -3976,6 +3976,54 @@ pub fn initial_component_property<'a, T: CoercionRules + PropertyValue + ToPaxVa
     (LocalProperty::new(rust_default()), entries)
 }
 
+/// Binds a Rust `paxel!` expansion without retaining the surrounding component.
+#[doc(hidden)]
+pub fn bind_paxel<T: CoercionRules + PropertyValue>(
+    name: &str,
+    expression: pax_manifest::PaxExpression,
+    inputs: impl IntoIterator<Item = (&'static str, Variable)>,
+) -> LocalProperty<T> {
+    let mut dependencies = Vec::new();
+    let symbols = inputs
+        .into_iter()
+        .map(|(key, variable)| {
+            dependencies.push(variable.get_untyped_property().clone());
+            (key.to_owned(), variable)
+        })
+        .collect();
+    computed_expression(
+        name,
+        expression,
+        RuntimePropertiesStackFrame::new(symbols),
+        &dependencies,
+    )
+}
+
+fn computed_expression<T: CoercionRules + PropertyValue>(
+    name: &str,
+    expression: pax_manifest::PaxExpression,
+    stack: Rc<RuntimePropertiesStackFrame>,
+    dependencies: &[UntypedProperty],
+) -> LocalProperty<T> {
+    let property_name = name.to_owned();
+    LocalProperty::computed_with_name(
+        move || {
+            let value = expression.compute(stack.clone()).unwrap_or_else(|error| {
+                log::warn!("Failed to compute {property_name} expression {expression}: {error}");
+                Default::default()
+            });
+            T::try_coerce(value).unwrap_or_else(|err| {
+                log::warn!(
+                    "Failed to coerce new value for property {property_name}. Error: {err:?}"
+                );
+                Default::default()
+            })
+        },
+        dependencies,
+        name,
+    )
+}
+
 /// Builds a typed component property from a single value definition. Callers
 /// that apply layered settings should bind `@base` before calling this helper.
 pub fn build_component_property<T>(
@@ -4046,33 +4094,7 @@ where
                     log::warn!("Failed to resolve symbol {}", dependency);
                 }
             }
-            let cloned_stack = stack.clone();
-            let cloned_ast = info.expression.clone();
-            let property_name = name.to_string();
-            LocalProperty::computed_with_name(
-                move || {
-                    let new_value =
-                        cloned_ast
-                            .compute(cloned_stack.clone())
-                            .unwrap_or_else(|error| {
-                                log::warn!(
-                                    "Failed to compute {property_name} expression {}: {}",
-                                    cloned_ast,
-                                    error
-                                );
-                                Default::default()
-                            });
-                    T::try_coerce(new_value).unwrap_or_else(|err| {
-                        log::warn!(
-                            "Failed to coerce new value for property {property_name}. Error: {:?}",
-                            err
-                        );
-                        Default::default()
-                    })
-                },
-                &dependents,
-                name,
-            )
+            computed_expression(name, info.expression.clone(), stack.clone(), &dependents)
         }
         ValueDefinition::List(_) | ValueDefinition::Gradient(_) => {
             let mut dependents = Vec::new();

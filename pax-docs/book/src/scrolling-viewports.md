@@ -453,6 +453,15 @@ measurements in place of the fixed `480` denominator. Keep the Scroller's
 geometry independent of the decorative animation so the progress mapping
 does not change its own scroll range.
 
+For a single section, choose two alignments. For example, start when the
+section's top reaches the bottom of the usable viewport and finish when
+it reaches the bottom of the fixed navigation. Call the corresponding
+scroll offsets `start` and `end`. Clamp `(scroll_y - start) / (end - start)`
+to `0..1`. Recalculate those offsets from the stationary section after a
+resize or inset change. Use zero while measurements are unavailable,
+nonfinite or equal. This gives the same pose when you jump to a position,
+restore a page there or scroll back to it.
+
 The same playhead can drive several tracks. The canonical `scroll-garden`
 example binds a vertical Carousel to a playhead for its articulated scenes.
 [Animation and Motion](animation-motion.md#share-a-playhead) explains track
@@ -464,11 +473,32 @@ For a logo that leaves a Scroller and joins fixed navigation, the
 into an additive Overlay. See [fixed Overlays](compositing-effects.md#fixed-overlays)
 and [moving existing nodes](event-handling-rust.md#find-and-move-existing-nodes).
 
-For a threshold-triggered transfer, subscribe to the bound position with
-`ctx.subscribe(...)` and use separate outward/return thresholds to avoid
-repeated reversals near the boundary. Browser scrolling can continue while
-the application thread is busy, so an application-driven transfer can lag
-behind it.
+### React to a threshold
+
+A playhead samples a pose at each position. To start a timed animation on
+entry, [watch a value](state-properties.md#watch-a-value) instead. For example,
+suppose `fraction` measures the visible share of a stationary panel from 0 to
+1, and `reading` is a boolean property on your component. In the mount handler,
+use different thresholds for opening and closing.
+
+```rust
+let reading = self.reading.local();
+ctx.watch(&fraction, move |_, visible| {
+    let threshold = if reading.get() { 0.50 } else { 0.70 };
+    reading.set_if_neq(visible >= threshold);
+});
+```
+
+The first sample opens the panel if the page is restored at 75% visibility.
+It stays open at 50% and closes below that point. Starting closed at 60%
+leaves it closed. For a panel taller than the usable viewport, divide the
+visible height by the smaller of the panel height and the usable height.
+Wait for a valid measurement before treating zero as an exit.
+
+For continuous motion, use the scroll position and current measurements
+directly. A jump can skip a nearby interval entirely. Browser scrolling can
+continue while the application thread is busy, so an application-driven
+transfer can lag behind it.
 
 ## Observe viewport proximity
 

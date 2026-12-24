@@ -373,6 +373,134 @@ fn mounted_mask_source_handlers_keep_authored_owner_and_source_context() {
 }
 
 #[test]
+fn watch_samples_distinct_results_and_keeps_history_per_observer() {
+    let mut engine = engine();
+    let _graph = engine.runtime_context.property_graph.enter();
+    let root = engine.mount_root_component(ComponentInstance::instantiate(args::<Owner>()));
+    let ctx = root.get_node_context(&engine.runtime_context);
+    let position = Property::new(0_usize);
+    let local = position.local();
+    let visible = LocalProperty::computed(move || local.get() >= 70, &[position.untyped()]);
+    let positions = Rc::new(RefCell::new(Vec::new()));
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let log = positions.clone();
+    ctx.watch(&position, move |old, new| log.borrow_mut().push((old, new)));
+    let log = changes.clone();
+    ctx.watch(&visible, move |old, new| log.borrow_mut().push((old, new)));
+    drop(visible);
+    position.set(65);
+    assert!(positions.borrow().is_empty());
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(*positions.borrow(), [(None, 65)]);
+    assert_eq!(*changes.borrow(), [(None, false)]);
+
+    position.set(72);
+    position.set(80);
+    engine.runtime_context.drain_node_effects();
+    position.set(90);
+    engine.runtime_context.drain_node_effects();
+    position.set(0);
+    position.set(90);
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(
+        *positions.borrow(),
+        [(None, 65), (Some(65), 80), (Some(80), 90)]
+    );
+    assert_eq!(*changes.borrow(), [(None, false), (Some(false), true)]);
+
+    let late = Rc::new(RefCell::new(Vec::new()));
+    let log = late.clone();
+    ctx.watch(&position, move |old, new| log.borrow_mut().push((old, new)));
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(*late.borrow(), [(None, 90)]);
+    ctx.clear_subscriptions();
+    position.set(0);
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(late.borrow().len(), 1);
+    assert_eq!(positions.borrow().len(), 3);
+    assert_eq!(changes.borrow().len(), 2);
+}
+
+#[test]
+fn watch_distinguishes_a_restored_position_from_a_live_entry() {
+    let mut engine = engine();
+    let _graph = engine.runtime_context.property_graph.enter();
+    let root = engine.mount_root_component(ComponentInstance::instantiate(args::<Owner>()));
+    let ctx = root.get_node_context(&engine.runtime_context);
+    let visible = LocalProperty::new(0.75_f64);
+    let reading = LocalProperty::new(false);
+    let entered = Rc::new(Cell::new(0));
+    let count = entered.clone();
+    let open = reading.clone();
+    ctx.watch(&visible, move |previous, fraction| {
+        let was_open = open.get();
+        let next = fraction >= if was_open { 0.50 } else { 0.70 };
+        if previous.is_some() && !was_open && next {
+            count.set(count.get() + 1);
+        }
+        open.set_if_neq(next);
+    });
+    engine.runtime_context.drain_node_effects();
+    assert!(reading.get());
+    assert_eq!(entered.get(), 0);
+    for (sample, expected) in [
+        (0.50, true),
+        (0.49, false),
+        (0.69, false),
+        (0.70, true),
+        (0.60, true),
+        (0., false),
+        (1., true),
+    ] {
+        visible.set(sample);
+        engine.runtime_context.drain_node_effects();
+        assert_eq!(reading.get(), expected);
+    }
+    assert_eq!(entered.get(), 2);
+}
+
+#[test]
+fn watch_allows_callback_writes_and_ends_with_the_mount() {
+    let mut engine = engine();
+    let _graph = engine.runtime_context.property_graph.enter();
+    let root = engine.mount_root_component(owner_template());
+    let child = root.children.get()[0].clone();
+    let source = LocalProperty::new(String::from("ready"));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let observe = || {
+        let output = log.clone();
+        let target = source.clone();
+        child
+            .get_node_context(&engine.runtime_context)
+            .watch(&source, move |previous, current| {
+                if current == "ready" {
+                    target.set(String::from("running"));
+                }
+                output.borrow_mut().push((previous, current));
+            });
+    };
+    observe();
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(
+        *log.borrow(),
+        [
+            (None, String::from("ready")),
+            (Some(String::from("ready")), String::from("running")),
+        ]
+    );
+    source.set(String::from("pending"));
+    child.clone().recurse_unmount(&engine.runtime_context);
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(log.borrow().len(), 2);
+    assert_eq!(Rc::strong_count(&log), 1);
+
+    child.recurse_mount(&engine.runtime_context);
+    observe();
+    engine.runtime_context.drain_node_effects();
+    assert_eq!(log.borrow()[2], (None, String::from("pending")));
+}
+
+#[test]
 fn inline_subscription_lifetime_belongs_to_target_and_final_unmount_releases_owner() {
     thread_local! {
         static SIGNAL: Property<usize> = Property::new(0);

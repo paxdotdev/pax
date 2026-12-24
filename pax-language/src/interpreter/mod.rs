@@ -466,7 +466,10 @@ fn recurse_pratt_parse(
                     Rule::literal_tuple_access => {
                         let mut inner = inner.into_inner();
                         let ident = inner.next().unwrap().as_str().trim().to_string();
-                        let index = inner.next().unwrap().as_str().parse::<usize>().unwrap();
+                        let index = inner.next().unwrap().as_str();
+                        let index = index
+                            .parse::<usize>()
+                            .map_err(|_| format!("invalid tuple index `{index}`"))?;
                         let value = PaxPrimary::Identifier(
                             PaxIdentifier { name: ident },
                             vec![PaxAccessor::Tuple(index)],

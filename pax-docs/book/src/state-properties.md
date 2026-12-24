@@ -1,7 +1,7 @@
 <a id="state--properties"></a>
 
 # State and Properties
-<!-- summary: Initialize and update reactive Rust state, share property handles, and derive values with computed properties and subscriptions. -->
+<!-- summary: Initialize and update reactive Rust state, share property handles, derive values, and watch for changes. -->
 <!-- tags: state, properties, reactivity, dag -->
 
 Pax represents reactive state with `Property<T>`, where `T` is the value's Rust
@@ -245,8 +245,10 @@ also uses this view: `self.progress.local().ease_to(...)`. See
 
 ## Computed properties
 
-A computed property derives its value from other properties. Use PAXEL for
-template formulas and `LocalProperty::computed` for calculations in Rust.
+A computed property derives its value from other properties. Use PAXEL in a
+template or [`paxel!{…}` in Rust](data-binding-expressions.md#evaluating-expressions-from-rust)
+for formulas. Use `LocalProperty::computed` for a Rust closure with an
+explicit dependency list.
 
 For example, the panel can expose its formatted progress label as a property.
 Add `pub progress_label: Property<String>` to `Notes` and
@@ -302,9 +304,42 @@ A subscription runs a callback when reactive dependencies change. Use it for
 side effects, such as notifying an application service of a new selection.
 Use computed properties or PAXEL for derived values.
 
-For a small observable example, log the panel's progress. Rename `_ctx` to
-`ctx` in the mount method above and add the following after its computed
-property setup:
+### Watch a value
+
+Use `ctx.watch` to react to a change in a `Property<T>` or `LocalProperty<T>`.
+Rename `_ctx` to `ctx` in the panel's mount method above and add the following
+after the computed label setup.
+
+```rust
+ctx.watch(&self.progress, |previous, current| {
+    log::info!("Progress moved from {previous:?} to {current}");
+});
+
+ctx.watch(&paxel!{self.progress >= 0.5}, |previous, reached: bool| {
+    if previous == Some(false) && reached {
+        log::info!("Passed halfway");
+    }
+});
+```
+
+The `bool` annotation supplies the result type for the inline expression.
+The first scheduled callback receives `(None, current)`, including any
+writes before that evaluation. Use it to synchronize initial state.
+The second example checks for `Some(false)` so opening the panel already
+past halfway stays quiet. Going from 40% to 60% triggers both watches.
+Going from 60% to 80% changes only the numeric result.
+
+Each watch keeps its source alive and retains a clone of the last value.
+The value type must implement `PartialEq`. Several writes can produce one
+observation. A change from 40% to 60% and back to 40% before the next
+evaluation can leave both watches quiet. For an action tied to a specific
+press or release, use an [event handler](event-handling-rust.md).
+
+### Subscribe to dependencies
+
+Use `ctx.subscribe` when several inputs should trigger one callback, or
+when you need to react to invalidation even if a result compares equal.
+This version reads the progress itself.
 
 ```rust
 let progress = self.progress.local();
@@ -323,12 +358,12 @@ Pax schedules the callback once for the initial state, then when dependencies
 change. Several writes can produce one callback observing the latest value.
 Registration itself does not call the callback immediately.
 
-Subscriptions end when their node unmounts. `ctx.clear_subscriptions()` removes
-all subscriptions on that node; there is no individual cancellation handle.
+Watches and subscriptions end when their node unmounts.
+`ctx.clear_subscriptions()` removes both kinds on that node. There is
+no individual cancellation handle.
 
 Callbacks run on the UI thread. Keep them short, move blocking I/O elsewhere,
-and avoid effects that continually trigger one another. Put actions tied to a
-specific button press in its [event handler](event-handling-rust.md).
+and avoid effects that continually trigger one another.
 
 <a id="the-property-graph"></a>
 ## How updates travel
@@ -346,8 +381,8 @@ An input change marks dependent computed values *dirty*, meaning their cached
 results may be out of date. Pax recalculates them when they are needed. Until
 another input changes, repeated reads reuse the cached result.
 
-Subscriptions observe changes even when no template reads the value. This is
-why side effects belong in subscriptions rather than computed evaluators.
+Watches and subscriptions observe changes even when no template reads the
+value. Keep side effects in these callbacks and computed evaluators pure.
 
 Queued reactive work does not keep a binding alive. If its last owner goes
 away before the work starts, Pax skips it. If a running update removes the
@@ -359,6 +394,9 @@ Use `LocalProperty::computed_with_cutoff` when a frequently changing input
 produces a mostly stable result and its dependents are expensive to update.
 Pax compares each new result with the last accepted value before notifying
 those dependents.
+
+A watch checks for equality only at its own callback. A cutoff on a shared
+calculation can spare every dependent from updating.
 
 For example, a pointer position might select one bucket for every 20 units:
 

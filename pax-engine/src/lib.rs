@@ -39,7 +39,50 @@ pub use pax_chassis_common;
 #[cfg(feature = "json")]
 pub use serde_json;
 
+// The procedural macro emits paths through this facade. Import the alias
+// inside each expansion so direct and renamed pax-kit dependencies both work.
+#[doc(hidden)]
+pub use crate as __paxel_engine;
+
 mod declarative_macros {
+    /// Create a reactive [`LocalProperty`](crate::LocalProperty) from a PAXEL formula.
+    ///
+    /// Use `self.field` for component properties and bare names for local handles.
+    /// The macro parses the formula at compile time and captures the referenced
+    /// properties in the current UI graph. As in templates, the target type
+    /// determines how the evaluated PAXEL value is converted.
+    ///
+    /// ```
+    /// use pax_engine::{paxel, LocalProperty};
+    /// # pax_engine::api::Functions::register_all_functions();
+    /// let playing = LocalProperty::new(true);
+    /// let animated = LocalProperty::new(false);
+    /// let running: LocalProperty<bool> = paxel!{playing && animated};
+    /// assert!(!running.get());
+    /// animated.set(true);
+    /// assert!(running.get());
+    /// ```
+    ///
+    /// A watch can also take a temporary expression directly.
+    ///
+    /// ```
+    /// # use pax_engine::{api::NodeContext, paxel, Property};
+    /// # fn install(ctx: &NodeContext, fraction: &Property<f64>) {
+    /// ctx.watch(&paxel!{fraction >= 0.70}, |previous, visible: bool| {
+    ///     if previous == Some(false) && visible {
+    ///         // Entered after the initial observation.
+    ///     }
+    /// });
+    /// # }
+    /// ```
+    #[macro_export]
+    macro_rules! paxel {
+        ($($tokens:tt)*) => {{
+            use $crate::__paxel_engine;
+            $crate::pax_macro::__paxel!($($tokens)*)
+        }};
+    }
+
     #[macro_export]
     macro_rules! pax_struct {
         ($name:ident { $($field:ident : $value:expr),* $(,)? }) => {

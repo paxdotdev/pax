@@ -17,6 +17,17 @@ fn test_number() {
 }
 
 #[test]
+fn out_of_range_numeric_literals_return_errors() {
+    for literal in [
+        "9223372036854775808",
+        "9223372036854775808px",
+        "rgb(300,0,0)",
+    ] {
+        assert!(from_pax(literal).is_err(), "{literal}");
+    }
+}
+
+#[test]
 fn test_pixels() {
     let pixels_pax = "10px".to_string();
     let expected = PaxValue::Size(Size::Pixels(Numeric::I64(10)));

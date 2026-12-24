@@ -217,6 +217,36 @@ impl NodeContext {
         (self.get_elapsed_millis)()
     }
 
+    /// Observe the value of a shared or local property for this node's lifetime.
+    ///
+    /// The first scheduled evaluation calls `f(None, current)`. Later evaluations
+    /// call `f(Some(previous), current)` only for distinct values. Several writes
+    /// can coalesce, so `previous` is the last value this watch observed. Writes
+    /// before the first evaluation contribute to its initial value.
+    ///
+    /// The watch retains a local handle and one previous value. Unmounting the
+    /// node or calling `ctx.clear_subscriptions()` removes it. Use
+    /// `ctx.subscribe` for a list of dependencies or raw invalidation.
+    pub fn watch<T: properties::PropertyValue + PartialEq>(
+        &self,
+        source: &impl PropertyBinding<T>,
+        f: impl Fn(Option<T>, T) + 'static,
+    ) {
+        let source = source.local();
+        let last = std::cell::Cell::new(None);
+        self.subscribe(&[source.untyped()], move || {
+            let current = source.get();
+            let previous = last.take();
+            if previous.as_ref() == Some(&current) {
+                last.set(previous);
+                return;
+            }
+            // A callback can write properties and schedule another evaluation.
+            last.set(Some(current.clone()));
+            f(previous, current);
+        });
+    }
+
     /// Attach a dependency subscription whose callback runs when any dependency dirties.
     pub fn subscribe(&self, dependencies: &[UntypedProperty], f: impl Fn() + 'static) {
         match self.expanded_node.upgrade() {
@@ -230,7 +260,7 @@ impl NodeContext {
         }
     }
 
-    /// Remove all subscriptions registered on this node.
+    /// Remove all watches and subscriptions registered on this node.
     pub fn clear_subscriptions(&self) {
         match self.expanded_node.upgrade() {
             Some(expanded_node) => borrow_mut!(expanded_node.subscriptions).clear(),

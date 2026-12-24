@@ -5,6 +5,14 @@ mod launch;
 mod root_crate;
 mod source;
 
+#[doc(hidden)]
+#[proc_macro]
+pub fn __paxel(input: proc_macro::TokenStream) -> proc_macro::TokenStream {
+    pax_codegen::paxel::expand(input.into())
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
 /// Prepare a separately linked UI library. With no arguments, select this
 /// package's library or its `package.metadata.pax.cartridge` selection;
 /// `init!(my_ui)` selects an explicit dependency.

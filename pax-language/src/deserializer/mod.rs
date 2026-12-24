@@ -208,7 +208,13 @@ impl<'de> PaxDeserializer<'de> {
                 let channel = self.ast.into_inner().next().unwrap();
                 match channel.as_rule() {
                     Rule::literal_number_integer => {
-                        visitor.visit_enum(ColorChannelInteger(channel.as_str().parse().unwrap()))
+                        let text = channel.as_str();
+                        let value = text.parse().map_err(|_| {
+                            Error::Message(format!(
+                                "expected a color channel in 0..=255, got `{text}`"
+                            ))
+                        })?;
+                        visitor.visit_enum(ColorChannelInteger(value))
                     }
                     Rule::literal_number_with_unit => {
                         let unit = channel.clone().into_inner().nth(1).unwrap().as_str().trim();
