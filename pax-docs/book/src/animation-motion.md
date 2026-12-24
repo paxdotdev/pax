@@ -416,6 +416,11 @@ gestures and submits once on a valid release. The counter handles that
 pax-cli run --path examples/increment-cube --target web
 ```
 
+To change the tag, edit the two `Text` elements in `src/invitation_tag.pax`.
+The example bundles a small font for **Click Me** and **Tap Me**. For other
+letters, choose a [font with the glyphs you need](text-fonts-images.md#load-a-font-file-on-web)
+in the `.invitation` rule.
+
 The 3D roll and brushed-steel finish require WGPU and the `3d` and `shaders` features.
 CPU rendering supplies a flat silver counter with the same press/release feedback.
 Set `reduced_motion=true` on `IncrementCube` to disable the idle hover.

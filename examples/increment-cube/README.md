@@ -4,13 +4,13 @@ The centered cube starts with a pink **Click Me** tag on desktop or **Tap Me**
 on mobile (`@mobile`, independent of window width). The tag hangs from the
 top edge, just left of center. The knotted cord, metallic
 eyelet, and punched paper are drawn in `src/invitation_tag.pax`. The paper scales
-to 110% around the eyelet on mobile. Both versions use the bundled
-[Great Vibes](https://github.com/google/fonts/tree/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/greatvibes)
-script face (license: `assets/fonts/OFL-GreatVibes.txt`). The count starts at zero. The first
-activation turns the tagged face away and lands on **1**. The tag gives way to
-**2** when that face is needed on the second roll. Each later activation rolls to
-the next number. From 7 onward, the newest value replaces the oldest of the
-six printed numbers. The count survives responsive remounts in the website.
+to 110% around the eyelet on mobile.
+
+The count starts at zero. The first activation turns the tagged face away
+and lands on **1**. The tag gives way to **2** when that face is needed on
+the second roll. Each later activation rolls to the next number. From 7
+onward, the newest value replaces the oldest of the six printed numbers.
+The count survives responsive remounts in the website.
 
 The cube takes a direct turn on X and Y, with a small sideways tilt that
 brings an edge into view. Quick clicks wind up the roll in the direction it
@@ -84,3 +84,25 @@ For the smaller introductory counter, see [Increment](../fixtures/increment).
 Its CLI starter remains `pax-cli create my-counter --example=increment`.
 See [Animation and Motion](../../pax-docs/book/src/animation-motion.md#wind-up-a-roll)
 for the teaching walkthrough.
+
+## Change the tag wording
+
+Edit the two `Text` elements in [invitation_tag.pax](src/invitation_tag.pax).
+The first chooses **Tap** or **Click** with `@mobile`. The second reads **Me**
+on both layouts.
+
+The bundled **Pax Invitation** font is a subset of
+[Great Vibes](https://github.com/google/fonts/tree/45e3d5269e4a17d823f6d84470bc084dc5ae46f6/ofl/greatvibes)
+made for these words. For different letters, switch the font in the
+`.invitation` rule. For example, to write **Roll Me** in the same script,
+copy the full `GreatVibes-Regular.ttf` from the linked directory into
+`assets/fonts/` and use this setting.
+
+```pax
+font: Font::Web("Great Vibes", "assets/fonts/GreatVibes-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+```
+
+Keep the [font license](assets/fonts/OFL-GreatVibes.txt) with either version.
+Remove the unused font file from `assets/fonts/` to keep it out of the build.
+Each line has 84 logical pixels of width with wrapping off. Check both labels
+and reduce `font_size` if they overrun the tag.

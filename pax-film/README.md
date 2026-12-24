@@ -91,7 +91,7 @@ Serve the output directory with HTTP byte ranges enabled and check `/apps/rust/`
 
 The animated Pax mark, Radiance and Sateen come from `pax-std`.
 
-The book uses the circuit-board fixture's Pax mark and the Increment Cube's Great Vibes face. On the GPU, `LibraryLight` casts warm light across the shelf and draws drifting dust from the local film frame. Compare book frames 0, 20 and 36 to see volume XII emerge from the beam. The two code blocks show the NumberCube binding and the increment handler with its parameters folded. The timeline stages the taps and count changes so the viewer can seek.
+The book uses the circuit-board fixture's Pax mark and the full Great Vibes face in `assets/book/`. On the GPU, `LibraryLight` casts warm light across the shelf and draws drifting dust from the local film frame. Compare book frames 0, 20 and 36 to see volume XII emerge from the beam. The two code blocks show the NumberCube binding and the increment handler with its parameters folded. The timeline stages the taps and count changes so the viewer can seek.
 
 The tablet shows six shelves from the Paxflix catalog. At frames 226 and 311, native Pax Scrollers replay vertical and horizontal scroll positions sampled from Chrome touch flicks, including momentum after release. The samples are retimed to whole frames and scaled to land on the chosen shelf and film.
 

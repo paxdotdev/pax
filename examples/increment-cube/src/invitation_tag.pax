@@ -46,7 +46,7 @@
     .invitation {
         width: 100%  height: 48px  wrap: false  selectable: false  _raycastable: false
         style: {
-            font: Font::Web("Great Vibes", "assets/fonts/GreatVibes-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
+            font: Font::Web("Pax Invitation", "assets/fonts/PaxInvitation-Regular.ttf", FontStyle::Normal, FontWeight::Normal)
             font_size: 34px  fill: rgb(22, 12, 18)
             align_horizontal: TextAlignHorizontal::Center  align_vertical: TextAlignVertical::Center
         }
