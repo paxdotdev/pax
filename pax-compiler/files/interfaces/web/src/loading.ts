@@ -21,8 +21,25 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
     const adapter = split.loader;
     const prepareLoader = () => createHost().initApplication({...options, glue, element: loaderSlot,
         loader: true, holdPresentation: true, yieldMount: true, pageScroll: false, documentRouting: false});
-    let loader = await prepareLoader()
-        .catch(error => { container.remove(); throw error; });
+    const preparingLoader = prepareLoader();
+    let attempt: AbortController | undefined;
+    let earlyRelease: (() => void) | undefined;
+    const abort = () => { earlyRelease?.(); attempt?.abort(); };
+    options.signal?.addEventListener('abort', abort, {once: true});
+    // Only overlap the request when the standalone page already has a visible
+    // preview. The first attempt takes over this lease after loader publication.
+    if (options.documentRouting && options.loaderExit === 'first_viewport'
+        && (options.loaderPrepBeforeExitMs ?? 0) > 0 && !document.hidden && !options.signal?.aborted
+        && split.acquire && adapter.prime && options.element.querySelector(':scope > [data-pax-default-loader]')) {
+        earlyRelease = split.acquire();
+        adapter.prime();
+    }
+    let loader = await preparingLoader.catch(error => {
+        options.signal?.removeEventListener('abort', abort);
+        earlyRelease?.();
+        container.remove();
+        throw error;
+    });
     let loaderExiting = false;
     let main: ApplicationSurface | undefined;
     let mountFailure: Promise<never> | undefined;
@@ -30,7 +47,6 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
     let generation = 0;
     let received = 0;
     let total: number | undefined;
-    let attempt: AbortController | undefined;
     let request: ((action: string) => void) | undefined;
     let poll = 0;
     const update = (next: string, error?: string, retry = false, cancel = false) => {
@@ -38,8 +54,6 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
         loader.chassis?.loading_update(next, received, total, error, retry, cancel);
         container.dataset.paxLoading = next;
     };
-    const abort = () => { attempt?.abort(); };
-    options.signal?.addEventListener('abort', abort, {once: true});
     const pump = () => {
         if (closed) return;
         const action = loader.chassis?.take_loading_request();
@@ -47,7 +61,6 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
         if (action) request?.(action);
         poll = requestAnimationFrame(pump);
     };
-    pump();
     const waitFrame = async (signal = options.signal, deadline?: number) => {
         signal?.throwIfAborted();
         let timer: number | undefined, raf: number | undefined;
@@ -69,6 +82,7 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
         }
     };
     try {
+        pump();
         while (!loader.publish()) { await waitFrame(); options.signal?.throwIfAborted(); }
         // Keep the HTML preview through renderer setup, including any frames
         // spent waiting for the loader's first visible surface.
@@ -79,7 +93,8 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
             const current = ++generation;
             // The module belongs to the shared Wasm runtime. A cancelled view
             // releases its interest; another live application may still need it.
-            const release = split.acquire ? split.acquire() : () => adapter.cancel();
+            const release = earlyRelease ?? (split.acquire ? split.acquire() : () => adapter.cancel());
+            earlyRelease = undefined;
             attempt.signal.addEventListener('abort', release, {once: true});
             const unobserve = adapter.observe((state: any) => {
                 if (current !== generation || attempt?.signal.aborted) return;
@@ -186,6 +201,7 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
         }
     } catch (error) {
         closed = true;
+        earlyRelease?.();
         options.signal?.removeEventListener('abort', abort);
         loader.close(); main?.close(); container.remove();
         throw error;

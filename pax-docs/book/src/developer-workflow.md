@@ -221,6 +221,17 @@ submission in the `submissions` of a `publication` event with phase `sealed`
 or `retained-submit`. Compare its tile ID with the batch's `required` IDs.
 An already displayed tile can be required without a new submission.
 
+On Mac and iPad Safari with WebGPU, add `pax_defer_tile_snapshots=1` to
+the URL to test batching 2D reads for repaints after mounting. This can
+help steady animation but can also increase gaps during repeated scrolls.
+Remove the parameter to compare with the default immediate copies. Look
+for `method: deferred-2d` and a `tile-snapshot-read` with `trigger: batch`
+at the end of the render service, or `trigger: reuse` if the renderer
+needed the source sooner. These reads count toward the service's time.
+First draws on new tile assignments stay synchronous.
+A measured vertical page scroll also restores immediate copies until the
+next full scene publishes.
+
 On iPhone Safari with WebGPU, add `pax_defer_tile_snapshots=1` to the URL
 to test deferred 2D copies. The default is to copy during submission.
 With the experiment enabled, `method: deferred-2d` means the presenter
@@ -229,8 +240,8 @@ buffer sooner, it forces the read before reuse, resize or release. Older
 renderers and browsers without the required queue access still copy
 immediately.
 
-Match `tile-snapshot-read` to the same `submission` to see when a deferred
-copy actually ran. Its `trigger` is `queue` for GPU completion or `reuse`
+For the iPhone experiment, match `tile-snapshot-read` to the same `submission`
+to see when the copy ran. Its `trigger` is `queue` for GPU completion or `reuse`
 when the renderer needs the buffer back. `elapsedMs` measures synchronous
 copy work, including setup if the browser falls back to a bitmap request.
 A queue callback charges the shared work budget with `grantedMs: 0`.

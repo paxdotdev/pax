@@ -14,7 +14,7 @@ const source = buildSync({stdin: {
 class TestGPUCanvasContext {}
 
 function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument, retireBitmapSources = false,
-    reuseSources = false) {
+    reuseSources = false, batchRepaints = false) {
     const log = [];
     const warnings = [];
     const listeners = new Map();
@@ -91,6 +91,7 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
         prefer_canvas_snapshots: () => !!snapshotDocument,
         supports_early_first_publication: () => !!text?.requiredPageTileOwner,
         reuse_canvas_sources: () => reuseSources,
+        batch_canvas_repaints: () => batchRepaints,
         ...(retireBitmapSources ? {retire_bitmap_sources: () => true} : {}),
         set_displayed_scroll_reader() {}, prepare_displayed_input: () => true,
         retain_visible_frame: () => state.resident,
@@ -274,19 +275,19 @@ test('a detached canvas captures the submitted pixels and waits for the matching
     assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
 });
 
-function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture) {
+function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture, recycle = true, batch = false) {
     const reads = [], work = [];
     let fail = false;
     let now = 0;
     const doc = {clock: {now: () => now}, defaultView: {location: {search}, navigator: {userAgent: ''}}, createElement() {
-        const target = {dataset: {}, style: {}, remove() {}, getContext: () => fail ? null : {
+        const target = {dataset: {}, style: {}, remove() {}, replaceWith(next) { this.replacement = next; }, getContext: () => fail ? null : {
             drawImage(src) { now += 2; reads.push([src.ink, target.width, target.height]); },
         }};
         return target;
     }};
     const h = harness(undefined, undefined, true, {
-        requiredPageTileOwner() {}, publishInitialText() {}, publicationCapture: capture,
-    }, doc, false, true);
+        ...(!batch && {requiredPageTileOwner() {}}), publishInitialText() {}, publicationCapture: capture,
+    }, doc, false, recycle, batch);
     if (capture) h.owner.observeTile = (event, tile) => capture.tile(event, tile);
     const queue = {onSubmittedWorkDone() {
         return new Promise((resolve, reject) => work.push({resolve, reject}));
@@ -355,6 +356,147 @@ test('queue and forced copies each spend the shared allowance exactly once', asy
         assert.equal(budget.remaining, before);
         owner.dispose();
     }
+});
+
+test('Mac and iPad Safari use immediate copies unless the experiment is enabled', () => {
+    for (const recycle of [true, false]) for (const search of ['', '?pax_defer_tile_snapshots=0']) {
+        const {canvas, owner} = pendingCanvas(search, undefined, recycle, true);
+        assert.equal(canvas.dataset.paxBitmapFront, recycle ? 'recycle' : '');
+        owner.dispose();
+    }
+});
+
+test('Safari batches only repaints and charges the reads to their render service', async () => {
+    for (const recycle of [true, false]) for (const force of [false, true]) {
+        const capture = new SurfaceCapture(0, {}, undefined, true);
+        const {budget, frames, owner, canvas, state, submit, source, work, reads, log} =
+            pendingCanvas(undefined, capture, recycle, true);
+        assert.equal(canvas.dataset.paxBitmapFront, recycle ? 'defer' : 'batch');
+        const paint = () => submit(source, false, new AbortController().signal);
+        owner.renderBatch(() => {
+            paint();
+            assert.deepEqual(reads, [['first', 80, 40]]);
+        });
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence++;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        log.length = 0;
+        const deadline = new AbortController();
+        const before = budget.remaining;
+        budget.run(3, () => owner.renderBatch(() => {
+            source.ink = 'second';
+            submit(source, false, deadline.signal);
+            assert.equal(reads.length, 1);
+            if (force) {
+                deadline.abort();
+                source.ink = 'third';
+                assert.equal(reads.length, 2);
+            }
+        }));
+        assert.deepEqual(reads, [['first', 80, 40], ['second', 80, 40]]);
+        assert.equal(budget.remaining, before - 2);
+        assert.equal(frames.length, 1);
+        assert.equal(work.length, 0);
+        deadline.abort();
+        owner.receive([{TextUpdate: {id: 7}}]);
+        assert.ok(owner.settled());
+        await new Promise(resolve => setImmediate(resolve));
+        const timings = Array.from(capture.snapshot().events).filter(e => e.event === 'tile-snapshot-read');
+        assert.deepEqual(timings.map(e => e.trigger), [force ? 'reuse' : 'batch']);
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(log, []);
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        assert.deepEqual(log, ['TextUpdate', 'input']);
+        canvas.release();
+        assert.equal(canvas.paxReusableSource, recycle ? source : undefined);
+        owner.dispose();
+    }
+});
+
+test('page movement suspends batching until a complete scene publishes', async () => {
+    const {owner, state, source, submit, reads} = pendingCanvas(undefined, undefined, true, true);
+    const paint = () => submit(source, false, new AbortController().signal);
+    paint();
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    state.complete = state.fence++;
+    assert.ok(owner.publish());
+    owner.finishTurn();
+
+    owner.observePageScroll(1, 0, 120);
+    owner.renderBatch(() => {
+        paint();
+        assert.equal(reads.length, 2);
+    });
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    assert.equal(owner.publish(), false);
+    owner.finishTurn();
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    owner.finishTurn();
+
+    owner.renderBatch(() => {
+        paint();
+        assert.equal(reads.length, 2);
+    });
+    assert.equal(reads.length, 3);
+    owner.dispose();
+});
+
+test('a new assignment, disabled batching and older renderers still copy immediately', async () => {
+    for (const kind of ['generation', 'content', 'control', 'old', 'outside']) {
+        const {owner, state, canvas, submit, source, work, reads} =
+            pendingCanvas(kind === 'control' ? '' : undefined, undefined, true, true);
+        submit(source);
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence++;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        if (kind === 'generation') canvas.dataset.surfaceGeneration = '2';
+        if (kind === 'content') canvas.dataset.surfaceContentRevision = '2';
+        const paint = () => {
+            submit(source, false, kind === 'old' || kind === 'control' ? undefined : new AbortController().signal);
+            assert.equal(reads.length, 2);
+        };
+        if (kind === 'control') assert.equal(canvas.dataset.paxBitmapFront, 'recycle');
+        if (kind === 'outside') paint();
+        else owner.renderBatch(paint);
+        assert.equal(work.length, 0);
+        owner.dispose();
+    }
+});
+
+test('a failed render flushes pending reads and a late fallback cannot recycle the source', async () => {
+    const {owner, state, canvas, submit, source, reads, work, failCopy} =
+        pendingCanvas(undefined, undefined, true, true);
+    submit(source);
+    await Promise.resolve();
+    assert.ok(owner.settled());
+    state.complete = state.fence++;
+    assert.ok(owner.publish());
+    owner.finishTurn();
+    const deadline = new AbortController();
+    let finish, closes = 0;
+    source.snapshot = new Promise(resolve => { finish = resolve; });
+    failCopy();
+    assert.throws(() => owner.renderBatch(() => {
+        submit(source, false, deadline.signal);
+        throw Error('interrupted');
+    }), /interrupted/);
+    deadline.abort();
+    canvas.release();
+    assert.equal(canvas.paxReusableSource, undefined);
+    assert.deepEqual(reads, [['first', 80, 40]]);
+    owner.dispose();
+    finish({close() { closes++; }});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closes, 1);
+    assert.equal(work.length, 0);
 });
 
 test('a discarded deferred copy never reads a later assignment or a transparent clear', async () => {

@@ -2182,6 +2182,11 @@ impl PaxChassisWeb {
     }
 
     #[doc(hidden)]
+    pub fn batch_canvas_repaints(&self) -> bool {
+        self.surface_policy.browser.batch_canvas_repaints()
+    }
+
+    #[doc(hidden)]
     pub fn reuse_canvas_sources(&self) -> bool {
         self.surface_policy.browser.reuse_canvas_sources()
     }

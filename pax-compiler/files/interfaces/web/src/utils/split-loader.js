@@ -12,19 +12,38 @@ export function createSplitLoader({url, getImports, fetcher = (...args) => fetch
       try { observer(latest); } catch (error) { console.error('Loading observer failed', error); }
     }
   };
+  // Hold one unread response until load() can report progress. The loader
+  // must publish before we start reading, compiling or touching shared memory.
+  let primed;
+  function prime() {
+    if (previewMs || primed || pending || installed || poisoned) return;
+    controller = new AbortController();
+    const signal = controller.signal;
+    const request = {};
+    request.response = Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      request.started = performance.now();
+      return fetcher(url, {signal});
+    });
+    // Early failures are reported through load() once the UI can offer retry.
+    void request.response.catch(() => {});
+    primed = request;
+  }
   function load() {
     if (installed) return Promise.resolve(installed);
     if (poisoned) return Promise.reject(poisoned);
     if (pending) return pending;
-    controller = new AbortController();
+    const request = primed;
+    primed = undefined;
+    if (!request) controller = new AbortController();
     const signal = controller.signal;
     const attempt = Promise.resolve().then(async () => {
       let phase = 'downloading', received = 0, reader;
-      const started = performance.now();
+      const started = request?.started ?? performance.now();
       try {
         emit({phase, received, total: decodedSize, started});
         signal.throwIfAborted();
-        const response = await fetcher(url, {signal});
+        const response = await (request?.response ?? fetcher(url, {signal}));
         if (!response.ok) throw new Error(`HTTP ${response.status} loading ${url}`);
         if (!response.body) throw new Error('The module response has no body');
         // Response streams expose decoded bytes. Content-Length is usable only
@@ -108,8 +127,11 @@ export function createSplitLoader({url, getImports, fetcher = (...args) => fetch
     return attempt;
   }
   return {
-    load,
-    cancel() { if (!installed && !installing) controller?.abort(); },
+    load, prime,
+    cancel() {
+      primed = undefined;
+      if (!installed && !installing) controller?.abort();
+    },
     observe(callback) { observers.add(callback); if(latest) callback(latest); return () => observers.delete(callback); },
     get state() { return latest; },
     // Rust's fallible wrapper owns callback data. Settle each invocation once,

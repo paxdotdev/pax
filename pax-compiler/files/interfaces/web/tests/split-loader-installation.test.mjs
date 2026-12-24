@@ -130,3 +130,99 @@ test('each Rust callback settles exactly once after a delayed installation', asy
     assert.deepEqual(calls, [[2, 4, true], [3, 5, true]]);
     assert.equal(installation.calls(), 1);
 });
+
+test('priming starts one timed request without reading, notifying observers or installing', async t => {
+    let now = 10, calls = 0;
+    t.mock.method(performance, 'now', () => now);
+    const response = new Response(minimal);
+    const loader = createSplitLoader({
+        url: 'fixture', decodedSize: minimal.length, getImports: () => ({}),
+        fetcher: async () => { calls++; return response; },
+    });
+    const events = [];
+    loader.observe(state => events.push(state));
+    loader.prime(); loader.prime();
+    await Promise.resolve();
+    assert.equal(calls, 1);
+    assert.equal(response.bodyUsed, false);
+    assert.deepEqual(events, []);
+    now = 80;
+    const first = loader.load();
+    loader.prime();
+    assert.equal(loader.load(), first);
+    const result = await first;
+    assert.equal(response.bodyUsed, true);
+    assert.equal(loader.state.received, minimal.length);
+    assert.equal(loader.state.total, minimal.length);
+    assert.equal(loader.state.elapsedMs, 70);
+    assert.equal(loader.state.phase, 'ready');
+    assert.ok(events.every(state => state.started === 10));
+    loader.prime();
+    assert.equal(await loader.load(), result);
+    assert.equal(calls, 1);
+});
+
+test('early request failures wait for load and only a retry starts a second request', async () => {
+    for (const failure of ['network', 'status', 'size']) {
+        let calls = 0;
+        const loader = createSplitLoader({
+            url: 'fixture', decodedSize: minimal.length, getImports: () => ({}),
+            fetcher: () => {
+                if (++calls > 1) return new Response(minimal);
+                if (failure === 'network') throw new Error('network error');
+                if (failure === 'status') return new Response('unavailable', {status: 503});
+                return new Response(Uint8Array.from([...minimal, 0, 1, 0]));
+            },
+        });
+        loader.prime();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(loader.state, undefined);
+        await assert.rejects(loader.load(), /network error|HTTP 503|size mismatch/);
+        assert.equal(loader.state.retryable, true);
+        assert.equal(calls, 1);
+        await loader.load();
+        assert.equal(calls, 2);
+    }
+});
+
+test('cancellation drops an unread response and aborts an adopted request before retry', async () => {
+    const signals = [];
+    const loader = createSplitLoader({
+        url: 'fixture', getImports: () => ({}),
+        fetcher: async (_, {signal}) => {
+            signals.push(signal);
+            if (signals.length !== 2) return new Response(minimal);
+            return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+        },
+    });
+    loader.prime(); loader.cancel();
+    await Promise.resolve();
+    assert.equal(signals.length, 0);
+    loader.prime(); await Promise.resolve(); loader.cancel();
+    assert.equal(signals[0].aborted, true);
+    loader.prime();
+    const loading = loader.load();
+    await Promise.resolve();
+    loader.cancel();
+    await assert.rejects(loading, {name: 'AbortError'});
+    assert.equal(signals[1].aborted, true);
+    await loader.load();
+    assert.equal(signals.length, 3);
+    assert.equal(loader.state.phase, 'ready');
+});
+
+test('the paced loader preview still starts the request on load', async () => {
+    const location = globalThis.location;
+    try {
+        globalThis.location = {search: '?pax_loader_ms=100'};
+        const {loader, requests} = fixture();
+        loader.prime();
+        await Promise.resolve();
+        assert.equal(requests(), 0);
+        await loader.load();
+        assert.equal(requests(), 1);
+    } finally {
+        if (location) globalThis.location = location;
+        else delete globalThis.location;
+    }
+});

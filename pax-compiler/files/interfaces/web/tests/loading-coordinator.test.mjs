@@ -10,7 +10,8 @@ const source = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8
     .replace("import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href)", 'getSplit()');
 const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false, preview, loaderReady = true} = {}) {
+function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false, preview, loaderReady = true,
+    documentRouting = false, split, loaderSetup} = {}) {
     const jobs = new Map(), phases = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
@@ -43,7 +44,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             clearTimeout(id) { timers.delete(id); },
         },
         requestAnimationFrame: frame, cancelAnimationFrame: id => jobs.delete(id), requestPreparationFrame: frame,
-        getSplit: async () => ({loader: adapter, acquire: () => {
+        getSplit: async () => split ?? ({loader: adapter, acquire: () => {
             let released = false; return () => { if (!released) { released = true; retired++; } };
         }}),
     });
@@ -51,9 +52,10 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         assert.equal(selector, ':scope > [data-pax-default-loader]');
         return preview;
     }}, cartridgeUrl: '/app', signal: controller.signal,
-        startupData: new Uint8Array([7]), loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
+        startupData: new Uint8Array([7]), documentRouting, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
         if (options.loader) {
             assert.equal(elements[2].hidden, false, 'loader preparation needs a slot that participates in layout');
+            if (loaderSetup) await loaderSetup();
             loaders++; return makeLoader();
         }
         let acknowledge, finish, fail;
@@ -404,4 +406,74 @@ test('aborting during headroom retires the held app without releasing input', as
     h.controller.abort(); await assert.rejects(h.pending, {name: 'AbortError'});
     await h.advance(200); assert.equal(h.applications[0].inputEnabled, false);
     assert.equal(h.applications[0].isClosed, true);
+});
+
+function standalone(options = {}) {
+    return harness({documentRouting: true, loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600,
+        preview: {remove() {}}, loaderReady: false, ...options});
+}
+
+test('only visible standalone pages with a default preview and covered preparation prime the request', async () => {
+    for (const options of [{}, {hidden: true}, {documentRouting: false}, {preview: undefined},
+        {loaderExit: 'full_mount'}, {loaderPrepBeforeExitMs: 0}, {legacy: true}]) {
+        let primes = 0, loads = 0;
+        const h = standalone({...options, splitAdapter: {
+            prime: options.legacy ? undefined : () => primes++,
+            load: async () => { loads++; }, observe: () => () => {},
+        }});
+        if (options.hidden) h.setHidden(true);
+        await flush(); await h.frame();
+        assert.equal(primes, Object.keys(options).length ? 0 : 1);
+        assert.equal(loads, 0);
+        assert.deepEqual(h.phases, []);
+        h.setHidden(false); h.publishLoader();
+        for (let i = 0; i < 5; i++) await h.frame();
+        await h.pending;
+        assert.equal(loads, 1);
+        assert.equal(h.retired(), 1);
+        assert.equal(h.phases.at(-1), 'active');
+    }
+});
+
+test('aborting the split import cannot prime a late module or initialize the loader', async () => {
+    let resolve, acquired = 0;
+    const split = new Promise(done => { resolve = done; });
+    const h = standalone({split});
+    h.controller.abort();
+    await assert.rejects(h.pending, {name: 'AbortError'});
+    resolve({loader: {prime() {}}, acquire() { acquired++; }});
+    await flush();
+    assert.equal(acquired, 0);
+    assert.equal(h.loaders(), 0);
+});
+
+test('loader setup failure and cancellation release only the departing view before publication', async () => {
+    let owners = 0, cancelled = 0, loads = 0;
+    const split = {
+        loader: {prime() {}, load: async () => { loads++; }, observe: () => () => {}},
+        acquire() {
+            owners++;
+            let released = false;
+            return () => {
+                if (!released && --owners === 0) cancelled++;
+                released = true;
+            };
+        },
+    };
+    const live = standalone({split});
+    const closed = standalone({split});
+    const failed = standalone({split, loaderSetup: async () => { throw new Error('renderer setup failed'); }});
+    await assert.rejects(failed.pending, /renderer setup failed/);
+    assert.equal(owners, 2);
+    closed.controller.abort();
+    await assert.rejects(closed.pending, {name: 'AbortError'});
+    assert.equal(owners, 1);
+    assert.equal(cancelled, 0);
+    assert.equal(loads, 0);
+    live.publishLoader();
+    for (let i = 0; i < 5; i++) await live.frame();
+    await live.pending;
+    assert.equal(loads, 1);
+    assert.equal(owners, 0);
+    assert.equal(cancelled, 1);
 });

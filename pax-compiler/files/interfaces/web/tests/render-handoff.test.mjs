@@ -13,7 +13,7 @@ const schedulerModule = {exports: {}};
 vm.runInNewContext(transformSync(readFileSync(new URL('../src/utils/cooperative-render.ts', import.meta.url), 'utf8'),
     {loader:'ts', format:'cjs'}).code, {module:schedulerModule, exports:schedulerModule.exports});
 function harness(synchronized = false) {
-    const state = {remaining: 4, pendingProperties: false, settled: true, calls: [],
+    const state = {remaining: 4, batches: 0, pendingProperties: false, settled: true, calls: [],
         tasks: [], finishes: 0, observe: () => {}, report: {pending: true, visible_pending: true}};
     // Use the real coalescing/wakeup behavior, with explicit host-task delivery.
     class Scheduler extends schedulerModule.exports.CooperativeRenderScheduler {
@@ -21,9 +21,12 @@ function harness(synchronized = false) {
     }
     const module = {exports: {}};
     vm.runInNewContext(transformSync(`
-        let admission;
+        const admission = state.admission = {mounting: false, afterSubmission() {}};
         let ordinaryRenderPending = false, retainOnInterruption = false, frameInProgress = false, paintPending = false;
-        const presentation = synchronized ? {settled() {return true;}} : undefined;
+        const presentation = synchronized ? {
+            settled() {return true;},
+            renderBatch(render) {state.batches++; return render();},
+        } : undefined;
         const surfaceTraceEnabled = false;
         const chassis = {
             can_prepare_incoming_surface: () => false,
@@ -138,6 +141,17 @@ test('completion wakes survive exhausted preflight and a fresh frame resumes wor
     h.wake();
     h.state.tasks.shift()();
     assert.deepEqual(h.state.calls, ['render', 'observe', 'layout', 'render']);
+});
+
+test('batching repaint reads waits for background mounting to finish', () => {
+    const h = harness(true);
+    h.state.admission.mounting = true;
+    h.run(true);
+    assert.equal(h.state.batches, 0);
+    h.state.admission.mounting = false;
+    h.run(true);
+    assert.equal(h.state.batches, 1);
+    assert.deepEqual(h.state.calls, ['render', 'render']);
 });
 
 test('synchronized presentation holds the animation clock across visible backpressure', () => {

@@ -307,6 +307,10 @@ impl BrowserSurfacePolicy {
         !self.use_cpu_fallback && (self.mac_safari || self.ipad_safari || self.iphone_safari)
     }
 
+    pub(crate) fn batch_canvas_repaints(self) -> bool {
+        self.mac_safari_webgpu() || self.ipad_safari_webgpu()
+    }
+
     pub(crate) fn reuse_canvas_sources(self) -> bool {
         self.iphone_safari_webgpu() || self.ipad_safari_webgpu()
     }
@@ -437,6 +441,24 @@ mod tests {
             browser.select_cpu(true);
             assert!(!browser.prefer_hover_dwell());
             assert!(!browser.iphone_safari_webgpu());
+        }
+    }
+
+    #[test]
+    fn repaint_batching_is_independent_of_source_recycling() {
+        let safari = "Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 Version/26.6 Safari/605.1.15";
+        for (ua, touch, batch, recycle) in [
+            (safari, 0, true, false),
+            (safari, 5, true, true),
+            (IOS_SAFARI_USER_AGENT, 5, false, true),
+            (DESKTOP_USER_AGENT, 0, false, false),
+            ("Firefox/161.0", 0, false, false),
+        ] {
+            let mut browser = BrowserSurfacePolicy::for_navigator(ua, touch, true);
+            assert_eq!(browser.batch_canvas_repaints(), batch);
+            assert_eq!(browser.reuse_canvas_sources(), recycle);
+            browser.select_cpu(true);
+            assert!(!browser.batch_canvas_repaints());
         }
     }
 

@@ -194,22 +194,26 @@ function canvasSnapshot(doc: Document, source: OffscreenCanvas): Promise<CanvasI
     close();
 }
 
-// The renderer ends the read window synchronously before its next write,
-// resize or release. A queue callback alone cannot protect a reused source.
-function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal,
-    capture?: NativeElementPool['publicationCapture']) {
-    if (deadline.aborted) return Promise.reject(new Error('Submitted canvas already reused'));
-    let done: Promise<void>;
+function queueCompletion(source: OffscreenCanvas) {
     try {
         const context = source.getContext('webgpu');
         if (typeof GPUCanvasContext === 'undefined' || !(context instanceof GPUCanvasContext)) return;
         const queue = context.getConfiguration?.()?.device.queue;
         if (!queue?.onSubmittedWorkDone) return;
-        done = queue.onSubmittedWorkDone();
+        return queue.onSubmittedWorkDone();
     } catch {
         // Use the immediate copy if the browser cannot provide a completion.
         return;
     }
+}
+
+// A read can only wait while the renderer still owns this exact buffer.
+// Its deadline fires synchronously before another write, resize or release.
+function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal,
+    batch: Array<() => void> | undefined, capture?: NativeElementPool['publicationCapture']) {
+    if (deadline.aborted) return Promise.reject(new Error('Submitted canvas already reused'));
+    const done = batch ? undefined : queueCompletion(source);
+    if (!batch && !done) return;
     return new Promise<TileImage | null>((resolve, reject) => {
         let pending = true;
         const snapshot = () => {
@@ -220,7 +224,8 @@ function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, de
             if (capture) {
                 const at = performance.now();
                 capture.event(at, 'tile-snapshot-read', {submission: capture.submissionOf(tile),
-                    trigger: deadline.aborted ? 'reuse' : 'queue', method: copy ? 'canvas-2d' : 'bitmap',
+                    trigger: deadline.aborted ? 'reuse' : batch ? 'batch' : 'queue',
+                    method: copy ? 'canvas-2d' : 'bitmap',
                     elapsedMs: at - start});
             }
             return image;
@@ -231,15 +236,16 @@ function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, de
             deadline.removeEventListener('abort', read);
             if (tile.discarded) { resolve(null); return; }
             try {
-                // Forced reads already run inside the renderer. Only the queue
-                // callback needs to charge its own time to the shared budget.
-                resolve(deadline.aborted ? snapshot() : sharedWorkBudget.run(0, snapshot));
+                // Forced and batched reads run within the render allowance.
+                // Only a later queue callback needs to charge its own time.
+                resolve(batch || deadline.aborted ? snapshot() : sharedWorkBudget.run(0, snapshot));
             } catch (error) {
                 reject(error);
             }
         };
         deadline.addEventListener('abort', read, {once: true});
-        done.then(read, error => {
+        if (batch) batch.push(read);
+        else done?.then(read, error => {
             if (!pending) return;
             pending = false;
             deadline.removeEventListener('abort', read);
@@ -284,6 +290,9 @@ export class WebPresentation {
     observeTile?: TileObserver;
     private readonly capture?: FirefoxTileCapture;
     private readonly canvasSnapshots: boolean;
+    private readonly batchSnapshots: boolean;
+    private repaintReads?: Array<() => void>;
+    private pageMoved = false;
     private readonly pageFills: boolean;
     private pageTravel?: {id: number; low: number; high: number; returning: boolean};
     private pose = 0;
@@ -536,13 +545,30 @@ export class WebPresentation {
         this.pageFills = this.canvasSnapshots && chassis.supports_early_first_publication?.() === true;
         this.retireBitmapSources = chassis.retire_bitmap_sources?.() === true;
         const recycle = this.canvasSnapshots && chassis.reuse_canvas_sources?.();
-        const defer = recycle && this.pageFills
-            && new URLSearchParams(root.ownerDocument.defaultView?.location?.search).get('pax_defer_tile_snapshots') === '1';
-        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : defer ? 'defer' : recycle ? 'recycle' : '');
+        const experimental = this.canvasSnapshots && new URLSearchParams(root.ownerDocument.defaultView?.location?.search)
+            .get('pax_defer_tile_snapshots') === '1';
+        this.batchSnapshots = experimental && chassis.batch_canvas_repaints?.() === true;
+        const defer = recycle && (this.batchSnapshots || (this.pageFills && experimental));
+        root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : defer ? 'defer'
+            : this.batchSnapshots ? 'batch' : recycle ? 'recycle' : '');
         root.addEventListener('pax-tile-submission', this.submitted);
         // Context loss does not bubble. Detached snapshots are checked before publication.
         if (this.canvasSnapshots) root.addEventListener('contextlost', this.snapshotLost, true);
         chassis.set_displayed_scroll_reader(readScroll);
+    }
+
+    // Submit neighboring tiles before a 2D read can block on GPU work.
+    // Finish every read within this service so the next grant sees its full cost.
+    renderBatch<T>(render: () => T): T {
+        if (!this.batchSnapshots || !this.armed || this.pageMoved || this.repaintReads) return render();
+        const reads: Array<() => void> = [];
+        this.repaintReads = reads;
+        try {
+            return render();
+        } finally {
+            this.repaintReads = undefined;
+            for (const read of reads) read();
+        }
     }
 
     // An individual canvas can still fall back to a bitmap snapshot.
@@ -551,6 +577,9 @@ export class WebPresentation {
     // Spend the extra check on reversals. The observed range is a scheduling
     // hint only. It neither retains tiles nor proves that a row is current.
     observePageScroll(id: number, from: number, to: number) {
+        // A new page offset can promote a neighboring tile. Keep reads inside
+        // each draw until a complete scene catches up, including any repairs.
+        this.pageMoved = true;
         if (!this.pageFills || !Number.isFinite(from) || !Number.isFinite(to)) return;
         if (this.pageTravel?.id !== id) {
             this.pageTravel = {id, low: from, high: from, returning: false};
@@ -604,8 +633,9 @@ export class WebPresentation {
             tile.gpuCopy = copy !== undefined;
             const useCanvas = this.canvasSnapshots && !clear && !copy;
             const deferred = useCanvas && submission.paxReadDeadline
+                && (!this.batchSnapshots || (this.repaintReads && this.hasPublished(canvas)))
                 ? deferredSnapshot(this.root.ownerDocument, submission.detail, tile, submission.paxReadDeadline,
-                    this.native?.publicationCapture) : undefined;
+                    this.repaintReads, this.native?.publicationCapture) : undefined;
             const detached = deferred ?? (useCanvas ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined);
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);
@@ -1086,6 +1116,7 @@ export class WebPresentation {
         this.native?.publicationCapture?.publication('published', sealed);
         this.sealed = undefined;
         this.repairingSubmission = false;
+        this.pageMoved = false;
         this.publishedInTurn = true;
         return true;
     }

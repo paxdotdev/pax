@@ -729,10 +729,12 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                 const drawLimit = (!admission?.mounting || scrolling) && workBudget.remaining > 3
                     && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies))
                     ? workBudget.remaining : 3;
-                const report = workBudget.run(drawLimit, budget =>
-                    budget >= 2 && admission?.followScrollEdge && chassis.service_scroll_render_work
+                const report = workBudget.run(drawLimit, budget => {
+                    const draw = () => budget >= 2 && admission?.followScrollEdge && chassis.service_scroll_render_work
                         ? chassis.service_scroll_render_work(budget)
-                        : chassis.service_render_work(budget));
+                        : chassis.service_render_work(budget);
+                    return presentation && !admission?.mounting ? presentation.renderBatch(draw) : draw();
+                });
                 ordinaryRenderPending = report.visible_pending && (!report.blocked || !!presentation);
                 if (ordinaryRenderPending && presentation && !report.blocker && !retainOnInterruption) {
                     // If this settled draw is dirty on re-entry, it changed between host turns.

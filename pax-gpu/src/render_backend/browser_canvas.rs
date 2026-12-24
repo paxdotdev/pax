@@ -69,8 +69,9 @@ impl BrowserCanvasLease {
     ) -> Result<Self, anyhow::Error> {
         let owners = owner_count(&canvas);
         let front = canvas.get_attribute("data-pax-bitmap-front");
-        let defer_snapshot = front.as_deref() == Some("defer");
-        let recycle = defer_snapshot || front.as_deref() == Some("recycle");
+        // A batch needs a deadline even on hosts that retire every source.
+        let defer_snapshot = matches!(front.as_deref(), Some("defer" | "batch"));
+        let recycle = matches!(front.as_deref(), Some("defer" | "recycle"));
         let private = if front.is_some() {
             let output = canvas
                 .get_context("bitmaprenderer")
