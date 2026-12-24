@@ -702,7 +702,9 @@ On desktop the [device carousel](src/device_carousel.pax) fills the right
 75% of the section. The text occupies a third of the width starting at the
 page gutter. The left and right fades cover 30% and 8.5% of the stage,
 respectively, in front of the full sweep of the laptop decks. The fades
-and step buttons stay fixed to the stage as the devices scroll.
+and step buttons stay fixed to the stage as the devices scroll. The fades
+use `LayoutRole::Breakout` to keep the gallery at the same scroll position
+when the carousel mounts and unmounts.
 
 On mobile the full-width stage sits between the heading and paragraphs,
 with no gradient bands. The text fade follows the entire stack, including

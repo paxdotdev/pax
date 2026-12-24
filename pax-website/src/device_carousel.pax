@@ -66,6 +66,9 @@
     // Device zoom only scales X/Y. In model space even the largest laptop's
     // half-diagonal plus its swinging deck reaches less than 1500px in Z.
     .fade {
+        // The rotated fade is wider than the stage. Its unrotated height
+        // must not push the gallery down when the carousel mounts.
+        layout_role: LayoutRole::Breakout
         z: 1600px
         _raycastable: false
         fit: ImageFit::Stretch
