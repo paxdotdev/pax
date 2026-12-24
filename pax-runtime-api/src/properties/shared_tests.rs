@@ -53,6 +53,29 @@ fn unobserved_replacement_cutoff_starts_at_first_read_or_subscription() {
 }
 
 #[test]
+fn property_names_follow_the_entered_graph_and_debug_mode() {
+    let baseline = cfg!(debug_assertions);
+    assert_eq!(property_names_enabled(), baseline);
+    let graph = PropertyGraph::new(|| {});
+    let other = PropertyGraph::new(|| {});
+    {
+        let _entered = graph.enter();
+        assert_eq!(property_names_enabled(), baseline);
+        graph.set_diagnostic_names_enabled(true);
+        assert!(property_names_enabled());
+        {
+            let _nested = other.enter();
+            assert_eq!(property_names_enabled(), baseline);
+        }
+        assert!(property_names_enabled());
+        graph.set_diagnostic_names_enabled(false);
+        assert_eq!(property_names_enabled(), baseline);
+    }
+    graph.close();
+    other.close();
+}
+
+#[test]
 fn startup_profile_counts_cutoffs_without_replaying_effects() {
     let graph = PropertyGraph::new(|| {});
     graph.set_diagnostic_names_enabled(true);

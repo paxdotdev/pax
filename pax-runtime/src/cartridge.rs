@@ -1375,57 +1375,68 @@ pub fn build_literal_block_property<T: PropertyValue>(
     )
 }
 
-fn build_conditional_branch_property(
-    branch_kind: pax_manifest::ControlFlowConditionalBranchKind,
-    condition_expression: Option<ExpressionInfo>,
-    stack_frame: Rc<RuntimePropertiesStackFrame>,
-) -> LocalProperty<bool> {
-    match condition_expression {
-        Some(expr_info) => build_conditional_expression_property(expr_info, stack_frame),
-        None => LocalProperty::new(matches!(
-            branch_kind,
-            pax_manifest::ControlFlowConditionalBranchKind::Else
-        )),
-    }
+// The expression syntax is a template property. Its stack and subscriptions
+// belong to each expansion, even when two expansions use the same template.
+enum PreparedCondition {
+    Constant(bool),
+    Expression(Rc<ExpressionInfo>),
 }
 
-fn build_conditional_expression_property(
-    expr_info: ExpressionInfo,
-    stack_frame: Rc<RuntimePropertiesStackFrame>,
-) -> LocalProperty<bool> {
-    let cloned_stack = stack_frame.clone();
-    let expr_ast = expr_info.expression.clone();
-
-    let mut dependencies = Vec::new();
-    for dependency in &expr_info.dependencies {
-        if let Some(p) = stack_frame.resolve_symbol_as_erased_property(dependency) {
-            dependencies.push(p);
-        } else {
-            log::warn!("Failed to resolve symbol {}", dependency);
+impl PreparedCondition {
+    fn new(
+        kind: &pax_manifest::ControlFlowConditionalBranchKind,
+        expression: Option<&ExpressionInfo>,
+    ) -> Self {
+        match expression {
+            Some(expr) => Self::Expression(Rc::new(expr.clone())),
+            None => Self::Constant(matches!(
+                kind,
+                pax_manifest::ControlFlowConditionalBranchKind::Else
+            )),
         }
     }
 
-    let name = format!("conditional (if) expr ({})", expr_ast);
-    // Animation inputs can change every frame while selecting the same branch.
-    // Stop that invalidation before it reaches child lists and settings discovery;
-    // properties inside the branch still observe their own inputs independently.
-    LocalProperty::computed_with_cutoff_and_name(
-        move || {
-            let new_value = expr_ast
-                .compute(cloned_stack.clone())
+    fn bind(
+        &self,
+        stack: &Rc<RuntimePropertiesStackFrame>,
+        name_properties: bool,
+    ) -> LocalProperty<bool> {
+        let expr = match self {
+            Self::Constant(value) => return LocalProperty::new(*value),
+            Self::Expression(expr) => expr.clone(),
+        };
+        let mut dependencies = Vec::with_capacity(expr.dependencies.len());
+        for symbol in &expr.dependencies {
+            if let Some(property) = stack.resolve_symbol_as_erased_property(symbol) {
+                dependencies.push(property);
+            } else {
+                log::warn!("Failed to resolve symbol {}", symbol);
+            }
+        }
+
+        let stack = stack.clone();
+        let name = name_properties.then(|| format!("conditional (if) expr ({})", expr.expression));
+        let evaluate = move || {
+            let new_value = expr
+                .expression
+                .compute(stack.clone())
                 .unwrap_or_else(|err| {
                     log::warn!("Failed to compute expression: {:?}", err);
                     Default::default()
                 });
             bool::try_coerce(new_value).unwrap_or_else(|_e| {
-                log::warn!("Failed to parse boolean expression: {}", expr_ast);
+                log::warn!("Failed to parse boolean expression: {}", expr.expression);
                 Default::default()
             })
-        },
-        &dependencies,
-        bool::eq,
-        &name,
-    )
+        };
+        // An animation can change every frame while selecting the same branch.
+        // Stop invalidation at the branch. Its children still observe their own inputs.
+        if let Some(name) = name {
+            LocalProperty::computed_with_cutoff_and_name(evaluate, &dependencies, bool::eq, &name)
+        } else {
+            LocalProperty::computed_with_cutoff(evaluate, &dependencies, bool::eq)
+        }
+    }
 }
 
 /// Generated traversers share immutable template definitions only while walking
@@ -1713,30 +1724,24 @@ pub trait DefinitionToInstanceTraverser {
         match tnd.type_id.get_pax_type() {
             pax_manifest::PaxType::If => {
                 let control_flow_settings = tnd.control_flow_settings.as_ref().unwrap();
-                let conditional_branch_definitions =
-                    if control_flow_settings.conditional_branches.is_empty() {
-                        control_flow_settings
-                            .condition_expression
-                            .clone()
-                            .map(|condition| {
-                                vec![(
-                                    pax_manifest::ControlFlowConditionalBranchKind::If,
-                                    Some(condition),
-                                )]
-                            })
-                            .unwrap_or_default()
-                    } else {
-                        control_flow_settings
-                            .conditional_branches
-                            .iter()
-                            .map(|branch| {
-                                (
-                                    branch.branch_kind.clone(),
-                                    branch.condition_expression.clone(),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    };
+                let conditions: Vec<_> = if control_flow_settings.conditional_branches.is_empty() {
+                    control_flow_settings
+                        .condition_expression
+                        .iter()
+                        .map(|expr| PreparedCondition::Expression(Rc::new(expr.clone())))
+                        .collect()
+                } else {
+                    control_flow_settings
+                        .conditional_branches
+                        .iter()
+                        .map(|branch| {
+                            PreparedCondition::new(
+                                &branch.branch_kind,
+                                branch.condition_expression.as_ref(),
+                            )
+                        })
+                        .collect()
+                };
                 let branch_child_ranges = if control_flow_settings.conditional_branches.is_empty() {
                     vec![]
                 } else {
@@ -1768,16 +1773,10 @@ pub trait DefinitionToInstanceTraverser {
                 let bind = Box::new(
                     move |stack_frame: Rc<RuntimePropertiesStackFrame>,
                           expanded_node: &Rc<ExpandedNode>| {
-                        let conditional_branches = conditional_branch_definitions
+                        let name_properties = pax_runtime_api::properties::property_names_enabled();
+                        let conditional_branches = conditions
                             .iter()
-                            .cloned()
-                            .map(|(branch_kind, expression)| {
-                                build_conditional_branch_property(
-                                    branch_kind,
-                                    expression,
-                                    stack_frame.clone(),
-                                )
-                            })
+                            .map(|condition| condition.bind(&stack_frame, name_properties))
                             .collect::<Vec<_>>();
                         let boolean_expression = conditional_branches
                             .first()

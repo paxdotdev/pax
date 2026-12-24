@@ -126,6 +126,13 @@ pub fn drain_effects_profiled(
     PROPERTY_TABLE.with(|t| t.drain_effects_profiled(max_iterations, profile, now_ms))
 }
 
+// Match PropertyTable::add_entry. Debug builds also keep a separate name
+// table when the entered graph has no profiler.
+#[doc(hidden)]
+pub fn property_names_enabled() -> bool {
+    cfg!(debug_assertions) || shared_graph::diagnostic_names_enabled()
+}
+
 #[doc(hidden)]
 pub fn set_property_diagnostic_name(property: &UntypedProperty, name: &str) {
     PROPERTY_TABLE.with(|t| t.set_diagnostic_name(property.id, name));

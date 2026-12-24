@@ -3290,6 +3290,58 @@ fn generated_calls_share_only_unprojected_template_bodies_within_one_build() {
 }
 
 #[test]
+fn prepared_conditions_share_syntax_but_bind_each_owner_and_keep_profile_names() {
+    use pax_manifest::ControlFlowConditionalBranchKind::{Else, ElseIf, If};
+    use pax_runtime_api::properties::{
+        drain_effects_profiled, property_names_enabled, ReactiveWorkProfile,
+    };
+    let graph = pax_runtime_api::PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let ValueDefinition::Expression(expr) = expression(r#"self.kind == "Mesh""#) else {
+        unreachable!()
+    };
+    let condition = PreparedCondition::new(&ElseIf, Some(&expr));
+    let owner = |kind: &str| {
+        let value = LocalProperty::new(kind.to_owned());
+        let stack = RuntimePropertiesStackFrame::new(HashMap::from([(
+            "kind".into(),
+            Variable::new_from_typed_property(value.clone()),
+        )]));
+        let prop = condition.bind(&stack, property_names_enabled());
+        (value, prop)
+    };
+    let (a, first) = owner("Mesh");
+    graph.set_diagnostic_names_enabled(true);
+    let (b, second) = owner("Paper");
+    assert!(first.get());
+    assert!(!second.get());
+    a.set("Paper".to_owned());
+    assert!(!first.get());
+    assert!(!second.get());
+    b.set("Mesh".to_owned());
+    let mut profile = ReactiveWorkProfile::default();
+    drain_effects_profiled(32, &mut profile, || 0.);
+    assert_eq!(
+        profile.into_report(32).top_properties[0].0,
+        format!("conditional (if) expr ({expr})")
+    );
+    assert!(second.get());
+    assert!(!first.get());
+
+    let stack = RuntimePropertiesStackFrame::new(HashMap::new());
+    assert!(PreparedCondition::new(&Else, None)
+        .bind(&stack, false)
+        .get());
+    assert!(!PreparedCondition::new(&If, None).bind(&stack, false).get());
+    drop((first, second));
+    let PreparedCondition::Expression(syntax) = &condition else {
+        unreachable!()
+    };
+    assert_eq!(Rc::strong_count(syntax), 1);
+    graph.close();
+}
+
+#[test]
 fn shared_conditional_dispatches_to_each_owner_and_refreshes_on_reload() {
     use pax_manifest::{ComponentTemplate, ControlFlowSettingsDefinition};
     let page = TypeId::build_singleton("test::Page", Some("Page"));
