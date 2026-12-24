@@ -701,7 +701,8 @@ that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 On desktop the [device carousel](src/device_carousel.pax) fills the right
 75% of the section. The text occupies a third of the width starting at the
 page gutter. The left and right fades cover 30% and 8.5% of the stage,
-respectively, in front of the full sweep of the laptop decks.
+respectively, in front of the full sweep of the laptop decks. The fades
+and step buttons stay fixed to the stage as the devices scroll.
 
 On mobile the full-width stage sits between the heading and paragraphs,
 with no gradient bands. The text fade follows the entire stack, including

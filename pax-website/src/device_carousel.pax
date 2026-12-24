@@ -3,28 +3,28 @@
 <Group width=100% height=100% @viewport_proximity_change=self.visibility>
     if self.active {
         <Frame width=100% height=100% border_radius=0>
-            // Keep projected screens and their masks in local stage coordinates.
-            // Only the orbit consumes native travel, including momentum.
+            // The rail can move before the next pose is ready. Anchor the
+            // fades and controls here to keep device edges out of the copy.
+            if !self.compact {
+                <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
+                    width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
+                    url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
+            }
+            if !self.animate {
+                <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
+                <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
+            }
+            if !self.compact {
+                <NativeImage class=["fade", "wing"] x=0% width=30%
+                    url={self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg"}/>
+                <NativeImage class=["fade", "wing"] x=100% width=8.5% scale_x=-100% anchor_x=0%
+                    url={self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}/>
+            }
             <ScrollerHost width=100% height={100% + 12px} scroll_width={100% + 65536px} scroll_height=100%
                 scroll_pos_x=bind:self.scroll_x _content_origin_x={-1 * self.scroll_x} _clip_content=true>
                 // Keep the devices on the rail. Its neighboring tiles cover
                 // native movement until the new content origin is published.
                 <Group width=100% height={100% - 12px}>
-                    if !self.compact {
-                        <NativeImage class="fade" x=50% anchor_x=0% anchor_y=50% rotate=90deg
-                            width={(Math::min(@viewport.width * 0.30, @viewport.height * 0.22))px} height={(@viewport.width * 1.12)px}
-                            url={self.light_mode ? "/assets/branding/carousel-edge-fade-light.svg" : "/assets/branding/carousel-edge-fade.svg"}/>
-                    }
-                    if !self.animate {
-                        <Button class="step" x={self.compact ? 12px : 22%} anchor_x=0% @button_click=self.previous>←</Button>
-                        <Button class="step" x={self.compact ? 100% - 12px : 78%} anchor_x=100% @button_click=self.next>→</Button>
-                    }
-                    if !self.compact {
-                        <NativeImage class=["fade", "wing"] x=0% width=30%
-                            url={self.light_mode ? "/assets/branding/device-copy-fade-light.svg" : "/assets/branding/device-copy-fade.svg"}/>
-                        <NativeImage class=["fade", "wing"] x=100% width=8.5% scale_x=-100% anchor_x=0%
-                            url={self.light_mode ? "/assets/branding/device-fade-light.svg" : "/assets/branding/device-fade.svg"}/>
-                    }
                     <LightFrame width=100% height=100%>
                         <ShowcaseDevice class=["device", "ipad"] pose={self.tablet}
                             route="/paxflix/" video={self.light_mode ? "assets/devices/catalog-light.mp4" : "assets/devices/catalog.mp4"}
