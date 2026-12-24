@@ -341,7 +341,10 @@ own `self`, so changing the provider's state updates the shared palette.
 A slot can supply imports from its caller, while a nested component owns its
 internal imports. Changing an `if` or `for` updates the active providers in order. A
 theme control can switch palettes while other components are still mounting.
-Unchanged settings retain their bindings; removed settings fall back to the
+If startup defers an element's mount, its mount handler sees the current
+imported settings.
+
+Unchanged settings retain their bindings. Removed settings fall back to the
 remaining layers or the property's default. Import changes do not rerun mount
 handlers, in either debug or release builds.
 See [PAXEL's `@base`](data-binding-expressions.md#base) for building on an earlier
@@ -355,8 +358,9 @@ Add a transition to ease changes to the effective imported settings:
 </ImportSettings>
 ```
 
-The initial appearance is immediate. Subsequent changes animate from each
-element's current values. Without `transition`, updates are immediate. See
+An element that first appears during a transition starts at the target values.
+Elements already on screen continue animating from their current values.
+Without `transition`, updates are immediate. See
 [Automatic settings transitions](animation-motion.md#automatic-settings-transitions)
 for supported properties and interruption behavior.
 

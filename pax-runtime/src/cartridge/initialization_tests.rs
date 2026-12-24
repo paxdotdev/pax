@@ -2260,6 +2260,357 @@ fn startup_settles_an_import_free_branch_before_reporting_full_mount() {
     engine.unmount();
 }
 
+fn probe_with_mount(on_mount: fn(Rc<RefCell<PaxAny>>, &NodeContext, Option<PaxAny>)) -> Rc<Leaf> {
+    let mut receiver = template(&plan(vec![], None, None));
+    let mut registry = HandlerRegistry::default();
+    registry.handlers.insert(
+        "mount".into(),
+        vec![Handler::new_component_handler(on_mount)],
+    );
+    Rc::get_mut(&mut receiver).unwrap().base.handler_registry =
+        Some(Rc::new(RefCell::new(registry)));
+    receiver
+}
+
+fn set_import_value(import: &ExpandedNode, value: f64) -> Rc<ExpandedNode> {
+    import
+        .import_settings_transition
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .set(None);
+    let provider = import.sidecar_children.borrow()[0].clone();
+    provider.with_properties_unwrapped(|p: &mut Probe| p.untouched.set(value));
+    provider
+}
+
+fn keyed_theme_imports(source: LocalProperty<PaxValue>) -> Rc<RepeatInstance> {
+    let mut repeat = args();
+    repeat.children = Some(RefCell::new(vec![ThemeImport::instantiate(args())]));
+    repeat.properties_scope = PropertiesScopeInit::None;
+    repeat.prototypical_properties = PropertiesInit::ControlFlow {
+        allocate: || RepeatProperties::default().to_pax_any(),
+        bind: Box::new(move |_, node| {
+            node.with_properties_unwrapped(|p: &mut RepeatProperties| {
+                p.source_expression = source.clone();
+                p.iterator_elem_symbol.set(Some("item".into()));
+                p.repeat_key_expression = Some(ExpressionInfo::new(
+                    pax_language::parse_pax_expression("item").unwrap(),
+                ));
+            })
+        }),
+    };
+    RepeatInstance::instantiate(repeat)
+}
+
+fn import_branch(
+    visible: LocalProperty<bool>,
+    children: Vec<Rc<dyn InstanceNode>>,
+) -> Rc<dyn InstanceNode> {
+    let mut branch = args();
+    branch.children = Some(RefCell::new(children));
+    branch.properties_scope = PropertiesScopeInit::None;
+    branch.prototypical_properties = PropertiesInit::ControlFlow {
+        allocate: || ConditionalProperties::default().to_pax_any(),
+        bind: Box::new(move |_, node| {
+            node.with_properties_unwrapped(|p: &mut ConditionalProperties| {
+                p.boolean_expression = visible.clone()
+            })
+        }),
+    };
+    ConditionalInstance::instantiate(branch)
+}
+
+#[test]
+fn adjacent_imports_apply_before_deferred_mount_handlers() {
+    thread_local! {
+        static HANDLED: RefCell<Vec<f64>> = const { RefCell::new(Vec::new()) };
+    }
+    fn on_mount(props: Rc<RefCell<PaxAny>>, _: &NodeContext, _: Option<PaxAny>) {
+        let props = props.as_ref().borrow();
+        let value = Probe::ref_from_pax_any(&props).unwrap().value.get();
+        HANDLED.with(|v| v.borrow_mut().push(value));
+    }
+    fn branch() -> Rc<dyn InstanceNode> {
+        import_branch(
+            LocalProperty::new(true),
+            vec![ThemeImport::instantiate(args()), probe_with_mount(on_mount)],
+        )
+    }
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![branch(), branch()]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    ctx.drain_node_effects();
+    for _ in 0..2 {
+        assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    }
+    // Both lazy branches get a turn before either receiver. Mounting the
+    // second import can pull discovery while its child list is still empty.
+    let branches = root.children.get();
+    let mut providers = Vec::new();
+    let mut receivers = Vec::new();
+    for (branch, value) in branches.iter().zip([23., 27.]) {
+        let children = branch.children.get();
+        providers.push(set_import_value(&children[0], value));
+        receivers.push(children[1].clone());
+    }
+    for _ in 0..2 {
+        assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    }
+    let ids = providers.iter().map(|p| p.id).collect::<Vec<_>>();
+    assert_eq!(HANDLED.with(|v| v.borrow().clone()), [27., 27.]);
+    assert_eq!(assert_import_order(&root), ids);
+    assert_eq!(
+        MOUNTS.with(|seen| seen.borrow().clone()),
+        [(27., 19.), (27., 19.)]
+    );
+    ctx.drain_node_effects();
+    providers[1].with_properties_unwrapped(|p: &mut Probe| p.untouched.set(31.));
+    ctx.drain_node_effects();
+    for receiver in receivers {
+        assert_eq!(values(&receiver).0, 31.);
+    }
+    engine.unmount();
+}
+
+#[test]
+fn a_reselected_slot_updates_the_receiving_scope_before_the_next_mount() {
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+
+    let mut slot = args();
+    slot.properties_scope = PropertiesScopeInit::None;
+    slot.prototypical_properties = PropertiesInit::Factory(Box::new(|_, node| {
+        node.is_none()
+            .then(|| Rc::new(RefCell::new(crate::slot::Slot::default().to_pax_any())))
+    }));
+    let mut receiver = args();
+    receiver.children = Some(RefCell::new(vec![Leaf::instantiate(args())]));
+    receiver.component_template = Some(RefCell::new(vec![
+        SlotInstance::instantiate(slot),
+        template(&plan(vec![], None, None)),
+    ]));
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![ComponentInstance::instantiate(receiver)]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    let receiver = root.children.get()[0].clone();
+    ctx.drain_node_effects();
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    ctx.drain_node_effects();
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+
+    // The same projected node can retain a revision after the receiving
+    // component has stopped observing it.
+    let slot = receiver.children.get()[0].clone();
+    let index = slot.with_properties_unwrapped(|p: &mut crate::slot::Slot| p.index.clone());
+    let projected = slot.children.get()[0].clone();
+    ctx.drain_node_effects();
+    index.set(1.into());
+    assert!(slot.children.get().is_empty());
+    ctx.drain_node_effects();
+    index.set(0.into());
+    assert!(Rc::ptr_eq(&projected, &slot.children.get()[0]));
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    assert_eq!(projected.attached.get(), 1);
+    assert_eq!(receiver.children.get()[1].attached.get(), 0);
+
+    // Model a custom primitive synthesizing an import in its mount step.
+    let children = projected.generate_children(
+        [(
+            ThemeImport::instantiate(args()) as Rc<dyn InstanceNode>,
+            projected.stack.clone(),
+        )],
+        &ctx,
+        &projected.parent_frame,
+        true,
+    );
+    children[0]
+        .import_settings_transition
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .set(None);
+    projected.children.set(children);
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    assert_eq!(
+        MOUNTS.with(|seen| seen.borrow().clone()),
+        [(7., 19.), (19., 19.)]
+    );
+    assert_eq!(assert_import_order(&receiver).len(), 1);
+    assert_eq!(root.settings_discoveries.get(), 0);
+    engine.unmount();
+}
+
+#[test]
+fn deferred_mount_sees_reordered_imports_before_effects_drain() {
+    thread_local! {
+        static ITEMS: RefCell<Option<LocalProperty<PaxValue>>> = const { RefCell::new(None) };
+    }
+    fn keys(a: &str, b: &str) -> PaxValue {
+        PaxValue::Vec(vec![PaxValue::String(a.into()), PaxValue::String(b.into())])
+    }
+    fn reverse_themes(_: Rc<RefCell<PaxAny>>, _: &NodeContext, _: Option<PaxAny>) {
+        if let Some(items) = ITEMS.with(|next| next.borrow_mut().take()) {
+            items.set(keys("b", "a"));
+        }
+    }
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+    let items = LocalProperty::new(keys("a", "b"));
+    let receiver = probe_with_mount(reverse_themes);
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![
+        keyed_theme_imports(items.clone()),
+        receiver.clone(),
+        receiver,
+    ]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    ctx.drain_node_effects();
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    let siblings = root.children.get();
+    let imports = siblings[0].children.get();
+    assert_eq!(imports.len(), 2);
+    for (import, value) in imports.iter().zip([23., 27.]) {
+        set_import_value(import, value);
+    }
+    ctx.drain_node_effects();
+    let order = assert_import_order(&root);
+    assert_eq!(order.len(), 2);
+
+    ITEMS.with(|next| *next.borrow_mut() = Some(items));
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    assert_eq!(MOUNTS.with(|seen| seen.borrow().clone()), [(27., 19.)]);
+    // A structural read reconciles the repeat between startup slices.
+    // Both provider nodes survive. No effect drain precedes the next mount.
+    let reordered = siblings[0].children.get();
+    assert!(Rc::ptr_eq(&reordered[0], &imports[1]));
+    assert!(Rc::ptr_eq(&reordered[1], &imports[0]));
+    assert_eq!(siblings[2].attached.get(), 0);
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    let at_mount = MOUNTS.with(|seen| seen.borrow().clone());
+    ctx.drain_node_effects();
+    assert_eq!(assert_import_order(&root), [order[1], order[0]]);
+    assert_eq!(values(&siblings[2]).0, 23.);
+    assert_eq!(at_mount, [(27., 19.), (23., 19.)]);
+    engine.unmount();
+}
+
+#[test]
+fn a_deferred_receiver_starts_at_its_target_while_a_mounted_sibling_eases() {
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+    let mut outer = args();
+    let receiver = template(&plan(vec![], None, None));
+    outer.component_template = Some(RefCell::new(vec![
+        ThemeImport::instantiate(args()),
+        receiver.clone(),
+        receiver,
+    ]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    ctx.drain_node_effects();
+    let siblings = root.children.get();
+    // The import mounts with its owner. Mount just the first receiver.
+    assert_eq!(siblings[0].attached.get(), 1);
+    assert_eq!(siblings[1].attached.get(), 0);
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    ctx.drain_node_effects();
+    assert_eq!(siblings[1].attached.get(), 1);
+    assert_eq!(siblings[2].attached.get(), 0);
+    assert_eq!(values(&siblings[1]).0, 19.);
+    let provider = siblings[0].sidecar_children.borrow()[0].clone();
+    let set = |value| provider.with_properties_unwrapped(|p: &mut Probe| p.untouched.set(value));
+    ctx.globals().elapsed_frames.set(1);
+    set(39.);
+    ctx.drain_node_effects();
+    ctx.globals().elapsed_millis.set(50);
+    assert_eq!(values(&siblings[1]).0, 29.);
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    assert_eq!(
+        MOUNTS.with(|m| m.borrow().clone()),
+        [(19., 19.), (39., 19.)]
+    );
+    assert_eq!(values(&siblings[1]).0, 29.);
+    assert_eq!(values(&siblings[2]).0, 39.);
+    ctx.globals().elapsed_millis.set(100);
+    assert_eq!(values(&siblings[1]).0, 39.);
+    ctx.globals().elapsed_frames.set(2);
+    set(49.);
+    ctx.drain_node_effects();
+    ctx.globals().elapsed_millis.set(150);
+    assert_eq!(values(&siblings[1]).0, 44.);
+    assert_eq!(values(&siblings[2]).0, 44.);
+    engine.unmount();
+}
+
+#[test]
+fn deferred_mount_after_exit_cleanup_observes_the_reselected_import() {
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+    let enabled = LocalProperty::new(true);
+    let mut theme = args();
+    theme.transition_config.has_exit = true;
+    theme.transition_config.exit_frame_count = 10;
+    theme.transition_config.timeout_ms = 5000;
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![
+        import_branch(enabled.clone(), vec![ThemeImport::instantiate(theme)]),
+        template(&plan(vec![], None, None)),
+    ]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    ctx.drain_node_effects();
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    let siblings = root.children.get();
+    let branch = &siblings[0];
+    let old = branch.children.get()[0].clone();
+    set_import_value(&old, 23.);
+    ctx.drain_node_effects();
+    assert_eq!(assert_import_order(&root).len(), 1);
+    enabled.set(false);
+    ctx.drain_node_effects();
+    assert!(branch.active_children.borrow().is_empty());
+    assert_eq!(branch.exiting_children.borrow().len(), 1);
+
+    // The old exit completes after a new choice is pending, before its
+    // evaluator runs. Cleanup must leave the new choice observable.
+    ctx.globals().elapsed_frames.set(10);
+    enabled.set(true);
+    branch.exit_cleanup_listener.get();
+    assert!(branch.exiting_children.borrow().is_empty());
+    assert_eq!(old.attached.get(), 0);
+    assert_eq!(siblings[1].attached.get(), 0);
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+
+    // Inspect installed children only. A reactive read here could itself
+    // reconcile the pending choice and mask the error.
+    let active = branch.active_children.borrow().clone();
+    assert_eq!(active.len(), 1);
+    assert_ne!(active[0].id, old.id);
+    let new_provider = active[0].sidecar_children.borrow()[0].id;
+    let at_mount: Vec<_> = root
+        .imported_settings_layers
+        .borrow()
+        .iter()
+        .map(|layer| layer.provider_id)
+        .collect();
+    assert_eq!(MOUNTS.with(|m| m.borrow().clone()), [(19., 19.)]);
+    ctx.drain_node_effects();
+    assert_eq!(assert_import_order(&root), [new_provider]);
+    assert_eq!(at_mount, [new_provider]);
+    engine.unmount();
+}
+
 #[test]
 fn conditional_keyed_imports_reuse_layers_in_active_order() {
     let (mut engine, _) = fixture();
@@ -2273,39 +2624,11 @@ fn conditional_keyed_imports_reuse_layers_in_active_order() {
         )
     };
     let items = LocalProperty::new(keys(&["a", "b"]));
-    let mut repeat = args();
-    repeat.children = Some(RefCell::new(vec![ThemeImport::instantiate(args())]));
-    repeat.properties_scope = PropertiesScopeInit::None;
-    let source = items.clone();
-    repeat.prototypical_properties = PropertiesInit::ControlFlow {
-        allocate: || RepeatProperties::default().to_pax_any(),
-        bind: Box::new(move |_, node| {
-            node.with_properties_unwrapped(|p: &mut RepeatProperties| {
-                p.source_expression = source.clone();
-                p.iterator_elem_symbol.set(Some("item".into()));
-                p.repeat_key_expression = Some(ExpressionInfo::new(
-                    pax_language::parse_pax_expression("item").unwrap(),
-                ));
-            })
-        }),
-    };
     let enabled = LocalProperty::new(true);
-    let visible = enabled.clone();
-    let mut branch = args();
-    branch.children = Some(RefCell::new(vec![RepeatInstance::instantiate(repeat)]));
-    branch.properties_scope = PropertiesScopeInit::None;
-    branch.prototypical_properties = PropertiesInit::ControlFlow {
-        allocate: || ConditionalProperties::default().to_pax_any(),
-        bind: Box::new(move |_, node| {
-            node.with_properties_unwrapped(|p: &mut ConditionalProperties| {
-                p.boolean_expression = visible.clone()
-            })
-        }),
-    };
     let mut outer = args();
     outer.component_template = Some(RefCell::new(vec![
         ThemeImport::instantiate(args()),
-        ConditionalInstance::instantiate(branch),
+        import_branch(enabled.clone(), vec![keyed_theme_imports(items.clone())]),
     ]));
     let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
     let ctx = &engine.runtime_context;

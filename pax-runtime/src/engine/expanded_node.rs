@@ -608,7 +608,8 @@ pub struct ExpandedNode {
     pub(crate) settings_layer_materializations: Cell<usize>,
     pub import_settings_transition:
         RefCell<Option<LocalProperty<Option<crate::SettingsTransitionConfig>>>>,
-    pub(crate) settings_motion: Rc<RefCell<HashMap<String, Box<dyn std::any::Any>>>>,
+    pub(crate) settings_motion:
+        Rc<RefCell<HashMap<String, Box<dyn crate::settings_motion::BoundSettingsMotion>>>>,
     pub(crate) settings_birth_frame: u64,
     /// Ordered provider-node ids used to detect when the imported layer stack changed.
     pub imported_settings_signature: RefCell<Vec<RuntimeSettingsSignatureEntry>>,
@@ -1886,6 +1887,17 @@ impl ExpandedNode {
         combined.extend(active_children);
         let mut mounted = borrow_mut!(self.mounted_children);
         context.overlay_children_changing(&mounted, &combined);
+        // A deferred mount can run before the next cutoff drain. Wake
+        // discovery when the order of possible imports changes, including
+        // keyed reorders. Leave pending child selection to its evaluator.
+        if self.import_children.borrow().is_some()
+            && context.startup.borrow().is_active()
+            && Self::import_branches(&mounted)
+                .map(Rc::as_ptr)
+                .ne(Self::import_branches(&combined).map(Rc::as_ptr))
+        {
+            self.invalidate_settings_source();
+        }
         *mounted = combined.clone();
         combined
     }
@@ -4002,6 +4014,11 @@ impl ExpandedNode {
                     }
                     self.rebind_imported_settings(context);
                 }
+                // Deferred bindings may have changed for several frames. Until
+                // the first mount the receiver has no displayed start value.
+                if self.mount_epoch.get() == 0 {
+                    crate::settings_motion::settle_initial_settings(self);
+                }
             }
             drop(settings_phase);
             let prepare_phase = context.startup_phase("mount.prepare_properties");
@@ -4355,6 +4372,10 @@ impl ExpandedNode {
             .clone()
     }
 
+    fn import_branches(children: &[Rc<Self>]) -> impl Iterator<Item = &Rc<Self>> {
+        children.iter().filter(|child| child.branch_may_import())
+    }
+
     // Observe ordered active branches. Adding an ordinary sibling cannot
     // invalidate discovery. The slot/if/repeat continues to own selection.
     fn scoped_import_children(self: &Rc<Self>) -> LocalProperty<Vec<Rc<Self>>> {
@@ -4365,13 +4386,8 @@ impl ExpandedNode {
         let deps = [children.untyped(), self.settings_revision().untyped()];
         let filtered = LocalProperty::computed_with_cutoff_and_name(
             move || {
-                children.read(|children| {
-                    children
-                        .iter()
-                        .filter(|child| child.branch_may_import())
-                        .cloned()
-                        .collect::<Vec<_>>()
-                })
+                children
+                    .read(|children| Self::import_branches(children).cloned().collect::<Vec<_>>())
             },
             &deps,
             |left, right| Self::same_children(left, right),

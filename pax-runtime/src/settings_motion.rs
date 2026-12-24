@@ -96,7 +96,33 @@ struct SettingsMotion<T: PropertyValue> {
     target: LocalProperty<T>,
     owner: LocalProperty<Owner>,
     progress: LocalProperty<f64>,
-    _listener: LocalProperty<()>,
+    listener: LocalProperty<()>,
+}
+
+pub(crate) trait BoundSettingsMotion: std::any::Any {
+    fn startup_handles(&self) -> (LocalProperty<()>, LocalProperty<f64>);
+}
+
+impl<T: PropertyValue> BoundSettingsMotion for SettingsMotion<T> {
+    fn startup_handles(&self) -> (LocalProperty<()>, LocalProperty<f64>) {
+        (self.listener.clone(), self.progress.clone())
+    }
+}
+
+pub(crate) fn settle_initial_settings(node: &ExpandedNode) {
+    // Evaluating a target can evaluate other bindings. Release the receiver's
+    // borrow first, then read the current endpoint before settling its clock.
+    let handles: Vec<_> = node
+        .settings_motion
+        .borrow()
+        .values()
+        .map(|motion| motion.startup_handles())
+        .collect();
+    for (listener, progress) in handles {
+        listener.get();
+        progress.cancel_transitions();
+        progress.set_if_neq(1.);
+    }
 }
 
 impl<T: PropertyValue> Drop for SettingsMotion<T> {
@@ -227,7 +253,7 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
             target,
             owner,
             progress,
-            _listener: listener,
+            listener,
         }
     }
 }
@@ -276,10 +302,9 @@ pub(crate) fn bind_settings_property_with<T: PropertyValue + CoercionRules + ToP
         output.replace_with(target);
         return;
     }
-    if let Some(motion) = motions
-        .get_mut(name)
-        .and_then(|motion| motion.downcast_mut::<SettingsMotion<T>>())
-    {
+    if let Some(motion) = motions.get_mut(name).and_then(|motion| {
+        (motion.as_mut() as &mut dyn std::any::Any).downcast_mut::<SettingsMotion<T>>()
+    }) {
         motion.target.replace_with(target);
         motion.owner.replace_with(owner_property(entries, stack));
         return;
