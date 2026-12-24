@@ -34,11 +34,12 @@ Wraps a typed property and exposes it as a `PaxValue`.
 
 Initializes the current value before lifecycle work.
 
-Common properties, `bool`, `String`, `Vec<PathElement>`, `PathSmoothing` and
-`UnitValue` evaluate their typed value directly. A dynamic read creates the
-cached `PaxValue` adapter on demand. Other variables use the normal conversion
-path to preserve custom conversions and nested observers. Repeated calls
-reuse clean values and subsequent writes remain reactive.
+Common properties, `bool`, `f64`, `usize`, `Option<bool>`, `Option<f64>`,
+`String`, `Vec<PathElement>`, `PathSmoothing` and `UnitValue` evaluate their
+typed value directly. A dynamic read creates the cached `PaxValue` adapter
+on demand. Other variables use the normal conversion path to preserve
+custom conversions and nested observers. Repeated calls reuse clean
+values and subsequent writes remain reactive.
 
 ##### `read_pax_value_ref`
 <pre><code class="api-signature language-rust ignore">pub fn read_pax_value_ref&lt;V&gt;(&amp;self, f: impl FnOnce(&amp;<a href="../../api/pax-runtime-api/pax_value.md#paxvalue">PaxValue</a>) -&gt; V) -&gt; V</code></pre>

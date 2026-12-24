@@ -113,12 +113,18 @@ impl Variable {
         let rust_type = std::any::TypeId::of::<T>();
         let plain = rust_type == std::any::TypeId::of::<bool>()
             || rust_type == std::any::TypeId::of::<String>()
+            || rust_type == std::any::TypeId::of::<f64>()
+            || rust_type == std::any::TypeId::of::<usize>()
+            || rust_type == std::any::TypeId::of::<Option<f64>>()
+            || rust_type == std::any::TypeId::of::<Option<bool>>()
             // A path can have many commands. Keep those and its scalar controls
             // typed. Fill and stroke layers still need their nested observers.
             || rust_type == std::any::TypeId::of::<Vec<PathElement>>()
             || rust_type == std::any::TypeId::of::<PathSmoothing>()
             || rust_type == std::any::TypeId::of::<UnitValue>();
-        let prepare_value: Option<fn(&UntypedProperty)> = if plain {
+        // Common properties already supply a typed initializer, including
+        // for optional booleans. Only erased inputs need the extra check.
+        let prepare_value: Option<fn(&UntypedProperty)> = if prepare.is_none() && plain {
             Some(|slot| {
                 // Erased adapters can name the wrong type. Validate on read so
                 // constructing a variable while its source is borrowed stays lazy.
@@ -162,11 +168,12 @@ impl Variable {
 
     /// Initializes the current value before lifecycle work.
     ///
-    /// Common properties, `bool`, `String`, `Vec<PathElement>`, `PathSmoothing` and
-    /// `UnitValue` evaluate their typed value directly. A dynamic read creates the
-    /// cached `PaxValue` adapter on demand. Other variables use the normal conversion
-    /// path to preserve custom conversions and nested observers. Repeated calls
-    /// reuse clean values and subsequent writes remain reactive.
+    /// Common properties, `bool`, `f64`, `usize`, `Option<bool>`, `Option<f64>`,
+    /// `String`, `Vec<PathElement>`, `PathSmoothing` and `UnitValue` evaluate their
+    /// typed value directly. A dynamic read creates the cached `PaxValue` adapter
+    /// on demand. Other variables use the normal conversion path to preserve
+    /// custom conversions and nested observers. Repeated calls reuse clean
+    /// values and subsequent writes remain reactive.
     pub fn prepare(&self) {
         if let Some(prepare_value) = self.inner.prepare_value {
             let reads = self.inner.adapter_reads.get();

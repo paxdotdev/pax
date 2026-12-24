@@ -429,6 +429,81 @@ fn prepare_rejects_mismatched_erased_scalar_even_when_clean() {
 }
 
 #[test]
+fn numeric_preparation_keeps_typed_reads_and_shares_the_first_conversion() {
+    use crate::properties::{
+        property_table_total_properties_count as count, PropertyGraph, PropertyReadScope,
+    };
+
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let before = count();
+    {
+        let input = LocalProperty::new(3_usize);
+        let source = input.clone();
+        let amount = Property::new(None::<f64>);
+        amount.replace_with(LocalProperty::computed(
+            move || Some(source.get() as f64 * 0.5),
+            &[input.untyped()],
+        ));
+        let index = Variable::new_from_typed_property(input.clone());
+        let optional = Variable::new::<Option<f64>>(amount.untyped());
+        let reader = optional.clone();
+        let flag = LocalProperty::new(None::<bool>);
+        let enabled = Variable::new_from_typed_property(flag.clone());
+        let number = LocalProperty::new(-0.0_f64);
+        let scalar = Variable::new_from_typed_property(number.clone());
+        let slots = count();
+
+        let capture = PropertyReadScope::enter(8);
+        optional.prepare();
+        let reads = capture.finish().unwrap();
+        for expected in [amount.untyped(), input.untyped()] {
+            assert!(reads.iter().any(|p| p.get_id() == expected.get_id()));
+        }
+        index.prepare();
+        scalar.prepare();
+        enabled.prepare();
+        assert_eq!(amount.get(), Some(1.5));
+        input.set(7);
+        reader.prepare();
+        assert_eq!(amount.get(), Some(3.5));
+        assert_eq!(count(), slots);
+
+        assert_eq!(reader.get_as_pax_value(), Some(3.5_f64).to_pax_value());
+        assert_eq!(count(), slots + 1);
+        input.set(11);
+        optional.prepare();
+        assert_eq!(reader.get_as_pax_value(), Some(5.5_f64).to_pax_value());
+        assert_eq!(optional.get_as_pax_value(), reader.get_as_pax_value());
+        assert_eq!(index.get_as_pax_value(), 11_usize.to_pax_value());
+        assert_eq!(enabled.get_as_pax_value(), None::<bool>.to_pax_value());
+        flag.set(Some(false));
+        enabled.prepare();
+        assert_eq!(enabled.get_as_pax_value(), Some(false).to_pax_value());
+
+        for bits in [(-0.0_f64).to_bits(), 0x7ff8_0000_0000_0123] {
+            number.set(f64::from_bits(bits));
+            scalar.prepare();
+            let PaxValue::Numeric(Numeric::F64(value)) = scalar.get_as_pax_value() else {
+                panic!("expected f64");
+            };
+            assert_eq!(value.to_bits(), bits);
+        }
+        assert_eq!(count(), slots + 4);
+    }
+    graph.collect();
+    assert_eq!(count(), before);
+    graph.close();
+}
+
+#[test]
+#[should_panic(expected = "variable storage type mismatch")]
+fn numeric_preparation_checks_the_erased_storage_type() {
+    let source = LocalProperty::new(1_usize);
+    Variable::new::<f64>(source.untyped()).prepare();
+}
+
+#[test]
 fn path_preparation_keeps_commands_typed_until_a_dynamic_read() {
     use crate::properties::{
         property_table_total_properties_count as count, PropertyGraph, PropertyReadScope,
