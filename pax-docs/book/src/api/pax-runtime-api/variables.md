@@ -9,10 +9,9 @@ LocalProperty adapters that expose runtime values to expression scopes.
 Runtime property adapter used by expression scopes.
 
 Scope construction and typed forwarding keep the original property handle.
-The cached `PaxValue` conversion graph is created on its first dynamic read;
-cloned variables share that cache, in the original graph and node scope.
-Calling `prepare()` initializes the value before lifecycle work. Common
-properties, `bool` and `String` can do this without creating their conversion graph.
+Clones share the cached `PaxValue` conversion in the original graph and
+node scope. `prepare()` initializes the value before lifecycle work
+and can defer conversion of built-in values until the first dynamic read.
 
 #### Implementations
 ##### `get_as_pax_value`
@@ -35,10 +34,11 @@ Wraps a typed property and exposes it as a `PaxValue`.
 
 Initializes the current value before lifecycle work.
 
-Common properties, `bool` and `String` evaluate their typed value without
-allocating a cached `PaxValue` adapter. Other variables use the normal
-conversion path, preserving custom conversions and nested observers.
-Repeated calls reuse clean values; subsequent writes remain reactive.
+Common properties, `bool`, `String`, `Vec<PathElement>`, `PathSmoothing` and
+`UnitValue` evaluate their typed value directly. A dynamic read creates the
+cached `PaxValue` adapter on demand. Other variables use the normal conversion
+path to preserve custom conversions and nested observers. Repeated calls
+reuse clean values and subsequent writes remain reactive.
 
 ##### `read_pax_value_ref`
 <pre><code class="api-signature language-rust ignore">pub fn read_pax_value_ref&lt;V&gt;(&amp;self, f: impl FnOnce(&amp;<a href="../../api/pax-runtime-api/pax_value.md#paxvalue">PaxValue</a>) -&gt; V) -&gt; V</code></pre>

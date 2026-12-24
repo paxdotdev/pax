@@ -1,4 +1,7 @@
-use super::{private::PropertyId, properties_table::PropertyTable};
+use super::{
+    private::PropertyId,
+    properties_table::{PropertyData, PropertyTable},
+};
 
 impl PropertyTable {
     // marks dependencies of self dirty recursively
@@ -38,16 +41,15 @@ impl PropertyTable {
         }
     }
 
-    // Removes id from its dependents
-    // NOTE: does NOT modify the outbound list
-    pub fn disconnect_outbound(&self, id: PropertyId) {
-        self.with_property_data(id, |property_data| {
-            for outbound_id in &property_data.outbound {
-                self.with_invalidation_metadata(*outbound_id, |property_dependent| {
-                    property_dependent.inbound.retain(|s| s != &id);
-                });
-            }
-        });
+    pub(super) fn disconnect_removed(&self, id: PropertyId, data: &PropertyData) {
+        for &dependent in &data.outbound {
+            self.with_invalidation_metadata(dependent, |property| {
+                property.inbound.retain(|&source| source != id);
+            });
+        }
+        for &source in &data.inbound {
+            self.disconnect_edge(source, id);
+        }
     }
 
     // Removes id from its dependencies

@@ -1,7 +1,10 @@
 //! LocalProperty adapters that expose runtime values to expression scopes.
 
 use super::*;
-use std::{cell::LazyCell, rc::Rc};
+use std::{
+    cell::{Cell, LazyCell},
+    rc::Rc,
+};
 
 // Erase the shared cell's type so its one-shot initializer lives in the
 // same allocation. Most common variables never need to build a conversion.
@@ -26,10 +29,9 @@ mod tests;
 /// Runtime property adapter used by expression scopes.
 ///
 /// Scope construction and typed forwarding keep the original property handle.
-/// The cached `PaxValue` conversion graph is created on its first dynamic read;
-/// cloned variables share that cache, in the original graph and node scope.
-/// Calling `prepare()` initializes the value before lifecycle work. Common
-/// properties, `bool` and `String` can do this without creating their conversion graph.
+/// Clones share the cached `PaxValue` conversion in the original graph and
+/// node scope. `prepare()` initializes the value before lifecycle work
+/// and can defer conversion of built-in values until the first dynamic read.
 #[derive(Clone)]
 pub struct Variable {
     inner: Rc<VariableData<PaxValueAdapter>>,
@@ -41,6 +43,7 @@ struct VariableData<A: ?Sized> {
     untyped_property: UntypedProperty,
     rust_type: std::any::TypeId,
     prepare_value: Option<fn(&UntypedProperty)>,
+    adapter_reads: Cell<u32>,
     #[cfg(feature = "designtime")]
     save_binding: fn(&UntypedProperty) -> Rc<dyn Fn()>,
     converted_to_pax_value: A,
@@ -109,7 +112,12 @@ impl Variable {
         // exact roundtrip and still need conversion work or nested observers.
         let rust_type = std::any::TypeId::of::<T>();
         let plain = rust_type == std::any::TypeId::of::<bool>()
-            || rust_type == std::any::TypeId::of::<String>();
+            || rust_type == std::any::TypeId::of::<String>()
+            // A path can have many commands. Keep those and its scalar controls
+            // typed. Fill and stroke layers still need their nested observers.
+            || rust_type == std::any::TypeId::of::<Vec<PathElement>>()
+            || rust_type == std::any::TypeId::of::<PathSmoothing>()
+            || rust_type == std::any::TypeId::of::<UnitValue>();
         let prepare_value: Option<fn(&UntypedProperty)> = if plain {
             Some(|slot| {
                 // Erased adapters can name the wrong type. Validate on read so
@@ -125,6 +133,7 @@ impl Variable {
             converted_to_pax_value: LazyCell::new(initialize),
             rust_type,
             prepare_value,
+            adapter_reads: Cell::new(0),
             #[cfg(feature = "designtime")]
             save_binding: |untyped| {
                 let slot = LocalProperty::<T>::new_from_untyped(untyped.clone());
@@ -153,13 +162,20 @@ impl Variable {
 
     /// Initializes the current value before lifecycle work.
     ///
-    /// Common properties, `bool` and `String` evaluate their typed value without
-    /// allocating a cached `PaxValue` adapter. Other variables use the normal
-    /// conversion path, preserving custom conversions and nested observers.
-    /// Repeated calls reuse clean values; subsequent writes remain reactive.
+    /// Common properties, `bool`, `String`, `Vec<PathElement>`, `PathSmoothing` and
+    /// `UnitValue` evaluate their typed value directly. A dynamic read creates the
+    /// cached `PaxValue` adapter on demand. Other variables use the normal conversion
+    /// path to preserve custom conversions and nested observers. Repeated calls
+    /// reuse clean values and subsequent writes remain reactive.
     pub fn prepare(&self) {
         if let Some(prepare_value) = self.inner.prepare_value {
+            let reads = self.inner.adapter_reads.get();
             prepare_value(&self.inner.untyped_property);
+            // A reentrant read inside the evaluator can cache the previous
+            // snapshot before the typed value commits. Refresh on the next read.
+            if self.inner.adapter_reads.get() != reads {
+                self.inner.converted_to_pax_value.invalidate();
+            }
         } else {
             self.inner.converted_to_pax_value.prepare_value();
         }
@@ -197,13 +213,19 @@ impl Variable {
         &self.inner.untyped_property
     }
 
+    fn adapter(&self) -> &LocalProperty<PaxValue> {
+        let reads = &self.inner.adapter_reads;
+        reads.set(reads.get().wrapping_add(1));
+        &self.inner.converted_to_pax_value
+    }
+
     /// Reads the current value as a `PaxValue`.
     pub fn get_as_pax_value(&self) -> PaxValue {
-        self.inner.converted_to_pax_value.get()
+        self.adapter().get()
     }
 
     /// Reads the current `PaxValue` by reference.
     pub fn read_pax_value_ref<V>(&self, f: impl FnOnce(&PaxValue) -> V) -> V {
-        self.inner.converted_to_pax_value.read(f)
+        self.adapter().read(f)
     }
 }

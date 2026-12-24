@@ -429,6 +429,130 @@ fn prepare_rejects_mismatched_erased_scalar_even_when_clean() {
 }
 
 #[test]
+fn path_preparation_keeps_commands_typed_until_a_dynamic_read() {
+    use crate::properties::{
+        property_table_total_properties_count as count, PropertyGraph, PropertyReadScope,
+    };
+
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let before = count();
+    {
+        let x = LocalProperty::new(10.);
+        let source = x.clone();
+        let point = |x: f64| vec![PathElement::Point(Size::Pixels(x.into()), Size::default())];
+        let elements = Property::<Vec<PathElement>>::new(Vec::new());
+        elements.replace_with(LocalProperty::computed(
+            move || point(source.get()),
+            &[x.untyped()],
+        ));
+        let commands = Variable::new::<Vec<PathElement>>(elements.untyped());
+        let reader = commands.clone();
+        let amount = UnitValue::Percent(50.into());
+        let trim = Variable::new_from_typed_property(LocalProperty::new(amount));
+        let smooth = Variable::new_from_typed_property(LocalProperty::new(PathSmoothing::Light));
+        let slots = count();
+        let capture = PropertyReadScope::enter(8);
+        commands.prepare();
+        let reads = capture.finish().unwrap();
+        assert!(reads.iter().any(|p| p.get_id() == x.untyped().get_id()));
+        assert_eq!(elements.get(), point(10.));
+        trim.prepare();
+        smooth.prepare();
+        x.set(20.);
+        commands.prepare();
+        assert_eq!(elements.get(), point(20.));
+        assert_eq!(count(), slots);
+
+        assert_eq!(reader.get_as_pax_value(), point(20.).to_pax_value());
+        assert_eq!(count(), slots + 1);
+        x.set(30.);
+        commands.prepare();
+        assert_eq!(reader.get_as_pax_value(), point(30.).to_pax_value());
+        assert_eq!(commands.get_as_pax_value(), reader.get_as_pax_value());
+        assert_eq!(count(), slots + 1);
+        assert_eq!(trim.get_as_pax_value(), amount.to_pax_value());
+        assert_eq!(
+            smooth.get_as_pax_value(),
+            PathSmoothing::Light.to_pax_value()
+        );
+        assert_eq!(count(), slots + 3);
+    }
+    graph.collect();
+    assert_eq!(count(), before);
+    graph.close();
+}
+
+#[test]
+fn inspecting_a_path_inside_its_evaluator_cannot_cache_the_previous_value() {
+    let inspect = Rc::new(std::cell::RefCell::new(None::<Variable>));
+    let input = LocalProperty::new(PathSmoothing::Light);
+    let pending = inspect.clone();
+    let value = input.clone();
+    let variable = Variable::new_from_typed_property(LocalProperty::computed(
+        move || {
+            if let Some(reader) = pending.take() {
+                reader.read_pax_value_ref(|_| ());
+            }
+            value.get()
+        },
+        &[input.untyped()],
+    ));
+
+    *inspect.borrow_mut() = Some(variable.clone());
+    variable.prepare();
+    assert_eq!(
+        variable.get_as_pax_value(),
+        PathSmoothing::Light.to_pax_value()
+    );
+    input.set(PathSmoothing::Strong);
+    *inspect.borrow_mut() = Some(variable.clone());
+    variable.prepare();
+    assert_eq!(
+        variable.get_as_pax_value(),
+        PathSmoothing::Strong.to_pax_value()
+    );
+}
+
+#[test]
+fn preparing_a_dirty_path_preserves_cutoff_notifications_for_dynamic_readers() {
+    use crate::properties::{drain_effects, register_effect_property, PropertyGraph};
+
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let x = LocalProperty::new(4_u32);
+    let source = x.clone();
+    let path = |n: u32| vec![PathElement::Point(Size::Pixels(n.into()), Size::default())];
+    let commands = Variable::new_from_typed_property(LocalProperty::computed_with_cutoff(
+        move || path(source.get() / 2),
+        &[x.untyped()],
+        PartialEq::eq,
+    ));
+    commands.prepare();
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let reader = commands.clone();
+    let effect = LocalProperty::computed(
+        move || log.borrow_mut().push(reader.get_as_pax_value()),
+        std::slice::from_ref(commands.get_untyped_property()),
+    );
+    register_effect_property(&effect);
+    drain_effects(10);
+    assert_eq!(seen.take(), [path(2).to_pax_value()]);
+
+    x.set(5);
+    commands.prepare();
+    drain_effects(10);
+    assert!(seen.borrow().is_empty());
+    x.set(6);
+    commands.prepare();
+    assert_eq!(commands.get_as_pax_value(), path(3).to_pax_value());
+    drain_effects(10);
+    assert_eq!(seen.take(), [path(3).to_pax_value()]);
+    graph.close();
+}
+
+#[test]
 fn prepare_preserves_custom_conversion_and_reuses_its_cache() {
     let source = LocalProperty::new(Counted(vec![vec![1.0]]));
     let variable = Variable::new_from_typed_property(source.clone());

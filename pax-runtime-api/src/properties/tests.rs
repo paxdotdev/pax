@@ -1126,6 +1126,54 @@ fn disconnect_temporary_and_duplicate_dependencies_preserves_other_edge_order() 
 }
 
 #[test]
+fn queued_cutoff_unlinks_both_sides_before_dropping_its_evaluator() {
+    struct Probe {
+        input: LocalProperty<i32>,
+        listener: LocalProperty<()>,
+        retired: Rc<Cell<bool>>,
+    }
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.retired.set(!has_pending_effects());
+            // Each operation follows an edge that used to point at the retired slot.
+            self.input.set(3);
+            self.listener.replace_with_literal((), None);
+        }
+    }
+
+    for presentation in [false, true] {
+        let input = LocalProperty::new(1);
+        let listener = LocalProperty::new(());
+        let retired = Rc::new(Cell::new(false));
+        let probe = Probe {
+            input: input.clone(),
+            listener: listener.clone(),
+            retired: retired.clone(),
+        };
+        let cutoff = LocalProperty::computed_with_cutoff(
+            move || probe.input.get(),
+            &[input.untyped(), input.untyped()],
+            i32::eq,
+        );
+        let cutoff = if presentation {
+            cutoff.for_presentation_listener(&listener)
+        } else {
+            cutoff
+        };
+        // Non-owning input edges let the middle slot retire first.
+        listener.replace_with_computed(|| {}, &[cutoff.untyped(), cutoff.untyped()], None);
+        drain_effects(8);
+        input.set(2);
+        assert_eq!(pending_effect_count(), 1);
+        drop(cutoff);
+        assert!(retired.get());
+        assert_eq!(input.get(), 3);
+        assert!(!has_pending_effects());
+    }
+}
+
+#[test]
 fn applications_ease_against_their_own_clock() {
     fn create() -> (PropertyGraph, LocalProperty<u64>, LocalProperty<f64>) {
         let graph = PropertyGraph::new(|| {});

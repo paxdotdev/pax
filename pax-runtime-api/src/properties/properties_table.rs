@@ -897,14 +897,7 @@ impl PropertyTable {
     // drop a properties underlying data, making any subsequent calls invalid by panic
     pub fn remove_entry(&self, id: PropertyId) {
         self.diagnostic_names.borrow_mut().remove(&id);
-        let res = {
-            self.unregister_effect(id);
-            if self.is_cutoff(id) {
-                self.queued_cutoffs.borrow_mut().remove(&id);
-                self.queued_presentation_cutoffs.borrow_mut().remove(&id);
-            }
-            self.disconnect_outbound(id);
-            self.disconnect_inbound(id);
+        let retired = {
             let Ok(mut sm) = self.property_map.try_borrow_mut() else {
                 #[cfg(debug_assertions)]
                 panic!(
@@ -916,6 +909,19 @@ impl PropertyTable {
             };
             sm.remove(id).expect("tried to remove non-existent prop")
         };
+        // The removed slot owns the complete edge lists. Unlink its neighbors
+        // before notifying watchers or dropping any user-owned values.
+        let data = retired.data.as_ref().expect("property data is in use");
+        if retired.registered_effect {
+            self.effect_debug_names.borrow_mut().remove(&id);
+            self.queued_presentation_effects.borrow_mut().remove(&id);
+            self.queued_effects.borrow_mut().remove(&id);
+        }
+        if data.cutoff_settler.is_some() {
+            self.queued_cutoffs.borrow_mut().remove(&id);
+            self.queued_presentation_cutoffs.borrow_mut().remove(&id);
+        }
+        self.disconnect_removed(id, data);
         let watchers = self.retirement_watchers.borrow_mut().remove(&id);
         if let Some(watchers) = watchers {
             for ((_, shared), inbox) in watchers {
@@ -924,7 +930,7 @@ impl PropertyTable {
                 }
             }
         }
-        drop(res);
+        drop(retired);
     }
 
     // Returns a human-readable name for diagnostics, falling back to the raw id.
@@ -1253,15 +1259,6 @@ impl PropertyTable {
                 scope.upgrade().is_some_and(|scope| !scope.closed.get())
             })
         })
-    }
-
-    fn unregister_effect(&self, id: PropertyId) {
-        if !self.with_entry_mut(id, |entry| std::mem::take(&mut entry.registered_effect)) {
-            return;
-        }
-        self.effect_debug_names.borrow_mut().remove(&id);
-        self.queued_presentation_effects.borrow_mut().remove(&id);
-        self.queued_effects.borrow_mut().remove(&id);
     }
 
     fn is_registered_effect(&self, id: PropertyId) -> bool {
