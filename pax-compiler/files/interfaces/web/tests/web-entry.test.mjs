@@ -11,6 +11,7 @@ function moduleFrom(source, globals = {}) {
     return module.exports;
 }
 const {abortable} = moduleFrom(readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8'));
+const loading = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8');
 const entry = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 // Keep the public async boundary and real sharing/cancellation logic. Only
 // module acquisition and application mounting are replaced with controlled I/O.
@@ -18,20 +19,24 @@ const source = entry.slice(entry.indexOf('type CartridgeLoad'), entry.indexOf('c
     .replace('import(key)', 'importGlue(key)');
 const deferred = () => { let resolve, reject; const promise = new Promise((a, b) => {resolve = a; reject = b;}); return {promise, resolve, reject}; };
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
-function harness({importGate, installGate, loader = false, config = {}, href = 'https://example.test/'} = {}) {
-    const document = {baseURI: 'https://example.test/', querySelector: () => element,
+function harness({importGate, installGate, loader = false, preview = false, hidden = false, config = {}, href = 'https://example.test/'} = {}) {
+    const document = {hidden, baseURI: 'https://example.test/', querySelector: () => element,
         getElementById: () => ({textContent: JSON.stringify(config)})};
     const {readLoaderOptions} = moduleFrom(readFileSync(new URL('../src/utils/startup-options.ts', import.meta.url), 'utf8'), {document});
     const window = {location: new URL(href)};
     const {browserRouteLocation} = moduleFrom(readFileSync(new URL('../src/utils/route-location.ts', import.meta.url), 'utf8'), {URL, window});
     const {normalizePath} = moduleFrom(readFileSync(new URL('../src/utils/navigation.ts', import.meta.url), 'utf8'), {require: () => ({})});
-    class HTMLElement { constructor() { this.ownerDocument = document; } }
+    const {canOverlapLoaderRequests} = moduleFrom(loading, {document, require: () => ({})});
+    class HTMLElement {
+        constructor() { this.ownerDocument = document; }
+        querySelector(selector) { return preview && selector === ':scope > [data-pax-default-loader]' ? {} : null; }
+    }
     const element = new HTMLElement(), requests = [], mounts = [], loadingCalls = [];
     let imports = 0, installations = 0;
     const glue = {default: async () => { installations++; await installGate?.promise; },
         pax_set_shutdown_waker() {}, ...(loader ? {init_loading_screen() {}} : {})};
     const api = moduleFrom(source, {
-        URL, URLSearchParams, Uint8Array, AbortController, abortable, HTMLElement, document, readLoaderOptions,
+        URL, URLSearchParams, Uint8Array, AbortController, abortable, HTMLElement, document, readLoaderOptions, canOverlapLoaderRequests,
         window, browserRouteLocation, normalizePath, hosts: new Set(), queueMicrotask,
         async importGlue() { imports++; await importGate?.promise; return glue; },
         fetch(_url, {signal}) { const result = deferred(); requests.push({...result, signal}); return result.promise; },
@@ -89,6 +94,89 @@ test('only the initial document route can opt into pre-exit preparation', async 
     const override = await init({documentRouting: true, loaderPrepHeadroomMs: 40});
     assert.equal(override.loaderPrepBeforeExitMs, 0);
     assert.equal(override.loaderPrepHeadroomMs, 40);
+});
+
+function previewLoad(options = {}) {
+    const config = {loader_exit: 'first_viewport',
+        loader_prep_by_route: {'/': {before_exit_ms: 400, after_exit_ms: 0}}};
+    const importGate = deferred();
+    const h = harness({importGate, config, loader: true, preview: true, ...options});
+    const start = overrides => h.api.init_web({element: h.element, cartridgeUrl: '/app', documentRouting: true, ...overrides});
+    return {...h, importGate, start};
+}
+
+test('only visible standalone previews with route preparation fetch during import', async () => {
+    for (const [options, overrides] of [[{preview: false}], [{hidden: true}], [{config: {}}],
+        [{}, {documentRouting: false}], [{}, {loaderExit: 'full_mount'}], [{}, {loaderPrepHeadroomMs: 0}]]) {
+        const h = previewLoad(options), pending = h.start(overrides);
+        await flush();
+        assert.equal(h.imports(), 1);
+        assert.equal(h.requests.length, 0);
+        h.importGate.resolve(); await flush();
+        h.requests[0].resolve({ok: true});
+        await pending;
+    }
+});
+
+test('discarding a preview in the initiating turn starts neither import nor bootstrap', async () => {
+    const h = previewLoad(), controller = new AbortController();
+    const pending = h.start({signal: controller.signal});
+    controller.abort();
+    await assert.rejects(pending, {name: 'AbortError'});
+    h.importGate.resolve(); await flush();
+    assert.equal(h.imports(), 0);
+    assert.equal(h.requests.length, 0);
+    assert.equal(h.installations(), 0);
+});
+
+test('an early bootstrap is shared and waits for glue even when the bytes arrive first', async () => {
+    const h = previewLoad(), controller = new AbortController();
+    const first = h.start({signal: controller.signal}), second = h.start();
+    await flush();
+    assert.equal(h.imports(), 1);
+    assert.equal(h.requests.length, 1);
+    h.requests[0].resolve({ok: true});
+    controller.abort();
+    await assert.rejects(first, {name: 'AbortError'});
+    assert.equal(h.requests[0].signal.aborted, false);
+    assert.equal(h.installations(), 0);
+    h.importGate.resolve(); await second;
+    assert.equal(h.installations(), 1);
+    assert.equal(h.loadingCalls.length, 1);
+});
+
+test('closing the last preview after headers cancels the body and prevents a late install', async () => {
+    const h = previewLoad(), controller = new AbortController();
+    const first = h.start({signal: controller.signal});
+    await flush();
+    h.requests[0].resolve({ok: true}); await flush();
+    controller.abort(); await assert.rejects(first, {name: 'AbortError'});
+    assert.equal(h.requests[0].signal.aborted, true);
+    const retry = h.start(); await flush();
+    assert.equal(h.requests.length, 1);
+    h.importGate.resolve(); await flush();
+    assert.equal(h.installations(), 0);
+    h.requests[1].resolve({ok: true}); await retry;
+    assert.equal(h.installations(), 1);
+});
+
+test('glue failure aborts the early fetch and HTTP failure cannot initialize late glue', async () => {
+    const h = previewLoad(), pending = h.start();
+    await flush();
+    h.importGate.reject(new Error('glue unavailable'));
+    await assert.rejects(pending, /glue unavailable/);
+    assert.equal(h.requests[0].signal.aborted, true);
+    h.requests[0].reject(h.requests[0].signal.reason);
+
+    const failed = previewLoad(), attempt = failed.start();
+    await flush();
+    failed.requests[0].resolve({ok: false, status: 404});
+    await assert.rejects(attempt, /HTTP 404/);
+    failed.importGate.resolve(); await flush();
+    assert.equal(failed.installations(), 0);
+    const retry = failed.start(); await flush();
+    failed.requests[1].resolve({ok: true}); await retry;
+    assert.equal(failed.installations(), 1);
 });
 
 test('abort while importing detaches immediately and never starts the fetch', async () => {

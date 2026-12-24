@@ -803,12 +803,14 @@ The preview never delays a fast load. The Pax bar starts at 15% and advances to
 use the remaining space.
 
 A visible document using the default HTML preview, `first_viewport` and
-a positive `before_exit_ms` can start fetching the application module
-while the Pax loading screen initializes. The loader reads the response,
+a positive `before_exit_ms` can download the bootstrap Wasm while the
+browser imports its JavaScript dependencies. The application module can
+then start downloading while the Pax loading screen initializes.
+The loader reads the application response,
 reports progress and starts streaming compilation after its first frame
 is ready. The bar can advance quickly if bytes have already arrived.
 Cancelling the last view stops an unfinished request. Some data may
-already have transferred if the loading screen fails to initialize.
+already have transferred if an import or the loading screen fails.
 
 Custom loaders start after the bootstrap Wasm loads. They receive the same
 download measurements as before and show no built-in HTML preview. Applications

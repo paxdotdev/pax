@@ -25,7 +25,8 @@ function harness(synchronized = false) {
         let ordinaryRenderPending = false, retainOnInterruption = false, frameInProgress = false, paintPending = false;
         const presentation = synchronized ? {
             settled() {return true;},
-            renderBatch(render) {state.batches++; return render();},
+            get batchIncoming() {return state.incoming;},
+            renderBatch(render, incoming) {state.batches++; state.batchIncoming = incoming; return render();},
         } : undefined;
         const surfaceTraceEnabled = false;
         const chassis = {
@@ -44,7 +45,7 @@ function harness(synchronized = false) {
         };
         const sharedWorkBudget = {
             get remaining() {return state.remaining;},
-            run(budget, callback) {return callback(budget);},
+            run(budget, callback) {state.limit = budget; return callback(budget);},
         };
         function finishEngineTurn() {frameInProgress = false; state.finishes++;}
         ${service}
@@ -152,6 +153,23 @@ test('batching repaint reads waits for background mounting to finish', () => {
     h.run(true);
     assert.equal(h.state.batches, 1);
     assert.deepEqual(h.state.calls, ['render', 'render']);
+});
+
+test('a fast page burst can batch during mounting within the existing shared grant', () => {
+    const h = harness(true);
+    h.state.admission.mounting = true;
+    h.state.incoming = true;
+    for (const remaining of [4, 2.5]) {
+        h.state.remaining = remaining;
+        h.run(true);
+        assert.equal(h.state.limit, remaining);
+        assert.equal(h.state.batchIncoming, true);
+    }
+    h.state.remaining = 4;
+    h.state.incoming = false;
+    h.run(true);
+    assert.equal(h.state.batches, 2);
+    assert.equal(h.state.limit, 3);
 });
 
 test('synchronized presentation holds the animation clock across visible backpressure', () => {

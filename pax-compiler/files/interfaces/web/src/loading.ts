@@ -4,8 +4,18 @@ import type {WebInitOptions, MountedApp, Glue, ApplicationOptions, ApplicationSu
 
 type HostFactory = () => {initApplication(options: ApplicationOptions): Promise<ApplicationSurface>};
 
+type LoaderOptions = WebInitOptions & {loaderPrepBeforeExitMs?: number};
+
+// Both downloads may start early only while the standalone page can show
+// the default preview and the initial route opted into preparation.
+export function canOverlapLoaderRequests(options: LoaderOptions): boolean {
+    return !!options.documentRouting && options.loaderExit === 'first_viewport'
+        && (options.loaderPrepBeforeExitMs ?? 0) > 0 && !document.hidden && !options.signal?.aborted
+        && !!options.element.querySelector(':scope > [data-pax-default-loader]');
+}
+
 /** One loading experience owns two application lifetimes and their publication gate. */
-export async function startLoadingApplication(options: WebInitOptions & {loaderPrepBeforeExitMs?: number},
+export async function startLoadingApplication(options: LoaderOptions,
     glue: Glue, createHost: HostFactory): Promise<MountedApp> {
     const container = document.createElement('div');
     container.className = 'pax-loading-host';
@@ -28,9 +38,7 @@ export async function startLoadingApplication(options: WebInitOptions & {loaderP
     options.signal?.addEventListener('abort', abort, {once: true});
     // Only overlap the request when the standalone page already has a visible
     // preview. The first attempt takes over this lease after loader publication.
-    if (options.documentRouting && options.loaderExit === 'first_viewport'
-        && (options.loaderPrepBeforeExitMs ?? 0) > 0 && !document.hidden && !options.signal?.aborted
-        && split.acquire && adapter.prime && options.element.querySelector(':scope > [data-pax-default-loader]')) {
+    if (split.acquire && adapter.prime && canOverlapLoaderRequests(options)) {
         earlyRelease = split.acquire();
         adapter.prime();
     }

@@ -1,6 +1,6 @@
 import {WebPresentation} from "./classes/web-presentation";
 import {sharedWorkBudget, requestPreparationFrame} from "./utils/shared-work-budget";
-import {startLoadingApplication} from "./loading";
+import {canOverlapLoaderRequests, startLoadingApplication} from "./loading";
 import {abortable} from "./utils/abortable";
 import {captureStartupProfile} from "./utils/startup-profile";
 import type {PaxChassisWeb} from "./types/pax-chassis-web";
@@ -116,17 +116,23 @@ const hosts = new Set<ReturnType<typeof createApplicationHost>>();
 type CartridgeLoad = {promise: Promise<Glue>; controller: AbortController; users: number; settled: boolean};
 const glueLoads = new Map<string, CartridgeLoad>();
 const shutdownObservers = new WeakMap<object, Set<(pending: number) => void>>();
-async function loadCartridge(url: string, signal?: AbortSignal): Promise<Glue> {
+async function loadCartridge(url: string, signal?: AbortSignal, overlap = false): Promise<Glue> {
     signal?.throwIfAborted();
     const key = new URL(`${url}.js`, document.baseURI).href;
     let load = glueLoads.get(key);
     if (!load) {
         const controller = new AbortController();
         const promise = Promise.resolve().then(async () => {
-            const glue = await import(key) as Glue;
             controller.signal.throwIfAborted();
-            const response = await fetch(new URL(`${url}_bg.wasm`, document.baseURI), {signal: controller.signal});
-            if (!response.ok) throw new Error(`Failed to fetch WASM binary: HTTP ${response.status}`);
+            const imported = import(key) as Promise<Glue>;
+            const fetchBinary = async () => {
+                controller.signal.throwIfAborted();
+                const response = await fetch(new URL(`${url}_bg.wasm`, document.baseURI), {signal: controller.signal});
+                if (!response.ok) throw new Error(`Failed to fetch WASM binary: HTTP ${response.status}`);
+                return response;
+            };
+            const [glue, response] = await Promise.all([imported, overlap ? fetchBinary() : imported.then(fetchBinary)]);
+            controller.signal.throwIfAborted();
             await glue.default({module_or_path: response});
             const observers = new Set<(pending: number) => void>();
             shutdownObservers.set(glue, observers);
@@ -147,6 +153,8 @@ async function loadCartridge(url: string, signal?: AbortSignal): Promise<Glue> {
         promise.then(() => { created.settled = true; }, () => {
             created.settled = true;
             if (glueLoads.get(key) === created) glueLoads.delete(key);
+            // The import can fail while the bootstrap body is still arriving.
+            controller.abort();
         });
         load = created;
     }
@@ -154,12 +162,22 @@ async function loadCartridge(url: string, signal?: AbortSignal): Promise<Glue> {
         // wasm-bindgen's module state is shared. Never overlap a new initializer
         // with an abandoned one that may still be completing installation.
         await abortable(load.promise.catch(() => undefined), signal);
-        return loadCartridge(url, signal);
+        return loadCartridge(url, signal, overlap);
     }
+    // A page can close before the queued initializer starts. Release that
+    // caller synchronously so a last-owner abort prevents even the early GET.
     load.users++;
+    let attached = true;
+    const release = () => {
+        if (!attached) return;
+        attached = false;
+        if (--load.users === 0 && !load.settled) load.controller.abort();
+    };
+    signal?.addEventListener('abort', release, {once: true});
     try { return await abortable(load.promise, signal); }
     finally {
-        if (--load.users === 0 && !load.settled) load.controller.abort();
+        signal?.removeEventListener('abort', release);
+        release();
     }
 }
 
@@ -184,7 +202,7 @@ export async function init_web(options: WebInitOptions): Promise<MountedApp> {
         ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs,
             options.documentRouting ? normalizePath(browserRouteLocation().pathname) : undefined),
         cartridgeUrl: new URL(options.cartridgeUrl, document.baseURI).href};
-    const glue = await loadCartridge(options.cartridgeUrl, options.signal);
+    const glue = await loadCartridge(options.cartridgeUrl, options.signal, canOverlapLoaderRequests(options));
     options.signal?.throwIfAborted();
     if (glue.init_loading_screen) return startLoadingApplication(options, glue, createApplicationHost);
     return createApplicationHost().initApplication({...options, glue});
@@ -723,17 +741,19 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     }
                     nativePool.syncRenderSurfaceLayouts(true);
                 }
-                // Only a moving scroller can spend the extra time while
-                // mounting. An incoming draw still shares the same clock.
                 const firstPublication = canPublishFirst && ordinaryRenderPending && presentation?.requestFirstPublication();
-                const drawLimit = (!admission?.mounting || scrolling) && workBudget.remaining > 3
-                    && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies))
-                    ? workBudget.remaining : 3;
+                // An observed burst can spend the ordinary four milliseconds
+                // on adjacent tiles, without extending or resetting that budget.
+                const incoming = presentation?.batchIncoming === true;
+                const extend = (!admission?.mounting || scrolling) && workBudget.remaining > 3
+                    && (chassis.can_prepare_incoming_surface() || (scrolling && presentation?.supportsGpuTileCopies));
+                const drawLimit = incoming ? Math.min(4, workBudget.remaining) : extend ? workBudget.remaining : 3;
                 const report = workBudget.run(drawLimit, budget => {
                     const draw = () => budget >= 2 && admission?.followScrollEdge && chassis.service_scroll_render_work
                         ? chassis.service_scroll_render_work(budget)
                         : chassis.service_render_work(budget);
-                    return presentation && !admission?.mounting ? presentation.renderBatch(draw) : draw();
+                    return presentation && (!admission?.mounting || incoming)
+                        ? presentation.renderBatch(draw, incoming) : draw();
                 });
                 ordinaryRenderPending = report.visible_pending && (!report.blocked || !!presentation);
                 if (ordinaryRenderPending && presentation && !report.blocker && !retainOnInterruption) {

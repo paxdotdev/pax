@@ -108,8 +108,8 @@ function harness(onApply = () => {}, groups, arm = true, text, snapshotDocument,
     log.length = 0;
     const canvas = new Canvas();
     canvas.dataset.paxBitmapFront = root.presentation;
-    const submit = (detail, paxTransparentClear = false, paxReadDeadline) =>
-        listeners.get('pax-tile-submission')({target: canvas, detail, paxTransparentClear, paxReadDeadline});
+    const submit = (detail, paxTransparentClear = false, paxReadDeadline, target = canvas) =>
+        listeners.get('pax-tile-submission')({target, detail, paxTransparentClear, paxReadDeadline});
     return {canvas, submit, owner, chassis, state, log, applied, warnings,
         frames, budget: module.exports.sharedWorkBudget,
         lose: target => listeners.get('contextlost')?.({target})};
@@ -275,7 +275,7 @@ test('a detached canvas captures the submitted pixels and waits for the matching
     assert.deepEqual([targets[1].width, targets[1].height], [1, 1]);
 });
 
-function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture, recycle = true, batch = false) {
+function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture, recycle = true, batch = false, pageOwner) {
     const reads = [], work = [];
     let fail = false;
     let now = 0;
@@ -285,9 +285,11 @@ function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture, recycle 
         }};
         return target;
     }};
-    const h = harness(undefined, undefined, true, {
+    const native = {
         ...(!batch && {requiredPageTileOwner() {}}), publishInitialText() {}, publicationCapture: capture,
-    }, doc, false, recycle, batch);
+    };
+    const h = harness(undefined, undefined, true, native, doc, false, recycle, batch);
+    if (pageOwner) native.requiredPageTileOwner = pageOwner;
     if (capture) h.owner.observeTile = (event, tile) => capture.tile(event, tile);
     const queue = {onSubmittedWorkDone() {
         return new Promise((resolve, reject) => work.push({resolve, reject}));
@@ -296,7 +298,7 @@ function pendingCanvas(search = '?pax_defer_tile_snapshots=1', capture, recycle 
         getConfiguration: () => ({device: {queue}}), unconfigure() { reads.push('release'); },
     });
     const source = {width: 80, height: 40, ink: 'first', getContext: () => context};
-    return {...h, source, context, work, reads, failCopy: () => { fail = true; }};
+    return {...h, source, context, work, reads, advance: ms => { now += ms; }, failCopy: () => { fail = true; }};
 }
 
 test('an iPhone deferred copy belongs to its exact buffer until completion or the next write', async () => {
@@ -366,12 +368,12 @@ test('Mac and iPad Safari use immediate copies unless the experiment is enabled'
     }
 });
 
-test('Safari batches only repaints and charges the reads to their render service', async () => {
-    for (const recycle of [true, false]) for (const force of [false, true]) {
+test('stationary iPad repaints charge their reads to the render service', async () => {
+    for (const force of [false, true]) {
         const capture = new SurfaceCapture(0, {}, undefined, true);
-        const {budget, frames, owner, canvas, state, submit, source, work, reads, log} =
-            pendingCanvas(undefined, capture, recycle, true);
-        assert.equal(canvas.dataset.paxBitmapFront, recycle ? 'defer' : 'batch');
+        const {budget, frames, owner, canvas, state, submit, source, work, reads, log, advance} =
+            pendingCanvas(undefined, capture, true, true);
+        assert.equal(canvas.dataset.paxBitmapFront, 'defer');
         const paint = () => submit(source, false, new AbortController().signal);
         owner.renderBatch(() => {
             paint();
@@ -384,6 +386,7 @@ test('Safari batches only repaints and charges the reads to their render service
         owner.finishTurn();
         log.length = 0;
         const deadline = new AbortController();
+        advance(600);
         const before = budget.remaining;
         budget.run(3, () => owner.renderBatch(() => {
             source.ink = 'second';
@@ -411,13 +414,177 @@ test('Safari batches only repaints and charges the reads to their render service
         assert.ok(owner.publish());
         assert.deepEqual(log, ['TextUpdate', 'input']);
         canvas.release();
-        assert.equal(canvas.paxReusableSource, recycle ? source : undefined);
+        assert.equal(canvas.paxReusableSource, source);
         owner.dispose();
     }
 });
 
-test('page movement suspends batching until a complete scene publishes', async () => {
-    const {owner, state, source, submit, reads} = pendingCanvas(undefined, undefined, true, true);
+test('stationary Mac repaints wait for the queue or forced reuse and pause again on motion', async () => {
+    for (const force of [false, true]) {
+        const {owner, state, source, submit, canvas, work, reads, advance, budget} =
+            pendingCanvas(undefined, undefined, false, true);
+        assert.equal(canvas.dataset.paxBitmapFront, 'batch');
+        const paint = deadline => owner.renderBatch(() => submit(source, false, deadline.signal));
+        paint(new AbortController());
+        await Promise.resolve();
+        assert.equal(work.length, 0);
+        assert.ok(owner.settled());
+        state.complete = state.fence++;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        advance(600);
+        owner.observeScrollMotion();
+        advance(300);
+        paint(new AbortController());
+        assert.equal(work.length, 0);
+        assert.equal(reads.length, 2);
+        advance(300);
+        const deadline = new AbortController();
+        const before = budget.remaining;
+        paint(deadline);
+        assert.equal(work.length, 1);
+        assert.equal(reads.length, 2);
+        if (force) budget.run(3, () => deadline.abort());
+        work[0].resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(reads.length, 3);
+        assert.equal(budget.remaining, before - 2);
+        canvas.release();
+        assert.equal(canvas.paxReusableSource, undefined);
+        owner.dispose();
+    }
+});
+
+test('a required page repaint stays synchronous after scrolling settles', async () => {
+    for (const recycle of [true, false]) {
+        const {owner, state, source, submit, reads, work, advance} =
+            pendingCanvas(undefined, undefined, recycle, true, () => 0);
+        const paint = () => owner.renderBatch(() => {
+            submit(source, false, new AbortController().signal);
+            assert.equal(reads.length, 1);
+        });
+        paint();
+        await Promise.resolve();
+        assert.ok(owner.settled());
+        state.complete = state.fence;
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        advance(700);
+        reads.length = 0;
+        paint();
+        assert.equal(work.length, 0);
+        owner.dispose();
+    }
+});
+
+test('an iPad first draw during fast travel waits for the copy and fence in either order', async () => {
+    for (const fenceFirst of [true, false]) {
+        const {owner, source, submit, reads, advance, state, log, work} =
+            pendingCanvas(undefined, undefined, true, true);
+        const deadline = new AbortController();
+        for (let i = 0; i < 10; i++) {
+            owner.observePageScroll(1, i * 80, (i + 1) * 80, 800);
+            assert.equal(owner.batchIncoming, false, 'slow movement does not build up a burst');
+            advance(20);
+        }
+        owner.observePageScroll(1, 800, 1040, 800);
+        advance(16);
+        owner.observePageScroll(1, 1040, 1280, 800);
+        assert.equal(owner.batchIncoming, true);
+        owner.renderBatch(() => submit(source, false, deadline.signal), owner.batchIncoming);
+        assert.deepEqual(reads, []);
+        owner.receive([{TextUpdate: {id: 7}}]);
+        assert.ok(owner.settled());
+        if (fenceFirst) state.complete = state.fence;
+        else work[0].resolve();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(owner.publish(), false);
+        assert.deepEqual(log, []);
+        if (fenceFirst) work[0].resolve();
+        else state.complete = state.fence;
+        await new Promise(resolve => setImmediate(resolve));
+        assert.deepEqual(reads, [['first', 80, 40]]);
+        assert.ok(owner.publish());
+        owner.finishTurn();
+        assert.deepEqual(log, ['TextUpdate', 'input']);
+
+        advance(160);
+        assert.equal(owner.batchIncoming, false);
+        owner.renderBatch(() => {
+            submit(source, false, new AbortController().signal);
+            assert.equal(reads.length, 2, 'ordinary reads resume as the burst expires');
+        });
+        owner.dispose();
+    }
+});
+
+test('incoming iPad tiles keep separate deadlines and charge each read once', async () => {
+    const {owner, canvas, source, submit, reads, work, budget} = pendingCanvas(undefined, undefined, true, true);
+    owner.observePageScroll(1, 0, 800, 800);
+    const paint = (id, deadline) => {
+        const tile = new canvas.constructor();
+        tile.id = id;
+        submit({...source, ink: id}, false, deadline.signal, tile);
+    };
+    const left = new AbortController(), right = new AbortController();
+    budget.run(4, () => owner.renderBatch(() => {
+        paint('left', left);
+        paint('right', right);
+        assert.deepEqual(reads, []);
+        right.abort();
+        assert.deepEqual(reads.map(r => r[0]), ['right']);
+    }, owner.batchIncoming));
+    assert.equal(budget.remaining, 2);
+    for (const item of work) item.resolve();
+    await new Promise(resolve => setImmediate(resolve));
+    left.abort();
+    assert.deepEqual(reads.map(r => r[0]), ['right', 'left']);
+    assert.equal(budget.remaining, 0);
+    owner.dispose();
+});
+
+test('a failed GPU wait cannot publish an incoming tile, native updates or input', async () => {
+    const {owner, source, submit, work, state, log, reads} = pendingCanvas(undefined, undefined, true, true);
+    const deadline = new AbortController();
+    owner.observePageScroll(1, 0, 800, 800);
+    owner.renderBatch(() => submit(source, false, deadline.signal), owner.batchIncoming);
+    owner.receive([{TextUpdate: {id: 7}}]);
+    assert.ok(owner.settled());
+    state.complete = state.fence;
+    work[0].reject(new Error('queue rejected'));
+    await new Promise(resolve => setImmediate(resolve));
+    deadline.abort();
+    assert.throws(() => owner.publish(), /Could not present Pax tile tile .*queue rejected/);
+    assert.deepEqual(reads, []);
+    assert.deepEqual(log, []);
+    owner.dispose();
+});
+
+test('a fast burst stays local to one page and viewport and requires the opted-in iPad path', () => {
+    for (const [search, recycle, batch] of [['', true, true], [undefined, false, true], [undefined, true, false]]) {
+        const {owner} = pendingCanvas(search, undefined, recycle, batch);
+        owner.observePageScroll(1, 0, 1000, 800);
+        assert.equal(owner.batchIncoming, false);
+        owner.dispose();
+    }
+    const {owner} = pendingCanvas(undefined, undefined, true, true);
+    for (const height of [undefined, 0, -1, NaN, Infinity]) {
+        owner.observePageScroll(1, 0, 1000, height);
+        assert.equal(owner.batchIncoming, false);
+    }
+    owner.observePageScroll(1, 0, 800, 800);
+    assert.equal(owner.batchIncoming, true);
+    owner.observePageScroll(2, 0, 10, 800);
+    assert.equal(owner.batchIncoming, false);
+    owner.observePageScroll(2, 810, 10, 800);
+    assert.equal(owner.batchIncoming, true, 'a reversal can expose another first draw');
+    owner.observePageScroll(2, 10, 20, 600);
+    assert.equal(owner.batchIncoming, false);
+    owner.dispose();
+});
+
+test('page motion suspends repaints until both the scene and the gesture have settled', async () => {
+    const {owner, state, source, submit, reads, advance} = pendingCanvas(undefined, undefined, true, true);
     const paint = () => submit(source, false, new AbortController().signal);
     paint();
     await Promise.resolve();
@@ -427,6 +594,7 @@ test('page movement suspends batching until a complete scene publishes', async (
     owner.finishTurn();
 
     owner.observePageScroll(1, 0, 120);
+    advance(600);
     owner.renderBatch(() => {
         paint();
         assert.equal(reads.length, 2);
@@ -449,8 +617,10 @@ test('page movement suspends batching until a complete scene publishes', async (
 
 test('a new assignment, disabled batching and older renderers still copy immediately', async () => {
     for (const kind of ['generation', 'content', 'control', 'old', 'outside']) {
-        const {owner, state, canvas, submit, source, work, reads} =
+        const {owner, state, canvas, submit, source, work, reads, advance} =
             pendingCanvas(kind === 'control' ? '' : undefined, undefined, true, true);
+        owner.renderBatch(() => {});
+        advance(600);
         submit(source);
         await Promise.resolve();
         assert.ok(owner.settled());
@@ -472,8 +642,10 @@ test('a new assignment, disabled batching and older renderers still copy immedia
 });
 
 test('a failed render flushes pending reads and a late fallback cannot recycle the source', async () => {
-    const {owner, state, canvas, submit, source, reads, work, failCopy} =
+    const {owner, state, canvas, submit, source, reads, work, failCopy, advance} =
         pendingCanvas(undefined, undefined, true, true);
+    owner.renderBatch(() => {});
+    advance(600);
     submit(source);
     await Promise.resolve();
     assert.ok(owner.settled());

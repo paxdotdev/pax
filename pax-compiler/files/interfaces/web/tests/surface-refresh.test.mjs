@@ -583,10 +583,15 @@ test('continuation reversal observation refreshes planning without publishing in
     assert.equal(h.reads(), 4, 'even movement below event tolerance invalidates observations');
 });
 
-test('only delegated page movement is reported to the page tile presenter', () => {
+test('only delegated vertical movement counts toward a burst, other motion pauses stationary repaints', () => {
     const h = geometryHarness();
+    h.state.viewportHeight = 490;
     const positions = [];
-    h.pool.presentation = {observePageScroll: (...args) => positions.push(args)};
+    let otherMotion = 0;
+    h.pool.presentation = {
+        observePageScroll: (...args) => positions.push(args),
+        observeScrollMotion: () => otherMotion++,
+    };
     for (const [delegated, x, y] of [[false, 0, 125], [true, 0, 260], [true, 12, 260], [true, 12, 80]]) {
         h.state.delegatesToPageScroll = delegated;
         h.state.active = true;
@@ -594,7 +599,8 @@ test('only delegated page movement is reported to the page tile presenter', () =
             scrollX: x, scrollY: y, presentationScrollX: x, presentationScrollY: y});
         h.pool.observeFrameInputs();
     }
-    assert.deepEqual(positions, [[1, 125, 260], [1, 260, 80]]);
+    assert.deepEqual(positions, [[1, 125, 260, 490], [1, 260, 80, 490]]);
+    assert.equal(otherMotion, 2);
 });
 
 test('continuations report nested exposure and local scrolling in the same observation', () => {

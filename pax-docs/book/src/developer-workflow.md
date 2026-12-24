@@ -221,16 +221,21 @@ submission in the `submissions` of a `publication` event with phase `sealed`
 or `retained-submit`. Compare its tile ID with the batch's `required` IDs.
 An already displayed tile can be required without a new submission.
 
-On Mac and iPad Safari with WebGPU, add `pax_defer_tile_snapshots=1` to
-the URL to test batching 2D reads for repaints after mounting. This can
-help steady animation but can also increase gaps during repeated scrolls.
-Remove the parameter to compare with the default immediate copies. Look
-for `method: deferred-2d` and a `tile-snapshot-read` with `trigger: batch`
-at the end of the render service, or `trigger: reuse` if the renderer
-needed the source sooner. These reads count toward the service's time.
-First draws on new tile assignments stay synchronous.
-A measured vertical page scroll also restores immediate copies until the
-next full scene publishes.
+On Mac and iPad Safari with WebGPU, add `pax_defer_tile_snapshots=1`
+to compare experimental 2D copies with the default immediate copies.
+After mounting and 600 ms without measured scroll motion, check
+`method: deferred-2d` on repaints. Match the `tile-snapshot-read` event
+by `submission` to measure the copy itself.
+
+- On Mac, `trigger: queue` means a repaint waited for GPU completion.
+- On iPad, `trigger: batch` means Pax submitted neighboring repaints
+  before copying them within the same render service. During fast
+  vertical page travel, even first draws can wait for the GPU queue.
+  Compare both directions and the time between callbacks. Better
+  coverage can come with longer pauses.
+- On either device, tiles identified as required page content still copy
+  during submission at rest. A `reuse` trigger means the renderer needed
+  the source sooner. The copy runs before the next write, resize or release.
 
 On iPhone Safari with WebGPU, add `pax_defer_tile_snapshots=1` to the URL
 to test deferred 2D copies. The default is to copy during submission.

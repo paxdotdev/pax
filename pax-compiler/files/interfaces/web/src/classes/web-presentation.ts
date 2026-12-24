@@ -207,6 +207,12 @@ function queueCompletion(source: OffscreenCanvas) {
     }
 }
 
+// A fast iPad scroll can replace the visible rows before a full scene
+// publishes. Allow a burst of adjacent draws only when observed travel
+// outruns roughly one viewport per slow publication.
+const scrollBatchMs = 160;
+const resumeRepaintsMs = 600;
+
 // A read can only wait while the renderer still owns this exact buffer.
 // Its deadline fires synchronously before another write, resize or release.
 function deferredSnapshot(doc: Document, source: OffscreenCanvas, tile: Tile, deadline: AbortSignal,
@@ -291,7 +297,10 @@ export class WebPresentation {
     private readonly capture?: FirefoxTileCapture;
     private readonly canvasSnapshots: boolean;
     private readonly batchSnapshots: boolean;
-    private repaintReads?: Array<() => void>;
+    private readonly batchPageTiles: boolean;
+    private repaintAfter?: number;
+    private readBatch?: {reads?: Array<() => void>; incoming: boolean};
+    private motion?: {id: number; height: number; at: number; excess: number; until: number};
     private pageMoved = false;
     private readonly pageFills: boolean;
     private pageTravel?: {id: number; low: number; high: number; returning: boolean};
@@ -548,6 +557,8 @@ export class WebPresentation {
         const experimental = this.canvasSnapshots && new URLSearchParams(root.ownerDocument.defaultView?.location?.search)
             .get('pax_defer_tile_snapshots') === '1';
         this.batchSnapshots = experimental && chassis.batch_canvas_repaints?.() === true;
+        // Only iPad supports both same-service batching and reusable sources.
+        this.batchPageTiles = this.batchSnapshots && recycle === true;
         const defer = recycle && (this.batchSnapshots || (this.pageFills && experimental));
         root.setAttribute('data-pax-private-tiles', this.capture ? 'gpu-copy' : defer ? 'defer'
             : this.batchSnapshots ? 'batch' : recycle ? 'recycle' : '');
@@ -557,30 +568,66 @@ export class WebPresentation {
         chassis.set_displayed_scroll_reader(readScroll);
     }
 
-    // Submit neighboring tiles before a 2D read can block on GPU work.
-    // Finish every read within this service so the next grant sees its full cost.
-    renderBatch<T>(render: () => T): T {
-        if (!this.batchSnapshots || !this.armed || this.pageMoved || this.repaintReads) return render();
-        const reads: Array<() => void> = [];
-        this.repaintReads = reads;
+    // Let adjacent submissions reach the GPU before a blocking 2D read.
+    // Stationary iPad repaints finish inside the service. Fast iPad draws
+    // and stationary Mac repaints can wait until the GPU queue completes.
+    renderBatch<T>(render: () => T, incoming = false): T {
+        if (!this.batchSnapshots || !this.armed || this.readBatch) return render();
+        if (!incoming) {
+            if (this.pageMoved) return render();
+            const now = performance.now();
+            this.repaintAfter ??= now + resumeRepaintsMs;
+            if (now < this.repaintAfter) return render();
+        }
+        const reads: Array<() => void> | undefined = this.batchPageTiles && !incoming ? [] : undefined;
+        this.readBatch = {reads, incoming};
         try {
             return render();
         } finally {
-            this.repaintReads = undefined;
-            for (const read of reads) read();
+            this.readBatch = undefined;
+            if (reads) for (const read of reads) read();
         }
     }
 
     // An individual canvas can still fall back to a bitmap snapshot.
     get supportsGpuTileCopies() { return this.capture !== undefined; }
 
-    // Spend the extra check on reversals. The observed range is a scheduling
-    // hint only. It neither retains tiles nor proves that a row is current.
-    observePageScroll(id: number, from: number, to: number) {
-        // A new page offset can promote a neighboring tile. Keep reads inside
-        // each draw until a complete scene catches up, including any repairs.
+    // A pause at a turn is not necessarily the end of a gesture.
+    observeScrollMotion() {
+        if (this.batchSnapshots) this.repaintAfter = performance.now() + resumeRepaintsMs;
+    }
+
+    get batchIncoming() {
+        return this.armed && !!this.motion && performance.now() < this.motion.until;
+    }
+
+    // The observed range is a scheduling hint only. It neither retains
+    // tiles nor proves that a row is current.
+    observePageScroll(id: number, from: number, to: number, height?: number) {
         this.pageMoved = true;
-        if (!this.pageFills || !Number.isFinite(from) || !Number.isFinite(to)) return;
+        this.observeScrollMotion();
+        if (!Number.isFinite(from) || !Number.isFinite(to)) {
+            this.motion = undefined;
+            return;
+        }
+        if (this.batchPageTiles) {
+            if (height === undefined || !Number.isFinite(height) || height <= 0) {
+                this.motion = undefined;
+                return;
+            }
+            const at = performance.now();
+            if (this.motion?.id !== id || this.motion.height !== height) {
+                this.motion = {id, height, at, excess: 0, until: 0};
+            }
+            // Accumulate distance in viewports. A pause drains the burst,
+            // while a reversal still exposes cells that may need a first draw.
+            const motion = this.motion;
+            const remaining = Math.max(0, motion.excess - (at - motion.at) / scrollBatchMs);
+            motion.excess = Math.min(0.5, remaining + Math.abs(to - from) / height);
+            motion.at = at;
+            if (motion.excess >= 0.5) motion.until = at + scrollBatchMs;
+        }
+        if (!this.pageFills) return;
         if (this.pageTravel?.id !== id) {
             this.pageTravel = {id, low: from, high: from, returning: false};
         }
@@ -588,6 +635,17 @@ export class WebPresentation {
         range.returning = to >= range.low && to <= range.high;
         range.low = Math.min(range.low, to);
         range.high = Math.max(range.high, to);
+    }
+
+    private mayDeferSnapshot(canvas: HTMLCanvasElement) {
+        // The iPhone experiment offers a deadline directly on each submission.
+        if (!this.batchSnapshots) return true;
+        if (!this.readBatch) return false;
+        if (this.readBatch.incoming) return true;
+        if (!this.hasPublished(canvas)) return false;
+        // A delayed read can cost an extra refresh for the whole page.
+        // Keep repaints identified as required page tiles synchronous.
+        return this.native?.requiredPageTileOwner?.(canvas) == null;
     }
 
     private submitted = (event: Event) => {
@@ -632,10 +690,9 @@ export class WebPresentation {
             const copy = clear ? undefined : this.capture?.capture(submission.detail);
             tile.gpuCopy = copy !== undefined;
             const useCanvas = this.canvasSnapshots && !clear && !copy;
-            const deferred = useCanvas && submission.paxReadDeadline
-                && (!this.batchSnapshots || (this.repaintReads && this.hasPublished(canvas)))
+            const deferred = useCanvas && submission.paxReadDeadline && this.mayDeferSnapshot(canvas)
                 ? deferredSnapshot(this.root.ownerDocument, submission.detail, tile, submission.paxReadDeadline,
-                    this.repaintReads, this.native?.publicationCapture) : undefined;
+                    this.readBatch?.reads, this.native?.publicationCapture) : undefined;
             const detached = deferred ?? (useCanvas ? canvasSnapshot(this.root.ownerDocument, submission.detail) : undefined);
             if (this.canvasSnapshots) trackCanvasSource(canvas, submission.detail, clear || !!detached);
             const snapshot = clear ? Promise.resolve(null) : copy ?? detached ?? createImageBitmap(submission.detail);

@@ -107,7 +107,7 @@ function applyTextboxValue(textbox: TextboxElement, text: string) {
 export class NativeElementPool {
     idleBeforeScroll?: () => boolean;
     presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells'
-        | 'displayedTileReferences' | 'observePageScroll'>;
+        | 'displayedTileReferences' | 'observePageScroll' | 'observeScrollMotion'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -475,7 +475,10 @@ export class NativeElementPool {
                 || Math.abs(dx) > 0.1 || Math.abs(dy) > 0.1;
 
             if (state.delegatesToPageScroll && Math.abs(dy) > 0.1) {
-                this.presentation?.observePageScroll(id, state.lastMeasuredPresentationScrollY, measurement.presentationScrollY);
+                this.presentation?.observePageScroll(id, state.lastMeasuredPresentationScrollY,
+                    measurement.presentationScrollY, state.viewportHeight);
+            } else if (moved) {
+                this.presentation?.observeScrollMotion();
             }
             if (moved) this.onScrollMotion?.(id, dx, dy, state.delegatesToPageScroll);
             if (moved) this.surfaceTrace?.observeScroll(id, measurement.presentationScrollX, measurement.presentationScrollY,

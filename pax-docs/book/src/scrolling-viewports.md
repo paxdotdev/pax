@@ -1165,13 +1165,14 @@ copy, Pax requests a bitmap instead. Both paths wait for the GPU, native
 placement and hit geometry before replacing the displayed tile.
 
 On Mac and iPad Safari, an [opt-in WebGPU experiment](developer-workflow.md#profile-a-web-scene)
-lets Pax submit several repaints before copying their images once
-mounting finishes. A new tile assignment still gets
-its first copy during submission. A repaint of the same assignment can
-wait until the end of the current render service or until the renderer
-needs that buffer again, whichever comes first. When the page moves
-vertically, copies run during submission until the next full scene
-appears.
+lets Pax submit several repaints before copying their images once the
+scene has mounted and scrolling has settled. Tiles identified as
+required page content copy immediately at rest. Other repaints can
+wait for the GPU on Mac or finish within the current render service
+on iPad. During fast vertical page travel on iPad, even the first
+draw of a new tile can wait for GPU completion before copying. The
+renderer must read the original image before reusing the buffer.
+Publication still waits for matching artwork, native elements and input.
 
 Once the renderer releases a tile that used only synchronous 2D copies,
 Pax can release its private WebGPU drawing buffer while the separate
