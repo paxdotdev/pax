@@ -168,6 +168,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn unmapped_table_defaults_are_all_zero() {
+        fn check<T: Default + Pod>() {
+            assert_eq!(
+                std::mem::size_of::<T>() as u64 % wgpu::COPY_BUFFER_ALIGNMENT,
+                0
+            );
+            assert!(bytemuck::bytes_of(&T::default()).iter().all(|b| *b == 0));
+        }
+        check::<GpuGlobals>();
+        check::<GpuPrimitive>();
+        check::<GpuColor>();
+        check::<GpuGradient>();
+        check::<GpuMaterial>();
+        check::<GpuSceneLighting>();
+        assert!(bytemuck::bytes_of(&GpuTransform::default())
+            .iter()
+            .any(|b| *b != 0));
+    }
+
+    #[test]
     fn gpu_primitive_matches_wgsl_storage_stride() {
         assert_eq!(std::mem::size_of::<GpuPrimitive>(), 48);
         assert_eq!(std::mem::align_of::<GpuPrimitive>(), 4);

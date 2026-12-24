@@ -935,8 +935,8 @@ fn next_capacity(required: usize) -> u64 {
     required.max(1).next_power_of_two() as u64
 }
 
-// Each batch uploads the geometry it will draw, so unused capacity can stay unmapped.
-fn create_batch_geometry_buffer<T>(
+// wgpu buffers start at zero. Batch uploads only need to write the data in use.
+fn create_zeroed_buffer<T>(
     device: &wgpu::Device,
     label: &str,
     capacity: u64,
@@ -1471,7 +1471,7 @@ impl<'w> RenderBackend<'w> {
 
         if required_indices > self.config.index_buffer_size as usize {
             self.config.index_buffer_size = next_capacity(required_indices);
-            self.index_buffer = create_batch_geometry_buffer::<u16>(
+            self.index_buffer = create_zeroed_buffer::<u16>(
                 &self.device,
                 "Index Buffer",
                 self.config.index_buffer_size,
@@ -1481,7 +1481,7 @@ impl<'w> RenderBackend<'w> {
 
         if required_vertices > self.config.vertex_buffer_size as usize {
             self.config.vertex_buffer_size = next_capacity(required_vertices);
-            self.vertex_buffer = create_batch_geometry_buffer::<GpuVertex>(
+            self.vertex_buffer = create_zeroed_buffer::<GpuVertex>(
                 &self.device,
                 "Vertex Buffer",
                 self.config.vertex_buffer_size,
@@ -1852,86 +1852,71 @@ impl<'w> RenderBackend<'w> {
             timing.mark("configuration");
         }
 
-        fn create_buffer<T: Default + Clone + Pod>(
-            device: &Device,
-            name: &str,
-            size: u64,
-            usage_flags: BufferUsages,
-        ) -> (Vec<T>, wgpu::Buffer) {
-            let data: Vec<T> = vec![T::default(); size as usize];
-            let buffer_ref = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(name),
-                contents: bytemuck::cast_slice(&data),
-                usage: usage_flags,
-            });
-            (data, buffer_ref)
-        }
-
         let globals = GpuGlobals {
             resolution: [initial_width as f32, initial_height as f32],
             dpr: config.initial_dpr,
             ..Default::default()
         };
-        let (_, globals_buffer) = create_buffer::<GpuGlobals>(
+        let globals_buffer = create_zeroed_buffer::<GpuGlobals>(
             &device,
             "Primitive Buffer",
             1,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::UNIFORM,
         );
 
-        let vertex_buffer = create_batch_geometry_buffer::<GpuVertex>(
+        let vertex_buffer = create_zeroed_buffer::<GpuVertex>(
             &device,
             "Vertex Buffer",
             config.vertex_buffer_size,
             BufferUsages::VERTEX,
         );
-        let index_buffer = create_batch_geometry_buffer::<u16>(
+        let index_buffer = create_zeroed_buffer::<u16>(
             &device,
             "Index Buffer",
             config.index_buffer_size,
             BufferUsages::INDEX,
         );
-        let (_, primitive_buffer) = create_buffer::<GpuPrimitive>(
+        let primitive_buffer = create_zeroed_buffer::<GpuPrimitive>(
             &device,
             "Primitive Buffer",
             config.primitive_buffer_size,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::UNIFORM,
         );
-        let (_, transforms_buffer) = create_buffer::<GpuTransform>(
-            &device,
-            "Transform Buffer",
-            config.transforms_buffer_size,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        );
-        let (_, clip_transforms_buffer) = create_buffer::<GpuTransform>(
-            &device,
-            "Clip Transform Buffer",
-            config.clip_transforms_buffer_size,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        );
-        let (_, colors_buffer) = create_buffer::<GpuColor>(
+        // An unwritten transform is identity with full opacity, including
+        // trailing slots skipped by the clip page upload cache.
+        let transform_buffer = |label, count| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents: bytemuck::cast_slice(&vec![GpuTransform::default(); count as usize]),
+                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            })
+        };
+        let transforms_buffer = transform_buffer("Transform Buffer", config.transforms_buffer_size);
+        let clip_transforms_buffer =
+            transform_buffer("Clip Transform Buffer", config.clip_transforms_buffer_size);
+        let colors_buffer = create_zeroed_buffer::<GpuColor>(
             &device,
             "Colors Buffer",
             config.colors_buffer_size,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::UNIFORM,
         );
-        let (_, gradients_buffer) = create_buffer::<GpuGradient>(
+        let gradients_buffer = create_zeroed_buffer::<GpuGradient>(
             &device,
             "Gradients Buffer",
             config.gradients_buffer_size,
-            BufferUsages::STORAGE | BufferUsages::COPY_DST,
+            BufferUsages::STORAGE,
         );
-        let (_, materials_buffer) = create_buffer::<GpuMaterial>(
+        let materials_buffer = create_zeroed_buffer::<GpuMaterial>(
             &device,
             "Materials Buffer",
             config.materials_buffer_size,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::UNIFORM,
         );
-        let (_, lighting_buffer) = create_buffer::<GpuSceneLighting>(
+        let lighting_buffer = create_zeroed_buffer::<GpuSceneLighting>(
             &device,
             "Scene Lighting Buffer",
             1,
-            BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            BufferUsages::UNIFORM,
         );
 
         let batch_transform_bind_group =
