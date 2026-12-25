@@ -28,13 +28,10 @@ pub struct OpenSourceSection {
 
 impl OpenSourceSection {
     fn bind_sheet(&mut self, ctx: &NodeContext) {
-        let playing = self.playing.local();
-        let enabled = self.animated.local();
+        let running: LocalProperty<bool> = paxel! {self.playing && self.animated};
         let queue = self.feeding.clone();
-        let active = playing.clone();
-        let animate = enabled.clone();
-        ctx.subscribe(&[active.untyped(), animate.untyped()], move || {
-            if !active.get() || !animate.get() {
+        ctx.watch(&running, move |_, active| {
+            if !active {
                 queue.set(fish::Feeding::default());
             }
         });
@@ -42,10 +39,10 @@ impl OpenSourceSection {
         let start = std::cell::Cell::new(None);
         self.seconds
             .replace_with(LocalProperty::computed_with_optional_inputs_and_cutoff(
-                &[playing.untyped(), enabled.untyped()],
+                &[running.untyped()],
                 [now.untyped()],
                 move |[tick]| {
-                    let active = playing.get() && enabled.get();
+                    let active = running.get();
                     tick(active);
                     if !active {
                         start.set(None);
@@ -117,15 +114,14 @@ impl OpenSourceSection {
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         // Only the stationary section triggers playback. Rearm after it leaves.
         let sample = event.current;
-        self.playing.set_if_neq(
-            sample.is_in_viewport()
-                && (self.playing.get()
-                    || ReadingArea::from_context(ctx).engaged(
-                        sample.bounds.y0,
-                        sample.bounds.height(),
-                        false,
-                    )),
-        );
+        if self.playing.get() && sample.is_in_viewport() {
+            return;
+        }
+        let area = ReadingArea::from_context(ctx);
+        if let Some(visible) = area.fraction(sample.bounds.y0, sample.bounds.height()) {
+            self.playing
+                .set_if_neq(sample.is_in_viewport() && visible >= 0.70);
+        }
     }
 
     pub fn mount(&mut self, ctx: &NodeContext) {
@@ -197,6 +193,57 @@ pub(crate) fn mission_layout((width, height): (f64, f64), nav_width: f64) -> (us
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restored_letter_runs_until_full_exit_then_restarts_without_food() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, settle| {
+            let mut letter = OpenSourceSection::default();
+            letter.animated.local().set(true);
+            letter.panel_height.local().set(284.);
+            letter.panel_width.local().set(549.);
+            letter.bind_sheet(ctx);
+            let seconds = letter.seconds.local();
+            let area = ReadingArea::from_context(ctx);
+            ctx.elapsed_millis.set(1000);
+            letter.visibility(ctx, proximity_at(area.bottom - 300., 400.));
+            settle();
+            assert_eq!(seconds.get(), 0.);
+            ctx.elapsed_millis.set(6000);
+            settle();
+            assert_eq!(seconds.get(), 5.);
+            let water = fish::Water::new(ctx.bounds_self.get(), 549., 284.);
+            letter
+                .feeding
+                .update(|food| food.add(5., water, (0.1, 0.1)));
+            assert_eq!(letter.sheet.local().get().food.len(), 1);
+
+            letter.visibility(ctx, proximity_at(0., 0.));
+            settle();
+            assert_eq!(seconds.get(), 5.);
+            letter.visibility(ctx, proximity_at(-399., 400.));
+            settle();
+            assert_eq!(seconds.get(), 5.);
+            letter.visibility(ctx, proximity_at(-400., 400.));
+            settle();
+            assert_eq!(seconds.get(), 0.);
+            letter.visibility(ctx, proximity_at(area.top - 140., 400.));
+            settle();
+            assert!(!letter.playing.get());
+            ctx.elapsed_millis.set(8000);
+            letter.visibility(ctx, proximity_at(area.top - 120., 400.));
+            settle();
+            assert!(letter.playing.get());
+            assert_eq!(seconds.get(), 0.);
+            ctx.elapsed_millis.set(13000);
+            settle();
+            assert_eq!(seconds.get(), 5.);
+            assert!(letter.sheet.local().get().food.is_empty());
+            letter.animated.local().set(false);
+            settle();
+            assert_eq!(seconds.get(), 0.);
+        });
+    }
 
     #[test]
     fn static_card_needs_only_its_copy_and_source_clearance() {

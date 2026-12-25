@@ -159,6 +159,69 @@ impl ScrollPlayhead {
     }
 }
 
+// Use a real mount and drain effects explicitly so these tests can distinguish
+// registration, the first measured frame and subsequent scroll samples.
+#[cfg(test)]
+pub(crate) fn with_scroll_context(test: impl FnOnce(&pax_kit::NodeContext, &dyn Fn())) {
+    use pax_kit::{
+        pax_runtime::{
+            CommonPropertiesInit, ComponentInstance, InstanceNode, InstantiationArgs, PaxEngine,
+            PropertiesInit, PropertiesScopeInit,
+        },
+        pax_value::PaxAny,
+        Functions, PaxValue, Platform, OS,
+    };
+    use std::rc::Rc;
+
+    Functions::register_all_functions();
+    let mut engine = PaxEngine::new_empty(
+        (1280., 840.),
+        Platform::Web,
+        OS::Mac,
+        Box::new(|| 0),
+        Default::default(),
+    );
+    let _graph = engine.runtime_context.property_graph.enter();
+    let root = engine.mount_root_component(ComponentInstance::instantiate(InstantiationArgs {
+        prototypical_common_properties: CommonPropertiesInit::Default,
+        prototypical_properties: PropertiesInit::Factory(Box::new(|_, node| {
+            node.is_none()
+                .then(|| Rc::new(RefCell::new(PaxAny::Builtin(PaxValue::default()))))
+        })),
+        handler_registry: None,
+        children: None,
+        component_template: None,
+        component_settings: None,
+        component_camera: None,
+        template_node_identifier: None,
+        template_node_type_id: None,
+        template_node_selector_info: None,
+        transition_config: Default::default(),
+        properties_scope: PropertiesScopeInit::None,
+    }));
+    let ctx = root.get_node_context(&engine.runtime_context);
+    test(&ctx, &|| engine.runtime_context.drain_node_effects());
+    engine.unmount();
+}
+
+#[cfg(test)]
+pub(crate) fn proximity_at(
+    top: f64,
+    height: f64,
+) -> pax_kit::Event<pax_kit::ViewportProximityChange> {
+    use pax_kit::{Event, ViewportProximityChange, ViewportProximitySnapshot};
+    let bounds = kurbo::Rect::new(0., top, 1280., top + height);
+    let intersection = bounds.intersect(kurbo::Rect::new(0., 0., 1280., 840.));
+    Event::new(ViewportProximityChange {
+        previous: None,
+        current: ViewportProximitySnapshot {
+            in_proximity: true,
+            bounds,
+            viewport_intersection: (intersection.height() > 0.).then_some(intersection),
+        },
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

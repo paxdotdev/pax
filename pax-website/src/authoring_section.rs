@@ -123,7 +123,7 @@ pub struct FoldPose {
     pub bar_opacity: f64,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Sheet {
     width: f64,
     height: f64,
@@ -132,6 +132,8 @@ struct Sheet {
     source: f64,
     compact: bool,
 }
+
+impl Interpolatable for Sheet {}
 
 impl Sheet {
     fn compact(width: f64, viewport: f64) -> bool {
@@ -349,15 +351,15 @@ impl AuthoringSection {
         let subtitle_ink = self.subtitle_ink.local();
         let button_size = self.button_size.local();
         let button_y = self.button_y.local();
-        let printed_bottom = LocalProperty::new(0.);
-        let bottom = printed_bottom.clone();
+        let layout = LocalProperty::new(Sheet::default());
+        let measured = layout.clone();
         let arrange = move || {
             let view = viewport.get();
             let enabled = gpu.get() && !reduced.get();
             let stage = Sheet::available_height(view.width, view.height);
             let print = Print::layout(view.width, stage, enabled);
             let sheet = Sheet::new(view.width, view.height, print.bottom, enabled);
-            bottom.set_if_neq(print.bottom);
+            measured.set_if_neq(sheet);
             compact.set_if_neq(sheet.compact);
             animate.set_if_neq(enabled);
             panel_height.set_if_neq(sheet.panel);
@@ -387,38 +389,45 @@ impl AuthoringSection {
         let viewport = ctx.viewport.clone();
         let offset = self.offset.local();
         let animate = self.animate.local();
+        let sheet = layout.clone();
         let deps = [
             viewport.untyped(),
             offset.untyped(),
             animate.untyped(),
-            printed_bottom.untyped(),
+            sheet.untyped(),
         ];
+        let exposure = LocalProperty::computed(
+            move || {
+                let active = animate.get();
+                let visible = if active {
+                    sheet
+                        .get()
+                        .visible_fraction(offset.get(), viewport.get().height)
+                } else {
+                    0.
+                };
+                (active, visible)
+            },
+            &deps,
+        );
         let release = self.progress.local();
         let recovery = self.recovery.local();
         let fade = recovery.clone();
         let reset = release.clone();
-        ctx.subscribe(&[fade.untyped()], move || {
-            if fade.get() == 1. {
+        ctx.watch(&paxel! {self.recovery >= 1}, move |_, finished: bool| {
+            if finished {
                 reset.set(0.);
                 fade.set(0.);
             }
         });
         let fade = recovery.clone();
         let clock = release.clone();
-        let layout = viewport.clone();
-        let bottom = printed_bottom.clone();
-        let scroll = offset.clone();
-        let enabled = animate.clone();
         let showing = self.showing.local();
         let depression = self.depression.local();
         let smoke_age = self.smoke_age.local();
-        let was_active = std::cell::Cell::new(false);
-        let update = move || {
-            let view = layout.get();
-            let active = enabled.get();
-            let sheet = Sheet::new(view.width, view.height, bottom.get(), active);
-            let visible = sheet.visible_fraction(scroll.get(), view.height);
-            let changed_mode = was_active.replace(active) != active;
+        // Visibility can only rearm the demo. The native button owns activation.
+        ctx.watch(&exposure, move |previous, (active, visible)| {
+            let changed_mode = previous.is_none_or(|(was_active, _)| was_active != active);
             if !active || changed_mode || visible == 0. {
                 fade.cancel_transitions();
                 fade.set_if_neq(0.);
@@ -447,23 +456,10 @@ impl AuthoringSection {
                     );
                 }
             }
-        };
-        update();
-        ctx.subscribe(&deps, update);
-        let deps = [
-            viewport.untyped(),
-            animate.untyped(),
-            printed_bottom.untyped(),
-            release.untyped(),
-            recovery.untyped(),
-        ];
+        });
+        let deps = [layout.untyped(), release.untyped(), recovery.untyped()];
         self.pose.replace_with(LocalProperty::computed_with_cutoff(
-            move || {
-                let view = viewport.get();
-                let sheet =
-                    Sheet::new(view.width, view.height, printed_bottom.get(), animate.get());
-                sheet.pose(release.get()).recover(recovery.get())
-            },
+            move || layout.get().pose(release.get()).recover(recovery.get()),
             &deps,
             PartialEq::eq,
         ));
@@ -493,6 +489,64 @@ impl FoldPose {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_only_rearms_the_native_demo_and_static_mode_skips_the_intro() {
+        crate::scroll_story::with_scroll_context(|ctx, settle| {
+            let mut demo = AuthoringSection::default();
+            demo.gpu.local().set(true);
+            demo.handle_mount(ctx);
+            settle();
+            let height = demo.sheet_height.get();
+            let span = height.min(ctx.viewport.get().height);
+            let position = demo.offset.local();
+            let progress = demo.progress.local();
+            let fade = demo.recovery.local();
+            for from_top in [true, false] {
+                let scroll = |fraction: f64| {
+                    position.set(if from_top {
+                        height - fraction * span
+                    } else {
+                        fraction * span - ctx.viewport.get().height
+                    });
+                    settle();
+                };
+                scroll(0.);
+                scroll(0.75);
+                assert!(!demo.showing.get());
+                assert_eq!(progress.get(), 0.);
+                demo.show_example(ctx, Event::new(ButtonClick {}));
+                assert!(demo.showing.get());
+                progress.cancel_transitions();
+                progress.set(0.4);
+                scroll(0.21);
+                assert!(demo.showing.get());
+                scroll(0.19);
+                assert!(!demo.showing.get());
+                assert_eq!(progress.get(), 0.4);
+                fade.cancel_transitions();
+                fade.set(1.);
+                settle();
+                assert_eq!((progress.get(), fade.get()), (0., 0.));
+                scroll(1.);
+                demo.show_example(ctx, Event::new(ButtonClick {}));
+                assert!(demo.showing.get());
+                scroll(0.);
+                assert!(!demo.showing.get());
+                assert_eq!((progress.get(), fade.get()), (0., 0.));
+            }
+            position.set(0.);
+            demo.reduced_motion.local().set(true);
+            settle();
+            assert_eq!(progress.get(), 1.);
+            demo.reduced_motion.local().set(false);
+            settle();
+            assert_eq!(progress.get(), 0.);
+            demo.gpu.local().set(false);
+            settle();
+            assert_eq!(progress.get(), 1.);
+        });
+    }
 
     #[test]
     fn tremor_settles_before_the_fold_on_both_axes() {

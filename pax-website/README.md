@@ -344,8 +344,10 @@ offscreen. The nav slides down, and its finished-logo twin enters from the left,
 rocking level and shrinking to nav size. The two edge crossings overlap slightly;
 scrolling back reverses the same choreography. `logo_portal.rs` defines the shared
 phase ranges. No node or shader capture transfers between canvas contexts.
-A subscription follows the stationary home's layout, page scroll, and responsive
-nav boundary; returning requires 24px of clearance to avoid threshold jitter.
+The [hero](src/hero_section.rs) computes the lift from the stationary home's
+layout, page scroll and the portal's departure. A separate `ctx.watch` docks
+the logo when its home reaches the nav boundary. Returning requires more
+than 24px of clearance, so a small reversal keeps the logo docked.
 If the compact home already overlaps the future nav, departure waits for 32px of
 scroll. Animated transforms leave the reserved home and section layout unchanged.
 
@@ -583,9 +585,10 @@ than the viewport display once without looping or projecting the same child into
 multiple slots. Eager mounting does not eagerly rasterize the entire rail:
 offscreen drawing and surface preparation remain the renderer's responsibility.
 
-The gallery's automatic march pauses while the outer page's bound scroll
-position changes, including momentum, and resumes after 150 ms without a new
-position. Hover, touch, and manual-scroll pauses still apply independently.
+The gallery and idle effects [watch the page position](src/site_theme.rs).
+Mounting at a restored offset leaves them running. Movement, including
+momentum, pauses the automatic march until 150 ms after the last change.
+Hover, touch, and manual-scroll pauses still apply independently.
 Editing the passenger tag holds the rail until the change is committed.
 Reduced motion disables the automatic march.
 Manual horizontal scrolling stays available while the page moves, and resuming
@@ -717,8 +720,11 @@ skip that work.
 
 Autoplay starts after landing with 70% of the stage in the reading area.
 On mobile it also waits for 150 ms of quiet after vertical page scrolling.
-Playback pauses below 50%. These thresholds use the height that can fit
-on short screens. Leaving the viewport releases the entire rail.
+Playback pauses below 50%. The [carousel](src/device_carousel.rs) watches
+the visible fraction of the stationary stage, measured against the height
+that fits below the nav and above the bottom inset. A first sample at 75%
+starts the entrance. At 60% the stage keeps its previous state, initially
+closed on desktop. Leaving the viewport releases the entire rail.
 
 Swipe horizontally on a screen or in a gap, or use a trackpad. The native
 Scroller drives the orbit through the gesture and its momentum. Autoplay
@@ -1585,6 +1591,10 @@ once the fish starts swimming. It eats pellets in order, beating its tail
 harder for longer dashes. The section clips the fish and its shadow at the
 edges so a dive keeps the page still. A swipe scrolls the page. Leaving the
 section completely clears the pellets and returning replays the opening.
+The [section](src/open_source_section.rs) shares the same
+`paxel!{self.playing && self.animated}` result between the clock and the
+watch that clears the food. The clock stops listening to frame time
+while that result is false.
 
 The model adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
 folds and adding the eye, bars and trailing pelvic fins as separate details.

@@ -35,10 +35,18 @@ impl ReadingArea {
 
     // Measure the stationary frame, not the animated paper or hardware.
     // On short screens use the most that can fit as the full extent.
-    pub fn engaged(self, top: f64, height: f64, active: bool) -> bool {
-        let extent = height.min(self.height());
+    pub fn fraction(self, top: f64, height: f64) -> Option<f64> {
+        let available = self.height();
+        if !top.is_finite()
+            || !height.is_finite()
+            || !available.is_finite()
+            || height <= 0.
+            || available <= 0.
+        {
+            return None;
+        }
         let visible = (top + height).min(self.bottom) - top.max(self.top);
-        extent > 0. && visible >= extent * if active { 0.50 } else { 0.70 }
+        Some((visible / height.min(available)).clamp(0., 1.))
     }
 }
 
@@ -118,7 +126,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reading_area_engages_at_seventy_percent_and_holds_to_half() {
+    fn reading_area_measures_both_edges_and_waits_for_valid_layout() {
         let area = ReadingArea {
             top: 80.,
             bottom: 680.,
@@ -126,23 +134,25 @@ mod tests {
         for height in [240_f64, 400., 800.] {
             let extent = height.min(area.height());
             for from_top in [true, false] {
-                let at = |fraction, active| {
+                let at = |fraction| {
                     let visible = fraction * extent;
                     let top = if from_top {
                         area.top + visible - height
                     } else {
                         area.bottom - visible
                     };
-                    area.engaged(top, height, active)
+                    area.fraction(top, height).unwrap()
                 };
-                assert!(!at(0.69, false));
-                assert!(at(0.70, false));
-                assert!(at(0.50, true));
-                assert!(!at(0.49, true));
+                assert_eq!(at(-0.1), 0.);
+                assert_eq!(at(0.50), 0.50);
+                assert_eq!(at(0.70), 0.70);
+                assert_eq!(at(1.), 1.);
             }
         }
-        assert!(!area.engaged(80., 0., false));
-        assert!(!ReadingArea::new(0., 56., 0.).engaged(0., 240., true));
+        assert_eq!(area.fraction(80., 0.), None);
+        assert_eq!(area.fraction(f64::NAN, 240.), None);
+        assert_eq!(area.fraction(0., f64::INFINITY), None);
+        assert_eq!(ReadingArea::new(0., 56., 0.).fraction(0., 240.), None);
     }
 
     #[test]

@@ -208,14 +208,17 @@ pub struct DeviceCarousel {
     pub quilt: Property<DevicePose>,
     #[pax(rust)]
     orbit: Orbit,
+    // Usable reading fraction and, for the earlier mobile drop, viewport fraction.
     #[pax(rust)]
-    showing: bool,
+    coverage: LocalProperty<(f64, Option<f64>)>,
+    #[pax(rust)]
+    showing: LocalProperty<bool>,
     #[pax(rust)]
     scroll_until: f64,
     #[pax(rust)]
     last: f64,
     #[pax(rust)]
-    near: bool,
+    near: LocalProperty<bool>,
     #[pax(rust)]
     entrance: f64,
 }
@@ -232,41 +235,48 @@ impl DeviceCarousel {
             move || web && gpu.get() && !reduced.get(),
             &deps,
         ));
+
+        let near = self.near.clone();
+        let showing = self.showing.clone();
+        ctx.watch(&self.coverage, move |_, (reading, mobile)| {
+            let active = reading >= if near.get() { 0.50 } else { 0.70 };
+            near.set_if_neq(active);
+            // On phones the hardware descends before its screen starts playing.
+            showing.set_if_neq(mobile.map_or(active, |visible| {
+                visible >= if showing.get() { 0.32 } else { 0.45 }
+            }));
+        });
     }
 
     pub fn visibility(&mut self, ctx: &NodeContext, event: Event<ViewportProximityChange>) {
         let sample = event.current;
+        let area = ReadingArea::from_context(ctx);
+        let Some(reading) = area.fraction(sample.bounds.y0, sample.bounds.height()) else {
+            return;
+        };
         if !sample.is_in_viewport() {
-            self.showing = false;
-            self.near = false;
+            self.coverage.set_if_neq((0., None));
             self.withdraw();
             return;
         }
+        let now = ctx.elapsed_time_millis() as f64;
         if event
             .previous
             .is_none_or(|p| p.bounds.y0 != sample.bounds.y0)
         {
-            self.scroll_until =
-                ctx.elapsed_time_millis() as f64 + crate::site_theme::SCROLL_SETTLE_MS as f64;
+            self.scroll_until = now + crate::site_theme::SCROLL_SETTLE_MS as f64;
         }
-        self.near = ReadingArea::from_context(ctx).engaged(
-            sample.bounds.y0,
-            sample.bounds.height(),
-            self.near,
-        );
-        // Start the mobile drop before the video playback threshold. Measure
-        // the stationary stage so the descent cannot change its own trigger.
-        let showing = if self.compact.get() {
+        // A fresh entrance starts at the sampling time. Reversing an
+        // entrance in flight must keep the original frame interval.
+        if !self.showing.get() && self.entrance == 0. {
+            self.last = now;
+        }
+        let mobile = self.compact.get().then(|| {
             let visible = sample.viewport_intersection.map_or(0., |r| r.height());
             let extent = sample.bounds.height().min(ctx.viewport.get().height);
-            extent > 0. && visible >= extent * if self.showing { 0.32 } else { 0.45 }
-        } else {
-            self.near
-        };
-        if showing && !self.showing && self.entrance == 0. {
-            self.last = ctx.elapsed_time_millis() as f64;
-        }
-        self.showing = showing;
+            (visible / extent).clamp(0., 1.)
+        });
+        self.coverage.set_if_neq((reading, mobile));
     }
 
     fn withdraw(&mut self) {
@@ -290,8 +300,10 @@ impl DeviceCarousel {
         if !self.advance_entrance(dt, still, compact) {
             return;
         }
-        let playing =
-            !still && self.near && self.entrance == 1. && (!compact || now >= self.scroll_until);
+        let playing = !still
+            && self.near.get()
+            && self.entrance == 1.
+            && (!compact || now >= self.scroll_until);
         let stride = ctx.bounds_self.get().0 * spacing(compact);
         if stride <= 0. {
             return;
@@ -311,26 +323,25 @@ impl DeviceCarousel {
     }
 
     fn advance_entrance(&mut self, dt: f64, still: bool, compact: bool) -> bool {
-        if !self.showing && self.entrance == 0. {
+        let showing = self.showing.get();
+        if !showing && self.entrance == 0. {
             return false;
         }
         // Reverse an interrupted transition in place. Only shuffle on a
         // fresh departure from either end, never while a device is moving.
-        if !still
-            && ((self.showing && self.entrance == 0.) || (!self.showing && self.entrance == 1.))
-        {
-            if compact && self.showing && self.orbit.phase.fract() == 0. {
+        if !still && ((showing && self.entrance == 0.) || (!showing && self.entrance == 1.)) {
+            if compact && showing && self.orbit.phase.fract() == 0. {
                 self.orbit.phase -= MOBILE_LEAD;
             }
             self.orbit.stagger();
         }
         self.entrance = if still {
-            if self.showing {
+            if showing {
                 1.
             } else {
                 0.
             }
-        } else if self.showing {
+        } else if showing {
             (self.entrance + dt / 960.).min(1.)
         } else {
             (self.entrance - dt / 580.).max(0.)
@@ -409,6 +420,58 @@ mod tests {
     ];
 
     #[test]
+    fn playback_holds_in_the_band_and_rearms_from_either_edge() {
+        use crate::scroll_story::{proximity_at, with_scroll_context};
+        with_scroll_context(|ctx, settle| {
+            let mut ring = DeviceCarousel::default();
+            ring.mount(ctx);
+            let area = ReadingArea::from_context(ctx);
+            for height in [400., 900.] {
+                for from_top in [false, true] {
+                    for (fraction, active) in [
+                        (0.75, true),
+                        (0.50, true),
+                        (0.49, false),
+                        (0.69, false),
+                        (0.70, true),
+                        (0.60, true),
+                        (0., false),
+                    ] {
+                        let visible = fraction * area.height().min(height);
+                        let top = if from_top {
+                            area.top + visible - height
+                        } else {
+                            area.bottom - visible
+                        };
+                        ring.visibility(ctx, proximity_at(top, height));
+                        settle();
+                        assert_eq!(ring.near.get(), active, "{height} {from_top} {fraction}");
+                        assert_eq!(ring.showing.get(), active);
+                        ring.visibility(ctx, proximity_at(0., 0.));
+                        settle();
+                        assert_eq!(ring.near.get(), active);
+                        assert_eq!(ring.showing.get(), active);
+                    }
+                }
+            }
+            ring.compact.local().set(true);
+            for (visible, showing, playing) in [
+                (180., true, false),
+                (128., true, false),
+                (127., false, false),
+                (340., true, true),
+                (200., true, false),
+                (0., false, false),
+            ] {
+                ring.visibility(ctx, proximity_at(840. - visible, 400.));
+                settle();
+                assert_eq!(ring.showing.get(), showing);
+                assert_eq!(ring.near.get(), playing);
+            }
+        });
+    }
+
+    #[test]
     fn native_scroll_overrides_only_the_frames_that_move() {
         let mut orbit = Orbit::default();
         let stride = 400.;
@@ -445,7 +508,7 @@ mod tests {
     #[test]
     fn mobile_descent_shows_two_devices_and_retraces_an_interrupted_entry() {
         let mut ring = DeviceCarousel::default();
-        ring.showing = true;
+        ring.showing.set(true);
         assert!(ring.advance_entrance(480., false, true));
         let heights = |orbit: &Orbit, t| [DEVICES - 1, 0].map(|slot| orbit.arrival(slot, t));
         let midway = heights(&ring.orbit, ring.entrance);
@@ -455,16 +518,16 @@ mod tests {
             let (left, right) = edges(LINEUP[slot], d, (430., 439.), true);
             assert!(left < 100. && right > 0.);
         }
-        ring.showing = false;
+        ring.showing.set(false);
         assert!(ring.advance_entrance(145., false, true));
-        ring.showing = true;
+        ring.showing.set(true);
         assert!(ring.advance_entrance(240., false, true));
         assert_eq!(heights(&ring.orbit, ring.entrance), midway);
         ring.orbit.tick(360., 400., 0.);
         assert_eq!(heights(&ring.orbit, ring.entrance), midway);
         assert!(ring.advance_entrance(480., false, true));
         assert_eq!(ring.entrance, 1.);
-        ring.showing = false;
+        ring.showing.set(false);
         assert!(!ring.advance_entrance(580., false, true));
         assert_eq!(ring.entrance, 0.);
     }

@@ -135,8 +135,10 @@ pub struct MarqueeCarousel {
     pub _expected_scroll_x: Property<f64>,
     pub _touch_down: Property<bool>,
     pub _resume_after_millis: Property<f64>,
-    pub _last_outer_scroll_y: Property<f64>,
-    pub _outer_resume_after_millis: Property<f64>,
+    #[pax(rust)]
+    outer_moved: std::rc::Rc<std::cell::Cell<bool>>,
+    #[pax(rust)]
+    outer_resume_after_millis: f64,
 }
 
 impl Default for MarqueeCarousel {
@@ -164,8 +166,8 @@ impl Default for MarqueeCarousel {
             _expected_scroll_x: Property::new(0.0),
             _touch_down: Property::new(false),
             _resume_after_millis: Property::new(0.0),
-            _last_outer_scroll_y: Property::new(0.0),
-            _outer_resume_after_millis: Property::new(0.0),
+            outer_moved: Default::default(),
+            outer_resume_after_millis: 0.0,
         }
     }
 }
@@ -199,7 +201,8 @@ impl MarqueeCarousel {
     }
 
     pub fn handle_mount(&mut self, ctx: &NodeContext) {
-        self._last_outer_scroll_y.set(self.outer_scroll_y.get());
+        let moved = self.outer_moved.clone();
+        crate::site_theme::watch_scroll(ctx, &self.outer_scroll_y, move || moved.set(true));
         self._last_frame_millis
             .set(ctx.elapsed_time_millis() as f64);
         self.sync_geometry(ctx, true);
@@ -299,15 +302,12 @@ impl MarqueeCarousel {
     }
 
     fn outer_scroll_paused(&mut self, now: f64) -> bool {
-        let position = self.outer_scroll_y.get();
-        if position != self._last_outer_scroll_y.get() {
-            self._last_outer_scroll_y.set(position);
-            // Position sampling covers native momentum and programmatic scrolling,
-            // without intercepting input. A short quiet window bridges sparse samples.
-            self._outer_resume_after_millis
-                .set(now + OUTER_SCROLL_SETTLE_MILLIS);
+        // Start the quiet window on the frame that consumes the movement.
+        // A slow frame must not spend the window before the rail sees it.
+        if self.outer_moved.replace(false) {
+            self.outer_resume_after_millis = now + OUTER_SCROLL_SETTLE_MILLIS;
         }
-        now < self._outer_resume_after_millis.get()
+        now < self.outer_resume_after_millis
     }
 
     fn sync_geometry(&mut self, ctx: &NodeContext, force: bool) -> bool {
@@ -953,34 +953,44 @@ mod tests {
 
     #[test]
     fn outer_scroll_pauses_until_position_has_settled_in_either_direction() {
-        let mut rail = super::MarqueeCarousel::default();
-        assert!(!rail.outer_scroll_paused(0.0));
-        for (time, position) in [(10.0, 20.0), (50.0, 40.0), (90.0, 30.0), (120.0, 30.01)] {
-            rail.outer_scroll_y.set(position);
-            assert!(rail.outer_scroll_paused(time));
-        }
-        assert!(rail.outer_scroll_paused(269.0));
-        assert!(!rail.outer_scroll_paused(270.0));
-        // Resuming or jumping after rest starts a fresh quiet window.
-        rail.outer_scroll_y.set(900.0);
-        assert!(rail.outer_scroll_paused(1000.0));
-        assert!(!rail.outer_scroll_paused(1150.0));
+        crate::scroll_story::with_scroll_context(|ctx, settle| {
+            let mut rail = super::MarqueeCarousel::default();
+            rail.handle_mount(ctx);
+            settle();
+            assert!(!rail.outer_scroll_paused(0.0));
+            for (time, position) in [(10.0, 20.0), (50.0, 40.0), (90.0, 30.0), (120.0, 30.01)] {
+                rail.outer_scroll_y.set(position);
+                settle();
+                assert!(rail.outer_scroll_paused(time));
+            }
+            assert!(rail.outer_scroll_paused(269.0));
+            assert!(!rail.outer_scroll_paused(270.0));
+            // Resuming or jumping after rest starts a fresh quiet window.
+            rail.outer_scroll_y.set(900.0);
+            settle();
+            assert!(rail.outer_scroll_paused(1000.0));
+            assert!(!rail.outer_scroll_paused(1150.0));
+        });
     }
 
     #[test]
     fn outer_scroll_pause_does_not_write_horizontal_position_or_interaction_state() {
-        let mut rail = super::MarqueeCarousel::default();
-        rail._scroll_pos_x.set(PERIOD + 123.0);
-        rail.held.set(true);
-        rail._touch_down.set(true);
-        rail.outer_scroll_y.set(20.0);
-        assert!(rail.outer_scroll_paused(10.0));
-        assert_eq!(rail._scroll_pos_x.get(), PERIOD + 123.0);
-        assert!(rail.held.get());
-        assert!(rail._touch_down.get());
-        assert!(!rail.outer_scroll_paused(160.0));
-        assert!(rail.held.get());
-        assert!(rail._touch_down.get());
+        crate::scroll_story::with_scroll_context(|ctx, settle| {
+            let mut rail = super::MarqueeCarousel::default();
+            rail.handle_mount(ctx);
+            rail._scroll_pos_x.set(PERIOD + 123.0);
+            rail.held.set(true);
+            rail._touch_down.set(true);
+            rail.outer_scroll_y.set(20.0);
+            settle();
+            assert!(rail.outer_scroll_paused(10.0));
+            assert_eq!(rail._scroll_pos_x.get(), PERIOD + 123.0);
+            assert!(rail.held.get());
+            assert!(rail._touch_down.get());
+            assert!(!rail.outer_scroll_paused(160.0));
+            assert!(rail.held.get());
+            assert!(rail._touch_down.get());
+        });
     }
 
     fn assert_unique_window(rail: &MarqueeCarousel, count: usize, expected: usize) {

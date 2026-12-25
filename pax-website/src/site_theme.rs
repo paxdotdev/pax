@@ -240,6 +240,29 @@ mod tests {
 
     #[cfg(feature = "app")]
     #[test]
+    fn restored_scroll_is_quiet_but_movement_before_first_delivery_counts() {
+        crate::scroll_story::with_scroll_context(|ctx, settle| {
+            let offset = Property::new(896.);
+            let motion = IdleMotion::default();
+            ctx.elapsed_millis.set(100);
+            motion.observe_scroll(ctx, &offset);
+            settle();
+            assert_eq!(motion.0.borrow().until, 0);
+            let moving = IdleMotion::default();
+            moving.observe_scroll(ctx, &offset);
+            offset.set(897.);
+            settle();
+            assert_eq!(motion.0.borrow().until, 100 + SCROLL_SETTLE_MS);
+            assert_eq!(moving.0.borrow().until, 100 + SCROLL_SETTLE_MS);
+            ctx.elapsed_millis.set(200);
+            offset.set(897.);
+            settle();
+            assert_eq!(motion.0.borrow().until, 100 + SCROLL_SETTLE_MS);
+        });
+    }
+
+    #[cfg(feature = "app")]
+    #[test]
     fn idle_effects_resume_without_replaying_scrolled_time() {
         let mut clock = IdleClock::default();
         clock.hold(100);
@@ -358,6 +381,18 @@ impl IdleClock {
 #[derive(Default, Clone)]
 pub(crate) struct IdleMotion(std::rc::Rc<std::cell::RefCell<IdleClock>>);
 
+// Restoring a stationary scroller is quiet. A move between registration
+// and the first scheduled observation still counts as movement.
+#[cfg(feature = "app")]
+pub(crate) fn watch_scroll(ctx: &NodeContext, offset: &Property<f64>, moved: impl Fn() + 'static) {
+    let initial = offset.local().get();
+    ctx.watch(offset, move |previous, position| {
+        if previous.is_some() || position != initial {
+            moved();
+        }
+    });
+}
+
 #[cfg(feature = "app")]
 impl IdleMotion {
     pub(crate) fn hold(&self, now: u64) {
@@ -367,16 +402,7 @@ impl IdleMotion {
     pub(crate) fn observe_scroll(&self, ctx: &NodeContext, offset: &Property<f64>) {
         let motion = self.clone();
         let now = ctx.elapsed_millis.clone();
-        // A subscription also runs on registration. Mounting a stationary
-        // scroller in the background must not interrupt visible animations.
-        let position = offset.local();
-        let previous = std::cell::Cell::new(position.get());
-        ctx.subscribe(&[offset.untyped()], move || {
-            let current = position.get();
-            if previous.replace(current) != current {
-                motion.hold(now.get());
-            }
-        });
+        watch_scroll(ctx, offset, move || motion.hold(now.get()));
     }
 
     fn elapsed(&self, now: u64) -> u64 {

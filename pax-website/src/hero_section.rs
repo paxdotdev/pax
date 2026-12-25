@@ -366,59 +366,91 @@ impl HeroSection {
             return;
         };
         let geometry = home.transform_and_bounds();
-        let scroll_y = self.scroll_y.local();
         let ready = self._portal_ready.local();
-        let docked = self.logo_docked.local();
-        let lift = self.portal_lift.local();
-        let lift_logo = self.lift_logo.local();
+        let deps = [geometry.untyped(), ready.untyped()];
+        // Measure the reserved home once per layout change. The scaled child
+        // must never feed back into either the lift or the docking threshold.
+        let home = LocalProperty::computed_with_cutoff(
+            move || {
+                if !ready.get() {
+                    return None;
+                }
+                let frame = geometry.get();
+                let (width, height) = frame.bounds;
+                let top = frame
+                    .corners()
+                    .iter()
+                    .map(|p| p.y)
+                    .fold(f64::INFINITY, f64::min);
+                (width > 0.
+                    && height > 0.
+                    && width.is_finite()
+                    && height.is_finite()
+                    && top.is_finite())
+                .then_some(LogoHome { top, height })
+            },
+            &deps,
+            PartialEq::eq,
+        );
+
+        let anchor = home.clone();
+        self.portal_lift
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || anchor.get().map_or(0., LogoHome::travel),
+                &[home.untyped()],
+                PartialEq::eq,
+            ));
+        let anchor = home.clone();
+        let scroll = self.scroll_y.local();
         let reduced = self.reduced_motion.local();
         let depart = self.portal_departure.local();
         let deps = [
-            geometry.untyped(),
-            scroll_y.untyped(),
-            nav.nav_bottom.untyped(),
-            nav.hidden.local().untyped(),
-            ready.untyped(),
+            anchor.untyped(),
+            scroll.untyped(),
             reduced.untyped(),
             depart.untyped(),
         ];
-        ctx.subscribe(&deps, move || {
-            if !ready.get() {
-                return;
+        self.lift_logo
+            .replace_with(LocalProperty::computed_with_cutoff(
+                move || {
+                    if reduced.get() {
+                        0.
+                    } else {
+                        anchor
+                            .get()
+                            .map_or(0., |home| home.lift(scroll.get(), depart.get()))
+                    }
+                },
+                &deps,
+                PartialEq::eq,
+            ));
+
+        let scroll = self.scroll_y.local();
+        let hidden = nav.hidden.local();
+        let bottom = nav.nav_bottom;
+        let deps = [
+            home.untyped(),
+            scroll.untyped(),
+            bottom.untyped(),
+            hidden.untyped(),
+        ];
+        let docking = LocalProperty::computed(
+            move || {
+                if hidden.get() {
+                    Some(false)
+                } else {
+                    home.get()?.dock_request(scroll.get(), bottom.get())
+                }
+            },
+            &deps,
+        );
+        let docked = self.logo_docked.local();
+        let nav_docked = nav.hero_docked.local();
+        ctx.watch(&docking, move |_, request| {
+            if let Some(next) = request {
+                docked.set_if_neq(next);
+                nav_docked.set_if_neq(next);
             }
-            let home = geometry.get();
-            if home.bounds.0 <= 0.0 || home.bounds.1 <= 0.0 {
-                return;
-            }
-            // Measure the reserved home, not the animated child, so the portal
-            // cannot feed back into its own threshold or alter section layout.
-            let home_top = home
-                .corners()
-                .iter()
-                .map(|p| p.y)
-                .fold(f64::INFINITY, f64::min);
-            // Include a generous painted-outset margin, not just the glyph box.
-            // This remains fully above the viewport even if scrolling reverses to 0.
-            let travel = home_top.max(0.0) + home.bounds.1 * 1.4 + 96.0;
-            lift.set_if_neq(travel);
-            // The hero logo leaves by scrolling AND by flying into the nav.
-            // Sample that travel against its stationary home, not the scaled child.
-            let bottom = home_top + home.bounds.1;
-            let finish = (bottom - 40.0).max(1.0);
-            let start = (finish - (home.bounds.1 * 0.7).clamp(48.0, 120.0)).max(0.0);
-            lift_logo.set_if_neq(if reduced.get() { 0.0 } else {
-                ((scroll_y.get() + travel * depart.get() - start) / (finish - start)).clamp(0.0, 1.0)
-            });
-            // Main's compact hero starts inside the future nav's bounds. Leave
-            // enough departure distance for the 24px return hysteresis at rest.
-            let boundary = nav.nav_bottom.get().min(home_top - 32.0);
-            let hidden = nav.hidden.get();
-            let next = !hidden && should_dock(home_top - scroll_y.get(), boundary, docked.get());
-            if next == docked.get() {
-                return;
-            }
-            docked.set(next);
-            nav.hero_docked.local().set(next);
         });
     }
 
@@ -490,10 +522,44 @@ pub(crate) fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f
     visible - catch_up.min(CLOCK_UNITS_PER_MS * dt)
 }
 
-fn should_dock(home_top: f64, nav_bottom: f64, docked: bool) -> bool {
-    home_top.is_finite()
-        && nav_bottom.is_finite()
-        && home_top <= nav_bottom + if docked { 24.0 } else { 0.0 }
+#[derive(Clone, Copy, Default, PartialEq)]
+struct LogoHome {
+    top: f64,
+    height: f64,
+}
+
+impl Interpolatable for LogoHome {}
+
+impl LogoHome {
+    // Keep the painted outsets offscreen even on a jump back to zero.
+    fn travel(self) -> f64 {
+        self.top.max(0.) + self.height * 1.4 + 96.
+    }
+
+    fn lift(self, scroll: f64, departure: f64) -> f64 {
+        let finish = (self.top + self.height - 40.).max(1.);
+        let start = (finish - (self.height * 0.7).clamp(48., 120.)).max(0.);
+        let offset = scroll + self.travel() * departure;
+        if !offset.is_finite() {
+            return 0.;
+        }
+        ((offset - start) / (finish - start)).clamp(0., 1.)
+    }
+
+    fn dock_request(self, scroll: f64, nav_bottom: f64) -> Option<bool> {
+        // The compact home can already overlap the future nav at rest.
+        let boundary = nav_bottom.min(self.top - 32.);
+        let top = self.top - scroll;
+        if !top.is_finite() || !nav_bottom.is_finite() {
+            None
+        } else if top <= boundary {
+            Some(true)
+        } else if top > boundary + 24. {
+            Some(false)
+        } else {
+            None // Keep the current state in the return band.
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -682,12 +748,32 @@ mod portal_tests {
 
     #[test]
     fn compact_home_overlapping_nav_can_depart_and_return() {
-        let home_top: f64 = 24.0;
-        let boundary = 64.0_f64.min(home_top - 32.0);
-        assert!(!should_dock(home_top, boundary, false));
-        assert!(should_dock(home_top - 32.0, boundary, false));
-        assert!(should_dock(home_top - 16.0, boundary, true));
-        assert!(!should_dock(home_top, boundary, true));
+        let home = LogoHome {
+            top: 24.,
+            height: 100.,
+        };
+        assert_eq!(home.dock_request(0., 64.), Some(false));
+        assert_eq!(home.dock_request(32., 64.), Some(true));
+        assert_eq!(home.dock_request(16., 64.), None);
+        assert_eq!(home.dock_request(8., 64.), None);
+        assert_eq!(home.dock_request(7.9, 64.), Some(false));
+    }
+
+    #[test]
+    fn logo_lift_seeks_independently_of_docking_and_resamples_after_resize() {
+        let home = LogoHome {
+            top: 100.,
+            height: 100.,
+        };
+        for (offset, lift) in [(125., 0.5), (1000., 1.), (125., 0.5), (0., 0.)] {
+            assert_eq!(home.lift(offset, 0.), lift);
+        }
+        assert_eq!(home.lift(0., 1.), 1.);
+        assert_eq!(home.lift(f64::NAN, 0.), 0.);
+        let resized = LogoHome { top: 170., ..home };
+        assert_eq!(resized.lift(125., 0.), 0.);
+        assert_eq!(resized.dock_request(100., 66.), None);
+        assert_eq!(resized.dock_request(100., 70.), Some(true));
     }
 
     #[test]
