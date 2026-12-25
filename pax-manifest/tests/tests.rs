@@ -1,3 +1,18 @@
+#[test]
+fn generated_identifiers_preserve_symbol_spelling() {
+    use pax_manifest::escape_identifier;
+
+    assert_eq!(
+        escape_identifier(r"pkg::Grid<(u8,子::Tile)>[0].path/a\b#tag-x".into()),
+        "pkgCOCOGridLABRLPARu8COMM子COCOTileRPARRABRLSQB0RSQBPERIpathFSLAaBSLAbHASHtagHYPHx"
+    );
+    assert_eq!(
+        escape_identifier(":a:::b::::c:".into()),
+        ":aCOCO:bCOCOCOCOc:"
+    );
+    assert_eq!(escape_identifier(String::new()), "");
+}
+
 #[cfg(test)]
 #[cfg(feature = "parsing")]
 mod tests {

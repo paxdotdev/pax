@@ -2432,20 +2432,27 @@ pub enum Unit {
 
 /// Mangle an identifier into a token-safe representation for generated symbols.
 pub fn escape_identifier(input: String) -> String {
-    input
-        .replace("(", "LPAR")
-        .replace("::", "COCO")
-        .replace(")", "RPAR")
-        .replace("<", "LABR")
-        .replace(">", "RABR")
-        .replace(",", "COMM")
-        .replace(".", "PERI")
-        .replace("[", "LSQB")
-        .replace("]", "RSQB")
-        .replace("/", "FSLA")
-        .replace("\\", "BSLA")
-        .replace("#", "HASH")
-        .replace("-", "HYPH")
+    let mut escaped = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '(' => escaped.push_str("LPAR"),
+            ':' if chars.next_if_eq(&':').is_some() => escaped.push_str("COCO"),
+            ')' => escaped.push_str("RPAR"),
+            '<' => escaped.push_str("LABR"),
+            '>' => escaped.push_str("RABR"),
+            ',' => escaped.push_str("COMM"),
+            '.' => escaped.push_str("PERI"),
+            '[' => escaped.push_str("LSQB"),
+            ']' => escaped.push_str("RSQB"),
+            '/' => escaped.push_str("FSLA"),
+            '\\' => escaped.push_str("BSLA"),
+            '#' => escaped.push_str("HASH"),
+            '-' => escaped.push_str("HYPH"),
+            _ => escaped.push(c),
+        }
+    }
+    escaped
 }
 
 /// Pulled from host Cargo.toml
