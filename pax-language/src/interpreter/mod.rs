@@ -43,7 +43,7 @@ impl PaxExpression {
     pub fn prefix(operator: impl Into<String>, rhs: PaxExpression) -> Self {
         Self::Prefix(Box::new(PaxPrefix {
             operator: PaxOperator::new(operator),
-            rhs: Box::new(rhs),
+            rhs,
         }))
     }
 
@@ -51,8 +51,8 @@ impl PaxExpression {
     pub fn infix(lhs: PaxExpression, operator: impl Into<String>, rhs: PaxExpression) -> Self {
         Self::Infix(Box::new(PaxInfix {
             operator: PaxOperator::new(operator),
-            lhs: Box::new(lhs),
-            rhs: Box::new(rhs),
+            lhs,
+            rhs,
         }))
     }
 
@@ -60,7 +60,7 @@ impl PaxExpression {
     pub fn postfix(lhs: PaxExpression, operator: impl Into<String>) -> Self {
         Self::Postfix(Box::new(PaxPostfix {
             operator: PaxOperator::new(operator),
-            lhs: Box::new(lhs),
+            lhs,
         }))
     }
 
@@ -71,18 +71,15 @@ impl PaxExpression {
         else_branch: PaxExpression,
     ) -> Self {
         Self::Ternary(Box::new(PaxTernary {
-            condition: Box::new(condition),
-            then_branch: Box::new(then_branch),
-            else_branch: Box::new(else_branch),
+            condition,
+            then_branch,
+            else_branch,
         }))
     }
 
     /// Construct a null-coalescing expression.
     pub fn null_coalesce(lhs: PaxExpression, rhs: PaxExpression) -> Self {
-        Self::NullCoalesce(Box::new(PaxNullCoalesce {
-            lhs: Box::new(lhs),
-            rhs: Box::new(rhs),
-        }))
+        Self::NullCoalesce(Box::new(PaxNullCoalesce { lhs, rhs }))
     }
 }
 
@@ -286,7 +283,7 @@ pub enum PaxAccessor {
 /// Prefix operation such as numeric negation or boolean not.
 pub struct PaxPrefix {
     operator: PaxOperator,
-    rhs: Box<PaxExpression>,
+    rhs: PaxExpression,
 }
 
 impl PaxPrefix {
@@ -305,8 +302,8 @@ impl PaxPrefix {
 /// Binary infix operation with left and right expression operands.
 pub struct PaxInfix {
     operator: PaxOperator,
-    lhs: Box<PaxExpression>,
-    rhs: Box<PaxExpression>,
+    lhs: PaxExpression,
+    rhs: PaxExpression,
 }
 
 impl PaxInfix {
@@ -330,7 +327,7 @@ impl PaxInfix {
 /// Postfix operation node.
 pub struct PaxPostfix {
     operator: PaxOperator,
-    lhs: Box<PaxExpression>,
+    lhs: PaxExpression,
 }
 
 impl PaxPostfix {
@@ -348,9 +345,9 @@ impl PaxPostfix {
 #[derive(PartialEq, Debug, Serialize, Deserialize, Clone)]
 /// Conditional expression with a boolean condition and selected true/false branch.
 pub struct PaxTernary {
-    condition: Box<PaxExpression>,
-    then_branch: Box<PaxExpression>,
-    else_branch: Box<PaxExpression>,
+    condition: PaxExpression,
+    then_branch: PaxExpression,
+    else_branch: PaxExpression,
 }
 
 #[derive(PartialEq, Debug, Serialize, Deserialize, Clone)]
@@ -358,8 +355,8 @@ pub struct PaxTernary {
 /// `value`, `None ?? fallback` evaluates the fallback, and non-option left
 /// operands pass through unchanged.
 pub struct PaxNullCoalesce {
-    lhs: Box<PaxExpression>,
-    rhs: Box<PaxExpression>,
+    lhs: PaxExpression,
+    rhs: PaxExpression,
 }
 
 impl PaxTernary {
@@ -503,10 +500,7 @@ fn recurse_pratt_parse(
                 if inner.next().is_some() {
                     let rhs =
                         recurse_pratt_parse(Pairs::single(inner.next().unwrap()), pratt_parser)?;
-                    Ok(PaxExpression::NullCoalesce(Box::new(PaxNullCoalesce {
-                        lhs: Box::new(lhs),
-                        rhs: Box::new(rhs),
-                    })))
+                    Ok(PaxExpression::null_coalesce(lhs, rhs))
                 } else {
                     Ok(lhs)
                 }
@@ -521,11 +515,7 @@ fn recurse_pratt_parse(
                     inner.next();
                     let else_branch =
                         recurse_pratt_parse(Pairs::single(inner.next().unwrap()), pratt_parser)?;
-                    Ok(PaxExpression::Ternary(Box::new(PaxTernary {
-                        condition: Box::new(condition),
-                        then_branch: Box::new(then_branch),
-                        else_branch: Box::new(else_branch),
-                    })))
+                    Ok(PaxExpression::ternary(condition, then_branch, else_branch))
                 } else {
                     Ok(condition)
                 }
@@ -728,47 +718,9 @@ fn recurse_pratt_parse(
                 ));
             }
         })
-        .map_prefix(|op, rhs| match op.as_rule() {
-            _ => {
-                let a = PaxOperator {
-                    name: op.as_str().trim().to_string(),
-                };
-                let r = rhs?;
-                let exp = PaxExpression::Prefix(Box::new(PaxPrefix {
-                    operator: a,
-                    rhs: Box::new(r),
-                }));
-                Ok(exp)
-            }
-        })
-        .map_postfix(|lhs, op| match op.as_rule() {
-            _ => {
-                let a = PaxOperator {
-                    name: op.as_str().trim().to_string(),
-                };
-                let l = lhs?;
-                let exp = PaxExpression::Postfix(Box::new(PaxPostfix {
-                    operator: a,
-                    lhs: Box::new(l),
-                }));
-                Ok(exp)
-            }
-        })
-        .map_infix(|lhs, op, rhs| match op.as_rule() {
-            _ => {
-                let a = PaxOperator {
-                    name: op.as_str().trim().to_string(),
-                };
-                let l = lhs?;
-                let r = rhs?;
-                let exp = PaxExpression::Infix(Box::new(PaxInfix {
-                    operator: a,
-                    lhs: Box::new(l),
-                    rhs: Box::new(r),
-                }));
-                Ok(exp)
-            }
-        })
+        .map_prefix(|op, rhs| Ok(PaxExpression::prefix(op.as_str().trim(), rhs?)))
+        .map_postfix(|lhs, op| Ok(PaxExpression::postfix(lhs?, op.as_str().trim())))
+        .map_infix(|lhs, op, rhs| Ok(PaxExpression::infix(lhs?, op.as_str().trim(), rhs?)))
         .parse(expr)
 }
 

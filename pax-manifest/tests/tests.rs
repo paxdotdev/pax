@@ -762,12 +762,17 @@ mod tests {
 
         match common.get("opacity") {
             Some(ValueDefinition::Transition(transition)) => {
-                assert!(transition.enter.is_some());
-                assert!(transition.exit.is_some());
-                assert!(matches!(
+                for base in [
                     transition.starting_value.as_deref(),
-                    Some(ValueDefinition::LiteralValue(PaxValue::Numeric(_)))
-                ));
+                    transition.enter.as_ref().unwrap().starting_value.as_deref(),
+                    transition.exit.as_ref().unwrap().starting_value.as_deref(),
+                ] {
+                    assert!(matches!(
+                        base,
+                        Some(ValueDefinition::LiteralValue(PaxValue::Numeric(value)))
+                            if value.to_float() == 0.5
+                    ));
+                }
             }
             other => panic!("expected transition opacity, got {:?}", other),
         }

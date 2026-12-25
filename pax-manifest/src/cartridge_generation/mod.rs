@@ -402,26 +402,17 @@ impl PaxManifest {
         handlers
     }
 
-    fn pull_matched_identifiers_from_inline(
-        inline_settings: &Option<Vec<SettingElement>>,
-        s: String,
-    ) -> Vec<String> {
-        let mut ret = Vec::new();
-        if let Some(val) = inline_settings {
-            let matched_settings = val.iter().filter(|e| match e {
-                SettingElement::Setting(token, _) => token.token_value == s.as_str(),
-                _ => false,
-            });
-            for e in matched_settings {
-                if let SettingElement::Setting(_, value) = e {
-                    match value {
-                        ValueDefinition::Identifier(s) => ret.push(s.name.clone()),
-                        _ => {}
-                    };
+    fn inline_timeline_id(inline_settings: &Option<Vec<SettingElement>>) -> Option<&str> {
+        let mut id = None;
+        for setting in inline_settings.iter().flatten() {
+            if let SettingElement::Setting(key, ValueDefinition::Identifier(value)) = setting {
+                if key.token_value == "id" {
+                    assert!(id.is_none(), "Specified more than one id inline!");
+                    id = Some(value.name.as_str());
                 }
             }
         }
-        ret
+        id
     }
 
     fn pull_settings_with_selector(
@@ -491,13 +482,6 @@ impl PaxManifest {
 
     fn is_transition_setting_key(key: &str) -> bool {
         matches!(key, "in" | "out")
-    }
-
-    fn timeline_target_matches_node(target: &str, ids: &[String]) -> bool {
-        if let Some(id) = target.strip_prefix('#') {
-            return ids.iter().any(|candidate| candidate == id);
-        }
-        false
     }
 
     fn timeline_target_is_local(target: &str) -> bool {
@@ -1176,22 +1160,23 @@ impl PaxManifest {
         timelines: &[TimelineDefinition],
         component_settings: &Option<Vec<SettingsBlockElement>>,
     ) {
-        let ids = Self::pull_matched_identifiers_from_inline(inline_settings, "id".to_string());
-        if ids.len() > 1 {
-            panic!("Specified more than one id inline!");
-        }
+        let Some(id) = Self::inline_timeline_id(inline_settings) else {
+            return;
+        };
         if timelines.is_empty() {
             return;
         }
-        let base_map = map.clone();
+        // All matching tracks must see the values from before the first merge.
+        let mut base_map = None;
         let transition_bindings = Self::transition_bindings_from_settings(component_settings);
 
         for (timeline_ordinal, timeline_definition) in timelines.iter().enumerate() {
             for timeline_value in timeline_definition.elements.iter() {
                 if let TimelineBlockElement::SelectorBlock(token, value) = timeline_value {
-                    if !Self::timeline_target_matches_node(&token.token_value, &ids) {
+                    if token.token_value.strip_prefix('#') != Some(id) {
                         continue;
                     }
+                    let base = base_map.get_or_insert_with(|| map.clone());
                     let transition_kind =
                         Self::timeline_transition_kind(timeline_definition, &transition_bindings);
 
@@ -1200,7 +1185,7 @@ impl PaxManifest {
                             if let Some(transition_kind) = transition_kind {
                                 Self::merge_transition_track_into_map(
                                     map,
-                                    &base_map,
+                                    base,
                                     timeline_definition,
                                     timeline_ordinal,
                                     &property.token_value,
@@ -1214,7 +1199,7 @@ impl PaxManifest {
                             }
                             Self::merge_timeline_track_into_map(
                                 map,
-                                &base_map,
+                                base,
                                 timeline_definition,
                                 timeline_ordinal,
                                 &property.token_value,
@@ -1477,7 +1462,7 @@ impl PaxManifest {
             return;
         }
 
-        let base_map = map.clone();
+        let mut base_map = None;
         let transition_bindings = Self::transition_bindings_from_settings(&component.settings);
         for (timeline_ordinal, timeline_definition) in component.timelines.iter().enumerate() {
             for timeline_value in timeline_definition.elements.iter() {
@@ -1485,6 +1470,7 @@ impl PaxManifest {
                     if !Self::timeline_target_is_local(&token.token_value) {
                         continue;
                     }
+                    let base = base_map.get_or_insert_with(|| map.clone());
                     let transition_kind =
                         Self::timeline_transition_kind(timeline_definition, &transition_bindings);
 
@@ -1493,7 +1479,7 @@ impl PaxManifest {
                             if let Some(transition_kind) = transition_kind {
                                 Self::merge_transition_track_into_map(
                                     map,
-                                    &base_map,
+                                    base,
                                     timeline_definition,
                                     timeline_ordinal,
                                     &property.token_value,
@@ -1504,7 +1490,7 @@ impl PaxManifest {
                             }
                             Self::merge_timeline_track_into_map(
                                 map,
-                                &base_map,
+                                base,
                                 timeline_definition,
                                 timeline_ordinal,
                                 &property.token_value,
@@ -1533,14 +1519,8 @@ impl PaxManifest {
             ));
         }
 
-        for e in type_settings.into_iter() {
-            if let SettingElement::Setting(key, _) = e.clone() {
-                map.insert(key.token_value.clone(), e);
-            }
-        }
-
-        for e in id_settings.into_iter() {
-            if let SettingElement::Setting(key, _) = e.clone() {
+        for e in type_settings.into_iter().chain(id_settings) {
+            if let SettingElement::Setting(key, _) = &e {
                 map.insert(key.token_value.clone(), e);
             }
         }

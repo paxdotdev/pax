@@ -83,11 +83,11 @@ fn test_ast() {
         operator: PaxOperator {
             name: "+".to_string(),
         },
-        lhs: Box::new(PaxExpression::Primary(Box::new(PaxPrimary::Literal(
-            PaxValue::Numeric(Numeric::I64(10)),
+        lhs: PaxExpression::Primary(Box::new(PaxPrimary::Literal(PaxValue::Numeric(
+            Numeric::I64(10),
         )))),
-        rhs: Box::new(PaxExpression::Primary(Box::new(PaxPrimary::Literal(
-            PaxValue::Numeric(Numeric::I64(4)),
+        rhs: PaxExpression::Primary(Box::new(PaxPrimary::Literal(PaxValue::Numeric(
+            Numeric::I64(4),
         )))),
     }));
     let v = parse_pax_expression(expr).unwrap();
