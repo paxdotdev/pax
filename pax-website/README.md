@@ -267,9 +267,10 @@ selection centered over the button. The heading stays centered as the selection 
 “Turn it neon” lights two hand-drawn runs of tubing and traces the underline.
 The paragraph and its selection grow from the same centerline. At the column
 width the selection grows downward and each wrapped line stays centered.
-The button draws from its upper-left corner
-and its label appears letter by letter. The layout reserves all three rows
-from the start. On GPU, “Add some glass bricks and lights.” reveals the
+The layout reserves all three rows from the start. Once the paragraph is
+complete, the button’s water effect mounts as the button begins drawing from
+its upper-left corner. The label appears letter by letter.
+On GPU, “Add some glass bricks and lights.” reveals the
 [glass-bricks fixture](../examples/fixtures/glass-bricks/README.md) with dim
 roaming backlights. “Encourage engagement” fades away with the composer.
 Peeking eyes, a ringing bell and an orbiting comet keep cycling around the
