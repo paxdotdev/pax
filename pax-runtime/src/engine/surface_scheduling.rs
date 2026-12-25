@@ -4,7 +4,7 @@
 //! monotonic clock. This module neither allocates surfaces nor owns GPU leases.
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet};
 
 /// Movement in local content units per millisecond. Direction is unsmoothed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -682,37 +682,26 @@ fn schedule_residency(
             .then_with(|| candidates[a].branch.cmp(&candidates[b].branch))
             .then_with(|| candidates[a].id.cmp(&candidates[b].id))
     });
+    // Equal-rank candidates are already grouped by branch and ordered by ID.
+    // Consume each run one tile per round, keeping the remaining runs in order.
     let mut ordered = Vec::with_capacity(sorted.len());
-    let mut start = 0;
-    while start < sorted.len() {
-        let mut end = start + 1;
-        while end < sorted.len()
-            && compare(sorted[start], sorted[end]) == Ordering::Equal
-        {
-            end += 1;
-        }
-        let mut branches: BTreeMap<i64, VecDeque<usize>> = BTreeMap::new();
-        for &index in &sorted[start..end] {
-            branches
-                .entry(candidates[index].branch)
-                .or_default()
-                .push_back(index);
-        }
+    let mut branches = Vec::new();
+    for peers in sorted.chunk_by(|&a, &b| compare(a, b) == Ordering::Equal) {
+        branches.extend(peers.chunk_by(|&a, &b| candidates[a].branch == candidates[b].branch));
         while !branches.is_empty() {
-            branches.retain(|_, entries| {
-                if let Some(index) = entries.pop_front() {
-                    ordered.push(index);
-                }
-                !entries.is_empty()
+            branches.retain_mut(|run| {
+                ordered.push(run[0]);
+                *run = &run[1..];
+                !run.is_empty()
             });
         }
-        start = end;
     }
     let mut out = SurfaceSchedule {
         overloaded,
         ..Default::default()
     };
-    let mut admission_order = ordered.clone();
+    let mut admission_order = sorted;
+    admission_order.copy_from_slice(&ordered);
     // Reserve space for a reversal without drawing trailing tiles before
     // incoming ones. A narrow budget can share that space with one lead tile.
     // Stable sorting preserves distance and sibling fairness within each tier.
@@ -915,12 +904,15 @@ fn schedule_residency(
             history_pixels += cost;
         }
     }
-    // Residency protection and borrowing change membership, not execution rank.
-    let admitted: HashSet<_> = out.admitted.iter().copied().collect();
-    out.admitted = ordered
-        .into_iter()
-        .filter(|i| admitted.contains(i))
-        .collect();
+    // Admission is complete. Reuse its scratch space as a membership table
+    // indexed by candidate, then restore execution order without hashing.
+    let mut admitted = admission_order;
+    admitted.fill(0);
+    for index in out.admitted.drain(..) {
+        admitted[index] = 1;
+    }
+    out.admitted
+        .extend(ordered.into_iter().filter(|&index| admitted[index] != 0));
     out
 }
 
@@ -1477,6 +1469,29 @@ mod tests {
         assert!(!schedule_surfaces(&input, budget).admitted.contains(&1));
         input[1].coverage = Coverage::StationaryNear;
         assert!(schedule_surfaces(&input, budget).admitted.contains(&1));
+    }
+
+    #[test]
+    fn equal_ranks_interleave_uneven_branches_in_id_order() {
+        use Coverage::{MovingAhead, Visible};
+
+        let input = [
+            candidate("b", 5, Visible),
+            candidate("c", 2, Visible),
+            candidate("b", 2, MovingAhead),
+            candidate("a", 9, Visible),
+            candidate("a", 5, Visible),
+            candidate("a", 2, Visible),
+            candidate("a", 2, MovingAhead),
+            candidate("b", 2, Visible),
+            candidate("a", 5, MovingAhead),
+        ];
+        let full = schedule_surfaces(&input, SurfaceBudget::count_only(input.len()));
+        assert_eq!(full.admitted, [5, 4, 3, 7, 0, 1, 6, 8, 2]);
+
+        let tight = schedule_surfaces(&input, SurfaceBudget::count_only(4));
+        assert!(tight.overloaded);
+        assert_eq!(tight.admitted, [5, 4, 3, 7]);
     }
 
     #[test]
