@@ -6,7 +6,7 @@ use pax_manifest::cartridge_generation::{TRANSITION_PHASE_ENTER, TRANSITION_PHAS
 use pax_manifest::UniqueTemplateNodeIdentifier;
 use pax_message::{NativeMessage, SafeAreaInsets, ScreenshotData};
 use pax_runtime_api::properties::{
-    drain_effects, drain_effects_with_report, property_has_direct_outbound,
+    copy_ready_literal, drain_effects, drain_effects_with_report, property_has_direct_outbound,
     property_outbound_debug_names, register_effect_property, register_effect_property_with_name,
     DependencyEventQueue, DependencyEventSubscription, UntypedProperty,
 };
@@ -132,6 +132,16 @@ impl DirtyCanvasNodes {
 
     fn contains(&self, id: &ExpandedNodeIdentifier) -> bool {
         self.ids.contains_key(id)
+    }
+
+    // Callers must drain outstanding hint changes or decline the proof.
+    fn layer_candidates(&self, layer: usize) -> impl Iterator<Item = ExpandedNodeIdentifier> + '_ {
+        self.ids.iter().filter_map(move |(&id, entry)| {
+            entry
+                .as_ref()
+                .is_none_or(|(current, _)| *current == layer)
+                .then_some(id)
+        })
     }
 }
 
@@ -1717,27 +1727,36 @@ impl RuntimeContext {
     }
 
     pub(crate) fn canvas_layer_has_no_drawings_pending(&self, layer: usize) -> bool {
-        // End-of-slice proof only. Leave large sets and invalidated layer
-        // hints to the ordinary planner, which can install new subscriptions.
-        const MAX_DIRTY_NODES: usize = 128;
+        // Bound live reads separately from the cheaper scan of existing hints.
+        // HashMap iteration also visits spare capacity. Only extend the old
+        // small-set proof for modest tables, even after a large scene shrinks.
+        const MAX_CANDIDATES: usize = 128;
+        const MAX_HINT_CAPACITY: usize = 4_096;
         if !self.canvas_layer_structure_is_settled(layer)
             || !self.queued_renders.borrow().is_empty()
             || self.scene_lighting_dirty.get()
         {
             return false;
         }
+        let dirty = self.dirty_canvas_nodes.borrow();
+        if !dirty.changes.is_empty()
+            || (dirty.ids.len() > MAX_CANDIDATES && dirty.ids.capacity() > MAX_HINT_CAPACITY)
         {
-            let dirty = self.dirty_canvas_nodes.borrow();
-            if !dirty.changes.is_empty() || dirty.ids.len() > MAX_DIRTY_NODES {
-                return false;
-            }
+            return false;
         }
-        self.dirty_canvas_layer_candidates(layer)
-            .into_iter()
-            .all(|id| {
-                self.get_expanded_node_by_eid(id)
-                    .is_some_and(|node| node.occlusion.get().render_layer_id != layer)
-            })
+
+        // Do not run an evaluator during the scan. It could move an earlier
+        // unwatched drawing without notifying the deferred-layer queue.
+        let cache = borrow!(self.node_cache);
+        let mut candidates = dirty.layer_candidates(layer).enumerate();
+        candidates.all(|(i, id)| {
+            i < MAX_CANDIDATES
+                && cache
+                    .eid_to_node
+                    .get(&id)
+                    .and_then(|node| copy_ready_literal(&node.occlusion))
+                    .is_some_and(|order| order.render_layer_id != layer)
+        })
     }
 
     pub(crate) fn can_prepare_settled_layer(&self, layer: usize) -> bool {
@@ -2180,16 +2199,7 @@ impl RuntimeContext {
                 *entry = None;
             }
         }
-        dirty
-            .ids
-            .iter()
-            .filter_map(|(&id, entry)| {
-                entry
-                    .as_ref()
-                    .is_none_or(|(current, _)| *current == layer)
-                    .then_some(id)
-            })
-            .collect()
+        dirty.layer_candidates(layer).collect()
     }
 
     pub(crate) fn watch_deferred_canvas_layer(&self, node: &ExpandedNode, layer: usize) {

@@ -13,6 +13,40 @@ fn test_literal_set_get() {
 }
 
 #[test]
+fn render_read_copies_only_ready_literals_and_preserves_read_tracking() {
+    let value = LocalProperty::new(5_u32);
+    let capture = PropertyReadScope::enter(1);
+    assert_eq!(copy_ready_literal(&value), Some(5));
+    let reads = capture.finish().unwrap();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].get_id(), value.untyped().get_id());
+
+    value.read(|_| assert_eq!(copy_ready_literal(&value), None));
+    value.invalidate();
+    assert_eq!(copy_ready_literal(&value), None);
+    assert_eq!(value.get(), 5);
+    assert_eq!(copy_ready_literal(&value), Some(5));
+
+    let called = Rc::new(Cell::new(false));
+    value.replace_with(LocalProperty::computed(
+        {
+            let called = called.clone();
+            move || {
+                called.set(true);
+                10
+            }
+        },
+        &[],
+    ));
+    assert_eq!(copy_ready_literal(&value), None);
+    assert!(!called.get());
+    assert_eq!(value.get(), 10);
+    assert_eq!(copy_ready_literal(&value), None);
+    value.replace_with_literal(7, None);
+    assert_eq!(copy_ready_literal(&value), Some(7));
+}
+
+#[test]
 fn fresh_literals_are_ready_and_new_computations_announce_their_first_read() {
     let literal = LocalProperty::new(2_u32);
     let formula = LocalProperty::computed(

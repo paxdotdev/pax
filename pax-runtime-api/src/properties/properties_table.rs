@@ -276,6 +276,19 @@ impl PropertyTable {
         self.read_metadata(id, |data| data.typed_data.is::<TypedPropertyData<T>>())
     }
 
+    // A computed property clears its dirty bit before calling its evaluator.
+    // Only a literal can be copied here without observing a partial evaluation.
+    pub(super) fn copy_ready_literal<T: Copy + 'static>(&self, id: PropertyId) -> Option<T> {
+        super::reads::record(id);
+        let slots = self.property_map.borrow();
+        let data = slots.get(id)?.data.as_ref()?;
+        if data.dirty {
+            return None;
+        }
+        let typed = data.typed_data.downcast_ref::<TypedPropertyData<T>>()?;
+        matches!(typed.property_type, PropertyType::Literal).then_some(typed.value)
+    }
+
     // Main function to get access to a value inside of a property.
     // Makes sure the value is up to date before returning in the case
     // of computed properties.

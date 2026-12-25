@@ -661,6 +661,47 @@ fn deferred_canvas_watch_limit_keeps_unwatched_nodes_eligible() {
 }
 
 #[test]
+fn empty_layer_proof_bounds_live_candidates_and_respects_deferred_invalidations() {
+    let (engine, _, nodes) = dirty_render_probe_with_layers(&[1; 384]);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    ctx.set_canvas_dirty(0);
+    let plan = || assert!(engine.build_layer_render_plan(0).unwrap().is_none());
+    let empty = || ctx.canvas_layer_has_no_drawings_pending(0);
+
+    // Only ordinary plans install watches. At 256 live candidates the proof
+    // must defer, even though every node currently belongs to the warm layer.
+    plan();
+    assert!(!empty());
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0).len(), 256);
+    plan();
+    assert!(empty());
+    let live = ctx.dirty_canvas_layer_candidates(0);
+    assert_eq!(live.len(), 128);
+    let moving = nodes.iter().find(|n| n.id == live[0]).unwrap();
+    moving.occlusion.update(|order| order.render_layer_id = 0);
+    assert!(!empty());
+    moving.occlusion.update(|order| order.render_layer_id = 1);
+    assert!(empty());
+
+    plan();
+    assert!(ctx.dirty_canvas_layer_candidates(0).is_empty());
+    assert!(empty());
+    // Even a round trip to the same placement invalidates a watched hint.
+    // Do not consume the notification or skip the next ordinary recheck.
+    moving.occlusion.update(|order| order.render_layer_id = 0);
+    assert!(!empty());
+    moving.occlusion.update(|order| order.render_layer_id = 1);
+    assert!(!empty());
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), vec![moving.id]);
+    plan();
+    assert!(empty());
+    assert_eq!(ctx.dirty_canvas_node_ids().len(), nodes.len());
+    let warm = engine.build_layer_render_plan(1).unwrap().unwrap();
+    assert_eq!(warm.dirty_nodes.len(), nodes.len());
+}
+
+#[test]
 fn retired_layer_notification_neither_recreates_nor_consumes_dirty_work() {
     let (engine, _, nodes) = dirty_render_probe();
     let ctx = &engine.runtime_context;
@@ -1927,6 +1968,252 @@ fn a_spent_draw_can_finish_only_a_proven_empty_last_layer() {
         assert!(!renderer.events.contains(&("draw", 0)));
         assert!(!renderer.events.contains(&("submit", 0)));
         assert_eq!(renderer.events[0..2], [("draw", 1), ("submit", 1)]);
+    }
+}
+
+#[test]
+fn empty_flush_preserves_removal_retries_across_a_reversal() {
+    for (owner, rank, blocked, finish) in [
+        (0, Some(5), false, true),
+        (0, Some(0), false, false),
+        (0, None, false, false),
+        (2, Some(5), false, false),
+        (0, Some(i32::MAX), true, false),
+    ] {
+        let (mut engine, mut renderer, _) = dirty_render_probe();
+        engine.runtime_context.layer_count.set(3);
+        engine.update_layer_count(&mut renderer);
+        renderer.cold_preparation = true;
+        renderer.ordinary_priorities = HashMap::from([(1, -2), (2, -1)]);
+        if let Some(rank) = rank {
+            renderer.ordinary_priorities.insert(0, rank);
+        }
+        if blocked {
+            renderer.in_flight.push(0);
+        }
+        renderer.unmodified_layers.insert(2);
+        renderer.pending = true;
+        renderer.removals.clear();
+        engine
+            .runtime_context
+            .enqueue_canvas_node_removal(owner, 42);
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        state.begin(1);
+        let first =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert_eq!(first.visible_pending, !finish);
+        assert!(first.pending && state.retry_reconciliation);
+        assert_eq!(renderer.removals, [(owner, 42)]);
+        assert!(engine
+            .runtime_context
+            .has_canvas_node_removals_on_layer(owner));
+        assert!(engine.runtime_context.is_canvas_dirty(&owner));
+        if !finish {
+            continue;
+        }
+        assert_eq!(renderer.events, [("draw", 1), ("submit", 1), ("empty", 2)]);
+        renderer.ordinary_priorities.insert(0, -2);
+        state.continue_epoch(2);
+        let reversed =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert!(reversed.visible_pending);
+        assert_eq!(renderer.removals, [(0, 42); 2]);
+        assert!(engine.runtime_context.is_canvas_dirty(&0));
+        renderer.pending = false;
+        state.continue_epoch(3);
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert_eq!(renderer.removals, [(0, 42); 3]);
+        assert!(!engine.runtime_context.has_canvas_node_removals());
+        assert!(!engine.runtime_context.is_canvas_dirty(&0));
+    }
+}
+
+#[test]
+fn empty_flush_checks_warm_siblings_only_once_after_drawing() {
+    let (mut engine, mut renderer, _) = dirty_render_probe();
+    engine.runtime_context.layer_count.set(3);
+    engine.update_layer_count(&mut renderer);
+    renderer.cold_preparation = true;
+    renderer.ordinary_priorities = HashMap::from([(0, 5), (1, -2), (2, 4)]);
+    renderer.ordinary_rank_reads.borrow_mut().clear();
+    let clock = Rc::new(std::cell::Cell::new(0.0));
+    renderer.submission_clock = Some(clock.clone());
+    let mut state = surface_work::RenderWorkState::default();
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    state.begin(1);
+    let report =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert!(!report.visible_pending);
+    assert_eq!(renderer.events, [("draw", 1), ("submit", 1)]);
+    assert_eq!(engine.runtime_context.dirty_canvas_layers(), [0, 2]);
+    // One priority read for selection, one live read after drawing.
+    let reads = renderer.ordinary_rank_reads.borrow();
+    for warm in [0, 2] {
+        assert_eq!(reads.iter().filter(|&&id| id == warm).count(), 2);
+    }
+}
+
+#[test]
+fn empty_flush_never_evaluates_a_move_of_an_unwatched_drawing() {
+    let (engine, _, nodes) = dirty_render_probe_with_layers(&[1; 256]);
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    ctx.set_canvas_dirty(0);
+    assert!(engine.build_layer_render_plan(0).unwrap().is_none());
+    let live = ctx.dirty_canvas_layer_candidates(0);
+    assert_eq!(live.len(), 128);
+
+    // Reading the final candidate would move the first after we inspected it.
+    // Neither has a watch yet, so checking the queue again would miss the move.
+    let node = |id| nodes.iter().find(|n| n.id == id).unwrap();
+    let moving = node(live[0]);
+    let trigger = node(*live.last().unwrap());
+    let destination = moving.occlusion.clone();
+    let order = trigger.occlusion.get();
+    trigger.occlusion.replace_with(Property::computed(
+        move || {
+            destination.update(|value| value.render_layer_id = 0);
+            order
+        },
+        &[],
+    ));
+
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    assert_eq!(moving.occlusion.get().render_layer_id, 1);
+    assert!(ctx.is_canvas_dirty(&0));
+    assert!(ctx.is_canvas_node_dirty(&moving.id));
+    assert_eq!(trigger.occlusion.get(), order);
+    assert_eq!(moving.occlusion.get().render_layer_id, 0);
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    let plan = engine.build_layer_render_plan(0).unwrap().unwrap();
+    assert_eq!(plan.dirty_nodes, HashSet::from([moving.id]));
+}
+
+#[test]
+fn empty_flush_declines_a_deferred_move_during_placement_reads() {
+    let (engine, _, nodes) = dirty_render_probe();
+    let ctx = &engine.runtime_context;
+    let _graph = ctx.property_graph.enter();
+    let (moving, candidate) = (&nodes[0], &nodes[1]);
+    engine.build_layer_render_plan(0).unwrap();
+    assert_eq!(ctx.dirty_canvas_layer_candidates(0), [candidate.id]);
+
+    let deferred = moving.occlusion.clone();
+    let old_order = deferred.get();
+    candidate.occlusion.replace_with(Property::computed(
+        move || {
+            deferred.update(|order| order.render_layer_id = 0);
+            old_order
+        },
+        &[],
+    ));
+    assert_eq!(moving.occlusion.get().render_layer_id, 1);
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    assert_eq!(moving.occlusion.get().render_layer_id, 1);
+    assert_eq!(candidate.occlusion.get(), old_order);
+    assert_eq!(moving.occlusion.get().render_layer_id, 0);
+    assert!(!ctx.canvas_layer_has_no_drawings_pending(0));
+    let plan = engine.build_layer_render_plan(0).unwrap().unwrap();
+    assert_eq!(plan.dirty_nodes, HashSet::from([moving.id]));
+}
+
+#[test]
+fn empty_flush_leaves_a_dirty_warm_replay_for_reversal() {
+    let (mut engine, mut renderer, nodes) = dirty_render_probe();
+    engine.runtime_context.layer_count.set(3);
+    engine.update_layer_count(&mut renderer);
+    renderer.cold_preparation = true;
+    renderer.ordinary_priorities = HashMap::from([(1, -2), (0, 5), (2, -1)]);
+    renderer.priorities = renderer.ordinary_priorities.clone();
+    renderer.unmodified_layers.insert(2);
+    renderer.jobs.push(replay_job(0));
+    let clock = Rc::new(std::cell::Cell::new(0.0));
+    renderer.submission_clock = Some(clock.clone());
+    let mut state = surface_work::RenderWorkState::default();
+    let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+    state.begin(1);
+    state.prefer_preparation = true;
+
+    // The warm replay is blocked by real drawing. Layer 1 spends the slice.
+    let first =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert_eq!(first.preparation.dirty_layers, 1);
+    assert_eq!(first.preparation.deferred, 1);
+    assert_eq!(first.preparation.submitted, 0);
+    assert!(first.pending);
+    assert!(!first.visible_pending);
+    assert_eq!(renderer.events, [("draw", 1), ("submit", 1), ("empty", 2)]);
+    assert_eq!(clock.get(), 5.0);
+    assert_eq!(first.ordinary_flush_only_layers, 1);
+    assert_eq!(engine.runtime_context.dirty_canvas_layers(), [0]);
+    assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[1].id));
+    assert!(!state.attempted_layers.contains(&0));
+    assert_eq!(renderer.jobs.len(), 1);
+    assert_eq!(renderer.jobs[0].layer, 0);
+
+    // The same job needs a fresh prerequisite draw when the host reverses.
+    renderer.ordinary_priorities.insert(0, -2);
+    renderer.priorities.insert(0, -2);
+    state.continue_epoch(2);
+    let next =
+        engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+    assert_eq!(renderer.events[3], ("draw", 0));
+    assert_eq!(next.preparation.submitted, 1);
+    assert!(renderer.jobs.is_empty());
+    assert!(!engine.runtime_context.is_canvas_node_dirty(&nodes[1].id));
+    assert!(!engine.runtime_context.has_dirty_canvas_layers());
+}
+
+#[test]
+fn empty_flush_checks_every_dirty_sibling_even_after_an_attempt() {
+    for (sibling_rank, attempted, retained, flush) in [
+        (Some(i32::MAX), None, false, true),
+        (Some(0), None, false, false),
+        (Some(-1), Some(2), false, false),
+        (None, None, false, false),
+        (Some(3), Some(0), false, false),
+        (Some(3), None, true, true),
+    ] {
+        let (mut engine, mut renderer, nodes) = dirty_render_probe();
+        engine.runtime_context.layer_count.set(3);
+        engine.update_layer_count(&mut renderer);
+        // Move the second drawing off its provisional layer. This time the
+        // candidate precedes the sibling in dirty-layer order.
+        {
+            let _graph = engine.runtime_context.property_graph.enter();
+            let mut order = nodes[1].occlusion.get();
+            order.render_layer_id = 2;
+            nodes[1].occlusion.set(order);
+        }
+        renderer.cold_preparation = true;
+        renderer.unmodified_layers.insert(0);
+        renderer.ordinary_priorities = HashMap::from([(1, -2), (0, -1)]);
+        if let Some(rank) = sibling_rank {
+            renderer.ordinary_priorities.insert(2, rank);
+        }
+        if retained {
+            renderer.retained_submissions.push(1);
+        }
+        let clock = Rc::new(std::cell::Cell::new(0.0));
+        renderer.submission_clock = Some(clock.clone());
+        let mut state = surface_work::RenderWorkState::default();
+        let mut budget = surface_work::SurfaceWorkBudget::new(4.0);
+        state.begin(1);
+        state.attempted_layers.extend(attempted);
+        let report =
+            engine.service_render_work(&mut renderer, &mut state, &mut budget, 3.0, || clock.get());
+        assert_eq!(report.ordinary_drawn_layers, 1);
+        assert_eq!(report.ordinary_flush_only_layers, usize::from(flush));
+        assert_eq!(renderer.events.contains(&("empty", 0)), flush);
+        assert_eq!(engine.runtime_context.is_canvas_dirty(&0), !flush);
+        assert!(engine.runtime_context.is_canvas_dirty(&2));
+        assert!(engine.runtime_context.is_canvas_node_dirty(&nodes[1].id));
+        assert_eq!(report.visible_pending, !flush || retained);
+        assert_eq!(renderer.retained_submissions.len(), usize::from(retained));
+        assert_eq!(clock.get(), 5.0);
     }
 }
 

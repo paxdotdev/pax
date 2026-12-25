@@ -143,6 +143,12 @@ pub fn drain_effects_with_report(max_iterations: usize) -> EffectDrainReport {
     PROPERTY_TABLE.with(|t| t.drain_effects_with_report(max_iterations))
 }
 
+/// Inspect a ready literal during render preparation without evaluating dependencies.
+#[doc(hidden)]
+pub fn copy_ready_literal<T: PropertyValue + Copy>(property: &LocalProperty<T>) -> Option<T> {
+    PROPERTY_TABLE.with(|table| table.copy_ready_literal(property.untyped.id))
+}
+
 #[doc(hidden)]
 pub fn property_outbound_debug_names(prop: &UntypedProperty) -> Vec<String> {
     PROPERTY_TABLE.with(|t| t.outbound_debug_names(prop.id))

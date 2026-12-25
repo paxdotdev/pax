@@ -79,8 +79,24 @@ impl PaxEngine {
         state: &mut RenderWorkState,
     ) -> Option<(usize, i32)> {
         let dirty = self.runtime_context.dirty_canvas_layers();
-        let &[layer] = dirty.as_slice() else {
-            return None;
+        // Preserve the cheap single-layer rejection before looking up its layout.
+        // Failed removals stay dirty until reconciliation retries them. Only
+        // allow such a sibling (even if attempted) with a known offscreen rank.
+        // The live surface check below still covers missing backends.
+        let (layer, known_rank) = if let &[layer] = dirty.as_slice() {
+            (layer, None)
+        } else {
+            let mut visible = None;
+            for layer in dirty {
+                let rank = rcs.ordinary_layer_priority(layer)?;
+                if rank <= 0 {
+                    if visible.is_some() {
+                        return None;
+                    }
+                    visible = Some((layer, Some(rank)));
+                }
+            }
+            visible?
         };
         if state.attempted_layers.contains(&layer)
             || state.pending_lighting_flushes.contains(&layer)
@@ -92,8 +108,8 @@ impl PaxEngine {
         {
             return None;
         }
-        let rank = rcs
-            .ordinary_layer_priority(layer)
+        let rank = known_rank
+            .or_else(|| rcs.ordinary_layer_priority(layer))
             .filter(|rank| *rank <= 0)?;
         // Keep the normal backend bookkeeping, including drawing retirement.
         self.draw_and_flush_layer(rcs, layer, None);
@@ -805,11 +821,26 @@ impl PaxEngine {
             && report.units != 0
             && report.preparation.visible_wait.is_none()
             && self.runtime_context.can_present_settled_surfaces();
-        if finished_draw
+        // Most draws leave only offscreen work. Use the normal live check
+        // once, and repeat it only if an empty flush changed the backend.
+        let visible_layers_pending = |rcs: &dyn RenderContext, state: &RenderWorkState| {
+            self.runtime_context
+                .dirty_canvas_layers()
+                .into_iter()
+                .chain(state.pending_lighting_flushes.iter().copied())
+                .any(|layer| {
+                    rcs.ordinary_layer_priority(layer)
+                        .is_none_or(|rank| rank <= 0)
+                })
+        };
+        report.visible_pending = report.blocker.is_some()
+            || !(state.urgent_complete || finished_draw)
+            || visible_layers_pending(rcs, state);
+        if report.visible_pending
+            && finished_draw
             && !state.urgent_complete
             && report.ordinary_drawn_layers != 0
             && report.blocker.is_none()
-            && !state.retry_reconciliation
         {
             let started = now_ms();
             if let Some((layer, rank)) = self.finish_empty_visible_layer(rcs, state) {
@@ -823,20 +854,10 @@ impl PaxEngine {
                 report.ordinary_flush_only_ms += elapsed;
                 report.max_unit_ms = report.max_unit_ms.max(elapsed);
                 report.units += 1;
+                report.visible_pending = visible_layers_pending(rcs, state);
             }
         }
-        // Recheck other lighting and retained submissions against live demand.
-        report.visible_pending = report.blocker.is_some()
-            || !(state.urgent_complete || finished_draw)
-            || self
-                .runtime_context
-                .dirty_canvas_layers()
-                .into_iter()
-                .chain(state.pending_lighting_flushes.iter().copied())
-                .any(|layer| {
-                    rcs.ordinary_layer_priority(layer)
-                        .is_none_or(|rank| rank <= 0)
-                })
+        report.visible_pending = report.visible_pending
             || (!state.urgent_complete && !rcs.ordinary_surface_work_drained());
         if !report.visible_pending && !state.urgent_complete {
             // The last visible draw consumed the slice. Keep the host boundary
