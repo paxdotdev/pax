@@ -1329,6 +1329,139 @@ fn conditional_hit_node(
     ConditionalInstance::instantiate(arguments)
 }
 
+#[cfg(feature = "3d")]
+#[test]
+fn displayed_branch_edits_track_geometry_source_lifetimes() {
+    use crate::properties::input_capture::{CapturedInputView, InputPublisher};
+
+    #[derive(Clone, Copy)]
+    enum Change {
+        Geometry,
+        RemountSource,
+        ReplaceBody,
+        Mask,
+    }
+
+    // Mirror Extruder's two child paths and its owner-before-source retirement.
+    struct Owner {
+        template: Rc<HitNode>,
+        change: Change,
+    }
+    impl InstanceNode for Owner {
+        fn instantiate(_: InstantiationArgs) -> Rc<Self> {
+            unreachable!()
+        }
+        fn base(&self) -> &BaseInstance {
+            self.template.base()
+        }
+        fn resolve_debug(
+            &self,
+            f: &mut std::fmt::Formatter,
+            node: Option<&ExpandedNode>,
+        ) -> std::fmt::Result {
+            self.template.resolve_debug(f, node)
+        }
+        fn handle_mount(self: Rc<Self>, node: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) {
+            let detached = |children| {
+                let template: Rc<dyn InstanceNode> =
+                    HitNode::new(children, true, false, None, Default::default());
+                node.create_children_detached(
+                    [(template, node.stack.clone())],
+                    ctx,
+                    &Rc::downgrade(node),
+                )
+            };
+            let leaf = HitNode::new(vec![], true, false, None, Default::default());
+            let roots = node.attach_sidecar_children(detached(vec![leaf]), ctx, &node.parent_frame);
+            if matches!(self.change, Change::Mask) {
+                roots[0].mount_as_render_source(node, ctx);
+            } else {
+                roots[0].mount_as_geometry_source(node, ctx);
+            }
+            let generate = || {
+                let body = node.attach_children(detached(vec![]), ctx, &node.parent_frame);
+                node.children.set(body);
+            };
+            if matches!(self.change, Change::ReplaceBody) {
+                // This ordinary child also vanishes before capture. It has no source proof.
+                generate();
+            }
+            generate();
+        }
+        fn handle_unmount(&self, node: &Rc<ExpandedNode>, ctx: &Rc<RuntimeContext>) {
+            let sources = std::mem::take(&mut *node.sidecar_children.borrow_mut());
+            for source in sources {
+                source.recurse_unmount(ctx);
+            }
+        }
+    }
+
+    let hits = |view: &CapturedInputView| {
+        view.hit_targets((35., 35.).into(), &HashMap::new(), false)
+            .unwrap()
+            .into_iter()
+            .map(|hit| (hit.identity.id, hit.identity.mount_epoch))
+            .collect::<Vec<_>>()
+    };
+    for (change, after_add, after_remove) in [
+        (Change::Geometry, 1, 2),
+        (Change::RemountSource, 0, 0),
+        (Change::ReplaceBody, 0, 1),
+        (Change::Mask, 0, 0),
+    ] {
+        let shown = LocalProperty::new(false);
+        let instance = Owner {
+            template: HitNode::new(vec![], true, false, None, Default::default()),
+            change,
+        };
+        let conditional = conditional_hit_node(shown.clone(), Rc::new(instance));
+        let (mut engine, root) = fixture(vec![conditional]);
+        let ctx = engine.runtime_context.clone();
+        let branch = root.children.get()[0].clone();
+        place(&branch, 20., 20., 60., 60.);
+        engine.tick();
+        let mut publisher = InputPublisher::default();
+        let empty = publisher.capture(&ctx).unwrap();
+
+        shown.set(true);
+        engine.tick();
+        let owner = branch.children.get()[0].clone();
+        let source = owner.sidecar_children.borrow()[0].clone();
+        let body = owner.children.get()[0].clone();
+        if matches!(change, Change::RemountSource) {
+            // Reusing a source ID before capture invalidates its initial mount proof.
+            let _graph = ctx.property_graph.enter();
+            source.clone().recurse_unmount(&ctx);
+            source.mount_as_geometry_source(&owner, &ctx);
+            assert_eq!(source.mount_epoch.get(), 2);
+        }
+        let nested = source.children.get()[0].clone();
+        assert_eq!(nested.is_geometry_source(), !matches!(change, Change::Mask));
+        assert_eq!(nested.render_source_owner(), Some(owner.id));
+        for node in [&owner, &source, &nested, &body] {
+            place(node, 0., 0., 60., 60.);
+        }
+        engine.tick();
+        let visible = publisher.capture(&ctx).unwrap();
+        let reference = InputPublisher::default().capture(&ctx).unwrap();
+        let before = hits(&visible);
+        assert_eq!(before, hits(&reference));
+        assert_eq!(visible.node_count(), empty.node_count() + 2);
+        assert!(before.contains(&(owner.id.to_u32(), 1)));
+        assert!(before.contains(&(body.id.to_u32(), 1)));
+        assert_eq!(publisher.branch_captures(), after_add);
+
+        shown.set(false);
+        engine.tick();
+        assert!(ctx.get_expanded_node_by_eid(nested.id).is_none());
+        let retired = publisher.capture(&ctx).unwrap();
+        assert_eq!(retired.node_count(), empty.node_count());
+        assert_eq!(hits(&retired), hits(&empty));
+        assert_eq!(hits(&visible), before);
+        assert_eq!(publisher.branch_captures(), after_remove);
+    }
+}
+
 #[test]
 fn displayed_conditional_tracks_clip_motion_resize_and_branch_replacement() {
     use crate::properties::input_capture::InputPublisher;

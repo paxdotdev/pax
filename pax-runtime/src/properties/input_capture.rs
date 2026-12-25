@@ -1686,22 +1686,62 @@ enum TopologyChange {
     UnknownOrigin,
 }
 
+// Detached extrusion profiles affect their generated bodies but have no
+// displayed input records. Keep the immediate edge while it still exists:
+// the owner leaves the lookup cache before its sources unmount.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct GeometrySource {
+    owner: u32,
+    parent: u32,
+}
+
+impl GeometrySource {
+    fn from_branch(id: u32, node: &ExpandedNode) -> Option<Self> {
+        if id != node.id.to_u32() || node.mount_epoch.get() != 1 {
+            return None;
+        }
+        #[cfg(feature = "3d")]
+        if node.is_geometry_source() {
+            let parent = node.template_parent.upgrade()?;
+            let render_parent = node.render_parent.try_borrow().ok()?;
+            if !render_parent.ptr_eq(&node.template_parent) {
+                return None;
+            }
+            return Some(Self {
+                owner: node.render_source_owner()?.to_u32(),
+                parent: parent.id.to_u32(),
+            });
+        }
+        None
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CaptureChanges {
     pub(super) dirty: HashSet<u32>,
     topology: TopologyChange,
     branches: HashSet<u32>,
+    geometry_sources: HashMap<u32, GeometrySource>,
 }
 
 impl CaptureChanges {
-    pub(super) fn branch_changed(&mut self, id: u32) {
+    pub(super) fn branch_changed(&mut self, id: u32, branch: &ExpandedNode) {
         self.dirty.insert(id);
         if matches!(
             self.topology,
             TopologyChange::None | TopologyChange::Branches
         ) {
             self.topology = TopologyChange::Branches;
-            self.branches.insert(id);
+            if self.branches.insert(id) {
+                if let Some(source) = GeometrySource::from_branch(id, branch) {
+                    self.geometry_sources.insert(id, source);
+                }
+            } else if let Some(previous) = self.geometry_sources.get(&id) {
+                // A later notification cannot undo conflicting evidence.
+                if GeometrySource::from_branch(id, branch) != Some(*previous) {
+                    self.geometry_sources.remove(&id);
+                }
+            }
         }
     }
 
@@ -1736,6 +1776,7 @@ impl InputBranchEdit {
         ctx: &RuntimeContext,
         front: &CapturedInputView,
         branches: &HashSet<u32>,
+        geometry_sources: &HashMap<u32, GeometrySource>,
     ) -> Option<Self> {
         let root = ctx.get_root_expanded_node()?;
         if !ctx
@@ -1854,12 +1895,28 @@ impl InputBranchEdit {
                 children.push((key, ids));
             }
         }
-        if (added.is_empty() && removed.is_empty())
-            || !branches
-                .iter()
-                .all(|id| fresh.contains(id) || front.nodes.get(*id as usize).is_some())
-        {
+        if added.is_empty() && removed.is_empty() {
             return None;
+        }
+        for &id in branches {
+            if fresh.contains(&id) || front.nodes.get(id as usize).is_some() {
+                continue;
+            }
+            // Repeats can supply an entire detached subtree. Every intermediate
+            // edge must participate in this same edit with the same owner.
+            let source = *geometry_sources.get(&id)?;
+            if source.parent != source.owner
+                && geometry_sources.get(&source.parent)?.owner != source.owner
+            {
+                return None;
+            }
+            match ctx.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) {
+                Some(node)
+                    if fresh.contains(&source.owner)
+                        && GeometrySource::from_branch(id, &node) == Some(source) => {}
+                None if removed.contains(&(source.owner as usize)) => {}
+                _ => return None,
+            }
         }
         Some(Self {
             children,
@@ -1971,6 +2028,7 @@ impl InputPublisher {
             mut dirty,
             topology,
             branches,
+            geometry_sources,
         } = ctx
             .input_capture_changes
             .borrow_mut()
@@ -1991,7 +2049,7 @@ impl InputPublisher {
         let edit = if topology == TopologyChange::Branches {
             self.latest
                 .as_ref()
-                .and_then(|front| InputBranchEdit::plan(ctx, front, &branches))
+                .and_then(|front| InputBranchEdit::plan(ctx, front, &branches, &geometry_sources))
         } else {
             None
         };

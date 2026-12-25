@@ -682,7 +682,7 @@ impl RuntimeContext {
     /// Remove a node from runtime lookup caches.
     pub fn remove_from_cache(&self, node: &Rc<ExpandedNode>) {
         let id = node.id.to_u32();
-        self.invalidate_input_branch(id);
+        self.invalidate_input_branch(id, node);
         let membership_only = self.forget_light_recipient(node);
         self.mark_occlusion_dirty_with_origin(Some(id), membership_only);
         if let Some(owner) = node.render_source_owner() {
@@ -1829,13 +1829,13 @@ impl RuntimeContext {
         if self.is_undisplayed_parked_node(branch) {
             return;
         }
-        self.invalidate_input_branch(origin.to_u32());
+        self.invalidate_input_branch(origin.to_u32(), branch);
         self.mark_occlusion_dirty_with_origin(Some(origin.to_u32()), true);
     }
 
-    fn invalidate_input_branch(&self, id: u32) {
+    fn invalidate_input_branch(&self, id: u32, branch: &ExpandedNode) {
         if let Some(changes) = self.input_capture_changes.borrow_mut().as_mut() {
-            changes.branch_changed(id);
+            changes.branch_changed(id, branch);
         }
         self.scene_geometry.borrow_mut().input.topology_dirty = true;
     }
