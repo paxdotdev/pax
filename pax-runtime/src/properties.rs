@@ -1197,16 +1197,25 @@ impl RuntimeContext {
 
     /// Remove cached scroller surface state.
     pub fn remove_scroller_surface_state(&self, id: u32) {
-        if borrow_mut!(self.scroller_surface_states)
+        let removed = borrow_mut!(self.scroller_surface_states)
             .remove(&id)
-            .is_some()
-        {
+            .is_some();
+        if removed {
             self.scroller_lifetime_changed(id);
         }
         self.invalidate_scroll_input(id);
         self.invalidate_viewport_presentation();
         self.mark_layer_canvas_plans_dirty();
-        self.mark_occlusion_dirty();
+        // A retired scroller no longer supplies an offset to a mounted node.
+        // Rediscover all routes, retaining unaffected input records. Occlusion
+        // still reconciles the whole scene after losing a native surface.
+        let retired = removed
+            && self.get_root_scroller_id() != Some(id)
+            && self
+                .get_expanded_node_by_eid(ExpandedNodeIdentifier(id))
+                .is_none();
+        self.invalidate_input_topology(retired.then_some(id));
+        self.mark_occlusion_dirty_with_origin(None, false);
     }
 
     /// Fetch cached scroller surface state by node id.

@@ -218,6 +218,108 @@ fn native_scroll(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
 }
 
 #[test]
+fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
+    use crate::properties::input_capture::{CapturedInputView, InputPublisher};
+    #[derive(Clone, Copy, PartialEq)]
+    enum Change {
+        Retire,
+        Remount,
+        Unknown,
+        StillMounted,
+    }
+    use Change::*;
+
+    for change in [Retire, Remount, Unknown, StillMounted] {
+        let leaf = HitNode::new(vec![], true, false, None, Default::default());
+        let mut host = HitNode::new(vec![leaf], true, true, None, Default::default());
+        Rc::get_mut(&mut host).unwrap().scroll = true;
+        let reads = Rc::new(Cell::new(0));
+        let fixed = HitNode::new(vec![], true, false, None, reads.clone());
+        let shape = HitNode::new(vec![], true, false, None, Default::default());
+        let (mut engine, root) = fixture(vec![host, fixed, shape.clone()]);
+        let ctx = engine.runtime_context.clone();
+        let children = root.children.get();
+        let (host, fixed, edited) = (&children[0], &children[1], &children[2]);
+        place(fixed, 450., 100., 40., 40.);
+        place(edited, 550., 100., 40., 40.);
+        let layout = |offset| {
+            place(host, 0., 0., 400., 400.);
+            let child = host.children.get()[0].clone();
+            place(&child, 20., 120., 40., 40.);
+            native_scroll(&ctx, host, offset);
+            child.id.to_u32()
+        };
+        let hits = |v: &CapturedInputView, x, y| {
+            v.hit_targets((x, y).into(), &HashMap::new(), false)
+                .unwrap()
+        };
+        let ids = |v: &CapturedInputView, x, y| {
+            hits(v, x, y)
+                .into_iter()
+                .map(|h| (h.identity.id, h.identity.mount_epoch))
+                .collect::<Vec<_>>()
+        };
+        let mut publisher = InputPublisher::default();
+        let mut leaf_id = layout(80.);
+        engine.tick();
+        let front = publisher.capture(&ctx).unwrap();
+        let before = hits(&front, 30., 50.);
+        assert!(before.iter().any(|h| h.identity.id == leaf_id));
+        let old = *before
+            .iter()
+            .find(|h| h.identity.id == host.id.to_u32())
+            .unwrap();
+        assert!(front.resolve_target(&ctx, old).is_some());
+        assert!(ids(&front, 570., 120.).contains(&(edited.id.to_u32(), 1)));
+        reads.set(0);
+        let attach = |nodes| {
+            let next = root.attach_children(nodes, &ctx, &root.parent_frame);
+            root.children.set(next);
+        };
+        if change != StillMounted {
+            attach(children[1..].to_vec());
+            assert!(ctx.get_expanded_node_by_eid(host.id).is_none());
+        }
+        if change == Unknown {
+            ctx.mark_occlusion_dirty();
+        }
+        ctx.remove_scroller_surface_state(host.id.to_u32());
+        if change == Remount {
+            // The same ID and pointer return before the next capture.
+            attach(children.clone());
+            leaf_id = layout(0.);
+        }
+        *shape.shape.borrow_mut() = Some(Rect::new(0., 0., 5., 5.));
+        ctx.mark_node_input_dirty(edited.id.to_u32());
+        engine.tick();
+        let next = publisher.capture(&ctx).unwrap();
+        let retained = matches!(change, Retire | Remount);
+        assert_eq!(next.shares_record(&front, fixed.id), retained);
+        assert_eq!(reads.get(), u64::from(!retained));
+        assert_eq!(hits(&front, 30., 50.), before);
+        assert_eq!(
+            front.resolve_target(&ctx, old).is_some(),
+            change == StillMounted
+        );
+        let live = matches!(change, Remount | StillMounted);
+        assert_eq!(next.scroll_hosts().count(), usize::from(live));
+        assert_eq!(ids(&next, 30., 130.).iter().any(|h| h.0 == leaf_id), live);
+        assert!(!ids(&next, 570., 120.).contains(&(edited.id.to_u32(), 1)));
+
+        let reference = InputPublisher::default().capture(&ctx).unwrap();
+        let stale = HashMap::from([(old.identity, (0., 80.))]);
+        assert_eq!(next.node_count(), reference.node_count());
+        for (x, y) in [(30., 50.), (30., 130.), (470., 120.), (570., 120.)] {
+            assert_eq!(ids(&next, x, y), ids(&reference, x, y));
+            assert_eq!(
+                next.hit_targets((x, y).into(), &stale, false).unwrap(),
+                hits(&next, x, y)
+            );
+        }
+    }
+}
+
+#[test]
 fn delegated_page_keeps_the_host_clip_and_fixed_siblings_in_viewport_space() {
     use crate::properties::input_capture::InputPublisher;
 
