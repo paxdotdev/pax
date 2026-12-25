@@ -2024,11 +2024,15 @@ fn assign_occlusion(
             ctx.invalidate_scene_geometry(node.id.to_u32());
         }
         if layer == Layer::Canvas {
-            if old.render_layer_id != new.render_layer_id {
+            let moves_layer = old.render_layer_id != new.render_layer_id;
+            if moves_layer {
                 ctx.enqueue_canvas_node_removal(old.render_layer_id, node.id.to_u32());
             }
-            if retain_geometry {
-                // The backend still needs this drawing on its new surface.
+            // A new surface needs fresh placement and coverage. The node's
+            // local shape is still valid unless its content or size changed.
+            if retain_geometry
+                || (moves_layer && borrow!(node.instance_node).canvas_geometry_is_local())
+            {
                 ctx.mark_canvas_placement_dirty(node);
             } else {
                 ctx.mark_canvas_node_dirty(node.id);

@@ -637,7 +637,7 @@ pub trait InstanceNode {
         self.base().flags().layer == Layer::Canvas
     }
 
-    /// Whether paint geometry can be retained across world-placement changes.
+    /// Whether local paint geometry can survive movement or a change of canvas layer.
     ///
     /// Opting in promises that `prepare_canvas_geometry` depends only on local
     /// dimensions and primitive content, and that every content change calls
@@ -653,7 +653,7 @@ pub trait InstanceNode {
     /// The default is conservatively unbounded. Bounded primitives return their
     /// actual local coverage for drawing and replay selection. This must be a
     /// side-effect-free read of settled properties. Surface replay reuses it;
-    /// `canvas_geometry_is_local` additionally permits reuse across world motion.
+    /// `canvas_geometry_is_local` also permits reuse across motion and layer changes.
     /// Content changes must invalidate it with `RuntimeContext::mark_canvas_node_dirty`.
     fn prepare_canvas_geometry(
         &self,

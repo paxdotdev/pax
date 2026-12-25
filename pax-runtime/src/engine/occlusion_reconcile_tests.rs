@@ -665,6 +665,66 @@ fn retained_host_motion_and_subsequent_clip_edits_match_full_rebuild() {
 }
 
 #[test]
+fn moving_to_a_scroller_layer_reuses_only_clean_local_paint() {
+    let (ctx, root) = mount(vec![
+        probe(Kind::Group, vec![]),
+        retained_probe(Kind::Canvas, vec![]),
+        retained_probe(Kind::Canvas, vec![]),
+        retained_probe(Kind::Canvas, vec![]),
+        probe(Kind::Canvas, vec![]),
+    ]);
+    let nodes = root.children.get()[0].children.get();
+    let (owner, leaves) = nodes.split_first().unwrap();
+    owner
+        .get_common_properties()
+        .borrow()
+        .x
+        .set(Some(Size::Pixels(15.into())));
+    let old = leaves[0].occlusion.get().render_layer_id;
+    let next = old + 1;
+    ctx.dirty_canvases.borrow_mut().resize(next + 1, false);
+    let geometry = || {
+        leaves
+            .iter()
+            .map(|node| ctx.canvas_geometry_for_node(node))
+            .collect::<Vec<_>>()
+    };
+    let before = geometry();
+    clear(&ctx);
+    ctx.take_canvas_node_removals();
+    ctx.mark_canvas_node_dirty(leaves[1].id);
+    leaves[2]
+        .get_common_properties()
+        .borrow()
+        .width
+        .set(Some(Size::Pixels(57.into())));
+    ctx.register_layer_scroller_owner(next, owner.id);
+    for node in leaves {
+        let mut order = node.occlusion.get();
+        assert_eq!(order.render_layer_id, old);
+        order.render_layer_id = next;
+        assign_occlusion(node, order, Layer::Canvas, &ctx, CanvasAssignment::Ordinary);
+    }
+
+    let after = geometry();
+    assert!(ctx.is_canvas_dirty(&old) && ctx.is_canvas_dirty(&next));
+    let removals = ctx.take_canvas_node_removals();
+    for (i, node) in leaves.iter().enumerate() {
+        assert!(removals.contains(&(old, node.id.to_u32())));
+        assert!(ctx.is_canvas_node_dirty(&node.id));
+        assert_eq!(node.canvas_owner.get(), Some(owner.id.to_u32()));
+        assert_eq!(after[i].layer, next);
+        assert_ne!(before[i].surface_transform, after[i].surface_transform);
+    }
+    let reused = |i: usize| after[i].local_paint_revision == before[i].local_paint_revision;
+    assert!(reused(0), "clean local shape");
+    assert!(!reused(1), "pending content change");
+    assert_eq!(after[2].bounds.0, 57.);
+    assert!(!reused(2), "resized shape");
+    assert!(!reused(3), "world-dependent hook");
+}
+
+#[test]
 fn surface_motion_reuses_opted_in_local_paint_but_not_custom_world_hooks() {
     use std::cell::Cell;
     struct PaintProbe {

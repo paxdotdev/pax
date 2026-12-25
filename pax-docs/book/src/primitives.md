@@ -242,8 +242,9 @@ fn canvas_geometry_is_local(&self) -> bool { true }
 
 This promises that `prepare_canvas_geometry` depends only on local dimensions
 and content. Call `RuntimeContext::mark_canvas_node_dirty` for every content
-change; the runtime tracks dimensions. Each occurrence can then reuse its
-geometry across world-only movement.
+change. Pax tracks dimensions. Each occurrence can then reuse its local
+geometry when it moves or switches canvas layers. Pax still computes the
+placement and coverage for the new layer and redraws the primitive there.
 
 For paint invalidation, standard affine primitives observe
 `ExpandedNode::canvas_transform_and_bounds`. Use those surface-local coordinates
