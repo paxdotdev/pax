@@ -43,7 +43,7 @@ impl <%= engine_import_path %>::api::CoercionRules for <%= pascal_identifier %> 
                                     <% if vd.variant_fields.len() > 0 { %>
                                     (
                                         <% for spd in &vd.variant_fields { %>
-                                            <<%=spd.root_scoped_resolvable_type%> as <%= engine_import_path %>::api::CoercionRules>::try_coerce(values.next().unwrap().clone())?,
+                                            <<%=spd.root_scoped_resolvable_type%> as <%= engine_import_path %>::api::CoercionRules>::try_coerce(values.next().unwrap())?,
                                         <% } %>
                                     )
                                     <% } %>
@@ -57,14 +57,12 @@ impl <%= engine_import_path %>::api::CoercionRules for <%= pascal_identifier %> 
                 }
             <% } else if let InternalDefinitions::Struct(static_property_definitions) = &internal_definitions { %>
                 match value {
-                    <%= engine_import_path %>::PaxValue::Object(map) => {
-                        let mut map = map;
+                    <%= engine_import_path %>::PaxValue::Object(mut map) => {
                         let mut ret = Self::default();
+                        // Each field is read once. Leave keys in order so the first duplicate wins.
                         <% for spd in static_property_definitions { %>
-                            // check if the map contains the field
-                            if let Some(value) = map.iter().find_map(|(n, v)| (n == "<%= spd.field_name %>").then_some(v)) {
-                                let value = <<%=spd.root_scoped_resolvable_type%> as <%= engine_import_path %>::api::CoercionRules>::try_coerce(value.clone())?;
-                                // if property wrapped set it to Property::new(value)
+                            if let Some((_, value)) = map.iter_mut().find(|(name, _)| name == "<%= spd.field_name %>") {
+                                let value = <<%=spd.root_scoped_resolvable_type%> as <%= engine_import_path %>::api::CoercionRules>::try_coerce(::std::mem::take(value))?;
                                 <% if spd.is_property_wrapped { %>
                                     ret.<%= spd.field_name %> = <%= engine_import_path %>::api::PropertyBinding::from_value(value);
                                 <% } else { %>

@@ -51,6 +51,7 @@ pub enum Choice {
     #[default]
     Empty,
     Panel(Panel),
+    Label(String),
 }
 
 #[pax]
@@ -151,6 +152,61 @@ fn generated_sparse_object_defaults_remain_unchanged() {
     .unwrap();
     assert_eq!(value.points, vec![4.0]);
     assert_eq!(value.color, Piece::default().color);
+}
+
+#[test]
+fn generated_conversions_move_owned_strings() {
+    let name = String::from("paper");
+    let original = name.as_ptr();
+    let record = PartiallyRepresented::try_coerce(PaxValue::Object(vec![
+        ("name".into(), PaxValue::String(name)),
+        ("name".into(), PaxValue::String("second".into())),
+    ]))
+    .unwrap();
+    assert_eq!(record.name, "paper");
+    assert_eq!(record.name.as_ptr(), original);
+
+    let label = String::from("fish");
+    let original = label.as_ptr();
+    let Choice::Label(label) = Choice::try_coerce(PaxValue::Enum(Box::new((
+        "Choice".into(),
+        "Label".into(),
+        vec![PaxValue::String(label)],
+    ))))
+    .unwrap() else {
+        panic!("expected a label");
+    };
+    assert_eq!(label, "fish");
+    assert_eq!(label.as_ptr(), original);
+}
+
+#[test]
+fn generated_nested_fields_use_the_first_match_and_keep_error_context() {
+    let panel = |child| {
+        Panel::try_coerce(PaxValue::Object(vec![(
+            "pieces".into(),
+            PaxValue::Vec(vec![PaxValue::Object(vec![]), child]),
+        )]))
+    };
+    let points = || vec![1.0_f64, 2.0].to_pax_value();
+    let value = panel(PaxValue::Object(vec![
+        ("color".into(), Color::RED.to_pax_value()),
+        ("unknown".into(), PaxValue::Bool(true)),
+        ("points".into(), points()),
+        ("points".into(), PaxValue::Bool(false)),
+    ]))
+    .unwrap();
+    assert_eq!(value.pieces[0].points, Piece::default().points);
+    assert_eq!(value.pieces[1].points, vec![1.0, 2.0]);
+    assert_eq!(value.pieces[1].color, Color::RED);
+
+    let error = panel(PaxValue::Object(vec![
+        ("points".into(), PaxValue::Bool(false)),
+        ("points".into(), points()),
+    ]))
+    .err()
+    .unwrap();
+    assert!(error.contains("entry [1]"), "{error}");
 }
 
 #[test]
