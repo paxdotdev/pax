@@ -450,6 +450,13 @@ mounted tree. Their clocks start locally at the transition, and playback
 is finite. Newly entering content can animate while old content is still
 finishing its exit.
 
+For [Deferred](components-composition.md#preparing-a-subtree-with-deferred)
+content, `@in` starts at first display. Time spent preparing the subtree
+does not advance the entrance. Removing unseen content skips `@out`. An
+already visible shell can still play its exit while its pending body is
+canceled. [Ordinary routes](routing.md#preparing-a-destination) start the
+outgoing and incoming transitions together once the destination is ready.
+
 For a reusable note surface, declare this component in `src/note_card.rs`,
 then add `pub mod note_card;` and `use note_card::NoteCard;` to `src/lib.rs`:
 

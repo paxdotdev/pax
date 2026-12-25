@@ -370,6 +370,25 @@ test('iOS prepares a translated shelf at its current position between presentati
     assert.equal(reads, 3);
 });
 
+test('an autosized scroller prepares its first larger tile without resizing the displayed host', () => {
+    const {pool} = harness(false);
+    const state = {viewportWidth: 860, viewportHeight: 518, contentWidth: 860, contentHeight: 186,
+        lastMeasuredPresentationScrollX: 0, lastMeasuredPresentationScrollY: 6};
+    const rect = {left: 0, top: 0, right: 860, bottom: 518};
+    Object.assign(pool, {
+        scrollerHosts: new Map([[4, {leaf: {getBoundingClientRect: () => rect}}]]),
+        scrollerMeasurementStates: new Map([[4, state]]),
+        getParentScrollerId: () => undefined,
+        getIntermediateScrollerClip: () => undefined,
+        preparationViewport: () => ({bounds: rect}),
+        presentation: {incomingContentSize: id => id === 4 ? {height: 346} : undefined},
+    });
+    const {rows, geometry} = pool.observeSurfaceHosts('viewport');
+    assert.deepEqual(Array.from(rows.slice(9, 15)), [860, 346, 0, 0, 0, 6]);
+    assert.match(geometry[0], /:860:346/);
+    assert.equal(state.contentHeight, 186);
+});
+
 test('iOS keeps a nested shelf and its descendant in one preparation snapshot', () => {
     const {pool} = harness(true);
     const specs = [[0, undefined, 0, 400], [1, 0, 250, 100], [2, 1, 260, 70]];

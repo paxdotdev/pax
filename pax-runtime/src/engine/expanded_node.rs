@@ -286,6 +286,13 @@ pub(crate) struct FilteredRenderStats {
     pub skipped_subtrees: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UnmountMode {
+    Immediate,
+    PreserveRecovery,
+    RetireBindings,
+}
+
 /// This runtime owner stays on the UI thread. Transfer properties or delivery
 /// handles to workers instead.
 ///
@@ -481,6 +488,14 @@ pub struct ExpandedNode {
     /// trigger mount/dismount updates
     pub attached: Cell<u32>,
     pub(crate) admission_parked: Cell<bool>,
+    // Shared by the pending root and its descendants, including projected nodes
+    // and overlays whose presentation ancestry differs from their lifetime.
+    pub(crate) preparing: Cell<Option<u64>>,
+    pub(crate) deferred_route: Cell<bool>,
+    retirement_pending: Cell<bool>,
+    // The authored mount handler runs before the primitive creates its peer.
+    // It may synchronously remove this node before handle_mount is reached.
+    instance_started: Cell<bool>,
     pub(crate) mount_epoch: Cell<u64>,
 
     /// Logical render-layer assignment plus z-order for the current render tree pass.
@@ -1200,9 +1215,14 @@ impl ExpandedNode {
         handler_key: &str,
         context: &Rc<RuntimeContext>,
     ) {
-        if let Some(registry) = borrow!(self.instance_node).base().get_handler_registry() {
+        let registry = borrow!(self.instance_node).base().get_handler_registry();
+        if let Some(registry) = registry {
             if let Some(handlers) = borrow!(registry).handlers.get(handler_key) {
+                let epoch = self.reference_epoch.get();
                 for handler in handlers {
+                    if self.reference_epoch.get() != epoch {
+                        break;
+                    }
                     let phase = match handler_key {
                         "tick" => Some("tick"),
                         "pre_render" => Some("pre_render"),
@@ -1218,11 +1238,15 @@ impl ExpandedNode {
                     let body_started = started.map(|_| web_time::Instant::now());
                     // Final unmount marks ancestors detached before invoking
                     // children; their state and binding scopes are still live here.
-                    (handler.function)(
-                        Rc::clone(&*borrow!(owner.properties)),
-                        &target_context,
-                        None,
-                    );
+                    // A handler can resolve a new parent selection, disposing
+                    // this very mount. Hold the data, not its slot in the node.
+                    let properties = Rc::clone(&borrow!(owner.properties));
+                    let invoke = || (handler.function)(properties, &target_context, None);
+                    if self.is_preparing() {
+                        context.deferred.run_callback(context, self, invoke);
+                    } else {
+                        invoke();
+                    }
                     let body_finished = started.map(|_| web_time::Instant::now());
                     drop(_scope);
                     drop(owner);
@@ -1451,6 +1475,10 @@ impl ExpandedNode {
             instance_node: RefCell::new(Rc::clone(&template)),
             attached: Cell::new(0),
             admission_parked: Cell::new(false),
+            preparing: Cell::new(None),
+            deferred_route: Cell::new(false),
+            retirement_pending: Cell::new(false),
+            instance_started: Cell::new(false),
             mount_epoch: Cell::new(0),
             properties: RefCell::new(properties),
             common_properties: RefCell::new(common_properties),
@@ -1676,6 +1704,7 @@ impl ExpandedNode {
     ) {
         let _graph = context.property_graph.enter();
         let _scope = self.property_binding_scope.borrow().enter();
+        let restart = context.preparation_for(self);
         Rc::clone(self).recurse_unmount(context);
         self.replace_instance_for_settings(template, context);
         self.prepare_remount(context);
@@ -1684,6 +1713,10 @@ impl ExpandedNode {
         self.bind_to_parent_bounds(context);
         self.mark_non_reactive_update_subtree_dirty();
         context.mark_occlusion_dirty_for_node(self.id.to_u32());
+        if let Some(restart) = restart {
+            restart.schedule(self, context);
+            return;
+        }
         Rc::clone(self).recurse_mount(context);
         context.rebind_root_camera(self);
         context.drain_node_effects();
@@ -1691,6 +1724,8 @@ impl ExpandedNode {
     }
 
     fn prepare_remount(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
+        // A projected node may be reused before its previous graph has drained.
+        self.finish_retirement(self.mount_epoch.get());
         let template = Rc::clone(&*borrow!(self.instance_node));
         let new_expanded_node = Self::new(
             template.clone(),
@@ -1809,7 +1844,9 @@ impl ExpandedNode {
     /// only mounted attachments, without forcing reactive structural expansion.
     pub fn presentation_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
         let mut children = context.flight_children(self, self.logical_children(context));
-        children.retain(|child| !child.admission_parked.get());
+        children.retain(|child| {
+            !child.admission_parked.get() && !child.is_preparing() && !context.interrupted(child)
+        });
         children
     }
 
@@ -1825,7 +1862,7 @@ impl ExpandedNode {
             Self::mounted_presentation_children,
         );
         let mut children = context.flight_children(self, children);
-        children.retain(|child| !child.admission_parked.get());
+        children.retain(|child| !child.admission_parked.get() && !child.is_preparing());
         children
     }
 
@@ -1844,7 +1881,14 @@ impl ExpandedNode {
         } else {
             self.children.get()
         };
-        context.placed_children(self, children)
+        let mut children = context.placed_children(self, children);
+        // A pending route has neither an intrinsic nor an explicit layout
+        // reservation in the current outlet. Its own descendants still get
+        // top-down bounds. An authored Deferred may reserve explicit axes.
+        if !self.is_preparing() && context.has_deferred_mounts() {
+            children.retain(|child| !child.is_pending_route(context));
+        }
+        children
     }
 
     pub(crate) fn rescue_exiting_child_matching(
@@ -1891,7 +1935,7 @@ impl ExpandedNode {
         // discovery when the order of possible imports changes, including
         // keyed reorders. Leave pending child selection to its evaluator.
         if self.import_children.borrow().is_some()
-            && context.startup.borrow().is_active()
+            && (context.startup.borrow().is_active() || context.has_deferred_mounts())
             && Self::import_branches(&mounted)
                 .map(Rc::as_ptr)
                 .ne(Self::import_branches(&combined).map(Rc::as_ptr))
@@ -2012,7 +2056,9 @@ impl ExpandedNode {
     ) -> bool {
         // After the first viewport is staged, later mounts also need their
         // initial @in pose. The held presentation clock prevents advancement.
-        if context.presentation_held.get() && !context.presentation_entry_prepared.get() {
+        if self.is_preparing()
+            || (context.presentation_held.get() && !context.presentation_entry_prepared.get())
+        {
             return false;
         }
         let instance_node = borrow!(self.instance_node);
@@ -2085,8 +2131,13 @@ impl ExpandedNode {
             .set(self.transition_generation.get().wrapping_add(1));
         self.activate_transition_clock(context);
         self.transition_phase.set(phase);
-        *self.transition_selector_classes.borrow_mut() =
-            Some(self.selector_metadata.borrow().classes.get());
+        let classes = self.selector_metadata.borrow().classes.get();
+        if is_takeover && self.transition_selector_classes.borrow().as_ref() == Some(&classes) {
+            // The bound tracks already observe phase and generation. Rebuilding
+            // them here loses their last sampled value before a reversal.
+            return;
+        }
+        *self.transition_selector_classes.borrow_mut() = Some(classes);
         self.reset_removed_runtime_properties.set(true);
         self.reapply_runtime_settings(context);
     }
@@ -2237,9 +2288,24 @@ impl ExpandedNode {
         self: &Rc<Self>,
         context: &Rc<RuntimeContext>,
     ) -> bool {
+        let mode = self.exit_mode(context);
+        let _batch = (mode == UnmountMode::RetireBindings).then(|| context.batch_mask_removals());
+        self.start_branch_exit(context, mode)
+    }
+
+    fn start_branch_exit(self: &Rc<Self>, context: &Rc<RuntimeContext>, mode: UnmountMode) -> bool {
+        if self.is_preparing() || self.attached.get() == 0 {
+            return false;
+        }
         let mut started = self.start_self_exit_transition(context);
         for child in borrow!(self.mounted_children).iter() {
-            started |= child.start_exit_transition_tree(context);
+            if child.is_preparing() {
+                // Cancel unseen work now. A large offscreen prefix can cost as
+                // much to dispose as the visible part of the departing page.
+                context.interrupt_preparation(child, mode);
+                continue;
+            }
+            started |= child.start_branch_exit(context, mode);
         }
         started
     }
@@ -2248,6 +2314,9 @@ impl ExpandedNode {
         self: &Rc<Self>,
         context: &Rc<RuntimeContext>,
     ) -> bool {
+        if self.is_preparing() || self.attached.get() == 0 {
+            return false;
+        }
         let was_exiting = self.transition_phase.get() == TRANSITION_PHASE_EXIT;
         let started_here = self.start_self_enter_transition_for_source(context, None);
         if was_exiting && !started_here {
@@ -2262,6 +2331,15 @@ impl ExpandedNode {
         context.outside_clicks.borrow_mut().register(self);
         let mut started = started_here;
         for child in borrow!(self.mounted_children).iter() {
+            if child.attached.get() == 0 {
+                if let Some(restart) = context.take_interrupted(child) {
+                    if child.stores.is_closed() {
+                        child.prepare_remount(context);
+                    }
+                    restart.schedule(child, context);
+                    continue;
+                }
+            }
             started |= child.start_enter_transition_tree(context);
         }
         if started_here {
@@ -2490,7 +2568,7 @@ impl ExpandedNode {
                 continue;
             }
             if child.exit_transition_tree_complete(context) {
-                child.recurse_unmount(context);
+                child.release_exited_branch(context);
             } else {
                 borrow_mut!(self.exiting_child_generations)
                     .insert(child.id, child.exit_retention_generation.get());
@@ -2588,6 +2666,8 @@ impl ExpandedNode {
                 child.mark_canvas_subtree_dirty_for_reparent(context, false);
             }
         }
+        let initial_list =
+            self.attached.get() != 0 && context.startup.borrow_mut().take_initial_list(self);
         // Reconciliation still evaluates item data and parent context before
         // this fast path. Exiting children remain managed by their cleanup lane.
         if Self::same_children(&borrow!(self.active_children), &new_children)
@@ -2603,6 +2683,7 @@ impl ExpandedNode {
         }
         let mut newly_mounted_children = Vec::new();
         if self.attached.get() > 0 {
+            let epoch = self.mount_epoch.get();
             let old_active_children = borrow!(self.active_children).clone();
             for child in old_active_children.iter() {
                 if Self::has_child(&new_children, child) {
@@ -2614,7 +2695,7 @@ impl ExpandedNode {
                 }
                 if child.transition_phase.get() == TRANSITION_PHASE_EXIT {
                     if child.exit_transition_tree_complete(context) {
-                        Rc::clone(child).recurse_unmount(context);
+                        Rc::clone(child).release_exited_branch(context);
                     } else {
                         self.retain_exiting_child(Rc::clone(child), context);
                     }
@@ -2623,11 +2704,14 @@ impl ExpandedNode {
                 if child.start_exit_transition_tree(context) {
                     self.retain_exiting_child(Rc::clone(child), context);
                 } else {
-                    Rc::clone(child).recurse_unmount(context);
+                    Rc::clone(child).release_exited_branch(context);
                 }
             }
             context.visible_groups.borrow_mut().branch_changed(self, &new_children);
             for child in new_children.iter() {
+                if self.attached.get() == 0 || self.mount_epoch.get() != epoch {
+                    break;
+                }
                 if context.is_detached(child.id) {
                     continue;
                 }
@@ -2635,13 +2719,31 @@ impl ExpandedNode {
                     if child.attached.get() > 0 && !context.is_transferred(child.id) {
                         child.start_enter_transition_tree(context);
                     } else if child.attached.get() == 0 {
-                        if !context.defer_initial_mount(self, child) {
+                        if !context.defer_initial_mount(self, child, initial_list)
+                            && !context.defer_live_mount(self, child)
+                        {
                             context.visible_groups.borrow_mut().immediate(self, child);
                             Rc::clone(child).recurse_mount(context);
                             newly_mounted_children.push(Rc::clone(child));
                         }
                     }
                 }
+            }
+            // Setup can resolve an outer conditional and unmount this owner.
+            // Its cleanup walked the previous list. Balance the unpublished
+            // prefix here without overwriting a new lifetime or a slot transfer.
+            if self.attached.get() == 0 || self.mount_epoch.get() != epoch {
+                for child in new_children {
+                    let ours = child
+                        .authored_attachment
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|a| a.parent.as_ptr() == Rc::as_ptr(self));
+                    if ours && !self.accepts_pending_child(&child) {
+                        child.recurse_unmount(context);
+                    }
+                }
+                return self.current_attached_children();
             }
         }
         *borrow_mut!(self.active_children) = new_children;
@@ -2766,7 +2868,7 @@ impl ExpandedNode {
         true
     }
 
-    fn bind_overlay_root(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
+    pub(super) fn bind_overlay_root(self: &Rc<Self>, context: &Rc<RuntimeContext>) {
         *self.render_parent.borrow_mut() = Weak::new();
         self.parent_frame.replace_with_literal(None, None);
         self.liquid_glass_scope.replace_with_literal(None, None);
@@ -3548,6 +3650,7 @@ impl ExpandedNode {
                 let common = borrow!(common);
                 (
                     children.is_empty(),
+                    node.holds_layout_extent(),
                     [
                         common.width.untyped().get_id(),
                         common.height.untyped().get_id(),
@@ -3580,7 +3683,9 @@ impl ExpandedNode {
                     .set(node.layout_hull_listener_evaluations.get() + 1);
                 let children = node.logical_children(&context);
                 if node.child_structure_changed(&previous, &children) {
-                    let measured = if borrow!(node.instance_node).layout_measurement_uses_bounds() {
+                    let measured = if borrow!(node.instance_node).layout_measurement_uses_bounds()
+                        || node.holds_layout_extent()
+                    {
                         &[][..]
                     } else {
                         &children
@@ -3626,15 +3731,16 @@ impl ExpandedNode {
     // A flow container measures itself. Its provisional cells depend on
     // available space and cannot contribute intrinsic content extents.
     fn layout_hull_children(&self, context: &RuntimeContext) -> Vec<Rc<Self>> {
-        if borrow!(self.instance_node).layout_measurement_uses_bounds() {
+        if borrow!(self.instance_node).layout_measurement_uses_bounds()
+            || self.holds_layout_extent()
+        {
             Vec::new()
         } else {
             self.logical_children(context)
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn refresh_layout_hull_for_test(self: &Rc<Self>, context: &RuntimeContext) {
+    pub(crate) fn refresh_layout_hull(self: &Rc<Self>, context: &RuntimeContext) {
         let children = self.layout_hull_children(context);
         let own_only =
             children.is_empty() || borrow!(self.instance_node).is_layout_measurement_boundary();
@@ -3666,7 +3772,8 @@ impl ExpandedNode {
             <(f64, f64)>::eq,
             &bounds_name,
         );
-        let measured_size = (!has_children).then(|| self.measured_size.clone());
+        let measured_size =
+            (!has_children && !self.holds_layout_extent()).then(|| self.measured_size.clone());
         let mut own_deps = vec![
             bounds.untyped(),
             width.untyped(),
@@ -3825,6 +3932,50 @@ impl ExpandedNode {
         liquid_glass_scope: &LocalProperty<Option<NativeLiquidGlassScope>>,
         is_mount: bool,
     ) -> Vec<Rc<ExpandedNode>> {
+        let mut templates = templates.into_iter();
+        if is_mount && self.can_slice_expansion() {
+            let mut list = templates.by_ref().collect::<Vec<_>>();
+            if list.len() > 1 {
+                let mut prefix = Vec::with_capacity(list.len());
+                let mut pending = list.into_iter();
+                let frame = parent_frame.clone();
+                let glass = liquid_glass_scope.clone();
+                context.queue_expansion(self, move |owner, ctx| {
+                    if let Some(pair) = pending.next() {
+                        let child = owner
+                            .create_children_detached(
+                                std::iter::once(pair),
+                                ctx,
+                                &Rc::downgrade(owner),
+                            )
+                            .pop()
+                            .unwrap();
+                        if !child.instance_node.borrow().is_overlay() {
+                            child.ensure_parent_bindings(owner, ctx, &frame, &glass);
+                        }
+                        prefix.push(child);
+                        return false;
+                    }
+                    let children = owner.attach_children_with_liquid_glass_scope(
+                        std::mem::take(&mut prefix),
+                        ctx,
+                        &frame,
+                        &glass,
+                    );
+                    owner.children.set(children);
+                    true
+                });
+                return Vec::new();
+            }
+            let children =
+                self.create_children_detached(list.drain(..), context, &Rc::downgrade(self));
+            return self.attach_children_with_liquid_glass_scope(
+                children,
+                context,
+                parent_frame,
+                liquid_glass_scope,
+            );
+        }
         let new_children = self.create_children_detached(templates, context, &Rc::downgrade(&self));
         let res = if is_mount {
             self.attach_children_with_liquid_glass_scope(
@@ -3988,12 +4139,35 @@ impl ExpandedNode {
         self.property_binding_scope.borrow().resume();
         let _scope = self.property_binding_scope.borrow().enter();
         if self.attached.get() == 0 {
+            let reference_epoch = self.reference_epoch.get();
+            let owner = self
+                .authored_attachment
+                .borrow()
+                .as_ref()
+                .and_then(|a| a.parent.upgrade())
+                .map(|parent| (parent.mount_epoch.get(), parent));
+            // A binding read can resolve an enclosing conditional. A queued
+            // child loses its reference epoch on removal. An inline child is
+            // still outside the owner's list, so check its owner as well.
+            let cancelled = || {
+                if self.reference_epoch.get() == reference_epoch
+                    && owner.as_ref().is_none_or(|(epoch, p)| {
+                        p.attached.get() != 0 && p.mount_epoch.get() == *epoch
+                    })
+                {
+                    return false;
+                }
+                if self.attached.get() == 0 {
+                    self.dispose_bindings();
+                }
+                true
+            };
             // Only now is a missing render parent a viewport root. Projected
             // children can be constructed well before their attachment is known.
             #[cfg(feature = "3d")]
             self.bind_motion_listener(context);
             let settings_phase = context.startup_phase("mount.imported_settings");
-            if context.startup.borrow().is_active() {
+            if context.startup.borrow().is_active() || self.is_preparing() {
                 // A projected child can have been constructed before its owner's
                 // ImportSettings subtree was prepared. Refresh that dependency
                 // before creating mount-time subscriptions or running user code.
@@ -4012,6 +4186,9 @@ impl ExpandedNode {
                     } else {
                         owner.sync_imported_settings(context);
                     }
+                    if cancelled() {
+                        return;
+                    }
                     self.rebind_imported_settings(context);
                 }
                 // Deferred bindings may have changed for several frames. Until
@@ -4021,6 +4198,9 @@ impl ExpandedNode {
                 }
             }
             drop(settings_phase);
+            if cancelled() {
+                return;
+            }
             let prepare_phase = context.startup_phase("mount.prepare_properties");
             self.stores.mount(self.template_parent.upgrade().as_deref());
             // All bindings are installed before mount. Prepare values so shared
@@ -4029,6 +4209,9 @@ impl ExpandedNode {
             let scope: Vec<_> = borrow!(self.properties_scope).values().cloned().collect();
             for property in scope {
                 property.prepare();
+                if cancelled() {
+                    return;
+                }
             }
             drop(prepare_phase);
             let projected_phase = context.startup_phase("mount.projected_children");
@@ -4046,27 +4229,40 @@ impl ExpandedNode {
                 self.compute_flattened_projected_children();
             }
             drop(projected_phase);
+            if cancelled() {
+                return;
+            }
             let lifecycle_phase = context.startup_phase("mount.lifecycle");
-            self.mount_epoch.set(self.mount_epoch.get().wrapping_add(1));
+            let epoch = self.mount_epoch.get().wrapping_add(1);
+            self.mount_epoch.set(epoch);
             self.attached.set(self.attached.get() + 1);
             self.subtree_requires_non_reactive_update.set(true);
-            if self.instance_node.borrow().is_overlay() {
+            context.deferred.stage(self);
+            if !self.is_preparing() && self.instance_node.borrow().is_overlay() {
                 context.set_overlay_membership(self, true);
             }
             self.start_self_enter_transition(context);
             context.add_to_cache(&self);
             self.run_lifecycle_handlers_for_key("mount", context);
             drop(lifecycle_phase);
+            let still_mounted = || self.attached.get() > 0 && self.mount_epoch.get() == epoch;
+            if !still_mounted() {
+                return;
+            }
             let instance_phase = context.startup_phase("mount.instance");
             // Native source leaves have no GPU coverage. Keep their properties
             // available to component logic, but create no native surfaces or
             // native update subscriptions.
             if !self.suppresses_native_presentation() {
+                self.instance_started.set(true);
                 borrow!(self.instance_node)
                     .clone()
                     .handle_mount(&self, context);
             }
             drop(instance_phase);
+            if !still_mounted() {
+                return;
+            }
             context.register_expanded_node_effect_property_named(
                 self,
                 &self.changed_listener,
@@ -4099,14 +4295,48 @@ impl ExpandedNode {
     }
 
     pub fn recurse_unmount(self: Rc<Self>, context: &Rc<RuntimeContext>) {
-        self.unmount_internal(context, false);
+        // Mask sources and settings providers leave through their owner's
+        // handle_unmount. Share that owner's retirement policy, without
+        // changing unrelated removals an application callback may trigger.
+        let mode = if self
+            .render_parent_node()
+            .is_some_and(|parent| parent.retirement_pending.get())
+        {
+            UnmountMode::RetireBindings
+        } else {
+            UnmountMode::Immediate
+        };
+        self.unmount_internal(context, mode);
+    }
+
+    fn exit_mode(&self, context: &RuntimeContext) -> UnmountMode {
+        if self.deferred_route.get() && context.deferred.live.get() {
+            UnmountMode::RetireBindings
+        } else {
+            UnmountMode::Immediate
+        }
+    }
+
+    fn release_exited_branch(self: Rc<Self>, context: &Rc<RuntimeContext>) {
+        let mode = self.exit_mode(context);
+        let _batch = (mode == UnmountMode::RetireBindings).then(|| context.batch_mask_removals());
+        self.unmount_internal(context, mode);
     }
 
     pub(crate) fn unmount_for_recovery(self: Rc<Self>, context: &Rc<RuntimeContext>) {
-        self.unmount_internal(context, true);
+        self.unmount_internal(context, UnmountMode::PreserveRecovery);
     }
 
-    fn unmount_internal(self: Rc<Self>, context: &Rc<RuntimeContext>, preserve_recovery: bool) {
+    pub(super) fn unmount_internal(
+        self: Rc<Self>,
+        context: &Rc<RuntimeContext>,
+        mode: UnmountMode,
+    ) {
+        if context.deferred.removing_callback_owner(&self, mode) {
+            return;
+        }
+        let preserve_recovery = mode == UnmountMode::PreserveRecovery;
+        context.cancel_deferred_node(&self);
         context
             .visible_groups
             .borrow_mut()
@@ -4118,6 +4348,11 @@ impl ExpandedNode {
                     .set(self.reference_epoch.get().wrapping_add(1));
                 context.remove_presentation(&self, false);
                 self.authored_attachment.borrow_mut().take();
+            }
+            if mode == UnmountMode::RetireBindings && !self.retirement_pending.get() {
+                // A detached provider never ran mount. Release its last strong
+                // reference on the queue without inventing lifecycle hooks.
+                context.deferred.retire(&self);
             }
             return;
         }
@@ -4134,6 +4369,8 @@ impl ExpandedNode {
             }
             context.overlay_branch_unmounting(self.id);
             self.attached.set(self.attached.get() - 1);
+            self.retirement_pending
+                .set(mode == UnmountMode::RetireBindings);
             if self.move_origin.get().is_some() {
                 self.move_progress.cancel_transitions();
                 self.move_origin.set(None);
@@ -4144,13 +4381,19 @@ impl ExpandedNode {
             }
             context.remove_presentation(&self, preserve_recovery);
             context.remove_from_cache(&self);
+            let child_mode = if preserve_recovery {
+                UnmountMode::Immediate
+            } else {
+                mode
+            };
             for child in borrow!(self.mounted_children).iter() {
-                Rc::clone(child).recurse_unmount(context);
+                Rc::clone(child).unmount_internal(context, child_mode);
             }
-            if !self.suppresses_native_presentation() {
+            if self.instance_started.replace(false) {
                 borrow!(self.instance_node).handle_unmount(&self, context);
             }
             self.run_lifecycle_handlers_for_key("unmount", context);
+            context.deferred.discard_surface(self.id.to_u32());
 
             if !self.is_render_source()
                 && self.instance_node.borrow().base().flags().layer == Layer::Canvas
@@ -4162,109 +4405,130 @@ impl ExpandedNode {
                 context.set_canvas_dirty(self.occlusion.get().render_layer_id);
             }
 
-            // Needed because occlusion updates are only sent on diffs so we reset it when unmounting
-            self.occlusion.set(Default::default());
-            self.browser_content_layer_id.set(None);
-            self.changed_listener
-                .replace_with_literal(Default::default(), None);
-            self.selector_classes_listener
-                .replace_with_literal(Default::default(), None);
-            borrow_mut!(self.subscriptions).clear();
-            borrow_mut!(self.active_children).clear();
-            borrow_mut!(self.exiting_children).clear();
-            borrow_mut!(self.exiting_child_generations).clear();
-            borrow_mut!(self.mounted_children).clear();
-            borrow_mut!(self.settings_motion).clear();
-            borrow_mut!(self.import_settings_transition).take();
-            borrow_mut!(self.imported_settings_layers).clear();
-            borrow_mut!(self.imported_settings_signature).clear();
-            self.import_children.borrow_mut().take();
-            if let Some((observer, dependencies)) =
-                self.imported_settings_observer.borrow_mut().as_mut()
-            {
-                observer.replace_with_literal(Default::default(), None);
-                dependencies.clear();
+            if mode == UnmountMode::RetireBindings {
+                // The branch is absent from the scene, including native peers,
+                // input, async scopes and hook dispatch. No queued listener may
+                // read a removed repeat item while its graph awaits disposal.
+                self.property_binding_scope.borrow().suspend_effects();
+                self.subscriptions.borrow_mut().clear();
+                self.stores.close();
+                context.deferred.retire(&self);
+            } else {
+                self.dispose_bindings();
             }
-            self.invalidate_settings_source();
-            *borrow_mut!(self.resolved_property_columns) = Rc::default();
-            borrow_mut!(self.resolved_property_provenance).clear();
-            self.reset_removed_runtime_properties.set(false);
-            self.active_children_view.set(Vec::new());
-            self.exiting_children_view.set(Vec::new());
-            self.transition_phase.set(TRANSITION_PHASE_IDLE);
-            self.transition_takeover.set(false);
-            self.transition_selector_classes.borrow_mut().take();
-            self.deactivate_transition_clock();
-            self.enter_cleanup_active.set(false);
-            self.enter_cleanup_listener
-                .replace_with_literal((), Some("enter transition cleanup"));
-            self.exit_cleanup_active.set(false);
-            self.exit_cleanup_listener
-                .replace_with_literal(Default::default(), None);
-            self.stores.close();
-            // Final unmount releases component-owned state without evaluating
-            // bindings against potentially removed repeat items. Remount allocates
-            // fresh properties; externally shared handles remain their owner's.
-            self.children.replace_with_literal(Vec::new(), None);
-            self.children_listener
-                .replace_with_literal(Default::default(), None);
-            self.occlusion_listener
-                .replace_with_literal(Default::default(), None);
-            self.input_listener
-                .replace_with_literal(Default::default(), None);
-            self.subtree_layout_hull_listener
-                .replace_with_literal(Default::default(), None);
-            self.content_measurement_listener
-                .replace_with_literal(Default::default(), None);
-            self.content_measurement_rebind_listener
-                .replace_with_literal(Default::default(), None);
-            self.content_measurement_bound.set(false);
-            borrow_mut!(self.sidecar_children).clear();
-            borrow_mut!(self.expanded_projected_children).take();
-            self.clear_projected_membership_index();
-            self.expanded_and_flattened_projected_children
-                .set(Vec::new());
-            self.flattened_projected_children_count.set(0);
-            self.parent_binding_sources.borrow_mut().take();
-            self.transform_and_bounds
-                .replace_with_literal(Default::default(), None);
-            self.presentation_transform_and_bounds
-                .replace_with_literal(Default::default(), None);
-            #[cfg(feature = "3d")]
-            {
-                self.support_node
-                    .replace_with_literal(Default::default(), None);
-                self.presentation_geometry
-                    .replace_with_literal(Default::default(), None);
-                self.presentation_view
-                    .replace_with_literal(Default::default(), None);
-                self.own_camera_view
-                    .replace_with_literal(Default::default(), None);
-            }
-            self.scroll_state
-                .replace_with_literal(Default::default(), None);
-            self.local_clip_geometry
-                .replace_with_literal(Default::default(), None);
-            self.world_clip_geometry
-                .replace_with_literal(Default::default(), None);
-            self.local_occlusion_geometry
-                .replace_with_literal(Default::default(), None);
-            self.computed_opacity.replace_with_literal(1.0, None);
-            self.subtree_layout_hull
-                .replace_with_literal(Default::default(), None);
-            self.measured_size.set(None);
-            *borrow_mut!(self.common_properties) =
-                Rc::new(RefCell::new(CommonProperties::default()));
-            self.selector_metadata.borrow_mut().id = LocalProperty::default();
-            self.selector_metadata.borrow_mut().classes = LocalProperty::default();
-            borrow_mut!(self.properties_scope).clear();
-            *borrow_mut!(self.properties) =
-                Rc::new(RefCell::new(PaxAny::Builtin(PaxValue::default())));
-            self.property_binding_scope.borrow().close();
             if !preserve_recovery {
                 self.authored_attachment.borrow_mut().take();
             }
         }
+    }
+
+    pub(super) fn finish_retirement(self: &Rc<Self>, epoch: u64) {
+        if self.mount_epoch.get() == epoch && self.retirement_pending.replace(false) {
+            debug_assert_eq!(self.attached.get(), 0);
+            self.with_binding_scope(|| self.dispose_bindings());
+        }
+    }
+
+    fn dispose_bindings(self: &Rc<Self>) {
+        // Needed because occlusion updates are only sent on diffs so we reset it when unmounting
+        self.occlusion.set(Default::default());
+        self.browser_content_layer_id.set(None);
+        self.changed_listener
+            .replace_with_literal(Default::default(), None);
+        self.selector_classes_listener
+            .replace_with_literal(Default::default(), None);
+        borrow_mut!(self.subscriptions).clear();
+        borrow_mut!(self.active_children).clear();
+        borrow_mut!(self.exiting_children).clear();
+        borrow_mut!(self.exiting_child_generations).clear();
+        borrow_mut!(self.mounted_children).clear();
+        borrow_mut!(self.settings_motion).clear();
+        borrow_mut!(self.import_settings_transition).take();
+        borrow_mut!(self.imported_settings_layers).clear();
+        borrow_mut!(self.imported_settings_signature).clear();
+        self.import_children.borrow_mut().take();
+        if let Some((observer, dependencies)) =
+            self.imported_settings_observer.borrow_mut().as_mut()
+        {
+            observer.replace_with_literal(Default::default(), None);
+            dependencies.clear();
+        }
+        self.invalidate_settings_source();
+        *borrow_mut!(self.resolved_property_columns) = Rc::default();
+        borrow_mut!(self.resolved_property_provenance).clear();
+        self.reset_removed_runtime_properties.set(false);
+        self.active_children_view.set(Vec::new());
+        self.exiting_children_view.set(Vec::new());
+        self.transition_phase.set(TRANSITION_PHASE_IDLE);
+        self.transition_takeover.set(false);
+        self.transition_selector_classes.borrow_mut().take();
+        self.deactivate_transition_clock();
+        self.enter_cleanup_active.set(false);
+        self.enter_cleanup_listener
+            .replace_with_literal((), Some("enter transition cleanup"));
+        self.exit_cleanup_active.set(false);
+        self.exit_cleanup_listener
+            .replace_with_literal(Default::default(), None);
+        if !self.stores.is_closed() {
+            self.stores.close();
+        }
+        // Final unmount releases component-owned state without evaluating
+        // bindings against potentially removed repeat items. Remount allocates
+        // fresh properties; externally shared handles remain their owner's.
+        self.children.replace_with_literal(Vec::new(), None);
+        self.children_listener
+            .replace_with_literal(Default::default(), None);
+        self.occlusion_listener
+            .replace_with_literal(Default::default(), None);
+        self.input_listener
+            .replace_with_literal(Default::default(), None);
+        self.subtree_layout_hull_listener
+            .replace_with_literal(Default::default(), None);
+        self.content_measurement_listener
+            .replace_with_literal(Default::default(), None);
+        self.content_measurement_rebind_listener
+            .replace_with_literal(Default::default(), None);
+        self.content_measurement_bound.set(false);
+        borrow_mut!(self.sidecar_children).clear();
+        borrow_mut!(self.expanded_projected_children).take();
+        self.clear_projected_membership_index();
+        self.expanded_and_flattened_projected_children
+            .set(Vec::new());
+        self.flattened_projected_children_count.set(0);
+        self.parent_binding_sources.borrow_mut().take();
+        self.transform_and_bounds
+            .replace_with_literal(Default::default(), None);
+        self.presentation_transform_and_bounds
+            .replace_with_literal(Default::default(), None);
+        #[cfg(feature = "3d")]
+        {
+            self.support_node
+                .replace_with_literal(Default::default(), None);
+            self.presentation_geometry
+                .replace_with_literal(Default::default(), None);
+            self.presentation_view
+                .replace_with_literal(Default::default(), None);
+            self.own_camera_view
+                .replace_with_literal(Default::default(), None);
+        }
+        self.scroll_state
+            .replace_with_literal(Default::default(), None);
+        self.local_clip_geometry
+            .replace_with_literal(Default::default(), None);
+        self.world_clip_geometry
+            .replace_with_literal(Default::default(), None);
+        self.local_occlusion_geometry
+            .replace_with_literal(Default::default(), None);
+        self.computed_opacity.replace_with_literal(1.0, None);
+        self.subtree_layout_hull
+            .replace_with_literal(Default::default(), None);
+        self.measured_size.set(None);
+        *borrow_mut!(self.common_properties) = Rc::new(RefCell::new(CommonProperties::default()));
+        self.selector_metadata.borrow_mut().id = LocalProperty::default();
+        self.selector_metadata.borrow_mut().classes = LocalProperty::default();
+        borrow_mut!(self.properties_scope).clear();
+        *borrow_mut!(self.properties) = Rc::new(RefCell::new(PaxAny::Builtin(PaxValue::default())));
+        self.property_binding_scope.borrow().close();
     }
 
     pub fn is_import_settings_node(&self) -> bool {
@@ -4292,6 +4556,18 @@ impl ExpandedNode {
                 owner.resolve_import_reach(projected)
             }),
         }
+    }
+
+    pub(crate) fn can_slice_expansion(&self) -> bool {
+        self.is_preparing()
+            && self.attached.get() != 0
+            && self.active_children.borrow().is_empty()
+            && self.exiting_children.borrow().is_empty()
+            && if self.instance_node.borrow().base().flags().is_component {
+                !self.scope_may_import()
+            } else {
+                !self.branch_may_import()
+            }
     }
 
     fn scope_may_import(&self) -> bool {
@@ -4831,6 +5107,9 @@ impl ExpandedNode {
     }
 
     pub fn recurse_visit_postorder(self: &Rc<Self>, func: &mut impl FnMut(&Rc<Self>)) {
+        if self.attached.get() == 0 || self.is_preparing() {
+            return;
+        }
         // NOTE: This is to make sure the projected children list is updated before trying to access children,
         // to make stacker/scroller behave correctly when the number of children is dynamic.
         self.compute_flattened_projected_children();

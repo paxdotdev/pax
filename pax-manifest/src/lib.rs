@@ -318,6 +318,10 @@ pub struct RouteBranchDescriptor {
     pub default_property: String,
     #[serde(default)]
     pub modal: bool,
+    /// An opt-in, static branch setting. Custom shells without it retain their
+    /// own synchronous presentation policy.
+    #[serde(default)]
+    pub deferred_property: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -2185,6 +2189,9 @@ pub struct ControlFlowRouteBranchDefinition {
     pub default: bool,
     #[serde(default)]
     pub modal: bool,
+    /// Schedule new instances after startup. First selection uses startup's policy.
+    #[serde(default)]
+    pub deferred: bool,
     #[serde(default)]
     pub child_ids: Vec<TemplateNodeId>,
     /// Compiler-only document metadata attached to this declarative route.

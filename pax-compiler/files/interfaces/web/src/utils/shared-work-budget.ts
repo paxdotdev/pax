@@ -42,7 +42,7 @@ export class SharedWorkBudget {
     run<T>(maximum: number, operation: (budget: number) => T): T {
         return this.spend(maximum, operation, this);
     }
-    private spend<T>(maximum: number, operation: (budget: number) => T, limit: {readonly remaining: number}): T {
+    private scheduleReset() {
         if (!this.resetQueued) {
             this.resetQueued = true;
             this.frame(() => {
@@ -50,6 +50,17 @@ export class SharedWorkBudget {
                 this.report('shared-budget-reset');
             });
         }
+    }
+    /** Charge only the preparation part of a foreground tick. Its input,
+     * animation and layout work still run when no background time remains. */
+    charge(elapsed: number, granted: number, limit: {readonly remaining: number} = this) {
+        if (elapsed <= 0) return;
+        this.scheduleReset();
+        this.used += elapsed;
+        this.report('shared-budget-work', elapsed, granted, limit);
+    }
+    private spend<T>(maximum: number, operation: (budget: number) => T, limit: {readonly remaining: number}): T {
+        this.scheduleReset();
         const start = this.now();
         const granted = Math.min(maximum, limit.remaining);
         try { return operation(granted); }

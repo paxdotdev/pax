@@ -466,6 +466,19 @@ impl InstanceNode for TextInstance {
 
                     if updates.into_iter().any(|v| v == true) || patch.measure_generation.is_some()
                     {
+                        // Hosts without a hidden native tree can measure offscreen.
+                        // They have no previous patch to merge, so send a snapshot.
+                        if let Some(generation) = patch.measure_generation {
+                            if content_context.is_holding_native_patches(id) {
+                                let mut snapshot = old_state.clone();
+                                snapshot.measure_generation = Some(generation);
+                                snapshot.transform_scroller = None;
+                                snapshot.parent_frame = None;
+                                content_context.enqueue_native_message(
+                                    pax_message::NativeMessage::TextMeasure(snapshot),
+                                );
+                            }
+                        }
                         // HACK: markdown flag and content is needed at the same time, so if we have one,
                         // include the other:
                         if patch.markdown.is_some() && patch.content.is_none() {
@@ -548,7 +561,13 @@ impl InstanceNode for TextInstance {
 
     fn handle_unmount(&self, expanded_node: &Rc<ExpandedNode>, context: &Rc<RuntimeContext>) {
         let id = expanded_node.id.to_u32();
-        self.measurements.borrow_mut().nodes.remove(&id);
+        let state = self.measurements.borrow_mut().nodes.remove(&id);
+        if context.is_holding_native_patches(id) && state.is_some_and(|s| s.next_generation != 0) {
+            context.enqueue_native_message(pax_message::NativeMessage::TextMeasure(TextPatch {
+                id,
+                ..Default::default()
+            }));
+        }
         expanded_node
             .changed_listener
             .replace_with(LocalProperty::default());

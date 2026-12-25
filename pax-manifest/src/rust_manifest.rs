@@ -125,11 +125,12 @@ impl RustManifestWriter {
 
     fn route_branch_descriptor(&self, descriptor: &RouteBranchDescriptor) -> String {
         format!(
-            "{mp}::RouteBranchDescriptor {{ path_property: {path_property}, default_property: {default_property}, modal: {modal} }}",
+            "{mp}::RouteBranchDescriptor {{ path_property: {path_property}, default_property: {default_property}, modal: {modal}, deferred_property: {deferred_property} }}",
             mp = self.manifest_path,
             path_property = rust_string(&descriptor.path_property),
             default_property = rust_string(&descriptor.default_property),
             modal = descriptor.modal,
+            deferred_property = self.option(&descriptor.deferred_property, |key| rust_string(key)),
         )
     }
 
@@ -611,11 +612,12 @@ impl RustManifestWriter {
         branch: &ControlFlowRouteBranchDefinition,
     ) -> String {
         format!(
-            "{mp}::ControlFlowRouteBranchDefinition {{ path: {path}, default: {default}, modal: {modal}, child_ids: {child_ids}, metadata: None }}",
+            "{mp}::ControlFlowRouteBranchDefinition {{ path: {path}, default: {default}, modal: {modal}, deferred: {deferred}, child_ids: {child_ids}, metadata: None }}",
             mp = self.manifest_path,
             path = self.option(&branch.path, |value| rust_string(value)),
             default = branch.default,
             modal = branch.modal,
+            deferred = branch.deferred,
             child_ids = self.vec(&branch.child_ids, |value| self.template_node_id(value)),
         )
     }

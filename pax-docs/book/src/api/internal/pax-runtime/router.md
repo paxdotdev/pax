@@ -19,6 +19,11 @@ Type: `bool`
 
 Whether this branch should stack over the previously active branch.
 
+##### `deferred`
+Type: `bool`
+
+Whether new destinations prepare while the previous route stays live.
+
 ---
 
 ### `RouteLocation`

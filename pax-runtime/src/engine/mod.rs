@@ -18,6 +18,7 @@ use crate::api::{KeyDown, KeyPress, KeyUp, NodeContext, RenderContext};
 use crate::{ComponentInstance, RuntimeContext};
 use pax_runtime_api::Platform;
 
+pub(crate) mod deferred;
 pub mod layer_surface;
 pub mod layer_tiling;
 pub mod node_interface;
@@ -774,6 +775,7 @@ impl PaxEngine {
         }
         self.prepare_presentation_entry();
         self.runtime_context.presentation_held.set(false);
+        self.runtime_context.deferred.live.set(true);
     }
 
     // Stage the first @in keyframe while clocks and input remain held. Its
@@ -833,6 +835,8 @@ impl PaxEngine {
         *self.runtime_context.startup.borrow_mut() = Default::default();
         *self.runtime_context.admission_changes.borrow_mut() = Default::default();
         root_expanded_node.recurse_unmount(&self.runtime_context);
+        self.runtime_context.deferred.finish_retirements();
+        self.runtime_context.deferred.reset();
         self.runtime_context.clear_root_expanded_node();
         self.runtime_context.layer_count.set(0);
         self.runtime_context.clear_layer_scroller_owners();
@@ -1039,6 +1043,9 @@ impl PaxEngine {
         ctx.drain_node_effects_with_observer(&mut completed);
         ctx.finish_move_flights();
         ctx.drain_node_effects_with_observer(&mut completed);
+        if self.advance_deferred_mounts() {
+            completed("deferred");
+        }
         ctx.prepare_scene_geometry();
         #[cfg(target_os = "windows")]
         if let Some(timing) = &mut startup_timing {
@@ -1188,7 +1195,9 @@ impl PaxEngine {
     fn run_lifecycle_handlers(&self, handler_key: &str, nodes: Vec<ExpandedNodeIdentifier>) {
         for node_id in nodes {
             if let Some(node) = self.runtime_context.get_expanded_node_by_eid(node_id) {
-                node.run_lifecycle_handlers(handler_key, &self.runtime_context);
+                if !node.is_preparing() {
+                    node.run_lifecycle_handlers(handler_key, &self.runtime_context);
+                }
             }
         }
     }
@@ -2148,6 +2157,9 @@ impl PaxEngine {
             let Some(expanded_node) = self.runtime_context.get_expanded_node_by_eid(node_id) else {
                 continue;
             };
+            if expanded_node.is_preparing() {
+                continue;
+            }
             prevent_default |= expanded_node.dispatch_gyro(
                 Event::new(args.clone()),
                 &self.runtime_context.globals(),
@@ -2163,6 +2175,9 @@ impl PaxEngine {
             let Some(expanded_node) = self.runtime_context.get_expanded_node_by_eid(node_id) else {
                 continue;
             };
+            if expanded_node.is_preparing() {
+                continue;
+            }
             prevent_default |= expanded_node.dispatch_accel(
                 Event::new(args.clone()),
                 &self.runtime_context.globals(),

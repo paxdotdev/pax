@@ -1011,6 +1011,14 @@ public extension NativeMessageHandling {
         var masks = DirtyResolvedMasks()
 
         root["messages"]?.asVector?.makeIterator().forEach { message in
+            if let snapshot = message["TextMeasure"] {
+                let patch = TextUpdatePatch(fb: snapshot)
+                if let generation = patch.measureGeneration {
+                    let detached = TextElement.makeDefault(id: patch.id, parentFrame: nil, renderLayerId: 0)
+                    detached.applyPatch(patch: patch)
+                    didUpdateTextElement(detached, measureGeneration: generation)
+                }
+            }
             if let textCreateMessage = message["TextCreate"] {
                 handleTextCreate(patch: AnyCreatePatch(fb: textCreateMessage), dirty: &dirty, masks: &masks)
             }

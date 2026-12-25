@@ -576,10 +576,8 @@ pub extern "C" fn pax_has_pending_properties(container: *mut PaxEngineContainer)
     if container._engine.is_null() {
         return false;
     }
-    unsafe { &*container._engine }
-        .runtime_context
-        .application
-        .has_pending_work()
+    let ctx = &unsafe { &*container._engine }.runtime_context;
+    ctx.application.has_pending_work() || ctx.has_deferred_work()
 }
 
 /// Starts the irreversible final commit for a preflighted revision.

@@ -18,10 +18,11 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"PAXM\x00BIN";
+// Version 10 carries route scheduling in descriptors and compiled branches.
 // Version 9 adds component defaults and their source ownership to the rich manifest.
 // Version 8 combines scalar-body metadata and receiving-property flags with
 // camera declarations; the two branches previously used incompatible v7 schemas.
-const VERSION: u8 = 9;
+const VERSION: u8 = 10;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

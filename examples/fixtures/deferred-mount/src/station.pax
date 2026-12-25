@@ -1,0 +1,60 @@
+<Text width={100% - 98px} height=34px style={font: {family: "Arial", weight: 700}, font_size: 18px, fill: rgb(16,60,67), align_vertical: TextAlignVertical::Center}>{self.name + " station"}</Text>
+<Button class="action" x=100% width=86px height=36px @button_click=self.retry>Retry</Button>
+<Text y=46px width=100% height=24px style={font: "Arial", font_size: 15px, fill: rgb(55,105,114)}>{self.status}</Text>
+<Group y={@viewport.height < 550 ? 72px : 86px} width=100% height={@viewport.height < 550 ? 36px : 66px}>
+    for i in 0..96 {
+        <Rectangle x={(i * 1.04)%} y=100% anchor_x=0% width=0.76% height={(18 + (i %% 48) * (48 - i %% 48) * 0.14)%}
+            fill={self.name == "North" ? rgb(10,137,138) : rgb(216,100,50)} corner_radius=4/>
+    }
+</Group>
+<Group y={@viewport.height < 550 ? 122px : 174px} height=34px width=100%>
+    <Link url={"/station/" + self.name} width=90px height=30px>
+        <Text width=100% height=100% selectable=false style={font: "Arial", font_size: 16px, fill: rgb(8,91,102), underline: true}>Readings</Text>
+    </Link>
+    <Link x=112px url={"/station/" + self.name + "/notes"} width=100px height=30px>
+        <Text width=100% height=100% selectable=false style={font: "Arial", font_size: 16px, fill: rgb(8,91,102), underline: true}>Notes</Text>
+    </Link>
+</Group>
+<Group y={@viewport.height < 550 ? 152px : 218px} width=100% height={@viewport.height < 550 ? 100% - 152px : 100% - 218px}>
+    <Router>
+        <Route path="/">
+            if self.status == "Ready" {
+                <Deferred width=100% height=100%>
+                    <Scroller width=100% height=100% scroll_height=2880px>
+                        for i in 0..80 {
+                            <Group y={(i * 36)px} width=100% height=36px>
+                                <Text x=10px width={100% - 20px} height=36px style={font: "Arial", font_size: 14px, fill: rgb(20,76,82), align_vertical: TextAlignVertical::Center}>
+                                    {self.name + " · Sample " + (i + 1) + "    /    " + (110 + (i %% 16) * (16 - i %% 16)) + " cm"}
+                                </Text>
+                                <Rectangle width=100% height=100% fill={i %% 2 == 0 ? rgb(232,245,240) : WHITE}/>
+                            </Group>
+                        }
+                    </Scroller>
+                </Deferred>
+            } else {
+                <Text width=100% height=48px wrap=true style={font: "Arial", font_size: 15px, fill: rgb(36,86,91)}>{self.status == "Offline" ? "Station offline. Retry to reconnect." : "Waiting for readings…"}</Text>
+            }
+        </Route>
+        <Route path="/notes">
+            <Textbox width=100% height=40px focus_on_mount=true placeholder="Station notes" background={@native && @macos ? rgb(20,76,82) : rgb(242,248,247)}
+                style={font: "Arial", font_size: 16px, fill: {@native && @macos ? WHITE : rgb(21,72,74)}}/>
+        </Route>
+    </Router>
+</Group>
+
+@settings {
+    @mount: mount
+
+    .action {
+        color: rgb(16, 76, 81)
+        hover_color: rgb(10, 127, 124)
+        corner_radius: 12
+        style: {
+            font: {family: "Arial", weight: 700}
+            font_size: 15px
+            fill: WHITE
+            align_horizontal: TextAlignHorizontal::Center
+            align_vertical: TextAlignVertical::Center
+        }
+    }
+}

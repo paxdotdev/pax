@@ -1969,6 +1969,7 @@ fn parse_route_branch_descriptor(attr: &Attribute) -> Result<RouteBranchDescript
     let mut descriptor = RouteBranchDescriptor {
         path_property: "path".to_string(),
         default_property: "default".to_string(),
+        deferred_property: None,
         modal: false,
     };
 
@@ -1985,7 +1986,7 @@ fn parse_route_branch_descriptor(attr: &Attribute) -> Result<RouteBranchDescript
                     .map(|ident| ident.to_string())
                     .ok_or_else(|| eyre!("route_branch argument must be a bare identifier"))?;
                 match key.as_str() {
-                    "path" | "default" => {
+                    "path" | "default" | "deferred" => {
                         let Lit::Str(value) = name_value.lit else {
                             return Err(eyre!("route_branch `{key}` value must be a string"));
                         };
@@ -1995,8 +1996,10 @@ fn parse_route_branch_descriptor(attr: &Attribute) -> Result<RouteBranchDescript
                         }
                         if key == "path" {
                             descriptor.path_property = value;
-                        } else {
+                        } else if key == "default" {
                             descriptor.default_property = value;
+                        } else {
+                            descriptor.deferred_property = Some(value);
                         }
                     }
                     "modal" => {

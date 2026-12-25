@@ -3,6 +3,7 @@
 <!-- tags: api, pax-std -->
 
 ## Submodules
+- [core::deferred](core/deferred.md)
 - [core::event_blocker](core/event_blocker.md)
 - [core::frame](core/frame.md)
 - [core::group](core/group.md)

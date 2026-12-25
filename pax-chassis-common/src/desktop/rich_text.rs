@@ -521,7 +521,12 @@ pub(super) fn enrich_native_messages(messages: &mut Value) -> Result<(), String>
         .as_array_mut()
         .ok_or("native messages must be an array")?
     {
-        let Some(patch) = message.get_mut("TextUpdate") else {
+        let kind = if message.get("TextMeasure").is_some() {
+            "TextMeasure"
+        } else {
+            "TextUpdate"
+        };
+        let Some(patch) = message.get_mut(kind) else {
             continue;
         };
         let content = patch.get("content").and_then(Value::as_str);

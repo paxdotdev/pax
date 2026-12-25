@@ -89,7 +89,7 @@ function hasFixedTextBoxAndContent(node: HTMLElement): boolean {
 }
 
 type TextboxElement = HTMLInputElement | HTMLTextAreaElement;
-type TextboxEdit = {revision: number; composing: boolean; deferred?: string};
+type TextboxEdit = {revision: number; composing: boolean; deferred?: string; listeners: AbortController};
 const textboxEdits = new WeakMap<TextboxElement, TextboxEdit>();
 
 function applyTextboxValue(textbox: TextboxElement, text: string) {
@@ -107,7 +107,7 @@ function applyTextboxValue(textbox: TextboxElement, text: string) {
 export class NativeElementPool {
     idleBeforeScroll?: () => boolean;
     presentation?: Pick<WebPresentation, 'hasPublished' | 'displayedCell' | 'selectDisplayedCells'
-        | 'displayedTileReferences' | 'observePageScroll' | 'observeScrollMotion'>;
+        | 'displayedTileReferences' | 'observePageScroll' | 'observeScrollMotion' | 'incomingContentSize'>;
     private canvases: Map<string, HTMLCanvasElement>;
     private surfaceCoordinator?: SurfaceCoordinator;
     private surfaceTrace?: SurfaceTrace;
@@ -161,6 +161,7 @@ export class NativeElementPool {
     private resizeObserver: ResizeObserver;
     private textFlushQueued = false;
     private textStates = new Map<number, InitialTextPresentation>();
+    private pendingFocus?: Map<number, () => void>;
     textFeedbackRevision = 0;
     private textLayoutValidFrom = 0;
     coherentInitialText = false;
@@ -323,6 +324,7 @@ export class NativeElementPool {
     }
 
     dispose() {
+        this.pendingFocus?.clear();
         // The host frees the chassis even if a DOM disposer throws. Revoke
         // measurements and asynchronous callbacks before detaching any nodes.
         this.chassis = undefined;
@@ -540,6 +542,7 @@ export class NativeElementPool {
     }
 
     private forgetNativeElement(id: number) {
+        this.pendingFocus?.delete(id);
         const element = this.nodesLookup.get(id);
         if (element) this.layers.removeElementMask(element, id);
         this.nodesLookup.delete(id);
@@ -773,20 +776,21 @@ export class NativeElementPool {
     }
 
     attachTextboxListeners(textbox: TextboxElement, id: number, revision = 0) {
-        const edit: TextboxEdit = {revision, composing: false};
+        const edit: TextboxEdit = {revision, composing: false, listeners: new AbortController()};
+        const {signal} = edit.listeners;
         textboxEdits.set(textbox, edit);
-        textbox.addEventListener("compositionstart", () => { edit.composing = true; });
+        textbox.addEventListener("compositionstart", () => { edit.composing = true; }, {signal});
         textbox.addEventListener("compositionend", () => {
             edit.composing = false;
             // The final input event can follow compositionend. A newer edit
             // or model patch supersedes any correction held during preedit.
             setTimeout(() => {
-                if (!edit.composing && edit.deferred !== undefined) {
+                if (!signal.aborted && !edit.composing && edit.deferred !== undefined) {
                     applyTextboxValue(textbox, edit.deferred);
                     edit.deferred = undefined;
                 }
             }, 0);
-        });
+        }, {signal});
         textbox.addEventListener("keydown", (event) => {
             // keyCode 229 covers engines that clear isComposing before the
             // confirmation keydown. Multiline Return remains native editing.
@@ -797,7 +801,7 @@ export class NativeElementPool {
             key.preventDefault();
             if (key.repeat) return;
             this.chassis!.interrupt({FormTextboxSubmit: {id, text: textbox.value}}, undefined);
-        });
+        }, {signal});
         textbox.addEventListener("input", (_event) => {
             edit.deferred = undefined;
             edit.revision = (edit.revision + 1) >>> 0;
@@ -809,7 +813,7 @@ export class NativeElementPool {
                 }
             }
             this.chassis!.interrupt(message, undefined);
-        });
+        }, {signal});
 
         textbox.addEventListener("change", (_event) => {
             let message = {
@@ -819,7 +823,7 @@ export class NativeElementPool {
                 }
             }
             this.chassis!.interrupt(message, undefined);
-        });
+        }, {signal});
     }
 
     textboxCreate(patch: AnyCreatePatch) {
@@ -854,7 +858,9 @@ export class NativeElementPool {
                 const replacement = this.createTextboxElement(shouldUseTextarea);
                 replacement.value = textbox.value;
                 replacement.placeholder = textbox.placeholder;
-                this.attachTextboxListeners(replacement, patch.id!, textboxEdits.get(textbox)!.revision);
+                const edit = textboxEdits.get(textbox)!;
+                edit.listeners.abort();
+                this.attachTextboxListeners(replacement, patch.id!, edit.revision);
                 leaf!.replaceChild(replacement, textbox);
                 textbox = replacement;
             }
@@ -910,8 +916,28 @@ export class NativeElementPool {
         }
 
         if (patch.focus_on_mount) {
-            setTimeout(() => { textbox.focus(); }, 10);
+            // A multiline change can replace the control while it is parked.
+            this.queueFocus(patch.id!, () => (leaf!.firstChild as TextboxElement).focus(), 10);
+        } else if (patch.focus_on_mount === false) {
+            this.pendingFocus?.delete(patch.id!);
         }
+    }
+
+    private queueFocus(id: number, focus: () => void, delay: number) {
+        (this.pendingFocus ??= new Map()).set(id, focus);
+        if (!delay) return this.admitFocus(id);
+        setTimeout(() => {
+            if (this.pendingFocus?.get(id) === focus) this.admitFocus(id);
+        }, delay);
+    }
+
+    admitFocus(id: number) {
+        const focus = this.pendingFocus?.get(id);
+        if (!focus) return;
+        const leaf = this.nodesLookup.get(id);
+        if (!leaf?.isConnected || leaf.hasAttribute('data-pax-group-parked')) return;
+        this.pendingFocus!.delete(id);
+        focus();
     }
 
     reconcileTextboxValue(textbox: TextboxElement, text: string, revision: number) {
@@ -929,6 +955,9 @@ export class NativeElementPool {
     textboxDelete(id: number) {
         let oldNode = this.nodesLookup.get(id);
         if (oldNode){
+            // Removing the focused field can synchronously fire change after
+            // the engine has already retired its owner.
+            textboxEdits.get(oldNode.firstChild as TextboxElement)?.listeners.abort();
             let parent = oldNode.parentElement;
             parent!.removeChild(oldNode);
             this.forgetNativeElement(id);
@@ -1721,8 +1750,6 @@ export class NativeElementPool {
 
         if (patch.editable != null) {
             if (patch.editable == true) {
-                const selection = window.getSelection();
-                selection!.removeAllRanges();
                 textChild.setAttribute("contenteditable", "plaintext-only");
                 textChild.style.outline = "none";
 
@@ -1738,10 +1765,12 @@ export class NativeElementPool {
                     selection!.removeAllRanges();
                     selection!.addRange(range)                    
                 };
-                if (state.presented) setTimeout(focus, 1);
-                else state.onPresent = focus;
+                if (state.presented) this.queueFocus(id, focus, 1);
+                else state.onPresent = () => this.queueFocus(id, focus, 0);
                 // Focus on the editable div
             } else {
+                state.onPresent = undefined;
+                this.pendingFocus?.delete(id);
                 textChild.setAttribute("contenteditable", "false");
             }
             syncTextPointerEvents();
@@ -2033,6 +2062,9 @@ export class NativeElementPool {
             const bounds = this.preparationBounds(id, hosts.leaf, state, sample, measure, outer, hasChildren);
             const width = state.viewportWidth ?? hosts.leaf.clientWidth;
             const height = state.viewportHeight ?? hosts.leaf.clientHeight;
+            const incoming = this.presentation?.incomingContentSize?.(id);
+            const contentWidth = incoming?.width ?? state.contentWidth;
+            const contentHeight = incoming?.height ?? state.contentHeight;
             let clip = this.getIntermediateScrollerClip(hosts,parentId,measure);
             // Delegated pages use document coordinates for viewport, bounds and clips.
             if (clip && sample.pageScroll) {
@@ -2051,7 +2083,7 @@ export class NativeElementPool {
             }
             rows.set([id, Number(parentId != null), parentId ?? 0,
                 bounds.left, bounds.top, bounds.right, bounds.bottom, width, height,
-                state.contentWidth ?? width, state.contentHeight ?? height,
+                contentWidth ?? width, contentHeight ?? height,
                 state.contentOriginX ?? 0, state.contentOriginY ?? 0,
                 state.lastMeasuredPresentationScrollX, state.lastMeasuredPresentationScrollY,
                 basis[0], basis[1], basis[2], basis[3], Number(!!clip)], row);
@@ -2070,7 +2102,7 @@ export class NativeElementPool {
                 }
             }
             // A view change invalidates motion history. Only observed local scroll deltas predict scrolling.
-            geometry.push([parentId,width,height,state.contentWidth,state.contentHeight,...(state.transform ?? [])].join(':'));
+            geometry.push([parentId,width,height,contentWidth,contentHeight,...(state.transform ?? [])].join(':'));
             candidates.set(id,{id,hosts,state,parentId,intent:'cold',
                 visibleBounds:{left:0,top:0,right:0,bottom:0},distance:0,
                 mandatory:state.isRootScroller || state.delegatesToPageScroll});

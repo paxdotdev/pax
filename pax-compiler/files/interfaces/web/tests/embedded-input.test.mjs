@@ -30,7 +30,7 @@ function harness(permission, nativeHit = () => true, options = {}) {
     const response = {prevent_default: false};
     const dispose = module.exports.setupEventListeners({native_pointer_hit_test: nativeHit, interrupt: message => { interrupts.push(message); return response; }}, mount, options);
     const event = (target, clientX = 120, clientY = 80) => ({target, clientX, clientY, button: 0, preventDefault() {}, stopPropagation() {}});
-    return {window, document, mount, outside, dispose, interrupts, event, response};
+    return {window, document, Element, mount, outside, dispose, interrupts, event, response};
 }
 test('embedded pointer input is local and only an initiated drag continues outside', () => {
     const h = harness();
@@ -249,6 +249,84 @@ test('a native control tap delivers one pointer activation and retains its brows
     h.mount.send('touchstart', {...event, touches: [touch]});
     h.mount.send('touchend', {...event, touches: []});
     h.mount.send('click', {...event, detail: 1, sourceCapabilities: {firesTouchEvents: true}});
+    assert.deepEqual(h.interrupts.map(m => Object.keys(m)[0]), ['TouchStart', 'TouchEnd', 'Tap']);
+    h.dispose();
+});
+
+test('a touch cannot activate the next control at the same point during a route handoff', () => {
+    for (const detached of [false, true]) {
+        const h = harness();
+        const field = id => {
+            const button = new h.Element();
+            button.closest = s => s === '.native-leaf[pax_id]' ? {getAttribute: () => id} : null;
+            return button;
+        };
+        const old = field('11'), next = field('24');
+        let connected = true;
+        h.mount.contains = el => el === next || (connected && el === old);
+        const point = {identifier: 7, clientX: 120, clientY: 80};
+        const finger = {...h.event(old), changedTouches: [point]};
+        h.mount.send('touchstart', {...finger, touches: [point]});
+        connected = !detached;
+        // An unparented element receives touchend outside mount's capture path.
+        let cancelled = false;
+        (detached ? old : h.mount).send('touchend', {...finger, type: 'touchend', touches: [], preventDefault() { cancelled = true; }});
+        assert.equal(cancelled, detached);
+        assert.equal(old.listenerCount(), 0);
+        const stopped = [];
+        const compatibility = (type, detail = 1) => (type === 'mouseup' ? h.window : h.mount).send(type, {
+            ...h.event(next), detail, stopPropagation() { stopped.push(type); }
+        });
+        compatibility('click', 0);
+        assert.deepEqual(stopped, [], 'keyboard activation still works');
+        for (const type of ['mousedown', 'mouseup', 'click']) compatibility(type);
+        assert.deepEqual(stopped, ['mousedown', 'mouseup', 'click']);
+        assert.deepEqual(h.interrupts.map(m => Object.keys(m)[0]),
+            detached ? ['TouchStart', 'TouchCancel'] : ['TouchStart', 'TouchEnd', 'Tap']);
+        h.mount.send('pointerdown', {...h.event(next), pointerType: 'mouse'});
+        for (const type of ['mousedown', 'mouseup', 'click']) compatibility(type);
+        assert.equal(stopped.length, 3);
+        assert.deepEqual(h.interrupts.slice(-3).map(m => Object.keys(m)[0]), ['MouseDown', 'MouseUp', 'Click']);
+        h.mount.send('touchstart', {...finger, touches: [point]});
+        h.dispose();
+        assert.equal(old.listenerCount(), 0);
+    }
+});
+
+test('only the last contact on a detached target releases its cancellation listeners', () => {
+    const h = harness();
+    const finger = id => ({identifier: id, clientX: 120, clientY: 80, target: h.outside});
+    const a = finger(7), b = finger(8);
+    const contact = (type, touches, changedTouches) =>
+        ({...h.event(h.outside), type, touches, changedTouches});
+    h.mount.send('touchstart', contact('touchstart', [a], [a]));
+    h.mount.send('touchstart', contact('touchstart', [a, b], [b]));
+    assert.equal(h.outside.listenerCount(), 2);
+    h.outside.send('touchcancel', contact('touchcancel', [b], [a]));
+    assert.equal(h.outside.listenerCount(), 2);
+    h.outside.send('touchend', contact('touchend', [], [b]));
+    assert.equal(h.outside.listenerCount(), 0);
+    assert.deepEqual(h.interrupts.slice(2).map(m => m.TouchCancel.touches[0].identifier), [7, 8]);
+    h.mount.send('touchstart', contact('touchstart', [a], [a]));
+    h.mount.send('touchend', contact('touchend', [], [a]));
+    assert.ok(h.interrupts.at(-1).Tap, 'a new tap may immediately reuse the contact');
+    assert.equal(h.outside.listenerCount(), 0);
+    h.dispose();
+});
+
+test('tapping a re-rendered label in the same native button keeps its normal activation', () => {
+    const h = harness();
+    const label = new h.Element();
+    const leaf = {getAttribute: () => '13'};
+    h.outside.closest = label.closest = s => s === '.native-leaf[pax_id]' ? leaf : null;
+    const point = {identifier: 4, clientX: 120, clientY: 80};
+    const touch = {...h.event(label), changedTouches: [point]};
+    h.mount.send('touchstart', {...touch, touches: [point]});
+    h.mount.send('touchend', {...touch, touches: []});
+    let blocked = false;
+    h.mount.send('click', {...h.event(h.outside), detail: 1, pointerType: 'touch',
+        preventDefault() { blocked = true; }});
+    assert.equal(blocked, false);
     assert.deepEqual(h.interrupts.map(m => Object.keys(m)[0]), ['TouchStart', 'TouchEnd', 'Tap']);
     h.dispose();
 });

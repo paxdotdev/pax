@@ -1497,6 +1497,28 @@ test('a rejected scroll revision cannot open a measured group or its displayed h
     assert.deepEqual(log.slice(-2), ['draw destination', 'input']);
 });
 
+test('incoming scroll extents stay with their own frame until publication', () => {
+    const {owner, state, applied, canvas} = harness();
+    const size = p => ({ScrollerUpdate: {id: 4, subtree_depth: 0, ...p}});
+    owner.receive([size({size_inner_pane_x: 860}), size({size_inner_pane_y: 346})]);
+    assert.deepEqual({...owner.incomingContentSize(4)}, {width: 860, height: 346});
+    assert.equal(owner.incomingContentSize(5), undefined);
+    canvas.submit('chart');
+    owner.settled();
+    owner.receive([size({size_inner_pane_y: 0})]);
+    assert.equal(owner.incomingContentSize(4).height, 346);
+    assert.deepEqual(applied, []);
+    state.complete = state.fence;
+    assert.ok(owner.publish());
+    assert.equal(applied.length, 2);
+    assert.deepEqual({...owner.incomingContentSize(4)}, {height: 0});
+    owner.finishTurn();
+    canvas.submit('closed');
+    owner.settled();
+    assert.equal(owner.incomingContentSize(4), undefined);
+    assert.equal(applied.length, 3);
+});
+
 test('scroll observations coalesce across a rejected fence and preserve command and ownership barriers', () => {
     const {owner, state, applied} = harness();
     const offset = (axis, value) => ({ScrollerUpdate: {id: 4, subtree_depth: 0, [axis]: value}});

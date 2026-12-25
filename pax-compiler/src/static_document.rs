@@ -858,6 +858,7 @@ mod tests {
                 path_property: "path".into(),
                 default_property: "default".into(),
                 modal: false,
+                deferred_property: Some("deferred".into()),
             },
         )]);
         let mut components = BTreeMap::new();

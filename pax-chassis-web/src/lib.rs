@@ -927,11 +927,22 @@ impl PaxChassisWeb {
     }
 
     pub fn has_pending_properties(&self) -> bool {
+        // The Web frame loop already grants deferred work on each tick.
+        // Calling that work pending input would block visible render slices
+        // and scroll-tile publication until the entire offscreen tree drained.
         self.engine
             .borrow()
             .runtime_context
             .application
             .has_pending_work()
+    }
+
+    pub fn enable_native_staging(&self) {
+        self.engine.borrow().runtime_context.enable_native_staging();
+    }
+
+    pub fn deferred_mount_elapsed_ms(&self) -> f64 {
+        self.engine.borrow().deferred_mount_elapsed_ms()
     }
 
     pub fn send_viewport_update(&mut self, width: f64, height: f64) {
@@ -1124,7 +1135,8 @@ impl PaxChassisWeb {
             }
             NativeInterrupt::ChassisResizeRequestCollection(collection) => {
                 for args in collection {
-                    let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                    let node =
+                        engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                     if let Some(node) = node {
                         node.chassis_resize_request(args.width, args.height);
                     }
@@ -1132,7 +1144,7 @@ impl PaxChassisWeb {
                 false
             }
             NativeInterrupt::TextMeasurementResponse(args) => {
-                let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                let node = engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                 if let Some(node) = node {
                     borrow!(node.instance_node).handle_native_interrupt(&node, &x);
                 }
@@ -1427,7 +1439,7 @@ impl PaxChassisWeb {
             NativeInterrupt::Tap(args) => {
                 if let Some(topmost_node) = engine
                     .runtime_context
-                    .get_topmost_element_beneath_ray(Point2::new(args.x, args.y))
+                    .tap_target(Point2::new(args.x, args.y))
                 {
                     let args_tap = Click {
                         mouse: MouseEventArgs {
@@ -1484,15 +1496,7 @@ impl PaxChassisWeb {
                 if let Some(first_touch) = args.touches.first() {
                     let target_node = engine
                         .runtime_context
-                        .captured_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                        .captured_touch_target(first_touch.identifier);
                     let mut prevented = if let Some(target_node) = target_node {
                         let touches = args.touches.iter().map(|x| Touch::from(x)).collect();
                         let args_touch_move = TouchMove { touches };
@@ -1511,8 +1515,10 @@ impl PaxChassisWeb {
                                 .iter()
                                 .find(|touch| touch.identifier == gesture.touch_identifier)
                             {
-                                if let Some(target_node) =
-                                    engine.get_expanded_node(gesture.target_id)
+                                if let Some(target_node) = engine
+                                    .runtime_context
+                                    .captured_touch_target(active_touch.identifier)
+                                    .filter(|target| target.id == gesture.target_id)
                                 {
                                     prevented |= target_node.dispatch_scroll(
                                         Event::new(Scroll {
@@ -1549,17 +1555,10 @@ impl PaxChassisWeb {
                     }
                 }
                 if let Some(first_touch) = args.touches.first() {
-                    let target_node = engine
-                        .runtime_context
-                        .release_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                    let target_node = engine.runtime_context.touch_end_target(
+                        first_touch.identifier,
+                        Point2::new(first_touch.x, first_touch.y),
+                    );
                     if let Some(target_node) = target_node {
                         let touches = args.touches.iter().map(|x| Touch::from(x)).collect();
                         let args_touch_end = TouchEnd { touches };
@@ -1588,15 +1587,7 @@ impl PaxChassisWeb {
                 if let Some(first_touch) = args.touches.first() {
                     let target_node = engine
                         .runtime_context
-                        .release_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                        .release_touch_target(first_touch.identifier);
                     if let Some(target_node) = target_node {
                         let touches = args.touches.iter().map(Touch::from).collect();
                         target_node.dispatch_touch_cancel(
@@ -1885,12 +1876,15 @@ impl PaxChassisWeb {
         }
     }
 
-    pub fn tick(&mut self) -> JsValue {
+    pub fn tick(&mut self, mount_budget_ms: Option<f64>) -> JsValue {
         #[cfg(feature = "designtime")]
         self.designtime_tick();
 
         self.drain_render_surface_updates();
 
+        if let Some(ms) = mount_budget_ms {
+            self.engine.borrow().set_deferred_mount_budget(ms);
+        }
         let message_queue = borrow_mut!(self.engine).tick();
         js_value_serde::to_value(&message_queue)
     }
@@ -2620,7 +2614,10 @@ impl PaxChassisWeb {
     /// The same tick with opt-in, CPU-side phase timings in milliseconds.
     /// Returns [native messages, [phase, duration] samples, compositing counters, input counters];
     /// these are never GPU timestamps.
-    pub fn tick_profiled(&mut self) -> JsValue {
+    pub fn tick_profiled(&mut self, mount_budget_ms: Option<f64>) -> JsValue {
+        if let Some(ms) = mount_budget_ms {
+            self.engine.borrow().set_deferred_mount_budget(ms);
+        }
         borrow!(self.engine)
             .runtime_context
             .set_occlusion_diagnostics(true);

@@ -4249,3 +4249,117 @@ fn compiled_control_flow_keeps_bindings_during_startup_in_rich_and_binary_manife
         }
     }
 }
+
+#[test]
+fn live_preparation_uses_current_imports_without_advancing_a_hidden_transition() {
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    let receiver = template(&plan(vec![], None, None));
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![
+        ThemeImport::instantiate(args()),
+        receiver.clone(),
+    ]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    engine.tick();
+    let ctx = engine.runtime_context.clone();
+    let mut siblings = root.children.get();
+    let shown = siblings[1].clone();
+    let provider = siblings[0].sidecar_children.borrow()[0].clone();
+    let set = |value| provider.with_properties_unwrapped(|p: &mut Probe| p.untouched.set(value));
+    let incoming = child(&root, &ctx, receiver, HashMap::new());
+    ctx.prepare_route(&root, &incoming);
+    siblings.push(incoming.clone());
+    root.children
+        .set(root.attach_children(siblings, &ctx, &root.parent_frame));
+    ctx.drain_node_effects();
+    assert_eq!(values(&shown).0, 19.);
+    set(39.);
+    ctx.drain_node_effects();
+    ctx.globals().elapsed_millis.set(50);
+    assert_eq!(values(&shown).0, 29.);
+    let _graph = ctx.property_graph.enter();
+    let mut now = 0.;
+    ctx.service_preparations(1., || {
+        now += 1.;
+        now
+    });
+    ctx.drain_node_effects();
+    assert!(incoming.is_preparing());
+    assert_eq!(incoming.attached.get(), 1);
+    assert_eq!(
+        MOUNTS.with(|m| m.borrow().last().copied()),
+        Some((39., 19.))
+    );
+    set(59.);
+    ctx.drain_node_effects();
+    ctx.service_preparations(100., || 0.);
+    ctx.drain_node_effects();
+    assert!(!incoming.is_preparing());
+    assert_eq!(values(&incoming).0, 59.);
+    assert_eq!(values(&shown).0, 29.);
+    set(79.);
+    ctx.drain_node_effects();
+    ctx.globals().elapsed_millis.set(100);
+    assert_eq!(values(&incoming).0, 69.);
+}
+
+#[test]
+fn mounted_drawer_takes_over_the_visible_edge_on_both_reversals() {
+    use pax_manifest::{InOutInterruption, PaxIdentifier};
+    use pax_runtime_api::Size;
+
+    for mode in [InOutInterruption::Takeover, InOutInterruption::Restart] {
+        let (engine, root) = fixture();
+        let ctx = &engine.runtime_context;
+        let track = |start: f64, end: f64| TimelineTrackDefinition {
+            elements: [(0, start), (10, end)]
+                .into_iter()
+                .map(|(frame, value)| {
+                    TimelineTrackElement::Keyframe(TimelineKeyframe {
+                        marker: TimelineMarker::Frame(frame),
+                        value: ValueDefinition::LiteralValue(
+                            Size::Pixels(value.into()).to_pax_value(),
+                        ),
+                        easing: None,
+                    })
+                })
+                .collect(),
+            playhead: Some(Box::new(ValueDefinition::Identifier(PaxIdentifier::new(
+                TRANSITION_PLAYHEAD_SYMBOL,
+            )))),
+            repeat: Some(false),
+            interruption: mode,
+            ..Default::default()
+        };
+        let transition = ValueDefinition::Transition(TransitionDefinition {
+            enter: Some(track(100., 0.)),
+            exit: Some(track(0., 100.)),
+            starting_value: None,
+        });
+        let mut instance = template(&plan(vec![setting("x", transition)], None, None));
+        let config = &mut Rc::get_mut(&mut instance).unwrap().base.transition_config;
+        config.has_enter = true;
+        config.has_exit = true;
+        config.enter_frame_count = 10;
+        config.exit_frame_count = 10;
+        config.timeout_ms = 5_000;
+        let drawer = child(&root, ctx, instance, HashMap::new());
+        root.children
+            .set(root.attach_children(vec![drawer.clone()], ctx, &root.parent_frame));
+        let x = drawer.get_common_properties().borrow().x.clone();
+        let edge = || x.get().unwrap().get_pixels(100.);
+        assert_eq!(edge(), 100.);
+        ctx.globals().elapsed_frames.set(4);
+        assert_eq!(edge(), 60.);
+        assert!(drawer.start_exit_transition_tree(ctx));
+        let takeover = mode == InOutInterruption::Takeover;
+        assert_eq!(edge(), if takeover { 60. } else { 0. });
+        ctx.globals().elapsed_frames.set(9);
+        assert_eq!(edge(), if takeover { 80. } else { 50. });
+        assert!(drawer.start_enter_transition_tree(ctx));
+        assert_eq!(edge(), if takeover { 80. } else { 100. });
+        ctx.globals().elapsed_frames.set(14);
+        assert_eq!(edge(), if takeover { 40. } else { 50. });
+    }
+}

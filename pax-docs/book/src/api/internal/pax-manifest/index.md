@@ -92,6 +92,11 @@ Construct a component template from already-materialized storage.
 
 ### `ControlFlowRouteBranchDefinition`
 #### Properties
+##### `deferred`
+Type: `bool`
+
+Schedule new instances after startup. First selection uses startup's policy.
+
 ##### `metadata`
 Type: `Option`<[`RouteMetadataDefinition`](../../../api/internal/pax-manifest/index.md#routemetadatadefinition)>
 
@@ -360,6 +365,12 @@ Type: `String`
 
 ##### `modal`
 Type: `bool`
+
+##### `deferred_property`
+Type: `Option`<`String`>
+
+An opt-in, static branch setting. Custom shells without it retain their
+own synchronous presentation policy.
 
 ---
 

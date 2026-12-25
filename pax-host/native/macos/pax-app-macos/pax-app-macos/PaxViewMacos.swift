@@ -1369,7 +1369,9 @@ struct PaxViewMacos: View {
         private func respondToTextMeasurementRequest(_ textElement: TextElement, generation: UInt64) {
             let measuredSize = measureTextElement(textElement)
             textElement.lastMeasuredSize = measuredSize
-            recomputeResolvedMask(for: textElement)
+            if textElements.elements[textElement.id] === textElement {
+                recomputeResolvedMask(for: textElement)
+            }
             dispatchTextMeasurementResponse(
                 id: textElement.id,
                 generation: generation,

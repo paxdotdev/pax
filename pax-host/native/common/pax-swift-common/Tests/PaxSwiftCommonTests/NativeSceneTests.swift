@@ -7,6 +7,40 @@ import FlexBuffers
 #if os(macOS)
 final class NativeSceneTests: XCTestCase {
     @MainActor
+    func testDetachedTextMeasuresWithoutJoiningTheNativeScene() throws {
+        let sink = NativeSceneTestSink()
+        let id: PaxNodeId = 90551
+        let data = try FlexBufferBuilder.encodeMap { root in
+            root.addVector("messages") { messages in
+                messages.addMap { message in
+                    message.addMap("TextMeasure") { patch in
+                        patch.add("id", UInt(id))
+                        patch.add("size_x", 187.0)
+                        patch.add("size_y", -1.0)
+                        patch.add("content", "Wrapped in a narrow column")
+                        patch.add("wrap", true)
+                        patch.add("measure_generation", UInt(87))
+                    }
+                }
+                messages.addMap { message in
+                    message.addMap("TextMeasure") { patch in
+                        patch.add("id", UInt(id))
+                    }
+                }
+            }
+        }
+        sink.processNativeMessageQueueData(data.data)
+        XCTAssertEqual(sink.measurements.count, 1)
+        let (element, generation) = try XCTUnwrap(sink.measurements.first)
+        XCTAssertEqual(element.id, id)
+        XCTAssertEqual(element.content, "Wrapped in a narrow column")
+        XCTAssertEqual(element.size_x, 187.0)
+        XCTAssertEqual(element.size_y, -1.0)
+        XCTAssertEqual(generation, 87)
+        XCTAssertNil(sink.textElements.elements[id])
+    }
+
+    @MainActor
     func testRemovingFocusedControlsRestoresCanvasOnlyWhenTheWindowHasNoNewResponder() throws {
         let state = PaxNativeHostState()
         let rect = CGRect(x: 0, y: 0, width: 400, height: 200)
@@ -496,6 +530,11 @@ private final class NativeSceneTestSink: NativeMessageHandling {
     let glassSurfaceElements = GlassSurfaceElements.singleton
     func handleImageLoad(patch: ImageLoadPatch) {}
     func handleNavigate(patch: NavigationPatchMessage) {}
-    func didUpdateTextElement(_ textElement: TextElement, measureGeneration: UInt64?) {}
+    var measurements: [(TextElement, UInt64)] = []
+    func didUpdateTextElement(_ textElement: TextElement, measureGeneration: UInt64?) {
+        if let generation = measureGeneration {
+            measurements.append((textElement, generation))
+        }
+    }
 }
 #endif

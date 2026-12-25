@@ -26,6 +26,7 @@ accepts `fixtures/<name>` and `examples/fixtures/<name>`.
 | [adaptive-cards](adaptive-cards) | Target/viewport responsive composition study |
 | [auto-sized-containers](auto-sized-containers) | Intrinsic sizing and nested Scroller/Stacker teaching example |
 | [breakout](breakout) | Stateful game and collision simulation |
+| [deferred-mount](deferred-mount) | Deferred sizing, route handoff, cancellable requests and retry |
 | [color-picker](color-picker) | Standard ColorPicker with a two-way bound preview |
 | [example-host](example-host) | Projected content and source drawer teaching example |
 | [extruded-logo](extruded-logo) | Compound Pax logo with a gradient on both caps and walls, an adjustable taper, three rotation sliders, and a native button behind the X |

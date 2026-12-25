@@ -510,6 +510,7 @@ pub(crate) fn active_children(
         .into_iter()
         .filter(|n| {
             n.attached.get() > 0
+                && (!n.is_preparing() || n.preparing.get() == node.preparing.get())
                 && !n.is_render_source()
                 && n.transition_phase.get()
                     != pax_manifest::cartridge_generation::TRANSITION_PHASE_EXIT

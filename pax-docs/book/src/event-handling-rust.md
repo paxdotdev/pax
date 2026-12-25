@@ -325,6 +325,17 @@ Pax recognizes public lifecycle methods on its Rust implementation:
 | `on_pre_unmount` | Before the node or its children are torn down | Return borrowed nodes while their mounted state is intact |
 | `on_unmount` | When the component is removed from the mounted tree | Release application-owned registrations or finish mounted work |
 
+Inside [Deferred](components-composition.md#preparing-a-subtree-with-deferred)
+or an incoming [Route](routing.md#preparing-a-destination), mounting can precede
+display. The component gets its initial tick and pre-render pass during
+preparation. Waiting for measurements does not repeat those callbacks. Normal
+ticks continue after the component appears.
+
+If preparation is canceled, mounted nodes still get both unmount callbacks.
+Nodes that never mounted receive no lifecycle callbacks. Writes to shared
+state from setup remain observable. Use a [node-owned async scope](application-lifecycle-async.md#load-retry-replace-and-cancel-a-request)
+for results that should be discarded if the component goes away.
+
 Lifecycle methods take `&mut self` and `&NodeContext`, without an `Event`
 argument. For a small way to observe the panel's lifetime, add:
 
@@ -796,8 +807,10 @@ touch interactions. Payloads include positions, deltas, and identifiers.
 Retain the identifier your interaction accepts.
 
 The primary touch captures its initial hit node. Move, end, and cancel events
-continue there, with normal bubbling, even outside its bounds. This does not
-provide a general multi-touch gesture recognizer.
+continue there, with normal bubbling, even outside its bounds. If the node
+unmounts, its replacement cannot take over the sequence. A tap requires the
+same target at release. For example, a page that appears under a held finger
+cannot receive that tap.
 
 Clear pressed or dragging state on both end and cancel. Cancellation never
 produces a tap. Use `@click` or `@tap` for activation and the lower-level events

@@ -190,6 +190,8 @@ pub struct CompiledRouteBranch {
     pub default: bool,
     /// Whether this branch should stack over the previously active branch.
     pub modal: bool,
+    /// Whether new destinations prepare while the previous route stays live.
+    pub deferred: bool,
     pattern: Vec<RouteSegmentPattern>,
 }
 
@@ -198,6 +200,7 @@ impl CompiledRouteBranch {
         Self {
             default: definition.default,
             modal: definition.modal,
+            deferred: definition.deferred,
             pattern: definition
                 .path
                 .as_deref()
@@ -382,6 +385,32 @@ impl RouterInstance {
                         &presentation,
                     );
 
+                    let modal = selected_branch.is_some_and(|(_, branch)| branch.modal);
+                    let deferred =
+                        !modal && selected_branch.is_some_and(|(_, branch)| branch.deferred);
+                    for child in &selected_children {
+                        child.deferred_route.set(deferred);
+                    }
+                    // Reserve the actual route instance before attachment. Its
+                    // projected roots and nested routers inherit the same grant.
+                    // A first load already has a startup owner, and a rescued
+                    // exit already has mounted content.
+                    if is_mount
+                        && deferred
+                        && cloned_context.deferred.live.get()
+                        && !cloned_expanded_node.is_preparing()
+                    {
+                        for child in &selected_children {
+                            if child.attached.get() == 0
+                                && !child.is_preparing()
+                                && !active_children.iter().any(|old| Rc::ptr_eq(old, child))
+                            {
+                                cloned_context.prepare_route(&cloned_expanded_node, child);
+                            }
+                        }
+                    }
+                    let preparing = !cloned_expanded_node.is_preparing()
+                        && selected_children.iter().any(|child| child.is_preparing());
                     if selection_changed {
                         for child in &active_children {
                             if !selected_children
@@ -401,11 +430,14 @@ impl RouterInstance {
                     }
 
                     let mut new_active_children = selected_children.clone();
-                    let modal = selected_branch
-                        .map(|(_, branch)| branch.modal)
-                        .unwrap_or(false);
                     for child in active_children {
-                        if modal
+                        // A superseded destination has never been presented. A
+                        // modal keeps the visible background, never that request.
+                        if child.is_preparing() && !cloned_expanded_node.is_preparing() {
+                            continue;
+                        }
+                        if preparing
+                            || modal
                             || RoutePresentation::from_stack(&child.stack)
                                 .is_some_and(|handle| handle.retained())
                         {
@@ -426,7 +458,8 @@ impl RouterInstance {
                         );
                         // A normal route (or no match) ends an opt-in presentation.
                         // New custom shells register during attach/mount above.
-                        if !modal
+                        if !preparing
+                            && !modal
                             && !selected_children.iter().any(|child| {
                                 RoutePresentation::from_stack(&child.stack)
                                     .is_some_and(|handle| handle.participates())
@@ -708,6 +741,7 @@ fn string_map_to_pax_value(map: &HashMap<String, String>) -> PaxValue {
 
 #[cfg(test)]
 mod tests {
+    mod deferred;
     use super::*;
     use crate::api::math::{Point2, Transform2};
     use crate::api::{CommonProperties, Layer, Size, Window};
@@ -1118,6 +1152,7 @@ mod tests {
             path: Some("/settings/*".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![],
             metadata: None,
         }]);
@@ -1140,6 +1175,7 @@ mod tests {
             path: Some("/docs/:slug".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![],
             metadata: None,
         }]);
@@ -1159,6 +1195,7 @@ mod tests {
             path: Some("settings/*".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![],
             metadata: None,
         }]);
@@ -1180,6 +1217,7 @@ mod tests {
                 path: Some("/docs/:slug".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: None,
             },
@@ -1187,6 +1225,7 @@ mod tests {
                 path: None,
                 default: true,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: None,
             },
@@ -1209,6 +1248,7 @@ mod tests {
                 path: Some("/users/:id".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: None,
             }],
@@ -1243,6 +1283,7 @@ mod tests {
                 path: Some("/teams/:id/*".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: None,
             }],
@@ -1288,6 +1329,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1295,6 +1337,7 @@ mod tests {
                     path: Some("/beta".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1334,6 +1377,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1341,6 +1385,7 @@ mod tests {
                     path: Some("/beta".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1381,6 +1426,7 @@ mod tests {
                     path: Some(format!("/{path}")),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 })
@@ -1447,6 +1493,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1454,6 +1501,7 @@ mod tests {
                     path: Some("/beta".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1489,6 +1537,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1496,6 +1545,7 @@ mod tests {
                     path: Some("/beta".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1537,6 +1587,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1544,6 +1595,7 @@ mod tests {
                     path: Some("/beta".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1578,6 +1630,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1585,6 +1638,7 @@ mod tests {
                     path: Some("/tools".to_string()),
                     default: false,
                     modal: true,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1617,6 +1671,7 @@ mod tests {
                     path: Some("/alpha".to_string()),
                     default: false,
                     modal: false,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1624,6 +1679,7 @@ mod tests {
                     path: Some("/tools".to_string()),
                     default: false,
                     modal: true,
+                    deferred: false,
                     child_ids: vec![],
                     metadata: None,
                 },
@@ -1659,6 +1715,7 @@ mod tests {
                 path: Some("/alpha".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: None,
             }],

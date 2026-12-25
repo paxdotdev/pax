@@ -854,7 +854,8 @@ pub extern "C" fn pax_desktop_has_pending_properties(c: *mut DesktopEngineContai
     let mut pending = false;
     discard(c, |s| {
         s.live()?;
-        pending = s.engine.runtime_context.application.has_pending_work();
+        let ctx = &s.engine.runtime_context;
+        pending = ctx.application.has_pending_work() || ctx.has_deferred_work();
         Ok(json!({"ok":true}))
     });
     pending

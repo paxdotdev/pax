@@ -422,6 +422,60 @@ A structural `if` controls which elements exist. A conditional inside
 existing elements. Choose according to whether the interface needs different
 content or different styling.
 
+### Preparing a subtree with Deferred
+
+Put `Deferred` inside an `if` when opening a panel would otherwise build a
+large tree in one turn. Keep controls that should respond immediately outside
+the group. For example, a component with an `expanded: Property<bool>` and a
+`details: Property<String>` can keep the next row in place while text wraps.
+
+```pax
+<Stacker width=320px autosize=true gutter=8px>
+    <Text height=32px>Summary</Text>
+    if self.expanded {
+        <Deferred width=100% autosize=true>
+            <Text width=100% wrap=true>{self.details}</Text>
+        </Deferred>
+    }
+    <Text height=32px>Next section</Text>
+</Stacker>
+```
+
+Pax can spread the first expansion, mounting and measurement over several
+frames. A small group may appear in the same frame. The rest of the interface
+continues to accept input. The group contributes no drawing, clip or hit surface
+of its own. Use a `Frame` for clipping, or an `EventBlocker` outside the group
+if an open panel should already cover the controls beneath it.
+
+Closing before the group appears cancels its pending work. Each new instance
+gets its own preparation. After the group appears, changes inside it use
+ordinary reactive and conditional behavior. To defer each replacement, put
+the boundary **inside** the changing branch.
+
+Content outside the viewport can finish later if the visible layout does
+not need its size. Pax gives newly visible items priority as you scroll.
+A large jump can still reach a row before it is ready. Pax continues building
+the rest even if you never scroll to it. For a large collection, limit how
+many items you create at once.
+
+On the web, visible `Text` and `NativeImage` elements can load while hidden.
+Pax waits for the text to be ready and for the browser to finish each image
+request, including failed requests. Native hosts measure text before showing
+the group, but images can arrive later. If a screen needs a particular asset
+or a successful request before it can appear, use an `if` to select it when
+that data is ready.
+
+Give a live counter or clock an explicit width and height. Once a plain
+text label is ready, its next value can appear with the group. If the
+content needs intrinsic measurement, changing it every frame can keep
+invalidating the measurement before the group appears.
+
+Preparation runs on the UI thread. A single expensive handler can still
+stall a frame. Use [asynchronous work](application-lifecycle-async.md#asynchronous-work)
+for data loading. See [Autosize](layout-responsiveness.md#autosize) for
+placement and [Component lifecycle](event-handling-rust.md#component-lifecycle)
+for setup and cancellation.
+
 ### Ranges and collections
 
 Use `for` to repeat template content. A range is useful for a fixed set of

@@ -4,7 +4,7 @@ import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {transformSync} from 'esbuild';
 
-class Field {
+class Field extends EventTarget {
     value = 'Until Monday!';
     ownerDocument = {activeElement: this};
     selectionStart = 1;
@@ -12,12 +12,10 @@ class Field {
     selectionDirection = 'backward';
     selections = [];
     setSelectionRange(...range) { this.selections.push(range); }
-    listeners = new Map();
-    addEventListener(name, callback) { this.listeners.set(name, callback); }
     fire(name, args = {}) {
-        const event = {key: 'Enter', repeat: false, isComposing: false, keyCode: 13,
-            defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...args};
-        this.listeners.get(name)?.(event);
+        const event = Object.assign(new Event(name, {cancelable: true}),
+            {key: 'Enter', repeat: false, isComposing: false, keyCode: 13, ...args});
+        this.dispatchEvent(event);
         return event;
     }
     blur() { assert.fail('submission must not blur the field'); }
@@ -25,7 +23,7 @@ class Field {
 class Area extends Field {}
 const module = {exports: {}};
 vm.runInNewContext(transformSync(readFileSync(new URL('../src/classes/native-element-pool.ts', import.meta.url), 'utf8'), {loader: 'ts', format: 'cjs'}).code, {
-    module, exports: module.exports, require: () => ({}), HTMLTextAreaElement: Area, setTimeout,
+    module, exports: module.exports, require: () => ({}), HTMLTextAreaElement: Area, setTimeout, AbortController,
 });
 const {NativeElementPool} = module.exports;
 function harness(area = false) {
@@ -52,6 +50,37 @@ test('editing and blur/change do not submit', () => {
         {FormTextboxInput: {id: 42, text: 'Until Monday!', edit_revision: 1}},
         {FormTextboxChange: {id: 42, text: 'Until Monday!'}},
     ]);
+});
+
+test('removing a focused field cannot send a final change or finish an old composition', async () => {
+    for (const replace of [false, true]) {
+        const {field, pool, messages} = harness();
+        const leaf = {
+            firstChild: field,
+            parentElement: {removeChild() { field.fire('change'); }},
+            replaceChild(next) { field.fire('change'); this.firstChild = next; },
+        };
+        pool.nodesLookup = new Map([[42, leaf]]);
+        pool.layers = {removeElementMask() {}};
+        pool.applyLeafPlacement = () => {};
+        pool.createTextboxElement = () => new Area();
+        field.fire('compositionstart');
+        field.fire('input');
+        pool.reconcileTextboxValue(field, 'obsolete correction', 1);
+        field.fire('compositionend');
+        messages.length = 0;
+        if (replace) pool.textboxUpdate({id: 42, is_text_area: true});
+        else pool.textboxDelete(42);
+        field.fire('input');
+        field.fire('keydown');
+        await new Promise(resolve => setTimeout(resolve, 1));
+        assert.deepEqual(messages, []);
+        assert.equal(field.value, 'Until Monday!');
+        if (replace) {
+            leaf.firstChild.fire('input');
+            assert.deepEqual(messages, [{FormTextboxInput: {id: 42, text: field.value, edit_revision: 2}}]);
+        }
+    }
 });
 
 test('multiline Return keeps native newline behavior', () => {

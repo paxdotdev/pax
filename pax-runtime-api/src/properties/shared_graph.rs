@@ -795,6 +795,7 @@ impl PropertyGraph {
                 graph: Rc::downgrade(&self.inner),
                 id: next_id(),
                 closed: Cell::new(false),
+                effects_suspended: Cell::new(false),
                 properties: RefCell::new(HashSet::new()),
             }),
         };
@@ -883,6 +884,7 @@ pub(super) struct BindingScopeInner {
     graph: std::rc::Weak<GraphInner>,
     id: u64,
     pub(super) closed: Cell<bool>,
+    pub(super) effects_suspended: Cell<bool>,
     properties: RefCell<HashSet<u64>>,
 }
 
@@ -903,6 +905,12 @@ pub struct BindingScope {
 }
 
 impl BindingScope {
+    // Stop scheduled effects and cutoff propagation before releasing this
+    // owner's graph attachments. Other owners can still read shared values.
+    pub fn suspend_effects(&self) {
+        self.inner.effects_suspended.set(true);
+    }
+
     /// Evaluate an owner-thread node access without reviving a detached view.
     pub fn with_graph<R>(&self, body: impl FnOnce() -> R) -> R {
         let graph = PropertyGraph {
@@ -937,6 +945,7 @@ impl BindingScope {
     }
 
     pub fn resume(&self) {
+        self.inner.effects_suspended.set(false);
         if !self.inner.closed.replace(false) {
             return;
         }

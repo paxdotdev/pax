@@ -145,6 +145,14 @@ impl DirtyCanvasNodes {
     }
 }
 
+// A host emits a qualified tap separately, just after the matching touch end.
+// The release handler may have navigated or even remounted the same node.
+#[derive(Clone, Copy)]
+struct TouchRelease {
+    ray: Point2<Window>,
+    target: Option<(ExpandedNodeIdentifier, u64)>,
+}
+
 /// Shared context for properties pass recursion
 pub struct RuntimeContext {
     /// A host may prepare this application while another application is visible.
@@ -156,6 +164,7 @@ pub struct RuntimeContext {
     #[cfg(feature = "profiling")]
     pub(crate) mount_capture: RefCell<Option<crate::engine::startup::selection_capture::Capture>>,
     pub(crate) startup: RefCell<crate::engine::startup::Startup>,
+    pub(crate) deferred: crate::engine::deferred::DeferredMounts,
     pub(crate) admission_changes:
         RefCell<crate::viewport_proximity::admission_cache::AdmissionChanges>,
     pub(crate) visible_groups: RefCell<crate::engine::startup::visible_groups::VisibleGroups>,
@@ -182,6 +191,7 @@ pub struct RuntimeContext {
     node_cache: RefCell<NodeCache>,
     last_topmost_element: RefCell<Weak<ExpandedNode>>,
     active_touch_targets: RefCell<HashMap<i64, ExpandedNodeIdentifier>>,
+    last_touch_release: Cell<Option<TouchRelease>>,
     pub(crate) outside_clicks: RefCell<crate::click_outside::OutsideClicks>,
     pub(crate) mouse_input: RefCell<crate::mouse_input::MouseInput>,
     pub(crate) wheel_regions: RefCell<crate::wheel_input::WheelRegions>,
@@ -363,6 +373,7 @@ impl RuntimeContext {
             #[cfg(feature = "profiling")]
             mount_capture: Default::default(),
             startup: Default::default(),
+            deferred: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),
             input_capture_changes: Default::default(),
@@ -376,6 +387,7 @@ impl RuntimeContext {
             root_expanded_node: RefCell::new(Weak::new()),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
+            last_touch_release: Default::default(),
             mouse_input: Default::default(),
             wheel_regions: Default::default(),
             queued_custom_events: Default::default(),
@@ -448,6 +460,7 @@ impl RuntimeContext {
             #[cfg(feature = "profiling")]
             mount_capture: Default::default(),
             startup: Default::default(),
+            deferred: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),
             input_capture_changes: Default::default(),
@@ -467,6 +480,7 @@ impl RuntimeContext {
             design_preview: Default::default(),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
+            last_touch_release: Default::default(),
             mouse_input: Default::default(),
             wheel_regions: Default::default(),
             queued_custom_events: Default::default(),
@@ -539,6 +553,7 @@ impl RuntimeContext {
             #[cfg(feature = "profiling")]
             mount_capture: Default::default(),
             startup: Default::default(),
+            deferred: Default::default(),
             admission_changes: Default::default(),
             visible_groups: Default::default(),
             input_capture_changes: Default::default(),
@@ -559,6 +574,7 @@ impl RuntimeContext {
             design_preview: Default::default(),
             node_cache: RefCell::new(NodeCache::new()),
             active_touch_targets: Default::default(),
+            last_touch_release: Default::default(),
             mouse_input: Default::default(),
             queued_custom_events: Default::default(),
             queued_renders: Default::default(),
@@ -1039,6 +1055,7 @@ impl RuntimeContext {
 
     /// Route a touch sequence to the node hit at touch-down, even after the finger moves away.
     pub fn capture_touch_target(&self, identifier: i64, target: ExpandedNodeIdentifier) {
+        self.last_touch_release.set(None);
         borrow_mut!(self.active_touch_targets).insert(identifier, target);
     }
 
@@ -1054,6 +1071,35 @@ impl RuntimeContext {
     pub fn release_touch_target(&self, identifier: i64) -> Option<Rc<ExpandedNode>> {
         let target = borrow_mut!(self.active_touch_targets).remove(&identifier)?;
         self.get_expanded_node_by_eid(target)
+    }
+
+    /// Release touch capture and remember its owner for the following host tap.
+    #[doc(hidden)]
+    pub fn touch_end_target(
+        &self,
+        identifier: i64,
+        ray: Point2<Window>,
+    ) -> Option<Rc<ExpandedNode>> {
+        let owner = self.release_touch_target(identifier);
+        self.last_touch_release.set(Some(TouchRelease {
+            ray,
+            target: owner.as_ref().map(|node| (node.id, node.mount_epoch.get())),
+        }));
+        owner
+    }
+
+    /// Keep standalone activations, but never transfer a touch to content that
+    /// appeared under the finger during the gesture.
+    #[doc(hidden)]
+    pub fn tap_target(self: &Rc<Self>, ray: Point2<Window>) -> Option<Rc<ExpandedNode>> {
+        let release = self.last_touch_release.take();
+        let hit = self.get_topmost_element_beneath_ray(ray)?;
+        if let Some(release) = release.filter(|event| event.ray == ray) {
+            if release.target != Some((hit.id, hit.mount_epoch.get())) {
+                return None;
+            }
+        }
+        Some(hit)
     }
 
     /// Store a screenshot payload delivered by the chassis.
@@ -1121,6 +1167,13 @@ impl RuntimeContext {
             }
         };
 
+        if change != ScrollerSurfaceStateChange::Unchanged {
+            let displayed = self.invalidate_scroll_input(id);
+            self.invalidate_projected_scroll_descendants(id);
+            if !displayed {
+                return change;
+            }
+        }
         match change {
             ScrollerSurfaceStateChange::Unchanged => {}
             ScrollerSurfaceStateChange::ScrollOnly | ScrollerSurfaceStateChange::Geometry => {
@@ -1141,11 +1194,6 @@ impl RuntimeContext {
                 self.mark_layer_canvas_plans_dirty();
                 self.mark_occlusion_dirty_for_node(id);
             }
-        }
-
-        if change != ScrollerSurfaceStateChange::Unchanged {
-            self.invalidate_scroll_input(id);
-            self.invalidate_projected_scroll_descendants(id);
         }
 
         change
@@ -1185,10 +1233,11 @@ impl RuntimeContext {
         };
 
         if change == ScrollerSurfaceStateChange::ScrollOnly {
-            self.invalidate_scroll_input(id);
-            self.mark_occlusion_presentation_dirty(id);
-            self.invalidate_viewport_presentation();
-            self.mark_layer_canvas_plans_dirty();
+            if self.invalidate_scroll_input(id) {
+                self.mark_occlusion_presentation_dirty(id);
+                self.invalidate_viewport_presentation();
+                self.mark_layer_canvas_plans_dirty();
+            }
             self.invalidate_projected_scroll_descendants(id);
         }
 
@@ -1490,6 +1539,9 @@ impl RuntimeContext {
 
     /// Mark which node currently delegates root scrolling behavior to the page.
     pub fn set_root_scroller_id(&self, id: Option<u32>) {
+        if id.is_some_and(|id| self.defer_root_scroller(id)) {
+            return;
+        }
         let previous = self.root_scroller_id.replace(id);
         for id in previous.into_iter().chain(id) {
             self.invalidate_scroll_input(id);
@@ -1856,12 +1908,13 @@ impl RuntimeContext {
     }
 
     pub(crate) fn is_undisplayed_parked_node(&self, node: &ExpandedNode) -> bool {
-        self.visible_groups.borrow().may_have_parked_nodes()
-            && !self
-                .occlusion_state
-                .borrow()
-                .contains_node(node.id.to_u32())
-            && self.behind_parked_presentation(node)
+        node.is_preparing()
+            || self.visible_groups.borrow().may_have_parked_nodes()
+                && !self
+                    .occlusion_state
+                    .borrow()
+                    .contains_node(node.id.to_u32())
+                && self.behind_parked_presentation(node)
     }
 
     #[track_caller]
@@ -2070,6 +2123,26 @@ impl RuntimeContext {
             stats.visibility_cache_bytes += bytes;
         }
         stats
+    }
+
+    pub(crate) fn batch_mask_removals(&self) -> impl Drop + '_ {
+        struct Flush<'a>(Option<&'a RuntimeContext>);
+        impl Drop for Flush<'_> {
+            fn drop(&mut self) {
+                if let Some(ctx) = self.0 {
+                    ctx.scene_geometry
+                        .borrow_mut()
+                        .mask_plans
+                        .finish_retirement();
+                }
+            }
+        }
+        let first = self
+            .scene_geometry
+            .borrow_mut()
+            .mask_plans
+            .begin_retirement();
+        Flush(first.then_some(self))
     }
 
     pub(crate) fn prepare_mask_plan(
@@ -2359,7 +2432,10 @@ impl RuntimeContext {
             let Some(node) = node_cache.eid_to_node.get(id) else {
                 continue;
             };
-            if node.is_render_source() || (has_parked && self.behind_parked_presentation(node)) {
+            if node.is_render_source()
+                || node.is_preparing()
+                || (has_parked && self.behind_parked_presentation(node))
+            {
                 continue;
             }
             let occlusion = node.occlusion.get();
@@ -3710,7 +3786,9 @@ impl RuntimeContext {
     }
 
     pub fn enqueue_native_message(&self, message: NativeMessage) {
-        borrow_mut!(self.messages).push(message)
+        if let Some(message) = self.deferred.filter_message(message) {
+            borrow_mut!(self.messages).push(message)
+        }
     }
 
     pub fn take_native_messages(&self) -> Vec<NativeMessage> {
@@ -5711,10 +5789,15 @@ mod light_scope_tests {
 }
 
 impl RuntimeContext {
-    fn invalidate_scroll_input(&self, id: u32) {
+    // A staged scroller needs current offsets for layout but has no displayed
+    // scroll island yet. Its first coverage comes from admission, and treating
+    // it as an unisolated scroll would rebuild the entire displayed scene.
+    fn invalidate_scroll_input(&self, id: u32) -> bool {
         if let Some(node) = self.get_expanded_node_by_eid(ExpandedNodeIdentifier(id)) {
             node.scroll_state.invalidate();
+            return !node.is_preparing();
         }
+        true
     }
 
     pub(crate) fn presentation_work(

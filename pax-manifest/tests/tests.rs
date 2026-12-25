@@ -176,6 +176,7 @@ mod tests {
             path_property: "path".to_string(),
             default_property: "default".to_string(),
             modal: false,
+            deferred_property: Some("deferred".into()),
         }
     }
 
@@ -1242,7 +1243,7 @@ mod tests {
                 >
                     <Text id=home />
                 </Route>
-                <Route path="/settings/*">
+                <Route path="/settings/*" deferred=false>
                     <Group id=settings />
                     <Text id=settings_title />
                 </Route>
@@ -1264,6 +1265,38 @@ mod tests {
             file!(),
         );
 
+        let owner = component.type_id.clone();
+        let manifest = PaxManifest {
+            components: BTreeMap::from([(owner.clone(), component.clone())]),
+            main_component_type_id: owner.clone(),
+            type_table: Default::default(),
+            assets_dirs: vec![],
+            engine_import_path: "pax_engine".to_string(),
+        };
+        let rich =
+            pax_manifest::binary::from_slice(&pax_manifest::binary::to_vec(&manifest).unwrap())
+                .unwrap();
+        let ir = pax_manifest::program_ir::ProgramIR::from_manifest(&manifest);
+        let baked = pax_manifest::program_ir::binary::from_slice(
+            &pax_manifest::program_ir::binary::to_vec(&ir).unwrap(),
+        )
+        .unwrap();
+        for template in [
+            rich.components[&owner].template.as_ref().unwrap(),
+            baked.components[&owner].template.as_ref().unwrap(),
+        ] {
+            let router = template.get_node(&template.get_root()[0]).unwrap();
+            let branches = &router
+                .control_flow_settings
+                .as_ref()
+                .unwrap()
+                .route_branches;
+            assert_eq!(
+                branches.iter().map(|b| b.deferred).collect::<Vec<_>>(),
+                [true, false, true]
+            );
+            assert!(branches.iter().all(|b| b.child_ids.len() == 1));
+        }
         let template = component.template.unwrap();
         let router_id = template.get_root().remove(0);
         let router_node = template.get_node(&router_id).unwrap();
@@ -1274,6 +1307,9 @@ mod tests {
             pax_manifest::PaxType::Router
         ));
         assert_eq!(control_flow_settings.route_branches.len(), 3);
+        assert!(control_flow_settings.route_branches[0].deferred);
+        assert!(!control_flow_settings.route_branches[1].deferred);
+        assert!(control_flow_settings.route_branches[2].deferred);
         assert_eq!(
             control_flow_settings.route_branches[0].path.as_deref(),
             Some("/")
@@ -1403,6 +1439,7 @@ mod tests {
                 path_property: "pattern".to_string(),
                 default_property: "fallback".to_string(),
                 modal: true,
+                deferred_property: None,
             },
         );
 
@@ -1439,6 +1476,10 @@ mod tests {
         assert!(control_flow_settings.route_branches[0].modal);
         assert!(control_flow_settings.route_branches[1].default);
         assert!(control_flow_settings.route_branches[1].modal);
+        assert!(control_flow_settings
+            .route_branches
+            .iter()
+            .all(|branch| !branch.deferred));
 
         let sheet_route_id = control_flow_settings.route_branches[0].child_ids[0].clone();
         let sheet_route = template.get_node(&sheet_route_id).unwrap();
@@ -1454,6 +1495,23 @@ mod tests {
                     SettingElement::Setting(token, _value) if token.token_value == "motion"
                 )
             }));
+    }
+
+    #[test]
+    #[should_panic(expected = "route branch deferred must be a boolean literal")]
+    fn route_scheduling_is_static() {
+        let route = TypeId::build_singleton("Route", Some("Route"));
+        assemble_component_definition_with_route_branches(
+            ParsingContext::default(),
+            r#"<Router><Route path="/notes" deferred={self.slow}/></Router>"#,
+            false,
+            HashMap::from([("Route".into(), route.clone())]),
+            HashMap::from([(route, default_route_branch_descriptor())]),
+            "crate",
+            TypeId::build_singleton("Example", Some("Example")),
+            "example.pax",
+            file!(),
+        );
     }
 
     #[test]
@@ -1789,7 +1847,7 @@ mod tests {
                 >
                     <Text id=home />
                 </Route>
-                <Route path="/settings/*">
+                <Route path="/settings/*" deferred=false>
                     <Group id=settings />
                     <Text id=settings_title />
                 </Route>
@@ -1813,7 +1871,8 @@ mod tests {
 
         let rendered = press_code_serialization_template(component).unwrap();
         assert!(rendered.contains("<Router>"));
-        assert!(rendered.contains(r#"<Route path="/settings/*">"#));
+        assert_eq!(rendered.matches("<Route ").count(), 3);
+        assert!(rendered.contains("deferred=false"));
         assert!(rendered.contains("<Route default=true>"));
         assert!(rendered.contains("metadata=RouteMetadata"));
         assert!(rendered.contains(r#"title: "Home""#));
@@ -1844,6 +1903,17 @@ mod tests {
         assert_eq!(branches[1].child_ids.len(), 1);
         assert_eq!(branches[2].child_ids.len(), 1);
         assert!(branches[2].default);
+        assert_eq!(
+            branches.iter().map(|b| b.deferred).collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        assert_eq!(
+            template
+                .get_children(&branches[1].child_ids[0])
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(
             branches[0]
                 .metadata

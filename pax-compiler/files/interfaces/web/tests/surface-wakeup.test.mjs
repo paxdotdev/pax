@@ -109,6 +109,8 @@ function harness(search = "", webGpu = false, sessionOptions, view, chassisOverr
     const draw = () => { calls.render++; time += renderCost; duringRender?.(); return {
         pending: exhausted || warm, visible_pending: exhausted, allowance_exhausted: exhausted}; };
     const chassis = {set_property_waker() {},
+        enable_native_staging() {}, deferred_mount_elapsed_ms: () => 0,
+        ready_visible_groups: () => [], hidden_native_group_members: () => [],
         prepare_background_mounting() { admissionSetup.push('prepared'); },
         supports_scroll_work_extension: () => webGpu,
         mount_scroll_intent() {},

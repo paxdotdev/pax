@@ -179,11 +179,30 @@ impl ConditionalInstance {
             conditional_branches
         };
 
-        let deps = branch_conditions
+        let mut deps = branch_conditions
             .iter()
             .map(|condition| condition.untyped())
             .collect::<Vec<_>>();
-        let first = RefCell::new(if is_mount {
+        let mut gate = None;
+        let first = RefCell::new(if is_mount && expanded_node.can_slice_expansion() {
+            let work = FirstExpansion::new(expanded_node, &self, &branch_conditions);
+            let ready = LocalProperty::new(false);
+            deps.push(ready.untyped());
+            gate = Some(ready.clone());
+            let cursor = Rc::downgrade(&work);
+            context.queue_expansion(expanded_node, move |owner, ctx| {
+                let Some(cursor) = cursor.upgrade() else {
+                    return true;
+                };
+                if !cursor.prepare_one(ctx) {
+                    return false;
+                }
+                ready.set(true);
+                owner.children.read(|_| ());
+                true
+            });
+            Some(work)
+        } else if is_mount {
             context.schedule_first_expansion(expanded_node, || {
                 FirstExpansion::new(expanded_node, &self, &branch_conditions)
             })
@@ -200,6 +219,9 @@ impl ConditionalInstance {
                     let Some(cloned_expanded_node) = weak_ref_self.upgrade() else {
                         panic!("ran evaluator after expanded node dropped (conditional elem)")
                     };
+                    if gate.as_ref().is_some_and(|ready| !ready.get()) {
+                        return Vec::new();
+                    }
                     let active_branch = branch_conditions
                         .iter()
                         .enumerate()

@@ -228,6 +228,7 @@ impl RuntimeContext {
     }
 
     pub(crate) fn invalidate_viewport_presentation(&self) {
+        self.deferred.request_viewport_refresh();
         let mut state = self.viewport_proximity.borrow_mut();
         if !state.registrations.is_empty() {
             state.pending = true;
@@ -255,7 +256,7 @@ impl RuntimeContext {
 
     pub(crate) fn register_viewport_proximity(self: &Rc<Self>, node: &Rc<ExpandedNode>) {
         // A detached mask source has a component lifetime but no viewport presence.
-        if node.is_render_source() {
+        if node.is_render_source() || node.is_preparing() {
             return;
         }
         if ![
@@ -684,7 +685,7 @@ impl RuntimeContext {
         }
     }
 
-    fn viewport_observation_rect(&self) -> Rect {
+    pub(crate) fn viewport_observation_rect(&self) -> Rect {
         if self.get_root_scroller_id().is_some() {
             if let Some(visual) = self.get_visual_viewport_state() {
                 let x = visual.page_scroll_x + visual.offset_x;

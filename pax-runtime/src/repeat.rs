@@ -17,6 +17,7 @@ use crate::{
     RuntimePropertiesStackFrame,
 };
 
+mod first_expansion;
 mod value_eq;
 
 fn update_repeat_bindings(
@@ -1495,12 +1496,46 @@ impl RepeatInstance {
         let cached_children: Rc<RefCell<Vec<Rc<ExpandedNode>>>> = Default::default();
         let keyed_groups: Rc<RefCell<Vec<RepeatChildGroup>>> = Default::default();
 
+        let first = RefCell::new(if is_mount && expanded_node.can_slice_expansion() {
+            let first = self.schedule_rows(
+                expanded_node,
+                context,
+                source_expression.clone(),
+                i_symbol.clone(),
+                elem_symbol.clone(),
+                repeat_key_expression.clone(),
+                &deps,
+            );
+            deps.push(first.ready.untyped());
+            Some(first)
+        } else {
+            None
+        });
+
         let children = LocalProperty::computed_with_name(
             move || {
                 let Some(cloned_expanded_node) = weak_ref_self.upgrade() else {
                     panic!("ran evaluator after expanded node dropped (repeat elem)")
                 };
                 let source_len = source_expression.read(Self::source_len);
+                if first.borrow().is_some() {
+                    if !first.borrow().as_ref().unwrap().ready.get() {
+                        return Vec::new();
+                    }
+                    let prepared = first.take().unwrap();
+                    let rows = prepared.rows.take();
+                    *borrow_mut!(last_length) = source_len;
+                    *borrow_mut!(last_i_sym) = i_symbol.get();
+                    *borrow_mut!(last_elem_sym) = elem_symbol.get();
+                    *borrow_mut!(keyed_groups) = rows.groups;
+                    let children = cloned_expanded_node.attach_children(
+                        rows.children,
+                        &cloned_context,
+                        &cloned_expanded_node.parent_frame,
+                    );
+                    *borrow_mut!(cached_children) = children.clone();
+                    return children;
+                }
                 if let Some(repeat_key_expression) = &repeat_key_expression {
                     let i_symbol_value = i_symbol.get();
                     let elem_symbol_value = elem_symbol.get();
@@ -1548,24 +1583,13 @@ impl RepeatInstance {
                 let active_children = borrow!(cloned_expanded_node.active_children).clone();
                 let mut selected_children = Vec::new();
                 for i in 0..source_len {
-                    let property_i = LocalProperty::new(i);
-                    let cp_source_expression = source_expression.clone();
-                    // Replacing the source vector must not invalidate geometry,
-                    // paint and masks for siblings whose payload did not change.
-                    // Use the same exact representation check as keyed repeats.
-                    let property_elem = LocalProperty::computed_with_cutoff_and_name(
-                        move || cp_source_expression.read(|source| Self::source_elem(source, i)),
-                        &[source_expression.untyped()],
-                        value_eq::same_value,
-                        "repeat elem",
-                    );
-                    let scope = Self::repeat_scope(
+                    let new_env = Self::positional_env(
+                        &cloned_expanded_node,
+                        &source_expression,
+                        i,
                         i_symbol_value.clone(),
                         elem_symbol_value.clone(),
-                        property_i,
-                        property_elem,
                     );
-                    let new_env = cloned_expanded_node.stack.push(scope);
                     for (template_offset, template) in template_children.iter().enumerate() {
                         let flat_index = i * template_children.len() + template_offset;
                         let active = symbols_unchanged
@@ -1630,6 +1654,29 @@ impl RepeatInstance {
             &format!("repeat_children (node id: {})", expanded_node.id.0),
         );
         expanded_node.children.replace_with(children);
+    }
+
+    fn positional_env(
+        owner: &ExpandedNode,
+        source: &LocalProperty<PaxValue>,
+        i: usize,
+        i_symbol: Option<String>,
+        elem_symbol: Option<String>,
+    ) -> Rc<RuntimePropertiesStackFrame> {
+        // Replacing a vector must not invalidate siblings with identical payloads.
+        let values = source.clone();
+        let elem = LocalProperty::computed_with_cutoff_and_name(
+            move || values.read(|source| Self::source_elem(source, i)),
+            &[source.untyped()],
+            value_eq::same_value,
+            "repeat elem",
+        );
+        owner.stack.push(Self::repeat_scope(
+            i_symbol,
+            elem_symbol,
+            LocalProperty::new(i),
+            elem,
+        ))
     }
 
     fn source_len(source: &PaxValue) -> usize {
@@ -1742,6 +1789,35 @@ impl RepeatInstance {
             })
     }
 
+    fn row_key(
+        owner: &ExpandedNode,
+        expression: &ExpressionInfo,
+        used: &mut HashSet<RepeatKey>,
+        i_symbol: Option<String>,
+        elem_symbol: Option<String>,
+        i: usize,
+        elem: &PaxValue,
+    ) -> RepeatKey {
+        let scope = Self::repeat_scope(
+            i_symbol,
+            elem_symbol,
+            LocalProperty::new(i),
+            LocalProperty::new(elem.clone()),
+        );
+        match Self::evaluate_key(expression, owner.stack.push(scope), i) {
+            Some(key) if used.insert(key.clone()) => key,
+            Some(key) => {
+                log::warn!(
+                    "duplicate repeat key {:?} at index {}; using positional fallback",
+                    key,
+                    i
+                );
+                RepeatKey::Synthetic(i)
+            }
+            None => RepeatKey::Synthetic(i),
+        }
+    }
+
     fn compute_keyed_children(
         expanded_node: &Rc<ExpandedNode>,
         context: &Rc<RuntimeContext>,
@@ -1766,28 +1842,15 @@ impl RepeatInstance {
 
         for i in 0..source_len {
             let elem = source_expression.read(|source| Self::source_elem(source, i));
-            let key_probe_i = LocalProperty::new(i);
-            let key_probe_elem = LocalProperty::new(elem.clone());
-            let key_probe_scope = Self::repeat_scope(
+            let key = Self::row_key(
+                expanded_node,
+                key_expression,
+                &mut used_keys,
                 i_symbol_value.clone(),
                 elem_symbol_value.clone(),
-                key_probe_i,
-                key_probe_elem,
+                i,
+                &elem,
             );
-            let key_probe_env = expanded_node.stack.push(key_probe_scope);
-            let evaluated_key = Self::evaluate_key(key_expression, key_probe_env, i);
-            let key = match evaluated_key {
-                Some(key) if used_keys.insert(key.clone()) => key,
-                Some(key) => {
-                    log::warn!(
-                        "duplicate repeat key {:?} at index {}; using positional fallback",
-                        key,
-                        i
-                    );
-                    RepeatKey::Synthetic(i)
-                }
-                None => RepeatKey::Synthetic(i),
-            };
 
             let group = if let Some(group) = old_groups_by_key.remove(&key) {
                 update_repeat_bindings(&group.i, &group.elem, i, elem);

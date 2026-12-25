@@ -13,8 +13,9 @@ use crate::{
 };
 
 const MAGIC: &[u8; 8] = b"PAXP\x00IR\x00";
+// Version 9 preserves the selected route's scheduling policy.
 // Version 8 adds the inputs needed to install per-instance defaults in a baked program.
-const VERSION: u8 = 8;
+const VERSION: u8 = 9;
 
 /// Runtime-facing semantic program model derived from a rich `PaxManifest`.
 ///

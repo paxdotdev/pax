@@ -26,6 +26,12 @@ fn manifest() -> PaxManifest {
     parent.type_id = child.clone();
     parent.control_flow_settings = Some(ControlFlowSettingsDefinition {
         condition_expression: Some(expression.clone()),
+        route_branches: vec![ControlFlowRouteBranchDefinition {
+            path: Some("/details".into()),
+            deferred: true,
+            child_ids: vec![child_id.clone()],
+            ..Default::default()
+        }],
         ..Default::default()
     });
     parent.settings = Some(vec![
@@ -118,6 +124,7 @@ fn manifest() -> PaxManifest {
             path_property: "pattern".into(),
             default_property: "fallback".into(),
             modal: true,
+            deferred_property: Some("deferred".into()),
         }),
     };
     // The compiled Rust representation must retain duration units used when

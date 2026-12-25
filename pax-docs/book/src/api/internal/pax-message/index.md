@@ -2025,6 +2025,11 @@ The browser no longer owns scrolling for the root scroller.
 Messages emitted by the runtime to create, update, delete, or configure native/chassis resources.
 
 #### Variants
+##### `TextMeasure`([`TextPatch`](../../../api/internal/pax-message/index.md#textpatch))
+Measure a complete Text snapshot without installing an interactive view.
+The result uses the same generation protocol as an ordinary TextUpdate.
+A missing generation retires any detached request for this id.
+
 ##### `TextCreate`([`AnyCreatePatch`](../../../api/internal/pax-message/index.md#anycreatepatch))
 ##### `TextUpdate`([`TextPatch`](../../../api/internal/pax-message/index.md#textpatch))
 ##### `TextDelete`(`u32`)
@@ -2080,6 +2085,13 @@ Messages emitted by the runtime to create, update, delete, or configure native/c
 ##### `Screenshot`([`ScreenshotPatch`](../../../api/internal/pax-message/index.md#screenshotpatch))
 ##### `MeshLoad` `{` `request`: `u32`, `path`: `String` `}`
 ##### `MeshCancel`(`u32`)
+#### Implementations
+##### `surface_id`
+<pre><code class="api-signature language-rust ignore">pub fn surface_id(&amp;self) -&gt; Option&lt;u32&gt;</code></pre>
+
+The native surface mutated by this patch. Commands, resource loads and
+measurements may proceed even when a surface has yet to be presented.
+
 ---
 
 ### `TextAlignHorizontalMessage`

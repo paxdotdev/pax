@@ -93,10 +93,11 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
     };
 
     let lastPositions = new Map<number, {x: number, y: number}>();
-    let lastTouchTap: {x: number, y: number, timestamp: number} | undefined;
+    const touchTargets = new Map<number, Element>();
+    let lastTouchTap: {x: number, y: number, timestamp: number, leaf: string | null | undefined} | undefined;
     let touchStartedCovered = false;
     let activeTapTouchIdentifier: number | undefined;
-    let activeTapStart: {x: number, y: number} | undefined;
+    let activeTapStart: {x: number, y: number, leaf: string | null} | undefined;
     let coveredTouch: {target: Element; id: number; x: number; y: number; scrollX: boolean; scrollY: boolean} | undefined;
     const tapMovementTolerance = 10;
     // The engine already applies the Scroller offset. A document-sized mount moves
@@ -152,6 +153,16 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         return elapsed < 750 && distanceX < 25 && distanceY < 25;
     }
 
+    // A compatibility mouse sequence can hit a different control than the
+    // touch. Match the leaf, so a new label inside the same control is fine.
+    function nativeLeafId(target: EventTarget | null) {
+        return target instanceof Element ? target.closest('.native-leaf[pax_id]')?.getAttribute('pax_id') ?? null : null;
+    }
+    function retargetedTouch(evt: MouseEvent) {
+        return lastTouchTap !== undefined && isTouchGeneratedMouseEvent(evt)
+            && lastTouchTap.leaf !== nativeLeafId(evt.target);
+    }
+
     // Safari can label the compatibility click "mouse" after a touch pointerup.
     // A genuine new mouse/pen press has its own pointerdown, even at the same pixel.
     addWindowListener('pointerdown', (event: PointerEvent) => {
@@ -171,7 +182,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         const touchClick = isTouchGeneratedMouseEvent(evt);
         const coveredAtPress = touchClick ? touchStartedCovered : coveredMousePresses.has(button);
         coveredMousePresses.delete(button);
-        if (coveredAtPress || nativePointerOccluded(evt.target, evt.clientX, evt.clientY)) blockNativePointer(evt);
+        if (coveredAtPress || retargetedTouch(evt) || nativePointerOccluded(evt.target, evt.clientX, evt.clientY)) blockNativePointer(evt);
         if (touchClick) {
             lastTouchTap = undefined;
             touchStartedCovered = false;
@@ -285,6 +296,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         }
     }, {"passive": wheelPassive, "capture": true});
     addWindowListener('mousedown', (evt) => {
+        if (retargetedTouch(evt)) return blockNativePointer(evt);
         const button = getMouseButton(evt);
         // Check before dispatch: a Pax mouse-down handler can remove the overlay.
         const touchMouse = isTouchGeneratedMouseEvent(evt);
@@ -313,6 +325,13 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
     }, true);
     addWindowListener('mouseup', (evt) => {
         const button = getMouseButton(evt);
+        if (retargetedTouch(evt)) {
+            if (pressedButtons.delete(button)) {
+                chassis.interrupt({MouseCancel: {...lastMouse, button, modifiers: []}}, []);
+                currentButton = [...pressedButtons].pop() ?? "Left";
+            }
+            return blockNativePointer(evt);
+        }
         pressedButtons.delete(button);
         if (coveredMousePresses.has(button) && evt.target instanceof Element && mount.contains(evt.target)) blockNativePointer(evt);
         let event = {
@@ -353,6 +372,29 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
             evt.preventDefault();
         }
     }, true);
+    // Browsers deliver touchend to the original DOM target even if it has
+    // left the document. In that case mount's capture listener never runs.
+    // Observe only the lifetime of this contact and cancel before the
+    // browser can synthesize a new press against the replacement page.
+    function detachedTouchEnd(event: Event) {
+        if (disposed || mount.contains(event.target as Node)) return;
+        const evt = event as TouchEvent;
+        const touch = evt.changedTouches[0];
+        if (evt.type === 'touchend' && touch) {
+            evt.preventDefault();
+            lastTouchTap = {x: touch.clientX, y: touch.clientY, timestamp: performance.now(), leaf: undefined};
+        }
+        cancelTouches(evt);
+    }
+    function forgetTouch(id: number) {
+        lastPositions.delete(id);
+        const target = touchTargets.get(id);
+        if (!target) return;
+        touchTargets.delete(id);
+        for (const other of touchTargets.values()) if (other === target) return;
+        target.removeEventListener('touchend', detachedTouchEnd, true);
+        target.removeEventListener('touchcancel', detachedTouchEnd, true);
+    }
     addWindowListener('touchstart', (evt: TouchEvent) => {
         options.nativeScrollIntent?.(evt.target, true, true);
         let event = {
@@ -360,7 +402,15 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
                 "touches": getTouchMessages(evt.touches)
             }
         };
+        const leaf = nativeLeafId(evt.target);
         Array.from(evt.changedTouches).forEach(touch => {
+            forgetTouch(touch.identifier);
+            const target = touch.target ?? evt.target;
+            if (target instanceof Element && target !== mount) {
+                touchTargets.set(touch.identifier, target);
+                target.addEventListener('touchend', detachedTouchEnd, {capture: true, passive: false});
+                target.addEventListener('touchcancel', detachedTouchEnd, true);
+            }
             lastPositions.set(touch.identifier, { x: touch.clientX, y: touch.clientY });
         });
         const touch = evt.changedTouches[0];
@@ -397,7 +447,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
             : undefined;
         activeTapStart = activeTapTouchIdentifier === undefined
             ? undefined
-            : {x: evt.changedTouches[0].clientX, y: evt.changedTouches[0].clientY};
+            : {x: evt.changedTouches[0].clientX, y: evt.changedTouches[0].clientY, leaf};
         if (r1.prevent_default) {
             evt.preventDefault();
         }
@@ -451,6 +501,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
                     x: touch.clientX,
                     y: touch.clientY,
                     timestamp: performance.now(),
+                    leaf: activeTapStart?.leaf,
                 };
                 let tapEvent = {
                     "Tap": {
@@ -465,11 +516,9 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         if (res.prevent_default || tapPreventDefault) {
             evt.preventDefault();
         }
-        Array.from(evt.changedTouches).forEach(touch => {
-            lastPositions.delete(touch.identifier);
-        });
+        Array.from(evt.changedTouches).forEach(touch => forgetTouch(touch.identifier));
     }, {"passive": false, "capture": true});
-    addWindowListener('touchcancel', (evt: TouchEvent) => {
+    function cancelTouches(evt: TouchEvent) {
         coveredTouch = undefined;
         let event = {
             "TouchCancel": {
@@ -482,10 +531,9 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
         if (res.prevent_default) {
             evt.preventDefault();
         }
-        Array.from(evt.changedTouches).forEach(touch => {
-            lastPositions.delete(touch.identifier);
-        });
-    }, {"passive": true, "capture": true});
+        Array.from(evt.changedTouches).forEach(touch => forgetTouch(touch.identifier));
+    }
+    addWindowListener('touchcancel', cancelTouches, {"passive": true, "capture": true});
     addWindowListener('keydown', (evt) => {
         // Escape remains an application dismissal shortcut while a native editor has focus.
         // IME composition must keep its own Escape handling.
@@ -581,6 +629,7 @@ export function setupEventListeners(chassis: PaxChassisWeb, mount: HTMLElement, 
     return () => {
         cancelMouse();
         disposed = true;
+        for (const id of touchTargets.keys()) forgetTouch(id);
         while (disposers.length > 0) {
             let dispose = disposers.pop();
             dispose?.();

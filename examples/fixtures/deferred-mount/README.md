@@ -1,0 +1,58 @@
+# Tide log
+
+This small app exercises a responsive route outlet, delayed content, and an
+autosized chart. Run from the repository root.
+
+```sh
+pax-cli run --bg --path examples/fixtures/deferred-mount --target web
+pax-cli run --bg --path examples/fixtures/deferred-mount --target macos
+```
+
+## Try it
+
+1. In **Log**, type a note and choose **Show chart**. The chart, wrapped
+   caption, and new position of “End of notes” should appear together. Resize
+   the window until the caption wraps. Try hiding and showing the chart
+   quickly. **Count** should keep working throughout.
+2. Choose **North**. The previous screen stays live while the station mounts.
+   Go back immediately in the browser. If North has not appeared yet, the
+   original textbox keeps its identity and value. Try North again and wait
+   for the readings. Scroll the list.
+3. Open **Notes**. Only the nested outlet changes. The station stays in place
+   and the newly displayed text field requests focus. In a browser, reload
+   `/station/North/notes` to check the same match at startup.
+4. Choose **South**. Its first request fails. **Retry** replaces the request
+   without adding a history entry. Press it twice quickly or leave while a
+   request is pending. The counter at the top records replies rejected by
+   cancelled scopes.
+5. Choose **Now** during a station change. Its small route opts into
+   synchronous mounting with `deferred=false`. A late station reply must
+   leave this screen alone.
+
+## How it works
+
+[The main template](src/lib.pax) uses `if` to create a fresh `Deferred` for
+each opening. Its width comes from the surrounding stack. Its height comes
+from the chart and measured text. Standard routes prepare automatically
+during navigation.
+
+[The station](src/station.rs) starts an operation at mount and owns its scope.
+[The simulated service](src/lib.rs) runs in the app and intentionally delivers
+replies after clients have gone away. It needs no server. Station data and
+route presentation are independent. The [station template](src/station.pax)
+can show loading and failure states immediately, then mount the readings
+through a second, fixed-size `Deferred`.
+
+## Check a press across navigation
+
+With Chrome installed and `playwright-core` available to Node, set
+`PAX_FIXTURE_URL` to the Web preview URL printed by the CLI. From the
+repository root, run
+
+```sh
+node --test examples/fixtures/deferred-mount/check.cjs
+```
+
+The check holds a mouse press or touch on North’s Retry button and navigates
+Back to South. Releasing over South’s Retry must leave it offline. A fresh
+press must load its readings once and preserve Forward navigation to North.

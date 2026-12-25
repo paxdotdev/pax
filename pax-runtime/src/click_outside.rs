@@ -14,6 +14,7 @@ pub(crate) struct OutsideClicks {
 impl OutsideClicks {
     pub(crate) fn register(&mut self, node: &ExpandedNode) {
         if !node.is_render_source()
+            && !node.is_preparing()
             && node.has_event_handlers(CLICK_OUTSIDE_HANDLERS)
             && !self.listeners.contains_key(&node.id)
             && !node.retained_for_input_exit()

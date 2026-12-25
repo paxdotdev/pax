@@ -18,6 +18,10 @@ use std::collections::HashMap;
 #[derive(Serialize)]
 /// Messages emitted by the runtime to create, update, delete, or configure native/chassis resources.
 pub enum NativeMessage {
+    /// Measure a complete Text snapshot without installing an interactive view.
+    /// The result uses the same generation protocol as an ordinary TextUpdate.
+    /// A missing generation retires any detached request for this id.
+    TextMeasure(TextPatch),
     TextCreate(AnyCreatePatch),
     TextUpdate(TextPatch),
     TextDelete(u32),
@@ -73,6 +77,71 @@ pub enum NativeMessage {
     Screenshot(ScreenshotPatch),
     MeshLoad { request: u32, path: String },
     MeshCancel(u32),
+}
+
+impl NativeMessage {
+    /// The native surface mutated by this patch. Commands, resource loads and
+    /// measurements may proceed even when a surface has yet to be presented.
+    pub fn surface_id(&self) -> Option<u32> {
+        Some(match self {
+            Self::TextCreate(p)
+            | Self::FrameCreate(p)
+            | Self::EventBlockerCreate(p)
+            | Self::CheckboxCreate(p)
+            | Self::NativeImageCreate(p)
+            | Self::NativeVideoCreate(p)
+            | Self::YoutubeVideoCreate(p)
+            | Self::TextboxCreate(p)
+            | Self::SliderCreate(p)
+            | Self::DropdownCreate(p)
+            | Self::RadioListCreate(p)
+            | Self::ButtonCreate(p)
+            | Self::PhotoPickerCreate(p)
+            | Self::GlassSurfaceCreate(p)
+            | Self::ScrollerCreate(p) => p.id,
+            Self::TextDelete(id)
+            | Self::FrameDelete(id)
+            | Self::EventBlockerDelete(id)
+            | Self::CheckboxDelete(id)
+            | Self::NativeImageDelete(id)
+            | Self::NativeVideoDelete(id)
+            | Self::YoutubeVideoDelete(id)
+            | Self::TextboxDelete(id)
+            | Self::SliderDelete(id)
+            | Self::DropdownDelete(id)
+            | Self::RadioListDelete(id)
+            | Self::ButtonDelete(id)
+            | Self::PhotoPickerDelete(id)
+            | Self::GlassSurfaceDelete(id)
+            | Self::ScrollerDelete(id) => *id,
+            Self::TextUpdate(p) => p.id,
+            Self::FrameUpdate(p) => p.id,
+            Self::EventBlockerUpdate(p) => p.id,
+            Self::CheckboxUpdate(p) => p.id,
+            Self::NativeImageUpdate(p) => p.id,
+            Self::NativeVideoUpdate(p) => p.id,
+            Self::YoutubeVideoUpdate(p) => p.id,
+            Self::TextboxUpdate(p) => p.id,
+            Self::SliderUpdate(p) => p.id,
+            Self::DropdownUpdate(p) => p.id,
+            Self::RadioListUpdate(p) => p.id,
+            Self::ButtonUpdate(p) => p.id,
+            Self::PhotoPickerUpdate(p) => p.id,
+            Self::GlassSurfaceUpdate(p) => p.id,
+            Self::ScrollerUpdate(p) => p.id,
+            Self::NativeMaskUpdate(p) => p.id,
+            Self::ImageLoad(_)
+            | Self::TextMeasure(_)
+            | Self::ShrinkLayersTo(_)
+            | Self::NativeCullUpdate(_)
+            | Self::WheelRegionsUpdate(_)
+            | Self::Navigate(_)
+            | Self::SetCursor(_)
+            | Self::Screenshot(_)
+            | Self::MeshLoad { .. }
+            | Self::MeshCancel(_) => return None,
+        })
+    }
 }
 
 /// Retained web input projections. They do not paint or allocate render surfaces.

@@ -24,6 +24,14 @@ Type: `Property`<`bool`>
 
 Fallback branch used when no `path` branch matches.
 
+##### `deferred`
+Type: `Property`<`bool`>
+
+Prepare this destination across frames while the previous route stays
+visible and interactive. Defaults to true. Use the literal `false` to
+mount synchronously on navigation. Both settings use ordinary startup
+on first load and leave unselected routes unmounted.
+
 ---
 
 ### `RouteCard`
@@ -152,11 +160,12 @@ as `30%` are also supported.
 ---
 
 ### `Router`
-Declarative route reader that selects one active [`Route`] child subtree.
+Selects a [`Route`] from the current location.
 
-`Router` is a control-flow primitive: it does not render by itself.
-Instead, it matches the current location against its child `Route` branches
-and mounts only the winning subtree.
+After startup, the current screen stays visible and interactive while a
+newly selected ordinary route prepares its content. A later navigation
+cancels an unseen destination. Set `deferred=false` on a [`Route`] to mount
+it synchronously. Initial visits use the normal startup process.
 
 The active subtree receives an implicit `route` binding with:
 

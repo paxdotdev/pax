@@ -2,6 +2,7 @@ import type {PaxChassisWeb} from '../types/pax-chassis-web';
 
 export interface GroupResources {
     admissionNode(id: number): HTMLElement | undefined;
+    admitFocus?(id: number): void;
     firstContentState(id: number): 'ready' | 'text' | 'image' | 'missing';
 }
 
@@ -23,8 +24,10 @@ export class AdmissionGroups {
             const text = m.TextUpdate;
             if (m.TextCreate) updating.add(m.TextCreate.id);
             if (m.NativeImageCreate) updating.add(m.NativeImageCreate.id);
-            if (text && (text.content != null || text.style != null ||
-                text.style_link != null || text.measure_generation != null)) updating.add(text.id);
+            if (text && (text.content != null || text.style != null || text.style_link != null ||
+                text.wrap != null || text.markdown != null || text.measure_generation != null)) {
+                updating.add(text.id);
+            }
             if (m.NativeImageUpdate?.url != null) updating.add(m.NativeImageUpdate.id);
         }
         const deadline = performance.now() + 0.5;
@@ -55,12 +58,21 @@ export class AdmissionGroups {
         return this.chassis.hidden_native_group_members(Uint32Array.from(ids));
     }
 
+    dispose() {
+        this.restore(new Set(), false);
+    }
+
     publish(hidden: Iterable<number>) {
-        const pending = new Set(hidden);
+        this.restore(new Set(hidden), true);
+    }
+
+    private restore(pending: Set<number>, allowFocus: boolean) {
+        let released: number[] | undefined;
         for (const [id, state] of this.parked) {
             if (pending.has(id) && this.resources.admissionNode(id) === state.node) continue;
             state.node.removeAttribute('data-pax-group-parked');
             if (!state.inert) state.node.inert = false;
+            if (allowFocus && this.resources.admissionNode(id) === state.node) (released ??= []).push(id);
             this.parked.delete(id);
         }
         for (const id of pending) {
@@ -70,6 +82,9 @@ export class AdmissionGroups {
             node.setAttribute('data-pax-group-parked', '');
             node.inert = true;
         }
+        // A focused control can precede its frame in the patch stream. Restore
+        // the entire group's interaction state before dispatching focus.
+        released?.forEach(id => this.resources.admitFocus?.(id));
     }
 
 }

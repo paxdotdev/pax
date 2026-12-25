@@ -93,6 +93,14 @@ status property shows loading, the response, or an error. Cancellation revokes
 the old request's permission to publish, so a late response cannot overwrite
 the current status.
 
+An incoming [Route](routing.md#preparing-a-destination) can start a request
+in its mount handler while the previous screen is still interactive. Show a
+loading or error state in the route. When data arrives, put a
+[Deferred](components-composition.md#preparing-a-subtree-with-deferred)
+inside the success branch if building the results would be expensive.
+The request scope controls who may publish a reply. Deferred controls when the
+new UI can appear.
+
 Start with a [new Pax project](getting-started.md#quick-start). Keep its
 `pax-kit` dependency and add these target-specific dependencies to `Cargo.toml`:
 

@@ -1035,6 +1035,7 @@ server_owned_prefixes = ["/guide"]
                 path: Some("/guide".into()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: Some(RouteMetadataDefinition {
                     markdown: Some(source.into()),
@@ -1073,6 +1074,7 @@ server_owned_prefixes = ["/guide"]
                 path: Some("/".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: Some(metadata("Home", true)),
             },
@@ -1080,6 +1082,7 @@ server_owned_prefixes = ["/guide"]
                 path: Some("/blog/*".to_string()),
                 default: false,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: Some(metadata("Blog", true)),
             },
@@ -1087,6 +1090,7 @@ server_owned_prefixes = ["/guide"]
                 path: None,
                 default: true,
                 modal: false,
+                deferred: false,
                 child_ids: vec![],
                 metadata: Some(metadata("Missing", false)),
             },
@@ -1106,6 +1110,7 @@ server_owned_prefixes = ["/guide"]
             path: Some("/docs/:slug".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![],
             metadata: Some(metadata("Docs", true)),
         }]);
@@ -1159,6 +1164,7 @@ server_owned_prefixes = ["/guide"]
                         path: Some("/conditional".to_string()),
                         default: false,
                         modal: false,
+                        deferred: false,
                         child_ids: vec![],
                         metadata: Some(metadata("Conditional", true)),
                     }],
@@ -1219,6 +1225,7 @@ server_owned_prefixes = ["/guide"]
                             path: Some("members/:member_id".to_string()),
                             default: false,
                             modal: false,
+                            deferred: false,
                             child_ids: vec![],
                             metadata: Some(metadata("Member", true)),
                         }],
@@ -1237,6 +1244,7 @@ server_owned_prefixes = ["/guide"]
             path: Some("/teams/:team_id/*".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![nested_router],
             metadata: None,
         }];
@@ -1286,6 +1294,7 @@ server_owned_prefixes = ["/guide"]
                             path: Some("about".into()),
                             default: false,
                             modal: false,
+                            deferred: false,
                             child_ids: vec![],
                             metadata: None,
                         }],
@@ -1304,6 +1313,7 @@ server_owned_prefixes = ["/guide"]
             path: Some("/notes/*".into()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![shell_node.clone()],
             metadata: Some(metadata("Notes", true)),
         }];
@@ -1317,6 +1327,7 @@ server_owned_prefixes = ["/guide"]
             path_property: "pattern".into(),
             default_property: "fallback".into(),
             modal: false,
+            deferred_property: None,
         });
         manifest.components.insert(shell.clone(), shell_component);
         let catalog = collect_web_route_catalog(&manifest, test_site()).unwrap();
@@ -1362,6 +1373,7 @@ server_owned_prefixes = ["/guide"]
             path: Some("/".to_string()),
             default: false,
             modal: false,
+            deferred: false,
             child_ids: vec![],
             metadata: Some(metadata("Home", true)),
         }]);

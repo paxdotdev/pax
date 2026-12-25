@@ -100,7 +100,7 @@ mount an `ExampleSourceViewer` elsewhere, such as above a page Scroller.
 ##### `on_pre_render`
 <pre><code class="api-signature language-rust ignore">pub fn on_pre_render(&amp;mut self, ctx: &amp;<a href="../../../api/internal/pax-runtime/api.md#nodecontext">NodeContext</a>)</code></pre>
 
-Keeps the animated drawer progress synchronized with external state writes.
+Keeps the preview layout synchronized with drawer motion and external state writes.
 
 ##### `on_resize_mouse_cancel`
 <pre><code class="api-signature language-rust ignore">pub fn on_resize_mouse_cancel(&amp;mut self, ctx: &amp;<a href="../../../api/internal/pax-runtime/api.md#nodecontext">NodeContext</a>, event: <a href="../../../api/pax-runtime-api/events.md#event">Event</a>&lt;<a href="../../../api/pax-runtime-api/events.md#mousecancel">MouseCancel</a>&gt;)</code></pre>

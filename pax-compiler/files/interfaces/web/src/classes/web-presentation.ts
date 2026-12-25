@@ -33,6 +33,7 @@ type Revision = {
     messages: any[];
     scrollObservations: Map<string, any>;
     scrollCommands?: Map<number, Set<any>>;
+    contentSizes?: Map<number, {width?: number; height?: number}>;
 };
 
 // One tick can replace an arbitrarily large branch. Above this watermark
@@ -553,7 +554,8 @@ export class WebPresentation {
         private apply: (messages: any[]) => void, private coverage: () => PresentationCoverage | undefined,
         readScroll: () => [number, number, number][], private groups?: AdmissionGroups,
         private native?: Pick<NativeElementPool, 'textFeedbackRevision' | 'publishInitialText' | 'coherentInitialText'
-            | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture' | 'requiredPageTileOwner' | 'presentationDemand'>,
+            | 'invalidateSurfaceHostObservation' | 'synchronousFrameMasks' | 'requeueLostSurface' | 'publicationCapture'
+            | 'requiredPageTileOwner' | 'presentationDemand'>,
         private scrollPhase?: () => 'mounting' | 'mounted' | undefined, private retryAfterCopy?: () => void) {
         this.capture = FirefoxTileCapture.forDocument(root.ownerDocument, () => this.scrollPhase?.() === 'mounting');
         this.canvasSnapshots = chassis.prefer_canvas_snapshots?.() === true;
@@ -748,7 +750,9 @@ export class WebPresentation {
     receive(messages: any[]) {
         if (this.disposed) return;
         if (!this.armed) {
+            const hidden = this.groups?.snapshot(messages);
             this.apply(messages);
+            if (hidden) this.groups?.publish(hidden);
             return;
         }
         for (const message of messages) {
@@ -759,6 +763,17 @@ export class WebPresentation {
                 continue;
             }
             const patch = message.ScrollerUpdate;
+            // Plan the incoming tiles against the extent that will accompany
+            // them. Applying the patch now would resize the displayed scroller
+            // and could clamp a live gesture before publication.
+            if (patch && (patch.size_inner_pane_x != null || patch.size_inner_pane_y != null)) {
+                const sizes = this.working.contentSizes ??= new Map();
+                const size = sizes.get(patch.id) ?? {};
+                if (patch.size_inner_pane_x != null) size.width = patch.size_inner_pane_x;
+                if (patch.size_inner_pane_y != null) size.height = patch.size_inner_pane_y;
+                sizes.set(patch.id, size);
+                this.native?.invalidateSurfaceHostObservation?.();
+            }
             if (patch && !('parent_frame' in patch) && (patch.scroll_x != null || patch.scroll_y != null)) {
                 const byId = this.working.scrollCommands ??= new Map();
                 let commands = byId.get(patch.id);
@@ -786,6 +801,10 @@ export class WebPresentation {
             }
             observations.set(key, message);
         }
+    }
+
+    incomingContentSize(id: number) {
+        return (this.sealed?.batch ?? this.working).contentSizes?.get(id);
     }
 
     get hasQueuedScrollCommands() {
@@ -1189,7 +1208,7 @@ export class WebPresentation {
         this.capture?.dispose();
         if (this.native) this.native.coherentInitialText = false;
         this.publishedFence = undefined;
-        this.groups?.publish([]);
+        this.groups?.dispose();
         this.root.removeEventListener('pax-tile-submission', this.submitted);
         if (this.canvasSnapshots) this.root.removeEventListener('contextlost', this.snapshotLost, true);
         for (const [source, front] of this.fronts) {

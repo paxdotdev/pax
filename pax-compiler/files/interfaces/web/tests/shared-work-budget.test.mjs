@@ -7,6 +7,20 @@ const source = readFileSync(new URL('../src/utils/shared-work-budget.ts', import
 const module = {exports:{}};
 vm.runInNewContext(transformSync(source, {loader:'ts',format:'cjs'}).code, {module,exports:module.exports});
 const {SharedWorkBudget} = module.exports;
+test('deferred mounts share the remaining allowance with startup and drawing', () => {
+    const frames = [];
+    let time = 0;
+    const budget = new SharedWorkBudget(4, () => time, job => frames.push(job));
+    budget.charge(0, 2);
+    assert.equal(frames.length, 0);
+    budget.run(3, grant => { time += grant; });
+    budget.charge(1.5, 1);
+    assert.equal(budget.remaining, 0);
+    assert.equal(budget.scrolling.remaining, 1.5);
+    assert.equal(frames.length, 1);
+    frames.shift()();
+    assert.equal(budget.remaining, 4);
+});
 test('applications share an allowance and an overrun delays subsequent work until the next frame', () => {
     let time=0; const frames=[];
     const budget=new SharedWorkBudget(4,()=>time,fn=>frames.push(fn));

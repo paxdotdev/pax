@@ -436,6 +436,11 @@ impl std::fmt::Debug for dyn InstanceNode {
 ///
 /// (See `RepeatInstance::expand_node` where we visit a singular `InstanceNode` several times, producing multiple [`ExpandedNode`]s.)
 pub trait InstanceNode {
+    /// Begin an independent first presentation when attached to a live tree.
+    fn defers_mount(&self) -> bool {
+        false
+    }
+
     /// Whether intrinsic layout measurement uses this node's explicit or measured
     /// bounds without unioning descendants. Flow containers that assign child
     /// positions must opt in so provisional placements cannot feed back into
@@ -444,8 +449,9 @@ pub trait InstanceNode {
         false
     }
 
-    /// Whether native measurement feedback covers these axes at the current
-    /// constraints. Called by explicit settled-layout diagnostics.
+    /// Whether the requested axes have a valid extent at the current constraints.
+    /// Deferred presentation and settled-layout diagnostics use this to reject
+    /// provisional sizes and feedback from an earlier measurement.
     fn has_current_extent(
         &self,
         _node: &Rc<ExpandedNode>,

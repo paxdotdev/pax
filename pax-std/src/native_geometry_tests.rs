@@ -13,6 +13,8 @@ use pax_runtime::{
 };
 use std::{cell::RefCell, rc::Rc};
 
+mod deferred;
+
 fn args<T: ToFromPaxAny + Clone + 'static>(
     props: T,
     common: CommonProperties,

@@ -101,8 +101,9 @@ pub struct ExampleHost {
     pub inline_source_viewer: Property<bool>,
     // Resolved width after applying compact mode and both panes' minimums.
     pub _drawer_width_px: Property<f64>,
-    // Private animated source drawer progress, from closed 0.0 to open 1.0.
+    // Follow the viewer's enter/exit track for the handle and layout reservation.
     pub _drawer_progress: Property<f64>,
+    pub _initially_open: Property<bool>,
     // Private last observed public drawer state, used for external control sync.
     pub _drawer_target_open: Property<bool>,
     // Layout reservation is deliberately independent of animated position.
@@ -139,6 +140,7 @@ impl Default for ExampleHost {
             inline_source_viewer: Property::new(true),
             _drawer_width_px: Property::new(DESKTOP_DRAWER_WIDTH_PX),
             _drawer_progress: Property::new(0.0),
+            _initially_open: Property::new(false),
             _drawer_target_open: Property::new(false),
             _preview_reserved_width_px: Property::new(0.0),
             _preview_layout_width_px: Property::new(0.0),
@@ -165,6 +167,7 @@ impl ExampleHost {
 
     pub fn on_mount(&mut self, ctx: &NodeContext) {
         let drawer_open = self.drawer_open.get();
+        self._initially_open.set(drawer_open);
         self._drawer_target_open.set(drawer_open);
         self._drawer_progress
             .set(if drawer_open { 1.0 } else { 0.0 });
@@ -182,7 +185,38 @@ impl ExampleHost {
         self._preview_reserved_width_px.set(reserved);
     }
 
-    /// Keeps the animated drawer progress synchronized with external state writes.
+    // The shell owns the only slide clock. Following the live edge also handles
+    // an interrupted exit and a parent resize during the transition.
+    pub fn track_drawer(&mut self, ctx: &NodeContext) {
+        let Some(viewer) = ctx.expanded_node.upgrade() else {
+            return;
+        };
+        let x = viewer.get_common_properties().borrow().x.clone();
+        let parent = ctx.bounds_parent.clone();
+        let bounds = ctx.bounds_self.clone();
+        let progress = self._drawer_progress.local();
+        ctx.subscribe(
+            &[x.untyped(), parent.untyped(), bounds.untyped()],
+            move || {
+                let width = bounds.get().0;
+                let host = parent.get().0;
+                if let Some(edge) = x.get().filter(|_| width > 0.) {
+                    let fraction = (host - edge.get_pixels(host)) / width;
+                    progress.set_if_neq(if fraction > 1. - 1e-9 {
+                        1.
+                    } else {
+                        fraction.max(0.)
+                    });
+                }
+            },
+        );
+    }
+
+    pub fn drawer_removed(&mut self, _ctx: &NodeContext) {
+        self._drawer_progress.set_if_neq(0.);
+    }
+
+    /// Keeps the preview layout synchronized with drawer motion and external state writes.
     pub fn on_pre_render(&mut self, ctx: &NodeContext) {
         self.clamp_drawer_to_host(ctx.bounds_self.get().0);
         if self._is_resizing_drawer.get()
@@ -194,6 +228,7 @@ impl ExampleHost {
         }
         let drawer_open = self.drawer_open.get();
         if drawer_open != self._drawer_target_open.get() {
+            self._initially_open.set_if_neq(false);
             self._drawer_target_open.set(drawer_open);
             self._drawer_arrived.set(false);
             self._preview_reserved_width_px.set_if_neq(0.0);
@@ -202,7 +237,6 @@ impl ExampleHost {
                 self._is_resizing_drawer.set(false);
                 ctx.set_cursor(CursorStyle::Auto);
             }
-            self.animate_drawer_progress(drawer_open);
         } else {
             // Commit both panes in the same settlement, never from a mouse
             // interrupt between native/canvas presentation opportunities.
@@ -344,15 +378,6 @@ impl ExampleHost {
         }
     }
 
-    fn animate_drawer_progress(&self, open: bool) {
-        let target = if open { 1.0 } else { 0.0 };
-        self._drawer_progress.local().ease_to(
-            target,
-            Duration::Milliseconds(DRAWER_EASE_MS.into()),
-            EasingCurve::InQuad,
-        );
-    }
-
     fn clamp_drawer_to_host(&self, host_width: f64) {
         let Some((compact_drawer, next_width)) =
             clamped_drawer_layout(host_width, self.drawer_width.get().get_pixels(host_width))
@@ -428,6 +453,9 @@ pub struct ExampleSourceViewer {
     /// Show the page-edge close tab (default true). Set false when the caller
     /// already supplies a persistent `ExampleSourceToggle`, as `ExampleHost` does.
     pub show_close_tab: Property<bool>,
+    pub _defer_hidden_tabs: Property<bool>,
+    pub _initial_tab_count: Property<usize>,
+    pub _tab_count: Property<usize>,
     pub _tab_width: Property<f64>,
     pub _tab_scroll_x: Property<f64>,
     pub _active_source_markup: Property<String>,
@@ -453,6 +481,9 @@ impl Default for ExampleSourceViewer {
             source_tab_pool_density: Property::new(None),
             source_tab_fill: Property::new(None),
             show_close_tab: Property::new(true),
+            _defer_hidden_tabs: Property::new(false),
+            _initial_tab_count: Property::default(),
+            _tab_count: Property::default(),
             _tab_width: Property::new(MAX_TAB_WIDTH),
             _tab_scroll_x: Property::new(0.),
             _active_source_markup: Property::default(),
@@ -477,6 +508,15 @@ fn tab_layout(viewport: f64, selected: usize, scroll: f64) -> (f64, f64) {
         scroll.min(left).max(right - viewport)
     };
     (tab, offset)
+}
+
+fn initial_file_count(viewport: f64, selected: usize) -> usize {
+    if viewport <= 0. {
+        return usize::MAX;
+    }
+    let (tab, offset) = tab_layout(viewport, selected, 0.);
+    // The title occupies the first cell. Include any partially visible file.
+    (((offset + viewport) / tab).ceil() as usize).saturating_sub(1)
 }
 
 impl ExampleSourceViewer {
@@ -510,6 +550,24 @@ impl ExampleSourceViewer {
         let selected = self.selected_source.local();
         let width = self._tab_width.local();
         let scroll = self._tab_scroll_x.local();
+        // Partition once for this opening. A resize or selection must not
+        // move a live tab between loops and restart its marquee or gesture.
+        let limit = if self._defer_hidden_tabs.get() {
+            initial_file_count(bounds.get().0, selected.get())
+        } else {
+            usize::MAX
+        };
+        let files = self.sources.local();
+        let deps = [files.untyped()];
+        self._tab_count
+            .replace_with(LocalProperty::computed(move || files.read(Vec::len), &deps));
+        let count = self._tab_count.local();
+        let deps = [count.untyped()];
+        self._initial_tab_count
+            .replace_with(LocalProperty::computed(
+                move || count.get().min(limit),
+                &deps,
+            ));
         // Reveal a restored selection on expansion or resize, but leave manual scrolling alone.
         let deps = [bounds.untyped(), selected.untyped()];
         let reveal = move || {
@@ -710,6 +768,15 @@ mod tests {
         assert_eq!(inline._code_scroll_x.get(), 123.0);
         assert_eq!(inline._code_scroll_y.get(), 456.0);
         drop(effects);
+    }
+
+    #[test]
+    fn first_tab_strip_includes_partial_files_and_restored_selection() {
+        assert_eq!(initial_file_count(336., 0), 2);
+        assert_eq!(initial_file_count(336., 4), 5);
+        assert_eq!(initial_file_count(570., 0), 2);
+        assert_eq!(initial_file_count(571., 0), 3);
+        assert_eq!(initial_file_count(0., 0), usize::MAX);
     }
 
     #[test]

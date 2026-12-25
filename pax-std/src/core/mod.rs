@@ -1,4 +1,5 @@
 pub mod blank;
+pub mod deferred;
 pub mod event_blocker;
 pub mod frame;
 pub mod group;
@@ -17,6 +18,7 @@ pub mod text;
 pub mod inline_frame;
 
 pub use blank::*;
+pub use deferred::*;
 pub use event_blocker::*;
 pub use frame::*;
 pub use group::*;

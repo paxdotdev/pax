@@ -22,6 +22,8 @@ test('incoming native content waits through application and an unrelated ready g
     const ready = new Set([10, 20]);
     const owner = new AdmissionGroups(chassis, {firstContentState: id => ready.has(id) ? 'ready' : 'text'});
     assert.equal(owner.advance([[{TextUpdate: {id: 10, content: 'replacement'}}]]), false);
+    assert.equal(owner.advance([[{TextUpdate: {id: 10, wrap: false}}]]), false);
+    assert.equal(owner.advance([[{TextUpdate: {id: 10, markdown: true}}]]), false);
     assert.deepEqual(opened, []);
     assert.equal(owner.advance([[]]), true);
     assert.deepEqual(opened, [[1, 7]]);
@@ -79,6 +81,37 @@ test('a ready group gets one turn even when earlier candidates used up the time 
     assert.deepEqual(opened, [2]);
     groups.advance([]);
     assert.deepEqual(opened, [2, 3]);
+});
+
+test('focus on a newly admitted control waits for its containing frame to be interactive', () => {
+    const leaf = () => ({inert: false, setAttribute() {}, removeAttribute() {}});
+    const control = leaf(), frame = leaf();
+    const focused = [];
+    const groups = new AdmissionGroups({}, {
+        admissionNode: id => id === 10 ? control : frame,
+        admitFocus(id) {
+            if (id === 10 && !frame.inert && !control.inert) focused.push(id);
+        }
+    });
+    // A leaf can be staged before it acquires its native container.
+    groups.publish([10]);
+    groups.publish([10, 11]);
+    assert.deepEqual(focused, []);
+    groups.publish([]);
+    assert.deepEqual(focused, [10]);
+});
+
+test('disposal removes parking without delivering focus to an unseen document', () => {
+    const leaf = {inert: false, setAttribute() {}, removeAttribute() {}};
+    const groups = new AdmissionGroups({}, {
+        admissionNode: () => leaf,
+        admitFocus: () => assert.fail('no focus during teardown'),
+    });
+    groups.publish([10]);
+    assert.equal(leaf.inert, true);
+    groups.dispose();
+    assert.equal(leaf.inert, false);
+    groups.publish([]);
 });
 
 test('replacement native elements retain their own inert state after publication', () => {

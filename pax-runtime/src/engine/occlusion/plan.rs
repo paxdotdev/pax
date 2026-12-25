@@ -3,7 +3,10 @@
 use kurbo::{Affine, BezPath, Rect, Shape};
 use pax_message::MaskPathPatch;
 use pax_runtime_api::{bez_path_to_svg_fill_data, math::ProjectedPlane, DepthPlane};
-use std::{collections::HashMap, rc::Rc};
+use std::{
+    collections::{HashMap, HashSet},
+    rc::Rc,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Mapping {
@@ -88,6 +91,7 @@ pub(crate) struct MaskPlanStats {
 
 pub(crate) struct MaskPlans {
     records: HashMap<(u32, u64), RetainedPlan>,
+    retiring: Option<HashSet<u32>>,
     bytes: usize,
     clock: u64,
     max_entries: usize,
@@ -105,6 +109,7 @@ impl MaskPlans {
     fn with_budget(max_entries: usize, max_bytes: usize) -> Self {
         Self {
             records: HashMap::new(),
+            retiring: None,
             bytes: 0,
             clock: 0,
             max_entries,
@@ -116,6 +121,9 @@ impl MaskPlans {
         (self.records.len(), self.bytes)
     }
     pub fn prepare(&mut self, receiver: (u32, u64), mut input: MaskPlan) -> MaskOutput {
+        // A reentrant layout from an unmount hook must not reuse an old
+        // dependency, even if the same ID is already back in the scene.
+        self.flush_retirements();
         input.contributions.sort_by_key(|entry| entry.owner);
         self.clock += 1;
         if let Some(old) = self.records.get_mut(&receiver) {
@@ -213,11 +221,44 @@ impl MaskPlans {
         output
     }
 
+    // A route can release thousands of nodes together. Visit each retained
+    // plan once at the end of the exit instead of once per departing node.
+    pub fn begin_retirement(&mut self) -> bool {
+        if self.retiring.is_some() {
+            return false;
+        }
+        self.retiring = Some(HashSet::new());
+        true
+    }
+
+    pub fn finish_retirement(&mut self) {
+        self.flush_retirements();
+        self.retiring = None;
+    }
+
+    fn flush_retirements(&mut self) {
+        if let Some(ids) = self.retiring.as_mut().filter(|ids| !ids.is_empty()) {
+            let ids = std::mem::take(ids);
+            self.remove_matching(|id| ids.contains(&id));
+        }
+    }
+
     pub fn remove(&mut self, node: u32) {
+        if self.records.is_empty() {
+            return;
+        }
+        if let Some(ids) = &mut self.retiring {
+            ids.insert(node);
+        } else {
+            self.remove_matching(|id| id == node);
+        }
+    }
+
+    fn remove_matching(&mut self, retired: impl Fn(u32) -> bool) {
         self.records.retain(|key, plan| {
-            let remove = key.0 == node
+            let remove = retired(key.0)
                 || plan.input.contributions.iter().any(|entry| {
-                    entry.owner.0 == node || entry.clips.iter().any(|(owner, _)| owner.0 == node)
+                    retired(entry.owner.0) || entry.clips.iter().any(|(owner, _)| retired(owner.0))
                 });
             if remove {
                 self.bytes -= plan.bytes;
@@ -437,9 +478,9 @@ mod tests {
                 1.,
             );
             let result = cache.prepare((1, 1), plan.clone());
-            assert_eq!(
-                result.entries.as_ref(),
-                &expected.into_iter().collect::<Vec<_>>()
+            assert!(
+                result.entries.as_ref() == &expected.into_iter().collect::<Vec<_>>(),
+                "projected mask changed at offset {offset}"
             );
         }
         let mut matrix =
@@ -469,6 +510,47 @@ mod tests {
     }
 
     #[test]
+    fn a_route_removes_receivers_contributors_and_shared_clips_in_one_pass() {
+        let mut cache = MaskPlans::default();
+        let plan = fixture(false);
+        let mut other = plan.clone();
+        other.contributions[0].owner.0 = 30;
+        other.contributions[0].clips[0].0 = (31, 2);
+        let surviving = cache.prepare((1, 1), other.clone());
+        let one = cache.residency();
+        cache.prepare((2, 1), other.clone());
+        cache.prepare((2, 2), other.clone());
+        cache.prepare((3, 1), plan.clone());
+        cache.prepare((4, 1), plan.clone());
+        let mut shared = plan.clone();
+        shared.contributions[0].owner.0 = 30;
+        cache.prepare((5, 1), shared);
+        assert!(cache.begin_retirement());
+        assert!(!cache.begin_retirement());
+        for id in [2, 2, 9, 289, 9000] {
+            cache.remove(id);
+        }
+        assert_eq!(cache.residency().0, 6);
+        cache.finish_retirement();
+        assert_eq!(cache.residency(), one);
+        assert!(Rc::ptr_eq(
+            &cache.prepare((1, 1), other).entries,
+            &surviving.entries
+        ));
+
+        let old = cache.prepare((3, 1), plan.clone());
+        assert!(cache.begin_retirement());
+        cache.remove(8);
+        let new = cache.prepare((3, 1), plan.clone());
+        assert!(!Rc::ptr_eq(&old.entries, &new.entries));
+        cache.finish_retirement();
+        assert!(Rc::ptr_eq(
+            &cache.prepare((3, 1), plan).entries,
+            &new.entries
+        ));
+    }
+
+    #[test]
     fn plan_budgets_and_retirement_preserve_exact_output() {
         let plan = fixture(false);
         let mut cache = MaskPlans::with_budget(2, 32768);
@@ -478,14 +560,17 @@ mod tests {
             assert!(cache.residency().0 <= 2 && cache.residency().1 <= 32768);
         }
         assert!(cache.stats.evictions > 0);
-        assert_eq!(
-            cache.prepare((1, 1), plan.clone()).entries,
-            expected.entries
+        assert!(
+            cache.prepare((1, 1), plan.clone()).entries == expected.entries,
+            "eviction changed the reconstructed mask"
         );
         cache.remove(8);
         assert_eq!(cache.residency(), (0, 0));
         let mut tiny = MaskPlans::with_budget(1, 1);
-        assert_eq!(tiny.prepare((1, 1), plan).entries, expected.entries);
+        assert!(
+            tiny.prepare((1, 1), plan).entries == expected.entries,
+            "an oversized mask must match its cached result"
+        );
         assert_eq!(tiny.residency(), (0, 0));
         assert_eq!(tiny.stats.oversized, 1);
     }

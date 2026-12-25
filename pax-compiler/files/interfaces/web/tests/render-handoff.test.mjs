@@ -198,6 +198,7 @@ test('parked text joins the next capture through ordinary or held scene settleme
             const currentChassis = {
                 render_work_is_settled: () => settled, startup_input_pending: () => false,
                 tick() {calls.push('tick'); return [];},
+                deferred_mount_elapsed_ms: () => 0,
                 settle_render_feedback() {calls.push('settle'); return [];},
                 begin_render_work() {}, continue_render_work() {calls.push('continue');},
             };
@@ -211,7 +212,7 @@ test('parked text joins the next capture through ordinary or held scene settleme
                 finishTextFrame(phase = 'all') {calls.push(phase); if (phase === 'parked') return new Set([17]);},
             };
             const cooperativeRender = {beginFrame() {calls.push('capture');}};
-            const sharedWorkBudget = {remaining: 4, run: (cap, work) => work(cap)};
+            const sharedWorkBudget = {remaining: 4, run: (cap, work) => work(cap), charge() {}};
             function withProfileMeasure(_, f) {return f();}
             function initializeChassis() {}
             function finishEngineTurn() {frameInProgress = false;}

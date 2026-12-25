@@ -69,10 +69,10 @@ In `src/lib.pax`:
 ```pax
 <Group x=24px y=24px width={100% - 48px} height={100% - 48px}>
     <Link width=100px height=36px url="/">
-        <Text width=100% height=100%>Home</Text>
+        <Text width=100% height=100% selectable=false>Home</Text>
     </Link>
     <Link x=120px width=100px height=36px url="/notes">
-        <Text width=100% height=100%>Notes</Text>
+        <Text width=100% height=100% selectable=false>Notes</Text>
     </Link>
 
     <Group y=64px width=100% height={100% - 64px}>
@@ -128,7 +128,7 @@ Wrap the visible content of a navigation control in a `Link`:
 
 ```pax
 <Link width=200px height=44px url="/teams/design">
-    <Text width=100% height=100%>Open the design team</Text>
+    <Text width=100% height=100% selectable=false>Open the design team</Text>
 </Link>
 ```
 
@@ -137,9 +137,13 @@ external web destination should open in a new browsing context:
 
 ```pax
 <Link width=200px height=44px url="https://pax.dev" target=Target::New>
-    <Text width=100% height=100%>Visit Pax</Text>
+    <Text width=100% height=100% selectable=false>Visit Pax</Text>
 </Link>
 ```
+
+For a navigation label, set `selectable=false` on the `Text`. On macOS a
+selectable label can take the click for text selection before it reaches
+the link.
 
 Children authored inside a `Link` receive hits in their authored order and
 clicks bubble to the link. Empty space within its bounds also activates the
@@ -364,8 +368,9 @@ active route instance.
   existing instance's reactive route context.
 - Changing a captured parameter creates a new instance. Moving from
   `/teams/design` to `/teams/engineering` creates a new team subtree.
-- Changing to a different ordinary route removes the old branch, subject to
-  its exit lifecycle. Returning later generally creates it again.
+- Changing to a different ordinary route keeps the old branch interactive
+  until the new screen can appear. Returning after the old branch finishes
+  its exit generally creates it again.
 
 A team shell can therefore keep local state while its nested router changes
 screens. State that must survive leaving the team belongs above that route
@@ -374,6 +379,71 @@ unmount; see [Shared state](components-composition.md#shared-state-farther-down-
 
 Browser history records locations, not snapshots of every component's
 properties. Do not rely on Back or a page reload to restore unsaved form state.
+
+### Preparing a destination
+
+After startup, an ordinary `Route` prepares its first visible content across
+frames by default. The location and history change immediately. You can still
+use the previous screen while the destination mounts and measures. Each
+screen has its own matched `route` context. Both can read and change shared
+application state.
+
+The destination's live controls stay out of keyboard navigation and the
+accessibility tree until they appear. On Web, the separate
+[reader article](#extracted-route-text) follows the URL and can change
+while the previous screen is still interactive.
+
+When the destination is ready, its `@in` starts together with the previous
+screen's `@out`. Releasing a press that began on the previous screen cannot
+activate a replacement control under the pointer.
+Going back while the destination is still preparing cancels it and keeps
+the original screen mounted. Choosing a third screen replaces the pending
+request. The same behavior applies to a fallback `Route` and to changes
+within a nested router. Without a match or a fallback, the outlet empties.
+
+After an ordinary deferred route finishes its exit, Pax removes its controls,
+stops its watches and cancels node-scoped tasks. The usual unmount hooks run
+in order during that turn, so keep them short. Releasing the old route's
+bindings can take several more frames. Navigating back after the exit
+creates a new instance even if cleanup is still underway.
+
+Set the literal `deferred=false` on a branch that should mount synchronously
+on navigation. Both settings leave unselected routes unmounted. Initial
+visits, including deep links, use the normal startup process.
+
+When upgrading an existing app, check any code that expects the new screen
+to mount as soon as the router selects it. Set `deferred=false` on that
+route to keep synchronous selection. For a deferred route, put setup in
+[`on_mount`](event-handling-rust.md#component-lifecycle) and start visible
+motion with `@in`. Setup can run even if the screen never appears.
+Rebuild any cached release cartridges with the updated toolchain so the
+baked route definitions match the runtime.
+
+```pax
+<Router>
+    <Route path="/">
+        <Text>Home</Text>
+    </Route>
+    <Route path="/now" deferred=false>
+        <Text>Live readings</Text>
+    </Route>
+    <Route default=true>
+        <Text>Unknown station</Text>
+    </Route>
+</Router>
+```
+
+The router waits for UI preparation. A pending network request can outlive
+that step. Show a loading state, give errors a retry action and let the
+incoming component own a [replaceable request](application-lifecycle-async.md#load-retry-replace-and-cancel-a-request).
+For a large result, put [Deferred](components-composition.md#preparing-a-subtree-with-deferred)
+inside the branch that displays the data. The
+[Tide log fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/deferred-mount)
+shows a nested route, retry and late replies.
+
+The automatic default applies to ordinary `Route` branches. `RouteModal`,
+`RouteCard`, `RouteCuboid` and custom route shells keep their own presentation
+behavior. They can use `Deferred` in their bodies.
 
 ## Route branch kinds
 
@@ -508,8 +578,15 @@ Then use it directly under a router, in the layout area for the screen:
 The shell provides padding and a background; its slotted content receives
 the `route` binding. See [Slots](components-composition.md#slots) for caller scope.
 
-The default policy replaces the previous active route. To make a custom
-branch retain the previous route, add `modal = true` to its attribute:
+By default, a custom branch mounts synchronously and replaces the previous
+active route. To give a replacement branch the same preparation policy as
+[`Route`](#preparing-a-destination), declare a `deferred: Property<bool>`
+with a default value of `true` and map it with
+`#[route_branch(path = "pattern", default = "fallback", deferred = "deferred")]`.
+The caller can then set `deferred=false` on a specific route.
+
+To make a custom branch retain the previous route, add `modal = true` to
+its attribute.
 
 ```rust
 #[route_branch(path = "pattern", default = "fallback", modal = true)]

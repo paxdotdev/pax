@@ -225,16 +225,20 @@ impl NodeContext {
     /// before the first evaluation contribute to its initial value.
     ///
     /// The watch retains a local handle and one previous value. Unmounting the
-    /// node or calling `ctx.clear_subscriptions()` removes it. Use
-    /// `ctx.subscribe` for a list of dependencies or raw invalidation.
+    /// node or calling `ctx.clear_subscriptions()` removes it. A saved context
+    /// cannot add or clear watches on a later mount. Use `ctx.subscribe` for
+    /// a list of dependencies or raw invalidation.
     pub fn watch<T: properties::PropertyValue + PartialEq>(
         &self,
         source: &impl PropertyBinding<T>,
         f: impl Fn(Option<T>, T) + 'static,
     ) {
+        let Some(node) = self.current_node() else {
+            return;
+        };
         let source = source.local();
         let last = std::cell::Cell::new(None);
-        self.subscribe(&[source.untyped()], move || {
+        self.subscribe_on(&node, &[source.untyped()], move || {
             let current = source.get();
             let previous = last.take();
             if previous.as_ref() == Some(&current) {
@@ -249,22 +253,27 @@ impl NodeContext {
 
     /// Attach a dependency subscription whose callback runs when any dependency dirties.
     pub fn subscribe(&self, dependencies: &[UntypedProperty], f: impl Fn() + 'static) {
-        match self.expanded_node.upgrade() {
-            Some(expanded_node) => {
-                let subscription_prop =
-                    self.runtime_context
-                        .register_node_effect(expanded_node.id, dependencies, f);
-                borrow_mut!(expanded_node.subscriptions).push(subscription_prop);
-            }
-            None => log::warn!("couldn't add subscription: node doesn't exist anymore"),
+        if let Some(node) = self.current_node() {
+            self.subscribe_on(&node, dependencies, f);
         }
     }
 
-    /// Remove all watches and subscriptions registered on this node.
+    fn subscribe_on(
+        &self,
+        node: &Rc<ExpandedNode>,
+        dependencies: &[UntypedProperty],
+        f: impl Fn() + 'static,
+    ) {
+        let subscription = self
+            .runtime_context
+            .register_node_effect(node.id, dependencies, f);
+        borrow_mut!(node.subscriptions).push(subscription);
+    }
+
+    /// Remove all watches and subscriptions registered on this mount of the node.
     pub fn clear_subscriptions(&self) {
-        match self.expanded_node.upgrade() {
-            Some(expanded_node) => borrow_mut!(expanded_node.subscriptions).clear(),
-            None => log::warn!("couldn't clear subscriptions: node doesn't exist anymore"),
+        if let Some(node) = self.current_node() {
+            borrow_mut!(node.subscriptions).clear();
         }
     }
 
@@ -449,6 +458,13 @@ impl NodeContext {
         let expanded_nodes = self.runtime_context.get_expanded_nodes_by_global_ids(&uni);
         expanded_nodes
             .into_iter()
+            .filter(|node| {
+                !node.is_preparing()
+                    || self
+                        .expanded_node
+                        .upgrade()
+                        .is_some_and(|here| here.preparing.get() == node.preparing.get())
+            })
             .map(Into::<NodeInterface>::into)
             .collect()
     }
@@ -470,6 +486,13 @@ impl NodeContext {
         let expanded_nodes = self.runtime_context.get_expanded_nodes_by_id(id);
         expanded_nodes
             .into_iter()
+            .filter(|node| {
+                !node.is_preparing()
+                    || self
+                        .expanded_node
+                        .upgrade()
+                        .is_some_and(|here| here.preparing.get() == node.preparing.get())
+            })
             .map(Into::<NodeInterface>::into)
             .collect()
     }
@@ -479,8 +502,7 @@ impl NodeContext {
     /// Reference to this application's mounted root, excluding designtime chrome.
     /// Use `query` on the result to address nodes outside the current component.
     pub fn app_root(&self) -> Result<crate::NodeRef, crate::NodeError> {
-        self.current_query_node()
-            .ok_or(crate::NodeError::Unmounted)?;
+        self.current_node().ok_or(crate::NodeError::Unmounted)?;
         #[cfg(feature = "designtime")]
         let root = self
             .runtime_context
@@ -494,14 +516,14 @@ impl NodeContext {
         Ok(crate::NodeRef::new(&root, &self.runtime_context))
     }
 
-    fn current_query_node(&self) -> Option<Rc<ExpandedNode>> {
+    fn current_node(&self) -> Option<Rc<ExpandedNode>> {
         self.expanded_node.upgrade().filter(|node| {
             node.attached.get() > 0 && node.stores.generation() == self.store_generation
         })
     }
 
     fn node_collection_owner(&self) -> Option<Rc<ExpandedNode>> {
-        let node = self.current_query_node()?;
+        let node = self.current_node()?;
         let is_component = node.instance_node.borrow().base().flags().is_component;
         if is_component {
             Some(node)

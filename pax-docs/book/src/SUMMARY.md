@@ -65,6 +65,7 @@
   - [pax-std](api/pax-std/index.md)
     - [common](api/pax-std/common.md)
     - [core](api/pax-std/core.md)
+      - [core::deferred](api/pax-std/core/deferred.md)
       - [core::event_blocker](api/pax-std/core/event_blocker.md)
       - [core::frame](api/pax-std/core/frame.md)
       - [core::group](api/pax-std/core/group.md)

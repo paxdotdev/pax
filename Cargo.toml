@@ -83,6 +83,9 @@ opt-level = 0
 [profile.dev.package.color-picker]
 opt-level = 0
 
+[profile.dev.package.deferred-mount]
+opt-level = 0
+
 [profile.dev.package.dynamic-linking-lab]
 opt-level = 0
 
@@ -315,6 +318,7 @@ auto-sized-containers = { path = "examples/fixtures/auto-sized-containers", defa
 breakout = { path = "examples/fixtures/breakout", default-features = false }
 calculator = { path = "examples/calculator", default-features = false }
 color-picker = { path = "examples/fixtures/color-picker", default-features = false }
+deferred-mount = { path = "examples/fixtures/deferred-mount", default-features = false }
 dynamic-linking-lab = { path = "examples/fixtures/dynamic-linking-lab", default-features = false }
 example-host = { path = "examples/fixtures/example-host", default-features = false }
 fireworks = { path = "examples/fixtures/fireworks", default-features = false }
@@ -382,6 +386,10 @@ path = "examples/fixtures/breakout.rs"
 [[example]]
 name = "color-picker"
 path = "examples/fixtures/color-picker.rs"
+
+[[example]]
+name = "deferred-mount"
+path = "examples/fixtures/deferred-mount.rs"
 
 [[example]]
 name = "dynamic-linking-lab"

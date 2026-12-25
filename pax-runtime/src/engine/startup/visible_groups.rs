@@ -153,7 +153,12 @@ impl VisibleGroups {
         root: &Rc<ExpandedNode>,
         children: &[Rc<ExpandedNode>],
     ) {
-        if !self.published || !root.instance_node.borrow().selects_admission_branch() {
+        // A conditional inside a live preparation already belongs to its
+        // enclosing publication. A second lane would have no native resources.
+        if !self.published
+            || root.is_preparing()
+            || !root.instance_node.borrow().selects_admission_branch()
+        {
             return;
         }
         let id = root.id.to_u32();
@@ -182,21 +187,32 @@ impl VisibleGroups {
         }
     }
 
+    // Startup and live groups share the host's (node, publication) reply.
+    // A projected node can return with the same ID through the other path.
+    pub(in crate::engine) fn reserve_publication(&mut self) -> u64 {
+        self.next_publication = self
+            .next_publication
+            .checked_add(1)
+            .expect("admission publication exhausted");
+        self.next_publication
+    }
+
     fn add_lane(&mut self, root: &Rc<ExpandedNode>, parent: &Rc<ExpandedNode>, age: u32) {
         let id = root.id.to_u32();
-        self.lanes.entry(id).or_insert_with(|| {
-            self.next_publication = self
-                .next_publication
-                .checked_add(1)
-                .expect("admission publication exhausted");
+        if self.lanes.contains_key(&id) {
+            return;
+        }
+        let publication = self.reserve_publication();
+        self.lanes.insert(
+            id,
             Lane {
                 root: Rc::downgrade(root),
                 parent: Rc::downgrade(parent),
                 age,
-                publication: self.next_publication,
+                publication,
                 ..Default::default()
-            }
-        });
+            },
+        );
     }
 
     // Slot projection flattens control flow. Recover the repeated-item boundary
@@ -511,9 +527,14 @@ impl RuntimeContext {
         self.visible_groups.borrow_mut().configure(park);
     }
     pub fn ready_visible_groups(&self) -> Vec<(u32, u64, Vec<u32>)> {
-        self.visible_groups.borrow_mut().candidates()
+        let mut groups = self.visible_groups.borrow_mut().candidates();
+        self.deferred.append_candidates(&mut groups);
+        groups
     }
     pub fn open_visible_group(&self, id: u32, epoch: u64) -> bool {
+        if self.deferred.accept_content(id, epoch) {
+            return true;
+        }
         let Some(node) = self.visible_groups.borrow_mut().take_ready(id, epoch) else {
             return false;
         };
@@ -525,7 +546,7 @@ impl RuntimeContext {
         true
     }
     pub fn hidden_native_group_members(&self, ids: &[u32]) -> Vec<u32> {
-        if !self.visible_groups.borrow().may_have_parked_nodes() {
+        if !self.has_deferred_mounts() && !self.visible_groups.borrow().may_have_parked_nodes() {
             return Vec::new();
         }
         ids.iter()
@@ -537,12 +558,12 @@ impl RuntimeContext {
             .collect()
     }
     pub(crate) fn behind_parked_presentation(&self, node: &ExpandedNode) -> bool {
-        if node.admission_parked.get() {
+        if node.is_preparing() || node.admission_parked.get() {
             return true;
         }
         let mut current = node.presentation_parent_node();
         while let Some(parent) = current {
-            if parent.admission_parked.get() {
+            if parent.is_preparing() || parent.admission_parked.get() {
                 return true;
             }
             current = parent.presentation_parent_node();

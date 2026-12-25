@@ -24,6 +24,7 @@ function harness(holdPresentation = false) {
         startup_pending: () => state.remainderPending,
         resume_startup_after_presentation: () => state.events.push('resume'),
         tick: () => { state.ticks++; return []; },
+        deferred_mount_elapsed_ms: () => 0,
         render: () => state.events.push('render'),
         begin_render_work: () => state.events.push('begin-render-work'),
         continue_render_work: () => state.events.push('continue-render-work'),
@@ -39,7 +40,7 @@ function harness(holdPresentation = false) {
         let pendingAsyncInterruptFlush = false;
         let startupRenderStarted = false;
         let ordinaryRenderPending = false;
-        const presentation = undefined;
+        const presentation = undefined, groups = undefined;
         let pendingViewportResize;
         const mountYieldEnabled = true, perfTraceEnabled = false;
         const frameScheduler = {suspended: false};
@@ -48,7 +49,7 @@ function harness(holdPresentation = false) {
         const liveSession = {options: {holdPresentation: state.holdPresentation},
             didPrepare() { state.events.push('prepared'); },
             didMount() { state.events.push('mounted'); }, failStartup(error) { throw error; }};
-        const sharedWorkBudget = {remaining: 4, run(budget, callback) { return callback(budget); }};
+        const sharedWorkBudget = {remaining: 4, run(budget, callback) { return callback(budget); }, charge() {}};
         const objectManager = {};
         const renderEpoch = 0;
         const cooperativeRender = {beginFrame() { state.events.push('render-slice'); }};

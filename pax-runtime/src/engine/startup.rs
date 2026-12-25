@@ -134,6 +134,12 @@ impl Startup {
             })
     }
 
+    // An initially empty branch also finishes its first expansion. Subsequent
+    // edits to that list are live, even while other owners are still mounting.
+    pub(super) fn take_initial_list(&mut self, node: &ExpandedNode) -> bool {
+        self.active && (!self.background || self.background_parents.remove(&startup_key(node)))
+    }
+
     pub(super) fn accepts_mount_input(&self) -> bool {
         self.active || self.background
     }
@@ -160,6 +166,19 @@ pub(super) struct PendingMount {
 }
 
 impl PendingMount {
+    pub(super) fn new(parent: &Rc<ExpandedNode>, child: &Rc<ExpandedNode>, arrival: u32) -> Self {
+        let parent_epoch = parent.mount_epoch.get();
+        let child_epoch = child.mount_epoch.get();
+        Self {
+            arrival,
+            parent: Rc::downgrade(parent),
+            child: Rc::downgrade(child),
+            parent_epoch,
+            child_epoch,
+            key: (parent.id, parent_epoch, child.id, child_epoch),
+        }
+    }
+
     pub(super) fn legal_now(&self) -> bool {
         self.parent
             .upgrade()
@@ -316,21 +335,11 @@ impl RuntimeContext {
         };
         if !demand.complete && !demand.measure.any() {
             if let Some(region) = demand.region {
-                let common = node.get_common_properties();
-                let common = common.borrow();
-                // Unknown dimensions are candidates, not zero-sized exclusions.
-                if common.width.get().is_some() && common.height.get().is_some() {
-                    if let Some(bounds) = self.startup_bounds(node) {
-                        if bounds.width() > 0.0
-                            && bounds.height() > 0.0
-                            && (bounds.x1 < region.x0
-                                || bounds.y1 < region.y0
-                                || bounds.x0 > region.x1
-                                || bounds.y0 > region.y1)
-                        {
-                            return None;
-                        }
-                    }
+                if self
+                    .fixed_mount_bounds(node)
+                    .is_some_and(|b| !b.overlaps(region))
+                {
+                    return None;
                 }
             }
         }
@@ -341,7 +350,18 @@ impl RuntimeContext {
         Some(demand)
     }
 
-    fn startup_bounds(&self, node: &ExpandedNode) -> Option<kurbo::Rect> {
+    // A pending intrinsic row can have a collapsed provisional transform.
+    // Only known, positive dimensions can establish that its pixels can wait.
+    pub(super) fn fixed_mount_bounds(&self, node: &ExpandedNode) -> Option<kurbo::Rect> {
+        let common = node.get_common_properties();
+        let common = common.borrow();
+        common.width.get()?;
+        common.height.get()?;
+        self.startup_bounds(node)
+            .filter(|b| b.width() > 0. && b.height() > 0.)
+    }
+
+    pub(super) fn startup_bounds(&self, node: &ExpandedNode) -> Option<kurbo::Rect> {
         let tab = node.presentation_transform_and_bounds.get();
         let transform =
             self.presentation_scroll_transform_for_node(node) * kurbo::Affine::from(tab.transform);
@@ -354,6 +374,10 @@ impl RuntimeContext {
     /// The default planner preserves exact measurement dependencies while allowing
     /// a top-aligned, fixed-width visible prefix to remain partially mounted.
     pub fn register_startup_measurement(&self, node: &ExpandedNode, axes: StartupAxes) {
+        if node.is_preparing() {
+            self.register_deferred_measurement(node, axes);
+            return;
+        }
         let mut state = self.startup.borrow_mut();
         if state.active {
             let key = startup_key(node);
@@ -404,11 +428,16 @@ impl RuntimeContext {
         &self,
         parent: &Rc<ExpandedNode>,
         child: &Rc<ExpandedNode>,
+        initial_list: bool,
     ) -> bool {
         let mut startup = self.startup.borrow_mut();
         // Settings providers are a dependency of their consumers, so retain the
         // synchronous provider setup contract inside the parent's local mount.
-        if !startup.active || child.is_import_settings_node() {
+        if !startup.active
+            || child.is_import_settings_node()
+            || parent.is_preparing()
+            || child.is_preparing()
+        {
             return false;
         }
         let key = (
@@ -417,11 +446,8 @@ impl RuntimeContext {
             child.id,
             child.mount_epoch.get(),
         );
-        if startup.background
-            && !startup
-                .background_parents
-                .contains(&(parent.id, parent.mount_epoch.get()))
-        {
+        // A new list may include a sibling whose original grant is still pending.
+        if !initial_list {
             return startup.queued.contains(&key);
         }
         if startup.queued.insert(key) {
@@ -429,14 +455,7 @@ impl RuntimeContext {
                 .enqueue_order
                 .checked_add(1)
                 .expect("mount enqueue identity exhausted");
-            let work = PendingMount {
-                arrival: startup.enqueue_order,
-                parent: Rc::downgrade(parent),
-                child: Rc::downgrade(child),
-                parent_epoch: parent.mount_epoch.get(),
-                child_epoch: child.mount_epoch.get(),
-                key,
-            };
+            let work = PendingMount::new(parent, child, startup.enqueue_order);
             self.visible_groups.borrow_mut().queue(parent, child, &work);
 
             #[cfg(feature = "profiling")]
@@ -587,6 +606,9 @@ impl RuntimeContext {
                 .before_mount(&child, self.startup.borrow().background);
 
             child.recurse_mount(self);
+            if child.attached.get() == 0 {
+                return Some(MountOutcome::Stale);
+            }
             parent.finish_pending_child(&child, self);
             #[cfg(feature = "profiling")]
             selection_capture::mounted(self, &pending, &child);
@@ -1481,6 +1503,7 @@ impl RuntimeContext {
 
 #[cfg(test)]
 mod tests {
+    mod deferred;
     mod first_expansion;
     mod projected_repeat;
     use super::*;

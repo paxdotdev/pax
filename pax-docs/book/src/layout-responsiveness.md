@@ -233,6 +233,18 @@ Group has an explicit size. Scroller is a boundary: ancestors measure its
 viewport, while its own `autosize` establishes the scroll range. See
 [Autosized scrollers](scrolling-viewports.md#autosized-scrollers).
 
+[Deferred](components-composition.md#preparing-a-subtree-with-deferred) follows
+Group sizing. Give it explicit dimensions to reserve space immediately. With
+`width=100% autosize=true`, for example, the proposed width lets text wrap
+before the group knows its height. A Stacker that already has measured rows
+keeps them in place while it waits for a required intrinsic extent. When the
+content is ready, the group and the new row positions appear together. Empty
+content can measure zero. Later changes to width, text or fonts reflow normally.
+
+An explicitly sized nested Deferred can appear later. If the outer layout needs
+the inner group's intrinsic size, Pax prepares them together. The usual rules
+for padding, breakout children and percentage sizing still apply.
+
 ### Axis controls
 
 With `autosize=true`, these are the defaults:
@@ -241,7 +253,7 @@ With `autosize=true`, these are the defaults:
 | --- | --- |
 | Vertical Stacker | Its extending axis: height |
 | Horizontal Stacker | Its extending axis: width |
-| Group and Frame | Both axes |
+| Group, Frame and Deferred | Both axes |
 | Scroller | Scroll-content height, separately from the viewport |
 | Link | Both axes from supplied content |
 | Tooltip | Both axes from its trigger content |

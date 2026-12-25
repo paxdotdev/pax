@@ -179,7 +179,25 @@ test('switching back to fixed dimensions cancels a font remeasurement without an
     assert.equal(h.observed.has(h.leaf), false);
 });
 
-test('parked editable text keeps focus at the ordinary post-draw opportunity', () => {
+test('a waiting textbox honors the latest focus request and control at admission', () => {
+    for (const requested of [false, true]) {
+        const h = harness();
+        h.leaf.setAttribute('data-pax-group-parked', '');
+        h.pool.textboxUpdate({id: 1, focus_on_mount: true});
+        h.pool.admitFocus(1);
+        assert.equal(h.focused.length, 0);
+        // Switching between a single-line field and a text area replaces the
+        // input while preserving its leaf and, unless withdrawn, its request.
+        const replacement = {focus() {h.focused.push(this);}};
+        h.leaf.firstChild = replacement;
+        if (!requested) h.pool.textboxUpdate({id: 1, focus_on_mount: false});
+        delete h.leaf.attrs['data-pax-group-parked'];
+        h.pool.admitFocus(1);
+        assert.deepEqual(h.focused, requested ? [replacement] : []);
+    }
+});
+
+test('parked editable text measures after draw and focuses only at publication', () => {
     const h = harness();
     h.leaf.setAttribute('data-pax-group-parked', '');
     h.pool.textUpdate({id: 1, size_x: 100, size_y: 20, content: 'Edit', editable: true});
@@ -188,6 +206,10 @@ test('parked editable text keeps focus at the ordinary post-draw opportunity', (
     h.pool.finishTextFrame('parked');
     assert.equal(h.focused.length, 0);
     h.pool.finishTextFrame('remaining');
+    assert.equal(h.focused.length, 0);
+    delete h.leaf.attrs['data-pax-group-parked'];
+    h.pool.admitFocus(1);
+    h.pool.admitFocus(1);
     assert.deepEqual(h.focused, [h.leaf.firstChild]);
 });
 

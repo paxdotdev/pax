@@ -55,6 +55,11 @@ impl NativeInterruptDispatcher {
     /// Call synchronously on the engine's UI thread, between ticks.
     pub fn dispatch(&self, engine: &PaxEngine, interrupt: &NativeInterrupt) -> Option<bool> {
         let globals = engine.runtime_context.globals();
+        let input_node = |id| {
+            engine
+                .get_expanded_node(id)
+                .filter(|node| engine.runtime_context.accepts_displayed_input(node))
+        };
         let mut prevent_default = false;
 
         match interrupt {
@@ -220,7 +225,7 @@ impl NativeInterruptDispatcher {
             NativeInterrupt::Tap(args) => {
                 if let Some(topmost_node) = engine
                     .runtime_context
-                    .get_topmost_element_beneath_ray(Point2::new(args.x, args.y))
+                    .tap_target(Point2::new(args.x, args.y))
                 {
                     topmost_node.dispatch_tap(
                         Event::new(Click {
@@ -267,15 +272,7 @@ impl NativeInterruptDispatcher {
                     let touches = args.touches.iter().map(Touch::from).collect();
                     let target_node = engine
                         .runtime_context
-                        .captured_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                        .captured_touch_target(first_touch.identifier);
                     if let Some(target_node) = target_node {
                         target_node.dispatch_touch_move(
                             Event::new(TouchMove { touches }),
@@ -291,8 +288,10 @@ impl NativeInterruptDispatcher {
                                 .iter()
                                 .find(|touch| touch.identifier == gesture.touch_identifier)
                             {
-                                if let Some(target_node) =
-                                    engine.get_expanded_node(gesture.target_id)
+                                if let Some(target_node) = engine
+                                    .runtime_context
+                                    .captured_touch_target(active_touch.identifier)
+                                    .filter(|target| target.id == gesture.target_id)
                                 {
                                     target_node.dispatch_scroll(
                                         Event::new(Scroll {
@@ -329,17 +328,10 @@ impl NativeInterruptDispatcher {
                 }
                 if let Some(first_touch) = args.touches.first() {
                     let touches = args.touches.iter().map(Touch::from).collect();
-                    let target_node = engine
-                        .runtime_context
-                        .release_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                    let target_node = engine.runtime_context.touch_end_target(
+                        first_touch.identifier,
+                        Point2::new(first_touch.x, first_touch.y),
+                    );
                     if let Some(target_node) = target_node {
                         target_node.dispatch_touch_end(
                             Event::new(TouchEnd { touches }),
@@ -364,15 +356,7 @@ impl NativeInterruptDispatcher {
                     let touches = args.touches.iter().map(Touch::from).collect();
                     let target_node = engine
                         .runtime_context
-                        .release_touch_target(first_touch.identifier)
-                        .or_else(|| {
-                            engine
-                                .runtime_context
-                                .get_topmost_element_beneath_ray(Point2::new(
-                                    first_touch.x,
-                                    first_touch.y,
-                                ))
-                        });
+                        .release_touch_target(first_touch.identifier);
                     if let Some(target_node) = target_node {
                         target_node.dispatch_touch_cancel(
                             Event::new(TouchCancel { touches }),
@@ -383,13 +367,13 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::FormRadioListChange(args) => {
-                let node = engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                 if let Some(node) = node {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                 }
             }
             NativeInterrupt::FormSliderChange(args) => {
-                let node = engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                 if let Some(node) = node {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                     node.dispatch_slider_change(
@@ -400,15 +384,13 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::FormDropdownChange(args) => {
-                let node = engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                 if let Some(node) = node {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                 }
             }
             NativeInterrupt::FormButtonClick(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     node.dispatch_button_click(
                         Event::new(ButtonClick {}),
                         &globals,
@@ -417,9 +399,7 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::PhotoPicker(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     node.dispatch_photo_picker_change(
                         Event::new(PhotoPickerChange::from(args)),
                         &globals,
@@ -428,9 +408,7 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::FormTextboxInput(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                     node.dispatch_textbox_input(
                         Event::new(TextboxInput {
@@ -442,24 +420,18 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::TextInput(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                 }
             }
             NativeInterrupt::FormTextboxSubmit(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                     node.emit_submit(SubmitTrigger::Return, &engine.runtime_context);
                 }
             }
             NativeInterrupt::FormTextboxChange(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     node.dispatch_textbox_change(
                         Event::new(TextboxChange {
                             text: args.text.clone(),
@@ -470,9 +442,7 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::FormCheckboxToggle(args) => {
-                if let Some(node) =
-                    engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id))
-                {
+                if let Some(node) = input_node(pax_runtime::ExpandedNodeIdentifier(args.id)) {
                     borrow!(node.instance_node).handle_native_interrupt(&node, interrupt);
                     node.dispatch_checkbox_change(
                         Event::new(CheckboxChange {
@@ -484,7 +454,7 @@ impl NativeInterruptDispatcher {
                 }
             }
             NativeInterrupt::ScrollerPosition(args) => {
-                let node = engine.get_expanded_node(pax_runtime::ExpandedNodeIdentifier(args.id));
+                let node = input_node(pax_runtime::ExpandedNodeIdentifier(args.id));
                 if let Some(node) = node {
                     let presentation_scroll_x = args.presentation_scroll_x.unwrap_or(args.scroll_x);
                     let presentation_scroll_y = args.presentation_scroll_y.unwrap_or(args.scroll_y);

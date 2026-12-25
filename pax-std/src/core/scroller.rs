@@ -585,6 +585,7 @@ impl InstanceNode for ScrollerHostInstance {
                         );
                         if surface_change == ScrollerSurfaceStateChange::ScrollOnly
                             && !has_scroller_island
+                            && !expanded_node.is_preparing()
                         {
                             context.mark_occlusion_dirty();
                         }

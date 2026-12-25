@@ -919,7 +919,7 @@ impl RuntimeContext {
     }
 }
 
-fn authored_within(node: &Rc<ExpandedNode>, id: ExpandedNodeIdentifier) -> bool {
+pub(crate) fn authored_within(node: &Rc<ExpandedNode>, id: ExpandedNodeIdentifier) -> bool {
     let mut pending = vec![node.clone()];
     let mut seen = HashSet::new();
     while let Some(node) = pending.pop() {

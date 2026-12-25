@@ -2716,6 +2716,19 @@ gboolean pax_native_scene_apply(PaxNativeScene *scene, JsonArray *messages,
       continue;
     const char *kind = keys->data;
     JsonNode *payload = json_object_get_member(message, kind);
+    if (strcmp(kind, "TextMeasure") == 0) {
+      JsonObject *patch = json_node_get_object(payload);
+      g_list_free(keys);
+      if (!has(patch, "measure_generation")) continue;
+      PaxNode *node = create_node(scene, "Text", patch, error);
+      if (!node) return FALSE;
+      // Use the real label and font configuration, without parenting the
+      // widget into the scene or adding it to the next placement pass.
+      gboolean ok = update_node(node, patch, error);
+      g_hash_table_remove(scene->nodes, GUINT_TO_POINTER(node->id));
+      if (!ok) return FALSE;
+      continue;
+    }
     if (g_str_has_suffix(kind, "Create")) {
       char *name = g_strndup(kind, strlen(kind) - 6);
       PaxNode *node =

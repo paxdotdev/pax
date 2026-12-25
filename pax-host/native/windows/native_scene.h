@@ -1291,6 +1291,14 @@ private:
         node.width = width; node.height = height; node.text_layout_dirty = true;
     }
 
+    void reply_text_measurement(Node& node) {
+        json::JsonObject args;
+        args.Insert(L"id", numeric(node.id));
+        args.Insert(L"generation", numeric(double(*node.measure_generation)));
+        args.Insert(L"width", numeric(node.width)); args.Insert(L"height", numeric(node.height));
+        node.measure_generation.reset(); interrupt_(event(L"TextMeasurementResponse", args));
+    }
+
     void update_mask(Node& node) {
         char const* operation = "source visual";
         try {
@@ -1681,6 +1689,19 @@ public:
                     continue;
                 }
                 if (name == L"NativeCullUpdate") continue; // Advisory only: preserve native focus, editing and a11y identity.
+                if (name == L"TextMeasure") {
+                    auto patch = pair.Value().GetObject();
+                    if (!present(patch, L"measure_generation")) continue;
+                    // A detached text control has no focus or accessibility
+                    // surface. Reuse the same rich text, wrapping and units.
+                    create(L"Text", patch);
+                    auto& node = require(node_id);
+                    update(node, patch);
+                    measure_text(node);
+                    reply_text_measurement(node);
+                    nodes_.erase(node_id);
+                    continue;
+                }
                 if (name == L"NativeMaskUpdate") {
                     auto patch = pair.Value().GetObject(); auto& node = require(uint32_t(number(patch, L"id")));
                     node.holes = masks_.parse_holes(patch.GetNamedArray(L"entries")); node.mask_dirty = true; continue;
@@ -1728,10 +1749,7 @@ public:
             applying_ = false;
             for (auto& [id, node] : nodes_) if (node->scroll_reply_pending) send_scroll_position(*node);
             for (auto& [id, node] : nodes_) if (node->measure_generation) {
-                json::JsonObject args;
-                args.Insert(L"id", numeric(id)); args.Insert(L"generation", numeric(double(*node->measure_generation)));
-                args.Insert(L"width", numeric(node->width)); args.Insert(L"height", numeric(node->height));
-                node->measure_generation.reset(); interrupt_(event(L"TextMeasurementResponse", args));
+                reply_text_measurement(*node);
             }
             if (text_metrics_dirty_->exchange(false, std::memory_order_relaxed)) {
                 for (auto& [id, node] : nodes_) if (node->kind == L"Text") node->text_layout_dirty = true;

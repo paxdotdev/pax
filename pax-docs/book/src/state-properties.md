@@ -359,8 +359,9 @@ change. Several writes can produce one callback observing the latest value.
 Registration itself does not call the callback immediately.
 
 Watches and subscriptions end when their node unmounts.
-`ctx.clear_subscriptions()` removes both kinds on that node. There is
-no individual cancellation handle.
+`ctx.clear_subscriptions()` removes both kinds for that mount. A saved
+`NodeContext` cannot register or clear callbacks on a later mount of the
+same node. There is no individual cancellation handle.
 
 Callbacks run on the UI thread. Keep them short, move blocking I/O elsewhere,
 and avoid effects that continually trigger one another.

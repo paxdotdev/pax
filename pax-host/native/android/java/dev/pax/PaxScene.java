@@ -22,6 +22,7 @@ final class PaxScene extends FrameLayout {
     final float density;
     final HashMap<Integer,Node> nodes=new HashMap<>();
     final HashMap<Integer,TextMeasure> textMeasures=new HashMap<>();
+    final HashMap<Integer,TextMeasure> detachedMeasures=new HashMap<>();
     final TextView measurementView,linkStyleView;
     final LinkedHashMap<String,Tile> tiles=new LinkedHashMap<>();
     final ArrayList<Tile> replacedTiles=new ArrayList<>();
@@ -92,7 +93,7 @@ final class PaxScene extends FrameLayout {
             if(message.has("ImageLoad")) {
                 JSONObject request=message.getJSONObject("ImageLoad");
                 session.pendingImages.put(request.getString("path"),request);
-            } else session.pendingMessages.add(message);
+            } else if(!message.has("TextMeasure")) session.pendingMessages.add(message);
         }
         // A font needed by new text may be queued behind an image worker that
         // owns the one decoded slot. Keep draining uploads while text settles,
@@ -258,9 +259,20 @@ final class PaxScene extends FrameLayout {
     boolean measureTexts(JSONArray messages) throws JSONException {
         for(int i=0;i<messages.length();i++) {
             JSONObject message=messages.getJSONObject(i);
+            JSONObject detached=message.optJSONObject("TextMeasure");
+            if(detached!=null) {
+                int id=detached.getInt("id");
+                if(detached.has("measure_generation")) detachedMeasures.put(id,new TextMeasure(detached));
+                else detachedMeasures.remove(id);
+                continue;
+            }
             if(message.has("TextDelete")) {textMeasures.remove(message.getInt("TextDelete"));continue;}
             JSONObject patch=message.optJSONObject("TextCreate");
-            if(patch!=null) {textMeasures.put(patch.getInt("id"),new TextMeasure(patch));continue;}
+            if(patch!=null) {
+                int id=patch.getInt("id");
+                detachedMeasures.remove(id);
+                textMeasures.put(id,new TextMeasure(patch));continue;
+            }
             patch=message.optJSONObject("TextUpdate");
             if(patch!=null) {
                 TextMeasure text=textMeasures.get(patch.getInt("id"));
@@ -269,6 +281,14 @@ final class PaxScene extends FrameLayout {
                     while(keys.hasNext()) {String key=keys.next();if(!patch.isNull(key)) text.model.put(key,patch.get(key));}
                 }
             }
+        }
+        // A font in a deferred subtree can still be loading while the current
+        // scene is interactive. Only committed geometry holds this frame.
+        Iterator<TextMeasure> pending=detachedMeasures.values().iterator();
+        while(pending.hasNext()) {
+            TextMeasure text=pending.next();
+            text.settle();
+            if(text.generation!=-1) pending.remove();
         }
         boolean settling=false;
         for(TextMeasure text:textMeasures.values()) settling |= text.settle();

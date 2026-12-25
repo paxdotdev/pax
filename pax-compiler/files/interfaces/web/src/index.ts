@@ -239,6 +239,7 @@ let startupWork: StartupWork | undefined;
 let startupFeedbackFrameReady = false;
 let mountYieldEnabled = false;
 let presentation: WebPresentation | undefined;
+let groups: AdmissionGroups | undefined;
 let admission: BackgroundAdmission | undefined;
 let cooperativeRender: CooperativeRenderScheduler | undefined;
 let renderEpoch = 0;
@@ -536,6 +537,7 @@ async function loadWasmModule(extensionlessUrl: string, session: MountSession): 
 
 function resetHostState() {
     admission?.dispose(); admission = undefined;
+    groups?.dispose(); groups = undefined;
     nativePool.dispose();
     startupScheduler?.dispose();
     startupScheduler = undefined;
@@ -565,7 +567,12 @@ function disposeCurrentChassis() {
         teardownRouteLocationSync, teardownResizeHandler, teardownEventListeners,
         () => chassis?.set_surface_ready_callback(undefined),
         () => { cooperativeRender?.dispose(); cooperativeRender = undefined; },
-        () => { presentation?.dispose(); presentation = undefined; },
+        () => {
+            if (presentation) presentation.dispose();
+            else groups?.dispose();
+            presentation = undefined;
+            groups = undefined;
+        },
         () => nativePool.dispose(), () => chassis?.free()];
     teardownHiddenTabPump = teardownRouteLocationSync = teardownResizeHandler = teardownEventListeners = null;
     renderLoopStarted = renderLoopStarting = initializedChassis = frameInProgress = pendingAsyncInterruptFlush = false;
@@ -597,15 +604,15 @@ function failBackgroundMount(error: unknown) {
 }
 
 function attachChassis(chassis: PaxChassisWeb, mount: Element) {
+    chassis.enable_native_staging();
+    groups = new AdmissionGroups(chassis, nativePool);
     if (!liveSession?.options.loader && chassis.web_submission_fence() !== undefined) {
-        const groups = liveSession?.options.holdPresentation && liveSession.options.loaderExit === 'first_viewport'
-            ? new AdmissionGroups(chassis, nativePool) : undefined;
         presentation = new WebPresentation(mount, chassis, messages => processMessages(messages, chassis, objectManager),
             () => nativePool.presentationCoverage(), () => nativePool.displayedScrollOffsets(), groups, nativePool,
             () => admission?.activeScroll ? (admission.mounting ? 'mounting' : 'mounted') : undefined,
             () => retryAfterFence(chassis, mount));
         nativePool.presentation = presentation;
-        if (groups) {
+        if (liveSession?.options.holdPresentation && liveSession.options.loaderExit === 'first_viewport') {
             admission = new BackgroundAdmission(chassis, mount, job => {
                 if (frameInProgress || ordinaryRenderPending || frameScheduler.suspended || chassis !== currentChassis
                     || (presentation?.hasPendingFrame && !presentation.awaitingFence)) return;
@@ -1348,15 +1355,19 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 // Let this tick settle a newly ready group before recording its artwork.
                 nativePool.finishTextFrame('parked');
                 presentation.advanceGroups();
+            } else if (!presentation) {
+                groups?.advance([]);
             }
+            const mountBudget = Math.min(2, workBudget.remaining);
             const messages = withProfileMeasure("tick", () => {
-                if (!perfTraceEnabled) return chassis.tick();
-                const [messages, phases, compositing, input] = chassis.tick_profiled();
+                if (!perfTraceEnabled) return chassis.tick(mountBudget);
+                const [messages, phases, compositing, input] = chassis.tick_profiled(mountBudget);
                 for (const [name, duration] of phases) nativePool.recordSurfaceFramePhase(`tick.${name}`, duration);
                 nativePool.recordSurfaceCompositing(compositing, phases);
                 nativePool.recordInputQueryWork(input);
                 return messages;
             });
+            sharedWorkBudget.charge(chassis.deferred_mount_elapsed_ms(), mountBudget, workBudget);
             withProfileMeasure("processMessages", () => {
                 if (presentation) presentation.receiveSettled(messages);
                 else processMessages(messages, chassis, objectManager);
@@ -1420,7 +1431,11 @@ function processMessages(messages: any[], chassis: PaxChassisWeb, objectManager:
     // Native patches can change ancestor clipping/placement without changing a
     // Rust tile-plan generation. No DOM observation survives application patches.
     nativePool.invalidateSurfaceHostObservation();
+    // A direct (non-fenced) renderer applies patches and its visibility
+    // snapshot in this task. A reveal can have no new native patches.
+    const hidden = !presentation ? groups?.snapshot(messages) : undefined;
     if (messages.length === 0) {
+        if (hidden) groups?.publish(hidden);
         return;
     }
     const profile = perfTraceEnabled ? new NativeMessageProfile() : undefined;
@@ -1431,6 +1446,7 @@ function processMessages(messages: any[], chassis: PaxChassisWeb, objectManager:
             if (profile) profile.record(Object.keys(message)[0] ?? 'unknown', performance.now() - started);
         }
     });
+    if (hidden) groups?.publish(hidden);
     if (profile) nativePool.recordNativeMessageBatch(profile.snapshot());
 }
 

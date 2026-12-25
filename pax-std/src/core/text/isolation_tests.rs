@@ -201,7 +201,8 @@ fn local_movement_and_content_layout_edits_remain_live() {
     let patches = f.settle();
     assert!(
         patches.iter().any(|p| p.transform.is_some()),
-        "patches={patches:?}, before={before:?}, after={:?}",
+        "transforms={:?}, before={before:?}, after={:?}",
+        patches.iter().map(|p| &p.transform).collect::<Vec<_>>(),
         f.texts[0].native_placement(&f.engine.runtime_context).get()
     );
     assert!(patches
@@ -284,7 +285,11 @@ fn reparenting_out_of_a_scroller_and_home_switches_coordinate_modes() {
         patches
             .iter()
             .any(|p| p.transform_scroller == Some(Some(owner)) && p.transform.is_some()),
-        "patches={patches:?}, frame={}, placement={:?}",
+        "scrollers and transforms={:?}, frame={}, placement={:?}",
+        patches
+            .iter()
+            .map(|p| (p.transform_scroller, &p.transform))
+            .collect::<Vec<_>>(),
         f.engine.runtime_context.globals().elapsed_frames.get(),
         f.texts[0].native_placement(&f.engine.runtime_context).get()
     );

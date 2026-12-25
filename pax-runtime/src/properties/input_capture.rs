@@ -872,8 +872,10 @@ impl RuntimeContext {
     /// A published control cannot deliver to a replacement with the same ID.
     #[doc(hidden)]
     pub fn accepts_displayed_input(&self, node: &Rc<ExpandedNode>) -> bool {
-        self.active_captured_input()
-            .is_none_or(|routing| routing.view.target_for_node(self, node).is_some())
+        !node.is_preparing()
+            && self
+                .active_captured_input()
+                .is_none_or(|routing| routing.view.target_for_node(self, node).is_some())
     }
 
     #[doc(hidden)]

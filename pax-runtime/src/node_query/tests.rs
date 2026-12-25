@@ -874,7 +874,7 @@ fn assert_hulls_match_full_refresh(root: &Rc<ExpandedNode>, ctx: &Rc<RuntimeCont
     // Rebuild every hull binding as the oracle, bypassing membership cutoffs.
     // Missing scoped notifications must not leave different retained geometry.
     for node in nodes.iter().rev().filter(|node| node.attached.get() > 0) {
-        node.refresh_layout_hull_for_test(ctx);
+        node.refresh_layout_hull(ctx);
     }
     ctx.drain_node_effects();
     for (node, before) in nodes.iter().zip(before) {

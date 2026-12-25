@@ -62,7 +62,7 @@ pub(super) fn resolve(
 ) -> Result<(), String> {
     for msg in messages {
         match msg {
-            NativeMessage::TextUpdate(p) => {
+            NativeMessage::TextUpdate(p) | NativeMessage::TextMeasure(p) => {
                 select(faces, &mut p.style)?;
                 select(faces, &mut p.style_link)?;
             }

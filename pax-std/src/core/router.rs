@@ -6,11 +6,12 @@ use pax_engine::api::{Duration, Opacity, Property};
 use pax_engine::pax;
 use pax_runtime::api::NodeContext;
 
-/// Declarative route reader that selects one active [`Route`] child subtree.
+/// Selects a [`Route`] from the current location.
 ///
-/// `Router` is a control-flow primitive: it does not render by itself.
-/// Instead, it matches the current location against its child `Route` branches
-/// and mounts only the winning subtree.
+/// After startup, the current screen stays visible and interactive while a
+/// newly selected ordinary route prepares its content. A later navigation
+/// cancels an unseen destination. Set `deferred=false` on a [`Route`] to mount
+/// it synchronously. Initial visits use the normal startup process.
 ///
 /// The active subtree receives an implicit `route` binding with:
 ///
@@ -34,7 +35,8 @@ pub struct Router {}
 /// provide the fallback branch when no explicit path matches.
 #[pax]
 #[engine_import_path("pax_engine")]
-#[route_branch(path = "path", default = "default")]
+#[custom(Default)]
+#[route_branch(path = "path", default = "default", deferred = "deferred")]
 #[inlined(
     <Group width=100% height=100% anchor_x=0% anchor_y=0%>
         for i in 0..self._projected_children_count {
@@ -54,6 +56,11 @@ pub struct Route {
     pub path: Property<String>,
     /// Fallback branch used when no `path` branch matches.
     pub r#default: Property<bool>,
+    /// Prepare this destination across frames while the previous route stays
+    /// visible and interactive. Defaults to true. Use the literal `false` to
+    /// mount synchronously on navigation. Both settings use ordinary startup
+    /// on first load and leave unselected routes unmounted.
+    pub deferred: Property<bool>,
     // Number of slotted children rendered by the route shell.
     pub _projected_children_count: Property<usize>,
 }
@@ -232,6 +239,17 @@ pub enum RouteCardCurve {
     InBack,
     OutBack,
     InOutBack,
+}
+
+impl Default for Route {
+    fn default() -> Self {
+        Self {
+            path: Property::default(),
+            r#default: Property::new(false),
+            deferred: Property::new(true),
+            _projected_children_count: Property::new(0),
+        }
+    }
 }
 
 impl Route {

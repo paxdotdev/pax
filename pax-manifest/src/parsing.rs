@@ -744,6 +744,7 @@ fn parse_route_branch_settings(
 ) -> ControlFlowRouteBranchDefinition {
     let mut path = None;
     let mut is_default = false;
+    let mut deferred = None;
     let mut metadata = None;
 
     for setting in settings.unwrap_or_default() {
@@ -757,6 +758,14 @@ fn parse_route_branch_settings(
             }
             key if key == descriptor.default_property => {
                 is_default = parse_route_default_setting(&value);
+            }
+            key if descriptor.deferred_property.as_deref() == Some(key) => {
+                let ValueDefinition::LiteralValue(PaxValue::Bool(value)) = value else {
+                    panic!("route branch {key} must be a boolean literal");
+                };
+                if deferred.replace(value).is_some() {
+                    panic!("route branch {key} may only be declared once");
+                }
             }
             "metadata" => {
                 if metadata.is_some() {
@@ -788,6 +797,7 @@ fn parse_route_branch_settings(
         path,
         default: is_default,
         modal: descriptor.modal,
+        deferred: !descriptor.modal && deferred.unwrap_or(descriptor.deferred_property.is_some()),
         child_ids,
         metadata,
     }

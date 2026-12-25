@@ -1275,7 +1275,9 @@ impl PropertyTable {
     fn work_enabled(&self, id: PropertyId) -> bool {
         self.read_metadata(id, |data| {
             data.owner_scope.as_ref().map_or(true, |scope| {
-                scope.upgrade().is_some_and(|scope| !scope.closed.get())
+                scope
+                    .upgrade()
+                    .is_some_and(|scope| !scope.closed.get() && !scope.effects_suspended.get())
             })
         })
     }
