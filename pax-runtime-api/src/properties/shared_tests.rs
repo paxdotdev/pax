@@ -351,6 +351,42 @@ fn local_alias_writes_and_computed_outputs_publish_back_to_shared_state() {
 }
 
 #[test]
+fn local_writes_follow_attachment_and_worker_import_does_not_republish() {
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let scope = graph.binding_scope();
+    let local = LocalProperty::new(0_u32);
+    local.set(1);
+    let shared = {
+        let _scope = scope.enter();
+        Property::from_local(local.clone())
+    };
+    assert_eq!(shared.get(), 1);
+    let initial = shared.revision();
+    local.set(2);
+    assert_eq!((shared.get(), shared.revision()), (2, initial + 1));
+
+    let worker = shared.clone();
+    thread::spawn(move || worker.set(3)).join().unwrap();
+    let written = shared.revision();
+    assert_eq!(graph.import(), 1);
+    drain_effects(16);
+    assert_eq!(local.get(), 3);
+    assert_eq!(shared.revision(), written);
+
+    scope.close();
+    local.set(4);
+    assert_eq!(local.get(), 4);
+    assert_eq!((shared.get(), shared.revision()), (3, written));
+    scope.resume();
+    assert_eq!(local.get(), 3);
+    local.set(5);
+    assert_eq!((shared.get(), shared.revision()), (5, written + 1));
+    scope.close();
+    graph.close();
+}
+
+#[test]
 fn literal_binding_publishes_on_settlement_without_an_animation() {
     let graph = PropertyGraph::new(|| {});
     let _entered = graph.enter();

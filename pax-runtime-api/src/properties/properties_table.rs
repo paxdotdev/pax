@@ -300,18 +300,24 @@ impl PropertyTable {
     // NOTE: This always assumes the underlying data was changed, and marks
     // it and its dependents as dirty irrespective of actual modification
     pub fn set_value<T: PropertyValue>(&self, id: PropertyId, new_val: T) {
-        self.import_shared(id, new_val);
-        self.publish_stored::<T>(id);
+        if self.import_shared(id, new_val) {
+            self.publish_stored::<T>(id);
+        }
     }
 
-    // Importing must not echo a worker publication back into shared storage.
-    pub(super) fn import_shared<T: PropertyValue>(&self, id: PropertyId, new_val: T) {
-        self.with_property_data_mut(id, |property_data: &mut PropertyData| {
-            let typed_data = property_data.typed_data();
-            typed_data.value = new_val;
+    // A local write needs a second lookup only for a connected publisher.
+    // Worker imports ignore the result to avoid echoing the publication.
+    pub(super) fn import_shared<T: PropertyValue>(&self, id: PropertyId, new_val: T) -> bool {
+        let publishes = self.with_property_data_mut(id, |property_data| {
+            let typed = property_data.typed_data();
+            typed.value = new_val;
+            let publishes = typed.publisher.is_some();
             property_data.dirty = false;
+            publishes
         });
+        // Invalidation queues work without running observers or changing attachments.
         self.dirtify_outbound(id);
+        publishes
     }
 
     pub fn invalidate(&self, id: PropertyId) {
