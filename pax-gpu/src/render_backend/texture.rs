@@ -1,11 +1,8 @@
 use bytemuck::Pod;
 use bytemuck::Zeroable;
-use lyon::geom::Point;
 use wgpu::BufferUsages;
 use wgpu::IndexFormat;
 
-use crate::Box2D;
-use crate::Transform2D;
 use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use wgpu::util::DeviceExt;
@@ -13,22 +10,12 @@ use wgpu::TextureFormat;
 
 use super::stencil::StencilRenderer;
 
-pub struct TextureRenderer {
-    #[allow(dead_code)]
-    vertices_buffer: wgpu::Buffer,
+// Quad topology and pipeline state are immutable. Each retained image owns its vertices.
+pub(super) struct TextureRenderer {
     indices_buffer: wgpu::Buffer,
-
-    texture_sampler: Rc<wgpu::Sampler>,
-    texture_pipeline: Rc<wgpu::RenderPipeline>,
-    texture_bind_group_layout: Rc<wgpu::BindGroupLayout>,
-    decode_srgb: bool,
-}
-
-#[derive(Clone)]
-pub(crate) struct TexturePipelineResources {
-    texture_sampler: Rc<wgpu::Sampler>,
-    texture_pipeline: Rc<wgpu::RenderPipeline>,
-    texture_bind_group_layout: Rc<wgpu::BindGroupLayout>,
+    texture_sampler: wgpu::Sampler,
+    texture_pipeline: wgpu::RenderPipeline,
+    texture_bind_group_layout: wgpu::BindGroupLayout,
     decode_srgb: bool,
 }
 
@@ -243,46 +230,12 @@ pub(crate) struct RetainedImageResource {
 }
 
 impl TextureRenderer {
-    #[allow(dead_code)]
-    pub fn new(device: &wgpu::Device, target_format: TextureFormat, sample_count: u32) -> Self {
-        let alpha_layout = super::alpha_mask::sampling_layout(device);
-        let resources =
-            Self::create_pipeline_resources(device, target_format, sample_count, &alpha_layout);
-        Self::with_pipeline_resources(device, resources)
-    }
-
-    pub(crate) fn with_pipeline_resources(
-        device: &wgpu::Device,
-        resources: TexturePipelineResources,
-    ) -> Self {
-        let vertices = [TextureVertex::default(); 6];
-        let vertices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Vertex Buffer"),
-            contents: bytemuck::cast_slice(&vertices),
-            usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-        });
-        let indices: &[u16] = &[1, 0, 2, 1, 2, 3];
-        let indices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("Index Buffer"),
-            contents: bytemuck::cast_slice(&indices),
-            usage: BufferUsages::INDEX,
-        });
-        Self {
-            vertices_buffer,
-            indices_buffer,
-            texture_sampler: resources.texture_sampler,
-            texture_pipeline: resources.texture_pipeline,
-            texture_bind_group_layout: resources.texture_bind_group_layout,
-            decode_srgb: resources.decode_srgb,
-        }
-    }
-
-    pub(crate) fn create_pipeline_resources(
+    pub(super) fn new(
         device: &wgpu::Device,
         target_format: TextureFormat,
         sample_count: u32,
         alpha_layout: &wgpu::BindGroupLayout,
-    ) -> TexturePipelineResources {
+    ) -> Self {
         let texture_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("Texture Shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("textures.wgsl").into()),
@@ -400,10 +353,16 @@ impl TextureRenderer {
             ..Default::default()
         });
 
-        TexturePipelineResources {
-            texture_sampler: Rc::new(texture_sampler),
-            texture_pipeline: Rc::new(texture_pipeline),
-            texture_bind_group_layout: Rc::new(texture_bind_group_layout),
+        let indices_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Texture Quad Indices"),
+            contents: bytemuck::cast_slice(&[1u16, 0, 2, 1, 2, 3]),
+            usage: BufferUsages::INDEX,
+        });
+        Self {
+            indices_buffer,
+            texture_sampler,
+            texture_pipeline,
+            texture_bind_group_layout,
             // Ordinary browser/native UNORM outputs blend encoded values, as
             // vector fills do. Decoding only images there darkens their colors.
             // Keep the existing linear sampling for sRGB/float attachments.
@@ -412,152 +371,6 @@ impl TextureRenderer {
                 TextureFormat::Rgba8Unorm | TextureFormat::Bgra8Unorm
             ),
         }
-    }
-
-    #[allow(dead_code)]
-    pub fn render_image(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        target: &wgpu::TextureView,
-        resolve_target: Option<&wgpu::TextureView>,
-        globals: &wgpu::Buffer,
-        stencil_renderer: &StencilRenderer,
-        clear_target: bool,
-        clear_color: wgpu::Color,
-        rgba: &[u8],
-        rgba_width: u32,
-        transform: Transform2D,
-        location: Box2D,
-    ) {
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("Texture Encoder"),
-        });
-        let points = get_transformed_corners(&location, &transform);
-        let height = rgba.len() as u32 / (rgba_width * 4);
-        let verts = [
-            TextureVertex {
-                position: [points[0].x, points[0].y, 0., 1.],
-                texture_coord: [0.0, 0.0],
-                opacity: 1.0,
-                camera_clip: [0.5, 1.],
-            },
-            TextureVertex {
-                position: [points[1].x, points[1].y, 0., 1.],
-                texture_coord: [1.0, 0.0],
-                opacity: 1.0,
-                camera_clip: [0.5, 1.],
-            },
-            TextureVertex {
-                position: [points[2].x, points[2].y, 0., 1.],
-                texture_coord: [0.0, 1.0],
-                opacity: 1.0,
-                camera_clip: [0.5, 1.],
-            },
-            TextureVertex {
-                position: [points[3].x, points[3].y, 0., 1.],
-                texture_coord: [1.0, 1.0],
-                opacity: 1.0,
-                camera_clip: [0.5, 1.],
-            },
-        ];
-        queue.write_buffer(&self.vertices_buffer, 0, bytemuck::cast_slice(&verts));
-
-        let size = wgpu::Extent3d {
-            width: rgba_width,
-            height,
-            depth_or_array_layers: 1,
-        };
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Texture Creation"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: if self.decode_srgb {
-                wgpu::TextureFormat::Rgba8UnormSrgb
-            } else {
-                wgpu::TextureFormat::Rgba8Unorm
-            },
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                aspect: wgpu::TextureAspect::All,
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-            },
-            &rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(4 * rgba_width),
-                rows_per_image: Some(height),
-            },
-            size,
-        );
-
-        let texture_view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: self.texture_bind_group_layout.as_ref(),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&texture_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(self.texture_sampler.as_ref()),
-                },
-            ],
-            label: Some("texture_bind_group"),
-        });
-
-        {
-            let (stencil_texture, stencil_index) = stencil_renderer.get_stencil();
-            //write image in render pass
-            let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("Texture Pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target,
-                    ops: wgpu::Operations {
-                        load: if clear_target {
-                            wgpu::LoadOp::Clear(clear_color)
-                        } else {
-                            wgpu::LoadOp::Load
-                        },
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: stencil_texture,
-                    depth_ops: None,
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    }),
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            render_pass.set_pipeline(self.texture_pipeline.as_ref());
-            render_pass.set_bind_group(0, &bind_group, &[]);
-            render_pass.set_stencil_reference(stencil_index);
-            render_pass.set_vertex_buffer(0, self.vertices_buffer.slice(..));
-            render_pass.set_index_buffer(self.indices_buffer.slice(..), IndexFormat::Uint16);
-            render_pass.draw_indexed(0..6, 0, 0..1);
-        }
-        queue.submit(std::iter::once(encoder.finish()));
     }
 
     pub(super) fn create_cached_texture(
@@ -583,7 +396,7 @@ impl TextureRenderer {
             self.decode_srgb,
         );
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: self.texture_bind_group_layout.as_ref(),
+            layout: &self.texture_bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -601,7 +414,7 @@ impl TextureRenderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: wgpu::BindingResource::Sampler(self.texture_sampler.as_ref()),
+                    resource: wgpu::BindingResource::Sampler(&self.texture_sampler),
                 },
             ],
             label: Some("retained_texture_bind_group"),
@@ -691,7 +504,7 @@ impl TextureRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            render_pass.set_pipeline(self.texture_pipeline.as_ref());
+            render_pass.set_pipeline(&self.texture_pipeline);
             render_pass.set_bind_group(0, &texture.bind_group, &[]);
             render_pass.set_stencil_reference(stencil_index);
             render_pass.set_vertex_buffer(0, resource.vertices_buffer.slice(..));
@@ -707,7 +520,7 @@ impl TextureRenderer {
         texture: &'a CachedTextureResource,
         resource: &'a RetainedImageResource,
     ) {
-        render_pass.set_pipeline(self.texture_pipeline.as_ref());
+        render_pass.set_pipeline(&self.texture_pipeline);
         render_pass.set_bind_group(0, &texture.bind_group, &[]);
         render_pass.set_vertex_buffer(0, resource.vertices_buffer.slice(..));
         render_pass.set_index_buffer(self.indices_buffer.slice(..), IndexFormat::Uint16);
@@ -765,27 +578,5 @@ pub(crate) fn corners_to_texture_vertices(
             opacity,
             camera_clip: [0.5, 1.],
         },
-    ]
-}
-
-#[allow(dead_code)]
-fn get_transformed_corners(box2d: &Box2D, transform: &Transform2D) -> [Point<f32>; 4] {
-    let min = box2d.min;
-    let max = box2d.max;
-
-    // Get all 4 corners
-    let corners = [
-        Point::new(min.x, min.y), // Top-left
-        Point::new(max.x, min.y), // Top-right
-        Point::new(min.x, max.y), // Bottom-left
-        Point::new(max.x, max.y), // Bottom-right
-    ];
-
-    // Transform each corner
-    [
-        transform.transform_point(corners[0]),
-        transform.transform_point(corners[1]),
-        transform.transform_point(corners[2]),
-        transform.transform_point(corners[3]),
     ]
 }

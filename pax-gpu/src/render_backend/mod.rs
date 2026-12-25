@@ -142,8 +142,7 @@ use data::{GpuGlobals, GpuPrimitive, GpuSceneLighting, GpuVertex};
 
 use crate::{
     render_backend::texture::{
-        corners_to_texture_vertices, ImageTextureCache, RetainedImageResource,
-        TexturePipelineResources, TextureRenderer,
+        corners_to_texture_vertices, ImageTextureCache, RetainedImageResource, TextureRenderer,
     },
     Box2D, Transform2D,
 };
@@ -257,7 +256,7 @@ pub struct GpuContext {
     vector_pipelines: RefCell<
         HashMap<(VectorPipelineKey, VectorUniformCapacity, VectorPass), Rc<RenderPipeline>>,
     >,
-    texture_pipelines: RefCell<HashMap<VectorPipelineKey, TexturePipelineResources>>,
+    texture_pipelines: RefCell<HashMap<VectorPipelineKey, Rc<TextureRenderer>>>,
     image_textures: RefCell<ImageTextureCache>,
     surface_samples: SurfaceSampleCache,
     stencil_pipelines: RefCell<HashMap<VectorPipelineKey, StencilPipelineResources>>,
@@ -609,7 +608,7 @@ impl GpuContext {
         &self,
         format: TextureFormat,
         sample_count: u32,
-    ) -> TexturePipelineResources {
+    ) -> Rc<TextureRenderer> {
         let key = VectorPipelineKey {
             format,
             sample_count,
@@ -618,12 +617,12 @@ impl GpuContext {
             return resources.clone();
         }
 
-        let resources = TextureRenderer::create_pipeline_resources(
+        let resources = Rc::new(TextureRenderer::new(
             &self.device,
             format,
             sample_count,
             &self.alpha_mask_layout,
-        );
+        ));
         self.texture_pipelines
             .borrow_mut()
             .insert(key, resources.clone());
@@ -950,6 +949,16 @@ fn create_zeroed_buffer<T>(
     })
 }
 
+// Unwritten slots must still transform with full opacity, including trailing
+// slots skipped by the clip page upload cache.
+fn create_transform_buffer(device: &Device, label: &str, count: u64) -> wgpu::Buffer {
+    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some(label),
+        contents: bytemuck::cast_slice(&vec![GpuTransform::default(); count as usize]),
+        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+    })
+}
+
 fn write_staged_buffer(
     staging_belt: &mut OrderedUploads,
     encoder: &mut wgpu::CommandEncoder,
@@ -1020,28 +1029,20 @@ pub struct RenderBackend<'w> {
     pipeline: Rc<RenderPipeline>,
     compact_color_pipeline: OnceCell<Rc<RenderPipeline>>,
     full_color_pipeline: OnceCell<Rc<RenderPipeline>>,
-    bind_group: BindGroup,
 
     //buffers
     mesh_rasterizer: mesh_paint::MeshRasterizer,
     empty_mesh_page: Rc<mesh_paint::PaintPage>,
     pub(crate) alpha_mesh_pages: HashMap<u32, Rc<mesh_paint::PaintPage>>,
     globals_buffer: wgpu::Buffer,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    primitive_buffer: wgpu::Buffer,
-    transforms_buffer: wgpu::Buffer,
+    batch_buffers: Option<BatchBuffers>,
     scene_transforms: TransformPages,
-    batch_transform_bind_group: BindGroup,
-    colors_buffer: wgpu::Buffer,
-    gradients_buffer: wgpu::Buffer,
-    materials_buffer: wgpu::Buffer,
     lighting_buffer: wgpu::Buffer,
 
     index_count: u64,
 
     // plugins / extensions
-    texture_renderer: TextureRenderer,
+    texture_renderer: Rc<TextureRenderer>,
     #[cfg(feature = "3d")]
     solid_renderer: Option<solid::Renderer>,
     stencil_renderer: StencilRenderer,
@@ -1255,6 +1256,37 @@ pub(crate) struct ScissorRect {
     pub max_y: f32,
 }
 
+// Only the concatenating vector path uploads these tables. Retained draws
+// have their own buffers and transform pages, even when both share a tile.
+struct BatchBuffers {
+    vertex_buffer: wgpu::Buffer,
+    index_buffer: wgpu::Buffer,
+    primitive_buffer: wgpu::Buffer,
+    transforms_buffer: wgpu::Buffer,
+    colors_buffer: wgpu::Buffer,
+    gradients_buffer: wgpu::Buffer,
+    materials_buffer: wgpu::Buffer,
+    bind_group: BindGroup,
+    transform_bind_group: BindGroup,
+}
+
+impl BatchBuffers {
+    fn bytes(&self) -> u64 {
+        [
+            &self.vertex_buffer,
+            &self.index_buffer,
+            &self.primitive_buffer,
+            &self.transforms_buffer,
+            &self.colors_buffer,
+            &self.gradients_buffer,
+            &self.materials_buffer,
+        ]
+        .into_iter()
+        .map(wgpu::Buffer::size)
+        .sum()
+    }
+}
+
 pub(crate) struct PrimitiveBatch<'a> {
     pub buffers: CpuBuffers,
     pub segments: Vec<PrimitiveBatchSegment<'a>>,
@@ -1416,132 +1448,177 @@ pub(crate) struct RetainedImageDraw {
 }
 
 impl<'w> RenderBackend<'w> {
-    fn rebuild_main_bind_group(&mut self) {
-        self.bind_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &self.context.primitive_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.globals_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: primitive_binding(&self.primitive_buffer, 0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: primitive_binding(&self.primitive_buffer, 1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: self.colors_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: self.gradients_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: material_binding(&self.materials_buffer, 0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: material_binding(&self.materials_buffer, 1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: self.lighting_buffer.as_entire_binding(),
-                },
-            ],
-            label: Some("bind_group"),
-        });
-    }
-
-    fn resize_shared_buffers_if_needed(
-        &mut self,
-        required_indices: usize,
-        required_vertices: usize,
-        required_primitives: usize,
-        required_transforms: usize,
-        required_colors: usize,
-        required_gradients: usize,
-        required_materials: usize,
-    ) {
-        let mut rebind_main_group = false;
-
-        if required_indices > self.config.index_buffer_size as usize {
-            self.config.index_buffer_size = next_capacity(required_indices);
-            self.index_buffer = create_zeroed_buffer::<u16>(
-                &self.device,
-                "Index Buffer",
-                self.config.index_buffer_size,
-                BufferUsages::INDEX,
-            );
+    fn prepare_batch_buffers(&mut self, cpu: &CpuBuffers) {
+        fn grow(capacity: &mut u64, required: usize) -> bool {
+            if required <= *capacity as usize {
+                return false;
+            }
+            *capacity = next_capacity(required);
+            true
         }
 
-        if required_vertices > self.config.vertex_buffer_size as usize {
-            self.config.vertex_buffer_size = next_capacity(required_vertices);
-            self.vertex_buffer = create_zeroed_buffer::<GpuVertex>(
-                &self.device,
-                "Vertex Buffer",
-                self.config.vertex_buffer_size,
-                BufferUsages::VERTEX,
-            );
-        }
-
-        if required_primitives > self.config.primitive_buffer_size as usize {
-            self.config.primitive_buffer_size = next_capacity(required_primitives);
-            self.primitive_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Primitive Buffer"),
-                size: self.config.primitive_buffer_size
-                    * std::mem::size_of::<GpuPrimitive>() as u64,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            rebind_main_group = true;
-        }
-
+        // Size the first allocation from the padded upload as well. A large
+        // first batch should not immediately replace a default-sized buffer.
+        let config = &mut self.config;
         assert!(
-            required_transforms <= self.config.transforms_buffer_size as usize,
+            cpu.transforms.len() <= config.transforms_buffer_size as usize,
             "transient batch exceeds one transform page"
         );
+        let grow_vertices = grow(&mut config.vertex_buffer_size, cpu.geometry.vertices.len());
+        let grow_indices = grow(&mut config.index_buffer_size, cpu.geometry.indices.len());
+        let grow_primitives = grow(&mut config.primitive_buffer_size, cpu.primitives.len());
+        let grow_colors = grow(&mut config.colors_buffer_size, cpu.colors.len());
+        let grow_gradients = grow(&mut config.gradients_buffer_size, cpu.gradients.len());
+        let grow_materials = grow(&mut config.materials_buffer_size, cpu.materials.len());
 
-        if required_colors > self.config.colors_buffer_size as usize {
-            self.config.colors_buffer_size = next_capacity(required_colors);
-            self.colors_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Colors Buffer"),
-                size: self.config.colors_buffer_size * std::mem::size_of::<GpuColor>() as u64,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            rebind_main_group = true;
+        let device = &self.device;
+        let vertices = || {
+            create_zeroed_buffer::<GpuVertex>(
+                device,
+                "Vertex Buffer",
+                config.vertex_buffer_size,
+                BufferUsages::VERTEX,
+            )
+        };
+        let indices = || {
+            create_zeroed_buffer::<u16>(
+                device,
+                "Index Buffer",
+                config.index_buffer_size,
+                BufferUsages::INDEX,
+            )
+        };
+        let primitives = || {
+            create_zeroed_buffer::<GpuPrimitive>(
+                device,
+                "Primitive Buffer",
+                config.primitive_buffer_size,
+                BufferUsages::UNIFORM,
+            )
+        };
+        let colors = || {
+            create_zeroed_buffer::<GpuColor>(
+                device,
+                "Colors Buffer",
+                config.colors_buffer_size,
+                BufferUsages::UNIFORM,
+            )
+        };
+        let gradients = || {
+            create_zeroed_buffer::<GpuGradient>(
+                device,
+                "Gradients Buffer",
+                config.gradients_buffer_size,
+                BufferUsages::STORAGE,
+            )
+        };
+        let materials = || {
+            create_zeroed_buffer::<GpuMaterial>(
+                device,
+                "Materials Buffer",
+                config.materials_buffer_size,
+                BufferUsages::UNIFORM,
+            )
+        };
+        let bind = |primitive_buffer: &wgpu::Buffer,
+                    colors_buffer: &wgpu::Buffer,
+                    gradients_buffer: &wgpu::Buffer,
+                    materials_buffer: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                layout: &self.context.primitive_bind_group_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.globals_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: primitive_binding(primitive_buffer, 0),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: primitive_binding(primitive_buffer, 1),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 3,
+                        resource: colors_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 4,
+                        resource: gradients_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 5,
+                        resource: material_binding(materials_buffer, 0),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 7,
+                        resource: material_binding(materials_buffer, 1),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 6,
+                        resource: self.lighting_buffer.as_entire_binding(),
+                    },
+                ],
+                label: Some("bind_group"),
+            })
+        };
+
+        if let Some(batch) = &mut self.batch_buffers {
+            if grow_vertices {
+                batch.vertex_buffer = vertices();
+            }
+            if grow_indices {
+                batch.index_buffer = indices();
+            }
+            if grow_primitives {
+                batch.primitive_buffer = primitives();
+            }
+            if grow_colors {
+                batch.colors_buffer = colors();
+            }
+            if grow_gradients {
+                batch.gradients_buffer = gradients();
+            }
+            if grow_materials {
+                batch.materials_buffer = materials();
+            }
+            if grow_primitives || grow_colors || grow_gradients || grow_materials {
+                batch.bind_group = bind(
+                    &batch.primitive_buffer,
+                    &batch.colors_buffer,
+                    &batch.gradients_buffer,
+                    &batch.materials_buffer,
+                );
+            }
+            return;
         }
 
-        if required_gradients > self.config.gradients_buffer_size as usize {
-            self.config.gradients_buffer_size = next_capacity(required_gradients);
-            self.gradients_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Gradients Buffer"),
-                size: self.config.gradients_buffer_size * std::mem::size_of::<GpuGradient>() as u64,
-                usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            rebind_main_group = true;
-        }
-
-        if required_materials > self.config.materials_buffer_size as usize {
-            self.config.materials_buffer_size = next_capacity(required_materials);
-            self.materials_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Materials Buffer"),
-                size: self.config.materials_buffer_size * std::mem::size_of::<GpuMaterial>() as u64,
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            rebind_main_group = true;
-        }
-
-        if rebind_main_group {
-            self.rebuild_main_bind_group();
-        }
+        let primitive_buffer = primitives();
+        let colors_buffer = colors();
+        let gradients_buffer = gradients();
+        let materials_buffer = materials();
+        let bind_group = bind(
+            &primitive_buffer,
+            &colors_buffer,
+            &gradients_buffer,
+            &materials_buffer,
+        );
+        let transforms_buffer =
+            create_transform_buffer(device, "Transform Buffer", config.transforms_buffer_size);
+        let transform_bind_group =
+            transform_pages::bind_group(device, &self.context.transform_layout, &transforms_buffer);
+        self.batch_buffers = Some(BatchBuffers {
+            vertex_buffer: vertices(),
+            index_buffer: indices(),
+            primitive_buffer,
+            transforms_buffer,
+            colors_buffer,
+            gradients_buffer,
+            materials_buffer,
+            bind_group,
+            transform_bind_group,
+        });
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -1864,53 +1941,10 @@ impl<'w> RenderBackend<'w> {
             BufferUsages::UNIFORM,
         );
 
-        let vertex_buffer = create_zeroed_buffer::<GpuVertex>(
+        let clip_transforms_buffer = create_transform_buffer(
             &device,
-            "Vertex Buffer",
-            config.vertex_buffer_size,
-            BufferUsages::VERTEX,
-        );
-        let index_buffer = create_zeroed_buffer::<u16>(
-            &device,
-            "Index Buffer",
-            config.index_buffer_size,
-            BufferUsages::INDEX,
-        );
-        let primitive_buffer = create_zeroed_buffer::<GpuPrimitive>(
-            &device,
-            "Primitive Buffer",
-            config.primitive_buffer_size,
-            BufferUsages::UNIFORM,
-        );
-        // An unwritten transform is identity with full opacity, including
-        // trailing slots skipped by the clip page upload cache.
-        let transform_buffer = |label, count| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents: bytemuck::cast_slice(&vec![GpuTransform::default(); count as usize]),
-                usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            })
-        };
-        let transforms_buffer = transform_buffer("Transform Buffer", config.transforms_buffer_size);
-        let clip_transforms_buffer =
-            transform_buffer("Clip Transform Buffer", config.clip_transforms_buffer_size);
-        let colors_buffer = create_zeroed_buffer::<GpuColor>(
-            &device,
-            "Colors Buffer",
-            config.colors_buffer_size,
-            BufferUsages::UNIFORM,
-        );
-        let gradients_buffer = create_zeroed_buffer::<GpuGradient>(
-            &device,
-            "Gradients Buffer",
-            config.gradients_buffer_size,
-            BufferUsages::STORAGE,
-        );
-        let materials_buffer = create_zeroed_buffer::<GpuMaterial>(
-            &device,
-            "Materials Buffer",
-            config.materials_buffer_size,
-            BufferUsages::UNIFORM,
+            "Clip Transform Buffer",
+            config.clip_transforms_buffer_size,
         );
         let lighting_buffer = create_zeroed_buffer::<GpuSceneLighting>(
             &device,
@@ -1919,47 +1953,7 @@ impl<'w> RenderBackend<'w> {
             BufferUsages::UNIFORM,
         );
 
-        let batch_transform_bind_group =
-            transform_pages::bind_group(&device, &context.transform_layout, &transforms_buffer);
         let scene_transforms = TransformPages::new(context.transform_layout.clone());
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            layout: &context.primitive_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: primitive_binding(&primitive_buffer, 0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: primitive_binding(&primitive_buffer, 1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: colors_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: gradients_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: material_binding(&materials_buffer, 0),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 7,
-                    resource: material_binding(&materials_buffer, 1),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: lighting_buffer.as_entire_binding(),
-                },
-            ],
-            label: Some("bind_group"),
-        });
 
         #[cfg(target_os = "windows")]
         if let Some(timing) = &mut startup_timing {
@@ -1971,10 +1965,8 @@ impl<'w> RenderBackend<'w> {
             timing.mark("vector_pipeline");
         }
 
-        let texture_renderer = TextureRenderer::with_pipeline_resources(
-            &device,
-            context.texture_pipeline_resources(surface_config.format, sample_count),
-        );
+        let texture_renderer =
+            context.texture_pipeline_resources(surface_config.format, sample_count);
         let attachment_uses = AttachmentUses::default();
         #[cfg(target_os = "windows")]
         if let Some(timing) = &mut startup_timing {
@@ -2037,20 +2029,12 @@ impl<'w> RenderBackend<'w> {
             config,
             surface_config,
             max_surface_dimension,
-            bind_group,
             pipeline,
             compact_color_pipeline: OnceCell::new(),
             full_color_pipeline: OnceCell::new(),
-            vertex_buffer,
-            index_buffer,
-            primitive_buffer,
-            transforms_buffer,
+            batch_buffers: None,
             scene_transforms,
-            batch_transform_bind_group,
             globals_buffer,
-            colors_buffer,
-            gradients_buffer,
-            materials_buffer,
             lighting_buffer,
             globals,
             index_count: 0,
@@ -3722,60 +3706,52 @@ impl<'w> RenderBackend<'w> {
             materials.push(GpuMaterial::default());
         }
 
-        self.resize_shared_buffers_if_needed(
-            geom.indices.len(),
-            geom.vertices.len(),
-            primitives.len(),
-            transforms.len(),
-            colors.len(),
-            gradients.len(),
-            materials.len(),
+        self.prepare_batch_buffers(buffers);
+        let gpu = self.batch_buffers.as_ref().unwrap();
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.index_buffer,
+            bytemuck::cast_slice(&buffers.geometry.indices),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.vertex_buffer,
+            bytemuck::cast_slice(&buffers.geometry.vertices),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.primitive_buffer,
+            bytemuck::cast_slice(&buffers.primitives),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.colors_buffer,
+            bytemuck::cast_slice(&buffers.colors),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.gradients_buffer,
+            bytemuck::cast_slice(&buffers.gradients),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.materials_buffer,
+            bytemuck::cast_slice(&buffers.materials),
+        );
+        write_staged_buffer(
+            &mut self.staging_belt,
+            encoder,
+            &gpu.transforms_buffer,
+            bytemuck::cast_slice(&buffers.transforms),
         );
 
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.index_buffer,
-            bytemuck::cast_slice(&geom.indices),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.vertex_buffer,
-            bytemuck::cast_slice(&geom.vertices),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.primitive_buffer,
-            bytemuck::cast_slice(primitives),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.colors_buffer,
-            bytemuck::cast_slice(colors),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.gradients_buffer,
-            bytemuck::cast_slice(gradients),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.materials_buffer,
-            bytemuck::cast_slice(materials),
-        );
-        write_staged_buffer(
-            &mut self.staging_belt,
-            encoder,
-            &self.transforms_buffer,
-            bytemuck::cast_slice(transforms),
-        );
-
-        self.index_count = geom.indices.len() as u64;
+        self.index_count = buffers.geometry.indices.len() as u64;
     }
 
     pub(crate) fn render_primitive_batches(&mut self, batches: &mut [PrimitiveBatch<'_>]) {
@@ -3887,18 +3863,19 @@ impl<'w> RenderBackend<'w> {
                     if plan.index_count == 0 {
                         continue;
                     }
+                    let gpu = self.batch_buffers.as_ref().unwrap();
                     render_pass.set_pipeline(self.pipeline.as_ref());
-                    render_pass.set_bind_group(0, &self.bind_group, &[]);
+                    render_pass.set_bind_group(0, &gpu.bind_group, &[]);
                     render_pass.set_bind_group(2, &self.empty_mesh_page.bind_group, &[]);
-                    render_pass.set_bind_group(3, &self.batch_transform_bind_group, &[]);
+                    render_pass.set_bind_group(3, &gpu.transform_bind_group, &[]);
                     render_pass.set_bind_group(
                         1,
                         self.alpha_masks.bind_group(plan.alpha_mask),
                         &[],
                     );
-                    render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+                    render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
                     render_pass.set_stencil_reference(plan.stencil_reference);
-                    render_pass.set_index_buffer(self.index_buffer.slice(..), IndexFormat::Uint16);
+                    render_pass.set_index_buffer(gpu.index_buffer.slice(..), IndexFormat::Uint16);
                     render_pass.set_scissor_rect(scissor.0, scissor.1, scissor.2, scissor.3);
                     render_pass.draw_indexed(
                         plan.index_start..plan.index_start + plan.index_count,
@@ -4005,13 +3982,14 @@ impl<'w> RenderBackend<'w> {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
+                    let gpu = self.batch_buffers.as_ref().unwrap();
                     render_pass.set_pipeline(self.pipeline.as_ref());
-                    render_pass.set_bind_group(0, &self.bind_group, &[]);
+                    render_pass.set_bind_group(0, &gpu.bind_group, &[]);
                     render_pass.set_bind_group(2, &self.empty_mesh_page.bind_group, &[]);
-                    render_pass.set_bind_group(3, &self.batch_transform_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+                    render_pass.set_bind_group(3, &gpu.transform_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
                     render_pass.set_stencil_reference(stencil_reference);
-                    render_pass.set_index_buffer(self.index_buffer.slice(..), IndexFormat::Uint16);
+                    render_pass.set_index_buffer(gpu.index_buffer.slice(..), IndexFormat::Uint16);
                     for (segment, scissor) in &drawable_segments {
                         render_pass.set_bind_group(
                             1,
@@ -4057,13 +4035,14 @@ impl<'w> RenderBackend<'w> {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
+                    let gpu = self.batch_buffers.as_ref().unwrap();
                     render_pass.set_pipeline(self.pipeline.as_ref());
-                    render_pass.set_bind_group(0, &self.bind_group, &[]);
+                    render_pass.set_bind_group(0, &gpu.bind_group, &[]);
                     render_pass.set_bind_group(2, &self.empty_mesh_page.bind_group, &[]);
-                    render_pass.set_bind_group(3, &self.batch_transform_bind_group, &[]);
-                    render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+                    render_pass.set_bind_group(3, &gpu.transform_bind_group, &[]);
+                    render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
                     render_pass.set_stencil_reference(stencil_reference);
-                    render_pass.set_index_buffer(self.index_buffer.slice(..), IndexFormat::Uint16);
+                    render_pass.set_index_buffer(gpu.index_buffer.slice(..), IndexFormat::Uint16);
                     for (segment, scissor) in &drawable_segments {
                         render_pass.set_bind_group(
                             1,
@@ -4143,47 +4122,6 @@ impl<'w> RenderBackend<'w> {
             wgpu::LoadOp::Clear(self.clear_color)
         } else {
             wgpu::LoadOp::Load
-        }
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn render_image(&mut self, image: &Image, transform: Transform2D, rect: Box2D) {
-        let clear_target = std::mem::take(&mut self.pending_clear);
-        self.ensure_active_frame();
-        let screen_texture = self.surface_color_write_view();
-        self.texture_renderer.render_image(
-            &self.device,
-            &self.queue,
-            screen_texture,
-            None,
-            &self.globals_buffer,
-            &self.stencil_renderer,
-            clear_target,
-            self.clear_color,
-            &image.rgba,
-            image.pixel_width,
-            transform,
-            rect,
-        );
-        if self.should_render_capture_target() {
-            self.ensure_capture_target();
-            let capture_clear_target = self.take_capture_clear_target(clear_target);
-            let capture_target = self.capture_target.as_ref().unwrap();
-            let capture_texture = capture_target.color_write_view();
-            self.texture_renderer.render_image(
-                &self.device,
-                &self.queue,
-                capture_texture,
-                None,
-                &self.globals_buffer,
-                &self.stencil_renderer,
-                capture_clear_target,
-                self.clear_color,
-                &image.rgba,
-                image.pixel_width,
-                transform,
-                rect,
-            );
         }
     }
 
@@ -4330,20 +4268,9 @@ impl<'w> RenderBackend<'w> {
         if let Some(target) = self.multisampled_target.get() {
             output.add(target.texture());
         }
-        let buffers: u64 = [
-            &self.globals_buffer,
-            &self.vertex_buffer,
-            &self.index_buffer,
-            &self.primitive_buffer,
-            &self.transforms_buffer,
-            &self.colors_buffer,
-            &self.gradients_buffer,
-            &self.materials_buffer,
-            &self.lighting_buffer,
-        ]
-        .into_iter()
-        .map(wgpu::Buffer::size)
-        .sum();
+        let buffers = self.globals_buffer.size()
+            + self.lighting_buffer.size()
+            + self.batch_buffers.as_ref().map_or(0, BatchBuffers::bytes);
         // Pipeline counts are context-wide, repeated on each backend line; do
         // not sum them across backend IDs sharing the same context identity.
         println!("[PaxGpuMemory] backend={} context={} encoded_frames={} width={} height={} retained_textures={} retained_bytes={} scratch_textures={} scratch_bytes={} capture_stack={} alpha_textures={} alpha_bytes={} alpha_buffer_bytes={} capture_allocations={} capture_replacements={} scratch_allocations={} alpha_allocations={} alpha_replacements={} output_textures={} output_bytes={} main_buffer_bytes={} pending_commands={} pending_screenshots={} completed_screenshots={} vector_pipelines={} texture_pipelines={} stencil_pipelines={} logical_storage_only=true",

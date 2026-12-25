@@ -528,6 +528,8 @@ fn shared_image_textures_preserve_tile_bindings_versions_and_lifetime() {
     let device = context.device.clone();
     let (b, _) = backend(&layer_b, Some(context.clone()));
     let (c, separate) = backend(&layer_c, None);
+    assert!(Rc::ptr_eq(&a.texture_renderer, &b.texture_renderer));
+    assert!(!Rc::ptr_eq(&a.texture_renderer, &c.texture_renderer));
     let mut a = WgpuRenderer::new(a);
     let mut b = WgpuRenderer::new(b);
     let mut c = WgpuRenderer::new(c);

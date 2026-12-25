@@ -60,6 +60,157 @@ fn first_vector_batch_draws_into_a_new_surface() {
 
 #[test]
 #[ignore = "requires a macOS Metal device"]
+fn lazy_batch_buffers_keep_earlier_draws_across_growth() {
+    fn triangle(x: f32, color: [f32; 4]) -> PrimitiveBatch<'static> {
+        PrimitiveBatch {
+            buffers: CpuBuffers {
+                geometry: VertexBuffers {
+                    vertices: [[0., 4.], [8., 4.], [0., 12.]]
+                        .map(|position| GpuVertex {
+                            position,
+                            ..Default::default()
+                        })
+                        .to_vec(),
+                    indices: vec![0, 1, 2],
+                },
+                primitives: vec![GpuPrimitive {
+                    transform_id: 1,
+                    ..Default::default()
+                }],
+                transforms: vec![
+                    GpuTransform::default(),
+                    Transform2D::translation(x, 0.).into(),
+                ],
+                colors: vec![GpuColor { color }],
+                gradients: Vec::new(),
+                mesh_paints: Vec::new(),
+                materials: vec![GpuMaterial::default()],
+            },
+            segments: vec![PrimitiveBatchSegment {
+                alpha_mask: None,
+                stencil_depth: 0,
+                clips: Vec::new(),
+                scissor: None,
+                index_start: 0,
+                index_count: 3,
+            }],
+        }
+    }
+
+    let layer = MetalLayer::new();
+    let config = || RenderConfig::new(true, 32, 32, [1., 1.]);
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(layer.0.cast(), config())
+    })
+    .unwrap();
+    let device = surface.device.clone();
+    let errors = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    for mirror in [false, true] {
+        let mut tile = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            config().with_multisampling(mirror),
+        )
+        .unwrap();
+        if mirror {
+            // The first triangle must already fit its padded upload.
+            tile.config.vertex_buffer_size = 2;
+            tile.config.index_buffer_size = 2;
+            tile.surface_config.usage.remove(TextureUsages::COPY_SRC);
+            tile.staging_belt =
+                OrderedUploads::queued(device.clone(), tile.queue.clone(), STAGING_BELT_CHUNK_SIZE);
+        }
+        assert!(tile.batch_buffers.is_none());
+        tile.clear();
+        tile.render_primitive_batches(&mut []);
+        tile.present();
+        assert!(tile.batch_buffers.is_none());
+        tile.clear();
+        draw_test_patch(&mut tile, 4., [255; 4]);
+        tile.present();
+        assert!(tile.batch_buffers.is_none());
+
+        let draw = |tile: &mut RenderBackend, id, batches: &mut [PrimitiveBatch<'_>]| {
+            tile.clear();
+            tile.request_screenshot_capture(id);
+            assert_eq!(tile.should_render_capture_target(), mirror);
+            tile.render_primitive_batches(batches);
+            tile.present();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let frame = tile.take_screenshot_capture(id).unwrap();
+            assert_pixel(&frame, 5, 6, [255, 0, 0, 255]);
+            if batches.len() == 2 {
+                assert_pixel(&frame, 17, 6, [0, 255, 0, 255]);
+            }
+            assert_pixel(&frame, 29, 6, [0; 4]);
+        };
+        let red = || triangle(4., [1., 0., 0., 1.]);
+        let green = || triangle(16., [0., 1., 0., 1.]);
+        draw(&mut tile, 1, &mut [red()]);
+        let initial = tile.batch_buffers.as_ref().unwrap();
+        let vertices = initial.vertex_buffer.clone();
+        let indices = initial.index_buffer.clone();
+        let bindings = initial.bind_group.clone();
+        let transforms = initial.transform_bind_group.clone();
+        draw(&mut tile, 2, &mut [red()]);
+        let reused = tile.batch_buffers.as_ref().unwrap();
+        assert_eq!(reused.vertex_buffer, vertices);
+        assert_eq!(reused.index_buffer, indices);
+        assert_eq!(reused.bind_group, bindings);
+
+        // The earlier draw is still encoded when the second outgrows its buffers.
+        let mut wide = green();
+        wide.buffers.geometry.vertices.resize(
+            tile.config.vertex_buffer_size as usize + 1,
+            GpuVertex::default(),
+        );
+        wide.buffers
+            .geometry
+            .indices
+            .resize(tile.config.index_buffer_size as usize + 1, 0);
+        draw(&mut tile, 3, &mut [red(), wide]);
+        let grown = tile.batch_buffers.as_ref().unwrap();
+        assert_eq!(grown.vertex_buffer.size(), vertices.size() * 2);
+        assert_eq!(grown.index_buffer.size(), indices.size() * 2);
+        assert_eq!(grown.bind_group, bindings);
+        assert_eq!(grown.transform_bind_group, transforms);
+
+        // Exercise the oversized-single-node fallback without exceeding a transform page.
+        let mut many = green();
+        many.buffers
+            .primitives
+            .resize(MAX_BATCH_PRIMITIVES + 1, GpuPrimitive::default());
+        many.buffers
+            .colors
+            .resize(MAX_BATCH_COLORS + 1, GpuColor::default());
+        many.buffers
+            .gradients
+            .resize(MAX_BATCH_GRADIENTS + 1, GpuGradient::default());
+        many.buffers
+            .materials
+            .resize(MAX_BATCH_MATERIALS + 1, GpuMaterial::default());
+        many.buffers
+            .transforms
+            .resize(TRANSFORMS_PER_PAGE, GpuTransform::default());
+        // Read the final supported primitive and color through the new bindings.
+        let last = MAX_BATCH_PRIMITIVES - 1;
+        many.buffers.primitives.swap(0, last);
+        many.buffers.colors.swap(0, MAX_BATCH_COLORS - 1);
+        many.buffers.primitives[last].fill_id = (MAX_BATCH_COLORS - 1) as u16;
+        many.buffers.primitives[last].material_id = (MAX_BATCH_MATERIALS - 1) as u32;
+        for vertex in &mut many.buffers.geometry.vertices {
+            vertex.prim_id = last as u32;
+        }
+        draw(&mut tile, 4, &mut [red(), many]);
+        let rebound = tile.batch_buffers.as_ref().unwrap();
+        assert_ne!(rebound.bind_group, bindings);
+        assert_eq!(rebound.transform_bind_group, transforms);
+    }
+    assert!(pollster::block_on(errors.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
 fn retained_vector_uniform_tiers_preserve_pixels_and_updates() {
     let render = |full: bool, mirror: bool, pack: bool| {
         let layer = MetalLayer::new();
