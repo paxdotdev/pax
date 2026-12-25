@@ -140,7 +140,7 @@ impl StencilRenderer {
             height,
             sample_count,
             globals,
-            clip_transforms,
+            Some(clip_transforms),
             resources,
             None,
         )
@@ -152,11 +152,11 @@ impl StencilRenderer {
         height: u32,
         sample_count: u32,
         globals: &wgpu::Buffer,
-        clip_transforms: &wgpu::Buffer,
+        clip_transforms: Option<&wgpu::Buffer>,
         resources: StencilPipelineResources,
         attachment_uses: Option<AttachmentUses>,
     ) -> Self {
-        let transforms = Rc::new(RefCell::new(TransformPages::from_buffer(
+        let transforms = Rc::new(RefCell::new(TransformPages::clips(
             device,
             resources.transform_layout.clone(),
             clip_transforms,
@@ -739,7 +739,7 @@ impl StencilRenderer {
             1,
             self.transforms
                 .borrow()
-                .bind_group(entry.clip_id as usize / TRANSFORMS_PER_PAGE),
+                .bind_group(&self.device, entry.clip_id as usize / TRANSFORMS_PER_PAGE),
             &[],
         );
         render_pass.set_vertex_buffer(
@@ -755,15 +755,8 @@ impl StencilRenderer {
         render_pass.draw_indexed(0..cached_geometry.index_count, 0, slot..slot + 1);
     }
 
-    pub(crate) fn update_transforms(
-        &mut self,
-        device: &Device,
-        queue: &Queue,
-        transforms: &[GpuTransform],
-    ) {
-        self.transforms
-            .borrow_mut()
-            .update(device, queue, transforms);
+    pub(crate) fn update_transforms(&mut self, queue: &Queue, transforms: &[GpuTransform]) {
+        self.transforms.borrow_mut().update(queue, transforms);
     }
 
     pub fn needs_stack_sync(&self, depth: u32, clips: &[ClipDraw<'_>]) -> bool {
@@ -829,6 +822,11 @@ impl StencilRenderer {
         } else {
             self.attachment_bytes()
         }
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn resident_transform_pages(&self) -> Vec<usize> {
+        self.transforms.borrow().resident_pages()
     }
 
     pub(super) fn has_attachment(&self) -> bool {

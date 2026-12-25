@@ -804,7 +804,6 @@ pub struct RenderConfig {
     gradients_buffer_size: u64,
     materials_buffer_size: u64,
     transforms_buffer_size: u64,
-    clip_transforms_buffer_size: u64,
     pub initial_width: u32,
     pub initial_height: u32,
     pub initial_dpr: [f32; 2],
@@ -872,7 +871,6 @@ impl RenderConfig {
             gradients_buffer_size: MAX_BATCH_GRADIENTS as u64,
             materials_buffer_size: MAX_BATCH_MATERIALS as u64,
             transforms_buffer_size: TRANSFORMS_PER_PAGE as u64,
-            clip_transforms_buffer_size: TRANSFORMS_PER_PAGE as u64,
             initial_width: width,
             initial_height: height,
             initial_dpr: dpr,
@@ -949,8 +947,7 @@ fn create_zeroed_buffer<T>(
     })
 }
 
-// Unwritten slots must still transform with full opacity, including trailing
-// slots skipped by the clip page upload cache.
+// Unwritten slots must still transform with full opacity.
 fn create_transform_buffer(device: &Device, label: &str, count: u64) -> wgpu::Buffer {
     device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
@@ -1941,11 +1938,6 @@ impl<'w> RenderBackend<'w> {
             BufferUsages::UNIFORM,
         );
 
-        let clip_transforms_buffer = create_transform_buffer(
-            &device,
-            "Clip Transform Buffer",
-            config.clip_transforms_buffer_size,
-        );
         let lighting_buffer = create_zeroed_buffer::<GpuSceneLighting>(
             &device,
             "Scene Lighting Buffer",
@@ -1978,7 +1970,7 @@ impl<'w> RenderBackend<'w> {
             initial_height,
             sample_count,
             &globals_buffer,
-            &clip_transforms_buffer,
+            None,
             context.stencil_pipeline_resources(surface_config.format, sample_count),
             Some(attachment_uses.clone()),
         );
@@ -2864,13 +2856,12 @@ impl<'w> RenderBackend<'w> {
     }
 
     pub(crate) fn update_scene_transforms(&mut self, transforms: &[GpuTransform]) {
-        self.scene_transforms
-            .update(&self.device, &self.queue, transforms);
+        self.scene_transforms.update(&self.queue, transforms);
     }
 
     pub(crate) fn update_scene_clip_transforms(&mut self, transforms: &[GpuTransform]) {
         self.stencil_renderer
-            .update_transforms(&self.device, &self.queue, transforms);
+            .update_transforms(&self.queue, transforms);
     }
 
     fn draw_transform_runs<'a>(
@@ -2879,7 +2870,11 @@ impl<'w> RenderBackend<'w> {
         resource: &'a RetainedVectorResource,
     ) {
         for run in &resource.shared.transform_runs {
-            pass.set_bind_group(3, self.scene_transforms.bind_group(run.page), &[]);
+            pass.set_bind_group(
+                3,
+                self.scene_transforms.bind_group(&self.device, run.page),
+                &[],
+            );
             pass.draw_indexed(run.indices.clone(), 0, 0..1);
         }
     }

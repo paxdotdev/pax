@@ -1,5 +1,6 @@
 use super::data::{GpuPrimitive, GpuTransform, GpuVertex};
 use lyon::tessellation::VertexBuffers;
+use std::cell::OnceCell;
 use std::ops::Range;
 use wgpu::util::DeviceExt;
 
@@ -43,10 +44,25 @@ pub(super) fn bind_group(
     })
 }
 
-struct Page {
+struct ResidentPage {
     buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
-    uploaded: Vec<GpuTransform>,
+}
+
+struct Page {
+    label: &'static str,
+    resident: OnceCell<ResidentPage>,
+    values: Vec<GpuTransform>,
+}
+
+impl Page {
+    fn pending(label: &'static str) -> Self {
+        Self {
+            label,
+            resident: OnceCell::new(),
+            values: Vec::new(),
+        }
+    }
 }
 
 pub(super) struct TransformPages {
@@ -62,62 +78,78 @@ impl TransformPages {
         }
     }
 
-    pub(super) fn from_buffer(
+    pub(super) fn clips(
         device: &wgpu::Device,
         layout: wgpu::BindGroupLayout,
-        buffer: &wgpu::Buffer,
+        buffer: Option<&wgpu::Buffer>,
     ) -> Self {
-        let group = bind_group(device, &layout, buffer);
+        // Clip slot zero is valid before the first arena update. A standalone
+        // stencil renderer can also start with caller-supplied transforms.
+        let mut first = Page::pending("Clip Transform Buffer");
+        if let Some(buffer) = buffer {
+            first.resident = OnceCell::from(ResidentPage {
+                buffer: buffer.clone(),
+                bind_group: bind_group(device, &layout, buffer),
+            });
+        }
         Self {
             layout,
-            pages: vec![Page {
-                buffer: buffer.clone(),
-                bind_group: group,
-                uploaded: Vec::new(),
-            }],
+            pages: vec![first],
         }
     }
 
-    pub(super) fn update(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        transforms: &[GpuTransform],
-    ) {
-        // Pages grow independently: adding a page never invalidates earlier bindings or
-        // retained vertex/index buffers. Free scene slots are reused by the CPU arena.
+    pub(super) fn update(&mut self, queue: &wgpu::Queue, transforms: &[GpuTransform]) {
+        // Keep the latest values for every page. A tile can receive transforms
+        // for the whole scene and draw only a few pages, or just a clear.
         for (index, chunk) in transforms.chunks(TRANSFORMS_PER_PAGE).enumerate() {
             if index == self.pages.len() {
-                let mut uploaded = vec![GpuTransform::default(); TRANSFORMS_PER_PAGE];
-                uploaded[..chunk.len()].copy_from_slice(chunk);
-                let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Scene transform page"),
-                    contents: bytemuck::cast_slice(&uploaded),
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                });
-                let bind_group = bind_group(device, &self.layout, &buffer);
-                self.pages.push(Page {
-                    buffer,
-                    bind_group,
-                    uploaded,
-                });
-            } else {
-                let page = &mut self.pages[index];
-                let bytes: &[u8] = bytemuck::cast_slice(chunk);
-                if page.uploaded.len() < chunk.len()
-                    || bytes != bytemuck::cast_slice::<_, u8>(&page.uploaded[..chunk.len()])
-                {
-                    queue.write_buffer(&page.buffer, 0, bytes);
-                    page.uploaded
-                        .resize(TRANSFORMS_PER_PAGE, GpuTransform::default());
-                    page.uploaded[..chunk.len()].copy_from_slice(chunk);
+                self.pages.push(Page::pending("Scene transform page"));
+            }
+            let page = &mut self.pages[index];
+            let bytes: &[u8] = bytemuck::cast_slice(chunk);
+            if page.values.len() < chunk.len()
+                || bytes != bytemuck::cast_slice::<_, u8>(&page.values[..chunk.len()])
+            {
+                // A resident page keeps its bindings. As with any queue write,
+                // draws needing the old values must already be submitted.
+                if let Some(gpu) = page.resident.get() {
+                    queue.write_buffer(&gpu.buffer, 0, bytes);
                 }
+                page.values
+                    .resize(TRANSFORMS_PER_PAGE, GpuTransform::default());
+                page.values[..chunk.len()].copy_from_slice(chunk);
             }
         }
     }
 
-    pub(super) fn bind_group(&self, page: usize) -> &wgpu::BindGroup {
-        &self.pages[page].bind_group
+    pub(super) fn bind_group(&self, device: &wgpu::Device, page: usize) -> &wgpu::BindGroup {
+        let page = &self.pages[page];
+        let gpu = page.resident.get_or_init(|| {
+            let defaults;
+            let values = if page.values.is_empty() {
+                defaults = vec![GpuTransform::default(); TRANSFORMS_PER_PAGE];
+                &defaults
+            } else {
+                &page.values
+            };
+            let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(page.label),
+                contents: bytemuck::cast_slice(values),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            });
+            let bind_group = bind_group(device, &self.layout, &buffer);
+            ResidentPage { buffer, bind_group }
+        });
+        &gpu.bind_group
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn resident_pages(&self) -> Vec<usize> {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.resident.get().map(|_| i))
+            .collect()
     }
 }
 

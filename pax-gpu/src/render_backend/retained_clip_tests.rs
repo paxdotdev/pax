@@ -58,45 +58,45 @@ fn first_vector_batch_draws_into_a_new_surface() {
     }
 }
 
+fn triangle(x: f32, color: [f32; 4]) -> PrimitiveBatch<'static> {
+    PrimitiveBatch {
+        buffers: CpuBuffers {
+            geometry: VertexBuffers {
+                vertices: [[0., 4.], [8., 4.], [0., 12.]]
+                    .map(|position| GpuVertex {
+                        position,
+                        ..Default::default()
+                    })
+                    .to_vec(),
+                indices: vec![0, 1, 2],
+            },
+            primitives: vec![GpuPrimitive {
+                transform_id: 1,
+                ..Default::default()
+            }],
+            transforms: vec![
+                GpuTransform::default(),
+                Transform2D::translation(x, 0.).into(),
+            ],
+            colors: vec![GpuColor { color }],
+            gradients: Vec::new(),
+            mesh_paints: Vec::new(),
+            materials: vec![GpuMaterial::default()],
+        },
+        segments: vec![PrimitiveBatchSegment {
+            alpha_mask: None,
+            stencil_depth: 0,
+            clips: Vec::new(),
+            scissor: None,
+            index_start: 0,
+            index_count: 3,
+        }],
+    }
+}
+
 #[test]
 #[ignore = "requires a macOS Metal device"]
 fn lazy_batch_buffers_keep_earlier_draws_across_growth() {
-    fn triangle(x: f32, color: [f32; 4]) -> PrimitiveBatch<'static> {
-        PrimitiveBatch {
-            buffers: CpuBuffers {
-                geometry: VertexBuffers {
-                    vertices: [[0., 4.], [8., 4.], [0., 12.]]
-                        .map(|position| GpuVertex {
-                            position,
-                            ..Default::default()
-                        })
-                        .to_vec(),
-                    indices: vec![0, 1, 2],
-                },
-                primitives: vec![GpuPrimitive {
-                    transform_id: 1,
-                    ..Default::default()
-                }],
-                transforms: vec![
-                    GpuTransform::default(),
-                    Transform2D::translation(x, 0.).into(),
-                ],
-                colors: vec![GpuColor { color }],
-                gradients: Vec::new(),
-                mesh_paints: Vec::new(),
-                materials: vec![GpuMaterial::default()],
-            },
-            segments: vec![PrimitiveBatchSegment {
-                alpha_mask: None,
-                stencil_depth: 0,
-                clips: Vec::new(),
-                scissor: None,
-                index_start: 0,
-                index_count: 3,
-            }],
-        }
-    }
-
     let layer = MetalLayer::new();
     let config = || RenderConfig::new(true, 32, 32, [1., 1.]);
     let surface = pollster::block_on(unsafe {
@@ -832,6 +832,144 @@ fn retained_vectors_defer_stencil_until_a_clip_in_the_surface_or_capture() {
     for mirror in [false, true] {
         let actual = render(config().with_reduced_attachment_memory(true), mirror);
         assert_eq!(actual, reference);
+    }
+    assert!(pollster::block_on(scope.pop()).is_none());
+}
+
+#[test]
+#[ignore = "requires a macOS Metal device"]
+fn transform_pages_wait_for_a_draw_and_preserve_clip_updates() {
+    let layer = MetalLayer::new();
+    let surface = pollster::block_on(unsafe {
+        RenderBackend::to_core_animation_layer(
+            layer.0.cast(),
+            RenderConfig::new(true, 32, 32, [1., 1.]),
+        )
+    })
+    .unwrap();
+    let device = &surface.device;
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let geometry = VertexBuffers {
+        vertices: [[0., 0.], [4., 0.], [4., 32.], [0., 32.]]
+            .map(|position| stencil::Vertex { position })
+            .to_vec(),
+        indices: vec![0, 1, 2, 0, 2, 3],
+    };
+    for multisampling in [false, true] {
+        let mut tile = RenderBackend::to_texture(
+            surface.shared_context(),
+            TextureFormat::Rgba8Unorm,
+            RenderConfig::new(true, 32, 32, [1., 1.]).with_multisampling(multisampling),
+        )
+        .unwrap();
+        tile.clear_color = wgpu::Color::TRANSPARENT;
+        let draw = |tile: &mut RenderBackend, frame, clip_id, x: usize| {
+            tile.clear();
+            tile.sync_stencil_stack(
+                0,
+                &[stencil::SceneClipDraw {
+                    draw: stencil::ClipDraw {
+                        clip_id,
+                        geometry_signature: 17,
+                        geometry: &geometry,
+                    },
+                    raster_bounds: None,
+                }],
+            );
+            draw_test_patch(tile, 0., [255; 4]);
+            tile.request_screenshot_capture(frame);
+            tile.present();
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            let image = tile.take_screenshot_capture(frame).unwrap();
+            for i in 0..8 {
+                assert_pixel(
+                    &image,
+                    i,
+                    6,
+                    if (x..x + 4).contains(&i) {
+                        [255; 4]
+                    } else {
+                        [0; 4]
+                    },
+                );
+            }
+        };
+
+        let second = TRANSFORMS_PER_PAGE;
+        let mut transforms = vec![GpuTransform::default(); second + 1];
+        tile.update_scene_transforms(&transforms);
+        tile.update_scene_clip_transforms(&transforms);
+        transforms[second].transform[2][0] = 4.;
+        tile.update_scene_transforms(&transforms);
+        tile.update_scene_clip_transforms(&transforms);
+        tile.clear();
+        tile.present();
+        assert!(tile.stencil_renderer.resident_transform_pages().is_empty());
+        assert!(tile.scene_transforms.resident_pages().is_empty());
+
+        // A shorter update leaves the pending second page intact.
+        transforms[0].transform[2][0] = 2.;
+        tile.update_scene_transforms(&transforms[..1]);
+        tile.update_scene_clip_transforms(&transforms[..1]);
+        draw(&mut tile, 1, second as u32, 4);
+        assert_eq!(tile.stencil_renderer.resident_transform_pages(), [1]);
+        assert_eq!(
+            tile.try_release_surface_scratch(),
+            SurfaceScratchRelease::Released
+        );
+        transforms[second].transform[2][0] = 1.;
+        tile.update_scene_clip_transforms(&transforms);
+        draw(&mut tile, 2, second as u32, 1);
+        // An untouched slot on the second page still has its identity.
+        draw(&mut tile, 3, second as u32 + 1, 0);
+        assert_eq!(tile.stencil_renderer.resident_transform_pages(), [1]);
+        draw(&mut tile, 4, 0, 2);
+        assert_eq!(tile.stencil_renderer.resident_transform_pages(), [0, 1]);
+        assert!(tile.scene_transforms.resident_pages().is_empty());
+
+        let make_stencil = |initial| {
+            StencilRenderer::with_pipeline_resources(
+                device,
+                32,
+                32,
+                tile.sample_count,
+                &tile.globals_buffer,
+                initial,
+                tile.context
+                    .stencil_pipeline_resources(tile.surface_config.format, tile.sample_count),
+                None,
+            )
+        };
+        let identity = make_stencil(None);
+        let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: bytemuck::cast_slice(&transforms[..second]),
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+        });
+        let provided = make_stencil(Some(&buffer));
+        tile.stencil_renderer = identity;
+        draw(&mut tile, 5, 0, 0);
+        tile.stencil_renderer = provided;
+        draw(&mut tile, 6, 0, 2);
+        tile.update_scene_clip_transforms(&[GpuTransform::default()]);
+        draw(&mut tile, 7, 0, 0);
+
+        // Image and clip draws above never bound the vector transforms.
+        // The first vector uses the last pending translation on page one.
+        let mut buffers = triangle(0., [1., 0., 0., 1.]).buffers;
+        let mut primitive = buffers.primitives[0];
+        primitive.transform_id = second as u32;
+        let (shared, _) = tile.create_shared_vector_resource(&mut buffers, &[primitive]);
+        let resource = tile.create_vector_resource_from_shared(shared);
+        tile.clear();
+        tile.request_screenshot_capture(8);
+        tile.draw_vector_resource(&resource);
+        tile.present();
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+        let frame = tile.take_screenshot_capture(8).unwrap();
+        assert_pixel(&frame, 1, 6, [0; 4]);
+        assert_pixel(&frame, 5, 6, [255, 0, 0, 255]);
+        assert_eq!(tile.scene_transforms.resident_pages(), [1]);
     }
     assert!(pollster::block_on(scope.pop()).is_none());
 }
