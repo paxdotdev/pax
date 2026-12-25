@@ -536,6 +536,132 @@ fn fresh_inline_common_scalars_keep_slots_without_retaining_base_properties() {
 }
 
 #[test]
+fn fresh_inline_expressions_preserve_local_scope_and_existing_observers() {
+    use pax_runtime_api::properties::property_has_direct_outbound;
+
+    let (_engine, root) = fixture();
+    let left = LocalProperty::new(7.0);
+    let right = LocalProperty::new(16.0);
+    let scope = |value: &LocalProperty<f64>| {
+        root.stack.push(HashMap::from([(
+            "value".into(),
+            Variable::new_from_typed_property(value.clone()),
+        )]))
+    };
+    let columns = property_columns_from_defined_properties(&BTreeMap::from([(
+        "x".into(),
+        expression("(value + 3)px"),
+    )]));
+    let definition = &columns["x"][0].definition;
+    let references = Rc::strong_count(definition);
+    let mut a = CommonProperties::default();
+    let mut b = CommonProperties::default();
+    let x = a.x.clone();
+    let observer = LocalProperty::computed(move || x.get(), &[a.x.untyped()]);
+    assert_eq!(observer.get(), None);
+    let bind = |common: &mut CommonProperties, value: &LocalProperty<f64>| {
+        update_common_properties(
+            common,
+            &columns,
+            &scope(value),
+            None,
+            CommonPropertiesBindMode::FreshDefaults,
+        );
+    };
+    bind(&mut a, &left);
+    bind(&mut b, &right);
+    assert_eq!(Rc::strong_count(definition), references + 2);
+    assert!(property_has_direct_outbound(
+        &left.untyped(),
+        &a.x.untyped()
+    ));
+    assert_eq!(observer.get(), Some(Size::Pixels(10.into())));
+    left.set(9.0);
+    assert_eq!(observer.get(), Some(Size::Pixels(12.into())));
+    assert_eq!(b.x.get(), Some(Size::Pixels(19.into())));
+
+    let patch =
+        property_columns_from_defined_properties(&BTreeMap::from([("x".into(), literal(82.0))]));
+    update_common_properties(
+        &mut a,
+        &patch,
+        &root.stack,
+        None,
+        CommonPropertiesBindMode::Patch,
+    );
+    assert!(!property_has_direct_outbound(
+        &left.untyped(),
+        &a.x.untyped()
+    ));
+    assert_eq!(Rc::strong_count(definition), references + 1);
+    left.set(11.0);
+    right.set(22.0);
+    assert_eq!(observer.get(), Some(Size::Pixels(82.into())));
+    assert_eq!(b.x.get(), Some(Size::Pixels(25.into())));
+    drop(b);
+    assert_eq!(Rc::strong_count(definition), references);
+}
+
+#[test]
+fn fresh_inline_expressions_honor_source_scope_and_preserve_base_and_axis_bindings() {
+    let (_engine, root) = fixture();
+    let value = LocalProperty::new(Size::Pixels(15.into()));
+    let stack = root.stack.push(HashMap::from([(
+        "offset".into(),
+        Variable::new_from_typed_property(value.clone()),
+    )]));
+    let shadow = LocalProperty::new(Size::Pixels(72.into()));
+    let receiver = root.stack.push(HashMap::from([(
+        "offset".into(),
+        Variable::new_from_typed_property(shadow.clone()),
+    )]));
+    let mut common = CommonProperties::default();
+    let mut columns = property_columns_from_defined_properties(&BTreeMap::from([
+        ("width".into(), expression("offset + 5px")),
+        ("x".into(), expression("@base + 5px")),
+        ("anchor".into(), expression("offset + 2px")),
+    ]));
+    for name in ["width", "anchor_x", "anchor_y"] {
+        columns.get_mut(name).unwrap()[0].source_stack = Some(stack.clone());
+    }
+    update_common_properties(
+        &mut common,
+        &columns,
+        &receiver,
+        None,
+        CommonPropertiesBindMode::FreshDefaults,
+    );
+    assert_eq!(common.x.get(), Some(Size::Combined(5.into(), 0.into())));
+    assert_eq!(
+        common.width.get(),
+        Some(Size::Combined(20.into(), 0.into()))
+    );
+    assert_eq!(
+        common.anchor_x.get(),
+        Some(Size::Combined(17.into(), 0.into()))
+    );
+    assert_eq!(common.anchor_y.get(), common.anchor_x.get());
+    assert!(!pax_runtime_api::properties::property_has_direct_outbound(
+        &shadow.untyped(),
+        &common.width.untyped()
+    ));
+    shadow.set(Size::Pixels(97.into()));
+    assert_eq!(
+        common.width.get(),
+        Some(Size::Combined(20.into(), 0.into()))
+    );
+    value.set(Size::Pixels(10.into()));
+    assert_eq!(
+        common.width.get(),
+        Some(Size::Combined(15.into(), 0.into()))
+    );
+    assert_eq!(
+        common.anchor_y.get(),
+        Some(Size::Combined(12.into(), 0.into()))
+    );
+}
+
+#[test]
 fn fresh_inline_common_scalars_preserve_group_validation_and_layered_overrides() {
     let (_engine, root) = fixture();
     let mut common = CommonProperties::default();
@@ -1267,6 +1393,97 @@ fn local_timeline_preserves_forward_double_binding_and_clock() {
         source.set(40.0);
         assert_eq!(values(&node).0, 90.0);
     }
+}
+
+#[test]
+fn unmount_releases_inline_expressions_with_a_pending_cutoff() {
+    use pax_runtime_api::properties::{
+        property_has_direct_outbound, property_outbound_debug_names,
+        property_table_total_properties_count,
+    };
+
+    let (engine, root) = fixture();
+    let ctx = &engine.runtime_context;
+    let source = LocalProperty::new(1.0);
+    let read = source.clone();
+    let offset =
+        LocalProperty::computed_with_cutoff(move || read.get(), &[source.untyped()], f64::eq);
+    let plan = plan(vec![setting("x", expression("(offset + 3)px"))], None, None);
+    ctx.drain_node_effects();
+    let count = property_table_total_properties_count();
+    for n in 1..=4 {
+        let node = child(
+            &root,
+            ctx,
+            template(&plan),
+            HashMap::from([(
+                "offset".into(),
+                Variable::new_from_typed_property(offset.clone()),
+            )]),
+        );
+        node.recurse_mount(ctx);
+        {
+            let common = node.common_properties.borrow().clone();
+            let x = common.as_ref().borrow().x.clone();
+            assert_eq!(x.get(), Some(Size::Pixels((n as f64 + 3.0).into())));
+            assert!(property_has_direct_outbound(
+                &offset.untyped(),
+                &x.untyped()
+            ));
+        }
+        source.set(n as f64 + 1.0);
+        node.recurse_unmount(ctx);
+        ctx.drain_node_effects();
+        assert!(property_outbound_debug_names(&offset.untyped()).is_empty());
+        assert_eq!(property_table_total_properties_count(), count);
+    }
+}
+
+#[test]
+fn remount_prepares_the_current_inline_expression_and_retires_the_old_slot() {
+    use pax_runtime_api::properties::DependencyEventQueue;
+
+    let (engine, root) = fixture();
+    let ctx = &engine.runtime_context;
+    let offset = LocalProperty::new(1.0);
+    let plan = plan(vec![setting("x", expression("(offset + 3)px"))], None, None);
+    let node = child(
+        &root,
+        ctx,
+        template(&plan),
+        HashMap::from([(
+            "offset".into(),
+            Variable::new_from_typed_property(offset.clone()),
+        )]),
+    );
+    let events = DependencyEventQueue::default();
+    node.recurse_mount(ctx);
+    let first = node.get_common_properties().as_ref().borrow().x.clone();
+    let _old = events.watch(&[first.untyped()], 1);
+    assert!(events.is_empty());
+    assert_eq!(first.get(), Some(Size::Pixels(4.into())));
+    offset.set(2.0);
+    assert_eq!(events.pop(), Some(1));
+    assert_eq!(first.get(), Some(Size::Pixels(5.into())));
+
+    // Keep the non-owning subscription alive across remount, but release the slot.
+    drop(first);
+    node.clone().recurse_unmount(ctx);
+    offset.set(11.0);
+    assert!(events.is_empty());
+    node.recurse_mount(ctx);
+    let current = node.get_common_properties().as_ref().borrow().x.clone();
+    let _new = events.watch(&[current.untyped()], 2);
+    assert!(
+        events.is_empty(),
+        "mount must prepare x before its first read"
+    );
+    assert_eq!(current.get(), Some(Size::Pixels(14.into())));
+    offset.set(20.0);
+    assert_eq!(events.pop(), Some(2));
+    assert!(events.is_empty());
+    assert_eq!(current.get(), Some(Size::Pixels(23.into())));
+    node.recurse_unmount(ctx);
 }
 
 #[test]

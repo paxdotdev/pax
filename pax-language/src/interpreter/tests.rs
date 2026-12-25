@@ -502,6 +502,12 @@ fn test_struct_access() {
 }
 
 #[test]
+fn test_missing_struct_field_preserves_its_error() {
+    let err = compute_paxel("e.c.absent", initialize_test_resolver()).unwrap_err();
+    assert_eq!(err, "Field not found: absent");
+}
+
+#[test]
 fn test_triple_nesting_struct_access() {
     let idr = initialize_test_resolver();
     let expr = "e.c.a";

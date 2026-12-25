@@ -161,6 +161,16 @@ fn startup_profile_names_follow_rebinding_and_remain_graph_local() {
         profile.into_report(64).top_properties[0].0,
         "<unnamed effect>"
     );
+    for (owner, slot, expected) in [
+        (&graph, &a, "inline (node id: 9)"),
+        (&other, &b, "<unnamed effect>"),
+    ] {
+        let _entered = owner.enter();
+        slot.replace_with_computed(|| (), &[], Some("inline (node id: 9)"));
+        let mut profile = ReactiveWorkProfile::default();
+        assert_eq!(drain_effects_profiled(10, &mut profile, || 0.), 1);
+        assert_eq!(profile.into_report(64).top_properties[0].0, expected);
+    }
     graph.set_diagnostic_names_enabled(false);
     {
         let _entered = graph.enter();

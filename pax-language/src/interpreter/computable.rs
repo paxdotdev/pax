@@ -88,7 +88,7 @@ impl Computable for PaxPrimary {
                                     value = obj
                                         .into_iter()
                                         .find_map(|(n, v)| (n == field).then_some(v))
-                                        .ok_or(format!("Field not found: {}", field))?;
+                                        .ok_or_else(|| format!("Field not found: {}", field))?;
                                 } else {
                                     return Err(
                                         "Struct access must be performed on an object".to_string()

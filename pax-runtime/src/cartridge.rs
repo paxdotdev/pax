@@ -1405,15 +1405,7 @@ impl PreparedCondition {
             Self::Constant(value) => return LocalProperty::new(*value),
             Self::Expression(expr) => expr.clone(),
         };
-        let mut dependencies = Vec::with_capacity(expr.dependencies.len());
-        for symbol in &expr.dependencies {
-            if let Some(property) = stack.resolve_symbol_as_erased_property(symbol) {
-                dependencies.push(property);
-            } else {
-                log::warn!("Failed to resolve symbol {}", symbol);
-            }
-        }
-
+        let dependencies = expression_dependencies(&expr, stack);
         let stack = stack.clone();
         let name = name_properties.then(|| format!("conditional (if) expr ({})", expr.expression));
         let evaluate = move || {
@@ -2306,6 +2298,43 @@ pub trait DefinitionToInstanceTraverser {
     }
 }
 
+fn expression_dependencies(
+    info: &ExpressionInfo,
+    stack: &RuntimePropertiesStackFrame,
+) -> Vec<UntypedProperty> {
+    let mut properties = Vec::with_capacity(info.dependencies.len());
+    for dependency in &info.dependencies {
+        if let Some(property) = stack.resolve_symbol_as_erased_property(dependency) {
+            properties.push(property);
+        } else {
+            log::warn!("Failed to resolve symbol {}", dependency);
+        }
+    }
+    properties
+}
+
+fn evaluate_property_expression<T: CoercionRules + Default>(
+    name: &str,
+    expression: &pax_language::interpreter::PaxExpression,
+    stack: &Rc<RuntimePropertiesStackFrame>,
+) -> T {
+    let value = expression.compute(stack.clone()).unwrap_or_else(|error| {
+        log::warn!(
+            "Failed to compute {name} expression {}: {}",
+            expression,
+            error
+        );
+        Default::default()
+    });
+    T::try_coerce(value).unwrap_or_else(|err| {
+        log::warn!(
+            "Failed to coerce new value for property {name}. Error: {:?}",
+            err
+        );
+        Default::default()
+    })
+}
+
 // Shared by rich and release-baked cartridges. Keep eligibility in the runtime
 // rather than baking a second expression form or changing value serialization.
 fn try_typed_property_binding<T: PropertyValue + CoercionRules>(
@@ -2387,37 +2416,11 @@ where
             LocalProperty::new_from_untyped(untyped_property.clone())
         }
         pax_manifest::ValueDefinition::Expression(info) => {
-            let mut dependents = vec![];
-            for dependency in &info.dependencies {
-                if let Some(p) = stack.resolve_symbol_as_erased_property(dependency) {
-                    dependents.push(p);
-                } else {
-                    log::warn!("Failed to resolve symbol {}", dependency);
-                }
-            }
+            let dependents = expression_dependencies(info, stack);
             let cloned_ast = info.expression.clone();
             let property_name = name.to_string();
             LocalProperty::computed_with_name(
-                move || {
-                    let new_value =
-                        cloned_ast
-                            .compute(cloned_stack.clone())
-                            .unwrap_or_else(|error| {
-                                log::warn!(
-                                    "Failed to compute {property_name} expression {}: {}",
-                                    cloned_ast,
-                                    error
-                                );
-                                Default::default()
-                            });
-                    Option::<T>::try_coerce(new_value).unwrap_or_else(|err| {
-                        log::warn!(
-                            "Failed to coerce new value for property {property_name}. Error: {:?}",
-                            err
-                        );
-                        Default::default()
-                    })
-                },
+                move || evaluate_property_expression(&property_name, &cloned_ast, &cloned_stack),
                 &dependents,
                 name,
             )
@@ -4006,18 +4009,7 @@ fn computed_expression<T: CoercionRules + PropertyValue>(
 ) -> LocalProperty<T> {
     let property_name = name.to_owned();
     LocalProperty::computed_with_name(
-        move || {
-            let value = expression.compute(stack.clone()).unwrap_or_else(|error| {
-                log::warn!("Failed to compute {property_name} expression {expression}: {error}");
-                Default::default()
-            });
-            T::try_coerce(value).unwrap_or_else(|err| {
-                log::warn!(
-                    "Failed to coerce new value for property {property_name}. Error: {err:?}"
-                );
-                Default::default()
-            })
-        },
+        move || evaluate_property_expression(&property_name, &expression, &stack),
         dependencies,
         name,
     )
@@ -4085,14 +4077,7 @@ where
             }
         }
         ValueDefinition::Expression(info) => {
-            let mut dependents = vec![];
-            for dependency in &info.dependencies {
-                if let Some(p) = stack.resolve_symbol_as_erased_property(dependency) {
-                    dependents.push(p);
-                } else {
-                    log::warn!("Failed to resolve symbol {}", dependency);
-                }
-            }
+            let dependents = expression_dependencies(info, stack);
             computed_expression(name, info.expression.clone(), stack.clone(), &dependents)
         }
         ValueDefinition::List(_) | ValueDefinition::Gradient(_) => {
@@ -5792,17 +5777,8 @@ pub fn create_new_common_properties(
 // Keep failed coercions on the ordinary path for its diagnostics and timing.
 fn inline_common_scalar<T: CoercionRules + PropertyValue>(
     name: &str,
-    entries: &[RuntimeResolvedPropertyEntry],
+    entry: &RuntimeResolvedPropertyEntry,
 ) -> Option<T> {
-    let [entry] = entries else {
-        return None;
-    };
-    if !matches!(entry.source, RuntimeSettingsSource::Inline)
-        || entry.condition.is_some()
-        || entry.transition.is_some()
-    {
-        return None;
-    }
     let ValueDefinition::LiteralValue(value) = &entry.value else {
         return None;
     };
@@ -5823,9 +5799,58 @@ fn inline_common_scalar<T: CoercionRules + PropertyValue>(
     Option::<T>::try_coerce(value).ok().flatten()
 }
 
+// Fresh slots have no running settings transition to reconcile. A single
+// unconditional expression can use the slot directly when it needs neither
+// axis extraction nor a previous layer. Only its immutable syntax is shared.
+fn bind_fresh_inline_common<T: CoercionRules + PropertyValue>(
+    output: &LocalProperty<Option<T>>,
+    name: &'static str,
+    entries: &[RuntimeResolvedPropertyEntry],
+    stack: &Rc<RuntimePropertiesStackFrame>,
+) -> bool {
+    let [entry] = entries else {
+        return false;
+    };
+    if !matches!(entry.source, RuntimeSettingsSource::Inline)
+        || entry.condition.is_some()
+        || entry.transition.is_some()
+    {
+        return false;
+    }
+    if let Some(value) = inline_common_scalar(name, entry) {
+        output.replace_with_literal(Some(value), Some(name));
+        return true;
+    }
+    let ValueDefinition::Expression(info) = &entry.value else {
+        return false;
+    };
+    if entry.axis_index.is_some() || component_value_needs_base(&entry.value) {
+        return false;
+    }
+    let stack = entry.source_stack.as_ref().unwrap_or(stack);
+    if let Some(property) = try_typed_property_binding(name, &entry.value, stack) {
+        output.replace_with(property);
+        return true;
+    }
+    let dependencies = expression_dependencies(info, stack);
+    let stack = stack.clone();
+    let definition = entry.definition.clone();
+    output.replace_with_computed(
+        move || {
+            let ValueDefinition::Expression(info) = &definition.value else {
+                unreachable!()
+            };
+            evaluate_property_expression(name, &info.expression, &stack)
+        },
+        &dependencies,
+        Some(name),
+    );
+    true
+}
+
 fn bind_common_setting<T: CoercionRules + PropertyValue + ToPaxValue>(
     output: &LocalProperty<Option<T>>,
-    name: &str,
+    name: &'static str,
     columns: &RuntimeResolvedPropertyColumns,
     stack: &Rc<RuntimePropertiesStackFrame>,
     node: Option<&ExpandedNode>,
@@ -5838,11 +5863,10 @@ fn bind_common_setting<T: CoercionRules + PropertyValue + ToPaxValue>(
         return;
     }
     let entries = entries.map(Vec::as_slice).unwrap_or_default();
-    if mode == CommonPropertiesBindMode::FreshDefaults {
-        if let Some(value) = inline_common_scalar(name, entries) {
-            output.replace_with_literal(Some(value), Some(name));
-            return;
-        }
+    if mode == CommonPropertiesBindMode::FreshDefaults
+        && bind_fresh_inline_common(output, name, entries, stack)
+    {
+        return;
     }
     let target = resolve_property(name, columns, stack);
     let fallback = common_property_base_fallback::<T>(name);
