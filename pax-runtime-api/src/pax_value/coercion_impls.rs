@@ -880,6 +880,80 @@ mod tests {
     }
 
     #[test]
+    fn unboxing_paths_and_colors_keeps_the_exact_output_capacity() {
+        use crate::ToPaxValue;
+
+        for n in [0, 1, 3, 4, 5, 8, 9, 51, 64] {
+            let path = vec![PathElement::Line; n];
+            let decoded = Vec::<PathElement>::try_coerce(path.clone().to_pax_value()).unwrap();
+            assert_eq!(decoded, path);
+            assert_eq!(
+                decoded.capacity(),
+                Vec::<PathElement>::with_capacity(n).capacity()
+            );
+
+            let colors = vec![Color::RED; n];
+            let decoded = Vec::<Color>::try_coerce(colors.clone().to_pax_value()).unwrap();
+            assert_eq!(decoded, colors);
+            assert_eq!(
+                decoded.capacity(),
+                Vec::<Color>::with_capacity(n).capacity()
+            );
+        }
+    }
+
+    #[test]
+    fn mixed_path_values_still_coerce_in_order_and_report_the_first_error() {
+        let mut values = vec![
+            PaxValue::PathElement(Box::new(PathElement::Line)),
+            PaxValue::Enum(Box::new(("PathElement".into(), "Close".into(), vec![]))),
+        ];
+        let path = Vec::<PathElement>::try_coerce(PaxValue::Vec(values.clone())).unwrap();
+        assert_eq!(path, [PathElement::Line, PathElement::Close]);
+
+        values.extend([PaxValue::Bool(false), color("ff0000ff")]);
+        assert_eq!(
+            Vec::<PathElement>::try_coerce(PaxValue::Vec(values)).unwrap_err(),
+            r#"couldn't coerce vec, element "entry [2]: failed to coerce PathElement: PaxValue not a path""#
+        );
+    }
+
+    #[test]
+    fn custom_vector_conversion_stops_at_the_error_and_drops_prior_values() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+
+        static DROPS: AtomicUsize = AtomicUsize::new(0);
+        struct Item;
+        impl CoercionRules for Item {
+            fn try_coerce(value: PaxValue) -> Result<Self, String> {
+                match value {
+                    PaxValue::Bool(true) => Ok(Self),
+                    PaxValue::Bool(false) => Err("stop".into()),
+                    _ => panic!("converted an entry after the first failure"),
+                }
+            }
+        }
+        impl Drop for Item {
+            fn drop(&mut self) {
+                DROPS.fetch_add(1, Relaxed);
+            }
+        }
+
+        let values = vec![
+            PaxValue::Bool(true),
+            PaxValue::Bool(true),
+            PaxValue::Bool(false),
+            pct(50),
+        ];
+        let result = Vec::<Item>::try_coerce(PaxValue::Vec(values));
+        assert_eq!(
+            result.err().as_deref(),
+            Some(r#"couldn't coerce vec, element "entry [2]: stop""#)
+        );
+        assert_eq!(DROPS.load(Relaxed), 2);
+    }
+
+    #[test]
     fn coerces_color_helper_syntax() {
         let pax_value = PaxValue::Enum(Box::new((
             "Color".to_string(),
@@ -1450,11 +1524,28 @@ impl<T: CoercionRules> CoercionRules for Vec<T> {
     fn try_coerce(value: PaxValue) -> Result<Self, String> {
         match value {
             PaxValue::Vec(vec) => {
-                let res: Result<Vec<T>, _> = vec
+                use std::any::TypeId;
+
+                // A fallible collect can reuse the input allocation for small
+                // values, but unboxing a path or color needs a larger vector.
+                // Reserve the full length only for known, exact conversions.
+                let unboxing = TypeId::of::<T>() == TypeId::of::<PathElement>()
+                    && vec.iter().all(|v| matches!(v, PaxValue::PathElement(_)))
+                    || TypeId::of::<T>() == TypeId::of::<Color>()
+                        && vec.iter().all(|v| matches!(v, PaxValue::Color(_)));
+                let mut entries = vec
                     .into_iter()
                     .enumerate()
-                    .map(|(i, v)| T::try_coerce(v).map_err(|e| format!("entry [{i}]: {e}")))
-                    .collect();
+                    .map(|(i, v)| T::try_coerce(v).map_err(|e| format!("entry [{i}]: {e}")));
+                let res: Result<Vec<T>, _> = if unboxing {
+                    let mut out = Vec::with_capacity(entries.len());
+                    entries
+                        .try_for_each(|entry| entry.map(|value| out.push(value)))
+                        .map(|()| out)
+                } else {
+                    entries.collect()
+                };
+
                 res.map_err(|e| format!("couldn't coerce vec, element {:?}", e))
             }
             PaxValue::Option(mut opt) => {
