@@ -1,7 +1,7 @@
     // Runnable catalogs retain typed initialization; the host selects its adapter.
     <%= cartridge_snippet %>
 
-    <% if build_config.web { %>
+    <% if let Some(web_entrypoint) = &web_entrypoint { %>
     // Platform adapter for the selected cartridge.
     use <%= engine_import_path %>::wasm_bindgen::prelude::*;
     use <%= engine_import_path %>::wasm_bindgen_futures;
@@ -132,7 +132,8 @@
     }
     <% } %>
 
-    //cdylib exports
+    <% } %>
+    <% if build_config.web { %>
     pub use <%= engine_import_path %>::pax_chassis_web::*;
     <% } %>
 

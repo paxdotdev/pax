@@ -41,17 +41,21 @@ also changes the text embedded in its source viewer, so that edit rebuilds. Edit
 to `public/ai.md` refresh both versions of the guide. Shipping release builds
 disable hot reload.
 
-For an optimized web build without serving or publishing:
+For an optimized Web build ready for packaging, keep the originals and
+generate Brotli and gzip variants of both Wasm modules.
 
 ```sh
-./pax-website/pax build --target web --release
+./pax-website/pax build --target web --release --precompress
 ```
 
 ### Publish the website to staging
 
-After the release build above, run from the monorepo root:
+After the release build above, run from the monorepo root with the repository's
+Node version active. Both website packagers use Node to check the compressed
+bytes against the originals. Set `PAX_CLI` to the built CLI for verification.
 
 ```sh
+export PAX_CLI="$PWD/target/debug/pax-cli"
 ./pax-website/deploy.staging.sh --dry-run  # offline: validate and print the runtime URL and routes
 ./pax-website/deploy.staging.sh --publish  # requires the AWS CLI and the pax profile
 ```
@@ -63,9 +67,13 @@ neither rebuilds the site. To promote a release built in another checkout, pass
 including any local draft preview under `blog/`, is not published by this command.
 
 Every generated Pax route links its stylesheet, script and cartridge to the same
-`/_pax/releases/<content-hash>/` directory. The publisher uploads that runtime
-first, including both Wasm modules and their JS imports; old runtime URLs remain
-available. It then uploads site content and revalidatable route HTML (homepage
+`/_pax/releases/v2/<content-hash>/` directory. Keep the stylesheet link after the
+inline loader and reader article, just before the interface script. The logo
+and bar can then paint while the stylesheet downloads, and the live app
+starts with the versioned styles. The publisher uploads that runtime
+first, including both Wasm modules, their compressed variants and JS imports.
+It runs `pax-cli web verify --require-br` against that HTTPS prefix before
+uploading site content and revalidatable route HTML (homepage
 last), and waits for CloudFront to invalidate the mutable paths and index aliases.
 After invalidation it checks the existing staging blog index, header script and
 Wasm over HTTPS. This check does not upload blog files or run during a dry run.
@@ -73,17 +81,58 @@ To smoke-test an upgrade, reload an existing staging tab normally and check
 that the hero actually paints; a fresh tab or hero text in the DOM alone can
 miss a stale stylesheet.
 
-### Website and blog analytics
+### Production package and Wasm delivery
 
 To prepare production website files **without deploying**, build the release
 above and run the following with a new output directory:
 
 ```sh
 python3 pax-website/tools/prepare_production.py /path/to/new-website-package
+python3 pax-website/tools/publish_runtime.py /path/to/new-website-package
 ```
 
-This packages the same versioned runtime and standalone route documents as
-staging. Both packagers include the shared GA4 tag in each top-level website
+The second command prints the upload plan offline. The release hash covers
+the original files, their variants and all runtime import paths. Missing,
+stale or corrupt variants fail packaging. Build a fresh directory for each
+release and leave older URLs intact.
+
+With Playwright and Chrome available, check the packaged exports, both edge
+events, the five HTTP requests per module and the early paint on the homepage
+and Paxflix. These tests use only the local package.
+
+```sh
+export PAX_TEST_SITE=/path/to/new-website-package
+export PAX_CLI="$PWD/target/debug/pax-cli"
+node --test pax-website/tests/wasm-delivery.test.cjs pax-website/tests/loader-paint-smoke.cjs
+```
+
+The website owns delivery for both staging and production. During an
+authorized hosting change, use the existing website origin and add a
+CloudFront behavior for `/_pax/releases/v2/*.wasm` ahead of broader rules.
+Retain the existing viewer and security settings. Disable automatic compression
+and the cache policy's gzip and Brotli normalization for this behavior.
+Associate [wasm.js](infra/wasm.js) as a CloudFront Function (JavaScript
+runtime 2.0) on **viewer request** and **viewer response**. Leave legacy
+releases, the blog and all other paths on their existing behaviors.
+
+The request function selects the original, `.br` or `.gz` object before cache
+lookup. All six objects use `application/wasm` and immutable caching.
+The publisher sets `Content-Encoding` only on encoded objects. The response
+function adds `Vary: Accept-Encoding` for downstream caches. The browser
+always requests the original `.wasm` URL.
+
+For an authorized production runtime upload, add `--publish` to
+`publish_runtime.py`. This writes only the hashed runtime under
+`s3://www.pax.dev/_pax/releases/v2/` with the `pax` profile and verifies
+the versioned HTTPS URLs using the same check as staging. Stop on failure
+and keep the existing HTML in place. The separate site promotion must
+exclude `_pax/*` and `blog/*` from root copies, preserve old releases,
+and promote the matching entry documents last. A recursive copy over the
+runtime can lose the encoding metadata.
+
+### Website and blog analytics
+
+Both packagers include the shared GA4 tag in each top-level website
 document, including the static AI guide. The Zola blog includes it in its own
 published documents. Local previews and embedded frames do not initialize it.
 

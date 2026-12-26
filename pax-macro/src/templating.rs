@@ -30,7 +30,7 @@ pub struct TemplateArgsCartridge {
     pub catalog: bool,
     pub loader: Option<String>,
     pub loader_snippet: String,
-    pub web_entrypoint: String,
+    pub web_entrypoint: Option<String>,
     pub native_exports: pax_codegen::project_layout::NativeExports,
     pub root_path: String,
     pub initializer: String,
@@ -85,7 +85,7 @@ mod tests {
                     catalog,
                     loader: None,
                     loader_snippet: String::new(),
-                    web_entrypoint: "init_web".into(),
+                    web_entrypoint: (target == "web").then(|| "init_web".into()),
                     native_exports: pax_codegen::project_layout::NativeExports::new(
                         "fixture@1",
                         "ui",
@@ -95,7 +95,7 @@ mod tests {
                     cartridge_snippet: "const CARTRIDGE_OWNER: bool = true;".into(),
                     engine_import_path: "pax_engine".into(),
                     build_config: TemplateBuildConfig {
-                        web: target == "web",
+                        web: matches!(target, "web" | "web-dependency"),
                         macos: target == "macos",
                         ios: target == "ios",
                         ipados: target == "ipados",
@@ -120,6 +120,19 @@ mod tests {
         }
         .render_once()
         .unwrap()
+    }
+
+    #[test]
+    fn web_dependency_keeps_rust_exports_without_starting_an_application() {
+        for designtime in [true, false] {
+            let generated = render_main_catalog(true, "web-dependency", designtime, true);
+            syn2::parse_file(&generated).unwrap();
+            assert!(generated.contains("CARTRIDGE_OWNER"));
+            assert!(generated.contains("pub use pax_engine::pax_chassis_web::*;"));
+            assert!(!generated.contains("wasm_bindgen"));
+            assert!(!generated.contains("fn init_web"));
+            assert!(!generated.contains("wasm_split"));
+        }
     }
 
     #[test]

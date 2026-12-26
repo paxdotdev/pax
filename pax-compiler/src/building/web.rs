@@ -443,8 +443,8 @@ fn web_entry_alias(entrypoint: &str) -> String {
 }
 
 fn expose_selected_web_entrypoint(interface_path: &Path, entrypoint: &str) -> eyre::Result<()> {
-    // wasm-bindgen retains exports from runnable dependencies too. Select by
-    // Cargo package/target identity, never by export order or unified features.
+    // The macro chooses the adapter before linking. Still validate the exact
+    // package/target identity here, including when reusing older glue.
     let alias = web_entry_alias(entrypoint);
     let declaration = format!("function {entrypoint}(");
     let mut updates = Vec::new();

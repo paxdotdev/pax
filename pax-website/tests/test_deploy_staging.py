@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import deploy_staging as deploy
+import publish_runtime as delivery
 from prepare_production import assemble
 
 
@@ -19,10 +20,15 @@ class StagingRelease(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.web = self.base / "web"
-        self.html = ('<head></head><script src="pax-interface-web.js"></script>'
-                     '<script>const url = new URL("pax-cartridge", document.baseURI);</script>')
-        for key in deploy.RUNTIME:
+        self.html = ('<html><head><base href="/"></head><body>'
+                     '<div id="mount"><div data-pax-default-loader role="status"></div></div>'
+                     '<div id="pax-page-text"><article>Page text</article></div>'
+                     '<script src="pax-interface-web.js" ></script>'
+                     '<script>const url = new URL("pax-cartridge", document.baseURI);</script>'
+                     '</body></html>')
+        for key in delivery.RUNTIME - delivery.ENCODINGS.keys():
             self.write(key, key)
+        self.compress()
         self.write("pax-cartridge.js", "import {f} from './snippets/nested/init.js';")
         self.write("snippets/nested/init.js", "export const f = 1")
         self.write("route-metadata.json", json.dumps({"routes": [
@@ -42,13 +48,28 @@ class StagingRelease(unittest.TestCase):
         work = Path(tempfile.mkdtemp(dir=self.base))
         return work, *deploy.prepare(self.web, work)
 
+    def compress(self, level=6):
+        subprocess.run(["node", "-e", """
+            const fs = require('node:fs'), z = require('node:zlib');
+            for (const file of process.argv.slice(2)) {
+                const bytes = fs.readFileSync(file);
+                fs.writeFileSync(file + '.gz', z.gzipSync(bytes, {level: Number(process.argv[1])}));
+                fs.writeFileSync(file + '.br', z.brotliCompressSync(bytes));
+            }
+        """, str(level), *(self.web / name for name in delivery.MODULES)], check=True)
+
     def test_cache_key_and_all_route_entries(self):
         work, prefix, entries, public = self.prepare()
         self.assertEqual(set(entries), {"index.html", "future/demo/index.html"})
         for name in entries:
             html = (work / "entries" / name).read_text()
             for key in ("pax-interface-web.css", "pax-interface-web.js", "pax-cartridge"):
-                self.assertIn(f'"{prefix}{key}"', html)
+                self.assertEqual(html.count(f'"{prefix}{key}"'), 1)
+            sheet = html.index(f'<link rel="stylesheet" href="{prefix}pax-interface-web.css">')
+            self.assertLess(html.index('data-pax-default-loader'), sheet)
+            self.assertLess(html.index('</article>'), sheet)
+            self.assertLess(sheet, html.index(f'<script src="{prefix}pax-interface-web.js"'))
+            self.assertNotIn('pax-interface-web.css', html.partition('</head>')[0])
             self.assertEqual((self.web / name).read_text(), self.html)
         for key in ("entries/index.html", "entries/future/demo/index.html", "public/ai/index.html"):
             html = (work / key).read_text()
@@ -58,17 +79,54 @@ class StagingRelease(unittest.TestCase):
         self.assertTrue((work / "runtime/snippets/nested/init.js").is_file())
         self.assertFalse((work / "public/pax-interface-web.css").exists())
         self.assertEqual(set(public), {"ai/index.html", "route-metadata.json"})
+        self.assertRegex(prefix, r"^/_pax/releases/v2/[0-9a-f]{64}/$")
+        for key in delivery.ENCODINGS:
+            self.assertEqual((work / "runtime" / key).read_bytes(), (self.web / key).read_bytes())
+            self.assertFalse((work / "public" / key).exists())
         self.write("index.html", self.html + "<p>New copy</p>")
         self.assertEqual(prefix, self.prepare()[1])
         for key in ("pax-interface-web.css", "split_application.wasm", "snippets/nested/init.js"):
             self.write(key, "new bytes")
+            self.compress()
             updated = self.prepare()[1]
             self.assertNotEqual(prefix, updated)
             prefix = updated
+        self.compress(level=1)
+        self.assertNotEqual(prefix, self.prepare()[1])
+
+    def test_rejects_partial_stale_and_corrupt_variants_before_upload(self):
+        for name in delivery.ENCODINGS:
+            path = self.web / name
+            original = path.read_bytes()
+            path.unlink()
+            with self.assertRaisesRegex(ValueError, "--precompress"):
+                self.prepare()
+            path.write_bytes(b"corrupt")
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.prepare()
+            path.write_bytes(original)
+        self.write("split_application.wasm", "different application")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare()
+
+    def test_entry_without_preview_still_has_one_versioned_sheet_before_the_script(self):
+        entry = self.html.replace('<div data-pax-default-loader role="status"></div>', '')
+        self.write("index.html", entry)
+        work, prefix, _, _ = self.prepare()
+        html = (work / "entries/index.html").read_text()
+        self.assertNotIn('data-pax-default-loader', html)
+        self.assertEqual(html.count("pax-interface-web.css"), 1)
+        self.assertLess(html.index(prefix + "pax-interface-web.css"), html.index(prefix + "pax-interface-web.js"))
 
     def test_incomplete_artifacts_and_unknown_bootstrap_fail_closed(self):
         self.write("future/demo/index.html", self.html.replace("</head>", '<link href="pax-interface-web.css"></head>'))
         with self.assertRaisesRegex(ValueError, "already references the runtime stylesheet"):
+            self.prepare()
+        self.write("future/demo/index.html", self.html.replace("<body>", '<body><link href="pax-interface-web.css">'))
+        with self.assertRaisesRegex(ValueError, "already references the runtime stylesheet"):
+            self.prepare()
+        self.write("future/demo/index.html", self.html.replace('js" ></script>', 'js" async></script>'))
+        with self.assertRaisesRegex(ValueError, "interface script in the body"):
             self.prepare()
         self.write("future/demo/index.html", self.html.replace("pax-interface-web.js", "other.js"))
         with self.assertRaisesRegex(ValueError, "future/demo/index.html"):
@@ -92,6 +150,26 @@ class StagingRelease(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "new output"):
             assemble(self.web, output)
 
+    def test_production_plan_uploads_only_matching_immutable_runtime_then_verifies(self):
+        output = self.base / "production"
+        assemble(self.web, output)
+        with patch.object(delivery, "publish_runtime") as upload:
+            plan = delivery.production(output)
+            upload.assert_not_called()
+        prefix = plan["prefix"]
+        self.assertEqual(prefix, self.prepare()[1])
+        self.assertEqual({o["name"]: o["contentEncoding"] for o in plan["objects"] if "contentEncoding" in o},
+                         delivery.ENCODINGS)
+        calls, transport = self.publisher()
+        with transport:
+            delivery.production(output, publish=True)
+        destinations = [args[args.index("cp") + 2] for args in calls if "cp" in args]
+        self.assertEqual(destinations, [f"s3://www.pax.dev{prefix}{o['name']}" for o in plan["objects"]])
+        self.assertEqual(calls[-1][-3:], ["--base-url", f"https://www.pax.dev{prefix}", "--require-br"])
+        (output / prefix.strip("/") / "pax-interface-web.js").write_text("changed")
+        with self.assertRaisesRegex(ValueError, "release hash"):
+            delivery.production(output)
+
     def publisher(self, fail_on=None, origin_path=""):
         calls = []
 
@@ -110,10 +188,20 @@ class StagingRelease(unittest.TestCase):
         with transport:
             deploy.publish(*prepared)
         uploads = [args[args.index("cp") + 2:] for args in calls if "cp" in args]
-        runtime = [u for u in uploads if deploy.IMMUTABLE in u]
+        runtime = [u for u in uploads if delivery.IMMUTABLE in u]
         self.assertTrue(all(prepared[1] in u[0] for u in runtime))
         self.assertEqual(uploads[:len(runtime)], runtime)
         self.assertIn("application/wasm", next(u for u in runtime if u[0].endswith("split_application.wasm")))
+        for name in (*delivery.MODULES, *delivery.ENCODINGS):
+            obj, = [u for u in runtime if u[0] == f"s3://{deploy.BUCKET}{prepared[1]}{name}"]
+            self.assertEqual(obj[obj.index("--content-type") + 1], "application/wasm")
+            if name in delivery.ENCODINGS:
+                self.assertEqual(obj[obj.index("--content-encoding") + 1], delivery.ENCODINGS[name])
+            else:
+                self.assertNotIn("--content-encoding", obj)
+        verify, = [i for i, args in enumerate(calls) if "--require-br" in args]
+        self.assertEqual(calls[verify][-2], f"https://{deploy.BUCKET}{prepared[1]}")
+        self.assertLess(verify, next(i for i, args in enumerate(calls) if deploy.MUTABLE in args))
         self.assertEqual(uploads[-1][0], f"s3://{deploy.BUCKET}/index.html")
         self.assertIn(deploy.MUTABLE, uploads[-1])
         self.assertFalse(any("--delete" in args for args in calls))
@@ -126,7 +214,8 @@ class StagingRelease(unittest.TestCase):
     def test_no_promotion_after_origin_mismatch_or_upload_failure(self):
         prepared = self.prepare()
         for options, error in (({"origin_path": "/www"}, ValueError),
-                               ({"fail_on": "application/wasm"}, subprocess.CalledProcessError)):
+                               ({"fail_on": "application/wasm"}, subprocess.CalledProcessError),
+                               ({"fail_on": "--require-br"}, subprocess.CalledProcessError)):
             calls, transport = self.publisher(**options)
             with transport, self.assertRaises(error):
                 deploy.publish(*prepared)

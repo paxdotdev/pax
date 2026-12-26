@@ -2,6 +2,7 @@
 import argparse
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 
 from deploy_staging import WEBSITE, prepare
@@ -30,5 +31,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     try:
         assemble(args.web_dir, args.output)
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{error}\n")

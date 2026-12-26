@@ -164,7 +164,7 @@ fn render_generated_cartridge(
         catalog: false,
         loader: None,
         loader_snippet: String::new(),
-        web_entrypoint: "init_web".into(),
+        web_entrypoint: build_config.web.then(|| "init_web".into()),
         native_exports: pax_codegen::project_layout::ProjectLayout::resolve(
             &PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").unwrap()),
         )

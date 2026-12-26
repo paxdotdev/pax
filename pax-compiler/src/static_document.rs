@@ -812,10 +812,14 @@ pub(crate) fn package(html: &str, content: &str, path: &str) -> String {
     // Keyboard focus reveals the article so its links never receive unseen focus.
     // Parse it before the blocking bundle script; extraction must not await Wasm.
     let lower = html.to_ascii_lowercase();
-    let at = lower
+    let body = lower
         .find("<body")
         .and_then(|start| lower[start..].find('>').map(|end| start + end + 1))
         .unwrap_or(0);
+    // Let the complete inline logo and bar paint even if the article spans
+    // several network chunks. Other shells keep the article first.
+    let at = crate::project_metadata::after_preview_mount(&html[body..])
+        .map_or(body, |rest| html.len() - rest.len());
     html.insert_str(at, &block);
     html
 }

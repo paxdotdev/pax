@@ -1,7 +1,6 @@
 """Publish a prepared Pax website release to the staging root, never the blog or production."""
 
 import argparse
-import hashlib
 import json
 import re
 import shutil
@@ -11,27 +10,29 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
+from publish_runtime import RUNTIME, publish_runtime, runtime_prefix
 
 WEBSITE = Path(__file__).resolve().parents[1]
 BUCKET = "staging.pax.dev"
 DISTRIBUTION = "E29ZMWF6F0HQ61"
 MUTABLE = "public, max-age=0, must-revalidate"
-IMMUTABLE = "public, max-age=31536000, immutable"
-RUNTIME = {
-    "pax-interface-web.js", "pax-interface-web.css", "pax-cartridge.js", "pax-cartridge_bg.wasm",
-    "__wasm_split.js", "pax-split-loader.js", "split_application.wasm", "pax-fonts.json", "pax-web-config.json",
-}
 RESERVED = {"www", "build", "288", "_pax"}
 
 
 def rewrite_entry(html, prefix, key):
     # Match the CLI-generated bootstrap only. Abort before uploading if its contract changes.
-    if "pax-interface-web.css" in html.partition("</head>")[0]:
+    if re.search(r'<link\b[^>]*pax-interface-web\.css', html, re.IGNORECASE):
         raise ValueError(f"{key}: entry already references the runtime stylesheet; check its URL before publishing")
+    # A body stylesheet lets the inline preview paint while the CSS downloads.
+    # The following classic script still waits for the stylesheet before mounting.
+    script = '<script src="pax-interface-web.js"'
+    body = html.partition("<body>")[2].partition("</body>")[0]
+    if not re.search(re.escape(script) + r'\s*></script>', body):
+        raise ValueError(f"{key}: expected the generated interface script in the body")
     replacements = {
-        'src="pax-interface-web.js"': f'src="{prefix}pax-interface-web.js"',
+        script: (f'<link rel="stylesheet" href="{prefix}pax-interface-web.css">\n'
+                 f'        <script src="{prefix}pax-interface-web.js"'),
         'new URL("pax-cartridge", document.baseURI)': f'new URL("{prefix}pax-cartridge", document.baseURI)',
-        '</head>': f'<link rel="stylesheet" href="{prefix}pax-interface-web.css">\n    </head>',
     }
     for before, after in replacements.items():
         if html.count(before) != 1:
@@ -42,7 +43,7 @@ def rewrite_entry(html, prefix, key):
 
 def prepare(web, work):
     """Snapshot the build into separate upload phases. Never edit the CLI's output."""
-    missing = sorted(k for k in RUNTIME | {"index.html", "route-metadata.json"} if not (web / k).is_file())
+    missing = sorted(k for k in ("index.html", "route-metadata.json") if not (web / k).is_file())
     if missing:
         raise ValueError(f"Incomplete website release at {web}: missing {', '.join(missing)}")
     catalog = json.loads((web / "route-metadata.json").read_text())
@@ -56,7 +57,6 @@ def prepare(web, work):
 
     entries = []
     public = []
-    hashes = []
     for source in sorted(web.rglob("*")):
         key = source.relative_to(web)
         top = key.parts[0]
@@ -80,21 +80,17 @@ def prepare(web, work):
         dest = work / group / key
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, dest)
-        if group == "runtime":
-            hashes.append((name, hashlib.sha256(dest.read_bytes()).hexdigest()))
 
     if documents - set(public):
         raise ValueError(f"Missing generated Markdown documents: {sorted(documents - set(public))}")
     if routes != set(entries):
         raise ValueError(f"Missing generated route entries: {sorted(routes - set(entries))}")
+    prefix = runtime_prefix(work / "runtime")
     # wasm-bindgen may add or rename snippets without changing their import style.
     for module in ("pax-cartridge.js", "__wasm_split.js"):
         for ref in re.findall(r"""\bfrom\s+['"](\./[^'"]+)['"]""", (work / "runtime" / module).read_text()):
             if not (work / "runtime" / ref).is_file():
                 raise ValueError(f"{module}: missing runtime import {ref}")
-    # Include filenames as well as bytes: a renamed nested Wasm import is a different release.
-    release = hashlib.sha256(json.dumps(hashes, separators=(",", ":")).encode()).hexdigest()
-    prefix = f"/_pax/releases/{release}/"
     for key in entries:
         entry = work / "entries" / key
         entry.write_text(rewrite_entry(entry.read_text(), prefix, key))
@@ -130,12 +126,7 @@ def publish(work, prefix, entries, public):
 
     # Old HTML must continue to work during and after a cut. Never sync --delete
     # at the bucket root, or overwrite the old unversioned runtime used by older tabs.
-    release_key = prefix.strip("/") + "/"
-    runtime = work / "runtime"
-    upload(runtime, release_key, IMMUTABLE, "--recursive", "--exclude", "*.wasm")
-    for wasm in sorted(runtime.rglob("*.wasm")):
-        upload(wasm, release_key + wasm.relative_to(runtime).as_posix(), IMMUTABLE,
-               "--content-type", "application/wasm")
+    publish_runtime(work / "runtime", prefix, BUCKET, "us-east-1")
     upload(work / "public", "", MUTABLE, "--recursive")
     for key in sorted(entries, key=lambda key: (key == "index.html", key)):
         upload(work / "entries" / key, key, MUTABLE, "--content-type", "text/html; charset=utf-8")

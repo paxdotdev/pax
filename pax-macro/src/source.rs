@@ -541,6 +541,10 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     let project = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap());
     let packages = source_packages(&request);
     let owner_package = package(session)?;
+    // A wasm-bindgen export is a reachability root before wasm-split runs.
+    // Keep the dependency's catalog and typed initializers available to Rust,
+    // but only the selected library can start a Web app or its loader.
+    let web_adapter = request.snapshot.facts["target_arch = \"wasm32\""] && crate::is_root_crate();
     let loader = match owner_package
         .metadata
         .get("pax")
@@ -559,10 +563,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     };
     // Loader and application definitions must have independent reachability roots.
     let mut loader_manifest = None;
-    let loader_snippet = if let Some(root) = loader
-        .as_ref()
-        .filter(|_| request.snapshot.facts["target_arch = \"wasm32\""])
-    {
+    let loader_snippet = if let Some(root) = loader.as_ref().filter(|_| web_adapter) {
         let mut manifest = match pax_codegen::static_analysis::build_component_manifest_from_sources(
             &project,
             &packages,
@@ -682,6 +683,8 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         "PAX_NATIVE_FONT_LOCK",
         "PAX_DISCOVER_NATIVE_FONTS",
         "PAX_CARTRIDGE_MANIFEST_DIR",
+        "PAX_BUILD_CARTRIDGE",
+        "CARGO_PRIMARY_PACKAGE",
         "PAX_BUILD_TARGET",
         "PAX_BUILD_DESIGNTIME",
     ] {
@@ -781,6 +784,8 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         fn __pax_initialize(entry: &str, ctx: &{engine}::api::InitContext) -> {engine}::api::AppResult<{engine}::api::pax_value::PaxAny> {{
             match entry {{ {arms} _ => Err("unknown runnable root".into()) }}
         }}
+        // A component library can retain the catalog without a platform adapter.
+        #[allow(dead_code)]
         pub(crate) fn init_manifest_for(entry: &str) -> pax_manifest::PaxManifest {{
             let mut manifest = init_manifest();
             let root = manifest.components.keys().find(|id|id.to_string() == entry).unwrap().clone();
@@ -815,10 +820,8 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         loader,
         loader_snippet,
         native_exports: native_exports.clone(),
-        web_entrypoint: pax_codegen::project_layout::web_entrypoint(
-            &package.id.repr,
-            &library.name,
-        ),
+        web_entrypoint: web_adapter
+            .then(|| pax_codegen::project_layout::web_entrypoint(&package.id.repr, &library.name)),
         root_path: format!("{engine}::api::pax_value::PaxAny"),
         initializer: "|ctx| __pax_initialize(entry, ctx)".into(),
         cartridge_snippet: generated,

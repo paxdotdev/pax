@@ -216,11 +216,15 @@ Keep component and runnable declarations in ordinary Rust modules. Cargo
 features and `cfg` control which definitions are included; arbitrary macros
 that generate these declarations are not supported.
 
-When sharing a library between a standalone app and an embedded UI, put
-application-only modules, runnable declarations, and dependencies behind a
-Cargo feature. The host can then use `default-features = false` to include
-only the shared components. Check the resolved feature graph: other dependencies
-can still enable those features.
+You can keep `runnable!` on a component library you also use as a Web
+application. Pax exports Web startup functions only for the selected UI
+library, before splitting the loading screen and application. The browser's
+`entry` option selects among roots in that library.
+
+To exclude application-only modules and dependencies from an embedded build,
+put them behind a Cargo feature. The host can then use
+`default-features = false` to include only the shared components. Check the
+resolved feature graph because other dependencies can enable those features.
 
 ### Use a separate UI package
 
@@ -794,10 +798,17 @@ The optional Binaryen optimizer follows `PAX_WASM_OPT`, then `WASM_OPT`, then
 `PATH`, then wasm-pack caches. A missing explicitly selected file is an error;
 unset the variable to resume discovery. If Binaryen fails, the diagnostic names
 the selected executable; choose a compatible version with `PAX_WASM_OPT`.
-With `loader = true`, the generated Web page immediately displays the Pax
-logo and bar in HTML, before JavaScript or Wasm is ready. The bar eases from
-1% toward 15% to show activity. With reduced motion it starts at 15%. The page
-keeps this preview until the Pax loading screen publishes its first frame.
+
+With `loader = true`, the generated Web page puts the Pax logo and bar
+before the [reader article](accessibility.md#reading-static-web-content) and the
+interface script. The preview includes its own styles and artwork so it can
+paint while the rest of the page downloads. If you package the page with an
+explicit runtime stylesheet, place its link after the article and before
+`pax-interface-web.js`. A stylesheet in the head can delay the preview.
+
+The bar eases from 1% toward 15% to show activity. With reduced motion it
+starts at 15%. The page keeps this preview until the Pax loading screen
+publishes its first frame.
 The preview never delays a fast load. The Pax bar starts at 15% and advances to
 67% as the second Wasm module downloads. Preparation and the exit animation
 use the remaining space.

@@ -790,25 +790,43 @@ fn set_web_background_color(html: &str, color: Option<&str>) -> Result<String, e
     Ok(html)
 }
 
+const MOUNT: &str = r#"<div id="mount">"#;
+const PREVIEW_START: &str = "<!-- pax-default-loader:start -->";
+const PREVIEW_END: &str = "<!-- pax-default-loader:end -->";
+
+// The reader must remain a sibling of the mount, including for print. Only
+// skip the stock mount when it contains exactly the generated preview.
+pub(crate) fn after_preview_mount(body: &str) -> Option<&str> {
+    let preview = body
+        .trim_start()
+        .strip_prefix(MOUNT)?
+        .strip_prefix(PREVIEW_START)?;
+    let (_, rest) = preview.split_once(PREVIEW_END)?;
+    rest.trim_start().strip_prefix("</div>")
+}
+
 // Only the stock entry page has this mount point. Keep project-supplied hosts
 // in control of their own markup and remove stale previews on a cached rebuild.
 fn set_default_loader_preview(html: &str, enabled: bool) -> Result<String, eyre::Report> {
-    const START: &str = "<!-- pax-default-loader:start -->";
-    const END: &str = "<!-- pax-default-loader:end -->";
-    const MOUNT: &str = r#"<div id="mount">"#;
     let mut html = html.to_owned();
-    if let Some(start) = html.find(START) {
+    if let Some(start) = html.find(PREVIEW_START) {
         let end = html[start..]
-            .find(END)
+            .find(PREVIEW_END)
             .ok_or_else(|| eyre!("Unclosed Pax default loader block"))?
             + start
-            + END.len();
+            + PREVIEW_END.len();
         html.replace_range(start..end, "");
     }
     if enabled {
         if let Some(start) = html.find(MOUNT) {
+            // Match DefaultLoadingScreen's 200×160 group and StaticPaxLogo's
+            // dark banner/post paint order. Keep the fractional SVG origin
+            // and clip the 15% fill at 27.6px for high-DPI handoff.
             let preview = include_str!("../files/default-loader.html");
-            html.insert_str(start + MOUNT.len(), &format!("{START}{preview}{END}"));
+            html.insert_str(
+                start + MOUNT.len(),
+                &format!("{PREVIEW_START}{preview}{PREVIEW_END}"),
+            );
         }
     }
     Ok(html)
@@ -1448,12 +1466,22 @@ mod tests {
         for loader in ["true", "true", "\"crate::Splash\"", "true", "false"] {
             let manifest = format!("[package.metadata.pax]\nloader = {loader}");
             apply_web_metadata(dir.path(), &load(&manifest)).unwrap();
-            let html = fs::read_to_string(&path).unwrap();
+            let shell = fs::read_to_string(&path).unwrap();
+            let html = crate::static_document::package(&shell, "<p>Reader text</p>", "/");
+            fs::write(&path, &html).unwrap();
+            assert_eq!(html.matches("Reader text").count(), 1);
+            let article = html.find("<article").unwrap();
+            assert!(article < html.find("pax-interface-web.js").unwrap());
             let previews = html.matches("<!-- pax-default-loader:start -->").count();
             assert_eq!(previews, usize::from(loader == "true"));
             if loader == "true" {
-                let preview = html.find("<!-- pax-default-loader:start -->").unwrap();
-                assert!(preview < html.find("pax-interface-web.js").unwrap());
+                let (_, rest) = html.split_once(PREVIEW_END).unwrap();
+                assert!(rest
+                    .trim_start()
+                    .starts_with("</div><!-- pax-static-document:start -->"));
+                assert!(html.find(r#"class="pax-track""#).unwrap() < article);
+            } else {
+                assert!(article < html.find(MOUNT).unwrap());
             }
         }
     }

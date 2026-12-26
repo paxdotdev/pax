@@ -117,9 +117,11 @@ app.run()?;
 ```
 
 Browser hosts use `Pax.init_web({ element, cartridgeUrl, entry: "crate::ui::App" })`.
-Omitting `entry` requires one distinct root; unknown or ambiguous names fail
-before initialization. Reusing components from another runnable library does
-not launch that library's application.
+Omitting `entry` requires one distinct root. Unknown or ambiguous names fail
+before initialization. Web builds export startup functions only for the
+selected UI library. You can embed components from another runnable library
+without adding its startup code or its loading screen to the Web bootstrap.
+To launch that library independently, build it as the selected application.
 
 On macOS, `app.run_with(WindowOptions { ... })` accepts window geometry and a
 title. To draw a custom title bar in Pax, opt in before running the standalone
