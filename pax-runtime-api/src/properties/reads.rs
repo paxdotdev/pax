@@ -181,6 +181,40 @@ mod tests {
     }
 
     #[test]
+    fn refreshing_ordered_reads_keeps_their_place_and_rearms_dirty_inputs() {
+        let source = LocalProperty::new(1_u32);
+        let input = source.clone();
+        let lazy = LocalProperty::computed(move || input.get(), &[source.untyped()]);
+        let other = LocalProperty::new(2_u32);
+        assert_eq!(lazy.get(), 1);
+        let queue = DependencyEventQueue::default();
+        let mut reads = [lazy.untyped(), other.untyped()];
+        reads.sort_unstable_by_key(UntypedProperty::get_id);
+        let mut watch = queue.watch(&reads, 3);
+        let _peer = queue.watch(&reads, 7);
+
+        // Both the ordered and canonicalized paths must keep the first reader first.
+        watch.refresh(&reads);
+        watch.refresh(&[other.untyped(), lazy.untyped(), other.untyped()]);
+        source.set(4);
+        assert_eq!(queue.pop(), Some(3));
+        // The first notification was drained before the lazy input settled.
+        watch.refresh(&reads);
+        watch.refresh(&reads);
+        assert_eq!((queue.pop(), queue.pop()), (Some(7), Some(3)));
+        assert!(queue.is_empty());
+
+        assert_eq!(lazy.get(), 4);
+        while queue.pop().is_some() {}
+        watch.refresh(&reads);
+        assert!(queue.is_empty());
+        watch.refresh(&[]);
+        other.set(5);
+        assert_eq!(queue.pop(), Some(7));
+        assert!(queue.is_empty());
+    }
+
+    #[test]
     fn repeated_and_retired_reads_respect_the_distinct_property_limit() {
         let properties: Vec<_> = (0..70).map(LocalProperty::new).collect();
         let outer = PropertyReadScope::enter(71);

@@ -132,28 +132,33 @@ impl DependencyEventSubscription {
 
     /// Refresh a capture's reads, preserving the registration for an equal set.
     pub fn refresh(&mut self, properties: &[UntypedProperty]) {
-        let sources = Self::source_ids(properties);
-        if sources == self.sources {
-            // A consumer can drain its notification while a lazy input is
-            // still dirty. Preserve the same wake-up as a fresh registration.
-            if !self.inner.queued.get()
-                && PROPERTY_TABLE.with(|table| {
-                    sources
-                        .iter()
-                        .any(|&id| table.with_property_data(id, |data| data.dirty))
-                })
-            {
-                self.inner.invalidate();
+        // Short read scopes already return sorted, distinct IDs. Comparing in
+        // order saves a temporary list when the subscription hasn't changed.
+        let ids = properties.iter().map(UntypedProperty::get_id);
+        if !ids.eq(self.sources.iter().copied()) {
+            let sources = Self::source_ids(properties);
+            if sources != self.sources {
+                *self = Self::register(
+                    DependencyEventInner {
+                        queue: self.inner.queue.clone(),
+                        key: self.inner.key,
+                        queued: std::cell::Cell::new(false),
+                    },
+                    sources,
+                );
+                return;
             }
-        } else {
-            *self = Self::register(
-                DependencyEventInner {
-                    queue: self.inner.queue.clone(),
-                    key: self.inner.key,
-                    queued: std::cell::Cell::new(false),
-                },
-                sources,
-            );
+        }
+        // A consumer can drain its notification while a lazy input is
+        // still dirty. Preserve the same wake-up as a fresh registration.
+        if !self.inner.queued.get()
+            && PROPERTY_TABLE.with(|table| {
+                self.sources
+                    .iter()
+                    .any(|&id| table.with_property_data(id, |data| data.dirty))
+            })
+        {
+            self.inner.invalidate();
         }
     }
 }

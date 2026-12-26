@@ -1970,14 +1970,18 @@ impl InputPublisher {
             node.spatial_geometry.untyped().get_id(),
             node.presentation_geometry.untyped().get_id(),
         ];
-        let (geometry, other): (Vec<_>, Vec<_>) = deps.into_iter().partition(|dep| {
+        // Reuse the read buffer for the larger group. Layout and its projection
+        // share an ID in 2D. The parent contributes at most one more ID.
+        let mut geometry = Vec::with_capacity(if cfg!(feature = "3d") { 5 } else { 2 });
+        let mut other = deps;
+        geometry.extend(other.extract_if(.., |dep| {
             let source = dep.get_id();
             #[cfg(feature = "3d")]
             if spatial.contains(&source) {
                 return true;
             }
             source == layout || source == projected || Some(source) == parent
-        });
+        }));
         let key = u64::from(id) << 1;
         if let Some(watches) = self.watches.get_mut(&id) {
             watches.geometry = record.geometry_inputs.clone();
