@@ -217,6 +217,50 @@ fn native_scroll(ctx: &RuntimeContext, node: &ExpandedNode, y: f64) {
     );
 }
 
+#[cfg(panic = "unwind")]
+#[test]
+fn interrupted_retirement_plan_does_not_lose_the_only_removal() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let mut host = HitNode::new(vec![], true, true, None, Default::default());
+    Rc::get_mut(&mut host).unwrap().scroll = true;
+    let fixed = HitNode::new(vec![], true, false, None, Default::default());
+    let (mut engine, root) = fixture(vec![host, fixed]);
+    let ctx = engine.runtime_context.clone();
+    let children = root.children.get();
+    let host = &children[0];
+    place(host, 0., 0., 400., 400.);
+    native_scroll(&ctx, host, 20.);
+    engine.tick();
+    let mut publisher = InputPublisher::default();
+    let before = publisher.capture(&ctx).unwrap();
+    assert_eq!(before.scroll_hosts().count(), 1);
+
+    let attached = root.attach_children(children[1..].to_vec(), &ctx, &root.parent_frame);
+    root.children.set(attached);
+    assert!(ctx.get_expanded_node_by_eid(host.id).is_none());
+    ctx.remove_scroller_surface_state(host.id.to_u32());
+    engine.tick();
+    ctx.prepare_scene_geometry();
+    assert!(ctx.can_present_settled_surfaces());
+
+    // Interrupt the branch walk after it consumes the only removal notification.
+    // This borrow never changes the tree or emits another invalidation.
+    let held = root.exiting_children.borrow_mut();
+    let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _ = publisher.capture(&ctx);
+    }));
+    drop(held);
+    assert!(failed.is_err());
+
+    let retried = publisher.capture(&ctx).unwrap();
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    assert_eq!(before.scroll_hosts().count(), 1);
+    assert_eq!(fresh.scroll_hosts().count(), 0);
+    assert_eq!(retried.scroll_hosts().count(), 0);
+    assert_eq!(retried.node_count(), fresh.node_count());
+}
+
 #[test]
 fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
     use crate::properties::input_capture::{CapturedInputView, InputPublisher};
@@ -1579,6 +1623,84 @@ fn displayed_capture_reuses_equal_geometry_and_honors_other_changes_in_the_same_
     }
     let _scope = next.enter(ctx, &HashMap::new()).unwrap();
     assert!(!query(ctx, None, (110., 110.), false).contains(&node.id));
+}
+
+#[test]
+fn retry_after_failed_shape_capture_preserves_the_only_invalidation() {
+    use crate::properties::input_capture::{
+        CapturedInputView, InputCaptureError, InputCaptureLimits, InputPublisher,
+    };
+
+    let calls = Rc::new(Cell::new(0));
+    let instance = HitNode::new(vec![], true, false, None, calls.clone());
+    let (mut engine, root) = fixture(vec![instance.clone()]);
+    let node = root.children.get()[0].clone();
+    place(&node, 100., 100., 20., 20.);
+    engine.tick();
+    let ctx = &engine.runtime_context;
+    let mut publisher = InputPublisher::default();
+    let hit = |view: &CapturedInputView| {
+        view.hit_targets((110., 110.).into(), &HashMap::new(), false)
+            .unwrap()
+            .iter()
+            .any(|target| target.identity.id == node.id.to_u32())
+    };
+    let front = publisher.capture(ctx).unwrap();
+    assert!(hit(&front));
+
+    // One nonreactive edit. No topology change, tick or second notification.
+    *instance.shape.borrow_mut() = Some(Rect::new(0., 0., 5., 5.));
+    ctx.mark_node_input_dirty(node.id.to_u32());
+    calls.set(0);
+    let limit = InputCaptureLimits {
+        nodes: front.node_count(),
+        payload_bytes: 0,
+    };
+    assert!(matches!(
+        publisher.capture_with_limits(ctx, limit),
+        Err(InputCaptureError::Capacity)
+    ));
+    assert_eq!(calls.get(), 1, "failure should follow shape preparation");
+
+    let retried = publisher.capture(ctx).unwrap();
+    let fresh = InputPublisher::default().capture(ctx).unwrap();
+    assert!(hit(&front));
+    assert!(!hit(&fresh));
+    assert_eq!(hit(&retried), hit(&fresh), "retry lost the shape edit");
+}
+
+#[test]
+fn unchanged_captures_keep_the_view_and_its_input_subscriptions() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let calls = Rc::new(Cell::new(0));
+    let instance = HitNode::new(vec![], true, false, None, calls.clone());
+    let (mut engine, root) = fixture(vec![instance]);
+    let node = root.children.get()[0].clone();
+    place(&node, 100., 100., 20., 20.);
+    engine.tick();
+    let mut publisher = InputPublisher::default();
+    let front = publisher.capture(&engine.runtime_context).unwrap();
+
+    // A no-op must keep the producer's reference for the next no-op.
+    calls.set(0);
+    for _ in 0..3 {
+        let same = publisher.capture(&engine.runtime_context).unwrap();
+        assert!(Rc::ptr_eq(&front, &same));
+    }
+    assert_eq!(calls.get(), 0);
+
+    // A different source in the same record still needs its subscription.
+    node.measured_size.set(Some((17., 19.)));
+    engine.tick();
+    let next = publisher.capture(&engine.runtime_context).unwrap();
+    assert!(!Rc::ptr_eq(&front, &next));
+    assert_eq!(calls.get(), 1);
+    for _ in 0..2 {
+        let same = publisher.capture(&engine.runtime_context).unwrap();
+        assert!(Rc::ptr_eq(&next, &same));
+    }
+    assert_eq!(calls.get(), 1);
 }
 
 fn conditional_hit_node(

@@ -2050,6 +2050,20 @@ impl InputPublisher {
         if let Some(reason) = ctx.settled_surface_blocker() {
             return Err(InputCaptureError::Unsettled(reason));
         }
+        // Draining notifications consumes the only evidence of some edits.
+        // Allow reuse again only after the entire capture has succeeded.
+        let previous = self.latest.take();
+        let next = self.capture_settled(ctx, limits, previous)?;
+        self.latest = Some(next.clone());
+        Ok(next)
+    }
+
+    fn capture_settled(
+        &mut self,
+        ctx: &RuntimeContext,
+        limits: InputCaptureLimits,
+        previous: Option<Rc<CapturedInputView>>,
+    ) -> Result<Rc<CapturedInputView>, InputCaptureError> {
         let CaptureChanges {
             mut dirty,
             topology,
@@ -2074,7 +2088,7 @@ impl InputPublisher {
         // (slots, overlays, retained exits). Rediscover edges from the live tree;
         // only invalidated or newly related bodies need new property reads.
         let edit = if topology == TopologyChange::Branches {
-            self.latest.as_ref().and_then(|front| {
+            previous.as_deref().and_then(|front| {
                 InputBranchEdit::plan(ctx, front, &branches, retired_scroller, &geometry_sources)
             })
         } else {
@@ -2086,17 +2100,17 @@ impl InputPublisher {
         ) && edit.is_none()
         {
             let geometry = geometry.into_iter().collect();
-            return self.capture_topology(ctx, limits, Some((&dirty, &geometry)));
+            let reuse = previous.as_deref().map(|front| TopologyReuse {
+                front,
+                dirty: &dirty,
+                geometry: &geometry,
+            });
+            return self.capture_topology(ctx, limits, reuse);
         }
-        if let Some(previous) = self
-            .latest
-            .clone()
-            .filter(|_| topology == TopologyChange::None || edit.is_some())
+        if let Some(previous) =
+            previous.filter(|_| topology == TopologyChange::None || edit.is_some())
         {
             if let Some(edit) = &edit {
-                // We drained the membership notifications. Any error below
-                // must force the retry to rediscover the full topology.
-                self.latest = None;
                 geometry.retain(|id| !edit.removed.contains(&(*id as usize)));
                 dirty.retain(|id| !edit.removed.contains(&(*id as usize)));
             }
@@ -2259,9 +2273,7 @@ impl InputPublisher {
                 }
             }
             next.scroll_basis = page.map(|id| (id, previous.basis_for_scroll(id)));
-            let next = Rc::new(next);
-            self.latest = Some(next.clone());
-            return Ok(next);
+            return Ok(Rc::new(next));
         }
         self.capture_topology(ctx, limits, None)
     }
@@ -2270,24 +2282,13 @@ impl InputPublisher {
         &mut self,
         ctx: &RuntimeContext,
         limits: InputCaptureLimits,
-        changes: Option<(&HashSet<u32>, &HashSet<u32>)>,
+        reuse: Option<TopologyReuse<'_>>,
     ) -> Result<Rc<CapturedInputView>, InputCaptureError> {
-        let previous = self.latest.take().filter(|_| changes.is_some());
-        let reuse = previous
-            .as_deref()
-            .zip(changes)
-            .map(|(front, (dirty, geometry))| TopologyReuse {
-                front,
-                dirty,
-                geometry,
-            });
         if reuse.is_none() {
             self.watches.clear();
             self.changes = Default::default();
         }
-        let next = Rc::new(ctx.capture_input_view(limits, self, reuse)?);
-        self.latest = Some(next.clone());
-        Ok(next)
+        ctx.capture_input_view(limits, self, reuse).map(Rc::new)
     }
 }
 
