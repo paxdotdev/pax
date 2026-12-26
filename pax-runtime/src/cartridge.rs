@@ -321,6 +321,7 @@ struct PreparedRuntimeSettingsData {
     selectors: Vec<SelectorLayerBlock>,
     transitions: Vec<(String, u64)>,
     empty: bool,
+    class_selectors_only: bool,
 }
 
 impl From<Vec<SettingsBlockElement>> for PreparedRuntimeSettings {
@@ -341,11 +342,12 @@ impl From<Vec<SettingsBlockElement>> for PreparedRuntimeSettings {
             })
             .collect();
         let mut selectors = Vec::new();
-        collect_selector_layer_blocks(settings, None, &mut selectors);
+        let class_selectors_only = collect_selector_layer_blocks(settings, None, &mut selectors);
         Self(Rc::new(PreparedRuntimeSettingsData {
             selectors,
             transitions,
             empty,
+            class_selectors_only,
         }))
     }
 }
@@ -407,13 +409,18 @@ fn collect_selector_layer_blocks(
     settings: Vec<SettingsBlockElement>,
     condition: Option<&RuntimeSettingsCondition>,
     blocks: &mut Vec<SelectorLayerBlock>,
-) {
+) -> bool {
+    // Classify the original selectors before dropping malformed ones or
+    // flattening branches. Both need the full static property path.
+    let mut class_selectors_only = true;
     for setting in settings {
         match setting {
             SettingsBlockElement::SelectorBlock(token, block) => {
                 let Ok(selector) = SelectorExpr::parse(&token.token_value) else {
+                    class_selectors_only = false;
                     continue;
                 };
+                class_selectors_only &= matches!(selector, SelectorExpr::Class(_));
                 blocks.push(SelectorLayerBlock {
                     selector,
                     elements: block.elements,
@@ -422,6 +429,7 @@ fn collect_selector_layer_blocks(
                 });
             }
             SettingsBlockElement::Conditional(block) => {
+                class_selectors_only = false;
                 let mut prior_branch_conditions = Vec::new();
                 for branch in block.branches {
                     let branch_condition = combine_settings_conditions(
@@ -439,11 +447,11 @@ fn collect_selector_layer_blocks(
                     }
                 }
             }
-            SettingsBlockElement::Handler(_, _)
-            | SettingsBlockElement::Transition(_, _)
-            | SettingsBlockElement::Comment(_) => {}
+            SettingsBlockElement::Transition(_, _) => class_selectors_only = false,
+            SettingsBlockElement::Handler(_, _) | SettingsBlockElement::Comment(_) => {}
         }
     }
+    class_selectors_only
 }
 
 fn append_prepared_settings(
@@ -712,6 +720,38 @@ pub struct TemplatePropertyPlan {
 }
 
 impl TemplatePropertyPlan {
+    fn inline_settings_suffice(
+        owner: &pax_manifest::ComponentDefinition,
+        component: &pax_manifest::ComponentDefinition,
+        node: &TemplateNodeDefinition,
+        settings: Option<&PreparedRuntimeSettings>,
+    ) -> bool {
+        // The plan already checks inline values for local scope and binds them
+        // in source order. Only type and ID selectors can contribute to the
+        // static map. Classes resolve per instance, including imported layers.
+        let mut id_count = 0;
+        owner.timelines.is_empty()
+            && component.timelines.is_empty()
+            && settings.is_none_or(|s| s.0.class_selectors_only)
+            && node.settings.iter().flatten().all(|setting| match setting {
+                // Leave duplicate IDs to the manifest's existing diagnostic.
+                SettingElement::Setting(key, ValueDefinition::Identifier(_))
+                    if key.token_value == "id" =>
+                {
+                    id_count += 1;
+                    id_count == 1
+                }
+                SettingElement::Setting(key, value) => {
+                    !is_lifecycle_transition_setting_key(&key.token_value)
+                        && !matches!(
+                            value,
+                            ValueDefinition::Timeline(_) | ValueDefinition::Transition(_)
+                        )
+                }
+                SettingElement::Comment(_) => true,
+            })
+    }
+
     pub(crate) fn new(
         node: TemplateNodeDefinition,
         base_defined_properties: BTreeMap<String, ValueDefinition>,
@@ -1595,13 +1635,12 @@ pub trait DefinitionToInstanceTraverser {
         let manifest: std::cell::Ref<pax_manifest::PaxManifest> = self.get_manifest();
         // Drop the outer scope before the immutable manifest borrow ends, including on unwind.
         let _scope = self.template_plans().and_then(TemplatePlans::enter);
-        if let None = manifest.components.get(type_id) {
+        let Some(component) = manifest.components.get(type_id) else {
             panic!("Components with type_id {} not found in manifest", type_id);
-        }
-        let component = manifest.components.get(type_id).unwrap();
+        };
         let descriptor = self
-            .get_component_descriptor(&type_id)
-            .expect(&format!("No component descriptor for type: {}", type_id));
+            .get_component_descriptor(type_id)
+            .unwrap_or_else(|| panic!("No component descriptor for type: {}", type_id));
         let mut prototypical_common_properties = crate::CommonPropertiesInit::Default;
         let mut prototypical_properties = crate::PropertiesInit::DescriptorDefault(descriptor);
 
@@ -2190,12 +2229,24 @@ pub trait DefinitionToInstanceTraverser {
                 Some(plans) => plans.settings.get_or_init(prepare).clone(),
                 None => prepare(),
             };
-            let mut inline_properties =
-                manifest.get_inline_properties(containing_component_type_id, node_id, node);
-            manifest.merge_component_self_timelines_with_properties(
-                &node.type_id,
-                &mut inline_properties,
-            );
+            let component = &manifest.components[&node.type_id];
+            // Without a static track or transition the flattened map duplicates
+            // the settings in the node. Keep custom uncached traversals unchanged.
+            let inline_properties = if plans.is_some()
+                && TemplatePropertyPlan::inline_settings_suffice(
+                    containing_component,
+                    component,
+                    node,
+                    settings.as_ref(),
+                ) {
+                BTreeMap::new()
+            } else {
+                let mut properties =
+                    manifest.get_inline_properties(containing_component_type_id, node_id, node);
+                manifest
+                    .merge_component_self_timelines_with_properties(&node.type_id, &mut properties);
+                properties
+            };
             let plan = Rc::new(
                 TemplatePropertyPlan::new(
                     node.clone(),
@@ -2203,7 +2254,7 @@ pub trait DefinitionToInstanceTraverser {
                     settings,
                     &containing_component.timelines,
                 )
-                .with_defaults(&manifest.components[&node.type_id].defaults),
+                .with_defaults(&component.defaults),
             );
             if let Some(plans) = &plans {
                 plans

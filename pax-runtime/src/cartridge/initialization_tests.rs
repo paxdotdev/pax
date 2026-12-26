@@ -4,6 +4,9 @@ use pax_runtime_api::pax_value::ImplToFromPaxAny;
 use pax_runtime_api::{Layer, Platform, OS};
 use std::cell::Cell;
 
+#[path = "property_plan_tests.rs"]
+mod property_plan_tests;
+
 #[path = "store_tests.rs"]
 mod store_tests;
 
