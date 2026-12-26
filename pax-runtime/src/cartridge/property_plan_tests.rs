@@ -305,3 +305,98 @@ fn anonymous_plan_preserves_local_scope_and_rechecks_type_fallback_on_rebuild() 
         assert_eq!(pair(), (44., 44.));
     }
 }
+
+#[test]
+fn inline_peers_keep_independent_bindings_when_a_selector_disappears() {
+    let binding = ValueDefinition::DoubleBinding(PaxIdentifier::new("shared"));
+    let selected = SettingsBlockElement::SelectorBlock(
+        Token::new_without_location(".active".into()),
+        LiteralBlockDefinition::new(vec![
+            setting("value", expression("amount")),
+            setting("height", expression("55px")),
+        ]),
+    );
+    let m = selected_page(
+        vec![setting("untouched", binding)],
+        vec![when_wide(vec![selected])],
+    );
+    for t in traversers(m) {
+        let (leaf, plan) = build(&t);
+        let (engine, root) = fixture();
+        let ctx = &engine.runtime_context;
+        let classes = LocalProperty::new(String::new());
+        let wide = LocalProperty::new(true);
+        let amount = LocalProperty::new(23.);
+        let a = LocalProperty::new(9.);
+        let b = LocalProperty::new(17.);
+        let spawn = |classes: LocalProperty<String>, shared: LocalProperty<f64>| {
+            child(
+                &root,
+                ctx,
+                leaf.clone(),
+                HashMap::from([
+                    ("classes".into(), Variable::new_from_typed_property(classes)),
+                    ("shared".into(), Variable::new_from_typed_property(shared)),
+                    (
+                        "amount".into(),
+                        Variable::new_from_typed_property(amount.clone()),
+                    ),
+                    (
+                        "wide".into(),
+                        Variable::new_from_typed_property(wide.clone()),
+                    ),
+                ]),
+            )
+        };
+        let first = spawn(classes.clone(), a.clone());
+        let peer = spawn(LocalProperty::new(String::new()), b.clone());
+        ctx.drain_node_effects();
+        let columns = |n: &Rc<ExpandedNode>| n.resolved_property_columns.borrow().clone();
+        let bare = columns(&first);
+        assert!(Rc::ptr_eq(&bare, &columns(&peer)));
+        assert_eq!((values(&first), values(&peer)), ((7., 9.), (7., 17.)));
+
+        // Sharing a definition never suppresses this node's provenance update.
+        peer.resolved_property_provenance.borrow_mut().clear();
+        peer.reset_removed_runtime_properties.set(true);
+        let repeated = plan.resolve(Some(&peer));
+        peer.reset_removed_runtime_properties.set(false);
+        assert!(Rc::ptr_eq(&bare, &repeated));
+        assert!(peer
+            .resolved_property_provenance
+            .borrow()
+            .contains_key("untouched"));
+
+        classes.set("active".into());
+        ctx.drain_node_effects();
+        let layered = columns(&first);
+        assert_eq!(values(&first).0, 23.);
+        wide.set(false);
+        assert_eq!(values(&first).0, 7.);
+        amount.set(31.);
+        wide.set(true);
+        assert_eq!(values(&first).0, 31.);
+        classes.set(String::new());
+        ctx.drain_node_effects();
+        let reset = columns(&first);
+        for key in ["value", "height"] {
+            assert_eq!(layered[key].len(), 1);
+            assert!(reset[key].is_empty());
+            assert!(!first
+                .resolved_property_provenance
+                .borrow()
+                .contains_key(key));
+            assert!(!bare.contains_key(key));
+        }
+        assert!(Rc::ptr_eq(&bare, &columns(&peer)));
+        assert!(Rc::ptr_eq(&bare, plan.inline_columns()));
+        first.with_properties_unwrapped(|p: &mut Probe| p.untouched.set(51.));
+        assert_eq!((a.get(), b.get()), (51., 17.));
+        b.set(71.);
+        assert_eq!((values(&first), values(&peer)), ((7., 51.), (7., 71.)));
+        classes.set("active".into());
+        ctx.drain_node_effects();
+        assert_eq!((values(&first), values(&peer)), ((31., 51.), (7., 71.)));
+        assert!(reset["value"].is_empty());
+    }
+}

@@ -52,7 +52,7 @@ mod typed_binding_tests;
 pub const BASE_SYMBOL: &str = "@base";
 
 struct ResolvedRuntimeSettings {
-    columns: RuntimeResolvedPropertyColumns,
+    columns: Rc<RuntimeResolvedPropertyColumns>,
     provenance: BTreeMap<String, RuntimeResolvedPropertyEntry>,
 }
 
@@ -87,10 +87,14 @@ fn append_resolved_property_entry(
 
 fn add_removed_property_resets(
     previous: &RuntimeResolvedPropertyColumns,
-    current: &mut RuntimeResolvedPropertyColumns,
+    current: &mut Rc<RuntimeResolvedPropertyColumns>,
 ) {
-    for property_name in previous.keys() {
-        current.entry(property_name.clone()).or_default();
+    for name in previous.keys() {
+        // Reset markers belong only to this instance. Preserve the shared
+        // definitions when no property disappeared.
+        if !current.contains_key(name) {
+            Rc::make_mut(current).insert(name.clone(), Vec::new());
+        }
     }
 }
 
@@ -606,7 +610,7 @@ fn resolve_runtime_settings_with_prepared_inline(
     classes: &[String],
     transition_classes: Option<&[String]>,
     timelines: &TimelineSelectors,
-    prepared_inline: Option<&RuntimeResolvedPropertyColumns>,
+    prepared_inline: Option<&Rc<RuntimeResolvedPropertyColumns>>,
 ) -> ResolvedRuntimeSettings {
     let mut columns = BTreeMap::new();
 
@@ -627,24 +631,32 @@ fn resolve_runtime_settings_with_prepared_inline(
         );
     }
     timelines.append(&mut columns, classes, transition_classes);
-    if let Some(prepared) = prepared_inline {
-        append_prepared_settings(&mut columns, prepared, None);
-    } else {
-        if let Some(inline_settings) = &tnd.settings {
-            append_setting_elements(
-                &mut columns,
-                inline_settings,
-                RuntimeSettingsSource::Inline,
-                None,
-                None,
-                None,
-            );
+    // Only immutable definitions can be shared. A selector, imported layer or
+    // timeline contribution still needs its own ordered precedence columns.
+    let columns = match prepared_inline {
+        Some(prepared) if columns.is_empty() => Rc::clone(prepared),
+        Some(prepared) => {
+            append_prepared_settings(&mut columns, prepared, None);
+            Rc::new(columns)
         }
-        overlay_static_runtime_properties(&mut columns, base_defined_properties);
-    }
+        None => {
+            if let Some(inline_settings) = &tnd.settings {
+                append_setting_elements(
+                    &mut columns,
+                    inline_settings,
+                    RuntimeSettingsSource::Inline,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            overlay_static_runtime_properties(&mut columns, base_defined_properties);
+            Rc::new(columns)
+        }
+    };
 
     let mut provenance = BTreeMap::new();
-    for (key, entries) in &columns {
+    for (key, entries) in columns.iter() {
         let Some(last_entry) = entries.last() else {
             continue;
         };
@@ -663,7 +675,7 @@ fn resolve_runtime_settings_for_node(
     containing_component_settings: &Option<PreparedRuntimeSettings>,
     timelines: &TimelineSelectors,
     expanded_node: Option<&Rc<ExpandedNode>>,
-    prepared_inline: &RuntimeResolvedPropertyColumns,
+    prepared_inline: &Rc<RuntimeResolvedPropertyColumns>,
 ) -> ResolvedRuntimeSettings {
     let imported_layers = imported_settings_layers_for_node(expanded_node);
     let classes = expanded_node
@@ -689,7 +701,7 @@ fn resolve_property_columns_for_node(
     containing_component_settings: &Option<PreparedRuntimeSettings>,
     timelines: &TimelineSelectors,
     expanded_node: Option<&Rc<ExpandedNode>>,
-    prepared_inline: &RuntimeResolvedPropertyColumns,
+    prepared_inline: &Rc<RuntimeResolvedPropertyColumns>,
 ) -> Rc<RuntimeResolvedPropertyColumns> {
     let mut resolved = resolve_runtime_settings_for_node(
         tnd,
@@ -706,18 +718,16 @@ fn resolve_property_columns_for_node(
                 &mut resolved.columns,
             );
         }
-    }
-    let columns = Rc::new(resolved.columns);
-    if let Some(expanded_node) = expanded_node {
-        *expanded_node.resolved_property_columns.borrow_mut() = Rc::clone(&columns);
+        *expanded_node.resolved_property_columns.borrow_mut() = Rc::clone(&resolved.columns);
         *expanded_node.resolved_property_provenance.borrow_mut() = resolved.provenance;
     }
-    columns
+    resolved.columns
 }
 
 /// Immutable template inputs shared by common and component property binding.
 /// Selectors and conditional blocks are prepared once and shared by instances.
 /// Instances share immutable definitions for matching selector timeline tracks.
+/// Inline definitions can be shared when no other layer contributes.
 /// Each resolution uses the current selectors and preserves node-local bindings.
 pub struct TemplatePropertyPlan {
     node: TemplateNodeDefinition,
@@ -725,7 +735,7 @@ pub struct TemplatePropertyPlan {
     component_settings: Option<PreparedRuntimeSettings>,
     timelines: TimelineSelectors,
     pub(crate) defaults: Vec<pax_manifest::defaults::PropertyDefault>,
-    inline_columns: OnceCell<RuntimeResolvedPropertyColumns>,
+    inline_columns: OnceCell<Rc<RuntimeResolvedPropertyColumns>>,
     pub(crate) requires_pre_node_binding: bool,
     #[cfg(test)]
     resolutions: std::cell::Cell<usize>,
@@ -866,7 +876,7 @@ impl TemplatePropertyPlan {
         }
     }
 
-    fn inline_columns(&self) -> &RuntimeResolvedPropertyColumns {
+    fn inline_columns(&self) -> &Rc<RuntimeResolvedPropertyColumns> {
         self.inline_columns.get_or_init(|| {
             let mut columns = BTreeMap::new();
             if let Some(settings) = &self.node.settings {
@@ -880,7 +890,7 @@ impl TemplatePropertyPlan {
                 );
             }
             overlay_static_runtime_properties(&mut columns, &self.base_defined_properties);
-            columns
+            Rc::new(columns)
         })
     }
 
@@ -6417,11 +6427,13 @@ mod runtime_settings_tests {
     fn removed_runtime_properties_are_explicitly_reset_only_when_requested() {
         let previous =
             BTreeMap::from([("fill".to_string(), vec![]), ("width".to_string(), vec![])]);
-        let mut current = BTreeMap::from([("width".to_string(), vec![])]);
+        let mut current = std::rc::Rc::new(BTreeMap::from([("width".to_string(), vec![])]));
+        let snapshot = current.clone();
 
         add_removed_property_resets(&previous, &mut current);
 
-        assert!(current.contains_key("fill"));
+        assert!(!snapshot.contains_key("fill"));
+        assert!(current["fill"].is_empty());
         assert!(current.contains_key("width"));
     }
 }

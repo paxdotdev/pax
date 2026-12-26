@@ -614,8 +614,8 @@ pub struct ExpandedNode {
     /// Ordered provider-node ids used to detect when the imported layer stack changed.
     pub imported_settings_signature: RefCell<Vec<RuntimeSettingsSignatureEntry>>,
     /// Layered property entries ordered from lowest to highest precedence.
-    /// This node-local snapshot is shared with binding for the current resolution;
-    /// rebinds replace it without modifying snapshots retained by earlier readers.
+    /// Instances may share an immutable snapshot of inline definitions. A rebind
+    /// replaces this node's snapshot and preserves earlier readers and other instances.
     pub resolved_property_columns: RefCell<Rc<RuntimeResolvedPropertyColumns>>,
     /// Winning property entry per key after layering and inline override.
     pub resolved_property_provenance: RefCell<BTreeMap<String, RuntimeResolvedPropertyEntry>>,
