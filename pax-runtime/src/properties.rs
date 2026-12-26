@@ -1206,15 +1206,21 @@ impl RuntimeContext {
         self.invalidate_scroll_input(id);
         self.invalidate_viewport_presentation();
         self.mark_layer_canvas_plans_dirty();
-        // A retired scroller no longer supplies an offset to a mounted node.
-        // Rediscover all routes, retaining unaffected input records. Occlusion
-        // still reconciles the whole scene after losing a native surface.
+        // A retired surface can belong to an already reported branch removal.
+        // Occlusion and live input still reconcile the whole scene.
         let retired = removed
             && self.get_root_scroller_id() != Some(id)
             && self
                 .get_expanded_node_by_eid(ExpandedNodeIdentifier(id))
                 .is_none();
-        self.invalidate_input_topology(retired.then_some(id));
+        if retired {
+            if let Some(changes) = self.input_capture_changes.borrow_mut().as_mut() {
+                changes.scroller_retired(id);
+            }
+            self.scene_geometry.borrow_mut().input.topology_dirty = true;
+        } else {
+            self.invalidate_input_topology(None);
+        }
         self.mark_occlusion_dirty_with_origin(None, false);
     }
 

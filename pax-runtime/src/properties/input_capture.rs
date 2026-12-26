@@ -1721,6 +1721,7 @@ pub(super) struct CaptureChanges {
     pub(super) dirty: HashSet<u32>,
     topology: TopologyChange,
     branches: HashSet<u32>,
+    retired_scroller: Option<u32>,
     geometry_sources: HashMap<u32, GeometrySource>,
 }
 
@@ -1742,6 +1743,19 @@ impl CaptureChanges {
                     self.geometry_sources.remove(&id);
                 }
             }
+        }
+    }
+
+    pub(super) fn scroller_retired(&mut self, id: u32) {
+        // remove_from_cache reports the host before the native unmount hook.
+        // A second surface or an unrelated structural change needs both routes.
+        if self.topology == TopologyChange::Branches
+            && self.branches.contains(&id)
+            && self.retired_scroller.is_none()
+        {
+            self.retired_scroller = Some(id);
+        } else {
+            self.structure_changed(Some(id));
         }
     }
 
@@ -1776,6 +1790,7 @@ impl InputBranchEdit {
         ctx: &RuntimeContext,
         front: &CapturedInputView,
         branches: &HashSet<u32>,
+        retired_scroller: Option<u32>,
         geometry_sources: &HashMap<u32, GeometrySource>,
     ) -> Option<Self> {
         let root = ctx.get_root_expanded_node()?;
@@ -1805,7 +1820,7 @@ impl InputBranchEdit {
                     || old.retained_exit
                     || old.exit
                     || old.flattened_slot_controller
-                    || old.scroll.is_some()
+                    || (old.scroll.is_some() && retired_scroller != Some(id))
                     || front.subtree_escapes.contains(&key)
                     || front.nonlocal_routes.contains(&key)
                     || !branches.contains(&(parent as u32))
@@ -1829,6 +1844,12 @@ impl InputBranchEdit {
                 return None;
             }
             todo.push(node);
+        }
+        if let Some(id) = retired_scroller {
+            let key = id as usize;
+            if !removed.contains(&key) || !front.scroll_indices.contains(&key) {
+                return None;
+            }
         }
         // Every old child must have gone too. A survivor may have moved to
         // another parent or still be needed for an event route.
@@ -1877,7 +1898,8 @@ impl InputBranchEdit {
                         return None;
                     }
                 } else {
-                    if child.mount_epoch.get() != 1
+                    if retired_scroller.is_some()
+                        || child.mount_epoch.get() != 1
                         || !fresh.insert(id)
                         || !Rc::ptr_eq(&child.template_parent.upgrade()?, &node)
                         || !Rc::ptr_eq(&child.render_parent_node()?, &node)
@@ -2032,6 +2054,7 @@ impl InputPublisher {
             mut dirty,
             topology,
             branches,
+            retired_scroller,
             geometry_sources,
         } = ctx
             .input_capture_changes
@@ -2051,9 +2074,9 @@ impl InputPublisher {
         // (slots, overlays, retained exits). Rediscover edges from the live tree;
         // only invalidated or newly related bodies need new property reads.
         let edit = if topology == TopologyChange::Branches {
-            self.latest
-                .as_ref()
-                .and_then(|front| InputBranchEdit::plan(ctx, front, &branches, &geometry_sources))
+            self.latest.as_ref().and_then(|front| {
+                InputBranchEdit::plan(ctx, front, &branches, retired_scroller, &geometry_sources)
+            })
         } else {
             None
         };
@@ -2133,6 +2156,9 @@ impl InputPublisher {
                 .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
                 .map_err(|_| InputCaptureError::IdentityExhausted)?;
             if let Some(edit) = &edit {
+                if let Some(id) = retired_scroller {
+                    next.scroll_indices.remove(&(id as usize));
+                }
                 // Charge only surviving paths against the new view's capacity.
                 for &key in &edit.removed {
                     let old = next.nodes.0.remove(&key).expect("verified input branch");

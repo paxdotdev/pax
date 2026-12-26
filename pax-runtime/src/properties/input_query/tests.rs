@@ -224,12 +224,21 @@ fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
     enum Change {
         Retire,
         Remount,
+        KnownBefore,
+        KnownAfter,
         Unknown,
         StillMounted,
     }
     use Change::*;
 
-    for change in [Retire, Remount, Unknown, StillMounted] {
+    for change in [
+        Retire,
+        Remount,
+        KnownBefore,
+        KnownAfter,
+        Unknown,
+        StillMounted,
+    ] {
         let leaf = HitNode::new(vec![], true, false, None, Default::default());
         let mut host = HitNode::new(vec![leaf], true, true, None, Default::default());
         Rc::get_mut(&mut host).unwrap().scroll = true;
@@ -283,7 +292,13 @@ fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
         if change == Unknown {
             ctx.mark_occlusion_dirty();
         }
+        if change == KnownBefore {
+            ctx.invalidate_input_topology(Some(edited.id.to_u32()));
+        }
         ctx.remove_scroller_surface_state(host.id.to_u32());
+        if change == KnownAfter {
+            ctx.invalidate_input_topology(Some(edited.id.to_u32()));
+        }
         if change == Remount {
             // The same ID and pointer return before the next capture.
             attach(children.clone());
@@ -293,7 +308,9 @@ fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
         ctx.mark_node_input_dirty(edited.id.to_u32());
         engine.tick();
         let next = publisher.capture(&ctx).unwrap();
-        let retained = matches!(change, Retire | Remount);
+        assert_eq!(publisher.branch_captures(), usize::from(change == Retire));
+        assert_eq!(front.scroll_hosts().count(), 1);
+        let retained = matches!(change, Retire | Remount | KnownBefore | KnownAfter);
         assert_eq!(next.shares_record(&front, fixed.id), retained);
         assert_eq!(reads.get(), u64::from(!retained));
         assert_eq!(hits(&front, 30., 50.), before);
@@ -309,12 +326,66 @@ fn displayed_scroller_retirement_and_reentry_preserve_unaffected_input() {
         let reference = InputPublisher::default().capture(&ctx).unwrap();
         let stale = HashMap::from([(old.identity, (0., 80.))]);
         assert_eq!(next.node_count(), reference.node_count());
+        assert_eq!(next.payload_bytes(), reference.payload_bytes());
         for (x, y) in [(30., 50.), (30., 130.), (470., 120.), (570., 120.)] {
             assert_eq!(ids(&next, x, y), ids(&reference, x, y));
             assert_eq!(
                 next.hit_targets((x, y).into(), &stale, false).unwrap(),
                 hits(&next, x, y)
             );
+        }
+    }
+}
+
+#[test]
+fn displayed_scroller_on_a_surviving_lexical_route_needs_rediscovery() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let leaf = HitNode::new(vec![], true, false, None, Default::default());
+    let mut host = HitNode::new(vec![leaf], true, true, None, Default::default());
+    Rc::get_mut(&mut host).unwrap().scroll = true;
+    let group = HitNode::new(vec![], true, false, None, Default::default());
+    let (mut engine, root) = fixture(vec![host, group]);
+    let ctx = engine.runtime_context.clone();
+    let children = root.children.get();
+    let (host, group) = (&children[0], &children[1]);
+    let leaf = host.children.get()[0].clone();
+    place(host, 0., 0., 400., 400.);
+    place(group, 0., 0., 400., 400.);
+    place(&leaf, 20., 120., 40., 40.);
+    native_scroll(&ctx, host, 80.);
+
+    // A different presentation parent still leaves a route through the host.
+    group
+        .children
+        .set(group.attach_children(vec![leaf.clone()], &ctx, &group.parent_frame));
+    host.children.set(vec![]);
+    engine.tick();
+    let mut publisher = InputPublisher::default();
+    let moved = publisher.capture(&ctx).unwrap();
+    assert!(moved.scroll_hosts().any(|key| key.id == host.id.to_u32()));
+
+    root.children
+        .set(root.attach_children(vec![group.clone()], &ctx, &root.parent_frame));
+    ctx.remove_scroller_surface_state(host.id.to_u32());
+    engine.tick();
+    assert!(ctx.get_expanded_node_by_eid(host.id).is_none());
+    assert_eq!(leaf.template_parent.upgrade().unwrap().id, host.id);
+    let next = publisher.capture(&ctx).unwrap();
+    assert_eq!(publisher.branch_captures(), 0);
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    for view in [&next, &fresh] {
+        let _scope = view
+            .enter(&ctx, &HashMap::from([(host.id.to_u32(), (0., 80.))]))
+            .unwrap();
+        assert_eq!(ctx.captured_input_descendant(&leaf, group.id), Some(true));
+        assert_eq!(ctx.captured_input_descendant(&leaf, host.id), Some(false));
+        assert_eq!(ctx.captured_scroller_ancestor(&leaf), Some(true));
+        assert!(!ctx.accepts_displayed_input(host));
+        for (y, expected) in [(50., false), (130., true)] {
+            let hits = query(&ctx, None, (30., y), false);
+            assert_eq!(hits.contains(&leaf.id), expected);
+            assert!(!hits.contains(&host.id));
         }
     }
 }
@@ -454,6 +525,107 @@ fn displayed_scroll_equivalence_requires_one_live_override_and_unchanged_geometr
     assert!(clipped.matches_displayed_scroll(&clipped, &ctx, id, &observed));
     host.clone().recurse_unmount(&ctx);
     assert!(!clipped.matches_displayed_scroll(&clipped, &ctx, id, &observed));
+}
+
+#[test]
+fn retiring_a_nested_scroller_keeps_the_page_but_not_its_old_input_basis() {
+    use crate::properties::input_capture::InputPublisher;
+
+    let mut rail = HitNode::new(vec![], true, true, None, Default::default());
+    Rc::get_mut(&mut rail).unwrap().scroll = true;
+    let target = HitNode::new(vec![], true, false, None, Default::default());
+    let mut page = HitNode::new(vec![rail, target], true, true, None, Default::default());
+    Rc::get_mut(&mut page).unwrap().scroll = true;
+    let (mut engine, root) = fixture(vec![page]);
+    let ctx = engine.runtime_context.clone();
+    let page = root.children.get()[0].clone();
+    let rail = page.children.get()[0].clone();
+    let target = page.children.get()[1].clone();
+    let id = page.id.to_u32();
+    place(&page, 0., 0., 400., 500.);
+    place(&rail, 0., 0., 400., 200.);
+    place(&target, 20., 120., 40., 40.);
+    ctx.set_root_scroller_id(Some(id));
+    native_scroll(&ctx, &page, 0.);
+    native_scroll(&ctx, &rail, 20.);
+    engine.tick();
+    let mut publisher = InputPublisher::for_page_publication(true);
+    let before = publisher.capture(&ctx).unwrap();
+
+    let attached = page.attach_children(vec![target.clone()], &ctx, &page.parent_frame);
+    page.children.set(attached);
+    ctx.remove_scroller_surface_state(rail.id.to_u32());
+    place(&target, 100., 120., 40., 40.);
+    engine.tick();
+    let next = publisher.capture(&ctx).unwrap();
+    assert_eq!(publisher.branch_captures(), 1);
+    assert_eq!(before.scroll_hosts().count(), 2);
+    assert!(next.scroll_hosts().map(|host| host.id).eq([id]));
+
+    let observed = HashMap::from([(id, (0., 80.)), (rail.id.to_u32(), (0., 200.))]);
+    assert!(next.matches_displayed_scroll(&next, &ctx, id, &observed));
+    assert!(!next.matches_displayed_scroll(&before, &ctx, id, &observed));
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    for view in [next, fresh] {
+        let _scope = view.enter(&ctx, &observed).unwrap();
+        assert!(!query(&ctx, None, (30., 50.), false).contains(&target.id));
+        assert!(query(&ctx, None, (110., 50.), false).contains(&target.id));
+    }
+}
+
+#[test]
+fn retiring_sibling_scrollers_rediscovers_both_routes() {
+    use crate::properties::input_capture::{CapturedInputView, InputPublisher};
+
+    let scroller = |children: Vec<Rc<dyn InstanceNode>>| {
+        let mut node = HitNode::new(children, true, true, None, Default::default());
+        Rc::get_mut(&mut node).unwrap().scroll = true;
+        node
+    };
+    let target = HitNode::new(vec![], true, false, None, Default::default());
+    let page = scroller(vec![scroller(vec![]), scroller(vec![]), target]);
+    let (mut engine, root) = fixture(vec![page]);
+    let ctx = engine.runtime_context.clone();
+    let page = root.children.get()[0].clone();
+    let children = page.children.get();
+    let (rails, target) = (&children[..2], &children[2]);
+    let id = page.id.to_u32();
+    place(&page, 0., 0., 400., 500.);
+    ctx.set_root_scroller_id(Some(id));
+    native_scroll(&ctx, &page, 0.);
+    for (rail, x) in rails.iter().zip([0., 200.]) {
+        place(rail, x, 0., 200., 200.);
+        native_scroll(&ctx, rail, 20.);
+    }
+    place(target, 0., 120., 400., 40.);
+    engine.tick();
+    let mut publisher = InputPublisher::for_page_publication(true);
+    let before = publisher.capture(&ctx).unwrap();
+
+    let attached = page.attach_children(vec![target.clone()], &ctx, &page.parent_frame);
+    page.children.set(attached);
+    let mut observed = HashMap::from([(id, (0., 80.))]);
+    for rail in rails {
+        assert!(ctx.get_expanded_node_by_eid(rail.id).is_none());
+        ctx.remove_scroller_surface_state(rail.id.to_u32());
+        observed.insert(rail.id.to_u32(), (0., 200.));
+    }
+    engine.tick();
+    let next = publisher.capture(&ctx).unwrap();
+    assert_eq!(publisher.branch_captures(), 0);
+    assert!(next.shares_record(&before, target.id));
+    assert_eq!(before.scroll_hosts().count(), 3);
+    assert!(next.scroll_hosts().map(|host| host.id).eq([id]));
+    assert!(!next.matches_displayed_scroll(&before, &ctx, id, &observed));
+
+    let hits = |view: &Rc<CapturedInputView>| {
+        let _scope = view.enter(&ctx, &observed).unwrap();
+        [30., 230.].map(|x| query(&ctx, None, (x, 50.), false))
+    };
+    let actual = hits(&next);
+    let fresh = InputPublisher::default().capture(&ctx).unwrap();
+    assert_eq!(actual, hits(&fresh));
+    assert!(actual.iter().all(|ids| ids.contains(&target.id)));
 }
 
 #[test]
