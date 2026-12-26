@@ -192,3 +192,116 @@ fn malformed_inline_settings_keep_the_duplicate_id_diagnostic() {
         TemplatePlans::for_generated_program(),
     ));
 }
+
+fn selected_page(inline: Vec<SettingElement>, settings: Vec<SettingsBlockElement>) -> PaxManifest {
+    let mut m = page(inline);
+    let owner = m.components.get_mut(&m.main_component_type_id).unwrap();
+    owner.settings = Some(settings);
+    m
+}
+
+fn when_wide(elements: Vec<SettingsBlockElement>) -> SettingsBlockElement {
+    let ValueDefinition::Expression(wide) = expression("wide") else {
+        unreachable!()
+    };
+    SettingsBlockElement::Conditional(pax_manifest::SettingsConditionalBlock {
+        branches: vec![pax_manifest::SettingsConditionalBranch {
+            condition_expression: Some(wide),
+            elements,
+        }],
+    })
+}
+
+#[test]
+fn id_selectors_skip_only_nodes_without_an_id() {
+    for name in [None, Some(""), Some("other"), Some("subject")] {
+        let inline = name
+            .map(|s| setting("id", ValueDefinition::Identifier(PaxIdentifier::new(s))))
+            .into_iter()
+            .collect();
+        let m = selected_page(inline, vec![selector("#subject")]);
+        for t in traversers(m) {
+            let (_, plan) = build(&t);
+            let id = plan.node.selector_info.id.as_ref();
+            assert_eq!(id.map(|id| id.token_value.as_str()), name);
+            assert_eq!(plan.base_defined_properties.is_empty(), name.is_none());
+        }
+    }
+}
+
+#[test]
+fn nested_selectors_keep_the_full_path_for_type_transition_or_invalid_settings() {
+    for blocked in [
+        selector("Probe"),
+        selector("#"),
+        SettingsBlockElement::Transition(
+            Token::new_without_location("in".into()),
+            Token::new_without_location("show".into()),
+        ),
+    ] {
+        let m = selected_page(vec![], vec![when_wide(vec![blocked]), selector("#other")]);
+        for t in traversers(m) {
+            let (_, plan) = build(&t);
+            assert!(!plan.base_defined_properties.is_empty());
+        }
+    }
+}
+
+#[test]
+fn anonymous_plan_preserves_local_scope_and_rechecks_type_fallback_on_rebuild() {
+    let local = ValueDefinition::Timeline(TimelineTrackDefinition {
+        use_local_property_scope: true,
+        ..Default::default()
+    });
+    let mut settings = vec![selector("#other"), when_wide(vec![selector(".active")])];
+    let m = selected_page(
+        vec![setting("items", ValueDefinition::List(vec![local]))],
+        settings.clone(),
+    );
+    // A type selector applies before the class even when declared last.
+    settings.push(SettingsBlockElement::SelectorBlock(
+        Token::new_without_location("Probe".into()),
+        LiteralBlockDefinition::new(vec![setting("value", literal(22.))]),
+    ));
+    for t in traversers(m) {
+        let (engine, root) = fixture();
+        let ctx = &engine.runtime_context;
+        let classes = LocalProperty::new("active".to_string());
+        let wide = LocalProperty::new(true);
+        let class_binding = Variable::new_from_typed_property(classes.clone());
+        let condition = Variable::new_from_typed_property(wide.clone());
+        let vars = HashMap::from([
+            ("classes".into(), class_binding),
+            ("wide".into(), condition),
+        ]);
+        let (leaf, plan) = build(&t);
+        assert!(plan.base_defined_properties.is_empty() && plan.requires_pre_node_binding);
+        let original_plan = plan;
+        let original = child(&root, ctx, leaf, vars.clone());
+
+        let owner = t.get_manifest().main_component_type_id.clone();
+        t.0.borrow_mut()
+            .components
+            .get_mut(&owner)
+            .unwrap()
+            .settings = Some(settings.clone());
+        let (leaf, plan) = build(&t);
+        assert!(plan.base_defined_properties.contains_key("value"));
+        let revised = child(&root, ctx, leaf, vars);
+        let pair = || (values(&original).0, values(&revised).0);
+        ctx.drain_node_effects();
+        assert_eq!(pair(), (44., 44.));
+        let resolutions = original_plan.resolutions.get();
+        wide.set(false);
+        assert_eq!(pair(), (7., 22.));
+        wide.set(true);
+        assert_eq!(pair(), (44., 44.));
+        assert_eq!(original_plan.resolutions.get(), resolutions);
+        classes.set(String::new());
+        ctx.drain_node_effects();
+        assert_eq!(pair(), (7., 22.));
+        classes.set("active".into());
+        ctx.drain_node_effects();
+        assert_eq!(pair(), (44., 44.));
+    }
+}

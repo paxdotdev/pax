@@ -321,7 +321,15 @@ struct PreparedRuntimeSettingsData {
     selectors: Vec<SelectorLayerBlock>,
     transitions: Vec<(String, u64)>,
     empty: bool,
-    class_selectors_only: bool,
+    static_map_targets: StaticMapTargets,
+}
+
+// Each branch can only add reasons to keep the manifest's static property map.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum StaticMapTargets {
+    None,
+    WithId,
+    All,
 }
 
 impl From<Vec<SettingsBlockElement>> for PreparedRuntimeSettings {
@@ -342,12 +350,12 @@ impl From<Vec<SettingsBlockElement>> for PreparedRuntimeSettings {
             })
             .collect();
         let mut selectors = Vec::new();
-        let class_selectors_only = collect_selector_layer_blocks(settings, None, &mut selectors);
+        let static_map_targets = collect_selector_layer_blocks(settings, None, &mut selectors);
         Self(Rc::new(PreparedRuntimeSettingsData {
             selectors,
             transitions,
             empty,
-            class_selectors_only,
+            static_map_targets,
         }))
     }
 }
@@ -409,18 +417,20 @@ fn collect_selector_layer_blocks(
     settings: Vec<SettingsBlockElement>,
     condition: Option<&RuntimeSettingsCondition>,
     blocks: &mut Vec<SelectorLayerBlock>,
-) -> bool {
-    // Classify the original selectors before dropping malformed ones or
-    // flattening branches. Both need the full static property path.
-    let mut class_selectors_only = true;
+) -> StaticMapTargets {
+    let mut targets = StaticMapTargets::None;
     for setting in settings {
         match setting {
             SettingsBlockElement::SelectorBlock(token, block) => {
                 let Ok(selector) = SelectorExpr::parse(&token.token_value) else {
-                    class_selectors_only = false;
+                    targets = StaticMapTargets::All;
                     continue;
                 };
-                class_selectors_only &= matches!(selector, SelectorExpr::Class(_));
+                targets = targets.max(match &selector {
+                    SelectorExpr::Class(_) => StaticMapTargets::None,
+                    SelectorExpr::Id(_) => StaticMapTargets::WithId,
+                    SelectorExpr::Type(_) => StaticMapTargets::All,
+                });
                 blocks.push(SelectorLayerBlock {
                     selector,
                     elements: block.elements,
@@ -429,7 +439,8 @@ fn collect_selector_layer_blocks(
                 });
             }
             SettingsBlockElement::Conditional(block) => {
-                class_selectors_only = false;
+                // Keep named nodes conservative even for a class-only branch.
+                targets = targets.max(StaticMapTargets::WithId);
                 let mut prior_branch_conditions = Vec::new();
                 for branch in block.branches {
                     let branch_condition = combine_settings_conditions(
@@ -437,21 +448,22 @@ fn collect_selector_layer_blocks(
                         branch.condition_expression.as_ref(),
                         &prior_branch_conditions,
                     );
-                    collect_selector_layer_blocks(
+                    let nested = collect_selector_layer_blocks(
                         branch.elements,
                         branch_condition.as_ref(),
                         blocks,
                     );
+                    targets = targets.max(nested);
                     if let Some(condition_expression) = branch.condition_expression {
                         prior_branch_conditions.push(condition_expression);
                     }
                 }
             }
-            SettingsBlockElement::Transition(_, _) => class_selectors_only = false,
+            SettingsBlockElement::Transition(_, _) => targets = StaticMapTargets::All,
             SettingsBlockElement::Handler(_, _) | SettingsBlockElement::Comment(_) => {}
         }
     }
-    class_selectors_only
+    targets
 }
 
 fn append_prepared_settings(
@@ -732,7 +744,11 @@ impl TemplatePropertyPlan {
         let mut id_count = 0;
         owner.timelines.is_empty()
             && component.timelines.is_empty()
-            && settings.is_none_or(|s| s.0.class_selectors_only)
+            && settings.is_none_or(|s| match s.0.static_map_targets {
+                StaticMapTargets::None => true,
+                StaticMapTargets::WithId => node.selector_info.id.is_none(),
+                StaticMapTargets::All => false,
+            })
             && node.settings.iter().flatten().all(|setting| match setting {
                 // Leave duplicate IDs to the manifest's existing diagnostic.
                 SettingElement::Setting(key, ValueDefinition::Identifier(_))
