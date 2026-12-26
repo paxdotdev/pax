@@ -265,6 +265,7 @@ mod tests {
         let playing = LocalProperty::new(true);
         let animated = LocalProperty::new(true);
         let height = LocalProperty::new(0.);
+        Functions::register_all_functions();
         let running: LocalProperty<bool> = paxel! {playing && animated};
         let time = playback_seconds(now.clone(), running, height.clone());
         assert_eq!(time.get(), 0.);

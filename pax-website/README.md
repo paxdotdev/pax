@@ -1625,8 +1625,9 @@ edges so a dive keeps the page still. A swipe scrolls the page. Leaving the
 section completely clears the pellets and returning replays the opening.
 The [section](src/open_source_section.rs) shares the same
 `paxel!{self.playing && self.animated}` result between the clock and the
-watch that clears the food. The clock stops listening to frame time
-while that result is false.
+watch that clears the food. Playback waits for the letter card to report a
+positive height. The clock stops listening to frame time when the card has
+no height or the shared result is false.
 
 The model adapts Quentin Trollip’s *Veiltail Angelfish* (2015), grouping the repeated
 folds and adding the eye, bars and trailing pelvic fins as separate details.
