@@ -97,15 +97,22 @@ struct SettingsMotion<T: PropertyValue> {
     owner: LocalProperty<Owner>,
     progress: LocalProperty<f64>,
     listener: LocalProperty<()>,
+    revision: LocalProperty<u64>,
 }
 
+type StartupHandles = (LocalProperty<()>, LocalProperty<f64>, LocalProperty<u64>);
+
 pub(crate) trait BoundSettingsMotion: std::any::Any {
-    fn startup_handles(&self) -> (LocalProperty<()>, LocalProperty<f64>);
+    fn startup_handles(&self) -> StartupHandles;
 }
 
 impl<T: PropertyValue> BoundSettingsMotion for SettingsMotion<T> {
-    fn startup_handles(&self) -> (LocalProperty<()>, LocalProperty<f64>) {
-        (self.listener.clone(), self.progress.clone())
+    fn startup_handles(&self) -> StartupHandles {
+        (
+            self.listener.clone(),
+            self.progress.clone(),
+            self.revision.clone(),
+        )
     }
 }
 
@@ -118,10 +125,26 @@ pub(crate) fn settle_initial_settings(node: &ExpandedNode) {
         .values()
         .map(|motion| motion.startup_handles())
         .collect();
-    for (listener, progress) in handles {
-        listener.get();
-        progress.cancel_transitions();
-        progress.set_if_neq(1.);
+    settle_targets(&handles);
+}
+
+fn settle_targets(handles: &[StartupHandles]) {
+    // An import's @base can be a default that reads another property.
+    // Settling that property dirties the dependent target even if its
+    // listener already ran. Each pass settles at least one more level
+    // of an acyclic dependency chain.
+    for _ in 0..handles.len() {
+        let mut changed = false;
+        for (listener, progress, revision) in handles {
+            let before = revision.get();
+            listener.get();
+            progress.cancel_transitions();
+            // An immediate retarget changes the endpoint at progress 1.
+            changed |= progress.set_if_neq(1.) || revision.get() != before;
+        }
+        if !changed {
+            break;
+        }
     }
 }
 
@@ -194,6 +217,7 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
             let owner = owner.clone();
             let output = output.clone();
             let progress = progress.clone();
+            let revision = revision.clone();
             let previous = RefCell::new((initial_snapshot, Owner::default()));
             let dependencies = [target.untyped(), owner.untyped()];
             LocalProperty::computed_with_name(
@@ -254,6 +278,7 @@ impl<T: PropertyValue + CoercionRules + ToPaxValue> SettingsMotion<T> {
             owner,
             progress,
             listener,
+            revision,
         }
     }
 }
@@ -393,6 +418,47 @@ mod tests {
             }
             Ok(Self(value))
         }
+    }
+
+    #[test]
+    fn first_mount_settles_dependents_even_when_their_listener_runs_first() {
+        let millis = clock();
+        let theme = LocalProperty::new(19.);
+        let bind = |target, policy| {
+            let output = LocalProperty::new(0.);
+            let motion =
+                SettingsMotion::new(&output, target, policy, false, Rc::new(f64::interpolate));
+            (output, motion)
+        };
+        let (density, first) = bind(theme.clone(), owner());
+        let scaled = {
+            let input = density.clone();
+            LocalProperty::computed(move || input.get() * 2., &[density.untyped()])
+        };
+        // The middle property has stopped animating, but it can still retarget.
+        let (base, middle) = bind(scaled, LocalProperty::new(Owner::default()));
+        let target = {
+            let input = base.clone();
+            LocalProperty::computed(move || input.get() + 1., &[base.untyped()])
+        };
+        let (amount, last) = bind(target, owner());
+        theme.set(39.);
+        settle();
+        assert_eq!(amount.get(), 39.);
+
+        settle_targets(&[
+            last.startup_handles(),
+            middle.startup_handles(),
+            first.startup_handles(),
+        ]);
+        assert_eq!((density.get(), base.get(), amount.get()), (39., 78., 79.));
+        settle();
+        millis.set(50);
+        assert_eq!(amount.get(), 79.);
+        theme.set(59.);
+        settle();
+        millis.set(100);
+        assert_eq!(density.get(), 49.);
     }
 
     #[test]

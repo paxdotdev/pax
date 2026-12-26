@@ -259,11 +259,15 @@ the same time or frame [durations](#markers-duration-and-loops) and
 `TransitionCurve::Linear`, `TransitionCurve::OutQuad`, and so on. Zero,
 negative, and non-finite durations apply the target immediately.
 
-The first appearance uses the current settings immediately. Later changes to
-the provider or selector membership animate affected properties toward their
-new values. Interrupting motion starts a fresh transition from the current
-appearance, using the full duration. An unchanged target does not restart it.
-Each receiving component animates independently.
+The first appearance uses the current settings immediately. For example,
+if a theme sets `density` to 4 while [`WaveSample`](state-properties.md#initial-values)
+is waiting to mount, its mount handler sees `density` at 4 and the default
+`amplitude` at 2. An imported `amplitude: {@base + 1}` would raise that to 3.
+
+Later changes to the provider or selector membership animate affected properties
+toward their new values. Interrupting motion starts a fresh transition from the
+current appearance, using the full duration. An unchanged target does not
+restart it. Each receiving component animates independently.
 
 For a custom Rust property, Pax takes a snapshot of each endpoint by
 converting it to a `PaxValue` and back. If either endpoint cannot make

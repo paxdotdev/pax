@@ -90,11 +90,12 @@ static FIELDS: [ComponentPropertyDescriptor<Probe>; 2] = [
     }),
     ComponentPropertyDescriptor::new("untouched", |p, entries, stack, node| {
         if let Some(entry) = entries.last() {
+            let source = entry.source_stack.as_ref().unwrap_or(stack);
             let candidate = build_component_property(
                 "untouched",
                 &entry.value,
-                stack,
-                stack.clone(),
+                source,
+                source.clone(),
                 |_, _| unreachable!(),
             );
             if matches!(entry.value, ValueDefinition::DoubleBinding(_)) {
@@ -2280,6 +2281,7 @@ fn animated_layer(
 // pax-std (which itself depends on this crate).
 struct ThemeImport {
     base: BaseInstance,
+    settings: Vec<SettingElement>,
 }
 impl InstanceNode for ThemeImport {
     fn instantiate(mut args: InstantiationArgs) -> Rc<Self> {
@@ -2288,6 +2290,7 @@ impl InstanceNode for ThemeImport {
             Some("ImportSettings"),
         ));
         Rc::new(Self {
+            settings: vec![setting("value", expression("untouched"))],
             base: BaseInstance::new(
                 args,
                 InstanceFlags {
@@ -2314,7 +2317,7 @@ impl InstanceNode for ThemeImport {
             Some(TypeId::build_singleton("test::Theme", Some("Theme")));
         provider_args.component_settings = Some(vec![SettingsBlockElement::SelectorBlock(
             pax_manifest::Token::new_without_location("Probe".into()),
-            LiteralBlockDefinition::new(vec![setting("value", expression("untouched"))]),
+            LiteralBlockDefinition::new(self.settings.clone()),
         )]);
         let provider = child(
             node,
@@ -2720,6 +2723,52 @@ fn deferred_mount_sees_reordered_imports_before_effects_drain() {
     assert_eq!(assert_import_order(&root), [order[1], order[0]]);
     assert_eq!(values(&siblings[2]).0, 23.);
     assert_eq!(at_mount, [(27., 19.), (23., 19.)]);
+    engine.unmount();
+}
+
+#[test]
+fn a_deferred_mount_reads_the_new_sibling_target_through_base() {
+    use pax_manifest::defaults::PropertyDefault;
+
+    let (mut engine, _) = fixture();
+    engine.unmount();
+    engine.enable_resumable_startup();
+    let mut import = ThemeImport::instantiate(args());
+    Rc::get_mut(&mut import).unwrap().settings = vec![
+        setting("untouched", expression("untouched")),
+        setting("value", expression("@base + 1")),
+    ];
+    let mut receiver = plan(vec![], None, None);
+    Rc::get_mut(&mut receiver).unwrap().defaults = vec![
+        PropertyDefault {
+            name: "untouched".into(),
+            value: literal(1.),
+        },
+        PropertyDefault {
+            name: "value".into(),
+            value: expression("self.untouched * 0.5"),
+        },
+    ];
+    let mut outer = args();
+    outer.component_template = Some(RefCell::new(vec![import, template(&receiver)]));
+    let root = engine.mount_root_component(ComponentInstance::instantiate(outer));
+    let ctx = engine.runtime_context.clone();
+    ctx.drain_node_effects();
+    let siblings = root.children.get();
+    let pending = &siblings[1];
+    assert_eq!(pending.attached.get(), 0);
+    assert_eq!(values(pending), (10.5, 19.));
+
+    ctx.globals().elapsed_frames.set(1);
+    let provider = siblings[0].sidecar_children.borrow()[0].clone();
+    provider.with_properties_unwrapped(|p: &mut Probe| p.untouched.set(4.));
+    ctx.drain_node_effects();
+    assert_eq!(values(pending), (10.5, 19.));
+    assert_eq!(engine.service_startup(0., || 0.).mounted, 1);
+    assert_eq!(MOUNTS.with(|m| m.borrow().clone()), [(3., 4.)]);
+    ctx.drain_node_effects();
+    ctx.globals().elapsed_millis.set(50);
+    assert_eq!(values(pending), (3., 4.));
     engine.unmount();
 }
 
