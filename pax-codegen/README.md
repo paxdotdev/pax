@@ -19,9 +19,14 @@ invokes the selected initializer only when the host prepares that root.
 Definitions are shared; engine instances, properties, and async lifetimes are not.
 The native host currently permits one live mount at a time.
 
-`generate` returns Rust in memory, using rich development data or baked release
-constructors. The CLI obtains its manifest from the same macro compilation, then
-packages the platform interface and resources. Raw-source `build_manifest` and
+`generate(manifest, designtime)` returns Rust in memory. Designtime embeds an
+editable JSON string. Release embeds a byte string produced by
+`pax_manifest::binary::to_release_vec` and decodes it with `binary::from_slice`.
+The application and any Web loader use the same generator. Direct Cargo builds
+select the representation through designtime support, independently of the
+Cargo optimization profile. The CLI obtains the rich manifest from the same
+macro compilation, then packages the platform interface and resources.
+Raw-source `build_manifest` and
 metadata-based scanner APIs remain available for compiler tooling and tests;
 those APIs do not evaluate Rust cfgs themselves. Production builds use selected
 sources instead.

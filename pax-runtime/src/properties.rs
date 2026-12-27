@@ -3954,7 +3954,7 @@ fn template_path_from_root(node: &Option<Rc<ExpandedNode>>) -> Vec<Rc<ExpandedNo
 
 pub struct RuntimePropertiesStackFrame {
     symbols_within_frame: HashMap<String, Variable>,
-    loading: Option<pax_runtime_api::LoadingContext>,
+    loading: Option<pax_runtime_api::LoaderContext>,
     parent: Option<Rc<RuntimePropertiesStackFrame>>,
 }
 
@@ -3970,7 +3970,9 @@ impl RuntimePropertiesStackFrame {
     pub fn push(self: &Rc<Self>, symbols_within_frame: HashMap<String, Variable>) -> Rc<Self> {
         Rc::new(RuntimePropertiesStackFrame {
             symbols_within_frame,
-            loading: None,
+            // Keep the nearest weak context on every frame so a loader
+            // lifecycle check never needs to walk the expression stack.
+            loading: self.loading.clone(),
             parent: Some(Rc::clone(self)),
         })
     }
@@ -3978,18 +3980,16 @@ impl RuntimePropertiesStackFrame {
     /// Install loading state only in the loading component's expression ancestry.
     /// Ordinary application roots never inherit this context.
     #[doc(hidden)]
-    pub fn push_loading(self: &Rc<Self>, loading: pax_runtime_api::LoadingContext) -> Rc<Self> {
+    pub fn push_loader(self: &Rc<Self>, loading: pax_runtime_api::LoaderContext) -> Rc<Self> {
         Rc::new(Self {
-            symbols_within_frame: HashMap::from([("@loading".into(), loading.as_variable())]),
+            symbols_within_frame: HashMap::from([("@loader".into(), loading.as_variable())]),
             loading: Some(loading),
             parent: Some(self.clone()),
         })
     }
 
-    pub(crate) fn loading(&self) -> Option<pax_runtime_api::LoadingContext> {
-        self.loading
-            .clone()
-            .or_else(|| self.parent.as_ref()?.loading())
+    pub(crate) fn loader(&self) -> Option<&pax_runtime_api::LoaderContext> {
+        self.loading.as_ref()
     }
 
     pub fn pop(self: &Rc<Self>) -> Option<Rc<Self>> {

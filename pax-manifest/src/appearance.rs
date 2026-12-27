@@ -268,7 +268,9 @@ mod tests {
             panic!()
         };
         assert_eq!(actual.to_string(), value.to_string());
-        #[cfg(feature = "compiler")]
-        assert!(crate::rust_manifest::to_rust_expression(&rich).contains("ValueDefinition::List"));
+        assert_eq!(
+            crate::binary::to_release_vec(&rich).unwrap(),
+            crate::binary::to_vec(&manifest).unwrap()
+        );
     }
 }

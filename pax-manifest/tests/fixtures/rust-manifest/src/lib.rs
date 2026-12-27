@@ -1,8 +1,6 @@
 #[cfg(test)]
 mod renamed_engine {
-    pub use pax_language;
     pub use pax_manifest;
-    pub use pax_manifest::pax_runtime_api as api;
 }
 
 #[cfg(test)]

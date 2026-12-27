@@ -18,14 +18,8 @@ pub fn generate_cartridge_partial_rs(
     merged_manifest: &PaxManifest,
     userland_manifest: &PaxManifest,
     is_designtime: bool,
-    use_rust_manifest: bool,
 ) -> PathBuf {
-    let generated = render_cartridge(
-        merged_manifest,
-        userland_manifest,
-        is_designtime,
-        use_rust_manifest,
-    );
+    let generated = render_cartridge(merged_manifest, userland_manifest, is_designtime);
     let path = pax_dir.join(CARTRIDGE_PARTIAL_PATH);
     write_if_changed(&path, generated.as_bytes()).unwrap();
     path
@@ -36,7 +30,6 @@ pub fn render_cartridge(
     merged_manifest: &PaxManifest,
     userland_manifest: &PaxManifest,
     is_designtime: bool,
-    use_rust_manifest: bool,
 ) -> String {
     templating::press_template_codegen_cartridge_snippet(
         templating::TemplateArgsCodegenCartridgeSnippet {
@@ -48,17 +41,17 @@ pub fn render_cartridge(
             type_table: userland_manifest.type_table.clone(),
             is_designtime,
             requires_3d: userland_manifest.requires_3d(),
-            userland_manifest_json: if use_rust_manifest {
-                String::new()
+            manifest_literal: if is_designtime {
+                let json =
+                    serde_json::to_string(userland_manifest).expect("serialize editable manifest");
+                proc_macro2::Literal::string(&json).to_string()
             } else {
-                serde_json::to_string(userland_manifest).unwrap()
+                // A single literal works in memory and in file-based builds.
+                // App and loader expansions never share a sidecar or a symbol.
+                let bytes = pax_manifest::binary::to_release_vec(userland_manifest)
+                    .expect("encode release manifest");
+                proc_macro2::Literal::byte_string(&bytes).to_string()
             },
-            userland_manifest_rust: if use_rust_manifest {
-                pax_manifest::rust_manifest::to_rust_expression(userland_manifest)
-            } else {
-                String::new()
-            },
-            use_rust_manifest,
             engine_import_path: userland_manifest.engine_import_path.clone(),
         },
     )

@@ -10,11 +10,20 @@ Put this inside an `if` to prepare on each opening. Removing an unseen group
 cancels its work. Mounted children can run setup before they become visible.
 Keep immediately interactive controls, such as a close button, outside it.
 
+Add an optional direct `Loader` child for a temporary indicator. It
+inherits `@loader` and never contributes to the content measurement.
+
 Sizing follows Group. An intrinsic extent can arrive several frames later.
 Explicit dimensions still constrain their axes. Content outside the viewport
 can finish later if the visible layout does not depend on its size.
 
 #### Properties
+##### `preflight`
+Type: `Property`<[`Duration`](../../../api/pax-runtime-api/animation.md#duration)>
+
+Upper allowance for nearby content after visible layout is ready.
+Defaults to zero. Unused time never holds back the first presentation.
+
 ##### `autosize`
 Type: `Property`<`bool`>
 
@@ -29,3 +38,14 @@ Override automatic measurement of an omitted width.
 Type: `Property`<`Option`<`bool`>>
 
 Override automatic measurement of an omitted height.
+
+---
+
+### `Loader`
+Temporary presentation while a live Deferred or ordinary Route prepares.
+
+Declare one direct child, for example `<Loader><LoaderBasic/></Loader>`.
+Custom descendants inherit `@loader` and `ctx.loader()`. Loader content
+is separate from the prepared subtree, its slots and intrinsic size.
+Omit this child to prepare silently. Initial application startup uses the
+Web app's configured loading screen instead.

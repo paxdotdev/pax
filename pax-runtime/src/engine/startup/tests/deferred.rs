@@ -365,6 +365,9 @@ fn repeat_rechecks_latest_keys_and_identifiers_before_publishing() {
         let repeat = crate::RepeatInstance::instantiate(args);
         let root = engine.mount_root_component(component(vec![boundary(vec![repeat])]));
         let group = root.mounted_children.borrow()[0].clone();
+        use crate::engine::deferred::PreparationState::*;
+        let watched = ctx.observe_preparation(&group, 10).unwrap();
+        let mut previous = 0.;
         ctx.drain_node_effects();
         for _ in 0..6 {
             step(&ctx);
@@ -377,6 +380,12 @@ fn repeat_rechecks_latest_keys_and_identifiers_before_publishing() {
             source.set(values(&["d", "b", &format!("frame-{frame}")]));
             ctx.drain_node_effects();
             step(&ctx);
+            let Preparing(estimate) = watched.sample() else {
+                panic!("early repeat publication")
+            };
+            let current = estimate.unwrap_or_default();
+            assert!(current >= previous && current < 100.);
+            previous = current;
             if !repeat.children.get().is_empty() {
                 break;
             }
@@ -386,6 +395,7 @@ fn repeat_rechecks_latest_keys_and_identifiers_before_publishing() {
         engine.set_deferred_mount_budget(1_000.);
         engine.tick();
         assert!(!group.is_preparing());
+        assert_eq!(watched.sample(), Ready);
         let shown = repeat.children.get();
         assert_eq!(shown.len(), 3);
         for child in &shown {
@@ -1527,3 +1537,6 @@ fn cancellation_while_preparing_properties_cannot_start_a_stale_lifetime() {
         assert!(!ctx.has_deferred_mounts());
     }
 }
+
+mod loader;
+mod preflight;

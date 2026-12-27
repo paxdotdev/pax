@@ -1,4 +1,7 @@
-use pax_engine::{api::Property, pax};
+use pax_engine::{
+    api::{Duration, Property},
+    pax,
+};
 use pax_runtime::{
     api::Layer, bind_content_autosize, engine::startup::StartupAxes, BaseInstance, ExpandedNode,
     InstanceFlags, InstanceNode, InstantiationArgs, RuntimeContext,
@@ -11,6 +14,9 @@ use std::rc::Rc;
 /// cancels its work. Mounted children can run setup before they become visible.
 /// Keep immediately interactive controls, such as a close button, outside it.
 ///
+/// Add an optional direct `Loader` child for a temporary indicator. It
+/// inherits `@loader` and never contributes to the content measurement.
+///
 /// Sizing follows Group. An intrinsic extent can arrive several frames later.
 /// Explicit dimensions still constrain their axes. Content outside the viewport
 /// can finish later if the visible layout does not depend on its size.
@@ -19,6 +25,9 @@ use std::rc::Rc;
 #[primitive("pax_std::core::deferred::DeferredInstance")]
 #[pax_document(children)]
 pub struct Deferred {
+    /// Upper allowance for nearby content after visible layout is ready.
+    /// Defaults to zero. Unused time never holds back the first presentation.
+    pub preflight: Property<Duration>,
     /// Measure omitted dimensions from the children once their layout is ready.
     pub autosize: Property<bool>,
     /// Override automatic measurement of an omitted width.
@@ -103,5 +112,58 @@ impl InstanceNode for DeferredInstance {
             x,
             y,
         );
+    }
+}
+
+/// Temporary presentation while a live Deferred or ordinary Route prepares.
+///
+/// Declare one direct child, for example `<Loader><LoaderBasic/></Loader>`.
+/// Custom descendants inherit `@loader` and `ctx.loader()`. Loader content
+/// is separate from the prepared subtree, its slots and intrinsic size.
+/// Omit this child to prepare silently. Initial application startup uses the
+/// Web app's configured loading screen instead.
+#[pax]
+#[engine_import_path("pax_engine")]
+#[primitive("pax_std::core::deferred::LoaderInstance")]
+pub struct Loader {}
+
+pub struct LoaderInstance {
+    base: BaseInstance,
+}
+
+impl InstanceNode for LoaderInstance {
+    fn instantiate(args: InstantiationArgs) -> Rc<Self> {
+        Rc::new(Self {
+            base: BaseInstance::with_authored_children(
+                args,
+                InstanceFlags {
+                    invisible_to_slot: true,
+                    invisible_to_raycasting: true,
+                    layer: Layer::DontCare,
+                    is_component: false,
+                    is_slot: false,
+                },
+            ),
+        })
+    }
+
+    fn base(&self) -> &BaseInstance {
+        &self.base
+    }
+
+    fn resolve_debug(
+        &self,
+        f: &mut std::fmt::Formatter,
+        _: Option<&ExpandedNode>,
+    ) -> std::fmt::Result {
+        f.debug_struct("Loader").finish()
+    }
+
+    fn may_supply_clip(&self) -> bool {
+        false
+    }
+
+    fn geometry_is_scroller_local(&self) -> bool {
+        true
     }
 }

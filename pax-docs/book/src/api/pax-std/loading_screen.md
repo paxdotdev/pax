@@ -5,27 +5,30 @@
 Standard loading experience, authored with the same context as custom loaders.
 
 ## Structs
-### `DefaultLoadingScreen`
-A still Pax logo and an unlabeled progress bar on a black background.
+### `LoaderBasic`
+A centered 184 × 5 loading bar. Requires the inherited `@loader` scope.
 
-Requires a loading scope supplying `@loading`. The first 15% is reserved
-for the built-in Web page's static preview. Decoded download progress
-advances the fill from 15% to 67%. When the download size is unknown
-or the application is preparing, the fill advances to show activity
-and leaves room for the next phase.
-A 250 ms exit transition fills the remaining bar while fading the screen
-over the prepared application. Retrying starts a new progress cycle.
-Failure/cancellation offers retry only when supported.
-The optional `@replay` custom event is intended for loader previews; clicking
-the logo never restarts an application download on its own.
-
-Select this screen on Web with `[package.metadata.pax] loader = true`.
-Startup packaging is experimental (PAX-962). An ordinary component
-invocation outside a loading scope does not create a startup coordinator.
+Set `background=TRANSPARENT` to show artwork behind the bar. An
+indeterminate stage shows activity. The 250 ms exit fills the remaining
+width and fades the surface. Retry is shown only when supported.
 
 #### Properties
+##### `background`
+Type: `Property`<[`Color`](../../api/pax-runtime-api/color.md#color)>
+
+Solid surface behind the bar. Defaults to black.
+
 ##### `display_fraction`
 Type: `Property`<`f64`>
 
-Visual fill before the exit timeline; maintained by the loading screen.
-This is not an overall measured loading percentage.
+Visual fill before the authored exit.
+
+---
+
+### `LoaderPax`
+The standard Pax logo and loading bar on black.
+
+Use inside a Loader, or select the matching Web startup screen with
+`[package.metadata.pax] loader = true`. The startup preview reserves
+the first 15% of the bar. The logo can emit `@replay` in an application
+preview without restarting the download.

@@ -82,3 +82,54 @@ for (const touch of [false, true]) {
         }
     });
 }
+
+test('a loader follows its own route while the previous route stays interactive', async () => {
+    const browser = await chromium.launch({channel: 'chrome'});
+    try {
+        const page = await browser.newPage({viewport: {width: 620, height: 806}});
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        const url = new URL(process.env.PAX_FIXTURE_URL);
+        url.searchParams.set('pax_renderer', 'gpu');
+        await page.goto(url.href, {waitUntil: 'domcontentloaded'});
+        const button = name => page.getByRole('button', {name, exact: true});
+        await button('North').waitFor();
+        // Allow the first mount unit, then withhold further grants. This
+        // exercises the same pending state on fast and slow machines.
+        await page.evaluate(() => {
+            const tick = window.chassis.tick.bind(window.chassis);
+            window.chassis.tick = budget => tick(window.testAllowance ?? budget);
+            window.testAllowance = 0.000001;
+        });
+        const grant = budget => page.evaluate(value => { window.testAllowance = value; }, budget);
+        await button('North').click();
+        await visibleText(page, 'Opening North');
+        await grant(0);
+        await visibleText(page, 'Field notes');
+        const field = page.getByRole('textbox');
+        await field.click();
+        await page.keyboard.type('12 cm');
+        assert.equal(await field.inputValue(), '12 cm');
+        await button('Show chart').click();
+        await button('Hide chart').waitFor();
+        await page.goBack();
+        await grant(null);
+        await page.getByText('Opening North', {exact: true}).first().waitFor({state: 'detached'});
+        await visibleText(page, 'At slack tide');
+        assert.equal(await field.inputValue(), '12 cm');
+
+        await grant(0.000001);
+        await button('South').click();
+        await visibleText(page, 'Opening South');
+        await grant(null);
+        await visibleText(page, 'South station');
+        await page.getByText('Ready · South', {exact: true}).first().waitFor({state: 'detached'});
+        await visibleText(page, 'Station offline.');
+        await button('Retry').click();
+        await visibleText(page, 'South · Sample 1 ');
+        await page.close();
+        assert.deepEqual(errors, []);
+    } finally {
+        await browser.close();
+    }
+});

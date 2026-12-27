@@ -1,15 +1,12 @@
 # loading
-<!-- summary: Read-only state and actions for an application loading component. -->
+<!-- summary: Read-only progress and actions scoped to a loader and its descendants. -->
 <!-- tags: api, pax-runtime-api -->
 
-Read-only state and actions for an application loading component.
-
-Download progress counts decoded application-module bytes, not compressed
-network traffic. Transfer completion does not imply presentation readiness.
+Read-only progress and actions scoped to a loader and its descendants.
 
 ## Structs
-### `LoadingContext`
-Loader-scoped, UI-thread handle returned by `NodeContext::loading()`.
+### `LoaderContext`
+Loader-scoped, UI-thread handle returned by `NodeContext::loader()`.
 It does not retain the host or expose its writable state property.
 
 #### Implementations
@@ -19,9 +16,9 @@ It does not retain the host or expose its writable state property.
 Request cancellation without re-entering the host from an event handler.
 
 ##### `observe`
-<pre><code class="api-signature language-rust ignore">pub fn observe(&amp;self) -&gt; LocalProperty&lt;Option&lt;<a href="../../api/pax-runtime-api/loading.md#loadingstate">LoadingState</a>&gt;&gt;</code></pre>
+<pre><code class="api-signature language-rust ignore">pub fn observe(&amp;self) -&gt; LocalProperty&lt;Option&lt;<a href="../../api/pax-runtime-api/loading.md#loaderstate">LoaderState</a>&gt;&gt;</code></pre>
 
-Observe state through a one-way property suitable for `ctx.subscribe`.
+Observe state through a one-way property suitable for `ctx.watch`.
 Writes to the returned property never mutate the host's loading state.
 The observation becomes `None` when the host closes the experience.
 
@@ -32,13 +29,13 @@ Request a supported retry. Returns false after close, when unsupported,
 or while another action is already queued. The host services it later.
 
 ##### `snapshot`
-<pre><code class="api-signature language-rust ignore">pub fn snapshot(&amp;self) -&gt; Option&lt;<a href="../../api/pax-runtime-api/loading.md#loadingstate">LoadingState</a>&gt;</code></pre>
+<pre><code class="api-signature language-rust ignore">pub fn snapshot(&amp;self) -&gt; Option&lt;<a href="../../api/pax-runtime-api/loading.md#loaderstate">LoaderState</a>&gt;</code></pre>
 
 Read the current snapshot; `None` means the loading experience has closed.
 
 ---
 
-### `LoadingDownload`
+### `LoaderDownload`
 Application-module transfer counters. Unknown totals remain `None`.
 
 #### Properties
@@ -53,71 +50,132 @@ Type: `Option`<`u64`>
 Expected decoded size, when the build manifest or transport provides it.
 
 #### Implementations
-##### `fraction`
-<pre><code class="api-signature language-rust ignore">pub fn fraction(&amp;self) -&gt; Option&lt;f64&gt;</code></pre>
+##### `percent`
+<pre><code class="api-signature language-rust ignore">pub fn percent(&amp;self) -&gt; Option&lt;<a href="../../api/pax-runtime-api/color.md#percent">Percent</a>&gt;</code></pre>
 
-Download fraction in 0..=1, or `None` without a positive denominator.
-This is not an estimate of compilation, mounting or rendering work.
+Decoded byte progress in 0%..=100%, or `None` without a positive total.
 
 ---
 
-### `LoadingState`
-A snapshot of startup state. Editing a snapshot never changes the host.
+### `LoaderMount`
+Preparation of the initial presentation, excluding independent background work.
 
 #### Properties
-##### `phase`
-Type: [`LoadingPhase`](../../api/pax-runtime-api/loading.md#loadingphase)
+##### `percent`
+Type: `Option`<[`Percent`](../../api/pax-runtime-api/color.md#percent)>
 
-Current startup stage.
+Estimate from discovered work. Unknown while the denominator is unavailable.
+
+---
+
+### `LoaderState`
+One loader snapshot. Editing a snapshot never changes the host.
+
+#### Properties
+##### `kind`
+Type: [`LoaderKind`](../../api/pax-runtime-api/loading.md#loaderkind)
+
+What is being prepared.
+
+##### `stage`
+Type: [`LoaderStage`](../../api/pax-runtime-api/loading.md#loaderstage)
+
+Current loading stage.
+
+##### `attempt`
+Type: `u64`
+
+Zero-based attempt number. A retry starts a new attempt.
+
+##### `percent`
+Type: `Option`<[`Percent`](../../api/pax-runtime-api/color.md#percent)>
+
+Monotonic estimate for this attempt. Only readiness can report 100%.
+
+##### `elapsed_ms`
+Type: `u64`
+
+Milliseconds since this attempt began.
+
+##### `stage_elapsed_ms`
+Type: `u64`
+
+Milliseconds since the current stage began.
 
 ##### `download`
-Type: [`LoadingDownload`](../../api/pax-runtime-api/loading.md#loadingdownload)
+Type: [`LoaderDownload`](../../api/pax-runtime-api/loading.md#loaderdownload)
 
-Transfer counters, independent of preparation/readiness.
+Decoded download counters, independent of presentation readiness.
+
+##### `mount`
+Type: [`LoaderMount`](../../api/pax-runtime-api/loading.md#loadermount)
+
+Progress toward the first usable presentation.
 
 ##### `error`
 Type: `Option`<`String`>
 
-Human-readable failure information, when startup has failed.
+Human-readable failure information, when available.
 
 ##### `can_retry`
 Type: `bool`
 
-Whether the host can safely retry this attempt.
+Whether the owner can safely retry.
 
 ##### `can_cancel`
 Type: `bool`
 
-Whether the host currently accepts cancellation.
+Whether the owner currently accepts cancellation.
 
 ## Enums
-### `LoadingPhase`
-Stage of one application startup attempt.
+### `LoaderKind`
+The owner whose first presentation this loader accompanies.
+
+#### Variants
+##### `Application`
+Initial application startup.
+
+##### `Route`
+Navigation to a deferred route.
+
+##### `Deferred`
+A live Deferred boundary.
+
+#### Implementations
+##### `as_str`
+<pre><code class="api-signature language-rust ignore">pub fn as_str(self) -&gt; &amp;&#39;static str</code></pre>
+
+Stable lowercase spelling exposed as `@loader.kind`.
+
+---
+
+### `LoaderStage`
+Current stage of one loading attempt.
 
 #### Variants
 ##### `Downloading`
 Fetching and compiling the deferred application module.
 
 ##### `Preparing`
-Constructing, mounting, measuring and preparing the application.
+Mounting, measuring and preparing the visible content.
 
 ##### `Ready`
-The application's first presentation is ready.
+The first presentation is ready, including any requested preflight.
 
 ##### `Revealing`
-The loader is exiting over the prepared application; input remains gated.
+The loader is exiting. Only application startup holds input through exit.
 
 ##### `Active`
-The application has been presented and activated.
+The content has been presented and activated.
 
 ##### `Failed`
-Startup failed; consult the error and retry capability.
+Loading failed. Consult the error and retry capability.
 
 ##### `Cancelled`
-This startup attempt was cancelled.
+This attempt was cancelled.
 
 #### Implementations
 ##### `as_str`
 <pre><code class="api-signature language-rust ignore">pub fn as_str(self) -&gt; &amp;&#39;static str</code></pre>
 
-Stable lowercase spelling exposed as `@loading.phase` in Pax.
+Stable lowercase spelling exposed as `@loader.stage` in Pax.

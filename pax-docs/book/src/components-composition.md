@@ -452,6 +452,30 @@ gets its own preparation. After the group appears, changes inside it use
 ordinary reactive and conditional behavior. To defer each replacement, put
 the boundary **inside** the changing branch.
 
+To show progress as the panel opens, put one `Loader` directly inside
+`Deferred`. Omit it for a silent mount. Give the panel a size if the indicator
+needs space before the content has been measured.
+
+```pax
+if self.expanded {
+    <Deferred width=100% height=240px preflight=120ms>
+        <Loader>
+            <LoaderBasic width=100% height=100% background={rgb(16,76,81)}/>
+        </Loader>
+        <Chart/>
+    </Deferred>
+}
+```
+
+`preflight` gives nearby content up to the specified time after the visible
+layout is ready. Pax reads this allowance once when preparation begins.
+It defaults to zero. If there is no useful nearby work, the panel can appear
+immediately. The allowance works with or without an indicator and uses the
+existing frame budget. Work required by a resize or the current viewport
+must still finish. Like a Rust handler, an individual mount step can
+run past the deadline. Prefer wall-clock units such as `120ms` or `0.2s`.
+Frame units use the nominal 60 Hz conversion.
+
 Content outside the viewport can finish later if the visible layout does
 not need its size. Pax gives newly visible items priority as you scroll.
 A large jump can still reach a row before it is ready. Pax continues building
@@ -810,18 +834,56 @@ use a primitive, how to author one, and its rendering and lifecycle responsibili
 
 ## Loading Screens
 
-`DefaultLoadingScreen` shows a Pax logo and progress bar while a web application
-loads. A custom Pax component can use the same scoped progress and retry state.
+### Loading a panel or route
 
-Web applications opt in through the selected UI library's `Cargo.toml`:
+A [Deferred panel](#preparing-a-subtree-with-deferred) or an ordinary
+[Route](routing.md) can show an indicator during live preparation. Use
+`LoaderPax` for the Pax logo on black, `LoaderBasic` for the same bar centered
+without the logo, or compose any Pax children. Both built-ins fill the bar
+and fade out over 250 ms. The basic background defaults to black. For a
+picture or gradient put a sibling below the transparent bar.
+
+```pax
+<Deferred width=100% height=320px>
+    <Loader>
+        <LoaderBasic background=TRANSPARENT/>
+        <Rectangle width=100% height=100% _raycastable=false corner_radius=10
+            fill=@gradient {
+                linear: { start: [0%, 0%] end: [100%, 100%] }
+                0%: rgb(9, 55, 73)
+                64%: rgb(13, 117, 127)
+                100%: rgb(232, 116, 66)
+            }/>
+    </Loader>
+    <Editor/>
+</Deferred>
+```
+
+The optional `Loader` must be a direct child. Put conditions or a custom
+component inside it. Pax mounts this small tree separately, using the
+owner's available bounds. Its children never count toward projected content
+or intrinsic size. An outgoing route remains interactive through the
+decorative bar. Custom controls can accept input, so use
+`_raycastable=false` on decorative shapes. The loader's `@out` can run
+alongside the new content's `@in`. A fast mount may show the indicator
+only briefly. There is no minimum duration.
+
+Keep this subtree inexpensive. It shares the app's code and runs on the
+UI thread. Adding `Loader` does not split a panel or route into a new
+download. The nearest [loading scope](#reading-loader-progress) supplies
+progress to every descendant, including separately authored components.
+
+### Loading the Web application
+
+Web applications opt in through the selected UI library's `Cargo.toml` file.
 
 ```toml
 [package.metadata.pax]
 loader = true # false (the default), true, or "crate::BootScreen"
 ```
 
-`true` selects `DefaultLoadingScreen`. A component path selects a custom
-loader initialized through `Default`; it needs no separate `runnable!`.
+`true` selects `LoaderPax`. A component path selects a custom
+loader initialized through `Default`. It needs no separate `runnable!`.
 Pax emits a bootstrap Wasm and `split_application.wasm`. Deploy both from the
 same build with their generated JavaScript and assets.
 [Web release precompression](targets-build-deploy.md#precompress-and-verify-webassembly)
@@ -835,7 +897,7 @@ version matching the project's resolved `wasm-bindgen` dependency:
 ```sh
 cargo +1.95.0 install wasm_split_cli_support --version 0.2.4 --features build-binary --locked
 cargo install wasm-bindgen-cli --version 0.2.129 --locked
-pax-cli run --path my-app --target web --release
+pax-cli build --path my-app --target web --release
 ```
 
 The version in the install command is an example; check your application's
@@ -935,7 +997,7 @@ loader_exit = "first_viewport"
 "/films" = { before_exit_ms = 450, after_exit_ms = 0 }
 ```
 
-Here the loader can stay in its ready state for up to 450 ms. It starts its
+Here the loader can continue preparing nearby content for up to 450 ms. It starts its
 exit sooner if nearby mounting finishes. Input opens as soon as the authored
 exit ends. Both durations are required, in whole nonnegative milliseconds.
 They apply to the initial WebGPU document load. The key matches the exact
@@ -979,7 +1041,7 @@ the mounting budget, so a page with many effects may mount fewer rows
 before the exit. A shader that depends on the visible size of its cells
 waits for the actual draw.
 
-Use a static ready state because a larger batch can delay loader updates.
+A large batch can delay loader updates during preparation.
 A timed exit starts when the host requests it. Work between the last
 loader frame and that request does not count toward the animation's
 duration. Work during the animation can still delay individual frames.
@@ -1009,68 +1071,67 @@ policy; it does not wait for every offscreen asset or application async task.
 A failure during mounting closes the partial app and shows the loader's error
 and available retry controls.
 
-This integration is experimental and web-only, in debug and release. Native
-apps initialize directly, and placing a loading component in an ordinary
-component tree does not create a loading scope. Synchronous initializers and
-handlers can still block the UI thread. See
-[Web startup](how-pax-runs.md#experimental-resumable-startup-on-web) for startup
-limits and the [loading-screen fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/loading-screen)
-for a custom loader.
+Application startup packaging is experimental and Web-only in debug
+and release. Native applications initialize directly. Synchronous
+initializers and handlers can still block the UI thread. See
+[Web startup](how-pax-runs.md#experimental-resumable-startup-on-web) and the
+[custom loader fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/loading-screen).
 
-Within a loading scope, a custom component can bind progress without polling:
+### Reading loader progress
+
+A custom component inside `Loader` or the configured startup screen
+can use `@loader` without a property passed by its caller. The scope ends
+at the loader boundary. It is unavailable in the destination content.
 
 ```pax
 <Group width=184px height=5px>
-    <Rectangle width={((@loading.download.fraction ?? 0) * 100)%}
-        height=100% fill=WHITE/>
-    <Rectangle width=100% height=100% fill={rgb(49, 49, 49)}/>
+    <Rectangle width={@loader.percent ?? 0%} height=100% fill=WHITE _raycastable=false/>
+    <Rectangle width=100% height=100% fill={rgb(49,49,49)} _raycastable=false/>
 </Group>
 ```
 
-`@loading` is inherited by the loader's descendants, not by the main application.
-Its fields are:
-
 | Field | Meaning |
 | --- | --- |
-| `phase` | `"downloading"`, `"preparing"`, `"ready"`, `"revealing"`, `"active"`, `"failed"`, or `"cancelled"`. |
-| `download.received_bytes` | Decoded application-module bytes received in this attempt. |
-| `download.total_bytes` | Optional expected decoded size; not compressed transfer size. |
-| `download.fraction` | Optional fraction in 0–1. Unknown or zero total yields `None`. |
+| `kind` | `"application"`, `"route"` or `"deferred"`. |
+| `stage` | `"downloading"`, `"preparing"`, `"ready"`, `"revealing"`, `"active"`, `"failed"` or `"cancelled"`. |
+| `attempt` | Zero for the first attempt. A retry increments this value. |
+| `elapsed_ms`, `stage_elapsed_ms` | Milliseconds since the attempt or the current stage began. |
+| `percent` | Optional overall estimate. It can hold steady as new work appears. Only readiness reaches 100%. |
+| `mount.percent` | Optional estimate for preparation of the first presentation, including preflight. |
+| `download.received_bytes`, `download.total_bytes` | Decoded bytes and an optional expected decoded size. |
+| `download.percent` | Optional percentage of decoded bytes. A missing or zero total yields `None`. |
 | `error` | Optional failure message. |
-| `can_retry`, `can_cancel` | Actions the host can currently accept safely. |
+| `can_retry`, `can_cancel` | Actions that the owner currently accepts. |
 
-`preparing` lasts until the selected `loader_exit` boundary. `ready` means that
-boundary has been reached and the loader can begin its exit. With
-`"first_viewport"`, remaining mounts may still be pending. `revealing` covers
-the exit and any remaining wait for full mounting, including time after the
-loader disappears and input is enabled. `active` means full mounting has
-finished. On the WebGPU first-viewport path the main clock is already running.
-Once its exit animation finishes and the host hides it, the Web loader stops
-receiving frame ticks and releases its render targets. Its loading context
-remains alive through the handoff.
+Percentages use Pax `Percent` values from `0%` to `100%`. An unknown estimate
+is `None`. The example draws an empty track in that case. A download can
+finish while the application still needs to compile, mount or measure.
+Progress reflects discovered work toward the selected presentation boundary.
+It cannot predict the duration of individual callbacks or browser work.
 
-Download completion does not mean the application is ready. There is no
-measured overall percentage for compilation, mounting, and rendering. The
-default bar uses simulated progress during initialization.
+`ready` includes preflight. With `"first_viewport"` some offscreen content
+may still be pending. `revealing` covers exit. For Web startup it also covers
+any remaining wait for full mounting after the loader disappears and input
+opens. The hidden Web loader stops receiving frame ticks and releases its
+render targets. Its context remains alive through the handoff. Several
+stages can pass in one frame, so a view may never draw a distinct ready frame.
 
-Rust handlers access the scope through `ctx.loading()`, which returns `None`
-outside a live loading scope. `snapshot()` reads its current state; `observe()`
-provides a reactive property for subscriptions. Neither lets you mutate host
-state directly.
-
-For example, a custom Retry button can call:
+Rust handlers use `ctx.loader()`, which returns `None` outside a live
+loading scope. Its `snapshot()` method reads the current state and `observe()`
+provides a reactive property. Both are one-way views of the owner's state.
 
 ```rust
 pub fn retry(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
-    if let Some(loading) = ctx.loading() {
-        loading.retry();
+    if let Some(loader) = ctx.loader() {
+        loader.retry();
     }
 }
 ```
 
-`retry()` and `cancel()` report whether the host accepted the request.
-Use `can_retry` and `can_cancel` to enable controls: some preparation phases
-cannot be cancelled safely, and only one action can be pending.
+`retry()` and `cancel()` return whether the owner accepted the request.
+Only one action can be pending. Web startup enables these controls when
+supported. For a live panel, change the owning `if` condition to cancel.
+For a pending route, navigate away.
 
 ## Read more
 

@@ -9,9 +9,10 @@ resolver = "2"
 
 [dependencies]
 pax-manifest = { path = "../../..", default-features = false, version = "0.39.4"}
-pax-language = { path = "../../../../pax-language", default-features = false, version = "0.39.4"}
 
 [build-dependencies]
+pax-codegen = { path = "../../../../pax-codegen", version = "0.39.4" }
+quote = "1.0"
 pax-manifest = { path = "../../..", features = ["compiler"], version = "0.39.4"}
 pax-language = { path = "../../../../pax-language", features = ["parser"], version = "0.39.4"}
 syn = { version = "1.0", features = ["full", "parsing"] }

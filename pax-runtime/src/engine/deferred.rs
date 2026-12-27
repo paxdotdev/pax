@@ -3,7 +3,9 @@
 //! Attachment owns the nodes, just as it does at startup. The queue owns weak
 //! continuations. A request number distinguishes successive preparations of the
 //! same attachment (including interrupted navigation to the same location).
+mod loader;
 mod native;
+mod preparation;
 use super::expanded_node::UnmountMode;
 use super::startup::{admission::Priority, PendingMount, StartupAxes};
 use crate::{
@@ -11,6 +13,7 @@ use crate::{
     ExpandedNode, PaxEngine, RuntimeContext,
 };
 use pax_runtime_api::properties;
+pub(crate) use preparation::{Preparation, PreparationState};
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeMap, HashSet, VecDeque},
@@ -24,6 +27,7 @@ const DEFAULT_SLICE_MS: f64 = 2.;
 #[derive(Default)]
 pub(crate) struct DeferredMounts {
     next: Cell<u64>,
+    loaders: RefCell<BTreeMap<crate::ExpandedNodeIdentifier, Rc<loader::Presentation>>>,
     groups: RefCell<BTreeMap<u64, Rc<Group>>>,
     foreground: RefCell<VecDeque<u64>>,
     nearby: RefCell<VecDeque<u64>>,
@@ -120,6 +124,7 @@ impl DeferredMounts {
         debug_assert!(self.retired.borrow().is_empty());
         self.live.set(false);
         self.groups.borrow_mut().clear();
+        self.loaders.borrow_mut().clear();
         self.foreground.borrow_mut().clear();
         self.nearby.borrow_mut().clear();
         self.background.borrow_mut().clear();
@@ -264,6 +269,9 @@ struct Group {
     needs_update: Cell<bool>,
     root_scroller: Cell<Option<(u32, u64)>>,
     content: native::Content,
+    // Allocated only for opted-in boundaries. Ordinary background rows need no timer.
+    progress: std::cell::OnceCell<Rc<Preparation>>,
+    parked: Cell<bool>,
 }
 
 // A projected node can leave and rejoin the same preparation. A weak pointer
@@ -337,7 +345,9 @@ impl RuntimeContext {
     // replacement is static and the only work is releasing inactive bindings.
     #[doc(hidden)]
     pub fn has_deferred_work(&self) -> bool {
-        self.has_deferred_mounts() || !self.deferred.retired.borrow().is_empty()
+        self.has_deferred_mounts()
+            || !self.deferred.retired.borrow().is_empty()
+            || !self.deferred.loaders.borrow().is_empty()
     }
 
     pub(super) fn register_deferred_measurement(&self, node: &ExpandedNode, axes: StartupAxes) {
@@ -518,6 +528,8 @@ impl RuntimeContext {
             needs_update: Cell::new(false),
             root_scroller: Cell::new(None),
             content: Default::default(),
+            progress: Default::default(),
+            parked: Cell::new(false),
         });
         root.preparing.set(Some(number));
         state.groups.borrow_mut().insert(number, group);
@@ -531,7 +543,7 @@ impl RuntimeContext {
     }
 
     pub(super) fn defer_live_mount(
-        &self,
+        self: &Rc<Self>,
         parent: &Rc<ExpandedNode>,
         child: &Rc<ExpandedNode>,
     ) -> bool {
@@ -591,7 +603,10 @@ impl RuntimeContext {
         true
     }
 
-    pub(super) fn cancel_deferred_node(&self, node: &Rc<ExpandedNode>) {
+    pub(super) fn cancel_deferred_node(self: &Rc<Self>, node: &Rc<ExpandedNode>) {
+        if !self.deferred.loaders.borrow().is_empty() {
+            self.remove_loader(node.id);
+        }
         if node.attached.get() == 0 {
             self.take_interrupted(node);
         }
@@ -695,6 +710,7 @@ impl Group {
     }
 
     fn step(&self, ctx: &Rc<RuntimeContext>) -> bool {
+        self.parked.set(false);
         let Some((parent, root)) = self.root.parent.upgrade().zip(self.root.child.upgrade()) else {
             ctx.deferred.groups.borrow_mut().remove(&self.number);
             return true;
@@ -749,6 +765,9 @@ impl Group {
                     child.recurse_mount(ctx);
                     if child.attached.get() != 0 && child.preparing.get() == Some(self.number) {
                         owner.finish_pending_child(&child, ctx);
+                        if child.id == root.id {
+                            self.configure_loader(ctx, &owner, &child);
+                        }
                         self.needs_update.set(true);
                     }
                 }
@@ -825,8 +844,21 @@ impl Group {
             }
             return true;
         }
-        if parent.is_preparing() || !self.native_ready(ctx) {
+        if parent.is_preparing() {
+            // Only preflight can start a parked row. It must not start @in,
+            // receive input or release held native messages before its owner.
+            if matches!(self.kind, Kind::Offscreen(_)) && self.native_ready(ctx) {
+                self.parked.set(true);
+            }
             return false;
+        }
+        if !self.native_ready(ctx) {
+            return false;
+        }
+        if let Some(progress) = self.progress.get() {
+            if progress.wait_for_nearby(self, ctx) {
+                return false;
+            }
         }
         self.reveal(ctx, &parent, &root);
         true
@@ -883,7 +915,7 @@ impl Group {
             })
     }
 
-    fn reveal(&self, ctx: &Rc<RuntimeContext>, parent: &Rc<ExpandedNode>, root: &Rc<ExpandedNode>) {
+    fn publish_members(&self, ctx: &Rc<RuntimeContext>) {
         ctx.deferred.groups.borrow_mut().remove(&self.number);
         for (deferred, rank) in self.offscreen.take() {
             if let Some((owner, child)) = deferred.parent.upgrade().zip(deferred.child.upgrade()) {
@@ -914,6 +946,13 @@ impl Group {
             ctx.refresh_scene_lighting_node(&node);
             ctx.register_viewport_proximity(&node);
         }
+    }
+
+    fn reveal(&self, ctx: &Rc<RuntimeContext>, parent: &Rc<ExpandedNode>, root: &Rc<ExpandedNode>) {
+        if let Some(progress) = self.progress.get() {
+            progress.release_nearby(ctx);
+        }
+        self.publish_members(ctx);
         if self.kind == Kind::Route {
             // Reconcile with the *current* selection. This releases the outgoing
             // branch through its normal exit/retention path.
@@ -954,12 +993,15 @@ impl PaxEngine {
         }
         state.elapsed.set(0.);
         let allowance = state.allowance.take().unwrap_or(DEFAULT_SLICE_MS);
-        if allowance <= 0. || !ctx.has_deferred_work() {
+        if !ctx.has_deferred_work() {
             return false;
         }
         let start = web_time::Instant::now();
         let elapsed = || start.elapsed().as_secs_f64() * 1000.;
-        ctx.service_preparations(allowance, elapsed);
+        if allowance > 0. {
+            ctx.service_preparations(allowance, elapsed);
+        }
+        ctx.advance_loaders();
         ctx.drain_node_effects();
         state.elapsed.set(elapsed());
         true

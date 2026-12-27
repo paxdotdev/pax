@@ -156,16 +156,17 @@ impl NodeContext {
         self.runtime_context.application.context()
     }
 
-    /// Loading state and supported actions for a node in the loading component.
-    /// Returns `None` in the main application, after unmount, or after loading
-    /// closes. Descendants inherit the same context as `@loading` in Pax.
-    pub fn loading(&self) -> Option<LoadingContext> {
+    /// State and supported actions for the nearest enclosing loader.
+    /// Descendants inherit the same scope as `@loader` in Pax. Returns `None`
+    /// outside a loader, after unmount, or when the loader has closed.
+    pub fn loader(&self) -> Option<LoaderContext> {
         self.expanded_node
             .upgrade()
             .filter(|node| node.stores.generation() == self.store_generation)?;
         self.expression_stack
-            .loading()
+            .loader()
             .filter(|loading| loading.snapshot().is_some())
+            .cloned()
     }
 
     /// Convert a window-space point into normalized local coordinates, including any

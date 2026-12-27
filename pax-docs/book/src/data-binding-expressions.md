@@ -279,7 +279,7 @@ prefix and can appear in expressions, such as `width={(@viewport.width / 2)px}`.
 | `@target` | Boolean platform and operating-system facts, such as `web`, `native`, `macos`, `ios`, `iphone`, and `ipad`. |
 | `@gpu`, `@cpu` | Complementary booleans identifying the renderer selected before app mount. |
 | `@frames`, `@millis` | Runtime frame count and elapsed time in milliseconds. |
-| `@loading` | Startup state inside an experimental [loading scope](components-composition.md#loading-context-components-experimental). Unavailable in ordinary application templates. |
+| `@loader` | State inherited inside a [loading scope](components-composition.md#reading-loader-progress) for a Deferred panel, a Route or Web application startup. |
 | `@gyro`, `@accel` | Device orientation and acceleration readings, where supplied by the target and permitted by the user. |
 
 Viewport orientation and shape fields also have short aliases, including

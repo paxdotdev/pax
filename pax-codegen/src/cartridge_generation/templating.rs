@@ -39,14 +39,8 @@ pub struct TemplateArgsCodegenCartridgeSnippet {
 
     pub requires_3d: bool,
 
-    // JSON string representation of the manifest, used at least for designtime builds
-    pub userland_manifest_json: String,
-
-    // Rust expression that constructs the manifest directly, used for lean release builds
-    pub userland_manifest_rust: String,
-
-    // Whether the generated cartridge should construct the manifest from generated Rust
-    pub use_rust_manifest: bool,
+    // Rust string literal for designtime JSON or byte string for a release manifest.
+    pub manifest_literal: String,
 
     /// Customizable import path for pax_engine, for codegen
     pub engine_import_path: String,
@@ -134,8 +128,8 @@ mod tests {
             );
         }
 
-        for (is_designtime, use_rust_manifest) in [(true, false), (false, true)] {
-            let mut args = cartridge_args(is_designtime, use_rust_manifest);
+        for is_designtime in [true, false] {
+            let mut args = cartridge_args(is_designtime);
             args.components = manifest.generate_codegen_component_info();
             let symbols: std::collections::HashSet<_> = args
                 .components
@@ -192,10 +186,7 @@ mod tests {
         }
     }
 
-    fn cartridge_args(
-        is_designtime: bool,
-        use_rust_manifest: bool,
-    ) -> TemplateArgsCodegenCartridgeSnippet {
+    fn cartridge_args(is_designtime: bool) -> TemplateArgsCodegenCartridgeSnippet {
         TemplateArgsCodegenCartridgeSnippet {
             cartridge_struct_id: "TestCartridge".to_string(),
             definition_to_instance_traverser_struct_id: "TestTraverser".to_string(),
@@ -204,20 +195,20 @@ mod tests {
             type_table: TypeTable::default(),
             is_designtime,
             requires_3d: false,
-            userland_manifest_json: "{}".to_string(),
-            userland_manifest_rust: "pax_engine::pax_manifest::PaxManifest::default()".to_string(),
-            use_rust_manifest,
+            manifest_literal: if is_designtime {
+                r#""{}""#
+            } else {
+                r#"b"PAXM""#
+            }
+            .into(),
             engine_import_path: "pax_engine".to_string(),
         }
     }
 
     #[test]
     fn generated_cartridge_owns_lint_scope_in_debug_and_release_modes() {
-        for (is_designtime, use_rust_manifest) in [(true, false), (false, true)] {
-            let generated = press_template_codegen_cartridge_snippet(cartridge_args(
-                is_designtime,
-                use_rust_manifest,
-            ));
+        for is_designtime in [true, false] {
+            let generated = press_template_codegen_cartridge_snippet(cartridge_args(is_designtime));
 
             syn::parse_file(&generated).expect("generated cartridge should remain valid Rust");
             assert!(generated.contains(
@@ -229,11 +220,15 @@ mod tests {
             assert!(generated.contains("std::cell::Ref<'_, pax_manifest::PaxManifest>"));
             assert!(!generated.contains("std::cell::Ref<pax_manifest::PaxManifest>"));
 
-            if use_rust_manifest {
-                assert!(generated.contains("pax_engine::pax_manifest::PaxManifest::default()"));
-                assert!(!generated.contains("userland_manifest_json"));
-            } else {
-                assert!(generated.contains("userland_manifest_json"));
+            assert_eq!(
+                generated.contains("pax_engine::serde_json::from_str"),
+                is_designtime
+            );
+            assert_eq!(
+                generated.contains("pax_engine::pax_manifest::binary::from_slice"),
+                !is_designtime
+            );
+            if is_designtime {
                 assert!(generated.contains("_project_query"));
             }
         }

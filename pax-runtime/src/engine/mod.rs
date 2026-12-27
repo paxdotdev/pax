@@ -744,7 +744,7 @@ impl PaxEngine {
     pub fn mount_loading_component(
         &mut self,
         component: Rc<ComponentInstance>,
-        loading: pax_runtime_api::LoadingContext,
+        loading: pax_runtime_api::LoaderContext,
     ) -> Rc<ExpandedNode> {
         let _graph = self.runtime_context.property_graph.enter();
         self.unmount();
@@ -752,7 +752,7 @@ impl PaxEngine {
             .runtime_context
             .globals()
             .stack_frame()
-            .push_loading(loading);
+            .push_loader(loading);
         let root = ExpandedNode::initialize_root_in_scope(component, &self.runtime_context, scope);
         self.runtime_context.register_root_expanded_node(&root);
         self.root_expanded_node = Some(root.clone());
@@ -2420,7 +2420,7 @@ mod tests {
     #[test]
     fn loading_context_is_scoped_to_loader_and_expires_on_unmount() {
         use pax_runtime_api::loading::LoadingController;
-        use pax_runtime_api::{LoadingDownload, LoadingState};
+        use pax_runtime_api::{LoaderDownload, LoaderState};
         let mut engine = crate::test_support::empty_engine(
             (320.0, 240.0),
             Platform::Web,
@@ -2430,14 +2430,14 @@ mod tests {
         );
         let _graph = engine.runtime_context.property_graph.enter();
         let controller = LoadingController::new();
-        let attempt = controller.begin(LoadingState::default()).unwrap();
+        let attempt = controller.begin(LoaderState::default()).unwrap();
         let root = engine.mount_loading_component(empty_component(), controller.context());
         let context = root.get_node_context(&engine.runtime_context);
-        assert!(context.loading().is_some());
+        assert!(context.loader().is_some());
         let descendant_scope = root.stack.push(Default::default());
-        let expression = descendant_scope.resolve_symbol("@loading").unwrap();
-        let state = LoadingState {
-            download: LoadingDownload {
+        let expression = descendant_scope.resolve_symbol("@loader").unwrap();
+        let state = LoaderState {
+            download: LoaderDownload {
                 received_bytes: 42,
                 total_bytes: Some(100),
             },
@@ -2446,15 +2446,17 @@ mod tests {
         controller.publish(&attempt, state.clone());
         assert_eq!(
             expression.get_as_pax_value(),
-            pax_runtime_api::ToPaxValue::to_pax_value(state)
+            pax_runtime_api::ToPaxValue::to_pax_value(
+                context.loader().unwrap().snapshot().unwrap()
+            )
         );
         let application_root = engine.mount_root_component(empty_component());
         assert!(application_root
             .get_node_context(&engine.runtime_context)
-            .loading()
+            .loader()
             .is_none());
-        assert!(application_root.stack.resolve_symbol("@loading").is_none());
-        assert!(context.loading().is_none());
+        assert!(application_root.stack.resolve_symbol("@loader").is_none());
+        assert!(context.loader().is_none());
     }
 
     #[test]

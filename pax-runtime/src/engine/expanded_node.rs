@@ -1242,8 +1242,17 @@ impl ExpandedNode {
                     // this very mount. Hold the data, not its slot in the node.
                     let properties = Rc::clone(&borrow!(owner.properties));
                     let invoke = || (handler.function)(properties, &target_context, None);
-                    if self.is_preparing() {
+                    if self.is_preparing() || self.stack.loader().is_some() {
                         context.deferred.run_callback(context, self, invoke);
+                        // A loader may remove its boundary before the marker
+                        // has committed this child's attachment. In that case
+                        // the parent balances the unpublished prefix on return.
+                        if handlers.len() > 1
+                            && handler_key == "mount"
+                            && self.stack.loader().is_some_and(|l| l.snapshot().is_none())
+                        {
+                            break;
+                        }
                     } else {
                         invoke();
                     }
@@ -1344,7 +1353,7 @@ impl ExpandedNode {
         );
     }
 
-    fn new(
+    pub(crate) fn new(
         template: Rc<dyn InstanceNode>,
         env: Rc<RuntimePropertiesStackFrame>,
         context: &Rc<RuntimeContext>,
@@ -1843,7 +1852,9 @@ impl ExpandedNode {
     /// Presentation/dirty-walk children. During incremental startup this reads
     /// only mounted attachments, without forcing reactive structural expansion.
     pub fn presentation_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
-        let mut children = context.flight_children(self, self.logical_children(context));
+        let mut children = self.placed_children(context);
+        context.deferred.project_loaders(&mut children);
+        let mut children = context.flight_children(self, children);
         children.retain(|child| {
             !child.admission_parked.get() && !child.is_preparing() && !context.interrupted(child)
         });
@@ -1856,11 +1867,12 @@ impl ExpandedNode {
         &self,
         context: &RuntimeContext,
     ) -> Vec<Rc<ExpandedNode>> {
-        let children = context.placed_children_with(
+        let mut children = context.placed_children_with(
             self,
             self.mounted_presentation_candidates(),
             Self::mounted_presentation_children,
         );
+        context.deferred.project_loaders(&mut children);
         let mut children = context.flight_children(self, children);
         children.retain(|child| !child.admission_parked.get() && !child.is_preparing());
         children
@@ -1874,14 +1886,18 @@ impl ExpandedNode {
             .collect()
     }
 
-    /// Current destination tree, independent of temporary animation presentation.
-    pub(crate) fn logical_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
+    fn placed_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
         let children = if context.startup.borrow().is_active() {
             self.mounted_presentation_candidates()
         } else {
             self.children.get()
         };
-        let mut children = context.placed_children(self, children);
+        context.placed_children(self, children)
+    }
+
+    /// Current destination tree, independent of temporary animation presentation.
+    pub(crate) fn logical_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
+        let mut children = self.placed_children(context);
         // A pending route has neither an intrinsic nor an explicit layout
         // reservation in the current outlet. Its own descendants still get
         // top-down bounds. An authored Deferred may reserve explicit axes.
@@ -2942,7 +2958,21 @@ impl ExpandedNode {
         #[cfg(test)]
         self.parent_binding_rebuilds
             .set(self.parent_binding_rebuilds.get() + 1);
-        let render_parent = borrow!(self.render_parent).upgrade();
+        // A loader occupies its owner's bounds without entering the owner's
+        // content, input or native staging tree. Ordinary children use their
+        // presentation parent for both geometry and attachment.
+        let render_parent = if self
+            .instance_node
+            .borrow()
+            .base()
+            .template_node_type_id
+            .as_ref()
+            .is_some_and(|ty| ty.is_loader_slot())
+        {
+            self.template_parent.upgrade()
+        } else {
+            borrow!(self.render_parent).upgrade()
+        };
         #[cfg(feature = "3d")]
         self.bind_opaque_mesh_content();
         let is_overlay = self.instance_node.borrow().is_overlay();
@@ -4245,6 +4275,9 @@ impl ExpandedNode {
             context.add_to_cache(&self);
             self.run_lifecycle_handlers_for_key("mount", context);
             drop(lifecycle_phase);
+            if self.stack.loader().is_some() && cancelled() {
+                return;
+            }
             let still_mounted = || self.attached.get() > 0 && self.mount_epoch.get() == epoch;
             if !still_mounted() {
                 return;

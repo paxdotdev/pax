@@ -31,13 +31,11 @@ fn init_cartridge() -> Box<dyn {{ engine_import_path }}::pax_runtime::cartridge:
 }
 
 pub(super) fn init_manifest() -> pax_manifest::PaxManifest {
-    {% if use_rust_manifest -%}
-    let manifest : {{ engine_import_path }}::pax_manifest::PaxManifest = {{ userland_manifest_rust }};
+    {% if is_designtime -%}
+    {{ engine_import_path }}::serde_json::from_str({{ manifest_literal }}).expect("Failed to deserialize editable manifest")
     {% else -%}
-    let userland_manifest_json = r#######"{{userland_manifest_json}}"#######;
-    let manifest : {{ engine_import_path }}::pax_manifest::PaxManifest = {{ engine_import_path }}::serde_json::from_str(userland_manifest_json).expect("Failed to deserialize manifest");
+    {{ engine_import_path }}::pax_manifest::binary::from_slice({{ manifest_literal }}).expect("Invalid embedded Pax release manifest")
     {% endif -%}
-    manifest
 }
 
 pub(super) fn init_definition_to_instance_traverser(initial_manifest: pax_manifest::PaxManifest) -> Box<dyn {{ engine_import_path }}::pax_runtime::cartridge::DefinitionToInstanceTraverser> {

@@ -450,6 +450,14 @@ mod tests {
         TimelineTrackElement, Token, TypeId, ValueDefinition,
     };
 
+    // These fixtures have no source-only default owners, body markers or
+    // route metadata. Every rich binary field must survive release baking.
+    fn round_trip_release(manifest: &PaxManifest) -> BinaryResult<PaxManifest> {
+        let bytes = crate::binary::to_release_vec(manifest)?;
+        assert_eq!(bytes, crate::binary::to_vec(manifest)?);
+        crate::binary::from_slice(&bytes)
+    }
+
     fn test_location() -> LocationInfo {
         LocationInfo {
             start_line_col: (1, 1),
@@ -847,11 +855,10 @@ mod tests {
                 ));
         }
         template.set_node(id, node);
-        let rich = crate::binary::from_slice(&crate::binary::to_vec(&manifest)?)?;
+        let rich = round_trip_release(&manifest)?;
         let ir = ProgramIR::from_manifest(&rich);
         let decoded = super::binary::from_slice(&super::binary::to_vec(&ir)?)?;
-        #[cfg(feature = "compiler")]
-        let generated_rust = crate::rust_manifest::to_rust_expression(&rich);
+
         let component = &decoded.components[&decoded.main_component_type_id];
         let template = component.template.as_ref().unwrap();
         let node = template.get_node(&template.get_root()[0]).unwrap();
@@ -861,17 +868,12 @@ mod tests {
                 SettingsBlockElement::Handler(key, handlers) if key.token_value == event && handlers[0].token_value == format!("handle_{event}"))));
             assert!(node.settings.as_ref().unwrap().iter().any(|setting| matches!(setting,
                 crate::SettingElement::Setting(key, ValueDefinition::EventBindingTarget(_)) if key.token_value == event)));
-            #[cfg(feature = "compiler")]
-            {
-                assert!(generated_rust.contains(event));
-                assert!(generated_rust.contains(&format!("handle_{event}")));
-            }
         }
         Ok(())
     }
 
     #[test]
-    fn spatial_common_values_survive_rich_baked_and_rust_manifest_paths() -> BinaryResult<()> {
+    fn spatial_common_values_survive_rich_and_release_baking() -> BinaryResult<()> {
         let mut manifest = build_manifest();
         let component = manifest
             .components
@@ -915,7 +917,7 @@ mod tests {
                 ));
         }
         template.set_node(id, node);
-        let rich = crate::binary::from_slice(&crate::binary::to_vec(&manifest)?)?;
+        let rich = round_trip_release(&manifest)?;
         assert!(manifest.requires_3d());
         assert!(rich.requires_3d());
         assert!(rich.validate_runtime_capabilities(true).is_ok());
@@ -930,8 +932,6 @@ mod tests {
         for (name, value) in settings {
             assert!(node.settings.as_ref().unwrap().iter().any(|setting| matches!(setting,
                 crate::SettingElement::Setting(key, ValueDefinition::LiteralValue(actual)) if key.token_value == name && *actual == value)));
-            #[cfg(feature = "compiler")]
-            assert!(crate::rust_manifest::to_rust_expression(&rich).contains(name));
         }
         Ok(())
     }
@@ -982,21 +982,38 @@ mod tests {
     #[test]
     fn node_inspection_spans_survive_release_baking_without_source_paths() -> BinaryResult<()> {
         let mut manifest = build_manifest();
-        let template = manifest.components.get_mut(&manifest.main_component_type_id)
-            .unwrap().template.as_mut().unwrap();
-        let id = template.get_root().into_iter()
-            .find(|id| template.get_node(id).unwrap().raw_comment_string.is_none()).unwrap();
+        let template = manifest
+            .components
+            .get_mut(&manifest.main_component_type_id)
+            .unwrap()
+            .template
+            .as_mut()
+            .unwrap();
+        let id = template
+            .get_root()
+            .into_iter()
+            .find(|id| template.get_node(id).unwrap().raw_comment_string.is_none())
+            .unwrap();
         let mut node = template.get_node(&id).unwrap().clone();
         node.selector_info.source_location = Some(test_location());
         template.set_node(id.clone(), node);
-        let rich = crate::binary::from_slice(&crate::binary::to_vec(&manifest)?)?;
+        let rich = round_trip_release(&manifest)?;
         let program = ProgramIR::from_manifest(&rich);
         let decoded = super::binary::from_slice(&super::binary::to_vec(&program)?)?;
-        let template = decoded.components[&decoded.main_component_type_id].template.as_ref().unwrap();
+        let template = decoded.components[&decoded.main_component_type_id]
+            .template
+            .as_ref()
+            .unwrap();
         assert_eq!(template.get_file_path(), None);
-        assert_eq!(template.get_node(&id).unwrap().selector_info.source_location, Some(test_location()));
-        #[cfg(feature = "compiler")]
-        assert!(crate::rust_manifest::to_rust_expression(&rich).contains("source_location: Some("));
+        assert_eq!(
+            template
+                .get_node(&id)
+                .unwrap()
+                .selector_info
+                .source_location,
+            Some(test_location())
+        );
+
         Ok(())
     }
 
@@ -1054,7 +1071,7 @@ mod tests {
                 ],
             },
         )]);
-        let rich = crate::binary::from_slice(&crate::binary::to_vec(&manifest)?)?;
+        let rich = round_trip_release(&manifest)?;
         let decoded =
             super::binary::from_slice(&super::binary::to_vec(&ProgramIR::from_manifest(&rich))?)?;
         let settings = decoded.components[&decoded.main_component_type_id]
@@ -1078,14 +1095,6 @@ mod tests {
         assert_eq!(value, &paint_value);
         assert_eq!(Paint::try_coerce(value.clone()).unwrap(), paint);
 
-        #[cfg(feature = "compiler")]
-        {
-            let rust = crate::rust_manifest::to_rust_expression(&manifest);
-            assert!(rust.contains("SettingsTransition"));
-            assert!(rust.contains("Blend"));
-            assert!(rust.contains("InOutQuad"));
-            assert!(rust.contains("Duration::Milliseconds"));
-        }
         Ok(())
     }
 
@@ -1123,7 +1132,7 @@ mod tests {
                     )],
                 },
             )]);
-            let rich = crate::binary::from_slice(&crate::binary::to_vec(&manifest)?)?;
+            let rich = round_trip_release(&manifest)?;
             let baked = super::binary::from_slice(&super::binary::to_vec(
                 &ProgramIR::from_manifest(&rich),
             )?)?;
@@ -1153,11 +1162,6 @@ mod tests {
                     expected
                 );
             }
-            #[cfg(feature = "compiler")]
-            assert_eq!(
-                crate::rust_manifest::to_rust_expression(&rich),
-                crate::rust_manifest::to_rust_expression(&manifest)
-            );
         }
         Ok(())
     }

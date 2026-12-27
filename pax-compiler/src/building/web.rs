@@ -32,10 +32,16 @@ use pax_manifest::PaxManifest;
 #[cfg(unix)]
 use std::os::unix::process::CommandExt;
 
-struct BundleStat {
-    label: &'static str,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WasmSize {
     raw_size: u64,
     gzip_size: u64,
+}
+
+struct BundleStat {
+    filename: &'static str,
+    raw_size: u64,
+    gzip_size: Option<u64>,
 }
 
 fn gzip_size(bytes: &[u8]) -> Result<u64, eyre::Report> {
@@ -45,7 +51,7 @@ fn gzip_size(bytes: &[u8]) -> Result<u64, eyre::Report> {
 }
 
 fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let mut value = bytes as f64;
     let mut unit = 0usize;
     while value >= 1024.0 && unit + 1 < UNITS.len() {
@@ -60,19 +66,28 @@ fn format_bytes(bytes: u64) -> String {
 }
 
 fn collect_bundle_stat(
-    build_dest: &std::path::Path,
-    label: &'static str,
+    build_dest: &Path,
     filename: &'static str,
-) -> Result<Option<BundleStat>, eyre::Report> {
-    let bytes = match fs::read(build_dest.join(filename)) {
-        Ok(bytes) => bytes,
+    measured: Option<WasmSize>,
+    profiling: bool,
+) -> eyre::Result<Option<BundleStat>> {
+    let file = build_dest.join(filename);
+    let raw_size = match fs::metadata(&file) {
+        Ok(metadata) => metadata.len(),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(err) => return Err(err.into()),
     };
+    // Public files cannot replace generated modules. Only reuse the chosen
+    // candidate of this compilation, and fail closed on a size mismatch.
+    let gzip_size = match measured.filter(|s| s.raw_size == raw_size) {
+        Some(size) => Some(size.gzip_size),
+        None if profiling => Some(gzip_size(&fs::read(file)?)?),
+        None => None,
+    };
     Ok(Some(BundleStat {
-        label,
-        raw_size: bytes.len() as u64,
-        gzip_size: gzip_size(&bytes)?,
+        filename,
+        raw_size,
+        gzip_size,
     }))
 }
 
@@ -84,21 +99,30 @@ fn web_bundle_report_label(build_mode_name: &str) -> Option<&'static str> {
     }
 }
 
-fn print_web_bundle_stats(build_dest: &std::path::Path, label: &str) {
+fn print_web_bundle_stats(
+    build_dest: &Path,
+    label: &str,
+    profiling: bool,
+    measured: &std::collections::BTreeMap<&'static str, WasmSize>,
+) {
     let stats_result = [
         "pax-cartridge_bg.wasm",
         "split_application.wasm",
         "pax-cartridge.js",
         "pax-interface-web.js",
+        "__wasm_split.js",
+        "pax-split-loader.js",
     ]
     .into_iter()
-    .zip([
-        "bootstrap wasm",
-        "application wasm",
-        "cartridge js",
-        "interface js",
-    ])
-    .filter_map(|(filename, label)| collect_bundle_stat(build_dest, label, filename).transpose())
+    .filter_map(|filename| {
+        collect_bundle_stat(
+            build_dest,
+            filename,
+            measured.get(filename).copied(),
+            profiling,
+        )
+        .transpose()
+    })
     .collect::<Result<Vec<_>, _>>();
 
     let stats = match stats_result {
@@ -116,28 +140,35 @@ fn print_web_bundle_stats(build_dest: &std::path::Path, label: &str) {
         return;
     }
 
-    println!("{} 📦 Web bundle stats (gzip estimates only)", *PAX_BADGE);
-    println!("{}    {}", *PAX_BADGE, label);
-    let mut total_raw = 0u64;
-    let mut total_gzip = 0u64;
-    for stat in &stats {
-        total_raw += stat.raw_size;
-        total_gzip += stat.gzip_size;
+    println!("{} 📦 Web bundle stats ({label})", *PAX_BADGE);
+    let row = |name: &str, raw, gzip: Option<u64>| {
+        let estimate = gzip
+            .map(|bytes| format!("  {:>10} gzip estimate", format_bytes(bytes)))
+            .unwrap_or_default();
         println!(
-            "{}    {:<12} {:>9} emitted  {:>9} gzip",
+            "{}    {name:<24} {:>10} emitted{estimate}",
             *PAX_BADGE,
-            stat.label,
-            format_bytes(stat.raw_size),
-            format_bytes(stat.gzip_size),
+            format_bytes(raw)
         );
+    };
+    for stat in &stats {
+        row(stat.filename, stat.raw_size, stat.gzip_size);
     }
-    println!(
-        "{}    {:<12} {:>9} emitted  {:>9} gzip",
-        *PAX_BADGE,
-        "total",
-        format_bytes(total_raw),
-        format_bytes(total_gzip),
-    );
+    let sum = |files: Vec<&BundleStat>, name: &str| {
+        row(
+            name,
+            files.iter().map(|s| s.raw_size).sum(),
+            files.iter().map(|s| s.gzip_size).sum(),
+        );
+    };
+    let wasm = stats
+        .iter()
+        .filter(|s| s.filename.ends_with(".wasm"))
+        .collect::<Vec<_>>();
+    if wasm.len() > 1 {
+        sum(wasm, "Wasm total");
+    }
+    sum(stats.iter().collect(), "listed files");
 }
 
 fn web_cargo_features(ctx: &RunContext) -> String {
@@ -283,13 +314,13 @@ fn optimize_web_wasm(
     wasm_path: &Path,
     process_child_ids: &Arc<Mutex<Vec<u64>>>,
     preserve_wasm_names: bool,
-) -> Result<(), eyre::Report> {
+) -> Result<Option<WasmSize>, eyre::Report> {
     let Some(wasm_opt) = find_wasm_opt()? else {
         println!(
             "{} 🗜️  Skipping wasm-opt transfer-size candidate; install Binaryen or set PAX_WASM_OPT=/path/to/wasm-opt to enable it",
             *PAX_BADGE
         );
-        return Ok(());
+        return Ok(None);
     };
 
     let original_bytes = fs::read(wasm_path)?;
@@ -360,7 +391,17 @@ fn optimize_web_wasm(
         );
     }
     fs::remove_file(&optimized_path)?;
-    Ok(())
+    Ok(Some(if keep_optimized {
+        WasmSize {
+            raw_size: optimized_raw_size,
+            gzip_size: optimized_gzip_size,
+        }
+    } else {
+        WasmSize {
+            raw_size: original_raw_size,
+            gzip_size: original_gzip_size,
+        }
+    }))
 }
 
 pub struct WebLogicReloadBuild {
@@ -501,6 +542,7 @@ pub(crate) fn compile_web_cartridge(
 
     crate::validate_release_cargo_feature_boundary(&cartridge_ctx, &["wasm32-unknown-unknown"])?;
 
+    timings.web_wasm.clear();
     let build_mode_name = web_build_mode(ctx);
 
     let interface_path = pax_dir.join(INTERFACE_DIR_NAME).join("web");
@@ -582,13 +624,12 @@ pub(crate) fn compile_web_cartridge(
     expose_selected_web_entrypoint(&interface_path, &layout.web_entrypoint)?;
 
     if is_release {
-        timings.record("wasm-opt", || {
-            optimize_web_wasm(
-                &interface_path.join("pax-cartridge_bg.wasm"),
-                &process_child_ids,
-                is_profiling,
-            )
-        })?;
+        let name = "pax-cartridge_bg.wasm";
+        if let Some(size) = timings.record("wasm-opt", || {
+            optimize_web_wasm(&interface_path.join(name), &process_child_ids, is_profiling)
+        })? {
+            timings.web_wasm.insert(name, size);
+        }
     }
 
     Ok((interface_path, build_mode_name))
@@ -649,8 +690,14 @@ fn materialize_web_build_dir(
     })?;
 
     if let Some(label) = web_bundle_report_label(build_mode_name) {
+        let measured = std::mem::take(&mut timings.web_wasm);
         timings.record("bundle stats", || {
-            print_web_bundle_stats(&build_dest, label)
+            print_web_bundle_stats(
+                &build_dest,
+                label,
+                build_mode_name == "profiling",
+                &measured,
+            )
         });
     }
     Ok(build_dest)
@@ -978,11 +1025,31 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let bytes = &[0; 1024];
         fs::write(dir.path().join("bundle"), bytes).unwrap();
-        let stat = super::collect_bundle_stat(dir.path(), "bundle", "bundle")
-            .unwrap()
-            .unwrap();
-        assert_eq!(stat.raw_size, bytes.len() as u64);
-        assert!(stat.gzip_size > 0 && stat.gzip_size < stat.raw_size);
+        let read = |sample, profile| {
+            super::collect_bundle_stat(dir.path(), "bundle", sample, profile)
+                .unwrap()
+                .unwrap()
+        };
+        let raw = read(None, false);
+        assert_eq!(raw.raw_size, bytes.len() as u64);
+        assert_eq!(raw.gzip_size, None);
+        let sample = super::WasmSize {
+            raw_size: raw.raw_size,
+            gzip_size: 111,
+        };
+        for profile in [true, false] {
+            assert_eq!(read(Some(sample), profile).gzip_size, Some(111));
+        }
+        let mismatch = super::WasmSize {
+            raw_size: 1,
+            ..sample
+        };
+        assert_eq!(read(Some(mismatch), false).gzip_size, None);
+        assert_eq!(
+            read(None, true).gzip_size,
+            Some(super::gzip_size(bytes).unwrap())
+        );
+        assert_eq!(super::format_bytes(1024), "1.0 KiB");
     }
 
     #[cfg(unix)]

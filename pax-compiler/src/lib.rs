@@ -170,6 +170,9 @@ const WEB_INTERFACE_HASH_PRIME: u64 = 0x100000001b3;
 pub(crate) struct BuildTimings {
     total_start: Instant,
     phases: Vec<BuildTimingPhase>,
+    // Same-build measurements from candidate selection. Never carried over
+    // to the next cartridge or read from a previous build directory.
+    web_wasm: std::collections::BTreeMap<&'static str, building::web::WasmSize>,
 }
 
 struct BuildTimingPhase {
@@ -182,6 +185,7 @@ impl BuildTimings {
         Self {
             total_start: Instant::now(),
             phases: Vec::new(),
+            web_wasm: Default::default(),
         }
     }
 

@@ -34,16 +34,19 @@ pax-cli run --bg --path examples/fixtures/deferred-mount --target macos
 [The main template](src/lib.pax) uses `if` to create a fresh `Deferred` for
 each opening. Its width comes from the surrounding stack. Its height comes
 from the chart and measured text. Standard routes prepare automatically
-during navigation.
+during navigation. The [station indicator](src/station_indicator.pax) reads
+the route's `@loader` scope while the previous screen still accepts input.
 
 [The station](src/station.rs) starts an operation at mount and owns its scope.
 [The simulated service](src/lib.rs) runs in the app and intentionally delivers
 replies after clients have gone away. It needs no server. Station data and
 route presentation are independent. The [station template](src/station.pax)
 can show loading and failure states immediately, then mount the readings
-through a second, fixed-size `Deferred`.
+through a second, fixed-size `Deferred`. Its `LoaderBasic` uses a teal background.
+The `120ms` preflight allowance lets nearby rows prepare before reveal when
+there is spare work. A short load may finish in a single frame.
 
-## Check a press across navigation
+## Check navigation and loading
 
 With Chrome installed and `playwright-core` available to Node, set
 `PAX_FIXTURE_URL` to the Web preview URL printed by the CLI. From the
@@ -56,3 +59,8 @@ node --test examples/fixtures/deferred-mount/check.cjs
 The check holds a mouse press or touch on North’s Retry button and navigates
 Back to South. Releasing over South’s Retry must leave it offline. A fresh
 press must load its readings once and preserve Forward navigation to North.
+
+A second check pauses North’s preparation. Edit the old route’s text field
+and reveal the chart while the indicator is showing. Back cancels North,
+preserves the edits and removes its indicator. South then opens with its
+own loading scope.

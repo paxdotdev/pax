@@ -1,5 +1,6 @@
 use pax_manifest::pax_runtime_api::{Color, Duration, PaxValue};
 use pax_manifest::*;
+use quote::ToTokens;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 
@@ -47,7 +48,9 @@ fn manifest() -> PaxManifest {
                 explicit_type_pascal_identifier: Some(token("Nested")),
                 elements: vec![SettingElement::Setting(
                     token("title"),
-                    ValueDefinition::LiteralValue(PaxValue::String("quoted \"text\"\nλ".into())),
+                    ValueDefinition::LiteralValue(PaxValue::String(
+                        "quoted \"text\"\nλ\0\\{{ braces }}".into(),
+                    )),
                 )],
             }),
         ),
@@ -127,7 +130,7 @@ fn manifest() -> PaxManifest {
             deferred_property: Some("deferred".into()),
         }),
     };
-    // The compiled Rust representation must retain duration units used when
+    // The embedded release manifest must retain duration units used when
     // runtime cartridge instantiation derives lifecycle completion thresholds.
     let mut exit = main.timelines[0].clone();
     exit.name = Some(token("exit"));
@@ -144,9 +147,13 @@ fn manifest() -> PaxManifest {
         Duration::Milliseconds(1000.into()),
     ))));
     main.timelines.push(exit);
-    main.settings.as_mut().unwrap().push(
-        SettingsBlockElement::Transition(token("out"), token("exit")),
-    );
+    main.settings
+        .as_mut()
+        .unwrap()
+        .push(SettingsBlockElement::Transition(
+            token("out"),
+            token("exit"),
+        ));
     let mut other = main.clone();
     other.type_id = child.clone();
     other.is_main_component = false;
@@ -180,42 +187,38 @@ fn manifest() -> PaxManifest {
     }
 }
 
-fn check_helpers(expression: &str, expected: usize) {
-    let syn::Expr::Block(block) = syn::parse_str::<syn::Expr>(expression).unwrap() else {
-        panic!("manifest constructors must scope their helpers inside an expression block");
-    };
-    let helpers: Vec<_> = block
-        .block
-        .stmts
-        .iter()
-        .filter_map(|statement| match statement {
-            syn::Stmt::Item(syn::Item::Fn(function)) => Some(function),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(helpers.len(), expected);
-    for helper in helpers {
-        assert!(matches!(helper.vis, syn::Visibility::Inherited));
-        assert!(helper.attrs.iter().any(|attribute| {
-            attribute.path.is_ident("inline")
-                && attribute.parse_args::<syn::Ident>().unwrap() == "never"
-        }));
+// Compile the actual initializer, independent of the renderer and platform adapters.
+fn initializer(manifest: &PaxManifest) -> String {
+    let generated = pax_codegen::cartridge_generation::render_cartridge(manifest, manifest, false);
+    let file = syn::parse_file(&generated).unwrap();
+    for item in file.items {
+        let syn::Item::Mod(module) = item else {
+            continue;
+        };
+        if module.ident != "__pax_generated_cartridge" {
+            continue;
+        }
+        for item in module.content.unwrap().1 {
+            let syn::Item::Fn(function) = item else {
+                continue;
+            };
+            if function.sig.ident == "init_manifest" {
+                return function.block.into_token_stream().to_string();
+            }
+        }
     }
+    panic!("missing manifest initializer");
 }
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let output = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let mut manifest = manifest();
-    let expression = rust_manifest::to_rust_expression(&manifest);
-    check_helpers(
-        &expression,
-        manifest.components.len() + manifest.type_table.len(),
-    );
+    let expression = initializer(&manifest);
     let mut types: Vec<_> = manifest.type_table.drain().collect();
     types.sort_by(|(left, _), (right, _)| right.cmp(left));
     manifest.type_table = types.into_iter().collect();
-    assert_eq!(expression, rust_manifest::to_rust_expression(&manifest));
+    assert_eq!(expression, initializer(&manifest));
     std::fs::write(
         output.join("expected.bin"),
         binary::to_vec(&manifest).unwrap(),
@@ -224,10 +227,9 @@ fn main() {
     manifest.components.clear();
     manifest.type_table.clear();
     manifest.assets_dirs.clear();
-    let empty = rust_manifest::to_rust_expression(&manifest);
-    check_helpers(&empty, 0);
+    let empty = initializer(&manifest);
     std::fs::write(output.join("empty.bin"), binary::to_vec(&manifest).unwrap()).unwrap();
     std::fs::write(output.join("generated.rs"), format!(
-        "fn construct_pair() -> (pax_manifest::PaxManifest, pax_manifest::PaxManifest) {{ ({expression}, {expression}) }}\nfn construct_empty() -> pax_manifest::PaxManifest {{ {empty} }}\n"
+        "fn construct_pair() -> (pax_manifest::PaxManifest, pax_manifest::PaxManifest) {{ ({expression}, {expression}) }}\nfn construct_empty() -> pax_manifest::PaxManifest {empty}\n"
     )).unwrap();
 }

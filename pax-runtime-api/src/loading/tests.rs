@@ -1,33 +1,33 @@
 use super::*;
 
-fn downloading() -> LoadingState {
-    LoadingState {
+fn downloading() -> LoaderState {
+    LoaderState {
         can_cancel: true,
         ..Default::default()
     }
 }
 
 #[test]
-fn download_fraction_is_not_application_readiness() {
-    assert_eq!(LoadingDownload::default().fraction(), None);
+fn download_percent_is_independent_of_readiness() {
+    assert_eq!(LoaderDownload::default().percent(), None);
     assert_eq!(
-        LoadingDownload {
+        LoaderDownload {
             received_bytes: 0,
             total_bytes: Some(0)
         }
-        .fraction(),
+        .percent(),
         None
     );
-    let state = LoadingState {
-        phase: LoadingPhase::Preparing,
-        download: LoadingDownload {
+    let state = LoaderState {
+        stage: LoaderStage::Preparing,
+        download: LoaderDownload {
             received_bytes: 120,
             total_bytes: Some(100),
         },
         ..Default::default()
     };
-    assert_eq!(state.download.fraction(), Some(1.0));
-    assert_eq!(state.phase, LoadingPhase::Preparing);
+    assert_eq!(state.download.percent(), Some(Percent(100.0.into())));
+    assert_eq!(state.stage, LoaderStage::Preparing);
 }
 
 #[test]
@@ -37,14 +37,16 @@ fn observations_are_reactive_and_writes_do_not_change_host_state() {
     let context = controller.context();
     let observation = context.observe();
     assert_eq!(observation.get().unwrap().download.received_bytes, 0);
-    let state = LoadingState {
-        download: LoadingDownload {
+    let state = LoaderState {
+        download: LoaderDownload {
             received_bytes: 42,
             total_bytes: Some(100),
         },
         ..downloading()
     };
     assert!(controller.publish(&attempt, state.clone()));
+    let mut state = state;
+    state.update_progress(None);
     assert_eq!(observation.get(), Some(state.clone()));
     observation.set(None);
     assert_eq!(context.snapshot(), Some(state));
@@ -67,8 +69,8 @@ fn queued_actions_and_attempt_identity_reject_late_completions() {
     assert_eq!(controller.take_request(), Some(LoadingRequest::Cancel));
     assert!(!controller.publish(&attempt, downloading()));
     let retry = controller
-        .begin(LoadingState {
-            phase: LoadingPhase::Cancelled,
+        .begin(LoaderState {
+            stage: LoaderStage::Cancelled,
             can_retry: true,
             ..Default::default()
         })
@@ -98,8 +100,8 @@ fn dropping_owner_invalidates_existing_observations_and_actions() {
 
 #[test]
 fn expression_state_has_structured_optional_download_fields() {
-    let state = LoadingState {
-        download: LoadingDownload {
+    let state = LoaderState {
+        download: LoaderDownload {
             received_bytes: 42,
             total_bytes: Some(100),
         },
@@ -108,7 +110,91 @@ fn expression_state_has_structured_optional_download_fields() {
     let controller = LoadingController::new();
     let attempt = controller.begin(state.clone()).unwrap();
     let variable = controller.context().as_variable();
+    let mut state = state;
+    state.update_progress(None);
     assert_eq!(variable.get_as_pax_value(), state.to_pax_value());
     assert!(controller.publish(&attempt, downloading()));
-    assert_eq!(variable.get_as_pax_value(), downloading().to_pax_value());
+    let mut current = downloading();
+    current.percent = Some(Percent((0.67 * 42.).into()));
+    assert_eq!(variable.get_as_pax_value(), current.to_pax_value());
+}
+
+#[test]
+fn attempts_own_their_clocks_and_progress() {
+    let controller = LoadingController::new();
+    controller.advance(5000);
+    let token = controller.begin(downloading()).unwrap();
+    let ctx = controller.context();
+    let read = || ctx.snapshot().unwrap();
+    assert_eq!(read().percent, None);
+    assert_eq!(read().attempt, 0);
+    controller.advance(5020);
+    assert_eq!(read().stage_elapsed_ms, 20);
+    let prepare = |value: f64| LoaderState {
+        stage: LoaderStage::Preparing,
+        mount: LoaderMount {
+            percent: Some(Percent(value.into())),
+        },
+        ..Default::default()
+    };
+    controller.publish(&token, prepare(60.));
+    assert_eq!(read().stage_elapsed_ms, 0);
+    controller.advance(5028);
+    controller.publish(&token, prepare(5.));
+    assert_eq!(read().mount.percent, Some(Percent(60.0.into())));
+    assert_eq!(read().elapsed_ms, 28);
+    assert_eq!(read().stage_elapsed_ms, 8);
+    controller.publish(&token, prepare(100.));
+    assert!(read().percent.unwrap().0.to_float() < 100.);
+    controller.publish(
+        &token,
+        LoaderState {
+            stage: LoaderStage::Ready,
+            ..Default::default()
+        },
+    );
+    assert_eq!(read().percent, Some(Percent(100.0.into())));
+    assert_eq!(read().mount.percent, read().percent);
+    let next = controller
+        .begin(LoaderState {
+            attempt: 1,
+            ..downloading()
+        })
+        .unwrap();
+    assert!(!controller.publish(&token, prepare(50.)));
+    assert_eq!(read().attempt, 1);
+    assert_eq!(read().elapsed_ms, 0);
+    assert_eq!(read().percent, None);
+    assert!(controller.publish(&next, prepare(5.)));
+    assert_eq!(read().attempt, 1);
+}
+
+#[test]
+fn cancellation_retires_the_token_without_losing_attempt_progress() {
+    let controller = LoadingController::new();
+    let context = controller.context();
+    let token = controller
+        .begin(LoaderState {
+            stage: LoaderStage::Preparing,
+            mount: LoaderMount {
+                percent: Some(Percent(41.0.into())),
+            },
+            ..downloading()
+        })
+        .unwrap();
+    controller.advance(320);
+    let before = context.snapshot().unwrap();
+    assert!(context.cancel());
+    assert_eq!(controller.take_request(), Some(LoadingRequest::Cancel));
+    controller.begin(LoaderState {
+        stage: LoaderStage::Cancelled,
+        can_retry: true,
+        ..Default::default()
+    });
+    assert!(!controller.publish(&token, downloading()));
+    let stopped = context.snapshot().unwrap();
+    assert_eq!(stopped.elapsed_ms, 320);
+    assert_eq!(stopped.stage_elapsed_ms, 0);
+    assert_eq!(stopped.mount, before.mount);
+    assert_eq!(stopped.percent, before.percent);
 }

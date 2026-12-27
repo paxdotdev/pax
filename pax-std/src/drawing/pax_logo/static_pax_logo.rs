@@ -14,6 +14,8 @@ use super::animated_pax_logo_post::settled_post_paths;
 #[custom(Default)]
 #[file("drawing/pax_logo/static_pax_logo.pax")]
 pub struct StaticPaxLogo {
+    /// Allow the logo paths to receive pointer hits. Disable for decorative overlays.
+    pub raycastable: Property<bool>,
     /// The surrounding surface; Dark exchanges the signboard and letter fills.
     pub background_mode: Property<LogoBackgroundMode>,
     /// Signboard/post fill in Light mode, lettering/counters in Dark mode.
@@ -40,6 +42,7 @@ impl Default for StaticPaxLogo {
         let [roll_start, roll_body, roll_end, top_fabric, fabric, backing_fabric] =
             settled_post_paths();
         Self {
+            raycastable: Property::new(true),
             background_mode: Property::new(LogoBackgroundMode::Light),
             fill: Property::new(Paint::Solid(Color::BLACK)),
             letter_fill: Property::new(Paint::Solid(Color::WHITE)),

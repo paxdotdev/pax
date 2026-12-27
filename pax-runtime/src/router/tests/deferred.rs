@@ -261,3 +261,34 @@ fn returning_after_exit_starts_a_new_route_while_old_bindings_retire() {
     assert_eq!(app.hit(), Some(fresh.id));
     assert!(storage.upgrade().is_none());
 }
+
+#[test]
+fn preflight_route_progress_is_owned_by_one_navigation() {
+    use crate::engine::deferred::PreparationState::*;
+    let mut app = Outlet::new();
+    let a = app.destination();
+    app.go(&["team", "b"]);
+    let b = app.destination();
+    let old = app
+        .engine
+        .runtime_context
+        .observe_preparation(&b, 100)
+        .unwrap();
+    app.one_mount();
+    assert!(matches!(old.sample(), Preparing(_)));
+    assert_eq!(app.hit(), Some(a.id));
+    app.go(&["team", "c"]);
+    let c = app.destination();
+    let current = app
+        .engine
+        .runtime_context
+        .observe_preparation(&c, 100)
+        .unwrap();
+    assert_eq!(old.sample(), Cancelled);
+    assert_eq!(current.sample(), Preparing(None));
+    assert_eq!(app.hit(), Some(a.id));
+    app.finish();
+    assert_eq!(app.hit(), Some(c.id));
+    assert_eq!(old.sample(), Cancelled);
+    assert_eq!(current.sample(), Ready);
+}

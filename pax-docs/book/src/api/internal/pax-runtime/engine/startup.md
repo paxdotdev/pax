@@ -34,6 +34,12 @@ Type: `bool`
 ##### `deferred_roots`
 Type: `usize`
 
+##### `mount_percent`
+Type: `Option`<`f64`>
+
+Discovered first-presentation work. Readiness and optional preflight
+are confirmed separately by the host, which owns the final percentage.
+
 ##### `units`
 Type: `usize`
 

@@ -55,11 +55,12 @@ export async function startLoadingApplication(options: LoaderOptions,
     let generation = 0;
     let received = 0;
     let total: number | undefined;
+    let mountPercent: number | undefined;
     let request: ((action: string) => void) | undefined;
     let poll = 0;
     const update = (next: string, error?: string, retry = false, cancel = false) => {
         if (closed) return;
-        loader.chassis?.loading_update(next, received, total, error, retry, cancel);
+        loader.chassis?.loading_update(next, received, total, error, retry, cancel, generation - 1, mountPercent);
         container.dataset.paxLoading = next;
     };
     const pump = () => {
@@ -99,20 +100,26 @@ export async function startLoadingApplication(options: LoaderOptions,
             options.signal?.throwIfAborted();
             attempt = new AbortController();
             const current = ++generation;
+            received = 0;
+            total = undefined;
+            mountPercent = undefined;
             // The module belongs to the shared Wasm runtime. A cancelled view
             // releases its interest; another live application may still need it.
             const release = earlyRelease ?? (split.acquire ? split.acquire() : () => adapter.cancel());
             earlyRelease = undefined;
             attempt.signal.addEventListener('abort', release, {once: true});
+            // Observers synchronously replay the shared module's latest transfer.
+            // Reset this view first, and never seed a retry with a failed transfer.
+            update('downloading', undefined, false, true);
             const unobserve = adapter.observe((state: any) => {
-                if (current !== generation || attempt?.signal.aborted) return;
+                if (current !== generation || attempt?.signal.aborted
+                    || state.phase === 'cancelled' || state.phase === 'error') return;
                 received = state.received ?? received;
                 total = state.total ?? total;
                 if (state.phase === 'downloading') update('downloading', undefined, false, true);
                 else if (state.phase === 'ready' || state.phase === 'compiled' || state.phase === 'installing') update('preparing');
             });
             try {
-                update('downloading', undefined, false, true);
                 await new Promise<void>((resolve, reject) => {
                     const signal = attempt!.signal;
                     const stop = () => reject(signal.reason);
@@ -123,7 +130,13 @@ export async function startLoadingApplication(options: LoaderOptions,
                 attempt.signal.throwIfAborted();
                 update('preparing', undefined, false, true);
                 main = await createHost().initApplication({...options, glue, element: mainSlot,
-                    holdPresentation: true, yieldMount: true, signal: attempt.signal});
+                    holdPresentation: true, yieldMount: true, signal: attempt.signal,
+                    onMountProgress(percent) {
+                        if (current !== generation || attempt?.signal.aborted || closed
+                            || container.dataset.paxLoading !== 'preparing' || percent <= (mountPercent ?? -1)) return;
+                        mountPercent = percent;
+                        update('preparing', undefined, false, true);
+                    }});
                 // First-viewport readiness can precede full mounting. A later
                 // failure must interrupt reveal/exit waits just like cancellation.
                 mountFailure = main.mounted.then(() => new Promise<never>(() => {}));
@@ -135,17 +148,25 @@ export async function startLoadingApplication(options: LoaderOptions,
                 const beforeExit = options.loaderExit === 'first_viewport' ? options.loaderPrepBeforeExitMs ?? 0 : 0;
                 while (!main.reveal(beforeExit > 0)) await waitFrame(attempt.signal);
                 if (options.loaderExit !== 'first_viewport') await abortable(main.mounted, attempt.signal);
-                update('ready');
+                if (beforeExit > 0) {
+                    mountPercent = 90;
+                    update('preparing', undefined, false, true);
+                } else {
+                    update('ready');
+                }
                 await waitFrame(attempt.signal);
                 if (beforeExit > 0) {
                     const deadline = performance.now() + beforeExit;
                     try {
                         while (!document.hidden && performance.now() < deadline && main.prepareLoaderExit(deadline)) {
+                            mountPercent = 90 + 9 * Math.min(1, 1 - (deadline - performance.now()) / beforeExit);
+                            update('preparing', undefined, false, true);
                             await waitFrame(attempt.signal, deadline);
                         }
                     } finally {
                         main.prepareLoaderExit(0);
                     }
+                    update('ready');
                     main.releasePresentationClock();
                 }
                 update('revealing');

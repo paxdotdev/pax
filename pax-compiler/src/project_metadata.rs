@@ -819,7 +819,7 @@ fn set_default_loader_preview(html: &str, enabled: bool) -> Result<String, eyre:
     }
     if enabled {
         if let Some(start) = html.find(MOUNT) {
-            // Match DefaultLoadingScreen's 200×160 group and StaticPaxLogo's
+            // Match LoaderPax's 200×160 group and StaticPaxLogo's
             // dark banner/post paint order. Keep the fractional SVG origin
             // and clip the 15% fill at 27.6px for high-DPI handoff.
             let preview = include_str!("../files/default-loader.html");

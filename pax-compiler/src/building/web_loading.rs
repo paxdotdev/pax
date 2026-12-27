@@ -151,7 +151,11 @@ pub(super) fn compile(
         let path = output.join(name);
         strip_link_metadata(&path)?;
         if ctx.is_release {
-            optimize_web_wasm(&path, children, ctx.profile_wasm_size)?;
+            if let Some(size) = timings.record("wasm-opt", || {
+                optimize_web_wasm(&path, children, ctx.profile_wasm_size)
+            })? {
+                timings.web_wasm.insert(name, size);
+            }
         }
     }
     install_adapter(output)?;

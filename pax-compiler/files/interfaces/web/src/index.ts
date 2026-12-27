@@ -111,6 +111,7 @@ export interface ApplicationSurface extends MountedApp {
 }
 export type ApplicationOptions = WebInitOptions & {
     glue: Glue; loader?: boolean; holdPresentation?: boolean;
+    onMountProgress?(percent: number): void;
 };
 const hosts = new Set<ReturnType<typeof createApplicationHost>>();
 type CartridgeLoad = {promise: Promise<Glue>; controller: AbortController; users: number; settled: boolean};
@@ -645,6 +646,7 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
         () => chassis.prepare_startup_presentation(),
         budget => {
             const [messages, report] = withProfileMeasure("startupService", () => chassis.service_startup(budget));
+            if (report.mount_percent != null) liveSession?.options.onMountProgress?.(report.mount_percent);
             if (perfTraceEnabled) {
                 nativePool.recordSurfaceFramePhase(`startup.${report.longest_unit}`, report.longest_unit_ms);
             }

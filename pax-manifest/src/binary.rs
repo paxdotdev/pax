@@ -280,6 +280,32 @@ pub fn to_vec(manifest: &PaxManifest) -> Result<Vec<u8>> {
     encode_with_header(MAGIC, VERSION, &wire_manifest)
 }
 
+/// Encode the runtime manifest after template lowering. The compiler keeps
+/// the original manifest for document extraction and source editing.
+#[cfg(any(feature = "compiler", test))]
+pub fn to_release_vec(manifest: &PaxManifest) -> Result<Vec<u8>> {
+    let mut wire = BinaryPaxManifest::from(manifest);
+    for (_, component) in &mut wire.components {
+        component.default_source = None;
+        if let Some(template) = &mut component.template {
+            for (_, node) in &mut template.nodes {
+                node.body_property = None;
+                if let Some(flow) = &mut node.control_flow_settings {
+                    for route in &mut flow.route_branches {
+                        route.metadata = None;
+                    }
+                }
+            }
+        }
+    }
+    for (_, ty) in &mut wire.type_table {
+        for property in &mut ty.property_definitions {
+            property.flags.is_content = false;
+        }
+    }
+    encode_with_header(MAGIC, VERSION, &wire)
+}
+
 pub fn from_slice(bytes: &[u8]) -> Result<PaxManifest> {
     let wire_manifest: BinaryPaxManifest = decode_with_header(bytes, MAGIC, VERSION)?;
     Ok(wire_manifest.into_manifest())
@@ -1109,7 +1135,7 @@ mod tests {
     use pax_runtime_api::{Color, Numeric, PaxValue, Size};
 
     #[test]
-    fn frosted_material_survives_manifest_program_ir_and_rust_baking() {
+    fn frosted_material_survives_manifest_program_ir_and_release_baking() {
         use pax_runtime_api::{CoercionRules, Material, ToPaxValue};
         let type_id = TypeId::build_singleton("pax_std::drawing::path::Path", Some("Path"));
         let mut template = ComponentTemplate::new(type_id.clone(), None);
@@ -1146,7 +1172,9 @@ mod tests {
                 },
             )]),
         };
-        let decoded = from_slice(&to_vec(&manifest).unwrap()).unwrap();
+        let bytes = to_release_vec(&manifest).unwrap();
+        assert_eq!(bytes, to_vec(&manifest).unwrap());
+        let decoded = from_slice(&bytes).unwrap();
         let ir = crate::program_ir::ProgramIR::from_manifest(&decoded);
         let ir =
             crate::program_ir::binary::from_slice(&crate::program_ir::binary::to_vec(&ir).unwrap())
@@ -1162,15 +1190,10 @@ mod tests {
             Material::try_coerce(value.clone()).unwrap(),
             Material::frosted(0.8)
         );
-        #[cfg(feature = "compiler")]
-        {
-            let rust = crate::rust_manifest::to_rust_expression(&decoded);
-            assert!(rust.contains("Material") && rust.contains("frosted"));
-        }
     }
 
     #[test]
-    fn strip_light_shape_survives_manifest_program_ir_and_rust_baking() {
+    fn strip_light_shape_survives_manifest_program_ir_and_release_baking() {
         use pax_runtime_api::{CoercionRules, LightShape, ToPaxValue};
         let type_id = TypeId::build_singleton(
             "pax_std::drawing::lighting::LightSource",
@@ -1210,7 +1233,9 @@ mod tests {
                 },
             )]),
         };
-        let decoded = from_slice(&to_vec(&manifest).unwrap()).unwrap();
+        let bytes = to_release_vec(&manifest).unwrap();
+        assert_eq!(bytes, to_vec(&manifest).unwrap());
+        let decoded = from_slice(&bytes).unwrap();
         let ir = crate::program_ir::ProgramIR::from_manifest(&decoded);
         let ir =
             crate::program_ir::binary::from_slice(&crate::program_ir::binary::to_vec(&ir).unwrap())
@@ -1226,13 +1251,9 @@ mod tests {
             LightShape::try_coerce(value.clone()).unwrap(),
             LightShape::Strip
         );
-        #[cfg(feature = "compiler")]
-        {
-            let rust = crate::rust_manifest::to_rust_expression(&decoded);
-            assert!(rust.contains("LightShape") && rust.contains("Strip"));
-        }
     }
 
+    #[cfg(feature = "parsing")]
     #[test]
     fn strip_light_primitive_descriptor_survives_baking_without_a_wrapper() {
         let type_id =
@@ -1251,7 +1272,9 @@ mod tests {
             type_table: TypeTable::default(),
             assets_dirs: vec![],
         };
-        let decoded = from_slice(&to_vec(&manifest).unwrap()).unwrap();
+        let bytes = to_release_vec(&manifest).unwrap();
+        assert_eq!(bytes, to_vec(&manifest).unwrap());
+        let decoded = from_slice(&bytes).unwrap();
         let definition = &decoded.components[&type_id];
         assert!(definition.is_primitive);
         assert!(definition.template.is_none());
@@ -1265,12 +1288,97 @@ mod tests {
                 .unwrap();
         assert!(ir.components[&type_id].is_primitive);
         assert!(ir.components[&type_id].template.is_none());
-        #[cfg(feature = "compiler")]
-        {
-            let rust = crate::rust_manifest::to_rust_expression(&decoded);
-            assert!(rust.contains(instance_path));
-            assert!(rust.contains("is_primitive: true"));
-        }
+    }
+
+    #[test]
+    fn release_filters_source_fields_without_changing_compiler_input() {
+        let ty = TypeId::build_singleton("crate::Page", Some("Page"));
+        let mut template = ComponentTemplate::new(ty.clone(), None);
+        let id = template
+            .add(TemplateNodeDefinition {
+                type_id: ty.clone(),
+                body_property: Some("title".into()),
+                control_flow_settings: Some(crate::ControlFlowSettingsDefinition {
+                    route_branches: vec![crate::ControlFlowRouteBranchDefinition {
+                        path: Some("/article".into()),
+                        deferred: true,
+                        metadata: Some(crate::RouteMetadataDefinition {
+                            title: "Only for the generated HTML".into(),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+            .template_node_id;
+        let mut property = PropertyDefinition::primitive_with_name("String", "title");
+        property.flags.is_content = true;
+        let component = ComponentDefinition {
+            has_root_initializer: true,
+            default_source: Some(crate::defaults::DefaultSource {
+                path: "src/page.pax".into(),
+                owner: crate::defaults::DefaultOwner::Template,
+                fields: Default::default(),
+                tags: Default::default(),
+            }),
+            defaults: vec![crate::defaults::PropertyDefault {
+                name: "title".into(),
+                value: ValueDefinition::LiteralValue(PaxValue::String("Title".into())),
+            }],
+            document: Some(crate::document::DocumentKind::Text),
+            type_id: ty.clone(),
+            is_main_component: true,
+            is_primitive: false,
+            is_struct_only_component: false,
+            module_path: "crate".into(),
+            primitive_instance_import_path: None,
+            template: Some(template),
+            settings: None,
+            timelines: vec![],
+            route_branch: None,
+            camera: None,
+        };
+        let manifest = PaxManifest {
+            main_component_type_id: ty.clone(),
+            engine_import_path: "kit::pax_engine".into(),
+            components: BTreeMap::from([(ty.clone(), component)]),
+            type_table: HashMap::from([(
+                ty.clone(),
+                TypeDefinition {
+                    type_id: ty.clone(),
+                    property_definitions: vec![property],
+                    ..Default::default()
+                },
+            )]),
+            assets_dirs: vec![],
+        };
+        let rich = to_vec(&manifest).unwrap();
+        let bytes = to_release_vec(&manifest).unwrap();
+        assert_eq!(rich, to_vec(&manifest).unwrap());
+        assert!(manifest.components[&ty].document.is_some());
+        assert_ne!(bytes, rich);
+        let runtime = from_slice(&bytes).unwrap();
+        assert_eq!(to_vec(&runtime).unwrap(), bytes);
+        let component = &runtime.components[&ty];
+        assert!(component.document.is_none() && component.default_source.is_none());
+        assert!(component.has_root_initializer);
+        assert_eq!(component.defaults[0].name, "title");
+        assert!(
+            !runtime.type_table[&ty].property_definitions[0]
+                .flags
+                .is_content
+        );
+        let node = component.template.as_ref().unwrap().get_node(&id).unwrap();
+        assert!(node.body_property.is_none());
+        let route = &node.control_flow_settings.as_ref().unwrap().route_branches[0];
+        assert!(route.metadata.is_none() && route.deferred);
+        assert_eq!(route.path.as_deref(), Some("/article"));
+        assert!(from_slice(&bytes[..bytes.len() - 1]).is_err());
+        let mut wrong_version = bytes;
+        wrong_version[MAGIC.len()] = VERSION + 1;
+        assert!(from_slice(&wrong_version).is_err());
     }
 
     #[test]

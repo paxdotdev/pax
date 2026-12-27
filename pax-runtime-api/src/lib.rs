@@ -9,7 +9,9 @@ pub use async_runtime::{
     TaskOutcome, TaskStatus, TrySendError, UiSender, UiSubscription,
 };
 pub mod loading;
-pub use loading::{LoadingContext, LoadingDownload, LoadingPhase, LoadingState};
+pub use loading::{
+    LoaderContext, LoaderDownload, LoaderKind, LoaderMount, LoaderStage, LoaderState,
+};
 
 pub mod application_shutdown;
 pub use application_shutdown::{ShutdownComplete, ShutdownTicket};

@@ -1,7 +1,7 @@
 //! Host-owned presentation and loading state, independent of application lifetime.
 use crate::PaxChassisWeb;
 use pax_runtime::api::loading::{LoadingAttempt, LoadingController, LoadingRequest};
-use pax_runtime::api::{LoadingDownload, LoadingPhase, LoadingState};
+use pax_runtime::api::{LoaderDownload, LoaderMount, LoaderStage, LoaderState, Percent};
 use std::cell::Cell;
 use wasm_bindgen::prelude::*;
 
@@ -30,11 +30,13 @@ impl PresentationClock {
 
 pub(crate) struct LoadingOwner {
     pub controller: LoadingController,
-    attempt: Option<LoadingAttempt>,
+    attempt: Option<(u32, LoadingAttempt)>,
 }
 impl LoadingOwner {
     pub fn new(controller: LoadingController) -> Self {
-        let attempt = controller.begin(LoadingState::default());
+        let attempt = controller
+            .begin(LoaderState::default())
+            .map(|token| (0, token));
         Self {
             controller,
             attempt,
@@ -86,22 +88,24 @@ impl PaxChassisWeb {
     /// Update the read-only context of this loading application only.
     pub fn loading_update(
         &mut self,
-        phase: &str,
+        stage: &str,
         received: f64,
         total: Option<f64>,
         error: Option<String>,
         retry: bool,
         cancel: bool,
+        attempt: u32,
+        mount_percent: Option<f64>,
     ) -> Result<(), JsValue> {
-        let phase = match phase {
-            "downloading" => LoadingPhase::Downloading,
-            "preparing" => LoadingPhase::Preparing,
-            "ready" => LoadingPhase::Ready,
-            "revealing" => LoadingPhase::Revealing,
-            "active" => LoadingPhase::Active,
-            "failed" => LoadingPhase::Failed,
-            "cancelled" => LoadingPhase::Cancelled,
-            _ => return Err(JsValue::from_str("unknown loading phase")),
+        let stage = match stage {
+            "downloading" => LoaderStage::Downloading,
+            "preparing" => LoaderStage::Preparing,
+            "ready" => LoaderStage::Ready,
+            "revealing" => LoaderStage::Revealing,
+            "active" => LoaderStage::Active,
+            "failed" => LoaderStage::Failed,
+            "cancelled" => LoaderStage::Cancelled,
+            _ => return Err(JsValue::from_str("unknown loading stage")),
         };
         if !received.is_finite()
             || received < 0.0
@@ -114,21 +118,32 @@ impl PaxChassisWeb {
             .as_mut()
             .ok_or_else(|| JsValue::from_str("not a loading application"))?;
         let _graph = self.engine.borrow().runtime_context.property_graph.enter();
-        let state = LoadingState {
-            phase,
-            download: LoadingDownload {
+        owner
+            .controller
+            .advance(self.presentation_clock.now() as u64);
+        let state = LoaderState {
+            stage,
+            attempt: u64::from(attempt),
+            mount: LoaderMount {
+                percent: mount_percent.map(|v| Percent(v.into())),
+            },
+            download: LoaderDownload {
                 received_bytes: received as u64,
                 total_bytes: total.map(|v| v as u64),
             },
             error,
             can_retry: retry,
             can_cancel: cancel,
+            ..Default::default()
         };
-        if owner.attempt.is_none() {
-            owner.attempt = owner.controller.begin(state.clone());
-        }
-        if let Some(attempt) = &owner.attempt {
-            owner.controller.publish(attempt, state);
+        // A replacement loader after a failed handoff can first see an
+        // attempt above zero. Keep the host number independent of its token.
+        match &owner.attempt {
+            Some((number, token)) if *number == attempt => {
+                owner.controller.publish(token, state);
+            }
+            Some((number, _)) if *number > attempt => {}
+            _ => owner.attempt = owner.controller.begin(state).map(|token| (attempt, token)),
         }
         Ok(())
     }
@@ -136,6 +151,10 @@ impl PaxChassisWeb {
     /// Drain after returning from the user's event handler, never reentrantly.
     pub fn take_loading_request(&mut self) -> Option<String> {
         let owner = self.loading.as_mut()?;
+        let _graph = self.engine.borrow().runtime_context.property_graph.enter();
+        owner
+            .controller
+            .advance(self.presentation_clock.now() as u64);
         let request = owner.controller.take_request()?;
         owner.attempt = None;
         Some(

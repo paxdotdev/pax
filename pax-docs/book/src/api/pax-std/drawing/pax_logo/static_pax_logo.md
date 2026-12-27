@@ -10,6 +10,11 @@ This component has no playback or click behavior. It uses the same palette
 and 920.72 × 463.95 coordinate system as [`AnimatedPaxLogo`].
 
 #### Properties
+##### `raycastable`
+Type: `Property`<`bool`>
+
+Allow the logo paths to receive pointer hits. Disable for decorative overlays.
+
 ##### `background_mode`
 Type: `Property`<[`LogoBackgroundMode`](../../../../api/pax-std/drawing/pax_logo/animated_pax_logo.md#logobackgroundmode)>
 

@@ -8,7 +8,7 @@ pub struct BootScreen {}
 
 impl BootScreen {
     pub fn cancel(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
-        if let Some(loading) = ctx.loading() {
+        if let Some(loading) = ctx.loader() {
             loading.cancel();
         }
     }

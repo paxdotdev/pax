@@ -48,6 +48,9 @@
                     </Scroller>
                 </Route>
                 <Route path="/station/:id/*">
+                    <Loader>
+                        <StationIndicator station={route.params.id} width=100% height=100%/>
+                    </Loader>
                     <Station name={route.params.id} width=100% height=100%/>
                 </Route>
                 <Route path="/now" deferred=false>

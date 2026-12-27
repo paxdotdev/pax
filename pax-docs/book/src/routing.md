@@ -411,6 +411,27 @@ Set the literal `deferred=false` on a branch that should mount synchronously
 on navigation. Both settings leave unselected routes unmounted. Initial
 visits, including deep links, use the normal startup process.
 
+For an optional indicator during a live navigation, add a direct
+[`Loader` child](components-composition.md#loading-a-panel-or-route).
+The loader inherits the incoming route parameters. It sits above the
+previous screen without entering either screen's layout. Leave it out
+to prepare silently.
+
+```pax
+<Route path="/station/:id" preflight=120ms>
+    <Loader>
+        <StationIndicator station={route.params.id}/>
+    </Loader>
+    <Station name={route.params.id}/>
+</Route>
+```
+
+`StationIndicator` can read `@loader.percent` in its own template. The
+optional [preflight allowance](components-composition.md#preparing-a-subtree-with-deferred)
+defaults to zero and works with or without a loader. Synchronous routes and
+initial visits skip the route indicator and preflight. Configure
+[Web startup](components-composition.md#loading-the-web-application) separately.
+
 When upgrading an existing app, check any code that expects the new screen
 to mount as soon as the router selects it. Set `deferred=false` on that
 route to keep synchronous selection. For a deferred route, put setup in

@@ -14,7 +14,7 @@ const REACTIVE: &str = "@gradient { mesh: { rows: [
 ] } }";
 
 #[test]
-fn mesh_rows_survive_rich_binary_program_ir_and_rust_baking() {
+fn mesh_rows_survive_rich_binary_program_ir_and_release_baking() {
     let id = TypeId::build_singleton("crate::Example", Some("Example"));
     let mut template = ComponentTemplate::new(id.clone(), None);
     let mut node = TemplateNodeDefinition::default();
@@ -62,9 +62,11 @@ fn mesh_rows_survive_rich_binary_program_ir_and_rust_baking() {
         program_ir::binary::to_vec(&program_ir::binary::from_slice(&baked).unwrap()).unwrap(),
         baked
     );
-    let rust = rust_manifest::to_rust_expression(&manifest);
-    assert!(rust.contains("GradientShapeDefinition::Mesh"));
-    assert!(rust.contains("accent"));
+    let bytes = binary::to_release_vec(&manifest).unwrap();
+    assert_eq!(
+        serde_json::to_value(binary::from_slice(&bytes).unwrap()).unwrap(),
+        rich
+    );
     let ValueDefinition::Gradient(value) = gradient(REACTIVE) else {
         panic!("mesh gradient")
     };

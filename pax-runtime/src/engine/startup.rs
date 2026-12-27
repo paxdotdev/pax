@@ -96,6 +96,7 @@ pub(crate) struct Startup {
     pub(super) live_mounts: Option<Mounts>,
     pub(super) share_viewport_demand: bool,
     enqueue_order: u32,
+    accepted_mounts: usize,
     resume_mode: u8,
     measure_selection: bool,
     admission_view: Option<crate::viewport_proximity::AdmissionView>,
@@ -233,6 +234,9 @@ pub struct StartupReport {
     pub pending: bool,
     pub ready_to_present: bool,
     pub deferred_roots: usize,
+    /// Discovered first-presentation work. Readiness and optional preflight
+    /// are confirmed separately by the host, which owns the final percentage.
+    pub mount_percent: Option<f64>,
     pub units: usize,
     /// Mount continuations attempted, including deferred or discarded stale entries.
     pub mounted: usize,
@@ -593,6 +597,7 @@ impl RuntimeContext {
             {
                 let mut state = self.startup.borrow_mut();
                 state.queued.remove(&pending.key);
+                state.accepted_mounts += 1;
                 if state.background {
                     state.background_parents.insert(startup_key(&child));
                     state.awaiting_background_settlement = true;
@@ -1410,7 +1415,21 @@ impl PaxEngine {
         }
         report.pending = self.startup_pending();
         report.ready_to_present = ctx.startup.borrow().ready;
-        report.deferred_roots = ctx.startup.borrow().deferred.len();
+        {
+            let state = ctx.startup.borrow();
+            report.deferred_roots = state.deferred.len();
+            // Use the queue's existing identity index. No walk of the tree or
+            // offscreen frontier, even when a repeat adds a large batch.
+            let done = state.accepted_mounts;
+            let remaining = state.queued.len().saturating_sub(report.deferred_roots);
+            report.mount_percent = if state.ready || !state.active {
+                Some(89.)
+            } else if done > 0 {
+                Some(84. * done as f64 / (done + remaining) as f64)
+            } else {
+                None
+            };
+        }
         report.elapsed_ms = now_ms() - start;
         if let Some(profile) = &mut profile {
             profile.services += 1;

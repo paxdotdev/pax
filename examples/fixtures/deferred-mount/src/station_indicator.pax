@@ -1,0 +1,17 @@
+<Group y=100% width=100% height=40px>
+    <Text x=12px width={100% - 24px} height=36px selectable=false _raycastable=false
+        style={font: {family: "Arial", weight: 700}, font_size: 14px, fill: WHITE, align_vertical: TextAlignVertical::Center}>
+        {(@loader.stage == "preparing" ? "Opening " : "Ready · ") + self.station}
+    </Text>
+    <Rectangle y=100% width={@loader.percent ?? 0%} height=4px fill={rgb(255,155,86)} _raycastable=false/>
+    <Rectangle width=100% height=100% fill={rgb(16,76,81)} corner_radius=6 _raycastable=false/>
+</Group>
+
+@settings {
+    @out: fade
+}
+
+@timeline fade {
+    duration: 160ms,
+    self { opacity: { 0%: 1, InOutQuad, 100%: 0 } }
+}

@@ -552,7 +552,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     {
         None | Some(serde_json::Value::Bool(false)) => None,
         Some(serde_json::Value::Bool(true)) => {
-            Some("pax_std::loading_screen::DefaultLoadingScreen".to_string())
+            Some("pax_std::loading_screen::LoaderPax".to_string())
         }
         Some(serde_json::Value::String(path)) if !path.trim().is_empty() => Some(path.clone()),
         _ => {
@@ -580,11 +580,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         for component in manifest.components.values_mut() {
             component.is_main_component = component.type_id == manifest.main_component_type_id;
         }
-        let snippet = pax_codegen::generate(
-            &manifest,
-            crate::designtime_enabled(),
-            !crate::designtime_enabled(),
-        );
+        let snippet = pax_codegen::generate(&manifest, crate::designtime_enabled());
         loader_manifest = Some(manifest);
         snippet
     } else {
@@ -749,7 +745,7 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         pax_codegen::project_layout::NativeExports::new(&package.id.repr, &library.name);
     let program_id_export = &native_exports.program_id;
     let designtime = crate::designtime_enabled();
-    let mut generated = pax_codegen::generate(&manifest, designtime, !designtime);
+    let mut generated = pax_codegen::generate(&manifest, designtime);
     let mut hasher = Sha256::new();
     if native_desktop {
         let ty = format!("{engine}::pax_chassis_common::desktop::BundledFontFace");

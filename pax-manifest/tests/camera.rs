@@ -10,7 +10,7 @@ fn parse(source: &str) -> Option<LiteralBlockDefinition> {
 }
 
 #[test]
-fn camera_survives_source_rich_binary_program_ir_and_rust_baking() {
+fn camera_survives_source_rich_binary_program_ir_and_release_baking() {
     let source = "@camera { // retained in source only\n position: {[50% + (pan)px, 50%, 40px]} rotate_y: {angle} zoom: @timeline { 0: 1, 60: 2 } projection: CameraMode::Perspective vertical_fov: {fov} near: 1px far: 10000px }";
     let camera = parse(source).unwrap();
     let id = TypeId::build_singleton("Example", Some("crate::Example"));
@@ -56,10 +56,11 @@ fn camera_survives_source_rich_binary_program_ir_and_rust_baking() {
         program_ir::binary::to_vec(&program_ir::binary::from_slice(&baked).unwrap()).unwrap(),
         baked
     );
-    let rust = rust_manifest::to_rust_expression(&manifest);
-    assert!(rust.contains("camera: Some("));
-    assert!(rust.contains("pan"));
-    assert!(rust.contains("TimelineTrackDefinition"));
+    let bytes = binary::to_release_vec(&manifest).unwrap();
+    assert_eq!(
+        serde_json::to_value(binary::from_slice(&bytes).unwrap()).unwrap(),
+        rich
+    );
     let serialized = code_serialization::press_code_serialization_template(component).unwrap();
     let reparsed = parse(&serialized).unwrap();
     assert_eq!(reparsed.elements.len(), 8);

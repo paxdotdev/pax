@@ -145,6 +145,29 @@ pub fn validate_content_receiver(
     Ok(receiver)
 }
 
+fn validate_loader_slot(ctx: &TemplateNodeParseContext, location: &TreeLocation, tag: &TypeId) {
+    if !tag.is_loader_slot() {
+        return;
+    }
+    let parent = match location {
+        TreeLocation::Parent(id) if ctx.template.get_node(id).is_some_and(|node| node.type_id.accepts_loader_slot()) => id,
+        _ => panic!("<Loader> must be a direct child of <Deferred> or <Route>. Put conditions and custom components inside <Loader>."),
+    };
+    if ctx
+        .template
+        .get_children(parent)
+        .into_iter()
+        .flatten()
+        .any(|id| {
+            ctx.template
+                .get_node(&id)
+                .is_some_and(|node| node.type_id.is_loader_slot())
+        })
+    {
+        panic!("Only one <Loader> is allowed on a <Deferred> or <Route>. Combine its children inside one <Loader>.");
+    }
+}
+
 fn recurse_visit_tag_pairs_for_template(
     ctx: &mut TemplateNodeParseContext,
     any_tag_pair: Pair<Rule>,
@@ -182,6 +205,7 @@ fn recurse_visit_tag_pairs_for_template(
                 control_flow_settings: None,
             };
 
+            validate_loader_slot(ctx, &location, &template_node.type_id);
             let inner_nodes = matched_tag.clone().into_inner().nth(1).unwrap();
             if let Some(body) = inner_nodes
                 .clone()
@@ -235,6 +259,7 @@ fn recurse_visit_tag_pairs_for_template(
             } else {
                 TypeId::build_blank_component(pascal_identifier)
             };
+            validate_loader_slot(ctx, &location, &type_id);
             let settings = parse_inline_attribute_from_final_pairs_of_tag(tag_pairs);
             let (settings, selector_info) =
                 split_selector_bindings_from_inline_settings(source_location, settings);

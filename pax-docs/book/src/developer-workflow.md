@@ -698,7 +698,11 @@ include `-Ctarget-feature=+simd128` to retain that acceleration. Explicit
 
 Debug and `--optimized-dev` builds skip bundle-size reporting. Use `--release`
 for shipping measurements, or `--profiling` for an optimized Wasm build with
-names retained for size analysis. The gzip estimates do not change served files.
+names retained for size analysis. The report lists emitted bytes for the
+bootstrap, application module when split, and generated JavaScript. A release
+reuses gzip estimates from Wasm optimization. A blank estimate means no
+measurement was available. Profiling also estimates gzip for the remaining
+files. The report excludes media and leaves served files unchanged.
 For Web releases, use [`--precompress` and `pax-cli web verify`](targets-build-deploy.md#precompress-and-verify-webassembly)
 to prepare compressed Wasm and check the bytes a host serves.
 

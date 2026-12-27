@@ -1,37 +1,10 @@
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
-use std::time::{SystemTime, UNIX_EPOCH};
-
-struct FixtureDir(PathBuf);
-
-impl FixtureDir {
-    fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "pax-macro-release-feature-boundary-{}-{nonce}",
-            std::process::id()
-        ));
-        fs::create_dir_all(path.join("src")).unwrap();
-        Self(path)
-    }
-
-    fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for FixtureDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn assert_release_feature_rejected(source: &str) {
-    let fixture = FixtureDir::new();
+    let fixture = tempfile::tempdir().unwrap();
+    fs::create_dir(fixture.path().join("src")).unwrap();
     let macro_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let workspace_dir = macro_dir.parent().unwrap();
     fs::write(

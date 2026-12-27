@@ -399,7 +399,13 @@ impl ReusableInstanceNodeArgs {
     pub fn new(base: &BaseInstance) -> Self {
         ReusableInstanceNodeArgs {
             handler_registry: base.handler_registry.clone(),
-            children: base.instance_children.clone(),
+            children: {
+                let mut children = base.instance_children.clone();
+                if let Some(loader) = &base.loader {
+                    children.get_mut().push(loader.clone());
+                }
+                children
+            },
             template_node_identifier: base.template_node_identifier.clone(),
             template_node_type_id: base.template_node_type_id.clone(),
             template_node_selector_info: base.template_node_selector_info.clone(),
@@ -1112,6 +1118,8 @@ pub struct BaseInstance {
     pub(crate) scope_import_reach: ImportReach,
     pub(crate) projected_import_reach: ImportReach,
     instance_children: InstanceNodePtrList,
+    // Structural child, excluded from content, slot counts and autosize.
+    pub(crate) loader: Option<InstanceNodePtr>,
     // Only the built-in, unindexed projection site can disappear at an empty call site.
     pub(crate) is_remainder_slot: bool,
     flags: InstanceFlags,
@@ -1254,7 +1262,26 @@ impl BaseInstance {
     }
 
     /// Build shared instance state from compiler-generated instantiation args.
-    pub fn new(args: InstantiationArgs, flags: InstanceFlags) -> Self {
+    pub fn new(mut args: InstantiationArgs, flags: InstanceFlags) -> Self {
+        // Extract once at the call site, before either the primitive or
+        // component projection sees the list. Preserve ordinary template IR
+        // so a release cartridge and a reloaded template use the same path.
+        let loader = args
+            .template_node_type_id
+            .as_ref()
+            .filter(|ty| ty.accepts_loader_slot())
+            .and_then(|_| args.children.as_mut())
+            .and_then(|children| {
+                let children = children.get_mut();
+                let index = children.iter().position(|child| {
+                    child
+                        .base()
+                        .template_node_type_id
+                        .as_ref()
+                        .is_some_and(TypeId::is_loader_slot)
+                })?;
+                Some(children.remove(index))
+            });
         let is_import_settings = is_import_settings_type_id(args.template_node_type_id.as_ref());
         let import_reach = if is_import_settings {
             ImportReach::Possible
@@ -1282,6 +1309,7 @@ impl BaseInstance {
                 .as_ref()
                 .map_or(ImportReach::Empty, ImportReach::children),
             instance_children: args.children.unwrap_or_default(),
+            loader,
             is_remainder_slot: false,
             flags,
             template_node_identifier: args.template_node_identifier,

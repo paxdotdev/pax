@@ -147,7 +147,13 @@ mod tests {
         )
         .unwrap();
         assert_eq!(baked.assets_dirs, roots);
-        assert!(pax_manifest::rust_manifest::to_rust_expression(&rich).contains("native-assets"));
+        let release = pax_manifest::binary::to_release_vec(&manifest).unwrap();
+        assert_eq!(
+            pax_manifest::binary::from_slice(&release)
+                .unwrap()
+                .assets_dirs,
+            roots
+        );
 
         let application = tempfile::tempdir().unwrap();
         std::fs::write(application.path().join("font.ttf"), b"conflict").unwrap();

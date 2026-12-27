@@ -325,6 +325,11 @@ export class NativeElementPool {
 
     dispose() {
         this.pendingFocus?.clear();
+        // Clearing an application can fire change on the focused field
+        // synchronously, just as deleting an individual textbox can.
+        for (const leaf of this.nodesLookup.values()) {
+            textboxEdits.get(leaf.firstChild as TextboxElement)?.listeners.abort();
+        }
         // The host frees the chassis even if a DOM disposer throws. Revoke
         // measurements and asynchronous callbacks before detaching any nodes.
         this.chassis = undefined;

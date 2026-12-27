@@ -12,7 +12,7 @@ const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.met
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false, preview, loaderReady = true,
     documentRouting = false, split, loaderSetup} = {}) {
-    const jobs = new Map(), phases = [], applications = [], elements = [];
+    const jobs = new Map(), phases = [], updates = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
     let now = 0, hidden = false;
@@ -26,7 +26,10 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
             assert.equal(exitedLoaders.has(this.id), false);
             exitedLoaders.add(this.id);
         }, close() { loaderClosed = true; }, chassis: {
-        loading_update(phase) { phases.push(phase); },
+        loading_update(phase, received, total, _error, _retry, _cancel, attempt, mount) {
+            phases.push(phase);
+            updates.push({phase, received, total, attempt, mount});
+        },
         take_loading_request() { const request = action; action = undefined; return request; },
         begin_presentation_exit() { exits++; }, presentation_exit_complete: () => exitComplete,
     }});
@@ -86,7 +89,7 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         if (cancelOnFirstMount && applications.length === 1) action = 'cancel';
         return app;
     }}));
-    return {pending, controller, phases, applications, exitedLoaders, request(value) { action = value; },
+    return {pending, controller, phases, updates, applications, exitedLoaders, request(value) { action = value; },
         loaderHidden: () => elements[2].hidden,
         publishLoader() { loaderReady = true; },
         exitDeadlines, setHidden(value) { hidden = value; },
@@ -313,19 +316,21 @@ test('closing a view during async installation never mounts it when the shared i
     mounted.close(); await mounted.closed;
 });
 
-test('preparation starts after the ready frame and keeps one deadline before the authored exit', async () => {
+test('readiness follows the single preflight deadline before the authored exit', async () => {
     const h = harness({loaderExit: 'first_viewport', loaderPrepBeforeExitMs: 600, loaderPrepHeadroomMs: 10, nearby: true});
     await flush(); await h.frame(); await h.advance(25);
     assert.equal(h.applications[0].clockHeld, true);
-    assert.equal(h.phases.at(-1), 'ready');
+    assert.equal(h.phases.at(-1), 'preparing');
+    assert.ok(!h.phases.includes('ready'));
     assert.deepEqual(h.exitDeadlines, []);
     await h.frame(); await h.advance(200); await h.frame(); await h.advance(399);
-    assert.equal(h.phases.at(-1), 'ready');
+    assert.equal(h.phases.at(-1), 'preparing');
+    assert.ok(!h.phases.includes('ready'));
     assert.equal(h.exits(), 0);
     assert.equal(h.applications[0].clockHeld, true);
     await h.advance(1);
     assert.deepEqual(h.exitDeadlines, [625, 625, 0]);
-    assert.equal(h.phases.at(-1), 'revealing');
+    assert.deepEqual(h.phases.slice(-2), ['ready', 'revealing']);
     assert.equal(h.exits(), 1);
     assert.deepEqual(h.applications[0].clockReleases, [625]);
     await h.frame();
@@ -476,4 +481,28 @@ test('loader setup failure and cancellation release only the departing view befo
     assert.equal(loads, 1);
     assert.equal(owners, 0);
     assert.equal(cancelled, 1);
+});
+
+test('retry starts at zero despite synchronous replay of the previous transfer', async () => {
+    for (const phase of ['cancelled', 'error']) {
+        let first = true;
+        const h = harness({splitAdapter: {
+            observe(callback) {
+                callback({phase: first ? 'downloading' : phase, received: 27, total: 50});
+                return () => {};
+            },
+            async load() {
+                if (first) { first = false; throw new Error('transfer interrupted'); }
+            },
+        }});
+        await flush();
+        assert.equal(h.phases.at(-1), 'failed');
+        assert.equal(h.updates.at(-1).received, 27);
+        h.request('retry');
+        for (let i = 0; i < 6; i++) await h.frame();
+        await h.pending;
+        assert.deepEqual(h.updates.filter(row => row.attempt === 1 && row.phase === 'downloading'), [
+            {phase: 'downloading', received: 0, total: undefined, attempt: 1, mount: undefined},
+        ]);
+    }
 });

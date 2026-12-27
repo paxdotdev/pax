@@ -51,7 +51,7 @@ export class PaxChassisWeb {
   begin_presentation_exit(): void;
   presentation_exit_complete(): boolean;
   retire_loader_render_layers(): void;
-  loading_update(phase: string, received: number, total: number | undefined, error: string | undefined, retry: boolean, cancel: boolean): void;
+  loading_update(stage: string, received: number, total: number | undefined, error: string | undefined, retry: boolean, cancel: boolean, attempt: number, mountPercent: number | undefined): void;
   take_loading_request(): string | undefined;
 
   request(bytes: Uint8Array): Promise<Uint8Array>;
@@ -123,7 +123,7 @@ export class PaxChassisWeb {
   mount_scroll_intent(host: number | undefined, dx: number, dy: number): void;
   prepare_startup_presentation(): boolean;
   finish_startup_presentation(): void;
-  service_startup(budget_ms: number): [any[], {pending: boolean; units: number; mounted: number; effects: number; peak_queued_effects: number; elapsed_ms: number; longest_unit_ms: number; longest_unit: string}];
+  service_startup(budget_ms: number): [any[], {pending: boolean; units: number; mounted: number; mount_percent?: number; effects: number; peak_queued_effects: number; elapsed_ms: number; longest_unit_ms: number; longest_unit: string}];
   take_startup_profile(): StartupProfile | null;
   inspect_node?(id: number): object | null;
   begin_work_profile?(): boolean;

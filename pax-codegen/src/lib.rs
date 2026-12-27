@@ -34,32 +34,12 @@ pub fn template_stamp(directory: &std::path::Path, source: &std::path::Path) -> 
     ))
 }
 
-/// Generate a cartridge in memory, without creating a build directory.
-///
-/// `baked` chooses the release program representation. `designtime` is only
-/// meaningful for development data and must not be combined with baked data.
-pub fn generate(manifest: &PaxManifest, designtime: bool, baked: bool) -> String {
-    assert!(
-        !(designtime && baked),
-        "baked cartridges cannot enable designtime"
-    );
+/// Generate a cartridge in memory. Designtime cartridges embed editable JSON.
+/// Release cartridges embed the runtime manifest as a single binary byte string.
+pub fn generate(manifest: &PaxManifest, designtime: bool) -> String {
     let mut runtime = manifest.clone();
     add_runtime_root(&mut runtime);
-    if baked {
-        for component in runtime.components.values_mut() {
-            if let Some(template) = &mut component.template {
-                for node in template.get_nodes_mut() {
-                    node.body_property = None;
-                }
-            }
-        }
-        for definition in runtime.type_table.values_mut() {
-            for property in &mut definition.property_definitions {
-                property.flags.is_content = false;
-            }
-        }
-    }
-    cartridge_generation::render_cartridge(manifest, &runtime, designtime, baked)
+    cartridge_generation::render_cartridge(manifest, &runtime, designtime)
 }
 
 /// Add the runtime wrapper that gives the authored root a template-node identity.

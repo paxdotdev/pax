@@ -3275,8 +3275,8 @@ mod tests {
                     other.root == entry.root
                 );
             }
-            for baked in [false, true] {
-                let generated = crate::generate(&manifest, false, baked);
+            for designtime in [false, true] {
+                let generated = crate::generate(&manifest, designtime);
                 syn::parse_file(&generated).unwrap();
                 let shared = manifest
                     .generate_codegen_component_info()
@@ -3478,10 +3478,10 @@ mod tests {
                 .assets_dirs
                 .iter()
                 .any(|path| path.ends_with("widgets/assets")));
-            let rust = pax_manifest::rust_manifest::to_rust_expression(&rich);
-            syn::parse_str::<syn::Expr>(&rust).unwrap();
-            assert!(rust.contains("crate::ui::App"));
-            assert!(rust.contains("layout_controls::Counter"));
+            let bytes = pax_manifest::binary::to_release_vec(&rich).unwrap();
+            let release = pax_manifest::binary::from_slice(&bytes).unwrap();
+            assert_eq!(release.main_component_type_id, rich.main_component_type_id);
+            assert!(release.components.contains_key(&counter));
         }
     }
 

@@ -152,3 +152,23 @@ test('a matching preedit echo cannot resurrect cancelled composition', async () 
     await new Promise(resolve => setTimeout(resolve, 1));
     assert.equal(field.value, '');
 });
+
+test('closing an application retires textbox callbacks before detaching focused controls', async () => {
+    const {field, pool, messages} = harness();
+    for (const name of ['textStates', 'nativeVideos', 'canvases', 'admittedPlans', 'layerCanvasPlanCache',
+        'pendingTextPresentation', 'scrollerHosts', 'scrollerMeasurementStates', 'presentationRecords', 'pendingScrollerUpdates']) {
+        pool[name] = new Map();
+    }
+    pool.nodesLookup = new Map([[42, {firstChild: field}]]);
+    pool.resizeObserver = {disconnect() {}};
+    pool.layers = {disposeMaskImages() {}};
+    pool.uninstallPageScrollActivityListeners = pool.setDocumentPageScrollMode = pool.invalidateSurfaceHostObservation = () => {};
+    pool.mount = {set innerHTML(_) { field.fire('change'); }};
+    field.fire('compositionstart');
+    pool.reconcileTextboxValue(field, 'retired correction', 0);
+    field.fire('compositionend');
+    pool.dispose();
+    await new Promise(resolve => setTimeout(resolve, 1));
+    assert.deepEqual(messages, []);
+    assert.equal(field.value, 'Until Monday!');
+});

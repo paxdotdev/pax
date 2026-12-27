@@ -357,11 +357,16 @@ covers content measurement and practical collection limits.
 
 ## Debug and release
 
-Debug builds include richer program metadata and support `.pax` hot reload.
-Release builds optimize the compiled application and bake its declarative
-program into the artifact, with hot reload disabled. Rust application-logic
-changes require rebuilding in either mode. See
-[Developer Workflow](developer-workflow.md#hot-reloading) for the development loop.
+The CLI embeds an editable JSON manifest in debug and `--optimized-dev`
+cartridges so the runtime can apply `.pax` edits. Release builds embed a compact
+binary manifest. At startup the cartridge decodes it into the same component
+definitions, bindings and timelines. No separate manifest download is needed.
+
+On the Web, an optional [loading screen](components-composition.md#loading-the-web-application)
+and the application each carry their own manifest. Both use the same build mode.
+Web `build --profiling` uses the release representation. Release builds disable
+hot reload. Changes to Rust application logic require rebuilding in either mode.
+See [Developer Workflow](developer-workflow.md#hot-reloading) for the development loop.
 
 From your project directory, build the web release with:
 

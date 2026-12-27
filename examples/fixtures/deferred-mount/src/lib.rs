@@ -7,6 +7,12 @@ use station::Station;
 pax_kit::runnable! { root: crate::TideLog }
 
 #[pax]
+#[file("station_indicator.pax")]
+pub struct StationIndicator {
+    pub station: Property<String>,
+}
+
+#[pax]
 #[file("lib.pax")]
 pub struct TideLog {
     pub clicks: Property<usize>,

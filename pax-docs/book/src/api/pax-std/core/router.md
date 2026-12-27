@@ -6,6 +6,9 @@
 ### `Route`
 Default route branch shell consumed by a parent [`Router`].
 
+During deferred navigation an optional direct `Loader` child appears
+above the current route. It does not count as a projected child.
+
 Use `path` for explicit path matching, `:param` for single-segment capture,
 and a terminal `*` to consume the remaining tail. Use `default=true` to
 provide the fallback branch when no explicit path matches.
@@ -31,6 +34,12 @@ Prepare this destination across frames while the previous route stays
 visible and interactive. Defaults to true. Use the literal `false` to
 mount synchronously on navigation. Both settings use ordinary startup
 on first load and leave unselected routes unmounted.
+
+##### `preflight`
+Type: `Property`<[`Duration`](../../../api/pax-runtime-api/animation.md#duration)>
+
+Optional upper allowance for preparing nearby content after the first
+viewport is ready. Defaults to zero. Independent of the Loader child.
 
 ---
 

@@ -30,8 +30,6 @@ pub mod cartridge_generation;
 #[cfg(feature = "code_serialization")]
 pub mod code_serialization;
 pub mod constants;
-#[cfg(feature = "compiler")]
-pub mod rust_manifest;
 pub use selectors::{SelectorExpr, TemplateNodeSelectorInfo};
 
 #[cfg(feature = "json")]
@@ -894,6 +892,21 @@ impl Display for TypeId {
 }
 
 impl TypeId {
+    /// The standard loader annotation, independent of a local import alias.
+    #[doc(hidden)]
+    pub fn is_loader_slot(&self) -> bool {
+        self._type_id == "pax_std::core::deferred::Loader"
+    }
+
+    /// Only the standard boundary and ordinary route own loader content.
+    #[doc(hidden)]
+    pub fn accepts_loader_slot(&self) -> bool {
+        matches!(
+            self._type_id.as_str(),
+            "pax_std::core::deferred::Deferred" | "pax_std::core::router::Route"
+        )
+    }
+
     pub fn build_if() -> Self {
         TypeId {
             pax_type: PaxType::If,

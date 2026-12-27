@@ -1,11 +1,14 @@
 //! Compile PAXEL inside a Rust macro using the template parser and AST emitter.
 
 use pax_language::{interpreter::parse_pax_expression_from_pair, parse_pax_err, Pair, Rule};
-use pax_manifest::{rust_manifest::to_rust_paxel, ExpressionInfo};
+use pax_manifest::ExpressionInfo;
 use proc_macro2::{Delimiter, Ident, Spacing, Span, TokenStream, TokenTree};
 use quote::quote;
 use std::collections::{HashMap, HashSet};
 use syn::{Error, Result};
+
+mod emit;
+use emit::to_rust_paxel;
 
 /// Entry point for the engine's `paxel!` macro.
 pub fn expand(input: TokenStream) -> Result<TokenStream> {

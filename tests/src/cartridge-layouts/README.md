@@ -29,8 +29,8 @@ PAX_WORKSPACE_ROOT="$PWD" target/debug/pax-cli build \
 The workspace's Cargo output directory can be redirected with `CARGO_TARGET_DIR`;
 `.pax/` always belongs to `host`. The compiler tests verify selection, qualified
 root identity, dependency root flags, package-relative templates, both asset
-directories, rich binary and release ProgramIR round trips, and Rust-manifest
-generation. Negative tests cover missing roots, conflicting declarations,
+directories, and round trips through the rich binary manifest, release manifest
+and ProgramIR. Negative tests cover missing roots, conflicting declarations,
 non-component roots, nonexistent packages, and mismatched library targets.
 
 For a live debug check, increment both buttons, edit `ui/src/ui/app.pax`, then

@@ -1,6 +1,6 @@
 #![cfg(feature = "compiler")]
 
-use pax_manifest::{binary, cartridge_generation::*, parsing::*, program_ir, rust_manifest, *};
+use pax_manifest::{binary, cartridge_generation::*, parsing::*, program_ir, *};
 use std::collections::{BTreeMap, HashMap};
 
 fn manifest(body: &str) -> PaxManifest {
@@ -51,8 +51,8 @@ fn assert_clocks(body: &str, frames: u64, millis: Option<u64>, playheads: &[&str
             serde_json::to_value(&baked_ir.components[id].timelines).unwrap()
         );
     }
-    syn::parse_str::<syn::Expr>(&rust_manifest::to_rust_expression(&rich)).unwrap();
-    for manifest in [&rich, &decoded] {
+    let release = binary::from_slice(&binary::to_release_vec(&rich).unwrap()).unwrap();
+    for manifest in [&rich, &decoded, &release] {
         let id = &manifest.main_component_type_id;
         let component = &manifest.components[id];
         let panel = &component.template.as_ref().unwrap().get_root()[0];

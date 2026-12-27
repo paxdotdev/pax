@@ -55,7 +55,7 @@ fn manifest_with_setting(name: &str, value: ValueDefinition) -> PaxManifest {
 }
 
 #[test]
-fn renderer_globals_survive_rich_binary_program_ir_and_rust_baking() {
+fn renderer_globals_survive_rich_binary_program_ir_and_release_baking() {
     let manifest = manifest_with_setting("fill", gradient(REACTIVE));
     let rich = serde_json::to_value(&manifest).unwrap();
     let binary = binary::to_vec(&manifest).unwrap();
@@ -69,9 +69,11 @@ fn renderer_globals_survive_rich_binary_program_ir_and_rust_baking() {
         program_ir::binary::to_vec(&program_ir::binary::from_slice(&baked).unwrap()).unwrap(),
         baked
     );
-    let rust = rust_manifest::to_rust_expression(&manifest);
-    assert!(rust.contains("@gpu"));
-    assert!(rust.contains("@cpu"));
+    let bytes = binary::to_release_vec(&manifest).unwrap();
+    assert_eq!(
+        serde_json::to_value(binary::from_slice(&bytes).unwrap()).unwrap(),
+        rich
+    );
     let decoded_ir = program_ir::binary::from_slice(&baked).unwrap();
     let ir_rust =
         serde_json::to_string(&decoded_ir.components.values().next().unwrap().template).unwrap();
@@ -91,7 +93,16 @@ fn contextual_names_and_helper_calls_execute_after_debug_and_release_roundtrips(
     let binary = binary::from_slice(&binary::to_vec(&manifest).unwrap()).unwrap();
     let ir = program_ir::ProgramIR::from_manifest(&manifest);
     let baked = program_ir::binary::from_slice(&program_ir::binary::to_vec(&ir).unwrap()).unwrap();
+    let release = binary::from_slice(&binary::to_release_vec(&manifest).unwrap()).unwrap();
     let templates = [
+        release
+            .components
+            .values()
+            .next()
+            .unwrap()
+            .template
+            .as_ref()
+            .unwrap(),
         debug
             .components
             .values()
@@ -156,19 +167,5 @@ fn contextual_names_and_helper_calls_execute_after_debug_and_release_roundtrips(
                 expected.to_pax_value()
             );
         }
-    }
-    let rust = rust_manifest::to_rust_expression(&manifest);
-    for name in [
-        "@gpu",
-        "@base",
-        "@viewport",
-        "@frames",
-        "@millis",
-        "Math",
-        "max",
-        "SigilMigration",
-        "identity",
-    ] {
-        assert!(rust.contains(name), "Rust baking lost {name}");
     }
 }

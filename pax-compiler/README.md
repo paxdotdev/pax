@@ -14,9 +14,9 @@ The shared implementation lives in [`pax-codegen`](../pax-codegen/README.md):
    manifest sidecar from this same compilation. It does not execute application
    code or compile a parser binary.
 2. Cartridge generation connects the definitions to Rust component types and
-   handlers. Development builds use rich manifest data; release builds embed
-   the program as Rust constructors. PAXEL expressions remain program data for
-   the runtime evaluator.
+   handlers. Development cartridges embed editable JSON. Release cartridges
+   decode the embedded binary manifest at startup. PAXEL expressions remain
+   program data for the runtime evaluator.
 3. This crate prepares the platform interface, compiles the application and
    assembles its resources. Its build and development-server responsibilities
    are separate from the source-analysis library.
