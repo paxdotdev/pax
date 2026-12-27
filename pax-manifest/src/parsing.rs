@@ -146,12 +146,13 @@ pub fn validate_content_receiver(
 }
 
 fn validate_loader_slot(ctx: &TemplateNodeParseContext, location: &TreeLocation, tag: &TypeId) {
-    if !tag.is_loader_slot() {
+    if !tag.is_loader_declaration() {
         return;
     }
     let parent = match location {
         TreeLocation::Parent(id) if ctx.template.get_node(id).is_some_and(|node| node.type_id.accepts_loader_slot()) => id,
-        _ => panic!("<Loader> must be a direct child of <Deferred> or <Route>. Put conditions and custom components inside <Loader>."),
+        _ if !tag.is_loader_slot() => return,
+        _ => panic!("<Loader> must be a direct child of <Deferred>, <Router> or <Route>. Put conditions and custom components inside <Loader>."),
     };
     if ctx
         .template
@@ -161,10 +162,10 @@ fn validate_loader_slot(ctx: &TemplateNodeParseContext, location: &TreeLocation,
         .any(|id| {
             ctx.template
                 .get_node(&id)
-                .is_some_and(|node| node.type_id.is_loader_slot())
+                .is_some_and(|node| node.type_id.is_loader_declaration())
         })
     {
-        panic!("Only one <Loader> is allowed on a <Deferred> or <Route>. Combine its children inside one <Loader>.");
+        panic!("Only one <Loader>, <LoaderBasic> or <LoaderPax> is allowed per boundary. Combine its children inside one <Loader>.");
     }
 }
 
@@ -187,7 +188,7 @@ fn recurse_visit_tag_pairs_for_template(
                 split_selector_bindings_from_inline_settings(source_location, settings);
 
             if pascal_identifier == "Router" {
-                parse_router_matched_tag(ctx, matched_tag, pax, location);
+                parse_router_matched_tag(ctx, matched_tag, pax, location, settings);
                 return;
             }
 
@@ -560,7 +561,15 @@ fn parse_router_matched_tag(
     matched_tag: Pair<Rule>,
     pax: &str,
     location: TreeLocation,
+    settings: Option<Vec<SettingElement>>,
 ) {
+    let is_preflight = |s: &SettingElement| matches!(s, SettingElement::Setting(key, _) if key.token_value == "preflight");
+    let mut defaults = settings.iter().flatten().filter(|s| is_preflight(s));
+    let preflight = defaults.next();
+    assert!(
+        defaults.next().is_none(),
+        "Router preflight may only be declared once"
+    );
     let template_node = TemplateNodeDefinition {
         type_id: TypeId::build_router(),
         settings: None,
@@ -582,55 +591,60 @@ fn parse_router_matched_tag(
         Rule::inner_nodes => {
             for sub_tag_pair in prospective_inner_nodes.into_inner() {
                 match sub_tag_pair.as_rule() {
-                    Rule::matched_tag => {
-                        let route_pascal_identifier = sub_tag_pair
-                            .clone()
-                            .into_inner()
-                            .next()
-                            .unwrap()
-                            .into_inner()
-                            .next()
-                            .unwrap()
-                            .as_str()
-                            .to_string();
-
-                        let descriptor =
-                            route_branch_descriptor_for_pascal(ctx, &route_pascal_identifier)
-                                .unwrap_or_else(|| {
-                                    panic!("Router expects direct route branch children")
-                                });
-
-                        route_branches.push(parse_route_branch_from_matched_tag(
-                            ctx,
-                            sub_tag_pair,
-                            pax,
-                            &router_node_id,
-                            &route_pascal_identifier,
-                            &descriptor,
-                        ));
-                    }
-                    Rule::self_closing_tag => {
-                        let route_pascal_identifier = sub_tag_pair
-                            .clone()
-                            .into_inner()
-                            .next()
-                            .unwrap()
-                            .as_str()
-                            .to_string();
-
-                        let descriptor =
-                            route_branch_descriptor_for_pascal(ctx, &route_pascal_identifier)
-                                .unwrap_or_else(|| {
-                                    panic!("Router expects direct route branch children")
-                                });
-
-                        route_branches.push(parse_route_branch_from_self_closing_tag(
-                            ctx,
-                            sub_tag_pair,
-                            &router_node_id,
-                            &route_pascal_identifier,
-                            &descriptor,
-                        ));
+                    Rule::matched_tag | Rule::self_closing_tag => {
+                        let matched = sub_tag_pair.as_rule() == Rule::matched_tag;
+                        let first = sub_tag_pair.clone().into_inner().next().unwrap();
+                        let name = if matched {
+                            first.into_inner().next().unwrap()
+                        } else {
+                            first
+                        }
+                        .as_str();
+                        let ty = type_id_for_pascal(ctx, name);
+                        if ty.is_loader_declaration() {
+                            // Keep the template once, outside the route index space.
+                            recurse_visit_tag_pairs_for_template(
+                                ctx,
+                                sub_tag_pair,
+                                pax,
+                                TreeLocation::Parent(router_node_id.clone()),
+                            );
+                            continue;
+                        }
+                        let descriptor = route_branch_descriptor_for_pascal(ctx, name)
+                            .unwrap_or_else(|| {
+                                panic!("Router expects direct route branch children or one loader")
+                            });
+                        let branch = if matched {
+                            parse_route_branch_from_matched_tag(
+                                ctx,
+                                sub_tag_pair,
+                                pax,
+                                &router_node_id,
+                                name,
+                                &descriptor,
+                            )
+                        } else {
+                            parse_route_branch_from_self_closing_tag(
+                                ctx,
+                                sub_tag_pair,
+                                &router_node_id,
+                                name,
+                                &descriptor,
+                            )
+                        };
+                        // Lower into the ordinary Route property so expressions and
+                        // literal 0ms use the same path in debug and baked cartridges.
+                        if let Some(default) = preflight.filter(|_| ty.accepts_loader_slot()) {
+                            let id = &branch.child_ids[0];
+                            let mut route = ctx.template.get_node(id).unwrap().clone();
+                            let settings = route.settings.get_or_insert_with(Vec::new);
+                            if !settings.iter().any(is_preflight) {
+                                settings.push(default.clone());
+                                ctx.template.set_node(id.clone(), route);
+                            }
+                        }
+                        route_branches.push(branch);
                     }
                     Rule::comment => recurse_visit_tag_pairs_for_template(
                         ctx,

@@ -112,6 +112,8 @@ export class PaxChassisWeb {
   background_counts(): number[];
   ready_visible_groups(): [number, number, number[]][];
   open_visible_group(id: number, epoch: number): boolean;
+  has_inert_content(): boolean;
+  inert_native_group_members(ids: Uint32Array): Uint32Array;
   hidden_native_group_members(ids: Uint32Array): Uint32Array;
   visible_group_progress(): Uint32Array;
   start_selection_capture?(base: number, maximum: number): void;

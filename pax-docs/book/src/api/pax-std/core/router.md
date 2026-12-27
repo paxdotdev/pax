@@ -6,8 +6,9 @@
 ### `Route`
 Default route branch shell consumed by a parent [`Router`].
 
-During deferred navigation an optional direct `Loader` child appears
-above the current route. It does not count as a projected child.
+A direct `LoaderPax`, `LoaderBasic` or custom `Loader` replaces the
+Router indicator. An empty `<Loader/>` suppresses it for this route.
+The indicator receives the incoming match and occupies no content slot.
 
 Use `path` for explicit path matching, `:param` for single-segment capture,
 and a terminal `*` to consume the remaining tail. Use `default=true` to
@@ -30,8 +31,8 @@ Fallback branch used when no `path` branch matches.
 ##### `deferred`
 Type: `Property`<`bool`>
 
-Prepare this destination across frames while the previous route stays
-visible and interactive. Defaults to true. Use the literal `false` to
+Prepare across frames with input suspended inside the outgoing route
+until cancellation or handoff. Defaults to true. Use the literal `false` to
 mount synchronously on navigation. Both settings use ordinary startup
 on first load and leave unselected routes unmounted.
 
@@ -39,7 +40,8 @@ on first load and leave unselected routes unmounted.
 Type: `Property`<[`Duration`](../../../api/pax-runtime-api/animation.md#duration)>
 
 Optional upper allowance for preparing nearby content after the first
-viewport is ready. Defaults to zero. Independent of the Loader child.
+viewport is ready. Inherits the Router allowance or zero. Set `0ms`
+to skip extra work regardless of the selected indicator.
 
 ---
 
@@ -171,10 +173,14 @@ as `30%` are also supported.
 ### `Router`
 Selects a [`Route`] from the current location.
 
-After startup, the current screen stays visible and interactive while a
-newly selected ordinary route prepares its content. A later navigation
-cancels an unseen destination. Set `deferred=false` on a [`Route`] to mount
-it synchronously. Initial visits use the normal startup process.
+After startup, a deferred replacement keeps the old screen mounted but
+disables its input. Back cancels an unseen destination and restores the
+old screen. Controls outside this outlet remain interactive.
+
+Place one `LoaderPax`, `LoaderBasic` or custom `Loader` directly inside
+the Router for a shared indicator. Set `preflight` on the Router for a
+common allowance. Ordinary routes can override either default. Initial
+visits and routes with `deferred=false` skip both.
 
 The active subtree receives an implicit `route` binding with:
 

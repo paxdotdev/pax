@@ -94,10 +94,10 @@ test('focus on a newly admitted control waits for its containing frame to be int
         }
     });
     // A leaf can be staged before it acquires its native container.
-    groups.publish([10]);
-    groups.publish([10, 11]);
+    groups.publish({hidden: [10]});
+    groups.publish({hidden: [10, 11]});
     assert.deepEqual(focused, []);
-    groups.publish([]);
+    groups.publish({hidden: []});
     assert.deepEqual(focused, [10]);
 });
 
@@ -107,11 +107,11 @@ test('disposal removes parking without delivering focus to an unseen document', 
         admissionNode: () => leaf,
         admitFocus: () => assert.fail('no focus during teardown'),
     });
-    groups.publish([10]);
+    groups.publish({hidden: [10]});
     assert.equal(leaf.inert, true);
     groups.dispose();
     assert.equal(leaf.inert, false);
-    groups.publish([]);
+    groups.publish({hidden: []});
 });
 
 test('replacement native elements retain their own inert state after publication', () => {
@@ -121,13 +121,34 @@ test('replacement native elements retain their own inert state after publication
     const first = leaf(false), replacement = leaf(true);
     let current = first;
     const groups = new AdmissionGroups({}, {admissionNode: () => current});
-    groups.publish([3]);
+    groups.publish({hidden: [3]});
     assert.equal(first.inert, true);
     current = replacement;
-    groups.publish([3]);
+    groups.publish({hidden: [3]});
     assert.equal(first.inert, false);
     assert.equal(replacement.hiddenByGroup, true);
-    groups.publish([]);
+    groups.publish({hidden: []});
     assert.equal(replacement.hiddenByGroup, false);
     assert.equal(replacement.inert, true);
+});
+
+test('unchanged old controls become inert while visible and staged controls stay inert through loader exit', () => {
+    const leaf = () => ({inert: false, hidden: false, setAttribute() { this.hidden = true; },
+        removeAttribute() { this.hidden = false; }, toggleAttribute(_, value) { this.hidden = value; }});
+    const nodes = [leaf(), leaf(), leaf()];
+    let loading = true, staged = true;
+    const groups = new AdmissionGroups({
+        has_inert_content: () => loading,
+        inert_native_group_members(ids) { return ids.filter(id => id !== 2); },
+        hidden_native_group_members() { return staged ? [1] : []; }
+    }, {admissionNode: id => nodes[id], admissionIds: () => nodes.keys()});
+    const step = () => groups.publish(groups.snapshot([]));
+    step();
+    assert.deepEqual(nodes.map(n => [n.inert, n.hidden]), [[true, false], [true, true], [false, false]]);
+    staged = false;
+    step();
+    assert.deepEqual(nodes.map(n => [n.inert, n.hidden]), [[true, false], [true, false], [false, false]]);
+    loading = false;
+    step();
+    assert.ok(nodes.every(n => !n.inert && !n.hidden));
 });

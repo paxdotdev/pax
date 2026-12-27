@@ -68,8 +68,8 @@ pub(crate) fn reduced_motion(ctx: &NodeContext) -> bool {
         .unwrap_or(false)
 }
 
-/// Full-page demo, entered through a document navigation on web so its only
-/// Paxflix instance participates in the initial yielded mount.
+/// Direct visits use the startup loader. The carousel opens the same
+/// full-page demo through the site's deferred Router.
 #[pax]
 #[file("paxflix_page.pax")]
 pub struct PaxflixPage {

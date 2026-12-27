@@ -1,4 +1,5 @@
-<Router>
+<Router preflight=120ms>
+    <LoaderPax/>
     <Route path="/" metadata=RouteMetadata {
         title: "Pax — Build user interfaces"
         description: "Build creative, native, portable user interfaces with Rust and Pax, a free and open-source declarative UI language."

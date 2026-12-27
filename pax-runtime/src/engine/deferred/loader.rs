@@ -13,6 +13,7 @@ use std::{
 };
 
 pub(super) struct Presentation {
+    template: crate::rendering::InstanceNodePtr,
     owner: Weak<ExpandedNode>,
     node: OnceCell<Rc<ExpandedNode>>,
     progress: Rc<Preparation>,
@@ -39,16 +40,31 @@ impl Group {
             .get("preflight")
             .and_then(|v| v.typed_property::<Duration>());
         let cap = preflight.map_or(0, |p| p.get().as_milliseconds_f64().ceil() as u64);
-        let show = owner.instance_node.borrow().base().loader.is_some();
-        if cap == 0 && !show {
+        // An empty local <Loader/> consumes the slot and opts out of inheritance.
+        let template = owner
+            .instance_node
+            .borrow()
+            .base()
+            .loader
+            .clone()
+            .or_else(|| match self.kind {
+                Kind::Route => parent.instance_node.borrow().base().loader.clone(),
+                _ => None,
+            })
+            .filter(|t| {
+                !t.base()
+                    .template_node_type_id
+                    .as_ref()
+                    .is_some_and(|ty| ty.is_loader_slot())
+                    || !t.base().get_instance_children().borrow().is_empty()
+            });
+        if cap == 0 && template.is_none() {
             return;
         }
         let Some(progress) = ctx.observe_preparation(owner, cap) else {
             return;
         };
-        if !show {
-            return;
-        }
+        let Some(template) = template else { return };
         let controller = LoadingController::new();
         controller.advance((ctx.shared_globals().get_elapsed_millis)() as u64);
         let attempt = controller
@@ -59,6 +75,7 @@ impl Group {
             })
             .unwrap();
         let loader = Rc::new(Presentation {
+            template,
             owner: Rc::downgrade(owner),
             node: OnceCell::new(),
             progress,
@@ -78,16 +95,13 @@ impl Group {
 
 impl Presentation {
     fn mount(&self, ctx: &Rc<RuntimeContext>, owner: &Rc<ExpandedNode>, parent: &Rc<ExpandedNode>) {
-        let Some(template) = owner.instance_node.borrow().base().loader.clone() else {
-            return;
-        };
         let Some(attachment) = owner.authored_attachment.borrow().clone() else {
             return;
         };
         // Keep the caller's component and route bindings while giving only
         // this subtree the inherited, read-only progress scope.
         let node = ExpandedNode::new(
-            template,
+            self.template.clone(),
             owner.stack.push_loader(self.controller.context()),
             ctx,
             owner.containing_component.clone(),

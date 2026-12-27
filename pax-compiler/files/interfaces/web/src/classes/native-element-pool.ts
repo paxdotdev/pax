@@ -940,7 +940,7 @@ export class NativeElementPool {
         const focus = this.pendingFocus?.get(id);
         if (!focus) return;
         const leaf = this.nodesLookup.get(id);
-        if (!leaf?.isConnected || leaf.hasAttribute('data-pax-group-parked')) return;
+        if (!leaf?.isConnected || leaf.inert || leaf.hasAttribute('data-pax-group-parked')) return;
         this.pendingFocus!.delete(id);
         focus();
     }
@@ -1545,6 +1545,7 @@ export class NativeElementPool {
             && this.surfaceCoordinator?.isRequiredTile(canvas)) return id;
     }
 
+    admissionIds() { return this.nodesLookup.keys(); }
     admissionNode(id: number) { return this.nodesLookup.get(id); }
 
     firstContentState(id: number) {

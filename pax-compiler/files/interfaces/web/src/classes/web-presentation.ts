@@ -315,7 +315,7 @@ export class WebPresentation {
     private readonly retireBitmapSources: boolean;
     private working = revision();
     private sealed?: {batch: Revision; retained: boolean; fence?: bigint; coverage: PresentationCoverage;
-        hidden?: Uint32Array; textFeedbackRevision?: number; waitingCopy?: Tile};
+        hidden?: ReturnType<AdmissionGroups['snapshot']>; textFeedbackRevision?: number; waitingCopy?: Tile};
     private settledTextFeedbackRevision?: number;
     // A render continuation can publish before the next foreground turn.
     // Keep its fence until that turn accounts for admission and advances the clock.

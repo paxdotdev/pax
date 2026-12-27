@@ -797,6 +797,7 @@ impl CapturedInputView {
         let current =
             context.get_expanded_node_by_eid(ExpandedNodeIdentifier(target.identity.id))?;
         (node.attached.get() > 0
+            && !context.input_suspended(&node)
             && node.mount_epoch.get() == target.identity.mount_epoch
             && Rc::ptr_eq(&node, &current))
         .then_some(node)
@@ -873,6 +874,7 @@ impl RuntimeContext {
     #[doc(hidden)]
     pub fn accepts_displayed_input(&self, node: &Rc<ExpandedNode>) -> bool {
         !node.is_preparing()
+            && !self.input_suspended(node)
             && self
                 .active_captured_input()
                 .is_none_or(|routing| routing.view.target_for_node(self, node).is_some())

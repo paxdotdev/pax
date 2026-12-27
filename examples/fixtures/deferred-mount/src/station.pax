@@ -20,9 +20,7 @@
         <Route path="/">
             if self.status == "Ready" {
                 <Deferred width=100% height=100% preflight=120ms>
-                    <Loader>
-                        <LoaderBasic width=100% height=100% background={rgb(16,76,81)}/>
-                    </Loader>
+                    <LoaderBasic background={rgb(16,76,81)}/>
                     <Scroller width=100% height=100% scroll_height=2880px>
                         for i in 0..80 {
                             <Group y={(i * 36)px} width=100% height=36px>

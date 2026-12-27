@@ -142,11 +142,29 @@ test('mobile devices descend early and resume in place after native horizontal s
 });
 
 async function openScreen(page, box, path, mobile) {
-    const requested = page.waitForRequest(req => req.isNavigationRequest(), {timeout: 5000});
+    const live = path === 'paxflix' || path === 'oscilloscope';
+    const requested = live ? null : page.waitForRequest(req => req.isNavigationRequest(), {timeout: 5000});
+    // Leave the destination pending so Back must rescue the original stage.
+    if (live) await page.evaluate(() => {
+        window.originalTick = window.chassis.tick;
+        window.chassis.tick = () => window.originalTick.call(window.chassis, 0.000001);
+    });
     const x = box.x + box.width / 2, y = box.y + box.height / 2;
     if (mobile) await page.touchscreen.tap(x, y);
     else await page.mouse.click(x, y);
-    assert.equal(new URL((await requested).url()).pathname, '/' + path + '/');
+    if (requested) {
+        assert.equal(new URL((await requested).url()).pathname, '/' + path + '/');
+        return;
+    }
+    await page.waitForURL(url => url.pathname === '/' + path + '/');
+    const stage = await page.locator('.native-leaf').filter({hasText: /^One codebase, many devices$/}).first().elementHandle();
+    await page.waitForFunction(el => !!el.closest('[inert]'), stage);
+    await page.goBack();
+    await page.waitForFunction(el => el.isConnected && !el.closest('[inert]'), stage);
+    await page.evaluate(() => {
+        window.chassis.tick = window.originalTick;
+        delete window.originalTick;
+    });
 }
 
 // Sample actual playback, not just network requests. An arriving device can

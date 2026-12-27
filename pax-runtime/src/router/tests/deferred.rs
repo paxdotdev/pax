@@ -95,7 +95,7 @@ impl Outlet {
 }
 
 #[test]
-fn live_outlet_keeps_the_displayed_match_and_hit_until_a_single_handoff() {
+fn live_outlet_keeps_the_displayed_match_inert_until_a_single_handoff() {
     let mut app = Outlet::new();
     let a = app.destination();
     assert_eq!(app.hit(), Some(a.id));
@@ -105,11 +105,19 @@ fn live_outlet_keeps_the_displayed_match_and_hit_until_a_single_handoff() {
     assert_eq!(b.attached.get(), 0);
     assert_eq!(route_param(&a, "id").as_deref(), Some("a"));
     assert_eq!(route_param(&b, "id").as_deref(), Some("b"));
-    assert_eq!(app.hit(), Some(a.id));
+    assert_ne!(app.hit(), Some(a.id));
+    let ctx = app.engine.runtime_context.clone();
+    assert!(!ctx.accepts_displayed_input(&a));
+    assert!(!ctx.accepts_startup_input(&a));
+    assert!(ctx.accepts_displayed_input(&app.router));
+    assert_eq!(
+        ctx.inert_native_group_members(&[app.router.id.0, a.id.0]),
+        [a.id.0]
+    );
     app.one_mount();
     assert_eq!(b.attached.get(), 1);
     assert_eq!(b.transition_phase.get(), TRANSITION_PHASE_IDLE);
-    assert_eq!(app.hit(), Some(a.id));
+    assert_ne!(app.hit(), Some(a.id));
     assert_eq!(a.transition_phase.get(), TRANSITION_PHASE_IDLE);
     assert!(app.router.exiting_children.borrow().is_empty());
     let mut updated = route(&["team", "b", "panel"]);
@@ -125,6 +133,9 @@ fn live_outlet_keeps_the_displayed_match_and_hit_until_a_single_handoff() {
     assert_eq!(app.hit(), Some(b.id));
     assert_eq!(app.router.active_children.borrow().len(), 1);
     assert_eq!(app.router.exiting_children.borrow()[0].id, a.id);
+    let painted = app.router.presentation_children(&ctx);
+    assert_eq!([painted[0].id, painted[1].id], [b.id, a.id]);
+    assert!(!ctx.accepts_displayed_input(&a));
     assert_eq!(a.transition_phase.get(), TRANSITION_PHASE_EXIT);
     assert_eq!(b.transition_phase.get(), TRANSITION_PHASE_ENTER);
     assert!(!app.engine.runtime_context.has_deferred_mounts());
@@ -149,7 +160,11 @@ fn back_or_another_request_revokes_pending_work_before_or_after_attach() {
             assert!(!b.is_preparing());
             assert_eq!(b.attached.get(), 0);
             assert!(app.router.exiting_children.borrow().is_empty());
-            assert_eq!(app.hit(), Some(a.id));
+            assert_eq!(app.hit() == Some(a.id), next == "a");
+            assert_eq!(
+                app.engine.runtime_context.accepts_displayed_input(&a),
+                next == "a"
+            );
             assert_eq!(a.transition_phase.get(), TRANSITION_PHASE_IDLE);
             if next == "a" {
                 assert_eq!(app.destination().id, a.id);
@@ -276,7 +291,8 @@ fn preflight_route_progress_is_owned_by_one_navigation() {
         .unwrap();
     app.one_mount();
     assert!(matches!(old.sample(), Preparing(_)));
-    assert_eq!(app.hit(), Some(a.id));
+    assert_eq!(a.attached.get(), 1);
+    assert_eq!(app.hit(), None);
     app.go(&["team", "c"]);
     let c = app.destination();
     let current = app
@@ -286,7 +302,8 @@ fn preflight_route_progress_is_owned_by_one_navigation() {
         .unwrap();
     assert_eq!(old.sample(), Cancelled);
     assert_eq!(current.sample(), Preparing(None));
-    assert_eq!(app.hit(), Some(a.id));
+    assert_eq!(a.attached.get(), 1);
+    assert_eq!(app.hit(), None);
     app.finish();
     assert_eq!(app.hit(), Some(c.id));
     assert_eq!(old.sample(), Cancelled);

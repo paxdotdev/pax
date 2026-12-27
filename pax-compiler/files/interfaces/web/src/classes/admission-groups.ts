@@ -1,6 +1,7 @@
 import type {PaxChassisWeb} from '../types/pax-chassis-web';
 
 export interface GroupResources {
+    admissionIds(): Iterable<number>;
     admissionNode(id: number): HTMLElement | undefined;
     admitFocus?(id: number): void;
     firstContentState(id: number): 'ready' | 'text' | 'image' | 'missing';
@@ -9,7 +10,8 @@ export interface GroupResources {
 /** A group can measure while hidden. Its native visibility changes in the
  * same publication as its canvas image and the captured hit geometry. */
 export class AdmissionGroups {
-    private parked = new Map<number, {node: HTMLElement; inert: boolean}>();
+    private parked = new Map<number, {node: HTMLElement; inert: boolean; hidden: boolean}>();
+    private focus?: HTMLElement;
 
     constructor(private chassis: PaxChassisWeb, private resources: GroupResources) {}
 
@@ -49,28 +51,43 @@ export class AdmissionGroups {
         return changed;
     }
 
-    snapshot(messages: any[]): Uint32Array {
+    snapshot(messages: any[]) {
         const ids = new Set(this.parked.keys());
         for (const message of messages) {
             const patch = message[Object.keys(message)[0]];
             if (typeof patch?.id === 'number') ids.add(patch.id);
         }
-        return this.chassis.hidden_native_group_members(Uint32Array.from(ids));
+        const hidden = this.chassis.hidden_native_group_members(Uint32Array.from(ids));
+        // A visible route can become inert without producing a single patch.
+        // Only visit the full native pool while a boundary is blocking input.
+        let inert: Uint32Array | undefined;
+        if (this.chassis.has_inert_content?.()) {
+            for (const id of this.resources.admissionIds()) ids.add(id);
+            inert = this.chassis.inert_native_group_members(Uint32Array.from(ids));
+        }
+        return {hidden, inert};
     }
 
     dispose() {
-        this.restore(new Set(), false);
+        this.restore(new Set(), new Set(), false);
     }
 
-    publish(hidden: Iterable<number>) {
-        this.restore(new Set(hidden), true);
+    publish({hidden, inert}: {hidden: Iterable<number>; inert?: Iterable<number>}) {
+        this.restore(new Set(hidden), new Set(inert), true);
     }
 
-    private restore(pending: Set<number>, allowFocus: boolean) {
+    private restore(hidden: Set<number>, pending: Set<number>, allowFocus: boolean) {
+        for (const id of hidden) pending.add(id);
         let released: number[] | undefined;
         for (const [id, state] of this.parked) {
-            if (pending.has(id) && this.resources.admissionNode(id) === state.node) continue;
-            state.node.removeAttribute('data-pax-group-parked');
+            if (pending.has(id) && this.resources.admissionNode(id) === state.node) {
+                if (state.hidden !== hidden.has(id)) {
+                    state.hidden = hidden.has(id);
+                    state.node.toggleAttribute('data-pax-group-parked', state.hidden);
+                }
+                continue;
+            }
+            if (state.hidden) state.node.removeAttribute('data-pax-group-parked');
             if (!state.inert) state.node.inert = false;
             if (allowFocus && this.resources.admissionNode(id) === state.node) (released ??= []).push(id);
             this.parked.delete(id);
@@ -78,13 +95,22 @@ export class AdmissionGroups {
         for (const id of pending) {
             const node = this.resources.admissionNode(id);
             if (!node || this.parked.has(id)) continue;
-            this.parked.set(id, {node, inert: node.inert});
-            node.setAttribute('data-pax-group-parked', '');
+            this.parked.set(id, {node, inert: node.inert, hidden: hidden.has(id)});
+            if (hidden.has(id)) node.setAttribute('data-pax-group-parked', '');
+            const active = node.ownerDocument?.activeElement;
+            if (active && node.contains(active)) this.focus = active as HTMLElement;
             node.inert = true;
         }
         // A focused control can precede its frame in the patch stream. Restore
         // the entire group's interaction state before dispatching focus.
         released?.forEach(id => this.resources.admitFocus?.(id));
+        const focus = this.focus;
+        if (focus && (!allowFocus || !focus.isConnected || !focus.closest('[inert]'))) {
+            this.focus = undefined;
+            if (allowFocus && focus.isConnected && focus.ownerDocument.activeElement === focus.ownerDocument.body) {
+                focus.focus({preventScroll: true});
+            }
+        }
     }
 
 }

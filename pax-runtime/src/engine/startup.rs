@@ -1503,6 +1503,9 @@ impl Drop for StartupInputGuard {
 }
 impl RuntimeContext {
     pub fn accepts_startup_input(&self, node: &ExpandedNode) -> bool {
+        if node.is_preparing() || self.input_suspended(node) {
+            return false;
+        }
         self.replaying_startup_input
             .borrow()
             .as_ref()

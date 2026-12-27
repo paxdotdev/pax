@@ -22,7 +22,7 @@ Whether this branch should stack over the previously active branch.
 ##### `deferred`
 Type: `bool`
 
-Whether new destinations prepare while the previous route stays live.
+Whether to prepare new destinations while keeping the old route mounted and inert.
 
 ---
 

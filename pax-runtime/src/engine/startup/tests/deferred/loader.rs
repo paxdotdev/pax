@@ -111,12 +111,17 @@ fn exit_is_concurrent_with_destination_entry_and_does_not_hold_layout() {
     assert_eq!(root.presentation_children(&ctx).len(), 2);
     let state = scope.snapshot().unwrap();
     assert_eq!(state.stage, LoaderStage::Revealing);
+    assert!(ctx.accepts_displayed_input(&marker));
+    assert!(ctx.accepts_displayed_input(&root));
+    assert!(!ctx.accepts_displayed_input(&group));
+    assert!(!ctx.accepts_displayed_input(&group.children.get()[0]));
     assert_eq!(state.percent.unwrap().0.to_float(), 100.);
     for _ in 0..5 {
         engine.tick();
     }
     assert_eq!(root.presentation_children(&ctx).len(), 1);
     assert_eq!(marker.attached.get(), 0);
+    assert!(ctx.accepts_displayed_input(&group.children.get()[0]));
     assert!(scope.snapshot().is_none());
     assert!(!ctx.has_deferred_work());
 }

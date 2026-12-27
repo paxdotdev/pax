@@ -898,13 +898,24 @@ impl TypeId {
         self._type_id == "pax_std::core::deferred::Loader"
     }
 
-    /// Only the standard boundary and ordinary route own loader content.
+    /// Built-in indicators double as declarations only at a loader slot.
+    #[doc(hidden)]
+    pub fn is_loader_declaration(&self) -> bool {
+        self.is_loader_slot()
+            || matches!(
+                self._type_id.as_str(),
+                "pax_std::loading_screen::LoaderPax" | "pax_std::loading_screen::LoaderBasic"
+            )
+    }
+
+    /// Only the standard boundary, router and ordinary route own loader content.
     #[doc(hidden)]
     pub fn accepts_loader_slot(&self) -> bool {
-        matches!(
-            self._type_id.as_str(),
-            "pax_std::core::deferred::Deferred" | "pax_std::core::router::Route"
-        )
+        matches!(self.pax_type, PaxType::Router)
+            || matches!(
+                self._type_id.as_str(),
+                "pax_std::core::deferred::Deferred" | "pax_std::core::router::Route"
+            )
     }
 
     pub fn build_if() -> Self {

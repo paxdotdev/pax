@@ -14,7 +14,8 @@ pax-cli run --bg --path examples/fixtures/deferred-mount --target macos
    caption, and new position of “End of notes” should appear together. Resize
    the window until the caption wraps. Try hiding and showing the chart
    quickly. **Count** should keep working throughout.
-2. Choose **North**. The previous screen stays live while the station mounts.
+2. Choose **North**. The note stops accepting edits while the station mounts.
+   **Count** and the navigation buttons remain usable.
    Go back immediately in the browser. If North has not appeared yet, the
    original textbox keeps its identity and value. Try North again and wait
    for the readings. Scroll the list.
@@ -35,7 +36,9 @@ pax-cli run --bg --path examples/fixtures/deferred-mount --target macos
 each opening. Its width comes from the surrounding stack. Its height comes
 from the chart and measured text. Standard routes prepare automatically
 during navigation. The [station indicator](src/station_indicator.pax) reads
-the route's `@loader` scope while the previous screen still accepts input.
+the incoming match and its `@loader` scope. The Router declares it once.
+Log overrides it with a transparent bar and zero preflight. The fallback
+route suppresses it with `<Loader/>`.
 
 [The station](src/station.rs) starts an operation at mount and owns its scope.
 [The simulated service](src/lib.rs) runs in the app and intentionally delivers
@@ -60,7 +63,7 @@ The check holds a mouse press or touch on North’s Retry button and navigates
 Back to South. Releasing over South’s Retry must leave it offline. A fresh
 press must load its readings once and preserve Forward navigation to North.
 
-A second check pauses North’s preparation. Edit the old route’s text field
-and reveal the chart while the indicator is showing. Back cancels North,
-preserves the edits and removes its indicator. South then opens with its
-own loading scope.
+A second check types a note and pauses North’s preparation. The field
+rejects further edits while **Count** still works. Back cancels North and
+restores the same field with its original note. The chart can then open.
+South gets a fresh loading scope.

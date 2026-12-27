@@ -28,6 +28,8 @@ const DEFAULT_SLICE_MS: f64 = 2.;
 pub(crate) struct DeferredMounts {
     next: Cell<u64>,
     loaders: RefCell<BTreeMap<crate::ExpandedNodeIdentifier, Rc<loader::Presentation>>>,
+    // Old matches kept for Back have no pending mount of their own.
+    waiting_routes: RefCell<HashSet<crate::ExpandedNodeIdentifier>>,
     groups: RefCell<BTreeMap<u64, Rc<Group>>>,
     foreground: RefCell<VecDeque<u64>>,
     nearby: RefCell<VecDeque<u64>>,
@@ -53,6 +55,24 @@ struct PreparingCallback {
 }
 
 impl DeferredMounts {
+    // Ordinary exits paint in front. A retained route is already behind
+    // its replacement during preparation. Keep it there through @out,
+    // including when an unrelated descendant has a longer exit timeline.
+    pub(super) fn order_route_exits(&self, children: &mut [Rc<ExpandedNode>]) {
+        let waiting = self.waiting_routes.borrow();
+        if !waiting.is_empty() {
+            children.sort_by_key(|child| waiting.contains(&child.id));
+        }
+    }
+
+    pub(crate) fn wait_for_replacement(&self, node: &ExpandedNode, waiting: bool) {
+        if waiting {
+            self.waiting_routes.borrow_mut().insert(node.id);
+        } else if !self.waiting_routes.borrow().is_empty() {
+            self.waiting_routes.borrow_mut().remove(&node.id);
+        }
+    }
+
     pub(super) fn run_callback(
         &self,
         ctx: &Rc<RuntimeContext>,
@@ -125,6 +145,7 @@ impl DeferredMounts {
         self.live.set(false);
         self.groups.borrow_mut().clear();
         self.loaders.borrow_mut().clear();
+        self.waiting_routes.borrow_mut().clear();
         self.foreground.borrow_mut().clear();
         self.nearby.borrow_mut().clear();
         self.background.borrow_mut().clear();
@@ -341,6 +362,48 @@ impl ExpandedNode {
 }
 
 impl RuntimeContext {
+    /// The Web host must also disable native editing on a visible outgoing
+    /// page, including controls with no patch in the current frame.
+    #[doc(hidden)]
+    pub fn has_inert_content(&self) -> bool {
+        !self.deferred.waiting_routes.borrow().is_empty()
+            || !self.deferred.loaders.borrow().is_empty()
+    }
+
+    #[doc(hidden)]
+    pub fn inert_native_group_members(&self, ids: &[u32]) -> Vec<u32> {
+        ids.iter()
+            .copied()
+            .filter(|id| {
+                self.get_expanded_node_by_eid(crate::ExpandedNodeIdentifier(*id))
+                    .is_some_and(|node| self.input_suspended(&node))
+            })
+            .collect()
+    }
+
+    // A loader is a presentation sibling of its owner. Walk render ancestry
+    // so its own controls and everything outside the boundary remain live.
+    // The loader entry survives reveal until its last exit frame.
+    pub(crate) fn input_suspended(&self, node: &ExpandedNode) -> bool {
+        if !self.has_inert_content() {
+            return false;
+        }
+        let waiting = self.deferred.waiting_routes.borrow();
+        let loaders = self.deferred.loaders.borrow();
+        let blocked = |id| waiting.contains(&id) || loaders.contains_key(&id);
+        if blocked(node.id) {
+            return true;
+        }
+        let mut current = node.render_parent_node();
+        while let Some(parent) = current {
+            if blocked(parent.id) {
+                return true;
+            }
+            current = parent.render_parent_node();
+        }
+        false
+    }
+
     // Hosts must keep granting turns after the last handoff, even when the
     // replacement is static and the only work is releasing inactive bindings.
     #[doc(hidden)]
@@ -604,6 +667,7 @@ impl RuntimeContext {
     }
 
     pub(super) fn cancel_deferred_node(self: &Rc<Self>, node: &Rc<ExpandedNode>) {
+        self.deferred.wait_for_replacement(node, false);
         if !self.deferred.loaders.borrow().is_empty() {
             self.remove_loader(node.id);
         }

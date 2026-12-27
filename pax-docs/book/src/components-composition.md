@@ -452,16 +452,14 @@ gets its own preparation. After the group appears, changes inside it use
 ordinary reactive and conditional behavior. To defer each replacement, put
 the boundary **inside** the changing branch.
 
-To show progress as the panel opens, put one `Loader` directly inside
-`Deferred`. Omit it for a silent mount. Give the panel a size if the indicator
+To show progress put a `LoaderBasic`, `LoaderPax` or custom `Loader` directly
+inside `Deferred`. Omit it for a silent mount. Give the panel a size if the indicator
 needs space before the content has been measured.
 
 ```pax
 if self.expanded {
     <Deferred width=100% height=240px preflight=120ms>
-        <Loader>
-            <LoaderBasic width=100% height=100% background={rgb(16,76,81)}/>
-        </Loader>
+        <LoaderBasic background={rgb(16,76,81)}/>
         <Chart/>
     </Deferred>
 }
@@ -859,14 +857,17 @@ picture or gradient put a sibling below the transparent bar.
 </Deferred>
 ```
 
-The optional `Loader` must be a direct child. Put conditions or a custom
-component inside it. Pax mounts this small tree separately, using the
-owner's available bounds. Its children never count toward projected content
-or intrinsic size. An outgoing route remains interactive through the
-decorative bar. Custom controls can accept input, so use
-`_raycastable=false` on decorative shapes. The loader's `@out` can run
-alongside the new content's `@in`. A fast mount may show the indicator
-only briefly. There is no minimum duration.
+Choose one indicator per boundary. Use a direct built-in for a single bar
+or put conditions, artwork and custom components inside `Loader`. A
+[Router default](routing.md#preparing-a-destination) can cover many routes.
+Pax mounts the indicator separately within the owner's bounds. Its children
+never count toward projected content or intrinsic size.
+
+Controls in the loader and elsewhere on the page can accept input. The new
+content waits for the loader's exit before accepting input, even when its
+`@in` runs alongside the loader's `@out`. During a route change the outgoing
+screen also stops accepting input. A fast mount may show the indicator only
+briefly. There is no minimum duration.
 
 Keep this subtree inexpensive. It shares the app's code and runs on the
 UI thread. Adding `Loader` does not split a panel or route into a new

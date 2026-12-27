@@ -3506,7 +3506,8 @@ impl RuntimeContext {
                 node.compute_flattened_projected_children();
             }
             if !hit_invisible
-                && (retained_for_exit || node.transition_phase.get() == TRANSITION_PHASE_EXIT)
+                && (retained_for_exit || node.transition_phase.get() == TRANSITION_PHASE_EXIT
+                    || self.input_suspended(&node))
             {
                 continue;
             }

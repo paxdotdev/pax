@@ -923,7 +923,7 @@ macro_rules! dispatch_event_handler {
             if let Some(routing) = ctx.active_captured_input() {
                 return routing.dispatch(ctx, self, $handler_key, &event, $recurse);
             }
-            if self.is_render_source() {
+            if self.is_render_source() || ctx.input_suspended(self) {
                 return event.cancelled();
             }
             self.run_event_handlers_for_key($handler_key, &event, ctx);
@@ -1943,8 +1943,12 @@ impl ExpandedNode {
         {
             self.exiting_children_view.set(exiting_children.clone());
         }
+        let has_exits = !exiting_children.is_empty();
         let mut combined = exiting_children;
         combined.extend(active_children);
+        if has_exits {
+            context.deferred.order_route_exits(&mut combined);
+        }
         let mut mounted = borrow_mut!(self.mounted_children);
         context.overlay_children_changing(&mounted, &combined);
         // A deferred mount can run before the next cutoff drain. Wake
@@ -2967,7 +2971,7 @@ impl ExpandedNode {
             .base()
             .template_node_type_id
             .as_ref()
-            .is_some_and(|ty| ty.is_loader_slot())
+            .is_some_and(|ty| ty.is_loader_declaration() && self.stack.loader().is_some())
         {
             self.template_parent.upgrade()
         } else {
@@ -5646,6 +5650,9 @@ impl ExpandedNode {
         source: PointerActivationSource,
         ctx: &Rc<RuntimeContext>,
     ) -> bool {
+        if ctx.input_suspended(self) {
+            return event.cancelled();
+        }
         let touch = matches!(source, PointerActivationSource::Touch);
         if let Some(routing) = ctx.active_captured_input() {
             return routing.activation(ctx, self, &event, touch);
@@ -5664,6 +5671,9 @@ impl ExpandedNode {
         touch: bool,
         ctx: &Rc<RuntimeContext>,
     ) -> bool {
+        if ctx.input_suspended(self) {
+            return event.cancelled();
+        }
         let handler_key = self.pointer_activation_handler(touch);
 
         if let Some(handler_key) = handler_key {

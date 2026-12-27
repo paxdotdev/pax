@@ -190,7 +190,7 @@ pub struct CompiledRouteBranch {
     pub default: bool,
     /// Whether this branch should stack over the previously active branch.
     pub modal: bool,
-    /// Whether new destinations prepare while the previous route stays live.
+    /// Whether to prepare new destinations while keeping the old route mounted and inert.
     pub deferred: bool,
     pattern: Vec<RouteSegmentPattern>,
 }
@@ -411,12 +411,21 @@ impl RouterInstance {
                     }
                     let preparing = !cloned_expanded_node.is_preparing()
                         && selected_children.iter().any(|child| child.is_preparing());
+                    // Retain the displayed match for Back without accepting
+                    // edits that would disappear at handoff. Reselecting an
+                    // existing match restores it, including a rescued exit.
+                    for child in &selected_children {
+                        cloned_context.deferred.wait_for_replacement(child, false);
+                    }
                     if selection_changed {
                         for child in &active_children {
                             if !selected_children
                                 .iter()
                                 .any(|selected| Rc::ptr_eq(selected, child))
                             {
+                                if preparing && !child.is_preparing() {
+                                    cloned_context.deferred.wait_for_replacement(child, true);
+                                }
                                 if let Some(handle) = RoutePresentation::from_stack(&child.stack) {
                                     handle.select(false);
                                 }

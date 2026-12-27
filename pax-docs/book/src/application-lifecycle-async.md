@@ -94,7 +94,7 @@ the old request's permission to publish, so a late response cannot overwrite
 the current status.
 
 An incoming [Route](routing.md#preparing-a-destination) can start a request
-in its mount handler while the previous screen is still interactive. Show a
+in its mount handler before the new screen accepts input. Show a
 loading or error state in the route. When data arrives, put a
 [Deferred](components-composition.md#preparing-a-subtree-with-deferred)
 inside the success branch if building the results would be expensive.

@@ -226,7 +226,7 @@ The hero uses `AnimatedPaxLogo` from `pax-std` through the `pax_kit` re-export.
 Its website-local `SiteLogo` wrapper carries the new radiance treatment and fits
 the artwork into its hero home or the navigation's smaller container. View Source
 includes the site logo wrapper and the animated logo template.
-The navigation uses a fixed `Overlay` with an opaque vertical slide instead of
+The navigation uses a fixed `Group` with an opaque vertical slide instead of
 group opacity. A centered, island-sized Scroller with no scroll range clips the
 slide at the island’s top edge and keeps the logo, pill-shaped Get Started action,
 and links together. The page stays visible and interactive in the gutters.
@@ -388,7 +388,8 @@ it nor the `pax-logo` harness is a website dependency. Cargo dependency paths
 and favicon paths are relative to this manifest; Rust `include_str!` paths are
 relative to their source file.
 
-The navigation contributes an `Overlay` above scrolling content. As the logo's
+The navigation sits above scrolling content inside the homepage route so the
+Router loader covers it during navigation. As the logo's
 reserved home reaches the nav boundary, the hero logo shrinks and rocks upward
 offscreen. The nav slides down, and its finished-logo twin enters from the left,
 rocking level and shrinking to nav size. The two edge crossings overlap slightly;
@@ -691,8 +692,8 @@ shared-header source changes. The blog uses
 an ordinary HTML article with an independently mounted header and HTML navigation
 fallback; see the [blog workflow](../pax-website-blog/README.md#shared-pax-header).
 
-The website declares `/blog`, `/ai`, `/ai.md`, `/apps/rust`, `/paxflix`, `/calculator`,
-`/oscilloscope`, `/art`, `/circuit-board`, `/redo`, and `/living-quilt` as `server_owned_prefixes`.
+The website declares `/blog`, `/ai`, `/ai.md`, `/apps/rust`, `/calculator`,
+`/art`, `/circuit-board`, `/redo`, and `/living-quilt` as `server_owned_prefixes`.
 Navigating to these paths loads a server document instead of a Pax client route.
 The blog and the [scrollable Rust app](../pax-film/README.md#web-release)
 are published separately. The literal `/ai` route in `src/lib.pax`
@@ -930,13 +931,12 @@ counted separately. Submissions can include offscreen neighbors and
 do not imply a displayed frame.
 
 The generated `/paxflix/index.html` is a standalone document entry into the
-website's demo route. Its server-owned navigation policy deliberately reloads
-the document so the demo participates in the configured yielded startup and
-initial presentation gate. It uses the same website bundle, with one Paxflix
-instance and no homepage tree. This reduces mounting work, not Wasm download
-size. The old homepage modal, which created another app instance, is removed.
-Browser Back can restore or reload the homepage; the demo's Back to Pax link
-uses ordinary in-app navigation. Each new demo session starts with fresh state.
+website's demo route. Direct links use the Web startup loader. From the
+carousel, Paxflix and Oscilloscope open in the same document with the
+Router's `LoaderPax` and up to 120 ms of nearby preflight. Input on the
+old screen stops during preparation. Browser Back before handoff cancels
+the pending route and restores the old screen. After handoff each new
+demo session starts fresh. Both demos still ship in the website Wasm.
 The full-window demo sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
 This embed leaves pointer lighting to its host with
@@ -1371,7 +1371,7 @@ then the “Coming soon: Pax Portal” announcement and the open-source letter.
 buttons, then the footer links. The section follows the measured height of its contents.
 
 The carousel shows a recording of the calculator. For the live example, open
-`/calculator/`. Like `/paxflix/`, it uses a generated document entry with
+`/calculator/`. It uses a generated document entry with
 server-owned navigation. The full-screen layout respects the safe area and
 includes a Back to Pax link. Each new demo session starts with fresh calculator state.
 Application logic remains in the canonical `examples/calculator` Cargo dependency.
@@ -1382,8 +1382,8 @@ See the [device carousel](#device-carousel) for recording and poster refresh ins
 The laptop in the device carousel shows a recording. To play the instrument
 or read its source, visit the standalone example.
 
-`/oscilloscope/` is a generated document entry, with the same server-owned
-navigation policy as the other examples. It mounts only the oscilloscope,
+`/oscilloscope/` supports direct visits and in-app navigation from the
+carousel. It mounts only the oscilloscope,
 provides View Source, and has a Back to Pax link.
 Space Game is no longer included in the website's routes, assets, or Cargo
 dependencies; its canonical standalone fixture remains in `examples/fixtures/space-game`.

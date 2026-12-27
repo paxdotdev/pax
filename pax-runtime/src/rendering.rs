@@ -1278,7 +1278,7 @@ impl BaseInstance {
                         .base()
                         .template_node_type_id
                         .as_ref()
-                        .is_some_and(TypeId::is_loader_slot)
+                        .is_some_and(TypeId::is_loader_declaration)
                 })?;
                 Some(children.remove(index))
             });

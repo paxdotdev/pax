@@ -368,7 +368,7 @@ active route instance.
   existing instance's reactive route context.
 - Changing a captured parameter creates a new instance. Moving from
   `/teams/design` to `/teams/engineering` creates a new team subtree.
-- Changing to a different ordinary route keeps the old branch interactive
+- Changing to a different ordinary route keeps the old branch mounted and inert
   until the new screen can appear. Returning after the old branch finishes
   its exit generally creates it again.
 
@@ -383,18 +383,21 @@ properties. Do not rely on Back or a page reload to restore unsaved form state.
 ### Preparing a destination
 
 After startup, an ordinary `Route` prepares its first visible content across
-frames by default. The location and history change immediately. You can still
-use the previous screen while the destination mounts and measures. Each
-screen has its own matched `route` context. Both can read and change shared
-application state.
+frames by default. The location and history change immediately. Pax keeps
+the old screen mounted for Back and stops accepting input on it, even if
+the indicator is transparent or omitted. Keep controls that should remain
+usable, such as a navigation bar, outside the outlet. Each screen keeps its
+own matched `route` context. Both can still read and change shared state.
 
-The destination's live controls stay out of keyboard navigation and the
-accessibility tree until they appear. On Web, the separate
-[reader article](#extracted-route-text) follows the URL and can change
-while the previous screen is still interactive.
+On Web the separate [reader article](#extracted-route-text) follows the URL.
+The destination's controls stay out of keyboard navigation until the content
+is ready and the loader has finished its exit.
 
 When the destination is ready, its `@in` starts together with the previous
-screen's `@out`. Releasing a press that began on the previous screen cannot
+screen's `@out`. The old route finishes its exit behind the destination.
+Keep navigation that should disappear under the indicator inside the route.
+A viewport `Overlay` still paints above the outlet.
+Releasing a press that began on the previous screen cannot
 activate a replacement control under the pointer.
 Going back while the destination is still preparing cancels it and keeps
 the original screen mounted. Choosing a third screen replaces the pending
@@ -411,25 +414,36 @@ Set the literal `deferred=false` on a branch that should mount synchronously
 on navigation. Both settings leave unselected routes unmounted. Initial
 visits, including deep links, use the normal startup process.
 
-For an optional indicator during a live navigation, add a direct
-[`Loader` child](components-composition.md#loading-a-panel-or-route).
-The loader inherits the incoming route parameters. It sits above the
-previous screen without entering either screen's layout. Leave it out
-to prepare silently.
+To give ordinary routes a common [indicator](components-composition.md#loading-a-panel-or-route)
+and [preflight allowance](components-composition.md#preparing-a-subtree-with-deferred),
+declare them once on their nearest `Router`. By default, preparation is
+silent with zero extra time.
 
 ```pax
-<Route path="/station/:id" preflight=120ms>
-    <Loader>
-        <StationIndicator station={route.params.id}/>
-    </Loader>
-    <Station name={route.params.id}/>
-</Route>
+<Router preflight=120ms>
+    <LoaderPax/>
+    <Route path="/">
+        <Home/>
+    </Route>
+    <Route path="/station/:id" preflight=0ms>
+        <Loader>
+            <StationIndicator station={route.params.id}/>
+        </Loader>
+        <Station name={route.params.id}/>
+    </Route>
+    <Route path="/about">
+        <Loader/>
+        <About/>
+    </Route>
+</Router>
 ```
 
-`StationIndicator` can read `@loader.percent` in its own template. The
-optional [preflight allowance](components-composition.md#preparing-a-subtree-with-deferred)
-defaults to zero and works with or without a loader. Synchronous routes and
-initial visits skip the route indicator and preflight. Configure
+Home uses the shared logo and bar. Station supplies its own indicator and
+skips extra preflight. About keeps the allowance and suppresses the indicator.
+Use `<LoaderBasic background=TRANSPARENT/>` directly for a bar over the old
+screen. A custom indicator receives the incoming match and a fresh
+`@loader` scope on every navigation. Initial visits and synchronous routes
+skip both settings. Configure
 [Web startup](components-composition.md#loading-the-web-application) separately.
 
 When upgrading an existing app, check any code that expects the new screen

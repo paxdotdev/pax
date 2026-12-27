@@ -14,8 +14,9 @@ use std::rc::Rc;
 /// cancels its work. Mounted children can run setup before they become visible.
 /// Keep immediately interactive controls, such as a close button, outside it.
 ///
-/// Add an optional direct `Loader` child for a temporary indicator. It
-/// inherits `@loader` and never contributes to the content measurement.
+/// Add one direct `LoaderPax`, `LoaderBasic` or custom `Loader` for an
+/// indicator sized to this boundary. Its exit delays content input without
+/// holding back surrounding controls or contributing to measurement.
 ///
 /// Sizing follows Group. An intrinsic extent can arrive several frames later.
 /// Explicit dimensions still constrain their axes. Content outside the viewport
@@ -117,11 +118,12 @@ impl InstanceNode for DeferredInstance {
 
 /// Temporary presentation while a live Deferred or ordinary Route prepares.
 ///
-/// Declare one direct child, for example `<Loader><LoaderBasic/></Loader>`.
+/// Place directly inside a Deferred, Router or Route. Use the built-ins
+/// directly for a single indicator or put custom content inside this slot.
 /// Custom descendants inherit `@loader` and `ctx.loader()`. Loader content
 /// is separate from the prepared subtree, its slots and intrinsic size.
-/// Omit this child to prepare silently. Initial application startup uses the
-/// Web app's configured loading screen instead.
+/// An empty `<Loader/>` overrides an inherited Router indicator with silence.
+/// Initial Web startup uses the application's configured loading screen.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[primitive("pax_std::core::deferred::LoaderInstance")]

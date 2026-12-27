@@ -2743,6 +2743,15 @@ impl PaxChassisWeb {
             .runtime_context
             .open_visible_group(id, epoch as u64)
     }
+    pub fn has_inert_content(&self) -> bool {
+        self.engine.borrow().runtime_context.has_inert_content()
+    }
+    pub fn inert_native_group_members(&self, ids: &[u32]) -> Vec<u32> {
+        self.engine
+            .borrow()
+            .runtime_context
+            .inert_native_group_members(ids)
+    }
     pub fn hidden_native_group_members(&self, ids: &[u32]) -> Vec<u32> {
         self.engine
             .borrow()
