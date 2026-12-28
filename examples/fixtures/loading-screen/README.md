@@ -1,6 +1,7 @@
 # Custom loading screen
 
-This web fixture uses `loader = "crate::BootScreen"` to compose the standard
+This Web fixture declares `<Loader><BootScreen/></Loader>` in the
+[runnable template](src/main.pax). It combines the standard
 `LoaderPax` with an `@loader.stage` label, cancellation and a 600 ms exit transition. The main
 application contains a native text field and canvas animation. Its entry timeline
 starts beneath the exiting loader. The text field cannot receive input until

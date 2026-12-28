@@ -10,8 +10,9 @@ pax-cli run --bg --path examples/fixtures/deferred-mount --target macos
 
 ## Try it
 
-1. In **Log**, type a note and choose **Show chart**. The chart, wrapped
-   caption, and new position of “End of notes” should appear together. Resize
+1. In **Log**, type a note and choose **Show chart**. The panel reserves
+   space for the chart above a wrapping caption and moves “End of notes”
+   below both. A Web release can still be downloading the chart. Resize
    the window until the caption wraps. Try hiding and showing the chart
    quickly. **Count** should keep working throughout.
 2. Choose **North**. The note stops accepting edits while the station mounts.
@@ -38,7 +39,13 @@ from the chart and measured text. Standard routes prepare automatically
 during navigation. The [station indicator](src/station_indicator.pax) reads
 the incoming match and its `@loader` scope. The Router declares it once.
 Log overrides it with a transparent bar and zero preflight. The fallback
-route suppresses it with `<Loader/>`.
+route and `/quiet/North` suppress the indicator with `<Loader/>`.
+
+In a Web release, `/station/North` and `/quiet/North` share the same
+station module. Their indicators differ on direct visits and the quiet
+route shows **Retry** only if the transfer fails. The [chart](src/tide_chart.pax)
+has its own `split=true` boundary. Its 96 px row gives the indicator room
+while the surrounding panel measures the caption.
 
 [The station](src/station.rs) starts an operation at mount and owns its scope.
 [The simulated service](src/lib.rs) runs in the app and intentionally delivers
@@ -67,3 +74,18 @@ A second check types a note and pauses North’s preparation. The field
 rejects further edits while **Count** still works. Back cancels North and
 restores the same field with its original note. The chart can then open.
 South gets a fresh loading scope.
+
+## Check code splitting
+
+Install the [Web splitter tools](../../../pax-docs/book/src/components-composition.md#web-splitter-tools).
+Build a release and serve `.pax/build/release/web` with a fallback to `index.html`
+for paths like `/station/North/`. Point `PAX_FIXTURE_URL` at that server.
+
+```sh
+pax-cli build --path examples/fixtures/deferred-mount --target web --release
+node --test examples/fixtures/deferred-mount/check-split.cjs
+```
+
+The checks hold and fail module transfers. They exercise cancellation,
+shared station code, custom and silent loading states, and a local Retry
+button that leaves the note editable. Debug previews keep the code together.

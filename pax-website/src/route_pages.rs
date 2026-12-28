@@ -1,8 +1,11 @@
 #![allow(unused_imports)]
 
 use crate::{example_sources::sources, home_page::SourceSheet, SiteTheme};
+use crate::{ArtStudy, FeaturePoster, Redo};
 use calculator::Calculator;
+use circuit_board::CircuitBoard;
 use led_oscilloscope::LedOscilloscope;
+use living_quilt::Example as LivingQuilt;
 use pax_kit::*;
 use paxflix::Paxflix;
 
@@ -12,7 +15,7 @@ pub struct NotFoundPage {
     pub light_mode: Property<bool>,
 }
 
-/// Keep the source tabs specific to the mounted demo, not the website shell.
+/// Source tabs for the mounted demo.
 #[pax]
 pub enum Demo {
     #[default]
@@ -59,7 +62,6 @@ impl DemoPage {
         };
         crate::analytics::watch_drawer(ctx, &self.source_open, section);
         self.source_title.set(title.into());
-        self.sources.set(demo.sources());
     }
 }
 
@@ -68,84 +70,165 @@ pub(crate) fn reduced_motion(ctx: &NodeContext) -> bool {
         .unwrap_or(false)
 }
 
-/// Direct visits use the startup loader. The carousel opens the same
-/// full-page demo through the site's deferred Router.
+// Keep include_str! inputs behind the page descriptor. Dispatching on Demo
+// in the shared chrome links every example's source into every destination.
+macro_rules! page_sources {
+    ($page:ident, $sources:expr) => {
+        impl Default for $page {
+            fn default() -> Self {
+                Self {
+                    light_mode: Property::default(),
+                    sources: Property::new($sources),
+                }
+            }
+        }
+    };
+}
+
 #[pax]
+#[custom(Default)]
 #[file("paxflix_page.pax")]
 pub struct PaxflixPage {
     pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
 }
 
+page_sources!(
+    PaxflixPage,
+    sources!(
+        "../../examples/paxflix/src/",
+        ["lib", "movie_shelf", "movie_card"],
+    )
+);
+
 #[pax]
+#[custom(Default)]
 #[file("calculator_page.pax")]
 pub struct CalculatorPage {
     pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
 }
 
+page_sources!(
+    CalculatorPage,
+    sources!(
+        "../../examples/calculator/src/",
+        ["lib", "key"],
+        "model.rs",
+        "graph.rs",
+    )
+);
+
 #[pax]
+#[custom(Default)]
 #[file("playground_page.pax")]
 pub struct PlaygroundPage {
     pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
 }
 
-impl Demo {
-    pub(crate) fn sources(&self) -> Vec<ExampleSource> {
-        match self {
-            Self::Paxflix => sources!(
-                "../../examples/paxflix/src/",
-                ["lib", "movie_shelf", "movie_card"],
-            ),
-            Self::Calculator => sources!(
-                "../../examples/calculator/src/",
-                ["lib", "key"],
-                "model.rs",
-                "graph.rs",
-            ),
-            Self::Oscilloscope => sources!(
-                "../../examples/led-oscilloscope/src/",
-                ["lib", "knob"],
-                "display.rs",
-                "foreground.rs",
-            ),
-            Self::Art => sources!("../../pax-film/art/src/", ["lib"], "art_wash.wgsl"),
-            Self::CircuitBoard => sources!(
-                "../../examples/fixtures/circuit-board/src/",
-                ["circuit_board", "circuit_package"],
-                "circuit_motion.rs",
-                "circuit_layout.rs",
-                "circuit_traffic.rs",
-            ),
-            Self::Redo => sources!("", ["redo"]),
-            Self::LivingQuilt => sources!(
-                "../../examples/living-quilt/src/",
-                ["lib", "quilt_tile", "quilt_panel"],
-                "wave.rs",
-            ),
-            Self::PrintRoom => {
-                sources!("feature_gallery/", ["feature_poster"], "instrument_ink.pax")
-            }
-        }
-    }
+page_sources!(
+    PlaygroundPage,
+    sources!(
+        "../../examples/led-oscilloscope/src/",
+        ["lib", "knob"],
+        "display.rs",
+        "foreground.rs",
+    )
+);
+
+#[pax]
+#[custom(Default)]
+#[file("art_page.pax")]
+pub struct ArtPage {
+    pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
 }
+
+page_sources!(
+    ArtPage,
+    sources!("../../pax-film/art/src/", ["lib"], "art_wash.wgsl")
+);
+
+#[pax]
+#[custom(Default)]
+#[file("circuit_board_page.pax")]
+pub struct CircuitBoardPage {
+    pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
+}
+
+page_sources!(
+    CircuitBoardPage,
+    sources!(
+        "../../examples/fixtures/circuit-board/src/",
+        ["circuit_board", "circuit_package"],
+        "circuit_motion.rs",
+        "circuit_layout.rs",
+        "circuit_traffic.rs",
+    )
+);
+
+#[pax]
+#[custom(Default)]
+#[file("redo_page.pax")]
+pub struct RedoPage {
+    pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
+}
+
+page_sources!(RedoPage, sources!("", ["redo"]));
+
+#[pax]
+#[custom(Default)]
+#[file("living_quilt_page.pax")]
+pub struct LivingQuiltPage {
+    pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
+}
+
+page_sources!(
+    LivingQuiltPage,
+    sources!(
+        "../../examples/living-quilt/src/",
+        ["lib", "quilt_tile", "quilt_panel"],
+        "wave.rs",
+    )
+);
+
+#[pax]
+#[custom(Default)]
+#[file("print_room_page.pax")]
+pub struct PrintRoomPage {
+    pub light_mode: Property<bool>,
+    pub sources: Property<Vec<ExampleSource>>,
+}
+
+page_sources!(
+    PrintRoomPage,
+    sources!("feature_gallery/", ["feature_poster"], "instrument_ink.pax")
+);
 
 #[cfg(test)]
 mod tests {
-    use super::Demo;
+    use super::*;
     use std::collections::BTreeSet;
 
     #[test]
     fn demo_drawers_lead_with_the_scene_and_keep_its_defining_interaction() {
-        for (demo, highlight) in [
-            (Demo::Paxflix, "movie_shelf.pax"),
-            (Demo::Calculator, "graph.rs"),
-            (Demo::Oscilloscope, "display.rs"),
-            (Demo::Art, "art_wash.wgsl"),
-            (Demo::CircuitBoard, "circuit_motion.rs"),
-            (Demo::Redo, "redo.rs"),
-            (Demo::LivingQuilt, "wave.rs"),
-            (Demo::PrintRoom, "instrument_ink.pax"),
+        for (files, highlight) in [
+            (PaxflixPage::default().sources.get(), "movie_shelf.pax"),
+            (CalculatorPage::default().sources.get(), "graph.rs"),
+            (PlaygroundPage::default().sources.get(), "display.rs"),
+            (ArtPage::default().sources.get(), "art_wash.wgsl"),
+            (
+                CircuitBoardPage::default().sources.get(),
+                "circuit_motion.rs",
+            ),
+            (RedoPage::default().sources.get(), "redo.rs"),
+            (LivingQuiltPage::default().sources.get(), "wave.rs"),
+            (PrintRoomPage::default().sources.get(), "instrument_ink.pax"),
         ] {
-            let files = demo.sources();
             let labels: BTreeSet<_> = files.iter().map(|file| file.label.as_str()).collect();
             crate::example_sources::assert_paired_tabs(&files);
             assert!(labels.contains(highlight), "missing {highlight}");

@@ -85,7 +85,10 @@ function harness(search = "", webGpu = false, sessionOptions, view, chassisOverr
     const host = load('index', `
         export function testAttach(chassis, mount, options) {
             currentChassis = chassis; currentMount = mount; initializedChassis = true;
-            if (options) liveSession = {options, failStartup: options.failStartup};
+            if (options) liveSession = {
+                options, failStartup: options.failStartup,
+                sampleRouteStage() {}, publishRouteStage() {},
+            };
             attachChassis(chassis, mount);
             return {frame: () => runFrame(chassis, mount),
                 startDrain: () => { options.holdPresentation = false; admission.begin(); },

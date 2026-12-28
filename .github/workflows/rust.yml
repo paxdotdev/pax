@@ -121,15 +121,21 @@ jobs:
         aws-region: us-east-1
 
     - name: Deploy to S3
+      env:
+        STAGING_BUCKET: ${{ vars.PAX_STAGING_S3_BUCKET || 'staging.pax.dev' }}
+        DISTRIBUTION_ID: ${{ secrets.PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID }}
       if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.author_association == 'COLLABORATOR' || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER') }}
       run: |
-        BUCKET_NAME="staging.pax.dev/build/${{ github.event.pull_request.number }}"
-        aws s3 cp --recursive /home/runner/work/pax/pax/examples/fixtures/increment/.pax/build/release/web s3://$BUCKET_NAME --acl public-read
+        : "${DISTRIBUTION_ID:?Set PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID before deploying}"
+        BUCKET_NAME="${STAGING_BUCKET}/build/${{ github.event.pull_request.number }}"
+        aws s3 cp --recursive /home/runner/work/pax/pax/examples/fixtures/increment/.pax/build/release/web "s3://$BUCKET_NAME" --acl public-read
 
     - name: Invalidate CloudFront
+      env:
+        DISTRIBUTION_ID: ${{ secrets.PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID }}
       if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.author_association == 'COLLABORATOR' || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER') }}
       run: |
-        aws cloudfront create-invalidation --distribution-id E29ZMWF6F0HQ61 --paths "/*"
+        aws cloudfront create-invalidation --distribution-id "$DISTRIBUTION_ID" --paths "/*"
 
     - name: Post deployment link as PR comment
       if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.author_association == 'COLLABORATOR' || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER') }}

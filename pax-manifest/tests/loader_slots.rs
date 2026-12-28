@@ -131,3 +131,68 @@ fn router_rejects_builtin_plus_explicit_slot() {
 fn boundary_rejects_two_aliased_indicators() {
     parse("<Deferred><Brand/><Bar/></Deferred>", SLOT);
 }
+
+#[test]
+fn split_is_a_literal_default_only_for_deferred_ordinary_routes() {
+    let tree = parse(
+        r#"<Router split=true>
+            <Route path="/a"><Group/></Route>
+            <Route path="/b" split=false/>
+            <Route path="/c" deferred=false/>
+            <Route default=true split=true/>
+        </Router><Deferred split=true/><Group split=true/>"#,
+        SLOT,
+    );
+    let roots = tree.get_root();
+    let branches = &tree
+        .get_node(&roots[0])
+        .unwrap()
+        .control_flow_settings
+        .as_ref()
+        .unwrap()
+        .route_branches;
+    let enabled = |i: usize| {
+        tree.get_node(&branches[i].child_ids[0])
+            .unwrap()
+            .splits_subtree()
+    };
+    assert_eq!(
+        [enabled(0), enabled(1), enabled(2), enabled(3)],
+        [true, false, false, true]
+    );
+    assert!(tree.get_node(&roots[1]).unwrap().splits_subtree());
+    assert!(!tree.get_node(&roots[2]).unwrap().splits_subtree());
+}
+
+#[test]
+#[should_panic(expected = "split must be a boolean literal")]
+fn split_rejects_dynamic_properties() {
+    parse("<Deferred split={self.enabled}><Group/></Deferred>", SLOT);
+}
+
+#[test]
+#[should_panic(expected = "split must be a boolean literal")]
+fn split_rejects_dynamic_router_defaults() {
+    parse(
+        "<Router split={self.enabled}><Route default=true/></Router>",
+        SLOT,
+    );
+}
+
+#[test]
+#[should_panic(expected = "split may only be declared once")]
+fn split_rejects_duplicates() {
+    parse(
+        "<Router><Route default=true split=true split=false/></Router>",
+        SLOT,
+    );
+}
+
+#[test]
+#[should_panic(expected = "requires deferred=true")]
+fn synchronous_routes_cannot_request_network_code() {
+    parse(
+        "<Router><Route default=true split=true deferred=false/></Router>",
+        SLOT,
+    );
+}

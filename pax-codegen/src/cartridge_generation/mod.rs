@@ -31,12 +31,32 @@ pub fn render_cartridge(
     userland_manifest: &PaxManifest,
     is_designtime: bool,
 ) -> String {
+    render_program(merged_manifest, userland_manifest, is_designtime, None)
+}
+
+#[doc(hidden)]
+pub fn render_program(
+    merged_manifest: &PaxManifest,
+    userland_manifest: &PaxManifest,
+    is_designtime: bool,
+    plan: Option<&crate::split::SplitPlan>,
+) -> String {
+    let components = merged_manifest.generate_codegen_component_info();
+    let mut entry;
+    let (delivery, entry) = if let Some(plan) = plan.filter(|p| !p.sites.is_empty()) {
+        assert!(!is_designtime);
+        entry = userland_manifest.clone();
+        (Some(plan.partition(&mut entry, &components)), &entry)
+    } else {
+        (None, userland_manifest)
+    };
     templating::press_template_codegen_cartridge_snippet(
         templating::TemplateArgsCodegenCartridgeSnippet {
             cartridge_struct_id: merged_manifest.get_main_cartridge_struct_id(),
             definition_to_instance_traverser_struct_id: userland_manifest
                 .get_main_definition_to_instance_traverser_struct_id(),
-            components: merged_manifest.generate_codegen_component_info(),
+            components,
+            delivery,
             common_properties: CommonProperty::get_as_common_property(),
             type_table: userland_manifest.type_table.clone(),
             is_designtime,
@@ -48,8 +68,8 @@ pub fn render_cartridge(
             } else {
                 // A single literal works in memory and in file-based builds.
                 // App and loader expansions never share a sidecar or a symbol.
-                let bytes = pax_manifest::binary::to_release_vec(userland_manifest)
-                    .expect("encode release manifest");
+                let bytes =
+                    pax_manifest::binary::to_release_vec(entry).expect("encode release manifest");
                 proc_macro2::Literal::byte_string(&bytes).to_string()
             },
             engine_import_path: userland_manifest.engine_import_path.clone(),

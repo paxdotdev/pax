@@ -329,6 +329,20 @@ fn test_parentheses_units_must_be_adjacent() {
 }
 
 #[test]
+fn duration_literals_match_rust_constructors() {
+    for (literal, duration) in [
+        ("90ms", Duration::ms(90)),
+        ("0.3s", Duration::s(0.3)),
+        ("12f", Duration::frames(12)),
+    ] {
+        assert_eq!(
+            compute_paxel(literal, initialize_test_resolver()).unwrap(),
+            PaxValue::Duration(duration),
+        );
+    }
+}
+
+#[test]
 fn test_parentheses_duration_units() {
     let idr = initialize_test_resolver();
     let expr = "(100 + b)ms";

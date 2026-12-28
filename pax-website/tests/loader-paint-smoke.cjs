@@ -9,7 +9,7 @@ test('the packaged logo and bar paint before CSS or JavaScript arrives', async (
     const site = path.resolve(process.env.PAX_TEST_SITE);
     const browser = await chromium.launch({channel: process.env.PAX_TEST_BROWSER || 'chrome'});
     try {
-        for (const route of ['/', '/paxflix/']) {
+        for (const route of ['/', '/paxflix/', '/oscilloscope/']) {
             const page = await browser.newPage({
                 viewport: {width: 800, height: 600}, reducedMotion: 'reduce',
             });

@@ -36,6 +36,20 @@ class DrainedStartTests(unittest.TestCase):
             with self.subTest(at=at, count=count), self.assertRaisesRegex(ValueError, "start window"):
                 verify_drained(data)
 
+    def test_split_route_requires_completed_stable_deferred_groups(self):
+        for sample in self.run_data["mounts"].values():
+            sample.update(counts=[0]*6, deferred=[85, 0])
+        verify_drained(self.run_data)
+        for name in ("ready", "beforeWheel"):
+            for pair in (None, [0, 0], [85], [85, 1], [85, -1], [True, 0]):
+                data = deepcopy(self.run_data)
+                data["mounts"][name]["deferred"] = pair
+                with self.subTest(name=name, pair=pair), self.assertRaisesRegex(ValueError, "empty mount"):
+                    verify_drained(data)
+        self.run_data["mounts"]["beforeWheel"]["deferred"] = [86, 0]
+        with self.assertRaisesRegex(ValueError, "start window"):
+            verify_drained(self.run_data)
+
     def test_wheel_and_film_share_live_offset_after_wall_clock_shift(self):
         # A 6 ms backward adjustment after navigation would place the
         # dispatch at 8394 ms, before the final page sample at 8399 ms.

@@ -1,6 +1,6 @@
-<Router preflight=120ms>
+<Router split=true preflight=120ms>
     <LoaderPax/>
-    <Route path="/" metadata=RouteMetadata {
+    <Route path="/" preflight=1280ms metadata=RouteMetadata {
         title: "Pax — Build user interfaces"
         description: "Build creative, native, portable user interfaces with Rust and Pax, a free and open-source declarative UI language."
         index: true
@@ -19,7 +19,7 @@
         index: true
         markdown: "ai.md"
     }/>
-    <Route path="/paxflix" metadata=RouteMetadata {
+    <Route path="/paxflix" preflight=640ms metadata=RouteMetadata {
         title: "Paxflix — A live Pax example"
         description: "Explore Paxflix, an interactive cinema app built with Pax."
         index: false
@@ -47,46 +47,35 @@
         description: "Watch watercolor and lettering unfold in a scene from the Pax film."
         index: false
     }>
-        <DemoPage demo=Demo::Art title="LET SOFTWARE BE ART" light_mode={self.light_mode}>
-            <ArtStudy width=100% height=100%/>
-        </DemoPage>
+        <ArtPage light_mode={self.light_mode} />
     </Route>
     <Route path="/circuit-board" metadata=RouteMetadata {
         title: "CircuitBoard — A live Pax example"
         description: "Turn a 3D circuit board over to explore its components, traces and inscription."
         index: false
     }>
-        <DemoPage demo=Demo::CircuitBoard title="CIRCUITBOARD / LIVE" light_mode={self.light_mode}>
-            <CircuitBoard x=50% y=50% width={100% - 24px} height={100% - 24px} light_mode=true/>
-            <Rectangle width=100% height=100% fill={self.light_mode ? rgb(242,240,232) : BLACK}/>
-        </DemoPage>
+        <CircuitBoardPage light_mode={self.light_mode} />
     </Route>
     <Route path="/redo" metadata=RouteMetadata {
         title: "Redo — A live Pax example"
         description: "Practice French greetings by flipping a bilingual flashcard in Pax."
         index: false
     }>
-        <DemoPage demo=Demo::Redo title="REDO / LIVE" light_mode={self.light_mode}>
-            <Redo width=100% height=100%/>
-        </DemoPage>
+        <RedoPage light_mode={self.light_mode} />
     </Route>
     <Route path="/living-quilt" metadata=RouteMetadata {
         title: "Living Quilt — A live Pax example"
         description: "Send ripples through an interactive patchwork of animated tiles."
         index: false
     }>
-        <DemoPage demo=Demo::LivingQuilt title="LIVING QUILT / LIVE" light_mode={self.light_mode}>
-            <LivingQuilt width=100% height=100%/>
-        </DemoPage>
+        <LivingQuiltPage light_mode={self.light_mode} />
     </Route>
     <Route path="/print-room" metadata=RouteMetadata {
         title: "After Hours — Poster study"
         description: "A concert poster and its compiler-extracted reader text."
         index: false
     }>
-        <DemoPage demo=Demo::PrintRoom title="PRINT ROOM" light_mode={self.light_mode}>
-            <FeaturePoster x=50% y=50% width=264px height=96px sleeve_only=false/>
-        </DemoPage>
+        <PrintRoomPage light_mode={self.light_mode} />
     </Route>
     <Route default=true metadata=RouteMetadata {
         title: "Page not found — Pax"

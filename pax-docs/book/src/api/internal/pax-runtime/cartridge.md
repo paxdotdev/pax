@@ -44,6 +44,7 @@ Whether the source settings block was empty, including non-selector entries.
 Immutable template inputs shared by common and component property binding.
 Selectors and conditional blocks are prepared once and shared by instances.
 Instances share immutable definitions for matching selector timeline tracks.
+Inline definitions can be shared when no other layer contributes.
 Each resolution uses the current selectors and preserves node-local bindings.
 
 ## Functions

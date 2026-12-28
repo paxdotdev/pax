@@ -752,6 +752,7 @@ fn parse_manifest(project_root: &PathBuf) -> Result<PaxManifest, Report> {
         project_root,
         pax_compiler::static_analysis::BuildManifestOptions {
             is_designtime: true,
+            ..Default::default()
         },
     )
     .map_err(|err| eyre!("failed to analyze the Pax project before applying source: {err}"))

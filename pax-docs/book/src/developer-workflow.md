@@ -488,8 +488,11 @@ Changes to Rust, packaged assets, compiled component or handler requirements, or
 take the build path. A text edit can refresh the static HTML for an existing
 route while reusing the Wasm. Projects with an unrecognized local build
 script or procedural macro use Cargo for validation. Web previews with a
-custom loading screen can reuse both Wasm files after an application template edit.
-Edits to the loader or a template shared with the loader require a build.
+standalone loading screen can reuse both Wasm files after a compatible
+application template edit. Changing a runnable's loader declaration, its
+startup screen or a template used by that screen requires a build.
+Development previews keep [split panel and route code](components-composition.md#loading-code-on-demand)
+together. Check download behavior on a Web release.
 Editing the source of a [Markdown route](routing.md#standalone-markdown-pages)
 refreshes its raw file and HTML with the existing Wasm, unless Rust also embeds the source. This optimization applies
 to managed development runs with template reload enabled.
@@ -699,7 +702,10 @@ include `-Ctarget-feature=+simd128` to retain that acceleration. Explicit
 Debug and `--optimized-dev` builds skip bundle-size reporting. Use `--release`
 for shipping measurements, or `--profiling` for an optimized Wasm build with
 names retained for size analysis. The report lists emitted bytes for the
-bootstrap, application module when split, and generated JavaScript. A release
+bootstrap, split modules and generated JavaScript. For each literal route
+that can start downloading early, `Entry Wasm` includes the bootstrap, that
+page's module and its shared dependencies. Each row represents a separate
+cold visit. Later requests such as opening a panel are excluded. A release
 reuses gzip estimates from Wasm optimization. A blank estimate means no
 measurement was available. Profiling also estimates gzip for the remaining
 files. The report excludes media and leaves served files unchanged.

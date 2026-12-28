@@ -139,3 +139,54 @@ fn cli_requires_web_release_and_preserves_existing_commands() {
     assert!(parse(&["pax-cli", "build", "--release", "--target", "macos"]).is_ok());
     assert!(parse(&["pax-cli", "build", "--optimized-dev"]).is_ok());
 }
+
+#[test]
+fn graph_precompresses_shared_code_once_and_never_follows_a_manifest_path() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    for file in [
+        BOOTSTRAP,
+        "chunk_0.wasm",
+        "split_pax_0.wasm",
+        "split_pax_1.wasm",
+    ] {
+        fs::write(root.join(file), MODULE).unwrap();
+    }
+    fs::write(root.join(ADAPTER), "adapter").unwrap();
+    let graph = serde_json::json!({
+        "__chunk_0":["chunk_0.wasm", 8, []],
+        "pax_0":["split_pax_0.wasm", 8, ["__chunk_0"]],
+        "pax_1":["split_pax_1.wasm", 8, ["__chunk_0"]],
+    });
+    for invalid in [
+        "../outside.wasm",
+        "/outside.wasm",
+        "chunk_0.wasm",
+        "split_pax_2.wasm",
+    ] {
+        let mut copy = graph.clone();
+        copy["pax_1"][0] = invalid.into();
+        fs::write(root.join(GRAPH), copy.to_string()).unwrap();
+        assert!(modules(root, true).is_err());
+    }
+    for invalid in [
+        serde_json::json!(["__chunk_0", "__chunk_0"]),
+        serde_json::json!(["__chunk_1"]),
+        serde_json::json!(["pax_0"]),
+    ] {
+        let mut copy = graph.clone();
+        copy["pax_1"][2] = invalid;
+        fs::write(root.join(GRAPH), copy.to_string()).unwrap();
+        assert!(modules(root, true).is_err());
+    }
+    fs::write(root.join(GRAPH), graph.to_string()).unwrap();
+    assert_eq!(modules(root, true).unwrap().len(), 4);
+    precompress(root, true).unwrap();
+    for file in modules(root, true).unwrap() {
+        for extension in ["gz", "br"] {
+            assert!(root.join(format!("{file}.{extension}")).is_file());
+        }
+    }
+    fs::remove_file(root.join("chunk_0.wasm")).unwrap();
+    assert!(modules(root, true).is_err());
+}

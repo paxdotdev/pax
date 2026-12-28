@@ -4,11 +4,11 @@
 use super::{DeferredMounts, Group, Kind, Preparation, PreparationState};
 use crate::{ExpandedNode, ExpandedNodeIdentifier, RuntimeContext};
 use pax_runtime_api::{
-    loading::{LoadingAttempt, LoadingController},
-    Duration, LoaderKind, LoaderMount, LoaderStage, LoaderState, Percent,
+    loading::{LoadingAttempt, LoadingController, LoadingRequest},
+    Duration, LoaderDownload, LoaderKind, LoaderMount, LoaderStage, LoaderState, Percent,
 };
 use std::{
-    cell::OnceCell,
+    cell::{Cell, OnceCell, RefCell},
     rc::{Rc, Weak},
 };
 
@@ -18,8 +18,32 @@ pub(super) struct Presentation {
     node: OnceCell<Rc<ExpandedNode>>,
     progress: Rc<Preparation>,
     controller: LoadingController,
-    attempt: LoadingAttempt,
+    attempt: RefCell<LoadingAttempt>,
+    transfer: RefCell<LoaderDownload>,
+    waiting_for_code: Cell<bool>,
     kind: LoaderKind,
+}
+
+impl ExpandedNode {
+    pub(crate) fn loader_template(
+        &self,
+        parent: Option<&ExpandedNode>,
+    ) -> Option<crate::rendering::InstanceNodePtr> {
+        // An empty local <Loader/> consumes the slot and opts out of inheritance.
+        self.instance_node
+            .borrow()
+            .base()
+            .loader
+            .clone()
+            .or_else(|| parent.and_then(|node| node.instance_node.borrow().base().loader.clone()))
+            .filter(|t| {
+                !t.base()
+                    .template_node_type_id
+                    .as_ref()
+                    .is_some_and(|ty| ty.is_loader_slot())
+                    || !t.base().get_instance_children().borrow().is_empty()
+            })
+    }
 }
 
 impl Group {
@@ -28,6 +52,7 @@ impl Group {
         ctx: &Rc<RuntimeContext>,
         parent: &Rc<ExpandedNode>,
         owner: &Rc<ExpandedNode>,
+        fallback: Option<crate::rendering::InstanceNodePtr>,
     ) {
         let kind = match self.kind {
             Kind::Offscreen(_) => return,
@@ -40,24 +65,9 @@ impl Group {
             .get("preflight")
             .and_then(|v| v.typed_property::<Duration>());
         let cap = preflight.map_or(0, |p| p.get().as_milliseconds_f64().ceil() as u64);
-        // An empty local <Loader/> consumes the slot and opts out of inheritance.
-        let template = owner
-            .instance_node
-            .borrow()
-            .base()
-            .loader
-            .clone()
-            .or_else(|| match self.kind {
-                Kind::Route => parent.instance_node.borrow().base().loader.clone(),
-                _ => None,
-            })
-            .filter(|t| {
-                !t.base()
-                    .template_node_type_id
-                    .as_ref()
-                    .is_some_and(|ty| ty.is_loader_slot())
-                    || !t.base().get_instance_children().borrow().is_empty()
-            });
+        let template = fallback.or_else(|| {
+            owner.loader_template(matches!(self.kind, Kind::Route).then_some(parent.as_ref()))
+        });
         if cap == 0 && template.is_none() {
             return;
         }
@@ -65,12 +75,22 @@ impl Group {
             return;
         };
         let Some(template) = template else { return };
+        let split = owner
+            .instance_node
+            .borrow()
+            .base()
+            .pending_split()
+            .is_some();
         let controller = LoadingController::new();
         controller.advance((ctx.shared_globals().get_elapsed_millis)() as u64);
         let attempt = controller
             .begin(LoaderState {
                 kind,
-                stage: LoaderStage::Preparing,
+                stage: if split {
+                    LoaderStage::Downloading
+                } else {
+                    LoaderStage::Preparing
+                },
                 ..Default::default()
             })
             .unwrap();
@@ -80,7 +100,9 @@ impl Group {
             node: OnceCell::new(),
             progress,
             controller,
-            attempt,
+            attempt: RefCell::new(attempt),
+            waiting_for_code: Cell::new(split),
+            transfer: Default::default(),
             kind,
         });
         ctx.deferred
@@ -94,6 +116,57 @@ impl Group {
 }
 
 impl Presentation {
+    pub(super) fn take_retry(&self) -> bool {
+        if self.controller.take_request() != Some(LoadingRequest::Retry) {
+            return false;
+        }
+        let Some(previous) = self.controller.context().snapshot() else {
+            return false;
+        };
+        let Some(attempt) = self.controller.begin(LoaderState {
+            kind: self.kind,
+            stage: LoaderStage::Downloading,
+            attempt: previous.attempt + 1,
+            ..Default::default()
+        }) else {
+            return false;
+        };
+        self.attempt.replace(attempt);
+        true
+    }
+
+    pub(super) fn transfer(
+        &self,
+        ctx: &RuntimeContext,
+        download: LoaderDownload,
+        ready: bool,
+        error: Option<String>,
+        retryable: bool,
+    ) {
+        self.controller
+            .advance((ctx.shared_globals().get_elapsed_millis)() as u64);
+        self.transfer.replace(download.clone());
+        self.waiting_for_code.set(!ready);
+        let stage = if ready {
+            LoaderStage::Preparing
+        } else if error.is_some() {
+            LoaderStage::Failed
+        } else {
+            LoaderStage::Downloading
+        };
+        self.controller.publish(
+            &self.attempt.borrow(),
+            LoaderState {
+                kind: self.kind,
+                stage,
+                download,
+                can_retry: error.is_some() && retryable,
+                error,
+                ..Default::default()
+            },
+        );
+    }
+
     fn mount(&self, ctx: &Rc<RuntimeContext>, owner: &Rc<ExpandedNode>, parent: &Rc<ExpandedNode>) {
         let Some(attachment) = owner.authored_attachment.borrow().clone() else {
             return;
@@ -126,10 +199,11 @@ impl Presentation {
         self.controller
             .advance((ctx.shared_globals().get_elapsed_millis)() as u64);
         self.controller.publish(
-            &self.attempt,
+            &self.attempt.borrow(),
             LoaderState {
                 kind: self.kind,
                 stage,
+                download: self.transfer.borrow().clone(),
                 mount: LoaderMount {
                     percent: percent.map(|value| Percent(value.into())),
                 },
@@ -145,7 +219,12 @@ impl Presentation {
         match self.progress.sample() {
             PreparationState::Cancelled => return false,
             PreparationState::Preparing(percent) => {
-                self.publish(ctx, LoaderStage::Preparing, percent);
+                if self.waiting_for_code.get() {
+                    self.controller
+                        .advance((ctx.shared_globals().get_elapsed_millis)() as u64);
+                } else {
+                    self.publish(ctx, LoaderStage::Preparing, percent);
+                }
                 // A nested boundary can make independent progress before the
                 // parent is visible. Its native surfaces must wait for that parent.
                 if self.node.get().is_none() {
@@ -183,6 +262,22 @@ impl Presentation {
 }
 
 impl DeferredMounts {
+    pub(in crate::engine) fn indicator_owner(
+        &self,
+        child: &ExpandedNode,
+    ) -> Option<Rc<ExpandedNode>> {
+        // Ordinary content needs no registry lookup even while a loader is on screen.
+        child.stack.loader()?;
+        let owner = child.template_parent.upgrade()?;
+        let loaders = self.loaders.borrow();
+        let view = loaders.get(&owner.id)?;
+        Rc::ptr_eq(&view.template, &child.instance_node.borrow()).then_some(owner)
+    }
+
+    pub(in crate::engine) fn has_indicator(&self, id: ExpandedNodeIdentifier) -> bool {
+        self.loaders.borrow().contains_key(&id)
+    }
+
     pub(in crate::engine) fn project_loaders(&self, children: &mut Vec<Rc<ExpandedNode>>) {
         let loaders = self.loaders.borrow();
         if loaders.is_empty() {
@@ -245,5 +340,38 @@ impl RuntimeContext {
             node.clone().recurse_unmount(self);
         }
         loader.controller.close();
+    }
+}
+
+impl crate::PaxEngine {
+    // Only a direct outlet affects document loading. In-page routers and
+    // charts have their own activation and input boundaries.
+    #[doc(hidden)]
+    pub fn document_route_stage(&self) -> Option<&'static str> {
+        let root = self.root_expanded_node.as_ref()?;
+        let ctx = &self.runtime_context;
+        let _graph = ctx.property_graph.enter();
+        let indicators = ctx.deferred.loaders.borrow();
+        for outlet in root.active_children.borrow().iter() {
+            for child in outlet
+                .active_children
+                .borrow()
+                .iter()
+                .filter(|n| n.deferred_route.get())
+            {
+                if let Some(view) = indicators.get(&child.id) {
+                    let stage = view.controller.context().snapshot()?.stage;
+                    return Some(if view.node.get().is_some() {
+                        stage.as_str()
+                    } else {
+                        "pending"
+                    });
+                }
+                if child.is_preparing() {
+                    return Some("pending");
+                }
+            }
+        }
+        None
     }
 }

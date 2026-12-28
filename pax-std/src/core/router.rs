@@ -14,8 +14,10 @@ use pax_runtime::api::NodeContext;
 ///
 /// Place one `LoaderPax`, `LoaderBasic` or custom `Loader` directly inside
 /// the Router for a shared indicator. Set `preflight` on the Router for a
-/// common allowance. Ordinary routes can override either default. Initial
-/// visits and routes with `deferred=false` skip both.
+/// common allowance. Set `split=true` for on-demand code in Web release
+/// and profiling builds. Ordinary routes can override each default.
+/// On direct visits and later navigation, the Route indicator wins, then
+/// the Router's, then the runnable's for its single top-level Router.
 ///
 /// The active subtree receives an implicit `route` binding with:
 ///
@@ -32,6 +34,8 @@ use pax_runtime::api::NodeContext;
 #[inlined(<Group/>)]
 pub struct Router {}
 
+// One remainder slot keeps a pending panel mounted if a sibling before
+// it disappears. Numbered slots can detach and restart the same request.
 /// Default route branch shell consumed by a parent [`Router`].
 ///
 /// A direct `LoaderPax`, `LoaderBasic` or custom `Loader` replaces the
@@ -47,14 +51,8 @@ pub struct Router {}
 #[route_branch(path = "path", default = "default", deferred = "deferred")]
 #[inlined(
     <Group width=100% height=100% anchor_x=0% anchor_y=0%>
-        for i in 0..self._projected_children_count {
-            slot(i)
-        }
+        slot()
     </Group>
-
-    @settings {
-        @mount: on_mount
-    }
 )]
 pub struct Route {
     /// Static route pattern, e.g. `/docs/:slug` or `/settings/*`.
@@ -66,15 +64,18 @@ pub struct Route {
     pub r#default: Property<bool>,
     /// Prepare across frames with input suspended inside the outgoing route
     /// until cancellation or handoff. Defaults to true. Use the literal `false` to
-    /// mount synchronously on navigation. Both settings use ordinary startup
-    /// on first load and leave unselected routes unmounted.
+    /// mount synchronously on navigation and skip inherited splitting.
+    /// Unselected routes remain unmounted.
     pub deferred: Property<bool>,
+    /// Load this branch's component code on demand in Web release and
+    /// profiling builds. Inherits the Router's literal boolean default or
+    /// false. Requires deferred mounting. Use `split=false` to ship this
+    /// destination with the containing code and still defer its mounting.
+    pub split: Property<bool>,
     /// Optional upper allowance for preparing nearby content after the first
     /// viewport is ready. Inherits the Router allowance or zero. Set `0ms`
     /// to skip extra work regardless of the selected indicator.
     pub preflight: Property<Duration>,
-    // Number of slotted children rendered by the route shell.
-    pub _projected_children_count: Property<usize>,
 }
 
 /// Stacked route branch consumed by a parent [`Router`].
@@ -259,21 +260,9 @@ impl Default for Route {
             path: Property::default(),
             r#default: Property::new(false),
             deferred: Property::new(true),
+            split: Property::default(),
             preflight: Property::default(),
-            _projected_children_count: Property::new(0),
         }
-    }
-}
-
-impl Route {
-    pub fn on_mount(&mut self, ctx: &NodeContext) {
-        let projected_children_count = ctx.projected_children_count.clone();
-        let deps = [projected_children_count.untyped()];
-        self._projected_children_count
-            .replace_with(LocalProperty::computed(
-                move || projected_children_count.get(),
-                &deps,
-            ));
     }
 }
 

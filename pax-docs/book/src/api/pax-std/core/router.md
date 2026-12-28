@@ -33,8 +33,16 @@ Type: `Property`<`bool`>
 
 Prepare across frames with input suspended inside the outgoing route
 until cancellation or handoff. Defaults to true. Use the literal `false` to
-mount synchronously on navigation. Both settings use ordinary startup
-on first load and leave unselected routes unmounted.
+mount synchronously on navigation and skip inherited splitting.
+Unselected routes remain unmounted.
+
+##### `split`
+Type: `Property`<`bool`>
+
+Load this branch's component code on demand in Web release and
+profiling builds. Inherits the Router's literal boolean default or
+false. Requires deferred mounting. Use `split=false` to ship this
+destination with the containing code and still defer its mounting.
 
 ##### `preflight`
 Type: `Property`<[`Duration`](../../../api/pax-runtime-api/animation.md#duration)>
@@ -179,8 +187,10 @@ old screen. Controls outside this outlet remain interactive.
 
 Place one `LoaderPax`, `LoaderBasic` or custom `Loader` directly inside
 the Router for a shared indicator. Set `preflight` on the Router for a
-common allowance. Ordinary routes can override either default. Initial
-visits and routes with `deferred=false` skip both.
+common allowance. Set `split=true` for on-demand code in Web release
+and profiling builds. Ordinary routes can override each default.
+On direct visits and later navigation, the Route indicator wins, then
+the Router's, then the runnable's for its single top-level Router.
 
 The active subtree receives an implicit `route` binding with:
 

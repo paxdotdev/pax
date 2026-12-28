@@ -72,6 +72,8 @@ toml_edit = "0.14.4"
 toml = "0.7"
 walkdir = "2.3.2"
 wasm-bindgen = { version = "0.2.92", features=["serde-serialize"] }
+wasmparser = { version = "0.245.1", default-features = false, features = ["std", "validate", "features", "simd"] }
+wasm-encoder = { version = "0.245.1", default-features = false, features = ["std", "wasmparser"] }
 
 [dev-dependencies]
 actix-test = "0.1.2"

@@ -8,12 +8,9 @@ repository = "https://github.com/paxdotdev/pax"
 publish = false
 
 [package.metadata.pax]
-loader = true
 title = "Pax — Build user interfaces"
 
 [package.metadata.pax.web]
-# The prepared hero starts its animation clock as the loader exits.
-loader_exit = "first_viewport"
 background_color = "#000000"
 server_owned_prefixes = ["/blog", "/ai", "/ai.md", "/apps/rust", "/calculator", "/art", "/circuit-board", "/redo", "/living-quilt"]
 title = "Pax — Build user interfaces"
@@ -22,10 +19,6 @@ site_name = "Pax"
 site_url = "https://pax.dev"
 social_image = "assets/branding/pax-share.png"
 social_image_alt = "Pax — A declarative UI language for Rust"
-
-[package.metadata.pax.web.loader_prep_by_route]
-"/" = { before_exit_ms = 1280, after_exit_ms = 0 }
-"/paxflix" = { before_exit_ms = 640, after_exit_ms = 0 }
 
 [features]
 default = ["app"]

@@ -131,6 +131,8 @@ export class PaxChassisWeb {
   begin_work_profile?(): boolean;
   take_work_profile?(): object | null;
   enable_native_staging(): void;
+  document_route_stage(): string | undefined;
+  deferred_mount_counts(): [issued: number, pending: number];
   deferred_mount_elapsed_ms(): number;
   tick(mountBudgetMs?: number): any;
   tick_profiled(mountBudgetMs?: number): [any, [string, number][], {passes: number; rebuilds: number; structural_reconciliations: number; records_retained: number; orders_updated: number; records_updated: number; masks_evaluated: number; mask_candidates: number; rebuild_reason: string | null; rebuild_node: number | null; rebuild_origins: ({file: string; line: number; node: number | null; count: number} | null)[]}, InputQueryWork];

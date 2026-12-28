@@ -941,6 +941,17 @@ impl PaxChassisWeb {
         self.engine.borrow().runtime_context.enable_native_staging();
     }
 
+    pub fn document_route_stage(&self) -> Option<String> {
+        self.engine
+            .borrow()
+            .document_route_stage()
+            .map(str::to_owned)
+    }
+
+    pub fn deferred_mount_counts(&self) -> JsValue {
+        js_value_serde::to_value(&self.engine.borrow().deferred_mount_counts())
+    }
+
     pub fn deferred_mount_elapsed_ms(&self) -> f64 {
         self.engine.borrow().deferred_mount_elapsed_ms()
     }

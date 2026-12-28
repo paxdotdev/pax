@@ -473,6 +473,37 @@ For a logo that leaves a Scroller and joins fixed navigation, the
 into an additive Overlay. See [fixed Overlays](compositing-effects.md#fixed-overlays)
 and [moving existing nodes](event-handling-rust.md#find-and-move-existing-nodes).
 
+### Smooth a display value
+
+A mouse wheel can move a playhead in large steps. To soften them, add a
+second `Property<f64>` named `smoothed_scroll_y` to the component above and
+bind it once in the mount handler.
+
+```rust
+pub fn on_mount(&mut self, _ctx: &NodeContext) {
+    self.smoothed_scroll_y.replace_with(
+        self.scroll_y.local().smooth(Duration::ms(90)),
+    );
+}
+```
+
+Use `self.smoothed_scroll_y` in the timeline's `playhead` expression. Keep
+`scroll_pos_y=bind:self.scroll_y` on the Scroller. Use that original value
+for measurements, restoration and threshold checks.
+
+`LocalProperty<f64>::smooth` takes an explicit
+[duration](animation-motion.md#imperative-easing). The first sample is
+exact. Each observed change blends in over that duration, even during a
+reversal. The changes overlap, so the display reaches the exact destination
+one duration after the last change and stops following the clock. A zero
+or negative duration passes changes through immediately.
+
+Smoothing applies to all changes, including trackpad input and programmatic
+jumps. To bypass it for reduced motion or hidden content, use
+`smooth_while(Duration::ms(90), &enabled)` with a `LocalProperty<bool>`.
+When `enabled` becomes false the display takes the current value immediately
+and discards unfinished motion. Re-enabling starts from there.
+
 ### React to a threshold
 
 A playhead samples a pose at each position. To start a timed animation on

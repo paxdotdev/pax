@@ -47,6 +47,7 @@ function harness(holdPresentation = false) {
         let startupWork = state;
         let startupScheduler = {request() { state.wakes++; }, dispose() { state.events.push('disposed'); }};
         const liveSession = {options: {holdPresentation: state.holdPresentation},
+            sampleRouteStage() {}, publishRouteStage() {},
             didPrepare() { state.events.push('prepared'); },
             didMount() { state.events.push('mounted'); }, failStartup(error) { throw error; }};
         const sharedWorkBudget = {remaining: 4, run(budget, callback) { return callback(budget); }, charge() {}};

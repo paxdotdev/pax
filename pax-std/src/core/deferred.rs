@@ -26,6 +26,11 @@ use std::rc::Rc;
 #[primitive("pax_std::core::deferred::DeferredInstance")]
 #[pax_document(children)]
 pub struct Deferred {
+    /// In Web release and profiling builds, load the children's component code
+    /// on demand. Use a literal boolean. Defaults to false. Code also used by
+    /// the owner or indicator stays available. A failed download offers local
+    /// retry even when successful loads are silent.
+    pub split: Property<bool>,
     /// Upper allowance for nearby content after visible layout is ready.
     /// Defaults to zero. Unused time never holds back the first presentation.
     pub preflight: Property<Duration>,
@@ -116,14 +121,19 @@ impl InstanceNode for DeferredInstance {
     }
 }
 
-/// Temporary presentation while a live Deferred or ordinary Route prepares.
+/// Temporary presentation for a Deferred, ordinary Route or runnable.
 ///
-/// Place directly inside a Deferred, Router or Route. Use the built-ins
-/// directly for a single indicator or put custom content inside this slot.
-/// Custom descendants inherit `@loader` and `ctx.loader()`. Loader content
+/// Use a built-in directly for a single indicator or put custom content inside
+/// this slot. Descendants inherit `@loader` and `ctx.loader()`. Loader content
 /// is separate from the prepared subtree, its slots and intrinsic size.
-/// An empty `<Loader/>` overrides an inherited Router indicator with silence.
-/// Initial Web startup uses the application's configured loading screen.
+///
+/// On a Router, supplies a default for each ordinary route, including direct
+/// visits. A Route can override it with a different indicator or use `<Loader/>`
+/// for silence. A failed split download still offers local retry.
+///
+/// At the top level of a runnable, supplies a default for its single direct
+/// Router. Without a direct Router it selects a standalone Web startup screen.
+/// That slot takes one self-contained component without arguments.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[primitive("pax_std::core::deferred::LoaderInstance")]

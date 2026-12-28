@@ -46,7 +46,11 @@ OBSERVE_REVEAL = """{
             if (target.matches('.pax-loading-host > .pax-loading-overlay') && target.hidden === true) {
                 reveal.overlay = target;
                 reveal.hiddenAt = performance.now();
-            } else if (target.matches('.pax-loading-host') && ['failed','cancelled'].includes(target.dataset.paxLoading)) {
+            } else if (target.matches('#mount > .pax-mount[data-pax-loading=active]')) {
+                reveal.route = target;
+                reveal.hiddenAt = performance.now();
+            } else if (target.matches('.pax-loading-host, #mount > .pax-mount')
+                    && ['failed','cancelled'].includes(target.dataset.paxLoading)) {
                 reveal.error = 'Paxflix loader ' + target.dataset.paxLoading;
             } else continue;
             observer.disconnect();
@@ -59,11 +63,14 @@ OBSERVE_REVEAL = """{
 
 BEFORE_FIRST_WHEEL = """async () => {
     await window.scrollBenchmarkReveal.wait();
-    const {overlay, hiddenAt} = window.scrollBenchmarkReveal;
+    const {overlay, route, hiddenAt} = window.scrollBenchmarkReveal;
     const {outer, measure} = window.scrollBenchmark;
-    if (!overlay.isConnected || overlay.parentElement !== outer.closest('.pax-loading-host')
-        || overlay.hidden !== true || overlay.getClientRects().length || outer.scrollTop !== 0) {
-        throw Error('Expected the hidden Paxflix loader and an unscrolled viewport before input');
+    const ready = route
+        ? route.isConnected && route === outer.closest('.pax-mount') && route.dataset.paxLoading === 'active'
+        : overlay?.isConnected && overlay.parentElement === outer.closest('.pax-loading-host')
+            && overlay.hidden === true && !overlay.getClientRects().length;
+    if (!ready || outer.closest('[inert]') || outer.scrollTop !== 0) {
+        throw Error('Expected the active Paxflix viewport at the top before input');
     }
     const live = measure(2);
     if (!live) throw Error('Missing shelf hosts before the first wheel');
@@ -71,16 +78,19 @@ BEFORE_FIRST_WHEEL = """async () => {
 }"""
 
 # All shelf hosts can exist while their cards are still being mounted.
-# Match PaxEngine::background_counts and keep the counters for offline checks.
+# A split route uses the live scheduler after initial startup. Retain both
+# sets of counters so archived full-app runs can still be checked.
 DRAINED = """() => {
     // Queue counts can transiently reach zero during the last mount.
     // The full-window route exposes paxApp once init_web has resolved.
     if (!window.paxApp) return false;
     const counts = window.chassis?.background_counts?.();
     if (counts?.length !== 6) throw Error('Expected Pax background mount counts');
-    if (counts.slice(3).some(Boolean)) return false;
+    const deferred = window.chassis.deferred_mount_counts?.() ?? [0, 0];
+    if (deferred.length !== 2) throw Error('Expected Pax deferred mount counts');
+    if (counts.slice(3).some(Boolean) || deferred[1]) return false;
     if (scrollBenchmark.outer.scrollTop !== 0) throw Error('Expected an unscrolled viewport');
-    return {at:performance.now(), appMounted:true, counts:Array.from(counts)};
+    return {at:performance.now(), appMounted:true, counts:Array.from(counts), deferred:Array.from(deferred)};
 }"""
 
 # The ruler scrolls on Chrome's compositor. Reading scrollTop on the main thread
@@ -88,7 +98,8 @@ DRAINED = """() => {
 SETUP = """({minimumShelves, visualOnly}) => {
     const reveal = window.scrollBenchmarkReveal;
     if (reveal?.error) throw Error(reveal.error);
-    if (reveal && !reveal.overlay && !document.querySelector('.pax-loading-host[data-pax-loading=revealing]')) return false;
+    if (reveal && !reveal.overlay && !reveal.route && !document.querySelector(
+        '.pax-loading-host[data-pax-loading=revealing], #mount > .pax-mount[data-pax-loading=revealing]')) return false;
     const outer = [...document.querySelectorAll('.scroller-container')]
         .find(e => e.scrollHeight - e.clientHeight >= 4310);
     if (!outer || outer.scrollTop !== 0) return false;
@@ -425,11 +436,14 @@ def verify_drained(run, *, archived=False):
     ready, live = snapshots.get("ready"), snapshots.get("beforeWheel")
     for sample in (ready, live):
         counts = sample.get("counts") if isinstance(sample, dict) else None
+        deferred = sample.get("deferred", [0, 0]) if isinstance(sample, dict) else None
         if (not isinstance(counts, list) or sample.get("appMounted") is not True or len(counts) != 6
-                or not all(type(v) is int and v >= 0 for v in counts)
-                or counts[0] == 0 or any(counts[3:])):
+                or not isinstance(deferred, list) or len(deferred) != 2
+                or not all(type(v) is int and v >= 0 for v in counts + deferred)
+                or (counts[0] == 0 and deferred[0] == 0) or any(counts[3:]) or deferred[1]):
             raise ValueError("Expected a mounted app and empty mount queues at setup and before input")
     if (ready["counts"] != live["counts"]
+            or ready.get("deferred") != live.get("deferred")
             or not 0 <= ready["at"] <= live["at"] <= run["wheels"][0]["at"]):
         raise ValueError("Mount counters changed during setup or were measured outside the start window")
 

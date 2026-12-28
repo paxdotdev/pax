@@ -11,7 +11,7 @@ const send = (uri, accept, method = 'GET') => handler({request: {
 }});
 
 test('quality, explicit exclusions and fallback select distinct immutable objects', () => {
-    for (const file of ['pax-cartridge_bg.wasm', 'split_application.wasm']) {
+    for (const file of ['pax-cartridge_bg.wasm', 'split_application.wasm', 'split_pax_0.wasm', 'chunk_12.wasm']) {
         const uri = prefix + file;
         for (const [header, suffix] of [
             [undefined, ''], ['', ''], ['identity', ''], ['deflate', ''],
@@ -47,7 +47,7 @@ test('vary on identity and compressed responses without dropping other fields', 
 });
 
 test('leave previous releases, blog, ordinary assets and existing variant names alone', () => {
-    for (const uri of [prefix.replace('v2/', '') + 'pax-cartridge_bg.wasm', prefix + 'other.wasm',
+    for (const uri of [prefix.replace('v2/', '') + 'pax-cartridge_bg.wasm', prefix + 'other.wasm', prefix + 'split_pax_other.wasm', prefix + 'chunk_.wasm',
         '/blog/_pax/header/pax-cartridge_bg.wasm', '/pax-cartridge_bg.wasm', prefix + 'pax-cartridge.js',
         prefix + 'split_application.wasm.gz']) {
         assert.equal(send(uri, 'br').uri, uri);
@@ -58,7 +58,7 @@ test('leave previous releases, blog, ordinary assets and existing variant names 
 });
 
 const site = process.env.PAX_TEST_SITE;
-test('packaged website exports just its own entry and loader, and passes HTTP verification',
+test('packaged website exports its own entry and verifies the delivered module set over HTTP',
     {skip: !site && 'set PAX_TEST_SITE to the production package'}, async t => {
         const {createServer} = require('node:http');
         const exec = require('node:util').promisify(require('node:child_process').execFile);
@@ -69,8 +69,19 @@ test('packaged website exports just its own entry and loader, and passes HTTP ve
         const exports = WebAssembly.Module.exports(wasm).map(e => e.name).filter(n => n.startsWith('__pax_init_web_'));
         const glue = readFileSync(join(runtime, 'pax-cartridge.js'), 'utf8');
         const entry = glue.match(/export \{ (__pax_init_web_[a-f0-9]+) as init_web \}/)[1];
-        assert.deepEqual(exports.sort(), [entry, entry + '_loader']);
-        assert.ok(glue.includes('export { ' + entry + '_loader as init_loading_screen }'));
+        const graph = plan.objects.some(o => o.name === 'pax-modules.json')
+            ? JSON.parse(readFileSync(join(runtime, 'pax-modules.json'), 'utf8')) : null;
+        const startup = !graph || !!graph.application;
+        const expected = [entry];
+        if (graph?.application) expected.push(entry + '_has_loader');
+        if (startup) expected.push(entry + '_loader');
+        assert.deepEqual(exports.sort(), expected);
+        assert.equal(glue.includes('export { ' + entry + '_loader as init_loading_screen }'), startup);
+        if (graph) for (const [name, size] of Object.values(graph)) {
+            const bytes = readFileSync(join(runtime, name));
+            assert.equal(bytes.length, size);
+            assert.ok(WebAssembly.validate(bytes), name);
+        }
 
         // Use the production metadata and run both edge events. No direct
         // suffix selection here, so accidental identity responses fail verification.

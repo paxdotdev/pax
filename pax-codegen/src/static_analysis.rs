@@ -110,6 +110,8 @@ const PAX_STD_DESIGNTIME_SEED_IDENTIFIERS: &[&str] = &[
 #[derive(Clone, Copy, Default)]
 pub struct BuildManifestOptions {
     pub is_designtime: bool,
+    /// Include the local recovery control for on-demand Web modules.
+    pub split_web: bool,
 }
 
 pub fn build_manifest(project_path: &Path) -> Result<PaxManifest> {
@@ -195,38 +197,6 @@ pub fn build_program_catalog_from_sources(
     let mut registry = build_source_registry(packages, sources)?;
     registry.ensure_root_package_scanned()?;
     build_program_catalog(project_path, &mut registry, options)
-}
-
-/// Build a separate root definition graph for a configured loading component.
-/// The path is resolved in the application's crate-root scope, including re-exports.
-#[doc(hidden)]
-pub fn build_component_manifest_from_sources(
-    project_path: &Path,
-    packages: &[SourcePackage],
-    root: &str,
-    options: BuildManifestOptions,
-    sources: crate::configured_source::Sources,
-) -> Result<PaxManifest> {
-    let mut registry = build_source_registry(packages, sources)?;
-    registry.ensure_root_package_scanned()?;
-    let scope = registry
-        .runnables
-        .iter()
-        .find(|r| r.package_name == registry.root_package_name)
-        .ok_or_else(|| eyre!("loading component requires an application root"))?
-        .scope
-        .clone();
-    let scope = registry
-        .scopes
-        .get(&scope.import_root)
-        .cloned()
-        .unwrap_or(scope);
-    let path = registry.resolve_declared_root(root, &scope, &mut HashSet::new())?;
-    let item = registry.items_by_import_path[&path].clone();
-    if !matches!(item.kind, PaxItemKind::FullComponent { .. }) {
-        return Err(eyre!("loader must name a Pax component with a template"));
-    }
-    build_definitions(project_path, &mut registry, &[item], options)
 }
 
 /// Resolve a component library's source dependencies without constructing UI
@@ -342,6 +312,15 @@ fn build_definitions(
 
     for root in roots {
         build_item_recursive(&mut ctx, registry, &root.import_path)?;
+    }
+    if options.split_web
+        && ctx
+            .component_definitions
+            .values()
+            .filter_map(|c| c.template.as_ref())
+            .any(|template| template.get_nodes().iter().any(|n| n.splits_subtree()))
+    {
+        build_item_recursive(&mut ctx, registry, TypeId::SPLIT_FAILURE)?;
     }
     if options.is_designtime {
         extend_designtime_manifest_with_pax_std_types(&mut ctx, registry)?;
@@ -3125,45 +3104,6 @@ struct PaxConfig {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn loading_component_graph_excludes_application_only_definitions() {
-        let source = r#"
-            #[pax] #[primitive("pax_std::core::blank_component::BlankComponent")]
-            pub struct BlankComponent {}
-            #[pax] #[inlined(<BlankComponent />)] pub struct Boot {}
-            #[pax] #[inlined(<BlankComponent />)] pub struct AppOnly {}
-            #[pax] #[inlined(<AppOnly />)] pub struct Main {}
-            runnable! { root: Main }
-        "#;
-        let (directory, _) = catalog_fixture(source);
-        let entry = directory.path().join("lib.rs").canonicalize().unwrap();
-        let package = SourcePackage {
-            entry: entry.clone(),
-            manifest_dir: directory.path().into(),
-            name: "fixture".into(),
-            crate_name: "fixture".into(),
-            dependencies: Default::default(),
-            links: Default::default(),
-        };
-        let manifest = build_component_manifest_from_sources(
-            directory.path(),
-            &[package],
-            "crate::Boot",
-            Default::default(),
-            [(entry, syn::parse_file(source).unwrap())].into(),
-        )
-        .unwrap();
-        let names: Vec<_> = manifest
-            .components
-            .keys()
-            .map(|id| id.get_unique_identifier())
-            .collect();
-        assert!(names.iter().any(|name| name.contains("Boot")));
-        assert!(!names
-            .iter()
-            .any(|name| name.contains("AppOnly") || name.contains("Main")));
-    }
-
-    #[test]
     fn document_contract_is_a_static_rust_declaration() {
         let source = "#[pax] #[pax_document(children)] struct Carousel {}";
         let item: syn::ItemStruct = syn::parse_str(source).unwrap();
@@ -3440,7 +3380,10 @@ mod tests {
         for is_designtime in [false, true] {
             let manifest = build_manifest_with_options(
                 &layout.cartridge_dir,
-                BuildManifestOptions { is_designtime },
+                BuildManifestOptions {
+                    is_designtime,
+                    ..Default::default()
+                },
             )
             .unwrap();
             let rich =
@@ -3579,6 +3522,7 @@ mod tests {
             "../examples/fixtures/increment",
             BuildManifestOptions {
                 is_designtime: true,
+                ..Default::default()
             },
             &[
                 "crate::Example",

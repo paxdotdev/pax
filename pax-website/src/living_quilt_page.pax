@@ -1,0 +1,3 @@
+<DemoPage sources={self.sources} demo=Demo::LivingQuilt title="LIVING QUILT / LIVE" light_mode={self.light_mode}>
+    <LivingQuilt width=100% height=100%/>
+</DemoPage>

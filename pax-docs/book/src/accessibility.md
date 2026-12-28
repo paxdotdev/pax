@@ -122,6 +122,8 @@ the live scene, including the transition between their links and controls.
 
 Extraction follows authored source order, component inputs, and projected
 children. It resolves statically known values, conditions, and bounded repeats.
+For a [route or deferred panel](components-composition.md#loading-a-panel-or-route),
+the article includes the destination content and skips the temporary indicator.
 A literal `markdown=true` uses Markdown for that Text; raw HTML and unsafe
 link schemes are omitted.
 

@@ -52,7 +52,7 @@ import { ScreenshotPatch } from "./classes/messages/screenshot-patch";
 import { NativeMaskUpdatePatch } from "./classes/messages/native-mask-update-patch";
 import { isIOSWebKitBrowser } from "./classes/surface-host-policy";
 import { HIDDEN_TAB_FRAME_FALLBACK_MS } from "./utils/helpers";
-import { browserRouteLocation, replaceCurrentRouteHistoryState, serializeRouteLocation } from "./utils/route-location";
+import { browserRouteLocation, literalRouteKey, replaceCurrentRouteHistoryState, serializeRouteLocation } from "./utils/route-location";
 import {normalizePath} from "./utils/navigation";
 import { updateDocumentRouteMetadata } from "./utils/route-metadata";
 
@@ -95,6 +95,9 @@ export interface MountedApp { readonly closed: Promise<void>; close(): void; req
 
 export type Glue = typeof import("./types/pax-cartridge") & {
     init_loading_screen?: (host: any) => Promise<any>;
+    paxHasLoadingScreen?: (entry: string) => boolean;
+    paxPrimeRoute?: (path: string) => void;
+    paxFinishPrime?: () => void;
 };
 export interface ApplicationSurface extends MountedApp {
     readonly mounted: Promise<void>;
@@ -117,7 +120,7 @@ const hosts = new Set<ReturnType<typeof createApplicationHost>>();
 type CartridgeLoad = {promise: Promise<Glue>; controller: AbortController; users: number; settled: boolean};
 const glueLoads = new Map<string, CartridgeLoad>();
 const shutdownObservers = new WeakMap<object, Set<(pending: number) => void>>();
-async function loadCartridge(url: string, signal?: AbortSignal, overlap = false): Promise<Glue> {
+async function loadCartridge(url: string, signal?: AbortSignal, overlap = false, initialPath?: string): Promise<Glue> {
     signal?.throwIfAborted();
     const key = new URL(`${url}.js`, document.baseURI).href;
     let load = glueLoads.get(key);
@@ -125,7 +128,14 @@ async function loadCartridge(url: string, signal?: AbortSignal, overlap = false)
         const controller = new AbortController();
         const promise = Promise.resolve().then(async () => {
             controller.signal.throwIfAborted();
-            const imported = import(key) as Promise<Glue>;
+            const imported = (import(key) as Promise<Glue>).then(glue => {
+                controller.signal.throwIfAborted();
+                if (initialPath && glue.paxPrimeRoute) {
+                    glue.paxPrimeRoute(initialPath);
+                    controller.signal.addEventListener('abort', () => glue.paxFinishPrime?.(), {once: true});
+                }
+                return glue;
+            });
             const fetchBinary = async () => {
                 controller.signal.throwIfAborted();
                 const response = await fetch(new URL(`${url}_bg.wasm`, document.baseURI), {signal: controller.signal});
@@ -163,7 +173,7 @@ async function loadCartridge(url: string, signal?: AbortSignal, overlap = false)
         // wasm-bindgen's module state is shared. Never overlap a new initializer
         // with an abandoned one that may still be completing installation.
         await abortable(load.promise.catch(() => undefined), signal);
-        return loadCartridge(url, signal, overlap);
+        return loadCartridge(url, signal, overlap, initialPath);
     }
     // A page can close before the queued initializer starts. Release that
     // caller synchronously so a last-owner abort prevents even the early GET.
@@ -199,14 +209,23 @@ export async function init_web(options: WebInitOptions): Promise<MountedApp> {
         throw new Error("entry must name a declared runnable root");
     }
     // Retain this snapshot through bootstrap, loader preparation and retries.
+    const location = options.documentRouting ? browserRouteLocation() : undefined;
+    const path = location && normalizePath(location.pathname);
     options = {...options, startupData: options.startupData?.slice(),
-        ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs,
-            options.documentRouting ? normalizePath(browserRouteLocation().pathname) : undefined),
+        ...readLoaderOptions(options.loaderExit, options.loaderPrepHeadroomMs, path),
         cartridgeUrl: new URL(options.cartridgeUrl, document.baseURI).href};
-    const glue = await loadCartridge(options.cartridgeUrl, options.signal, canOverlapLoaderRequests(options));
+    const routePreview = path && !document.hidden && options.element.querySelector(':scope > [data-pax-route-preview]');
+    const glue = await loadCartridge(options.cartridgeUrl, options.signal,
+        !!routePreview || canOverlapLoaderRequests(options),
+        !document.hidden && location ? literalRouteKey(location) : undefined);
     options.signal?.throwIfAborted();
-    if (glue.init_loading_screen) return startLoadingApplication(options, glue, createApplicationHost);
-    return createApplicationHost().initApplication({...options, glue});
+    if (glue.init_loading_screen) {
+        return startLoadingApplication(options, glue, createApplicationHost);
+    }
+    return createApplicationHost().initApplication({...options, glue}).catch(error => {
+        glue.paxFinishPrime?.();
+        throw error;
+    });
 }
 export function mount(selector_or_element: string | HTMLElement, extensionlessUrl: string): Promise<MountedApp> {
     const element = typeof selector_or_element === "string" ? document.querySelector(selector_or_element) : selector_or_element;
@@ -292,6 +311,38 @@ class MountSession implements MountedApp {
     private starting = true;
     private presentationStarted = false;
     private clockHeld = false;
+    // null still owns a speculative request, even without static artwork.
+    private routePreview?: Element | null;
+    private routeStage?: string;
+    // A settled document needs no per-frame Router queries. Resume them on
+    // navigation, including Back during a download.
+    watchDocumentRoute() {
+        if (this.options.documentRouting && !this.options.holdPresentation) this.routeStage = 'pending';
+    }
+    sampleRouteStage(chassis: PaxChassisWeb) {
+        if (this.routeStage !== undefined) {
+            this.routeStage = chassis.document_route_stage?.() ?? 'active';
+        }
+    }
+    // The root can mount before the route's module has arrived. Retire
+    // the static artwork only when a real frame has passed publication.
+    publishRouteStage() {
+        if (!this.routeStage || this.routeStage === 'pending') return;
+        this.finishRoutePreview();
+        if (this.region.dataset.paxLoading !== this.routeStage) {
+            this.region.dataset.paxLoading = this.routeStage;
+        }
+        if (this.routeStage === 'active') {
+            this.routeStage = undefined;
+        }
+    }
+    finishRoutePreview() {
+        if (this.routePreview === undefined) return;
+        const preview = this.routePreview;
+        this.routePreview = undefined;
+        this.options.glue.paxFinishPrime?.();
+        preview?.remove();
+    }
     loaderExited = false;
     private startupFailure?: {reason: unknown};
     private abort = () => this.close();
@@ -337,6 +388,10 @@ class MountSession implements MountedApp {
             this.region.setAttribute("aria-hidden", "true");
         }
         options.element.appendChild(this.region);
+        if (options.documentRouting && !options.holdPresentation) {
+            this.watchDocumentRoute();
+            this.routePreview = options.element.querySelector(':scope > [data-pax-route-preview]');
+        }
         options.signal?.addEventListener("abort", this.abort, {once: true});
     }
     request(bytes: Uint8Array): Promise<Uint8Array> {
@@ -560,6 +615,7 @@ function disposeCurrentChassis() {
     currentMount?.removeAttribute("data-pax-startup");
     const chassis = currentChassis;
     if (chassis) nativeMessageOwners.delete(chassis);
+    liveSession?.finishRoutePreview();
     // Revoke routing before running disposers, which can trigger host callbacks.
     currentChassis = null;
     currentMount = null;
@@ -788,6 +844,9 @@ function attachChassis(chassis: PaxChassisWeb, mount: Element) {
                     // attribute a persistent wait even before the next seal.
                     nativePool.startupSurfacesReady(report.preparation.visible_wait);
                 }
+                if (!report.visible_pending && !report.blocker && (!presentation || !presentation.hasPendingFrame)) {
+                    liveSession?.publishRouteStage();
+                }
                 recordService?.(report);
                 // A loader tick or the next scroll position can replace a
                 // queued first draw. Once the visible batch owns its snapshots
@@ -841,7 +900,10 @@ function initializeChassis(chassis: PaxChassisWeb, mount: Element) {
     }, []);
     let syncRouteLocation = () => {
         let url = browserRouteLocation();
-        if (liveSession?.options.documentRouting) replaceCurrentRouteHistoryState(url);
+        if (liveSession?.options.documentRouting) {
+            liveSession.watchDocumentRoute();
+            replaceCurrentRouteHistoryState(url);
+        }
         chassis.interrupt({
             "RouteChange": serializeRouteLocation(url),
         }, []);
@@ -1252,6 +1314,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 }
             } else {
                 publishedFence = fence;
+                liveSession?.publishRouteStage();
                 fenceRetry = undefined;
                 // The displayed revision is complete. A nearby repaint joins
                 // the next ordinary draw and shares its fence and input checks.
@@ -1369,6 +1432,7 @@ function runFrame(chassis: PaxChassisWeb, mount: Element, refresh = false, fromF
                 nativePool.recordInputQueryWork(input);
                 return messages;
             });
+            liveSession?.sampleRouteStage(chassis);
             sharedWorkBudget.charge(chassis.deferred_mount_elapsed_ms(), mountBudget, workBudget);
             withProfileMeasure("processMessages", () => {
                 if (presentation) presentation.receiveSettled(messages);
@@ -1661,7 +1725,7 @@ function processMessage(unwrapped_msg: any, chassis: PaxChassisWeb, objectManage
         let msg = unwrapped_msg["Navigate"];
         let patch : NavigationPatch = objectManager.getFromPool(NAVIGATION_PATCH);
         patch.fromPatch(msg);
-        if (liveSession?.options.documentRouting) nativePool.navigate(patch);
+        if (liveSession?.options.documentRouting) nativePool.navigate(patch, () => liveSession?.watchDocumentRoute());
         else currentMount?.dispatchEvent(new CustomEvent("pax-navigate", {detail: {url: patch.url, target: patch.target}, bubbles: true}));
     } else if (unwrapped_msg["SetCursor"]) {
         let msg = unwrapped_msg["SetCursor"];

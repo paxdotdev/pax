@@ -55,15 +55,30 @@ rate when converting wall-clock units for mixed-unit authoring.
 Converts the duration to milliseconds, using 60fps as the nominal
 frame duration when converting frame units for mixed-unit authoring.
 
+##### `frames`
+<pre><code class="api-signature language-rust ignore">pub fn frames(value: impl Into&lt;<a href="../../api/pax-runtime-api/pax_value/numeric.md#numeric">Numeric</a>&gt;) -&gt; Self</code></pre>
+
+Runtime frames, as in the PAXEL literal `12f`.
+
 ##### `is_frame_based`
 <pre><code class="api-signature language-rust ignore">pub fn is_frame_based(&amp;self) -&gt; bool</code></pre>
 
 Returns true when the duration is expressed in frame units.
 
+##### `ms`
+<pre><code class="api-signature language-rust ignore">pub fn ms(value: impl Into&lt;<a href="../../api/pax-runtime-api/pax_value/numeric.md#numeric">Numeric</a>&gt;) -&gt; Self</code></pre>
+
+Milliseconds, as in the PAXEL literal `90ms`.
+
 ##### `raw_value`
 <pre><code class="api-signature language-rust ignore">pub fn raw_value(&amp;self) -&gt; f64</code></pre>
 
 Raw value in this duration's own unit.
+
+##### `s`
+<pre><code class="api-signature language-rust ignore">pub fn s(value: impl Into&lt;<a href="../../api/pax-runtime-api/pax_value/numeric.md#numeric">Numeric</a>&gt;) -&gt; Self</code></pre>
+
+Seconds, as in the PAXEL literal `0.3s`.
 
 ---
 

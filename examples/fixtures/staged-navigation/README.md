@@ -2,9 +2,8 @@
 
 This web fixture puts **Contact**, **Delivery**, and **Review** in one
 scroller. Each section has a live Markdown heading, an instruction, a button,
-and a canvas background. Delivery also has a native image. Holding just that
-image response lets a tester navigate ready sections while Pax prepares
-Delivery. Links on either side of the embedded app make its keyboard boundary
+and a canvas background. Delivery also has a native image. Its ready controls
+remain accessible while that image downloads. Links on either side of the embedded app make its keyboard boundary
 observable. The host page has no generated reader article.
 
 From the repository root, start the WebGPU preview in a browser with WebGPU
@@ -25,7 +24,8 @@ node --test examples/fixtures/staged-navigation/check.cjs
 ```
 
 The check holds the image request, sends Tab and Shift-Tab, and reads Chrome's
-accessibility tree before and after releasing Delivery. Two comparison runs
+accessibility tree before and after releasing the image. It also checks
+that Review keeps focus when the image arrives. Two comparison runs
 use the same cartridge with `full_mount`, one with the same image held and
 one with all assets available.
 

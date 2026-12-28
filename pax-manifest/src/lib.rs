@@ -892,6 +892,10 @@ impl Display for TypeId {
 }
 
 impl TypeId {
+    /// The error presentation for a split request without an authored indicator.
+    #[doc(hidden)]
+    pub const SPLIT_FAILURE: &'static str = "pax_std::loading_screen::LoaderFailure";
+
     /// The standard loader annotation, independent of a local import alias.
     #[doc(hidden)]
     pub fn is_loader_slot(&self) -> bool {
@@ -1894,6 +1898,15 @@ pub struct TemplateNodeDefinition {
 }
 
 impl TemplateNodeDefinition {
+    /// Delivery policy belongs to the resolved standard boundary, independent
+    /// of import aliases and similarly named application properties.
+    #[doc(hidden)]
+    pub fn splits_subtree(&self) -> bool {
+        self.type_id.accepts_loader_slot() && self.settings.iter().flatten().any(|s| {
+            matches!(s, SettingElement::Setting(key, ValueDefinition::LiteralValue(PaxValue::Bool(true))) if key.token_value == "split")
+        })
+    }
+
     pub fn get_node_type(&self) -> NodeType {
         if let Some(cfsd) = &self.control_flow_settings {
             NodeType::ControlFlow(Box::new(cfsd.clone()))

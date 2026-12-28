@@ -10,11 +10,10 @@ from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from publish_runtime import RUNTIME, publish_runtime, runtime_prefix
+from publish_runtime import delivery_files, publish_runtime, runtime_prefix, website_target
 
 WEBSITE = Path(__file__).resolve().parents[1]
-BUCKET = "staging.pax.dev"
-DISTRIBUTION = "E29ZMWF6F0HQ61"
+HOST = "staging.pax.dev"
 MUTABLE = "public, max-age=0, must-revalidate"
 RESERVED = {"www", "build", "288", "_pax"}
 
@@ -47,6 +46,7 @@ def prepare(web, work):
     if missing:
         raise ValueError(f"Incomplete website release at {web}: missing {', '.join(missing)}")
     catalog = json.loads((web / "route-metadata.json").read_text())
+    _, _, runtime_files = delivery_files(web)
     routes = {"index.html"}
     documents = set()
     for route in catalog["routes"]:
@@ -67,7 +67,7 @@ def prepare(web, work):
         if not source.is_file() or source.name.endswith((".d.ts", ".map")) or source.name == "package.json":
             continue
         name = key.as_posix()
-        if name in RUNTIME or top == "snippets":
+        if name in runtime_files or top == "snippets":
             group = "runtime"
         elif name in routes:
             group = "entries"
@@ -109,24 +109,19 @@ def prepare(web, work):
 
 
 def publish(work, prefix, entries, public):
+    bucket, distribution = website_target("STAGING", HOST, "us-east-1")
+
     def aws(*args, capture=False):
         return subprocess.run(["aws", "--profile", "pax", "--region", "us-east-1", *map(str, args)],
                               check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
-    cfg = json.loads(aws("cloudfront", "get-distribution-config", "--id", DISTRIBUTION,
-                         "--output", "json", capture=True))["DistributionConfig"]
-    origins = cfg["Origins"]["Items"]
-    if (BUCKET not in cfg["Aliases"]["Items"] or len(origins) != 1 or origins[0]["OriginPath"] != ""
-            or origins[0]["DomainName"] != f"{BUCKET}.s3-website-us-east-1.amazonaws.com"):
-        raise ValueError("Staging alias or origin changed; refusing to publish")
-
     def upload(source, key, cache, *options):
-        aws("s3", "cp", source, f"s3://{BUCKET}/{key}", "--acl", "public-read", "--cache-control", cache,
+        aws("s3", "cp", source, f"s3://{bucket}/{key}", "--acl", "public-read", "--cache-control", cache,
             "--no-follow-symlinks", "--only-show-errors", *options)
 
     # Old HTML must continue to work during and after a cut. Never sync --delete
     # at the bucket root, or overwrite the old unversioned runtime used by older tabs.
-    publish_runtime(work / "runtime", prefix, BUCKET, "us-east-1")
+    publish_runtime(work / "runtime", prefix, bucket, "us-east-1", HOST)
     upload(work / "public", "", MUTABLE, "--recursive")
     for key in sorted(entries, key=lambda key: (key == "index.html", key)):
         upload(work / "entries" / key, key, MUTABLE, "--content-type", "text/html; charset=utf-8")
@@ -137,15 +132,15 @@ def publish(work, prefix, entries, public):
         if path.endswith("/index.html"):
             directory = path[:-len("index.html")]
             paths.update((directory, directory.rstrip("/") or "/"))
-    invalidation = aws("cloudfront", "create-invalidation", "--distribution-id", DISTRIBUTION,
+    invalidation = aws("cloudfront", "create-invalidation", "--distribution-id", distribution,
                        "--paths", *sorted(paths), "--query", "Invalidation.Id", "--output", "text", capture=True).strip()
     print(f"Waiting for staging invalidation {invalidation}…", flush=True)
-    aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", DISTRIBUTION, "--id", invalidation)
+    aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", distribution, "--id", invalidation)
 
 
 def verify_staging_blog():
     """Check the independently published blog through CloudFront, not the build tree."""
-    origin = f"https://{BUCKET}/blog/"
+    origin = f"https://{HOST}/blog/"
     with urlopen(origin, timeout=15) as response:
         html = response.read()
         if (response.headers.get_content_type() != "text/html"

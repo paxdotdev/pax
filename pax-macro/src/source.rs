@@ -545,52 +545,15 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
     // Keep the dependency's catalog and typed initializers available to Rust,
     // but only the selected library can start a Web app or its loader.
     let web_adapter = request.snapshot.facts["target_arch = \"wasm32\""] && crate::is_root_crate();
-    let loader = match owner_package
-        .metadata
-        .get("pax")
-        .and_then(|p| p.get("loader"))
-    {
-        None | Some(serde_json::Value::Bool(false)) => None,
-        Some(serde_json::Value::Bool(true)) => {
-            Some("pax_std::loading_screen::LoaderPax".to_string())
-        }
-        Some(serde_json::Value::String(path)) if !path.trim().is_empty() => Some(path.clone()),
-        _ => {
-            return Err(eyre!(
-                "package.metadata.pax.loader must be false, true, or a Rust component path"
-            ))
-        }
-    };
-    // Loader and application definitions must have independent reachability roots.
-    let mut loader_manifest = None;
-    let loader_snippet = if let Some(root) = loader.as_ref().filter(|_| web_adapter) {
-        let mut manifest = match pax_codegen::static_analysis::build_component_manifest_from_sources(
-            &project,
-            &packages,
-            root,
-            pax_codegen::static_analysis::BuildManifestOptions {
-                is_designtime: crate::designtime_enabled(),
-            },
-            all_sources.clone(),
-        ) {
-            Ok(manifest) => manifest,
-            Err(error) => return request_dependency(&request, error),
-        };
-        manifest.engine_import_path = request.engine.clone();
-        for component in manifest.components.values_mut() {
-            component.is_main_component = component.type_id == manifest.main_component_type_id;
-        }
-        let snippet = pax_codegen::generate(&manifest, crate::designtime_enabled());
-        loader_manifest = Some(manifest);
-        snippet
-    } else {
-        String::new()
-    };
+    let split_web = web_adapter
+        && !crate::designtime_enabled()
+        && std::env::var("PAX_WEB_RELEASE").as_deref() == Ok("1");
     let catalog = match pax_codegen::static_analysis::build_program_catalog_from_sources(
         &project,
         &packages,
         pax_codegen::static_analysis::BuildManifestOptions {
             is_designtime: crate::designtime_enabled(),
+            split_web,
         },
         all_sources,
     ) {
@@ -600,6 +563,37 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         }
     };
     let mut manifest = catalog.manifest_for(Some(&catalog.entries()[0].root))?;
+    let entry_types: Vec<_> = catalog.entries().iter().map(|e| e.root.clone()).collect();
+    // A raw template replay would reinsert the removed declaration as
+    // ordinary content. A direct dependency keeps it off the hot-reload list.
+    if std::env::var_os(pax_codegen::TEMPLATE_INPUT_DIR).is_some() {
+        for root in &entry_types {
+            let Some(template) = &manifest.components[root].template else {
+                continue;
+            };
+            if pax_codegen::web_delivery::declarations(template).is_empty() {
+                continue;
+            }
+            if let Some(path) = template.get_file_path() {
+                let path = project.join(path);
+                if path.extension().is_some_and(|ext| ext == "pax") {
+                    let path = path.canonicalize()?;
+                    output.push_str(&format!("const _: &[u8] = include_bytes!({path:?});"));
+                }
+            }
+        }
+    }
+    let loader_manifest =
+        pax_codegen::web_delivery::lower(&mut manifest, &entry_types)?.filter(|_| web_adapter);
+    let loader = loader_manifest
+        .as_ref()
+        .map(|screens| screens.by_entry.clone());
+    let loader_snippet = loader_manifest
+        .as_ref()
+        .map(|m| pax_codegen::generate(&m.manifest, crate::designtime_enabled()))
+        .unwrap_or_default();
+    let plan = split_web.then(|| pax_codegen::split::SplitPlan::analyze(&manifest, &entry_types));
+
     crate::font_assets::append_native_defaults(
         &mut manifest.assets_dirs,
         &packages,
@@ -683,16 +677,33 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         "CARGO_PRIMARY_PACKAGE",
         "PAX_BUILD_TARGET",
         "PAX_BUILD_DESIGNTIME",
+        "PAX_WEB_RELEASE",
     ] {
         output.push_str(&format!("const _: Option<&str> = option_env!({name:?});"));
     }
     if crate::is_root_crate() {
         if let Some(path) = std::env::var_os("PAX_MANIFEST_OUTPUT") {
             let path = PathBuf::from(path);
+            if web_adapter {
+                let delivery = pax_codegen::web_delivery::WebDelivery::from_program(
+                    &manifest,
+                    &entry_types,
+                    loader_manifest.as_ref(),
+                    plan.as_ref(),
+                );
+                let output_path = path.with_extension("web.json");
+                let bytes = serde_json::to_vec(&delivery)?;
+                if std::fs::read(&output_path).ok().as_deref() != Some(&bytes) {
+                    std::fs::write(&output_path, bytes)?;
+                }
+                output.push_str(&format!(
+                    "const _: &[u8] = include_bytes!({output_path:?});"
+                ));
+            }
             // Packaging metadata stays separate from both runtime definition graphs.
             if let Some(loader_manifest) = &loader_manifest {
                 let loader_path = path.with_file_name("manifest-loader-web.json");
-                let bytes = manifest_bytes(loader_manifest)?;
+                let bytes = manifest_bytes(&loader_manifest.manifest)?;
                 if std::fs::read(&loader_path).ok().as_deref() != Some(bytes.as_slice()) {
                     std::fs::write(&loader_path, bytes)?;
                 }
@@ -745,7 +756,18 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         pax_codegen::project_layout::NativeExports::new(&package.id.repr, &library.name);
     let program_id_export = &native_exports.program_id;
     let designtime = crate::designtime_enabled();
-    let mut generated = pax_codegen::generate(&manifest, designtime);
+    let mut generated = if let Some(plan) = plan.as_ref().filter(|plan| !plan.sites.is_empty()) {
+        let mut runtime = manifest.clone();
+        pax_codegen::add_runtime_root(&mut runtime);
+        pax_codegen::cartridge_generation::render_program(
+            &manifest,
+            &runtime,
+            designtime,
+            Some(plan),
+        )
+    } else {
+        pax_codegen::generate(&manifest, designtime)
+    };
     let mut hasher = Sha256::new();
     if native_desktop {
         let ty = format!("{engine}::pax_chassis_common::desktop::BundledFontFace");
@@ -783,7 +805,9 @@ fn drive(mut request: Request, session: &mut Session) -> Result<String> {
         // A component library can retain the catalog without a platform adapter.
         #[allow(dead_code)]
         pub(crate) fn init_manifest_for(entry: &str) -> pax_manifest::PaxManifest {{
-            let mut manifest = init_manifest();
+            __pax_root_manifest(init_manifest(),entry)
+        }}
+        fn __pax_root_manifest(mut manifest:pax_manifest::PaxManifest, entry:&str) -> pax_manifest::PaxManifest {{
             let root = manifest.components.keys().find(|id|id.to_string() == entry).unwrap().clone();
             manifest.main_component_type_id = root.clone();
             for component in manifest.components.values_mut() {{ component.is_main_component = component.type_id == root; }}

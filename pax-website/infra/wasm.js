@@ -29,7 +29,7 @@ function encoding(header) {
 function handler(event) {
     const request = event.request;
     const response = event.response;
-    if (!/^\/_pax\/releases\/v2\/[0-9a-f]{64}\/(?:pax-cartridge_bg|split_application)\.wasm(?:\.(?:br|gz))?$/.test(request.uri)) {
+    if (!/^\/_pax\/releases\/v2\/[0-9a-f]{64}\/(?:pax-cartridge_bg|split_application|split_pax_[0-9]+|chunk_[0-9]+)\.wasm(?:\.(?:br|gz))?$/.test(request.uri)) {
         return response || request;
     }
     if (response) {

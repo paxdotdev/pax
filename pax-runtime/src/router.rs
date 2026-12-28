@@ -393,11 +393,16 @@ impl RouterInstance {
                     }
                     // Reserve the actual route instance before attachment. Its
                     // projected roots and nested routers inherit the same grant.
-                    // A first load already has a startup owner, and a rescued
-                    // exit already has mounted content.
+                    // First visits and later selections use the same local
+                    // indicator, including when all the code is already here.
+                    // A plain first visit can stay on the startup queue.
                     if is_mount
                         && deferred
-                        && cloned_context.deferred.live.get()
+                        && (cloned_context.deferred.live.get()
+                            || selected_children.iter().any(|n| {
+                                n.instance_node.borrow().base().is_split_boundary()
+                                    || n.loader_template(Some(&cloned_expanded_node)).is_some()
+                            }))
                         && !cloned_expanded_node.is_preparing()
                     {
                         for child in &selected_children {

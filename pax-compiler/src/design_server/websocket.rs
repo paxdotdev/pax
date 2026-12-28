@@ -1711,6 +1711,12 @@ pub(super) fn parse_pax_source_update(
         pax_manifest::parsing::parse_template_from_component_definition_string(
             &mut tpc, content, ast,
         );
+        if (self_type_id == manifest.main_component_type_id
+            || manifest.components[&self_type_id].is_main_component)
+            && !pax_codegen::web_delivery::declarations(&tpc.template).is_empty()
+        {
+            return Err("A runnable loading screen changes the compiled cartridge capability. Rebuild the application.".into());
+        }
 
         Ok(UpdateTemplateRequest {
             revision: RevisionStamp {

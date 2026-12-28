@@ -6,7 +6,6 @@ publish = false
 
 [package.metadata.pax]
 title = "Custom Pax loading screen"
-loader = "crate::BootScreen"
 
 [lib]
 crate-type = ["cdylib", "rlib"]

@@ -10,7 +10,7 @@ pub enum LoaderKind {
     /// Initial application startup.
     #[default]
     Application,
-    /// Navigation to a deferred route.
+    /// A deferred route, including its first presentation on a deep link.
     Route,
     /// A live Deferred boundary.
     Deferred,
@@ -30,14 +30,14 @@ impl LoaderKind {
 /// Current stage of one loading attempt.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoaderStage {
-    /// Fetching and compiling the deferred application module.
+    /// Fetching and compiling the required Web modules.
     #[default]
     Downloading,
     /// Mounting, measuring and preparing the visible content.
     Preparing,
     /// The first presentation is ready, including any requested preflight.
     Ready,
-    /// The loader is exiting. Only application startup holds input through exit.
+    /// The loader is exiting. Input in the new subtree waits for its exit.
     Revealing,
     /// The content has been presented and activated.
     Active,
@@ -62,7 +62,7 @@ impl LoaderStage {
     }
 }
 
-/// Application-module transfer counters. Unknown totals remain `None`.
+/// Web module transfer counters for the current boundary. Unknown totals remain `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LoaderDownload {
     /// Decoded bytes received during the current attempt.
@@ -188,13 +188,13 @@ impl LoaderState {
             self.mount.percent.as_ref().map(|p| p.0.to_float()),
         );
         let mount = self.mount.percent.as_ref().map(|p| p.0.to_float());
-        // The application also has a transfer stage. Keep its share in sync
+        // Applications and split subtrees have a transfer stage. Keep its share in sync
         // with the built-in bar and leave the static preview to the view.
         let value = match (self.kind, self.stage) {
-            (LoaderKind::Application, LoaderStage::Downloading) => {
-                self.download.percent().map(|p| 0.67 * p.0.to_float())
-            }
-            (LoaderKind::Application, LoaderStage::Preparing) => {
+            (_, LoaderStage::Downloading) => self.download.percent().map(|p| 0.67 * p.0.to_float()),
+            (kind, LoaderStage::Preparing)
+                if kind == LoaderKind::Application || self.download.total_bytes.is_some() =>
+            {
                 Some(67. + 0.33 * mount.unwrap_or(0.))
             }
             (_, LoaderStage::Preparing) => mount,

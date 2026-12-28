@@ -12,18 +12,28 @@ test('a partially mounted feature card owns its visible title and preserves scro
             window.open = (url, target) => { window.cardNavigations.push([url, target]); return null; };
         });
         await page.goto(process.env.PAX_SITE_URL);
-        await page.waitForFunction(() => window.chassis && document.querySelector('.pax-loading-overlay')?.hidden);
+        await page.waitForFunction(() => window.chassis && (document.querySelector('.pax-loading-overlay')?.hidden
+            || document.querySelector('#mount > .pax-mount[data-pax-loading=active]')));
         await page.evaluate(() => {
             function watch() {
                 const title = [...document.querySelectorAll('[data-pax-rendered-content-signature]')].find(el => {
                     const r = el.getBoundingClientRect();
-                    return el.textContent.trim() === 'Perspective and animatable cameras'
-                        && r.x >= 0 && r.x < innerWidth && r.y > 0 && r.y + r.height < innerHeight
-                        && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
+                    if (el.textContent.trim() !== 'Perspective and animatable cameras'
+                        || r.x < 0 || r.x >= innerWidth || r.y <= 0 || r.y + r.height >= innerHeight
+                        || !r.width || !r.height) return false;
+                    // A deferred card can have bounds while its native controls
+                    // are still staged. Stop scrolling before it passes the viewport.
+                    window.cardInView = true;
+                    return !el.closest('[inert]') && el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
                 });
                 if (!title) return requestAnimationFrame(watch);
                 // Keep later attachments from repairing a missing activation route.
                 chassis.service_background_mounts = () => true;
+                const deferred = chassis.deferred_mount_counts?.()[1] ?? 0;
+                if (deferred) {
+                    const tick = chassis.tick.bind(chassis);
+                    chassis.tick = () => tick(0);
+                }
                 const id = Number(title.closest('[pax_id]').getAttribute('pax_id'));
                 const route = id => {
                     const types = [];
@@ -37,15 +47,15 @@ test('a partially mounted feature card owns its visible title and preserves scro
                 const r = title.getBoundingClientRect();
                 const x = r.x + r.width / 2, y = r.y + r.height / 2;
                 const hit = chassis.admission_display_hit(x, y)[0];
-                const {registered, selected, discarded} = chassis.live_mount_counts();
+                const {registered = 0, selected = 0, discarded = 0} = chassis.live_mount_counts() ?? {};
                 window.cardTitle = title;
-                window.cardProbe = {pending: registered - selected - discarded,
+                window.cardProbe = {pending: registered - selected - discarded + deferred,
                     title: route(id), hit: hit == null ? [] : route(hit)};
             }
             requestAnimationFrame(watch);
         });
         await page.mouse.move(38, 275);
-        for (let step = 0; step < 50 && !await page.evaluate(() => !!window.cardProbe); step++) {
+        for (let step = 0; step < 50 && !await page.evaluate(() => !!window.cardInView); step++) {
             await page.mouse.wheel(0, 100);
             await page.waitForTimeout(45);
         }

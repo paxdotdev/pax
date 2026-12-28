@@ -7,9 +7,21 @@ use station::Station;
 pax_kit::runnable! { root: crate::TideLog }
 
 #[pax]
+#[file("tide_chart.pax")]
+pub struct TideChart {}
+
+#[pax]
 #[file("station_indicator.pax")]
 pub struct StationIndicator {
     pub station: Property<String>,
+}
+
+impl StationIndicator {
+    pub fn retry(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
+        if let Some(loader) = ctx.loader() {
+            loader.retry();
+        }
+    }
 }
 
 #[pax]

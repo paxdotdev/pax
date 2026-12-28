@@ -145,11 +145,31 @@ pub fn validate_content_receiver(
     Ok(receiver)
 }
 
+fn split_setting(settings: &Option<Vec<SettingElement>>) -> Option<&SettingElement> {
+    let mut entries = settings
+        .iter()
+        .flatten()
+        .filter(|s| matches!(s, SettingElement::Setting(key, _) if key.token_value == "split"));
+    let value = entries.next()?;
+    assert!(entries.next().is_none(), "split may only be declared once");
+    assert!(
+        matches!(
+            value,
+            SettingElement::Setting(_, ValueDefinition::LiteralValue(PaxValue::Bool(_)))
+        ),
+        "split must be a boolean literal (true or false)"
+    );
+    Some(value)
+}
+
 fn validate_loader_slot(ctx: &TemplateNodeParseContext, location: &TreeLocation, tag: &TypeId) {
     if !tag.is_loader_declaration() {
         return;
     }
     let parent = match location {
+        // Startup declarations are resolved after the compiler has selected
+        // the runnable roots. A built-in in a normal component is still UI.
+        TreeLocation::Root => return,
         TreeLocation::Parent(id) if ctx.template.get_node(id).is_some_and(|node| node.type_id.accepts_loader_slot()) => id,
         _ if !tag.is_loader_slot() => return,
         _ => panic!("<Loader> must be a direct child of <Deferred>, <Router> or <Route>. Put conditions and custom components inside <Loader>."),
@@ -207,6 +227,9 @@ fn recurse_visit_tag_pairs_for_template(
             };
 
             validate_loader_slot(ctx, &location, &template_node.type_id);
+            if template_node.type_id.accepts_loader_slot() {
+                split_setting(&template_node.settings);
+            }
             let inner_nodes = matched_tag.clone().into_inner().nth(1).unwrap();
             if let Some(body) = inner_nodes
                 .clone()
@@ -264,6 +287,9 @@ fn recurse_visit_tag_pairs_for_template(
             let settings = parse_inline_attribute_from_final_pairs_of_tag(tag_pairs);
             let (settings, selector_info) =
                 split_selector_bindings_from_inline_settings(source_location, settings);
+            if type_id.accepts_loader_slot() {
+                split_setting(&settings);
+            }
             let template_node = TemplateNodeDefinition {
                 type_id,
                 settings,
@@ -563,6 +589,7 @@ fn parse_router_matched_tag(
     location: TreeLocation,
     settings: Option<Vec<SettingElement>>,
 ) {
+    let split = split_setting(&settings);
     let is_preflight = |s: &SettingElement| matches!(s, SettingElement::Setting(key, _) if key.token_value == "preflight");
     let mut defaults = settings.iter().flatten().filter(|s| is_preflight(s));
     let preflight = defaults.next();
@@ -635,14 +662,24 @@ fn parse_router_matched_tag(
                         };
                         // Lower into the ordinary Route property so expressions and
                         // literal 0ms use the same path in debug and baked cartridges.
-                        if let Some(default) = preflight.filter(|_| ty.accepts_loader_slot()) {
+                        if ty.accepts_loader_slot() {
                             let id = &branch.child_ids[0];
                             let mut route = ctx.template.get_node(id).unwrap().clone();
-                            let settings = route.settings.get_or_insert_with(Vec::new);
-                            if !settings.iter().any(is_preflight) {
-                                settings.push(default.clone());
-                                ctx.template.set_node(id.clone(), route);
+                            let local = split_setting(&route.settings);
+                            if !branch.deferred && route.splits_subtree() {
+                                panic!("Route split=true requires deferred=true");
                             }
+                            let inherited = split.filter(|_| local.is_none() && branch.deferred);
+                            let settings = route.settings.get_or_insert_with(Vec::new);
+                            if let Some(value) = inherited {
+                                settings.push(value.clone());
+                            }
+                            if let Some(value) =
+                                preflight.filter(|_| !settings.iter().any(is_preflight))
+                            {
+                                settings.push(value.clone());
+                            }
+                            ctx.template.set_node(id.clone(), route);
                         }
                         route_branches.push(branch);
                     }

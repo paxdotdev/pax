@@ -382,8 +382,8 @@ properties. Do not rely on Back or a page reload to restore unsaved form state.
 
 ### Preparing a destination
 
-After startup, an ordinary `Route` prepares its first visible content across
-frames by default. The location and history change immediately. Pax keeps
+By default an ordinary `Route` can prepare its first visible content across
+frames. The location and history change immediately. Pax keeps
 the old screen mounted for Back and stops accepting input on it, even if
 the indicator is transparent or omitted. Keep controls that should remain
 usable, such as a navigation bar, outside the outlet. Each screen keeps its
@@ -411,16 +411,18 @@ bindings can take several more frames. Navigating back after the exit
 creates a new instance even if cleanup is still underway.
 
 Set the literal `deferred=false` on a branch that should mount synchronously
-on navigation. Both settings leave unselected routes unmounted. Initial
-visits, including deep links, use the normal startup process.
+on navigation. It skips the indicator, preflight and inherited splitting.
+An explicit `split=true` requires deferred mounting. Unselected routes
+remain unmounted in either case.
 
-To give ordinary routes a common [indicator](components-composition.md#loading-a-panel-or-route)
-and [preflight allowance](components-composition.md#preparing-a-subtree-with-deferred),
+To give ordinary routes a common [indicator](components-composition.md#loading-a-panel-or-route),
+[preflight allowance](components-composition.md#preparing-a-subtree-with-deferred)
+and [code splitting](components-composition.md#loading-code-on-demand) policy,
 declare them once on their nearest `Router`. By default, preparation is
-silent with zero extra time.
+silent with zero extra time and all code available at startup.
 
 ```pax
-<Router preflight=120ms>
+<Router preflight=120ms split=true>
     <LoaderPax/>
     <Route path="/">
         <Home/>
@@ -431,7 +433,7 @@ silent with zero extra time.
         </Loader>
         <Station name={route.params.id}/>
     </Route>
-    <Route path="/about">
+    <Route path="/about" split=false>
         <Loader/>
         <About/>
     </Route>
@@ -439,12 +441,23 @@ silent with zero extra time.
 ```
 
 Home uses the shared logo and bar. Station supplies its own indicator and
-skips extra preflight. About keeps the allowance and suppresses the indicator.
-Use `<LoaderBasic background=TRANSPARENT/>` directly for a bar over the old
-screen. A custom indicator receives the incoming match and a fresh
-`@loader` scope on every navigation. Initial visits and synchronous routes
-skip both settings. Configure
-[Web startup](components-composition.md#loading-the-web-application) separately.
+skips extra preflight. Both request code on demand in a Web release. About
+keeps the allowance, ships with the app and suppresses the indicator.
+Use `<LoaderBasic background=TRANSPARENT/>` for a bar over the old screen.
+
+The same rule picks one indicator for a direct visit, an in-app link and
+Back or Forward. The destination's declaration wins, followed by the
+Router's, then the runnable's if this is its single top-level Router.
+`<Loader/>` stops inheritance. With no declaration the route opens silently.
+If a split download fails, a silent route still shows a local **Retry**.
+
+A custom indicator receives the incoming match and a fresh `@loader` scope.
+For example, `/station/North` passes `North` to `StationIndicator` even
+on a cold visit. The real root component supplies its usual state and
+bindings. On Web, an unambiguous literal path can start its download early.
+The Router still selects the destination, including parameterized and
+fallback routes. Returning to a route can skip the network transfer while
+its new instance prepares.
 
 When upgrading an existing app, check any code that expects the new screen
 to mount as soon as the router selects it. Set `deferred=false` on that

@@ -1,3 +1,4 @@
+use crate::scroll_story::{follow_exit, Exit};
 use crate::{site_shell::LogoNavigation, GetStarted, GlassAction, HeroCurtain, RotatingHeadline, SiteLogo, SiteTheme};
 use pax_kit::*;
 
@@ -111,6 +112,19 @@ impl HeroSection {
             let deps = [reduced.untyped()];
             self.reduced_motion.replace_with(LocalProperty::computed(move || reduced.get(), &deps));
         }
+        let scroll = self.scroll_y.local();
+        let viewport = ctx.viewport.clone();
+        let content = self.content_height.local();
+        let snippet = self.get_started_height.local();
+        let deps = [scroll.untyped(), viewport.untyped(), content.untyped(), snippet.untyped()];
+        let target = LocalProperty::computed_with_cutoff(
+            move || Self::exit_clock(scroll.get(), viewport.get().height, content.get(), snippet.get()),
+            &deps,
+            f64::eq,
+        );
+        self.exit_playhead.replace_with(follow_exit(
+            ctx.elapsed_millis.clone(), target, self.reduced_motion.local(), Exit::Hero,
+        ));
         if let Ok(present) = ctx.with_store(|nav: &mut LogoNavigation| nav.hero_present.clone()) {
             present.local().set(true);
         }
@@ -149,14 +163,6 @@ impl HeroSection {
         let now = ctx.elapsed_time_millis() as f64;
         let elapsed = (now - self._last_ms.get()).max(0.0);
         self._last_ms.set(now);
-        let next = if self.reduced_motion.get() {
-            0.0
-        } else {
-            let target = Self::exit_clock(self.scroll_y.get(), ctx.viewport.get().height,
-                height, self.get_started_height.get());
-            follow_exit_clock(self.exit_playhead.get(), target, elapsed)
-        };
-        self.exit_playhead.set_if_neq(next);
         let light = self.light_mode.get();
         if light != self.last_light_mode {
             self.last_light_mode = light;
@@ -498,30 +504,6 @@ impl FrameSettle {
 
 const HERO_BOTTOM_INSET: f64 = 26.0 + 28.0 + 8.0;
 
-// Filter only the painted pose. Follow the latest scroll sample, never a
-// queue of wheel events, so reversing immediately changes direction.
-pub(crate) fn follow_exit_clock(visible: f64, target: f64, elapsed_ms: f64) -> f64 {
-    const CLOCK_UNITS_PER_MS: f64 = 500.0 / 400.0;
-    const RETURN_TAU_MS: f64 = 34.0;
-    let gap = visible - target;
-    if gap < 0.0 {
-        // Keep fine scrubbing direct. Spread a coarse detent over a few
-        // frames, spending at most one 60 Hz frame after an idle interval.
-        if target >= 500.0 {
-            return target;
-        }
-        let dt = elapsed_ms.clamp(0.0, 16.0);
-        let step = (gap * (-dt / 32.0).exp_m1()).max(20.0);
-        return target.min(visible + step);
-    }
-    if gap <= 0.1 {
-        return target;
-    }
-    let dt = elapsed_ms.clamp(0.0, 50.0);
-    let catch_up = gap * -(-dt / RETURN_TAU_MS).exp_m1();
-    visible - catch_up.min(CLOCK_UNITS_PER_MS * dt)
-}
-
 #[derive(Clone, Copy, Default, PartialEq)]
 struct LogoHome {
     top: f64,
@@ -595,6 +577,7 @@ fn logo_return_action(
 #[cfg(test)]
 mod portal_tests {
     use super::*;
+    use crate::scroll_story::rendered;
 
     #[test]
     fn held_exit_tracks_do_not_invalidate_the_heading_until_reversal() {
@@ -626,53 +609,170 @@ mod portal_tests {
     }
 
     #[test]
-    fn coarse_departures_bridge_a_detent_without_delaying_fine_scrubbing() {
-        assert_eq!(follow_exit_clock(60., 71., 0.), 71.);
-        assert_eq!(follow_exit_clock(60., 500., 8.), 500.);
-        assert_eq!(
-            follow_exit_clock(60., 250., 1500.),
-            follow_exit_clock(60., 250., 16.)
+    fn mounted_exit_uses_the_app_clock_and_leaves_restored_scroll_authoritative() {
+        crate::scroll_story::with_scroll_context(|ctx, settle| {
+            let mut hero = HeroSection::default();
+            let scroll = hero.scroll_y.local();
+            scroll.set(280.);
+            hero.content_height.local().set(840.);
+            hero.get_started_height.local().set(128.);
+            hero.handle_mount(ctx);
+            let preview = Property::new(0.);
+            preview.replace_with(scroll.smooth(Duration::ms(90)));
+            settle();
+            let exit = |y| HeroSection::exit_clock(y, ctx.viewport.get().height, 840., 128.);
+            assert_eq!(hero.exit_playhead.get(), exit(280.));
+            assert_eq!(preview.get(), 280.);
+
+            ctx.elapsed_millis.set(10_000);
+            scroll.set(400.);
+            settle();
+            assert_eq!(hero.scroll_y.get(), 400.);
+            assert_eq!(preview.get(), 280.);
+            assert_eq!(hero.exit_playhead.get(), exit(280.) + 20.);
+            ctx.elapsed_millis.set(10_045);
+            settle();
+            assert!((280.0..400.0).contains(&preview.get()));
+            assert!(hero.exit_playhead.get() > exit(280.) + 20.);
+            ctx.elapsed_millis.set(10_090);
+            settle();
+            assert_eq!(preview.get(), 400.);
+            assert_eq!(hero.exit_playhead.get(), exit(400.));
+            assert_eq!(hero.scroll_y.get(), 400.);
+        });
+    }
+
+    fn exit_at(start: f64) -> (LocalProperty<u64>, LocalProperty<f64>, LocalProperty<f64>) {
+        let clock = LocalProperty::new(0);
+        pax_kit::api::properties::register_millis(&clock);
+        let target = LocalProperty::new(start);
+        let pose = follow_exit(
+            clock.clone(), target.clone(), LocalProperty::new(false), Exit::Hero,
         );
-        for dt in [8., 16.] {
-            let mut pose = follow_exit_clock(60., 250., 0.);
-            assert_eq!(pose, 80.);
-            let mut ms = 0.;
-            while pose < 250. {
-                let next = follow_exit_clock(pose, 250., dt);
-                assert!(pose < next && next <= 250.);
-                pose = next;
+        assert_eq!(rendered(&pose), start);
+        (clock, target, pose)
+    }
+
+    #[test]
+    fn coarse_departures_bridge_a_detent_without_delaying_fine_scrubbing() {
+        for dt in [8, 16] {
+            let (clock, target, pose) = exit_at(60.);
+            target.set(71.);
+            assert_eq!(rendered(&pose), 71.);
+            clock.set(50_000);
+            target.set(261.);
+            assert_eq!(rendered(&pose), 91.);
+            let mut ms = 0;
+            while rendered(&pose) < 261. {
+                let previous = rendered(&pose);
                 ms += dt;
-                assert!(ms <= 80.);
+                clock.set(50_000 + ms);
+                let current = rendered(&pose);
+                assert!(previous < current && current <= 261.);
+                assert!(ms < 90 + dt);
             }
-            assert!(ms >= 48.);
+            assert!(ms >= 90);
+            target.set(500.);
+            assert_eq!(rendered(&pose), 500.);
         }
     }
 
     #[test]
     fn quick_return_respects_the_speed_limit_then_settles_exactly() {
-        let mut pose = 500.0;
+        let (clock, target, pose) = exit_at(500.);
+        target.set(0.);
+        assert_eq!(rendered(&pose), 500.);
         for frame in 1..=40 {
-            let next = follow_exit_clock(pose, 0.0, 16.0);
-            assert!((0.0..=20.0).contains(&(pose - next)));
-            pose = next;
-            if frame < 25 { assert!(pose > 0.0); }
+            let previous = rendered(&pose);
+            clock.set(frame * 16);
+            assert!((0.0..=20.0 + 1e-10).contains(&(previous - rendered(&pose))));
+            if frame < 25 {
+                assert!(rendered(&pose) > 0.0);
+            }
         }
-        assert_eq!(pose, 0.0);
-        assert_eq!(follow_exit_clock(500.0, 0.0, 1500.0), 437.5);
+        assert_eq!(rendered(&pose), 0.0);
+        target.set(500.);
+        assert_eq!(rendered(&pose), 500.);
+        target.set(0.);
+        assert_eq!(rendered(&pose), 500.);
+        clock.set(2000);
+        assert!(rendered(&pose) >= 437.5);
     }
 
     #[test]
     fn sparse_return_reports_move_on_intervening_frames_without_overshoot() {
-        let mut pose = 300.;
-        for target in [272., 272., 272., 244., 244., 244.] {
-            let next = follow_exit_clock(pose, target, 16.);
-            assert!(target < next && next < pose);
-            pose = next;
+        let (clock, target, pose) = exit_at(300.);
+        target.set(272.);
+        assert_eq!(rendered(&pose), 300.);
+        clock.set(16);
+        assert!(rendered(&pose) < 300.);
+        for next in [272., 272., 272., 244., 244., 244.] {
+            let previous = rendered(&pose);
+            target.set(next);
+            clock.set(clock.get() + 16);
+            let current = rendered(&pose);
+            assert!(next < current && current < previous);
         }
-        assert_eq!(follow_exit_clock(pose, 200., 0.), pose);
-        assert_eq!(follow_exit_clock(pose, 500., 0.), 500.);
-        let half = follow_exit_clock(300., 295., 8.);
-        assert!((follow_exit_clock(half, 295., 8.) - follow_exit_clock(300., 295., 16.)).abs() < 1e-9);
+        target.set(500.);
+        assert_eq!(rendered(&pose), 500.);
+    }
+
+    #[test]
+    fn reversing_a_detent_turns_from_the_painted_pose() {
+        let (clock, target, pose) = exit_at(60.);
+        target.set(250.);
+        assert_eq!(rendered(&pose), 80.);
+        clock.set(8);
+        let turn = rendered(&pose);
+        assert!(turn > 80. && turn < 250.);
+        clock.set(16);
+        target.set(60.);
+        assert_eq!(rendered(&pose), turn);
+        for t in (24..=160).step_by(8) {
+            let previous = rendered(&pose);
+            clock.set(t);
+            let current = rendered(&pose);
+            assert!((60.0..=previous).contains(&current));
+            assert!(previous - current <= 10.0);
+            if previous > 60. {
+                assert!(current < previous);
+            }
+        }
+        assert_eq!(rendered(&pose), 60.);
+    }
+
+    #[test]
+    fn a_fine_correction_during_a_fling_does_not_bypass_the_return_limit() {
+        let (clock, target, pose) = exit_at(500.);
+        target.set(0.);
+        assert_eq!(rendered(&pose), 500.);
+        clock.set(16);
+        let before = rendered(&pose);
+        target.set(5.);
+        assert_eq!(rendered(&pose), before);
+        clock.set(32);
+        assert!((before - 20.0..before).contains(&rendered(&pose)));
+    }
+
+    #[test]
+    fn reduced_motion_cancels_a_hero_return() {
+        let clock = LocalProperty::new(0);
+        pax_kit::api::properties::register_millis(&clock);
+        let target = LocalProperty::new(500.);
+        let reduced = LocalProperty::new(false);
+        let pose = follow_exit(
+            clock.clone(), target.clone(), reduced.clone(), Exit::Hero,
+        );
+        assert_eq!(rendered(&pose), 500.);
+        target.set(0.);
+        assert_eq!(rendered(&pose), 500.);
+        clock.set(20);
+        assert!(rendered(&pose) > 0.);
+        reduced.set(true);
+        assert_eq!(rendered(&pose), 0.);
+        clock.set(30);
+        reduced.set(false);
+        assert_eq!(rendered(&pose), 0.);
     }
 
     #[test]

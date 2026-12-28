@@ -85,7 +85,7 @@ target/debug/pax-cli build --path pax-film --target web --libdev --release
 python3 -B pax-film/publish.py /tmp/film-site
 ```
 
-Serve the output directory with HTTP byte ranges enabled and check `/apps/rust/` with `check-scroll.cjs`. The public build uses bundled Manrope for live titles in place of the locally installed capture face. For an authorized production release, the same packaging command with a fresh directory and `--publish` uses the `pax` AWS profile. It uploads versioned assets under `www.pax.dev/apps/rust/`, switches the index last and refreshes only the app entry URLs. The homepage deploys separately.
+Serve the output directory with HTTP byte ranges enabled and check `/apps/rust/` with `check-scroll.cjs`. The public build uses bundled Manrope for live titles in place of the locally installed capture face. For an authorized production release, set `PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID` from the private website infrastructure configuration. `PAX_WEBSITE_S3_BUCKET` defaults to the production hostname. Run the same packaging command with a fresh directory and `--publish` to use the `pax` AWS profile. It uploads versioned assets under `www.pax.dev/apps/rust/`, switches the index last and refreshes only the app entry URLs. The homepage deploys separately.
 
 ## Artwork
 

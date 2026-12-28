@@ -13,6 +13,10 @@ pub mod program_catalog;
 pub mod project_layout;
 pub mod font_sources;
 pub mod native_fonts;
+#[doc(hidden)]
+pub mod split;
+#[doc(hidden)]
+pub mod web_delivery;
 pub mod static_analysis;
 pub mod svg_import;
 mod template_cache;

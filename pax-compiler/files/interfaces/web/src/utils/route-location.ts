@@ -38,6 +38,17 @@ function decodeUriComponentSafely(value: string): string {
     }
 }
 
+function pathSegments(url: URL): string[] {
+    return url.pathname.split("/").filter(Boolean).map(decodeUriComponentSafely);
+}
+
+// Literal hints address whole segments. An escaped slash is part of one
+// parameter and must never turn into the separator in a different route.
+export function literalRouteKey(url: URL): string | undefined {
+    const segments = pathSegments(url);
+    return segments.some(segment => segment.includes("/")) ? undefined : "/" + segments.join("/");
+}
+
 export function serializeRouteLocation(url: URL): RouteChangePayload {
     let query: Record<string, string[]> = {};
     url.searchParams.forEach((value, key) => {
@@ -48,10 +59,7 @@ export function serializeRouteLocation(url: URL): RouteChangePayload {
     });
 
     return {
-        path_segments: url.pathname
-            .split("/")
-            .filter((segment) => segment.length > 0)
-            .map(decodeUriComponentSafely),
+        path_segments: pathSegments(url),
         query,
         fragment: url.hash ? decodeUriComponentSafely(url.hash.slice(1)) : null,
     };

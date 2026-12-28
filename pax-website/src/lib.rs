@@ -12,10 +12,6 @@ extern crate self as pax_website;
 mod web_heap;
 
 #[cfg(feature = "app")]
-use circuit_board::CircuitBoard;
-#[cfg(feature = "app")]
-use living_quilt::Example as LivingQuilt;
-#[cfg(feature = "app")]
 use pax_kit::math::Point2;
 use pax_kit::*;
 
@@ -141,7 +137,10 @@ pub use rotating_headline::{NativePigment, RotatingHeadline};
 #[cfg(feature = "app")]
 pub use redo::Redo;
 #[cfg(feature = "app")]
-pub use route_pages::{CalculatorPage, Demo, DemoPage, NotFoundPage, PaxflixPage, PlaygroundPage};
+pub use route_pages::{
+    ArtPage, CalculatorPage, CircuitBoardPage, Demo, DemoPage, LivingQuiltPage, NotFoundPage,
+    PaxflixPage, PlaygroundPage, PrintRoomPage, RedoPage,
+};
 #[cfg(feature = "app")]
 pub use runtime_section::RuntimeSection;
 #[cfg(feature = "app")]

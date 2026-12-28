@@ -17,6 +17,24 @@ export function canOverlapLoaderRequests(options: LoaderOptions): boolean {
 /** One loading experience owns two application lifetimes and their publication gate. */
 export async function startLoadingApplication(options: LoaderOptions,
     glue: Glue, createHost: HostFactory): Promise<MountedApp> {
+    const loadAdapter = () => abortable(
+        import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href),
+        options.signal);
+    // A library with several runnable roots can have a startup screen for
+    // only some of them. A silent root still needs its own interest in the
+    // application download while a sibling can cancel its loading screen.
+    if (glue.paxHasLoadingScreen?.(options.entry ?? '') === false) {
+        const split = await loadAdapter();
+        options.signal?.throwIfAborted();
+        const release = split.acquire();
+        try {
+            await abortable(split.loader.load(), options.signal);
+        } finally {
+            release();
+        }
+        options.signal?.throwIfAborted();
+        return createHost().initApplication({...options, glue});
+    }
     const container = document.createElement('div');
     container.className = 'pax-loading-host';
     options.element.appendChild(container);
@@ -26,8 +44,7 @@ export async function startLoadingApplication(options: LoaderOptions,
     loaderSlot.className = 'pax-loading-overlay';
     container.appendChild(mainSlot);
     container.appendChild(loaderSlot);
-    const split = await abortable(import(new URL('./__wasm_split.js', new URL(options.cartridgeUrl, document.baseURI)).href), options.signal)
-        .catch(error => { container.remove(); throw error; });
+    const split = await loadAdapter().catch(error => { container.remove(); throw error; });
     const adapter = split.loader;
     const prepareLoader = () => createHost().initApplication({...options, glue, element: loaderSlot,
         loader: true, holdPresentation: true, yieldMount: true, pageScroll: false, documentRouting: false});

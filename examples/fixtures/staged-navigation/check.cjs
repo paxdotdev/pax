@@ -63,24 +63,30 @@ for (const [mode, holdImage] of [['first_viewport', true], ['full_mount', true],
             await imageRequest;
             const delivery = page.getByRole('button', {name: actions[1], exact: true});
             await page.getByRole('button', {name: actions[2], exact: true}).waitFor();
-            if (mode === 'first_viewport') {
-                await page.locator('[data-pax-group-parked] button').filter({hasText: actions[1]}).waitFor({state: 'attached'});
-                assert.deepEqual(await readOrderTree(client), expectedTree([0, 2]));
-                await page.locator('#before').focus();
-                assert.deepEqual(await walk(page, 'Tab', 'After order'), ['mount', actions[0], actions[2], 'After order']);
-                assert.deepEqual(await walk(page, 'Shift+Tab', actions[2]), [actions[2]]);
-                release();
-                await delivery.waitFor();
-                assert.ok(await page.getByRole('button', {name: actions[2]}).evaluate(e => e === document.activeElement));
-                assert.deepEqual(await walk(page, 'Shift+Tab', actions[1]), [actions[1]]);
-            }
             await delivery.waitFor();
-            assert.deepEqual(await readOrderTree(client), expectedTree([0, 1, 2]));
-            await page.locator('#before').focus();
-            assert.deepEqual(await walk(page, 'Tab', 'After order'), ['mount', ...actions, 'After order']);
-            assert.deepEqual(await walk(page, 'Shift+Tab', 'Before order'), [...actions].reverse().concat('mount', 'Before order'));
-            release();
-            await page.waitForFunction(() => document.querySelector('img[src$="delivery.png"]')?.naturalWidth > 0);
+            const imageReady = () => page.waitForFunction(() =>
+                document.querySelector('img[src$="delivery.png"]')?.naturalWidth > 0);
+            if (!holdImage) await imageReady();
+            const checkOrder = async () => {
+                assert.deepEqual(await readOrderTree(client), expectedTree([0, 1, 2]));
+                await page.locator('#before').focus();
+                assert.deepEqual(await walk(page, 'Tab', 'After order'), ['mount', ...actions, 'After order']);
+                assert.deepEqual(await walk(page, 'Shift+Tab', 'Before order'),
+                    [...actions].reverse().concat('mount', 'Before order'));
+            };
+            // A ready control is accessible independently of an image in the same section.
+            await checkOrder();
+            if (holdImage) {
+                assert.equal(await page.locator('img[src$="delivery.png"]').evaluate(img => img.naturalWidth), 0);
+                await page.locator('#after').focus();
+                assert.deepEqual(await walk(page, 'Shift+Tab', actions[2]), [actions[2]]);
+                const focused = await page.getByRole('button', {name: actions[2]}).elementHandle();
+                release();
+                await imageReady();
+                assert.ok(await focused.evaluate(el => el.isConnected && el === document.activeElement));
+                assert.deepEqual(await walk(page, 'Shift+Tab', actions[1]), [actions[1]]);
+                await checkOrder();
+            }
         } finally {
             release();
             await browser.close();

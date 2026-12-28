@@ -1,4 +1,4 @@
-<DemoPage demo=Demo::Paxflix title="PAXFLIX / LIVE" light_mode={self.light_mode}>
+<DemoPage sources={self.sources} demo=Demo::Paxflix title="PAXFLIX / LIVE" light_mode={self.light_mode}>
     <Paxflix light_mode=bind:self.light_mode width=100% height=100% embedded=true
         disable_card_entrances=true window_cards={@target.web && @target.iphone} inherit_pointer_light=true/>
 </DemoPage>

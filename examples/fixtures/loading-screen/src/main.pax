@@ -1,3 +1,4 @@
+<Loader><BootScreen/></Loader>
 <Textbox x=50% y=65% width=280px height=40px text=bind:note/>
 <Text x=50% y=40% width=360px height=50px text="Application ready"
     style={TextStyle { font: "Arial", font_size: 28px, fill: WHITE,

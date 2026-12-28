@@ -139,6 +139,16 @@ impl<'a> Extractor<'a> {
         depth: usize,
     ) -> Result<String> {
         let template = scope.component.template.as_ref().unwrap();
+        // The article describes the destination, even while a live boundary
+        // shows a temporary indicator. A built-in elsewhere is ordinary UI.
+        if node.type_id.is_loader_declaration()
+            && template
+                .get_parent(id)
+                .and_then(|parent| template.get_node(&parent))
+                .is_some_and(|parent| parent.type_id.accepts_loader_slot())
+        {
+            return Ok(String::new());
+        }
         let children = template.get_children(id).unwrap_or_default();
         if let Some(cf) = &node.control_flow_settings {
             match node.type_id.get_pax_type() {
@@ -841,14 +851,22 @@ mod tests {
             ("Mask", Some(DocumentKind::Mask)),
             ("ImportSettings", Some(DocumentKind::Settings)),
             ("Route", None),
+            ("Deferred", Some(DocumentKind::Children)),
+            ("Loader", Some(DocumentKind::Children)),
         ];
         kinds.extend(templates.iter().map(|(name, _)| (*name, None)));
         let ids: HashMap<_, _> = kinds
             .iter()
             .map(|(name, _)| {
+                let module = match *name {
+                    "Route" => "pax_std::core::router",
+                    "Deferred" | "Loader" => "pax_std::core::deferred",
+                    "LoaderBasic" => "pax_std::loading_screen",
+                    _ => "test",
+                };
                 (
                     name.to_string(),
-                    TypeId::build_singleton(&format!("test::{name}"), Some(name)),
+                    TypeId::build_singleton(&format!("{module}::{name}"), Some(name)),
                 )
             })
             .collect();
@@ -1054,6 +1072,36 @@ mod tests {
         );
         assert_eq!(extract(&m, "/other").unwrap().html, "<p>Missing</p>\n");
     }
+    #[test]
+    fn reader_follows_the_destination_and_skips_transient_indicators() {
+        let m = fixture(&[
+            (
+                "App",
+                r#"
+                <Router>
+                    <Loader><Text>Loading site</Text></Loader>
+                    <Route path="/" split=true>
+                        <LoaderBasic/>
+                        <Text>Home</Text>
+                        <Deferred split=true>
+                            <Loader><Text>Loading notes</Text></Loader>
+                            <Text>Notes</Text>
+                        </Deferred>
+                        <Group><LoaderBasic/></Group>
+                    </Route>
+                </Router>
+                "#,
+            ),
+            ("LoaderBasic", "<Text>Progress</Text>"),
+        ]);
+        let document = extract(&m, "/").unwrap();
+        assert_eq!(
+            document.html,
+            "<p>Home</p>\n<p>Notes</p>\n<p>Progress</p>\n"
+        );
+        assert!(document.diagnostics.is_empty());
+    }
+
     #[test]
     fn escaping_markdown_and_link_safety() {
         let m = fixture(&[(

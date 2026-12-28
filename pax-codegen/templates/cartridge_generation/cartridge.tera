@@ -64,6 +64,9 @@ impl {{ engine_import_path }}::pax_runtime::cartridge::PaxCartridge for {{ cartr
     {{ macros::render_component_factory(component=c, engine_import_path=engine_import_path) }}
 {%- endfor %}
 
+{% if delivery %}
+{% include "split.tera" %}
+{% else %}
 static ComponentDescriptorRegistry: [{{ engine_import_path }}::pax_runtime::ComponentDescriptorRegistryEntry; {{ components | length }}] = [
     {% for component in components %}
     {{ engine_import_path }}::pax_runtime::ComponentDescriptorRegistryEntry::new(
@@ -73,6 +76,7 @@ static ComponentDescriptorRegistry: [{{ engine_import_path }}::pax_runtime::Comp
     {% endfor %}
 ];
 
+{% endif %}
 {% for key, value in type_table -%}
     {{ macros::render_type_descriptor(type_table=type_table, active_type=value, engine_import_path=engine_import_path) }}
 {%- endfor %}
@@ -86,7 +90,11 @@ pub fn register_helper_functions() {
 
 pub struct {{ definition_to_instance_traverser_struct_id }} {
     plans: {{ engine_import_path }}::pax_runtime::TemplatePlans,
+    {% if delivery %}
+    program: std::rc::Rc<delivery::SplitProgram>,
+    {% else %}
     manifest: std::cell::RefCell<{{ engine_import_path }}::pax_manifest::PaxManifest>,
+    {% endif %}
     {% if is_designtime %}
     designtime_manager: Option<std::rc::Rc<RefCell<{{ engine_import_path }}::pax_designtime::DesigntimeManager>>>,
     {% endif %}
@@ -100,6 +108,9 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
 
     fn get_component_descriptor(&self, type_id: &{{ engine_import_path }}::pax_manifest::TypeId) -> Option<&'static {{ engine_import_path }}::pax_runtime::ErasedComponentDescriptor> {
         {{ engine_import_path }}::pax_runtime::resolve_component_descriptor(&ComponentDescriptorRegistry, type_id)
+        {% if delivery %}
+            .or_else(|| self.program.descriptor(type_id))
+        {% endif %}
     }
 
     {% if is_designtime %}
@@ -111,6 +122,28 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
             manifest: RefCell::new(manifest),
             designtime_manager,
         }
+    }
+    {% elif delivery %}
+    fn new(manifest: pax_manifest::PaxManifest) -> Self {
+        register_helper_functions();
+        let program = delivery::SplitProgram::new(
+            manifest, PAX_SITES,
+            delivery::SplitTransport {
+                retain: paxRetain, release: paxRelease, retryable: paxRetryable,
+                progress: |name| pax_runtime_api::LoaderDownload {
+                    received_bytes: paxReceived(name) as u64, total_bytes: Some(paxTotal(name) as u64),
+                },
+            },
+            |program| Box::new(Self {
+                plans: delivery::TemplatePlans::for_generated_program(),
+                program,
+            }),
+        );
+        Self { program, plans: delivery::TemplatePlans::for_generated_program() }
+    }
+
+    fn split_program(&self) -> Option<&std::rc::Rc<delivery::SplitProgram>> {
+        Some(&self.program)
     }
     {% else %}
     fn new(manifest: pax_manifest::PaxManifest) -> Self {
@@ -133,6 +166,10 @@ impl {{ engine_import_path }}::pax_runtime::DefinitionToInstanceTraverser for {{
 
     fn get_designtime_manager(&self, _project_query: String) -> std::option::Option<std::rc::Rc<RefCell<{{ engine_import_path }}::pax_designtime::DesigntimeManager>>> {
         self.designtime_manager.clone()
+    }
+    {% elif delivery %}
+    fn get_manifest(&self) -> std::cell::Ref<'_, pax_manifest::PaxManifest> {
+        self.program.manifest()
     }
     {% else %}
     fn get_manifest(&self) -> std::cell::Ref<'_, pax_manifest::PaxManifest> {

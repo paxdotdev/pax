@@ -1,0 +1,54 @@
+
+use {{ engine_import_path }}::pax_runtime as delivery;
+use {{ engine_import_path }}::wasm_bindgen::prelude::wasm_bindgen;
+use {{ engine_import_path }}::wasm_split_helpers as split_helpers;
+
+#[wasm_bindgen(raw_module = "./__wasm_split.js")]
+extern "C" {
+    fn paxRetain(name: &str);
+    fn paxRelease(name: &str);
+    fn paxReceived(name: &str) -> f64;
+    fn paxTotal(name: &str) -> f64;
+    fn paxError(name: &str) -> Option<String>;
+    fn paxRetryable(name: &str) -> bool;
+}
+
+static ComponentDescriptorRegistry: [delivery::ComponentDescriptorRegistryEntry; {{ delivery.entry | length }}] = [
+    {% for entry in delivery.entry %}
+    delivery::ComponentDescriptorRegistryEntry::new("{{entry.component}}", &{{entry.symbol}}ErasedComponentDescriptor),
+    {% endfor %}
+];
+
+{% for part in delivery.fragments %}
+#[inline(never)]
+fn pax_part_{{part.id}}() -> delivery::SplitFragment {
+    static TABLE: [delivery::ComponentDescriptorRegistryEntry; {{ part.registry | length }}] = [
+        {% for entry in part.registry %}
+        delivery::ComponentDescriptorRegistryEntry::new("{{entry.component}}", &{{entry.symbol}}ErasedComponentDescriptor),
+        {% endfor %}
+    ];
+    delivery::SplitFragment { id:{{part.id}}, bytes:{{part.literal}}, descriptors:&TABLE }
+}
+{% endfor %}
+
+{% for site in delivery.sites %}
+#[split_helpers::wasm_split(pax_{{site.index}}, fallible, wasm_split_path = {{ engine_import_path }}::wasm_split_helpers)]
+#[inline(never)]
+fn pax_acquire_{{site.index}}() -> Result<Vec<delivery::SplitFragment>, split_helpers::SplitLoaderError> {
+    Ok(vec![{% for id in site.fragments %}pax_part_{{id}}(),{% endfor %}])
+}
+{% endfor %}
+
+static PAX_SITES: &[delivery::SplitSite] = &[
+    {% for site in delivery.sites %}
+    {% for origin in site.origins %}
+    delivery::SplitSite {
+        component:"{{origin.component}}", node:{{origin.node}}, name:"pax_{{site.index}}",
+        request: || Box::pin(async {
+            pax_acquire_{{site.index}}().await.map_err(|error|
+                paxError("pax_{{site.index}}").unwrap_or_else(|| error.to_string()))
+        }),
+    },
+    {% endfor %}
+    {% endfor %}
+];

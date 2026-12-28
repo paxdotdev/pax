@@ -1,6 +1,8 @@
-use crate::{hero_section::follow_exit_clock, site_theme::ReducedMotion};
+use crate::{
+    scroll_story::{follow_exit, Exit},
+    site_theme::ReducedMotion,
+};
 use pax_kit::*;
-use std::cell::Cell;
 
 // Measure against the space a reader actually sees, independent of the
 // animated nav's current pose. Leave the same breathing room at both ends.
@@ -82,49 +84,13 @@ fn follow(
     target: LocalProperty<f64>,
     reduced: LocalProperty<bool>,
 ) -> LocalProperty<f64> {
-    let last = Cell::new((0.0_f64, None::<u64>));
-    LocalProperty::computed_with_optional_inputs_and_cutoff(
-        &[target.untyped(), reduced.untyped()],
-        [clock.untyped()],
-        move |[tick]| {
-            let (previous, at) = last.get();
-            let requested = if reduced.get() { 500. } else { target.get() };
-            let from = previous - 500.;
-            let to = requested - 500.;
-            // Only ease motion farther from the reading pose on the same side.
-            // A jump across the reading interval or offscreen must settle too.
-            if to.abs() <= from.abs() || from * to < 0. || to.abs() >= 500. {
-                tick(false);
-                last.set((requested, None));
-                return requested;
-            }
-            tick(true);
-            let now = clock.get();
-            let elapsed = now.saturating_sub(at.unwrap_or(now)) as f64;
-            let distance = follow_exit_clock(from.abs(), to.abs(), elapsed);
-            let next = if from < 0. || to < 0. {
-                500. - distance
-            } else {
-                500. + distance
-            };
-            let settled = (next - requested).abs() < 0.001;
-            if settled {
-                tick(false);
-                last.set((requested, None));
-                requested
-            } else {
-                last.set((next, Some(now)));
-                next
-            }
-        },
-        PartialEq::eq,
-        "section copy fade",
-    )
+    follow_exit(clock, target, reduced, Exit::Copy)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scroll_story::rendered;
 
     #[test]
     fn reading_area_measures_both_edges_and_waits_for_valid_layout() {
@@ -178,60 +144,63 @@ mod tests {
     fn coarse_steps_start_fresh_on_either_edge_and_reverse_without_a_queue() {
         for side in [-1., 1.] {
             let clock = LocalProperty::new(0);
+            pax_kit::api::properties::register_millis(&clock);
             let target = LocalProperty::new(500.);
             let reduced = LocalProperty::new(true);
             let playhead = follow(clock.clone(), target.clone(), reduced.clone());
-            assert_eq!(playhead.get(), 500.);
+            assert_eq!(rendered(&playhead), 500.);
             reduced.set(false);
-            assert_eq!(playhead.get(), 500.);
+            assert_eq!(rendered(&playhead), 500.);
             clock.set(50_000);
             target.set(500. + side * 190.);
-            assert_eq!(playhead.get(), 500. + side * 20.);
+            assert_eq!(rendered(&playhead), 500. + side * 20.);
             clock.set(50_008);
-            let midway = (playhead.get() - 500.) * side;
+            let midway = (rendered(&playhead) - 500.) * side;
             assert!(20. < midway && midway < 190.);
             target.set(500. + side * 10.);
-            assert_eq!(playhead.get(), target.get());
+            assert_eq!(rendered(&playhead), target.get());
             clock.set(50_016);
-            assert_eq!(playhead.get(), target.get());
+            assert_eq!(rendered(&playhead), target.get());
             target.set(500. + side * 500.);
-            assert_eq!(playhead.get(), target.get());
+            assert_eq!(rendered(&playhead), target.get());
             clock.set(90_000);
             target.set(500.);
-            assert_eq!(playhead.get(), 500.);
+            assert_eq!(rendered(&playhead), 500.);
         }
     }
 
     #[test]
     fn approach_tracks_partial_and_full_visibility_without_waiting_for_a_tick() {
         let clock = LocalProperty::new(0);
+        pax_kit::api::properties::register_millis(&clock);
         let target = LocalProperty::new(0.);
         let playhead = follow(clock.clone(), target.clone(), LocalProperty::new(false));
         for pose in [0., 120., 315., 500., 1000., 880., 685., 500.] {
             target.set(pose);
-            assert_eq!(playhead.get(), pose);
+            assert_eq!(rendered(&playhead), pose);
         }
         clock.set(16);
-        assert_eq!(playhead.get(), 500.);
+        assert_eq!(rendered(&playhead), 500.);
     }
 
     #[test]
     fn skipped_reading_interval_and_reduced_motion_settle_immediately() {
         let clock = LocalProperty::new(0);
+        pax_kit::api::properties::register_millis(&clock);
         let target = LocalProperty::new(400.);
         let reduced = LocalProperty::new(false);
         let playhead = follow(clock.clone(), target.clone(), reduced.clone());
-        assert_eq!(playhead.get(), 400.);
+        assert_eq!(rendered(&playhead), 400.);
         target.set(800.);
-        assert_eq!(playhead.get(), 800.);
+        assert_eq!(rendered(&playhead), 800.);
         target.set(950.);
-        assert_eq!(playhead.get(), 820.);
+        assert_eq!(rendered(&playhead), 820.);
         reduced.set(true);
-        assert_eq!(playhead.get(), 500.);
+        assert_eq!(rendered(&playhead), 500.);
         clock.set(16);
         target.set(0.);
-        assert_eq!(playhead.get(), 500.);
+        assert_eq!(rendered(&playhead), 500.);
         reduced.set(false);
-        assert_eq!(playhead.get(), 0.);
+        assert_eq!(rendered(&playhead), 0.);
     }
 }

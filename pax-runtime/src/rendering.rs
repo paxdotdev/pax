@@ -1151,6 +1151,22 @@ pub struct InstanceFlags {
 }
 
 impl BaseInstance {
+    pub(crate) fn is_split_boundary(&self) -> bool {
+        matches!(&self.instance_prototypical_properties,
+            PropertiesInit::Template { plan, .. } if plan.splits_subtree())
+    }
+
+    pub(crate) fn pending_split(&self) -> Option<Rc<crate::SplitBody>> {
+        match &self.instance_prototypical_properties {
+            PropertiesInit::Template { plan, .. }
+                if plan.split.is_some() && self.instance_children.borrow().is_empty() =>
+            {
+                plan.split.clone()
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn requires_pre_node_binding(&self) -> bool {
         self.instance_prototypical_common_properties
             .requires_pre_node_binding()
@@ -1282,6 +1298,15 @@ impl BaseInstance {
                 })?;
                 Some(children.remove(index))
             });
+        // Before a split body arrives its projected settings providers are
+        // unknown. Preserve the import boundary for the eventual children.
+        let projected_import_reach = match &args.prototypical_properties {
+            PropertiesInit::Template { plan, .. } if plan.split.is_some() => ImportReach::Possible,
+            _ => args
+                .children
+                .as_ref()
+                .map_or(ImportReach::Empty, ImportReach::children),
+        };
         let is_import_settings = is_import_settings_type_id(args.template_node_type_id.as_ref());
         let import_reach = if is_import_settings {
             ImportReach::Possible
@@ -1304,10 +1329,7 @@ impl BaseInstance {
             is_import_settings,
             import_reach,
             scope_import_reach: ImportReach::Possible,
-            projected_import_reach: args
-                .children
-                .as_ref()
-                .map_or(ImportReach::Empty, ImportReach::children),
+            projected_import_reach,
             instance_children: args.children.unwrap_or_default(),
             loader,
             is_remainder_slot: false,

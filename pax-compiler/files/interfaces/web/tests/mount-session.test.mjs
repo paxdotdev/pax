@@ -7,7 +7,7 @@ import {transformSync} from 'esbuild';
 // Exercise the entrypoint's actual session owner without loading a Wasm cartridge.
 const entry = readFileSync(new URL('../src/index.ts', import.meta.url), 'utf8');
 const owner = entry.slice(entry.indexOf('class MountSession'), entry.indexOf('/** Explicit browser entry'));
-function session() {
+function session(route) {
     const module = {exports: {}};
     let disposals = 0, removals = 0;
     vm.runInNewContext(transformSync(`let liveSession = null, currentChassis = null;
@@ -17,13 +17,63 @@ function session() {
     `, {loader: 'ts', format: 'cjs'}).code, {
         module, exports: module.exports, DOMException,
         shutdownObservers: new WeakMap(), hosts: new Set(), host: {},
-        document: {createElement: () => ({remove() { removals++; }})},
+        document: {createElement: () => ({dataset: {}, remove() { removals++; }})},
         disposeCurrentChassis() { disposals++; },
     });
     const cancellation = new AbortController();
-    const app = module.exports.create({element: {appendChild() {}}, signal: cancellation.signal});
+    const app = module.exports.create({
+        element: {appendChild() {}, querySelector: () => route?.preview ?? null},
+        documentRouting: !!route, glue: {paxFinishPrime: () => route?.finish()},
+        signal: cancellation.signal,
+    });
     return {app, cancellation, disposals: () => disposals, removals: () => removals};
 }
+
+test('a direct route keeps its preview through preparation until a real frame publishes', () => {
+    let removals = 0, finished = 0;
+    const {app} = session({preview: {remove() {removals++;}}, finish() {finished++;}});
+    const stage = value => app.sampleRouteStage({document_route_stage: () => value});
+    stage('pending');
+    app.publishRouteStage();
+    assert.equal(removals, 0);
+    stage('downloading');
+    assert.equal(removals, 0);
+    app.publishRouteStage();
+    assert.equal(removals, 1);
+    assert.equal(app.region.dataset.paxLoading, 'downloading');
+    for (const value of ['failed', 'downloading', 'preparing', 'revealing', undefined]) {
+        stage(value);
+        app.publishRouteStage();
+        assert.equal(app.region.dataset.paxLoading, value ?? 'active');
+    }
+    assert.equal(removals, 1);
+    assert.equal(finished, 1);
+    const idle = () => app.sampleRouteStage({document_route_stage() {assert.fail('idle frame queried the Router');}});
+    idle();
+    app.watchDocumentRoute();
+    stage('downloading');
+    app.publishRouteStage();
+    assert.equal(app.region.dataset.paxLoading, 'downloading');
+    stage(undefined);
+    app.publishRouteStage();
+    assert.equal(app.region.dataset.paxLoading, 'active');
+    assert.equal(removals, 1);
+    assert.equal(finished, 1);
+    idle();
+});
+
+test('a routed entry without artwork also releases its pending hint once', () => {
+    let finished = 0;
+    const {app} = session({finish() {finished++;}});
+    app.sampleRouteStage({document_route_stage: () => 'preparing'});
+    app.publishRouteStage();
+    app.publishRouteStage();
+    app.finishRoutePreview();
+    assert.equal(finished, 1);
+    app.sampleRouteStage({document_route_stage: () => undefined});
+    app.publishRouteStage();
+    assert.equal(app.region.dataset.paxLoading, 'active');
+});
 
 test('mount readiness waits for initial presentation', async () => {
     const {app} = session();

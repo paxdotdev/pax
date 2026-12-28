@@ -205,12 +205,13 @@ The initial viewport takes priority; remaining branches continue mounting
 in bounded slices. This is startup prioritization, not ongoing virtualization:
 every selected branch eventually mounts.
 
-A loader-free app that needs synchronous mounting can set `yield_mount = false`
+For synchronous initial mounting, set `yield_mount = false`
 under `[package.metadata.pax.web]`. An embedded host can override it with the
 `yieldMount` option to `init_web`. The former `pax_mount_yield` query switch is
-no longer read. A configured loading screen always uses incremental mounting.
+no longer read. A standalone application loading screen always uses
+incremental mounting. Deferred panels and routes have their own schedules.
 
-With a [loading screen](components-composition.md#loading-context-components-experimental),
+With a [standalone application screen](components-composition.md#loading-the-web-application),
 the loader and main application have separate clocks and reactive graphs.
 By default, the main clock stays paused until mounting completes.
 `loader_exit = "first_viewport"` lets the main WebGPU application advance
@@ -223,8 +224,12 @@ Before the first scroll, the scheduler uses the revealed viewport to
 [prioritize nearby content](scrolling-viewports.md#large-collections-and-practical-checks) that a single gesture
 could expose. An on-time frame can lend spare time to mounting. A late
 refresh can use the remainder of its 8.33 ms interval. Pending input takes priority.
-Without a loader, input waits for full mounting. The `init_web` Promise waits
-for mounting and initial presentation; aborting its signal cancels initialization.
+Without a standalone screen the initial application mount includes the
+ordinary root and its controls. A [route indicator](routing.md#preparing-a-destination)
+can then accompany the first destination inside its outlet while the rest
+of the app accepts input. The `init_web` Promise waits for the application's
+initial mount and presentation. A deferred panel or route can finish later.
+Aborting the signal cancels initialization.
 
 When a Web mount recovers from zero width or height, the host accepts its
 restored size immediately so drawing can resume.
@@ -362,8 +367,11 @@ cartridges so the runtime can apply `.pax` edits. Release builds embed a compact
 binary manifest. At startup the cartridge decodes it into the same component
 definitions, bindings and timelines. No separate manifest download is needed.
 
-On the Web, an optional [loading screen](components-composition.md#loading-the-web-application)
+On the Web, an optional [standalone screen](components-composition.md#loading-the-web-application)
 and the application each carry their own manifest. Both use the same build mode.
+In release and profiling builds the compiler can also partition component
+definitions at [split panels and routes](components-composition.md#loading-code-on-demand).
+The application installs them into its existing runtime as needed.
 Web `build --profiling` uses the release representation. Release builds disable
 hot reload. Changes to Rust application logic require rebuilding in either mode.
 See [Developer Workflow](developer-workflow.md#hot-reloading) for the development loop.

@@ -11,7 +11,7 @@ const source = readFileSync(new URL('../src/loading.ts', import.meta.url), 'utf8
 const abortSource = readFileSync(new URL('../src/utils/abortable.ts', import.meta.url), 'utf8').replace('export function', 'function');
 const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
 function harness({cancelOnFirstMount = false, ready = true, exitComplete = true, mounting = false, splitAdapter, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, nearby = false, preview, loaderReady = true,
-    documentRouting = false, split, loaderSetup} = {}) {
+    documentRouting = false, split, loaderSetup, entry} = {}) {
     const jobs = new Map(), phases = [], updates = [], applications = [], elements = [];
     let nextJob = 0, action, loaderClosed = false, exits = 0, retired = 0, loaders = 0;
     const frame = callback => { const id = ++nextJob; jobs.set(id, callback); return id; };
@@ -55,7 +55,8 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         assert.equal(selector, ':scope > [data-pax-default-loader]');
         return preview;
     }}, cartridgeUrl: '/app', signal: controller.signal,
-        startupData: new Uint8Array([7]), documentRouting, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs}, {}, () => ({initApplication: async options => {
+        startupData: new Uint8Array([7]), documentRouting, loaderExit, loaderPrepBeforeExitMs, loaderPrepHeadroomMs, entry},
+    {paxHasLoadingScreen: name => name !== 'crate::Plain'}, () => ({initApplication: async options => {
         if (options.loader) {
             assert.equal(elements[2].hidden, false, 'loader preparation needs a slot that participates in layout');
             if (loaderSetup) await loaderSetup();
@@ -104,6 +105,47 @@ function harness({cancelOnFirstMount = false, ready = true, exitComplete = true,
         async frame() { const callbacks = [...jobs.values()]; jobs.clear(); for (const callback of callbacks) { callback(); await flush(); } },
     };
 }
+
+test('a silent runnable and its sibling with a screen independently own the application download', async () => {
+    for (const cancel of ['screen', 'plain', 'both']) {
+        const gate = Promise.withResolvers();
+        let users = 0, aborted = false;
+        const split = {
+            acquire() {
+                users++;
+                let released = false;
+                return () => {
+                    if (released) return;
+                    released = true;
+                    if (--users === 0) aborted = true;
+                };
+            },
+            loader: {load: () => gate.promise, observe: () => () => {}, state: {}},
+        };
+        const plain = harness({split, entry: 'crate::Plain'});
+        const screen = harness({split, entry: 'crate::App'});
+        await flush();
+        assert.equal(users, 2);
+        assert.equal(plain.loaders(), 0);
+        assert.equal(screen.loaders(), 1);
+        assert.equal(plain.applications.length, 0);
+        const close = async h => {
+            h.controller.abort();
+            await assert.rejects(h.pending, {name: 'AbortError'});
+        };
+        if (cancel !== 'screen') await close(plain);
+        if (cancel !== 'plain') await close(screen);
+        assert.equal(aborted, cancel === 'both');
+        gate.resolve();
+        await flush();
+        for (let i = 0; i < 5; i++) await screen.frame();
+        if (cancel === 'screen') await plain.pending;
+        if (cancel === 'plain') await screen.pending;
+        assert.equal(plain.applications.length, cancel === 'screen' ? 1 : 0);
+        assert.equal(screen.applications.length, cancel === 'plain' ? 1 : 0);
+        assert.equal(users, 0);
+    }
+});
 
 test('the static preview stays until the loader publishes and is retired once', async () => {
     let removed = 0;

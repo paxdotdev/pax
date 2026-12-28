@@ -218,7 +218,7 @@ that generate these declarations are not supported.
 
 You can keep `runnable!` on a component library you also use as a Web
 application. Pax exports Web startup functions only for the selected UI
-library, before splitting the loading screen and application. The browser's
+library. Each runnable can declare its own loading screen. The browser's
 `entry` option selects among roots in that library.
 
 To exclude application-only modules and dependencies from an embedded build,
@@ -452,18 +452,22 @@ gets its own preparation. After the group appears, changes inside it use
 ordinary reactive and conditional behavior. To defer each replacement, put
 the boundary **inside** the changing branch.
 
-To show progress put a `LoaderBasic`, `LoaderPax` or custom `Loader` directly
+To show progress, put a `LoaderBasic`, `LoaderPax` or custom `Loader` directly
 inside `Deferred`. Omit it for a silent mount. Give the panel a size if the indicator
 needs space before the content has been measured.
 
 ```pax
 if self.expanded {
-    <Deferred width=100% height=240px preflight=120ms>
+    <Deferred width=100% height=240px preflight=120ms split=true>
         <LoaderBasic background={rgb(16,76,81)}/>
         <Chart/>
     </Deferred>
 }
 ```
+
+Here `split=true` also [loads the chart code on demand](#loading-code-on-demand)
+in a Web release. Leave it off to prepare the same panel from code already
+in the application.
 
 `preflight` gives nearby content up to the specified time after the visible
 layout is ready. Pax reads this allowance once when preparation begins.
@@ -835,7 +839,7 @@ use a primitive, how to author one, and its rendering and lifecycle responsibili
 ### Loading a panel or route
 
 A [Deferred panel](#preparing-a-subtree-with-deferred) or an ordinary
-[Route](routing.md) can show an indicator during live preparation. Use
+[Route](routing.md) can show an indicator while its content prepares. Use
 `LoaderPax` for the Pax logo on black, `LoaderBasic` for the same bar centered
 without the logo, or compose any Pax children. Both built-ins fill the bar
 and fade out over 250 ms. The basic background defaults to black. For a
@@ -869,27 +873,90 @@ content waits for the loader's exit before accepting input, even when its
 screen also stops accepting input. A fast mount may show the indicator only
 briefly. There is no minimum duration.
 
-Keep this subtree inexpensive. It shares the app's code and runs on the
-UI thread. Adding `Loader` does not split a panel or route into a new
-download. The nearest [loading scope](#reading-loader-progress) supplies
-progress to every descendant, including separately authored components.
+Keep this subtree inexpensive. It shares the UI thread with the page.
+The nearest [loading scope](#reading-loader-progress) supplies progress to
+every descendant, including separately authored components.
+
+### Loading code on demand
+
+Add `split=true` to a `Deferred` or an ordinary `Route` to postpone downloading
+code until its content is needed. A [Router](routing.md#preparing-a-destination)
+can set the default for its routes. Write the boolean literal directly on
+the tag. The default is `false`. To decide *when* a panel loads, put it
+inside an `if`.
+
+```pax
+if self.editing {
+    <Deferred width=100% height=320px split=true>
+        <LoaderBasic/>
+        <Editor document=bind:self.document/>
+    </Deferred>
+}
+```
+
+The owner, indicator and bindings stay available. The first opening loads
+the editor and any missing shared modules. Closing cancels the pending
+presentation. A transfer needed by another open panel can continue. Opening
+again reuses installed code and mounts a fresh editor.
+
+A split panel owns its indicator and retry control even inside a page
+that is still preparing. The page can appear before the panel. An
+autosized panel updates the surrounding layout as its content arrives.
+
+Splitting works at component boundaries. Put the editor's implementation
+in `Editor`. Code also used by an eager component stays available up front.
+If all the needed components are already present, Pax can omit the download.
+Shared code can ship in a module used by several destinations. File counts
+and names can change between builds. Splitting can reduce the first download
+while increasing total bytes and requests across a visit. Measure the pages
+your visitors open. Images, fonts and requests from your own handlers retain
+their usual loading behavior.
+
+A successful load is silent if you omit the indicator or specify `<Loader/>`.
+A failed transfer shows a small error with **Retry** inside the boundary.
+In a panel smaller than 184 by 68 logical pixels, the button appears
+on its own. Leave room for the button, normally 100 by 30 pixels.
+A custom indicator owns its error state and
+can [offer retry](#reading-loader-progress) when `@loader.can_retry` is true.
+A failed installation into shared Wasm memory requires a fresh runtime.
+
+On-demand code requires the [Web splitter tools](#web-splitter-tools) in
+release and profiling builds. Debug and `--optimized-dev` Web builds keep
+panel and route code together for template reload. Native targets also
+keep this code together. Indicators and deferred mounting still work.
 
 ### Loading the Web application
 
-Web applications opt in through the selected UI library's `Cargo.toml` file.
+Declare one loader at the top level of the selected runnable's template.
+For example, an app without a top-level Router can show the standard Pax
+screen while the rest of the app downloads and mounts.
 
-```toml
-[package.metadata.pax]
-loader = true # false (the default), true, or "crate::BootScreen"
+```pax
+<LoaderPax/>
+<Workspace/>
 ```
 
-`true` selects `LoaderPax`. A component path selects a custom
-loader initialized through `Default`. It needs no separate `runnable!`.
-Pax emits a bootstrap Wasm and `split_application.wasm`. Deploy both from the
-same build with their generated JavaScript and assets.
-[Web release precompression](targets-build-deploy.md#precompress-and-verify-webassembly)
-covers both modules. Keep their original URLs. Loading progress counts decoded
-application bytes even when the server sends compressed data.
+Use `<LoaderBasic/>` for just the bar or `<Loader><BootScreen/></Loader>`
+for your own screen. This standalone loader runs before the app exists.
+Give it one self-contained Pax component initialized through `Default`.
+Put its styling and logic inside the component. It cannot take bindings or
+children from the app, refer back to the app or require split content. It
+needs no separate `runnable!`. Web builds emit this screen in the bootstrap
+and put the app in `split_application.wasm` in both debug and release.
+Native applications start directly.
+
+With one `Router` directly at the top level, a runnable's loader instead
+supplies the [outlet default](routing.md#preparing-a-destination). The same
+indicator appears on a deep link and on later visits. There is no additional
+startup screen. With multiple top-level Routers, declare each default on
+its own Router. For other components use a `Deferred` around the content
+whose preparation you want to show.
+
+The template replaces the former `package.metadata.pax.loader` Cargo setting.
+Remove that key when rebuilding. Keep the [Web files from one build
+together](targets-build-deploy.md#precompress-and-verify-webassembly).
+
+### Web splitter tools
 
 This experimental packaging uses the upstream Leptos/Yew splitter. Install
 `wasm_split_cli_support` 0.2.4 with its binary feature and a `wasm-bindgen-cli`
@@ -897,7 +964,7 @@ version matching the project's resolved `wasm-bindgen` dependency:
 
 ```sh
 cargo +1.95.0 install wasm_split_cli_support --version 0.2.4 --features build-binary --locked
-cargo install wasm-bindgen-cli --version 0.2.129 --locked
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
 pax-cli build --path my-app --target web --release
 ```
 
@@ -916,7 +983,10 @@ The optional Binaryen optimizer follows `PAX_WASM_OPT`, then `WASM_OPT`, then
 unset the variable to resume discovery. If Binaryen fails, the diagnostic names
 the selected executable; choose a compatible version with `PAX_WASM_OPT`.
 
-With `loader = true`, the generated Web page puts the Pax logo and bar
+### Previewing a Web loading screen
+
+For a standalone `LoaderPax` or an unambiguous literal route with `LoaderPax`
+in a single full-page Router, the generated Web page puts the Pax logo and bar
 before the [reader article](accessibility.md#reading-static-web-content) and the
 interface script. The preview includes its own styles and artwork so it can
 paint while the rest of the page downloads. If you package the page with an
@@ -926,9 +996,18 @@ explicit runtime stylesheet, place its link after the article and before
 The bar eases from 1% toward 15% to show activity. With reduced motion it
 starts at 15%. The page keeps this preview until the Pax loading screen
 publishes its first frame.
-The preview never delays a fast load. The Pax bar starts at 15% and advances to
-67% as the second Wasm module downloads. Preparation and the exit animation
-use the remaining space.
+The preview never delays a fast load. During a module download the Pax bar
+advances from 15% to 67%. Preparation and exit use the remaining space.
+Other indicators start when the bootstrap is ready. A custom screen can
+read decoded bytes even when the server sends compressed data.
+
+Append `?pax_loader_ms=5000` to a preview URL to slow the module stream for
+inspection. Remove it to observe real loading behavior.
+
+### Standalone application handoff
+
+These settings apply to a separate Web application screen. Use
+[preflight](routing.md#preparing-a-destination) for a Router or panel.
 
 A visible document using the default HTML preview, `first_viewport` and
 a positive `before_exit_ms` can download the bootstrap Wasm while the
@@ -939,12 +1018,6 @@ reports progress and starts streaming compilation after its first frame
 is ready. The bar can advance quickly if bytes have already arrived.
 Cancelling the last view stops an unfinished request. Some data may
 already have transferred if an import or the loading screen fails.
-
-Custom loaders start after the bootstrap Wasm loads. They receive the same
-download measurements as before and show no built-in HTML preview. Applications
-with the loader disabled also skip the preview and retain their single module.
-Append `?pax_loader_ms=5000` to a preview URL to artificially
-slow that stream for inspection. Remove it to observe real loading behavior.
 
 The loader remains active while the application downloads and mounts. Download
 and compilation can be cancelled and retried. Installation must finish once
@@ -1072,9 +1145,7 @@ policy; it does not wait for every offscreen asset or application async task.
 A failure during mounting closes the partial app and shows the loader's error
 and available retry controls.
 
-Application startup packaging is experimental and Web-only in debug
-and release. Native applications initialize directly. Synchronous
-initializers and handlers can still block the UI thread. See
+Application startup packaging is experimental. Synchronous initializers and handlers can still block the UI thread. See
 [Web startup](how-pax-runs.md#experimental-resumable-startup-on-web) and the
 [custom loader fixture](https://github.com/paxdotdev/pax/tree/main/examples/fixtures/loading-screen).
 
@@ -1099,7 +1170,7 @@ at the loader boundary. It is unavailable in the destination content.
 | `elapsed_ms`, `stage_elapsed_ms` | Milliseconds since the attempt or the current stage began. |
 | `percent` | Optional overall estimate. It can hold steady as new work appears. Only readiness reaches 100%. |
 | `mount.percent` | Optional estimate for preparation of the first presentation, including preflight. |
-| `download.received_bytes`, `download.total_bytes` | Decoded bytes and an optional expected decoded size. |
+| `download.received_bytes`, `download.total_bytes` | Decoded module bytes and an optional expected total, including shared modules needed for this load. |
 | `download.percent` | Optional percentage of decoded bytes. A missing or zero total yields `None`. |
 | `error` | Optional failure message. |
 | `can_retry`, `can_cancel` | Actions that the owner currently accepts. |
@@ -1130,9 +1201,10 @@ pub fn retry(&mut self, ctx: &NodeContext, _event: Event<ButtonClick>) {
 ```
 
 `retry()` and `cancel()` return whether the owner accepted the request.
-Only one action can be pending. Web startup enables these controls when
-supported. For a live panel, change the owning `if` condition to cancel.
-For a pending route, navigate away.
+Only one action can be pending. After a recoverable transfer failure, check
+`@loader.can_retry` before offering a retry. Only the standalone Web loader
+can offer `cancel()`. To cancel a panel, change the owning `if` condition.
+To cancel a route, navigate away.
 
 ## Read more
 

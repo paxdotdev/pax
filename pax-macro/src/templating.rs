@@ -28,7 +28,7 @@ pub enum InternalDefinitions {
 #[template(path = "../templates/cartridge.stpl", escape = false)]
 pub struct TemplateArgsCartridge {
     pub catalog: bool,
-    pub loader: Option<String>,
+    pub loader: Option<std::collections::BTreeMap<String, String>>,
     pub loader_snippet: String,
     pub web_entrypoint: Option<String>,
     pub native_exports: pax_codegen::project_layout::NativeExports,

@@ -36,7 +36,7 @@ Read the current snapshot; `None` means the loading experience has closed.
 ---
 
 ### `LoaderDownload`
-Application-module transfer counters. Unknown totals remain `None`.
+Web module transfer counters for the current boundary. Unknown totals remain `None`.
 
 #### Properties
 ##### `received_bytes`
@@ -136,7 +136,7 @@ The owner whose first presentation this loader accompanies.
 Initial application startup.
 
 ##### `Route`
-Navigation to a deferred route.
+A deferred route, including its first presentation on a deep link.
 
 ##### `Deferred`
 A live Deferred boundary.
@@ -154,7 +154,7 @@ Current stage of one loading attempt.
 
 #### Variants
 ##### `Downloading`
-Fetching and compiling the deferred application module.
+Fetching and compiling the required Web modules.
 
 ##### `Preparing`
 Mounting, measuring and preparing the visible content.
@@ -163,7 +163,7 @@ Mounting, measuring and preparing the visible content.
 The first presentation is ready, including any requested preflight.
 
 ##### `Revealing`
-The loader is exiting. Only application startup holds input through exit.
+The loader is exiting. Input in the new subtree waits for its exit.
 
 ##### `Active`
 The content has been presented and activated.

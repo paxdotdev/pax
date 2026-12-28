@@ -136,9 +136,11 @@ test('hero replay preserves appearance; the footer, drawers and Paxflix share th
         await go('/paxflix/?pax_renderer=cpu');
         await mode('light');
         await page.waitForSelector('[data-pax-loading="active"]', {timeout: 120000});
-        // The visible text marks a canvas hit region, not a DOM button.
-        await page.getByText('P', {exact:true}).last().click({force:true});
-        await page.getByText('Light mode', {exact:true}).last().click({force:true});
+        // The reader article repeats the profile label outside the app.
+        // Aim at the rendered text over each canvas hit region.
+        const labels = page.locator('#mount .native-leaf');
+        await labels.filter({hasText: /^P$/}).click({force: true});
+        await labels.filter({hasText: /^Light mode$/}).click({force: true});
         await mode('dark');
         await go('/?pax_renderer=cpu');
         await mode('dark');

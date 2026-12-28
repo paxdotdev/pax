@@ -58,6 +58,21 @@ impl Interpolatable for Duration {
 impl Duration {
     pub const NOMINAL_FRAME_MILLIS: f64 = 1000.0 / 60.0;
 
+    /// Milliseconds, as in the PAXEL literal `90ms`.
+    pub fn ms(value: impl Into<Numeric>) -> Self {
+        Self::Milliseconds(value.into())
+    }
+
+    /// Seconds, as in the PAXEL literal `0.3s`.
+    pub fn s(value: impl Into<Numeric>) -> Self {
+        Self::Seconds(value.into())
+    }
+
+    /// Runtime frames, as in the PAXEL literal `12f`.
+    pub fn frames(value: impl Into<Numeric>) -> Self {
+        Self::Frames(value.into())
+    }
+
     /// Raw value in this duration's own unit.
     pub fn raw_value(&self) -> f64 {
         match self {

@@ -95,6 +95,26 @@ fn only_the_loader_is_presented_and_its_scope_does_not_leak() {
 }
 
 #[test]
+fn an_indicator_can_paint_before_the_split_boundary_is_attached() {
+    let mut engine = live();
+    let ctx = engine.runtime_context.clone();
+    let root = engine.mount_root_component(component(vec![with_loader(0)]));
+    let owner = root.children.get()[0].clone();
+    ctx.drain_node_effects();
+    step(&ctx);
+    let indicator = root.presentation_children(&ctx)[0].clone();
+    // Model the attachment state during a network wait. Occlusion and input
+    // must agree with the regular paint walk before the first mount hook.
+    let attached = owner.attached.replace(0);
+    assert!(owner.is_preparing());
+    let visible = root.mounted_presentation_children(&ctx);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].id, indicator.id);
+    owner.attached.set(attached);
+    engine.unmount();
+}
+
+#[test]
 fn exit_is_concurrent_with_destination_entry_and_does_not_hold_layout() {
     let mut engine = live();
     let ctx = engine.runtime_context.clone();

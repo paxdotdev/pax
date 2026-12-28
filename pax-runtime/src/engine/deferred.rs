@@ -3,6 +3,7 @@
 //! Attachment owns the nodes, just as it does at startup. The queue owns weak
 //! continuations. A request number distinguishes successive preparations of the
 //! same attachment (including interrupted navigation to the same location).
+mod delivery;
 mod loader;
 mod native;
 mod preparation;
@@ -276,6 +277,8 @@ impl Restart {
 }
 
 struct Group {
+    download: RefCell<Option<delivery::Download>>,
+    loader_configured: Cell<bool>,
     number: u64,
     root: PendingMount,
     kind: Kind,
@@ -577,6 +580,8 @@ impl RuntimeContext {
         let number = state.next_number();
         let first = PendingMount::new(parent, root, 0);
         let group = Rc::new(Group {
+            download: Default::default(),
+            loader_configured: Cell::new(false),
             number,
             root: first.clone(),
             kind,
@@ -639,6 +644,18 @@ impl RuntimeContext {
                 }
             }
             self.cancel_deferred_node(child);
+        }
+        // A split boundary must own its request and retry UI, even when
+        // nested in an autosized or offscreen row. A row can be parked
+        // before presentation and has no indicator of its own.
+        if child.instance_node.borrow().base().is_split_boundary() {
+            let kind = if child.deferred_route.get() {
+                Kind::Route
+            } else {
+                Kind::Boundary
+            };
+            self.begin_preparation(parent, child, kind);
+            return true;
         }
         // A nested group with unresolved axes may be needed to place visible
         // siblings. Settle it within the same presentation as its ancestor.
@@ -822,6 +839,26 @@ impl Group {
                             return true;
                         }
                     }
+                    if child.id == root.id
+                        && (self.download.borrow().is_some()
+                            || root.instance_node.borrow().base().pending_split().is_some())
+                    {
+                        if !self.loader_configured.replace(true) {
+                            self.configure_loader(ctx, &parent, &root, None);
+                        }
+                        if child.preparing.get() != Some(self.number) {
+                            return true;
+                        }
+                        if !self.code_ready(ctx, &parent, &root) {
+                            self.pending.borrow_mut().push_front(work);
+                            return false;
+                        }
+                        if child.preparing.get() != Some(self.number)
+                            || !work.runnable(&owner, &child)
+                        {
+                            return true;
+                        }
+                    }
                     self.members.borrow_mut().push(Member {
                         node: Rc::downgrade(&child),
                         epoch: work.child_epoch.wrapping_add(1),
@@ -829,8 +866,8 @@ impl Group {
                     child.recurse_mount(ctx);
                     if child.attached.get() != 0 && child.preparing.get() == Some(self.number) {
                         owner.finish_pending_child(&child, ctx);
-                        if child.id == root.id {
-                            self.configure_loader(ctx, &owner, &child);
+                        if child.id == root.id && !self.loader_configured.replace(true) {
+                            self.configure_loader(ctx, &owner, &child, None);
                         }
                         self.needs_update.set(true);
                     }
@@ -1041,6 +1078,17 @@ impl PaxEngine {
             .deferred
             .allowance
             .set(Some(ms.max(0.)));
+    }
+
+    /// Mount groups issued and still pending, including offscreen work
+    /// admitted after a route's first viewport. Independent of startup counts.
+    #[doc(hidden)]
+    pub fn deferred_mount_counts(&self) -> [u32; 2] {
+        let state = &self.runtime_context.deferred;
+        [
+            state.next.get().min(u32::MAX as u64) as u32,
+            state.groups.borrow().len().min(u32::MAX as usize) as u32,
+        ]
     }
 
     /// Time charged to local preparation during the last ordinary tick.

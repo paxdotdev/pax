@@ -439,6 +439,7 @@ impl RuntimeContext {
         // synchronous provider setup contract inside the parent's local mount.
         if !startup.active
             || child.is_import_settings_node()
+            || child.instance_node.borrow().base().is_split_boundary()
             || parent.is_preparing()
             || child.is_preparing()
         {

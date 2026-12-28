@@ -12,20 +12,12 @@ use toml_edit::{Document, Item, Table};
 mod apple_plist;
 use apple_plist::{apply_apple_plists, plist_overlay};
 
-/// The application's opt-in Web loading component.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LoaderComponent {
-    Default,
-    Custom(String),
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct PaxProjectMetadata {
     manifest_dir: PathBuf,
     package_name: Option<String>,
     package_version: Option<String>,
     common: CommonMetadata,
-    loader: Option<LoaderComponent>,
     dev: DevMetadata,
     web: WebMetadata,
     ios: AppleMetadata,
@@ -121,11 +113,6 @@ pub fn apply_copied_interface_metadata(
 }
 
 impl PaxProjectMetadata {
-    /// Loading is disabled when metadata omits `loader` or sets it to false.
-    pub fn loader(&self) -> Option<&LoaderComponent> {
-        self.loader.as_ref()
-    }
-
     pub(crate) fn web_server_owned_prefixes(&self) -> &[String] {
         &self.web.server_owned_prefixes
     }
@@ -357,19 +344,9 @@ fn load_project_metadata_from_toml(
         return Ok(metadata);
     };
 
-    metadata.loader = match pax.get("loader") {
-        None => None,
-        Some(item) if item.as_bool() == Some(false) => None,
-        Some(item) if item.as_bool() == Some(true) => Some(LoaderComponent::Default),
-        Some(item) if item.as_str().is_some_and(|path| !path.trim().is_empty()) => {
-            Some(LoaderComponent::Custom(item.as_str().unwrap().into()))
-        }
-        _ => {
-            return Err(eyre!(
-                "package.metadata.pax.loader must be false, true, or a Rust component path"
-            ))
-        }
-    };
+    if pax.contains_key("loader") {
+        return Err(eyre!("package.metadata.pax.loader has been removed. Declare <LoaderPax/>, <LoaderBasic/> or <Loader> in the runnable template."));
+    }
     metadata.common = parse_common_metadata(pax, "package.metadata.pax", manifest_dir)?;
     if let Some(dev) = child_table(pax, "dev", "package.metadata.pax.dev")? {
         metadata.dev = parse_dev_metadata(dev, "package.metadata.pax.dev")?;
@@ -723,7 +700,7 @@ fn apply_web_metadata(pax_dir: &Path, metadata: &PaxProjectMetadata) -> Result<(
         html = set_or_insert_favicon_link(&html, &favicon_href);
     }
     html = set_web_background_color(&html, metadata.web.background_color.as_deref())?;
-    html = set_default_loader_preview(&html, metadata.loader() == Some(&LoaderComponent::Default))?;
+    html = set_default_loader_preview(&html, false)?;
     let wheel_events = metadata.web.wheel_events.as_deref().unwrap_or("passive");
     let loader_exit = metadata.web.loader_exit.as_deref().unwrap_or("full_mount");
     let yield_mount = metadata.web.yield_mount.unwrap_or(true);
@@ -807,6 +784,39 @@ pub(crate) fn after_preview_mount(body: &str) -> Option<&str> {
 
 // Only the stock entry page has this mount point. Keep project-supplied hosts
 // in control of their own markup and remove stale previews on a cached rebuild.
+pub(crate) fn apply_web_delivery(
+    pax_dir: &Path,
+    delivery: &pax_codegen::web_delivery::WebDelivery,
+) -> eyre::Result<()> {
+    let path = pax_dir.join(INTERFACE_DIR_NAME).join("web/index.html");
+    if !path.is_file() {
+        return Ok(());
+    }
+    let input = fs::read_to_string(&path)?;
+    let paths: Vec<_> = delivery
+        .entries
+        .iter()
+        .filter(|(_, e)| e.preview)
+        .map(|(p, _)| p)
+        .collect();
+    let mut html = set_default_loader_preview(&input, delivery.preview || !paths.is_empty())?;
+    if !delivery.preview && !paths.is_empty() {
+        // The fallback document can answer several paths. Keep the SVG
+        // inert until selection, even if the network stops mid-document.
+        let encoded = serde_json::to_string(&paths)?.replace('<', "\\u003c");
+        let script =
+            include_str!("../files/route-loader-preview.js").replace("PAX_PREVIEW_PATHS", &encoded);
+        let end = format!("</template><script>{script}</script>{PREVIEW_END}");
+        html = html
+            .replacen(PREVIEW_START, &format!("{PREVIEW_START}<template>"), 1)
+            .replacen(PREVIEW_END, &end, 1);
+    }
+    if html != input {
+        fs::write(path, html)?;
+    }
+    Ok(())
+}
+
 fn set_default_loader_preview(html: &str, enabled: bool) -> Result<String, eyre::Report> {
     let mut html = html.to_owned();
     if let Some(start) = html.find(PREVIEW_START) {
@@ -1130,26 +1140,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loader_metadata_is_opt_in_and_preserves_component_paths() {
-        assert_eq!(load("[package]").loader(), None);
-        assert_eq!(
-            load("[package.metadata.pax]\nloader = false").loader(),
-            None
-        );
-        assert_eq!(
-            load("[package.metadata.pax]\nloader = true").loader(),
-            Some(&LoaderComponent::Default)
-        );
-        assert_eq!(
-            load("[package.metadata.pax]\nloader = \"crate::BootScreen\"").loader(),
-            Some(&LoaderComponent::Custom("crate::BootScreen".into()))
-        );
-        for value in ["0", "[]", "\"\"", "\"   \""] {
-            assert!(load_project_metadata_from_toml(
+    fn loading_is_defined_by_templates() {
+        for value in ["false", "true", "0", "\"crate::BootScreen\""] {
+            let error = load_project_metadata_from_toml(
                 Path::new("."),
-                &format!("[package.metadata.pax]\nloader = {value}")
+                &format!("[package.metadata.pax]\nloader = {value}"),
             )
-            .is_err());
+            .unwrap_err();
+            assert!(error.to_string().contains("runnable template"));
         }
     }
 
@@ -1463,18 +1461,18 @@ mod tests {
             include_str!("../files/interfaces/web/public/index.html"),
         )
         .unwrap();
-        for loader in ["true", "true", "\"crate::Splash\"", "true", "false"] {
-            let manifest = format!("[package.metadata.pax]\nloader = {loader}");
-            apply_web_metadata(dir.path(), &load(&manifest)).unwrap();
-            let shell = fs::read_to_string(&path).unwrap();
+        for loader in [true, true, false, true, false] {
+            apply_web_metadata(dir.path(), &load("[package]")).unwrap();
+            let shell =
+                set_default_loader_preview(&fs::read_to_string(&path).unwrap(), loader).unwrap();
             let html = crate::static_document::package(&shell, "<p>Reader text</p>", "/");
             fs::write(&path, &html).unwrap();
             assert_eq!(html.matches("Reader text").count(), 1);
             let article = html.find("<article").unwrap();
             assert!(article < html.find("pax-interface-web.js").unwrap());
             let previews = html.matches("<!-- pax-default-loader:start -->").count();
-            assert_eq!(previews, usize::from(loader == "true"));
-            if loader == "true" {
+            assert_eq!(previews, usize::from(loader));
+            if loader {
                 let (_, rest) = html.split_once(PREVIEW_END).unwrap();
                 assert!(rest
                     .trim_start()
@@ -1484,6 +1482,49 @@ mod tests {
                 assert!(article < html.find(MOUNT).unwrap());
             }
         }
+    }
+
+    #[test]
+    fn routed_preview_is_inert_until_matching_and_is_removed_on_rebuild() {
+        use pax_codegen::web_delivery::{Entry, WebDelivery};
+        let dir = tempfile::tempdir().unwrap();
+        let interface = dir.path().join(INTERFACE_DIR_NAME).join("web");
+        fs::create_dir_all(&interface).unwrap();
+        let path = interface.join("index.html");
+        fs::write(
+            &path,
+            include_str!("../files/interfaces/web/public/index.html"),
+        )
+        .unwrap();
+        let mut plan = WebDelivery::default();
+        for (name, preview) in [("/a", true), ("/b", false), ("/unsafe</script>", true)] {
+            plan.entries.insert(
+                name.into(),
+                Entry {
+                    site: None,
+                    preview,
+                },
+            );
+        }
+        for _ in 0..2 {
+            apply_web_delivery(dir.path(), &plan).unwrap();
+            let page = fs::read_to_string(&path).unwrap();
+            let block = page
+                .split_once(PREVIEW_START)
+                .unwrap()
+                .1
+                .split_once(PREVIEW_END)
+                .unwrap()
+                .0;
+            assert_eq!(page.matches(PREVIEW_START).count(), 1);
+            assert!(block.starts_with("<template>"));
+            assert!(block.contains(r#""/a""#));
+            assert!(!block.contains(r#""/b""#));
+            assert!(!block.contains("PAX_PREVIEW_PATHS"));
+            assert!(!block.contains("/unsafe</script>"));
+        }
+        apply_web_delivery(dir.path(), &WebDelivery::default()).unwrap();
+        assert!(!fs::read_to_string(path).unwrap().contains(PREVIEW_START));
     }
 
     #[test]

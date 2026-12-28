@@ -1,0 +1,22 @@
+if @loader.stage == "failed" || @loader.stage == "cancelled" {
+    <Group x=50% y=50% width={(self.panel_width)px}
+        height={(@loader.can_retry ? self.panel_height : Math::min(36, self.panel_height))px}>
+        if @loader.can_retry {
+            <Button x=50% y={self.compact ? 50% : 46px} anchor_y=50%
+                width={(Math::min(100, self.panel_width))px} height={(Math::min(30, self.panel_height))px}
+                label="Retry" color={rgb(58, 58, 58)} hover_color={rgb(82, 82, 82)}
+                style={TextStyle { font: "Arial", font_size: 13px, fill: WHITE,
+                    align_horizontal: TextAlignHorizontal::Center,
+                    align_vertical: TextAlignVertical::Center,
+                    align_multiline: TextAlignHorizontal::Center }}
+                @button_click=self.retry/>
+        }
+        if !self.compact || @loader.can_retry == false {
+            <Text x=50% width=100% height={@loader.can_retry ? 32px : 100%} selectable=false _raycastable=false
+                text={@loader.stage == "failed" ? (self.compact ? "Failed" : "Unable to load content") : "Loading cancelled"}
+                style={TextStyle { font: "Arial", font_size: 13px, fill: WHITE,
+                    align_vertical: TextAlignVertical::Center, align_horizontal: TextAlignHorizontal::Center }}/>
+        }
+        <Rectangle width=100% height=100% corner_radius=8 fill={rgb(17,17,17)} _raycastable=false/>
+    </Group>
+}

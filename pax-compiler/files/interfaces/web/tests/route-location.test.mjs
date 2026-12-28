@@ -71,3 +71,38 @@ test('bootstrap resolves embedded assets beside the physical entry without rewri
         assert.equal(base.href, query ? new URL('.', entry).href : '/');
     }
 });
+
+test('literal module hints use the same path segments as Pax, without reinterpreting encoded slashes', () => {
+    for (const [suffix, expected] of [
+        ['/oscilloscope//?theme=light', '/oscilloscope'],
+        ['/caf%C3%A9/', '/café'],
+        ['/lab%2Fscope/', undefined],
+        ['/?pax_route=%2Foscilloscope%2F%3Fdemo', '/oscilloscope'],
+        ['/?pax_route=%2F%5Celsewhere.example%2Fdemo', '/'],
+    ]) {
+        const h = harness('https://docs.example' + suffix);
+        assert.equal(h.literalRouteKey(h.browserRouteLocation()), expected);
+    }
+});
+
+test('the static logo follows the same route key before the external interface loads', () => {
+    const script = readFileSync(new URL('../../../route-loader-preview.js', import.meta.url), 'utf8');
+    for (const suffix of ['/oscilloscope/', '/oscill%6Fscope', '/other', '/a%2Fb',
+        '/a//b', '/loader.html?pax_route=%2Fa%2Fb', '/?pax_route=%2F%5Coutside.example%2Fa%2Fb',
+        '/?pax_route=%2F%5C%5Binvalid', '/caf%C3%A9', '/%ZZ']) {
+        const h = harness('https://docs.example' + suffix);
+        const paths = ['/', '/oscilloscope', '/a/b', '/café'];
+        const key = h.literalRouteKey(h.browserRouteLocation());
+        let shown = null;
+        const template = {
+            content: {firstElementChild: {dataset: {}}},
+            remove() { shown = false; },
+            replaceWith(preview) { shown = Object.hasOwn(preview.dataset, 'paxRoutePreview'); },
+        };
+        vm.runInNewContext(script, {
+            document: {currentScript: {previousElementSibling: template}}, URL, URLSearchParams,
+            location: h.window.location, PAX_PREVIEW_PATHS: paths,
+        });
+        assert.equal(shown, paths.includes(key), suffix);
+    }
+});

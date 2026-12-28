@@ -343,13 +343,13 @@ property's pending transition queue and begins from its current eased value.
 ```rust
 pub fn pulse(&mut self, _ctx: &NodeContext, _event: Event<ButtonClick>) {
     self.strength.local().ease_to(
-        1.0, Duration::Milliseconds(180.into()), EasingCurve::OutQuad,
+        1.0, Duration::ms(180), EasingCurve::OutQuad,
     );
     self.strength.local().ease_to_later(
-        1.0, Duration::Milliseconds(120.into()), EasingCurve::Linear,
+        1.0, Duration::ms(120), EasingCurve::Linear,
     );
     self.strength.local().ease_to_later(
-        0.2, Duration::Milliseconds(300.into()), EasingCurve::InOutQuad,
+        0.2, Duration::ms(300), EasingCurve::InOutQuad,
     );
 }
 ```
@@ -358,10 +358,19 @@ Bind `strength` to the visual property you want to animate. Triggering the
 handler again replaces the unfinished pulse; it does not accumulate an
 ever-longer queue.
 
-Passing a plain number to either easing method means frames.
-`Duration::Frames(18.into())` is explicit frame timing;
-`Duration::Milliseconds(300.into())` and `Duration::Seconds(0.3.into())`
-express elapsed time.
+Passing a plain number to either easing method means frames. The
+[duration constructors](api/pax-runtime-api/animation.md#duration) make
+the unit explicit. They build the same values as PAXEL time literals.
+
+| Rust | PAXEL | Clock |
+| --- | --- | --- |
+| `Duration::ms(90)` | `90ms` | Elapsed milliseconds |
+| `Duration::s(0.3)` | `0.3s` | Elapsed seconds |
+| `Duration::frames(12)` | `12f` | Runtime frames |
+
+For a moving target such as a scroll position, derive a
+[smoothed display value](scrolling-viewports.md#smooth-a-display-value)
+once at mount. It follows later changes automatically.
 
 `cancel_transitions()` stops the active segment, clears the queue, and
 leaves the current eased value in place. Call it before `set(...)` when an

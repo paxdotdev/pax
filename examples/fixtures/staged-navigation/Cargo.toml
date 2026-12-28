@@ -6,7 +6,6 @@ publish = false
 
 [package.metadata.pax]
 title = "Staged navigation"
-loader = true
 
 [package.metadata.pax.web]
 yield_mount = true

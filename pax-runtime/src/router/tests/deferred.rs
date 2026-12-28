@@ -95,6 +95,22 @@ impl Outlet {
 }
 
 #[test]
+fn mounted_route_counters_distinguish_pending_cancelled_and_published_groups() {
+    let mut app = Outlet::new();
+    let startup = app.engine.background_counts();
+    assert_eq!(app.engine.deferred_mount_counts(), [0, 0]);
+    app.go(&["team", "b"]);
+    app.one_mount();
+    assert_eq!(app.engine.deferred_mount_counts(), [1, 1]);
+    app.go(&["team", "a"]);
+    assert_eq!(app.engine.deferred_mount_counts(), [1, 0]);
+    app.go(&["team", "b"]);
+    app.finish();
+    assert_eq!(app.engine.deferred_mount_counts(), [2, 0]);
+    assert_eq!(app.engine.background_counts(), startup);
+}
+
+#[test]
 fn live_outlet_keeps_the_displayed_match_inert_until_a_single_handoff() {
     let mut app = Outlet::new();
     let a = app.destination();
@@ -308,4 +324,43 @@ fn preflight_route_progress_is_owned_by_one_navigation() {
     assert_eq!(app.hit(), Some(c.id));
     assert_eq!(old.sample(), Cancelled);
     assert_eq!(current.sample(), Ready);
+}
+
+#[test]
+fn a_deep_link_uses_its_own_indicator_even_when_the_code_is_eager() {
+    for (indicator, deferred, expected) in [
+        ("LoaderPax", true, true),
+        ("LoaderPax", false, false),
+        ("Loader", true, false),
+    ] {
+        let mut marker = hit_box_args(Default::default());
+        marker.template_node_type_id = Some(pax_manifest::TypeId::build_singleton(
+            if indicator == "Loader" {
+                "pax_std::core::deferred::Loader"
+            } else {
+                "pax_std::loading_screen::LoaderPax"
+            },
+            None,
+        ));
+        let mut page = hit_box_args(Default::default());
+        page.template_node_type_id = Some(pax_manifest::TypeId::build_singleton(
+            "pax_std::core::router::Route",
+            None,
+        ));
+        page.children = Some(RefCell::new(vec![HitBoxInstance::instantiate(marker)]));
+        let (_root, router, ctx) = mounted_router(
+            LocalProperty::new(route(&["team", "a"])),
+            vec![ControlFlowRouteBranchDefinition {
+                path: Some("/team/:id".into()),
+                deferred,
+                ..Default::default()
+            }],
+            vec![0..1],
+            vec![HitBoxInstance::instantiate(page)],
+        );
+        assert_eq!(ctx.has_deferred_mounts(), expected);
+        let selected = router.active_children.borrow()[0].clone();
+        assert_eq!(selected.is_preparing(), expected);
+        assert_eq!(route_param(&selected, "id").as_deref(), Some("a"));
+    }
 }

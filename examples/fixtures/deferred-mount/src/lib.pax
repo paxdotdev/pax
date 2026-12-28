@@ -35,13 +35,10 @@
                             </Button>
                             if self.expanded {
                                 <Deferred width=100% autosize=true>
-                                    <Group width=100% height=96px>
-                                        for i in 0..64 {
-                                            <Rectangle x={(i * 1.56)%} anchor_x=0% y=100% width=1%
-                                                height={(12 + (i %% 32) * (32 - i %% 32) * 0.31)px}
-                                                corner_radius=4 fill={i %% 32 == 16 ? rgb(221,102,48) : rgb(10,137,138)}/>
-                                        }
-                                    </Group>
+                                    <Deferred width=100% height=96px split=true>
+                                        <LoaderBasic background={rgb(16,76,81)}/>
+                                        <TideChart width=100% height=96px/>
+                                    </Deferred>
                                     <Text y=108px width=100% wrap=true style={font: "Arial", font_size: 16px, fill: rgb(36,86,91)}>
                                         At slack tide the current slows and changes direction. Record the local time and water level before moving to the next station.
                                     </Text>
@@ -51,7 +48,11 @@
                         </Stacker>
                     </Scroller>
                 </Route>
-                <Route path="/station/:id/*">
+                <Route path="/station/:id/*" split=true>
+                    <Station name={route.params.id} width=100% height=100%/>
+                </Route>
+                <Route path="/quiet/:id" split=true>
+                    <Loader/>
                     <Station name={route.params.id} width=100% height=100%/>
                 </Route>
                 <Route path="/now" deferred=false>

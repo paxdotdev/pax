@@ -168,7 +168,7 @@ pub(crate) fn connect_preference(ctx: &NodeContext, light_mode: &Property<bool>)
                 style.set_text_content(Some(&format!(
                     "html[data-pax-theme=dark] {{ --site-ink: #{DARK_INK}; }}
                      html[data-pax-theme=light] {{ --site-ink: #{LIGHT_INK}; color-scheme: light; }}
-                     html[data-pax-theme]:not(:has(#mount > .pax-loading-host > .pax-loading-overlay:not([hidden]))) {{
+                     html[data-pax-theme]:has(#mount > .pax-mount[data-pax-loading=active]) {{
                          background-color: var(--site-ink);
                      }}
                      html[data-pax-theme] body, html[data-pax-theme] #mount {{ background-color: inherit; }}"

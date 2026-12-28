@@ -1,27 +1,13 @@
-<Group x=50% y=50% width=184px height=5px>
-    if @loader.stage == "failed" || @loader.stage == "cancelled" {
-        if @loader.can_retry {
-            <Button x=50% y=70px width=100px height=30px anchor_y=0px
-                label="Retry" color={rgb(40, 40, 40)} hover_color={rgb(65, 65, 65)}
-                style={TextStyle { font: "Arial", font_size: 13px, fill: WHITE,
-                    align_horizontal: TextAlignHorizontal::Center,
-                    align_vertical: TextAlignVertical::Center,
-                    align_multiline: TextAlignHorizontal::Center }}
-                @button_click=self.retry/>
-        }
-        <Text x=50% y=28px width=280px height=32px anchor_y=0px
-            selectable=false _raycastable=false text={@loader.stage == "failed" ? "Unable to load application" : "Loading cancelled"}
-            style={TextStyle { font: "Arial", font_size: 13px, fill: WHITE,
-                align_horizontal: TextAlignHorizontal::Center }}/>
-    }
-
-    <Group x=50% y=0px width=184px height=5px anchor_y=0px>
+if @loader.stage == "failed" || @loader.stage == "cancelled" {
+    <LoaderFailure/>
+} else {
+    <Group x=50% y=50% width=184px height=5px>
         <Rectangle _raycastable=false id=progress_fill x=0px anchor_x=0px
             width={(self.display_fraction * 100)%} height=100%
             corner_radius=2.5 fill={rgb(232, 232, 232)}/>
         <Rectangle _raycastable=false width=100% height=100% corner_radius=2.5 fill={rgb(49, 49, 49)}/>
     </Group>
-</Group>
+}
 <Rectangle _raycastable=false width=100% height=100% fill={self.background}/>
 
 @settings {

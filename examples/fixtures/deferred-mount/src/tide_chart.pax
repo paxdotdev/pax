@@ -1,0 +1,7 @@
+<Group width=100% height=96px>
+    for i in 0..64 {
+        <Rectangle x={(i * 1.56)%} anchor_x=0% y=100% width=1%
+            height={(12 + (i %% 32) * (32 - i %% 32) * 0.31)px}
+            corner_radius=4 fill={i %% 32 == 16 ? rgb(221,102,48) : rgb(10,137,138)}/>
+    }
+</Group>

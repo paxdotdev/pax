@@ -508,11 +508,13 @@ and rebuild after changing metadata.
 
 ### Yield initial web mounting
 
-Web builds spread initial mounting over browser tasks by default. Loader-free
-apps can set `yield_mount = false` under `[package.metadata.pax.web]` for
-synchronous mounting. Custom hosts can override it with `yieldMount` in
-`Pax.init_web`. A configured loading screen always uses incremental mounting;
-see [resumable startup](how-pax-runs.md#resumable-startup-on-web).
+Web builds spread initial mounting over browser tasks by default. Set
+`yield_mount = false` under `[package.metadata.pax.web]` for synchronous
+initial mounting. Custom hosts can override it with `yieldMount` in
+`Pax.init_web`. A standalone application loading screen always uses
+incremental mounting. [Deferred panels](components-composition.md#preparing-a-subtree-with-deferred)
+and [route preparation](routing.md#preparing-a-destination) can still
+finish later. See [resumable startup](how-pax-runs.md#resumable-startup-on-web).
 
 ### Suspend an embedded web app
 
@@ -702,9 +704,18 @@ pax-cli build --target web --release --precompress
 ```
 
 The CLI keeps `pax-cartridge_bg.wasm` and writes `pax-cartridge_bg.wasm.gz`
-and `pax-cartridge_bg.wasm.br` beside it. A [loading screen](components-composition.md#loading-context-components-experimental)
-adds the same two variants for `split_application.wasm`. The build checks
-that each variant decodes to its original and reports file sizes in bytes.
+and `pax-cartridge_bg.wasm.br` beside it. For [split builds](components-composition.md#loading-code-on-demand)
+it does the same for every generated module. These can include a standalone
+`split_application.wasm`, numbered `split_pax_*.wasm` entries and shared
+`chunk_*.wasm` files. The build checks that every variant decodes to its
+original and reports file sizes in bytes.
+
+Deploy the full directory together, including the JavaScript imports and
+`pax-modules.json` when present. The module numbers belong to this build.
+Use a new versioned directory for each release before enabling immutable
+caching. Leave the previous directory available so an open page can still
+fetch code for a route it has yet to visit.
+
 The switch applies only to Web release builds. The CLI leaves other assets
 alone and fails if a generated name would overwrite a supplied file.
 
@@ -1170,10 +1181,10 @@ configuration portable between workstations.
 | `icon` | Common, web, Apple | Image used for generated icons, including the fallback web favicon |
 | `favicon` | Web | Explicit favicon file; takes priority over icon-derived favicon generation |
 | `background_color` | Web | Opaque `#RGB` or `#RRGGBB` host background, painted from inline HTML before JavaScript/Wasm loads |
-| `yield_mount` | Web | Cooperative initial mounting. Defaults to `true`. Loader-free apps can select synchronous mounting with `false`. See [Yield initial web mounting](#yield-initial-web-mounting). |
-| `loader_exit` | Web | Choose `"full_mount"` (default) or `"first_viewport"` for a configured loading screen. On WebGPU the first viewport can animate while the remaining branches mount. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
-| `loader_prep_headroom_ms` | Web | Maximum extra time for nearby mounts after the authored loader exit with WebGPU and `"first_viewport"`. Defaults to 200 ms. Set to `0` for input handoff at exit completion. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
-| `loader_prep_by_route` | Web | Override preparation for an exact initial document path with WebGPU and `"first_viewport"`. A positive `before_exit_ms` holds the main animation clock until the loader starts its exit. `after_exit_ms` limits the additional wait for input. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
+| `yield_mount` | Web | Cooperative initial mounting. Defaults to `true`. Set `false` for synchronous initial mounting without a standalone application loading screen. See [Yield initial web mounting](#yield-initial-web-mounting). |
+| `loader_exit` | Web | Choose `"full_mount"` (default) or `"first_viewport"` for a standalone application loading screen. On WebGPU the first viewport can animate while the remaining branches mount. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
+| `loader_prep_headroom_ms` | Web | Maximum extra time for nearby mounts after the standalone loader exit with WebGPU and `"first_viewport"`. Defaults to 200 ms. Set to `0` for input handoff at exit completion. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
+| `loader_prep_by_route` | Web | Override standalone loader preparation for an exact initial document path with WebGPU and `"first_viewport"`. A positive `before_exit_ms` holds the main animation clock until the loader starts its exit. `after_exit_ms` limits the additional wait for input. See [Loading-context components](components-composition.md#loading-context-components-experimental). |
 | `wheel_events` | Web | `"passive"` (default) or `"cancellable"`; controls whether wheel handlers can prevent native scrolling. Applies to the whole mount. See [Wheel input policy](scrolling-viewports.md#wheel-input-policy). |
 | `site_name` | Web | Open Graph site name; defaults to the resolved web title |
 | `server_owned_prefixes` | Web | Root-relative path prefixes delegated to ordinary browser navigation; defaults to `[]`. See [Server-owned web paths](routing.md#server-owned-web-paths). |

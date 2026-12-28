@@ -6,15 +6,14 @@ mod verify;
 use clap::{App, AppSettings, Arg, ArgMatches};
 use color_eyre::eyre::{ensure, Result, WrapErr};
 use flate2::{read::MultiGzDecoder, write::GzEncoder, Compression};
+#[cfg(test)]
+use pax_compiler::web_modules::BOOTSTRAP;
+use pax_compiler::web_modules::{files as modules, ADAPTER, APPLICATION, GRAPH};
 use std::fs;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use tempfile::NamedTempFile;
-
-const BOOTSTRAP: &str = "pax-cartridge_bg.wasm";
-const APPLICATION: &str = "split_application.wasm";
-const ADAPTER: &str = "__wasm_split.js";
 
 pub fn command() -> App<'static, 'static> {
     App::new("web")
@@ -39,33 +38,6 @@ pub fn handle(args: &ArgMatches<'_>) -> Result<()> {
         args.value_of("base-url").unwrap(),
         args.is_present("require-br"),
     )
-}
-
-fn modules(dir: &Path, split: bool) -> Result<&'static [&'static str]> {
-    for name in [BOOTSTRAP, ADAPTER, APPLICATION] {
-        let path = dir.join(name);
-        if name != BOOTSTRAP && !split {
-            ensure!(
-                !path.try_exists()?,
-                "Unexpected split loader file in a single-module build: {}",
-                path.display()
-            );
-            continue;
-        }
-        let meta = path
-            .symlink_metadata()
-            .wrap_err_with(|| format!("Missing release file {}", path.display()))?;
-        ensure!(
-            meta.is_file(),
-            "Expected a regular file at {}",
-            path.display()
-        );
-    }
-    Ok(if split {
-        &[BOOTSTRAP, APPLICATION]
-    } else {
-        &[BOOTSTRAP]
-    })
 }
 
 fn module_bytes(path: &Path) -> Result<Vec<u8>> {
@@ -155,9 +127,9 @@ pub fn precompress(dir: &Path, split: bool) -> Result<()> {
     let start = Instant::now();
     let mut staged = Vec::new();
     let mut reports = Vec::new();
-    for &name in modules(dir, split)? {
+    for name in modules(dir, split)? {
         let before = Instant::now();
-        let bytes = module_bytes(&dir.join(name))?;
+        let bytes = module_bytes(&dir.join(&name))?;
         let mut sizes = Vec::new();
         for (suffix, coding) in [("gz", "gzip"), ("br", "br")] {
             let path = dir.join(format!("{name}.{suffix}"));

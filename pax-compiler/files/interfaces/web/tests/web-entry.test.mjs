@@ -24,7 +24,7 @@ function harness({importGate, installGate, loader = false, preview = false, hidd
         getElementById: () => ({textContent: JSON.stringify(config)})};
     const {readLoaderOptions} = moduleFrom(readFileSync(new URL('../src/utils/startup-options.ts', import.meta.url), 'utf8'), {document});
     const window = {location: new URL(href)};
-    const {browserRouteLocation} = moduleFrom(readFileSync(new URL('../src/utils/route-location.ts', import.meta.url), 'utf8'), {URL, window});
+    const {browserRouteLocation, literalRouteKey} = moduleFrom(readFileSync(new URL('../src/utils/route-location.ts', import.meta.url), 'utf8'), {URL, window});
     const {normalizePath} = moduleFrom(readFileSync(new URL('../src/utils/navigation.ts', import.meta.url), 'utf8'), {require: () => ({})});
     const {canOverlapLoaderRequests} = moduleFrom(loading, {document, require: () => ({})});
     class HTMLElement {
@@ -37,7 +37,7 @@ function harness({importGate, installGate, loader = false, preview = false, hidd
         pax_set_shutdown_waker() {}, ...(loader ? {init_loading_screen() {}} : {})};
     const api = moduleFrom(source, {
         URL, URLSearchParams, Uint8Array, AbortController, abortable, HTMLElement, document, readLoaderOptions, canOverlapLoaderRequests,
-        window, browserRouteLocation, normalizePath, hosts: new Set(), queueMicrotask,
+        window, browserRouteLocation, literalRouteKey, normalizePath, hosts: new Set(), queueMicrotask,
         async importGlue() { imports++; await importGate?.promise; return glue; },
         fetch(_url, {signal}) { const result = deferred(); requests.push({...result, signal}); return result.promise; },
         createApplicationHost: () => ({initApplication: async options => { mounts.push(options); return options; }}),

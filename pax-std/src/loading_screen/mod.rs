@@ -7,11 +7,10 @@ use pax_engine::*;
 
 /// The standard Pax logo and loading bar on black.
 ///
-/// Place directly in a Deferred, Router or Route, or inside a custom Loader.
-/// Select the matching Web startup screen with
-/// `[package.metadata.pax] loader = true`. The startup preview reserves
-/// the first 15% of the bar. The logo can emit `@replay` in an application
-/// preview without restarting the download.
+/// Use directly in a Deferred, Router, Route or runnable template, or inside
+/// a custom Loader. For standalone Web startup and unambiguous full-page
+/// routes, the generated HTML can show the first 15% before Pax draws.
+/// The logo can emit `@replay` in a preview without restarting the download.
 #[pax]
 #[engine_import_path("pax_engine")]
 #[file("loading_screen/loader_pax.pax")]
@@ -26,7 +25,8 @@ impl LoaderPax {
 
 /// A centered 184 × 5 loading bar. Requires the inherited `@loader` scope.
 ///
-/// Place directly in a Deferred, Router or Route, or inside a custom Loader.
+/// Use directly in a Deferred, Router or Route, or inside a custom Loader.
+/// A runnable can also use `<LoaderBasic/>` with its default settings.
 /// Set `background=TRANSPARENT` to show artwork behind the bar. An
 /// indeterminate stage shows activity. The 250 ms exit fills the remaining
 /// width and fades the surface. Retry is shown only when supported.
@@ -62,6 +62,33 @@ impl LoaderBasic {
             if last != next {
                 fraction.set(next);
             }
+        });
+    }
+}
+
+// Instantiated directly by the cartridge on failure for an otherwise
+// silent boundary. An ordinary successful load pays no mount or input cost.
+#[doc(hidden)]
+#[pax]
+#[engine_import_path("pax_engine")]
+#[file("loading_screen/loader_failure.pax")]
+pub struct LoaderFailure {
+    pub panel_width: Property<f64>,
+    pub panel_height: Property<f64>,
+    pub compact: Property<bool>,
+}
+
+impl LoaderFailure {
+    pub fn on_mount(&mut self, ctx: &NodeContext) {
+        // A pending panel can resize independently of the viewport. Keep
+        // the native Retry hit target inside its owner, even in a short row.
+        let width = self.panel_width.local();
+        let height = self.panel_height.local();
+        let compact = self.compact.local();
+        ctx.watch(&ctx.bounds_self, move |_, (w, h)| {
+            width.set_if_neq(w.clamp(0., 184.));
+            height.set_if_neq(h.clamp(0., 68.));
+            compact.set_if_neq(w < 184. || h < 68.);
         });
     }
 
@@ -102,11 +129,12 @@ fn bar_fraction(state: &LoaderState, previous_attempt: Option<u64>, last: f64) -
                 .as_ref()
                 .map(|p| p.0.to_float() / 100.)
                 .unwrap_or(activity);
-            let start = if state.kind == LoaderKind::Application {
-                DOWNLOAD_SHARE
-            } else {
-                0.
-            };
+            let start =
+                if state.kind == LoaderKind::Application || state.download.total_bytes.is_some() {
+                    DOWNLOAD_SHARE
+                } else {
+                    0.
+                };
             start + (1.0 - ACTIVITY_HEADROOM - start) * progress
         }
         // Freeze the base width so @out can fill the remainder smoothly.

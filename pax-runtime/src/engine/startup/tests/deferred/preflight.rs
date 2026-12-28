@@ -307,6 +307,55 @@ fn a_deferred_child_prepared_during_preflight_keeps_its_own_lifetime() {
 }
 
 #[test]
+fn a_split_panel_in_an_offscreen_row_has_its_own_recovery_surface() {
+    use pax_manifest::{SettingElement, TemplateNodeDefinition, Token, TypeId, ValueDefinition};
+    const DEFERRED: &str = "pax_std::core::deferred::Deferred";
+    static PANEL: crate::ErasedComponentDescriptor = crate::ErasedComponentDescriptor::new(
+        DEFERRED,
+        &(),
+        || PaxAny::Builtin(PaxValue::default()),
+        |_, _, _, _, _| {},
+        |_, _| Default::default(),
+        &[],
+        |args| Boundary::<false>::instantiate(args),
+    );
+    let node = TemplateNodeDefinition {
+        type_id: TypeId::build_singleton(DEFERRED, None),
+        settings: Some(vec![SettingElement::Setting(
+            Token::new_without_location("split".into()),
+            ValueDefinition::LiteralValue(PaxValue::Bool(true)),
+        )]),
+        ..Default::default()
+    };
+    let mut args = output_args();
+    args.template_node_type_id = Some(node.type_id.clone());
+    args.prototypical_properties = crate::PropertiesInit::Template {
+        descriptor: &PANEL,
+        plan: Rc::new(crate::TemplatePropertyPlan::new(
+            node,
+            Default::default(),
+            None,
+            &[],
+        )),
+    };
+    // No fixed height. A regular autosized child would join the row.
+    let panel = Boundary::<false>::instantiate(args);
+    let c = Case::new(0, vec![box_at(460., vec![panel])]);
+    c.finish();
+    let row = c.group.children.get()[0].clone();
+    let ctx = &c.engine.runtime_context;
+    assert!(row.is_preparing());
+    c.step();
+    let panel = row.children.get()[0].clone();
+    assert!(ctx.observe_preparation(&row, 0).is_none());
+    assert!(ctx.observe_preparation(&panel, 0).is_some());
+    for _ in 0..100 {
+        c.step();
+    }
+    assert!(!ctx.has_deferred_mounts());
+}
+
+#[test]
 fn cancellation_after_parking_revokes_all_child_requests() {
     let mut c = Case::new(800, vec![row(355., 1), row(460., 100)]);
     c.to_preflight();

@@ -1357,3 +1357,210 @@ fn a_drained_effect_can_retire_its_last_owner_during_its_callback() {
     source.set(false);
     assert_eq!(drain_effects(8), 0);
 }
+
+#[test]
+fn duration_constructors_preserve_units_and_fractional_values() {
+    assert_eq!(Duration::ms(90), Duration::Milliseconds(90.into()));
+    assert_eq!(Duration::s(0.3), Duration::Seconds(0.3.into()));
+    assert_eq!(Duration::frames(12), Duration::Frames(12.into()));
+    assert_eq!(Duration::ms(0.5).as_milliseconds_f64(), 0.5);
+    assert_eq!(Duration::frames(1.5).as_frames_f64(), 1.5);
+}
+
+#[test]
+fn smoothing_binds_the_display_only_and_disconnects_the_clock_at_rest() {
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let clock = LocalProperty::new(0);
+    register_millis(&clock);
+    let source = Property::new(244.0);
+    let pose = Property::new(0.);
+    pose.replace_with(source.local().smooth(Duration::ms(90)));
+    let published = || {
+        graph.import();
+        drain_effects(32);
+        pose.get()
+    };
+    let attached = || property_has_direct_outbound(&clock.untyped(), &pose.local().untyped());
+    assert_eq!(published(), 244.);
+    assert!(!attached());
+    clock.set(10_000);
+    source.set(64.);
+    assert_eq!(published(), 244.);
+    assert_eq!(source.get(), 64.);
+    assert!(attached());
+    clock.set(10_045);
+    assert_eq!(published(), 97.75);
+    source.set(64.);
+    clock.set(10_090);
+    assert_eq!(published(), 64.);
+    assert!(!attached());
+    source.set(100.);
+    assert_eq!(published(), 64.);
+    assert!(attached());
+    source.set(64.);
+    assert_eq!(published(), 64.);
+    assert!(!attached());
+}
+
+#[test]
+fn smoothing_uses_the_selected_graph_clock_and_never_converts_frames_at_60hz() {
+    let graph = PropertyGraph::new(|| {});
+    let _entered = graph.enter();
+    let millis = LocalProperty::new(800);
+    let frames = LocalProperty::new(1);
+    register_millis(&millis);
+    register_time(&frames);
+    let source = LocalProperty::new(0.);
+    let timed = source.smooth(Duration::s(0.5));
+    let counted = source.smooth(Duration::frames(2));
+    assert_eq!((timed.get(), counted.get()), (0., 0.));
+    source.set(16.);
+    assert_eq!((timed.get(), counted.get()), (0., 0.));
+    frames.set(2);
+    assert_eq!((timed.get(), counted.get()), (0., 13.));
+    millis.set(1300);
+    assert_eq!((timed.get(), counted.get()), (16., 13.));
+    frames.set(3);
+    assert_eq!(counted.get(), 16.);
+}
+
+#[test]
+fn smoothing_reversal_preserves_position_and_velocity_then_settles() {
+    let clock = LocalProperty::new(0);
+    register_millis(&clock);
+    let source = LocalProperty::new(0.2);
+    let pose = source.smooth(Duration::ms(90));
+    assert_eq!(pose.get(), 0.2);
+    source.set(0.8);
+    assert_eq!(pose.get(), 0.2);
+    clock.set(29);
+    let before = pose.get();
+    clock.set(30);
+    let turn = pose.get();
+    source.set(0.1);
+    assert_eq!(pose.get(), turn);
+    clock.set(31);
+    let incoming = turn - before;
+    let outgoing = pose.get() - turn;
+    assert!(incoming > 0.01 && (incoming - outgoing).abs() < 0.0015);
+    clock.set(70);
+    assert!(pose.get() < turn);
+    clock.set(120);
+    assert_eq!(pose.get(), 0.1);
+    assert!(!property_has_direct_outbound(
+        &clock.untyped(),
+        &pose.untyped()
+    ));
+}
+
+#[test]
+fn smoothing_is_independent_of_tick_spacing_and_coalesces_same_time_changes() {
+    let sample = |step: u64| {
+        let clock = LocalProperty::new(0);
+        register_millis(&clock);
+        let source = LocalProperty::new(0.);
+        let pose = source.smooth(Duration::ms(90));
+        assert_eq!(pose.get(), 0.);
+        let mut observed = Vec::new();
+        for (now, target) in [
+            (0, 1.),
+            (17, 0.),
+            (17, 0.75),
+            (43, 1.),
+            (110, 0.),
+            (540, 0.),
+        ] {
+            while clock.get() + step < now {
+                clock.set(clock.get() + step);
+                assert!((0.0..=1.0).contains(&pose.get()));
+            }
+            clock.set(now);
+            source.set(target);
+            observed.push(pose.get());
+        }
+        assert_eq!(pose.get(), 0.);
+        observed
+    };
+    let dense = sample(1);
+    for step in [8, 16, 1000] {
+        assert_eq!(sample(step), dense);
+    }
+}
+
+#[test]
+fn disabling_smoothing_clears_pending_motion_even_when_the_target_has_not_changed() {
+    let clock = LocalProperty::new(0);
+    register_millis(&clock);
+    let enabled = LocalProperty::new(true);
+    let source = LocalProperty::new(0.);
+    let pose = source.smooth_while(Duration::ms(90), &enabled);
+    assert_eq!(pose.get(), 0.);
+    source.set(120.);
+    assert_eq!(pose.get(), 0.);
+    clock.set(15);
+    assert!((0.0..120.0).contains(&pose.get()));
+    enabled.set(false);
+    assert_eq!(pose.get(), 120.);
+    assert!(!property_has_direct_outbound(
+        &clock.untyped(),
+        &pose.untyped()
+    ));
+    source.set(80.);
+    assert_eq!(pose.get(), 80.);
+    enabled.set(true);
+    clock.set(30);
+    assert_eq!(pose.get(), 80.);
+    source.set(0.);
+    assert_eq!(pose.get(), 80.);
+    clock.set(120);
+    assert_eq!(pose.get(), 0.);
+}
+
+#[test]
+fn smoothing_opposite_finite_extremes_does_not_overflow_the_step() {
+    let clock = LocalProperty::new(0);
+    register_millis(&clock);
+    let source = LocalProperty::new(-f64::MAX);
+    let pose = source.smooth(Duration::ms(90));
+    assert_eq!(pose.get(), -f64::MAX);
+    source.set(f64::MAX);
+    assert_eq!(pose.get(), -f64::MAX);
+    clock.set(45);
+    assert!(pose.get().is_finite());
+    clock.set(90);
+    assert_eq!(pose.get(), f64::MAX);
+}
+
+#[test]
+fn smoothing_passes_through_invalid_durations_and_recovers_after_discontinuities() {
+    let clock = LocalProperty::new(100);
+    register_millis(&clock);
+    for duration in [
+        Duration::ms(0),
+        Duration::s(-1),
+        Duration::ms(f64::NAN),
+        Duration::ms(f64::INFINITY),
+    ] {
+        let source = LocalProperty::new(0.);
+        let pose = source.smooth(duration);
+        assert_eq!(pose.get(), 0.);
+        source.set(42.);
+        assert_eq!(pose.get(), 42.);
+        assert!(!property_has_direct_outbound(
+            &clock.untyped(),
+            &pose.untyped()
+        ));
+    }
+    let source = LocalProperty::new(4.);
+    let pose = source.smooth(Duration::ms(90));
+    assert_eq!(pose.get(), 4.);
+    source.set(8.);
+    assert_eq!(pose.get(), 4.);
+    clock.set(5);
+    assert_eq!(pose.get(), 8.);
+    source.set(f64::NAN);
+    assert!(pose.get().is_nan());
+    source.set(1.);
+    assert_eq!(pose.get(), 1.);
+}

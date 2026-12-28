@@ -13,7 +13,7 @@ const schedulerModule = {exports: {}};
 vm.runInNewContext(transformSync(readFileSync(new URL('../src/utils/cooperative-render.ts', import.meta.url), 'utf8'),
     {loader:'ts', format:'cjs'}).code, {module:schedulerModule, exports:schedulerModule.exports});
 function harness(synchronized = false) {
-    const state = {remaining: 4, batches: 0, pendingProperties: false, settled: true, calls: [],
+    const state = {publications: 0, remaining: 4, batches: 0, pendingProperties: false, settled: true, calls: [],
         tasks: [], finishes: 0, observe: () => {}, report: {pending: true, visible_pending: true}};
     // Use the real coalescing/wakeup behavior, with explicit host-task delivery.
     class Scheduler extends schedulerModule.exports.CooperativeRenderScheduler {
@@ -36,6 +36,7 @@ function harness(synchronized = false) {
             service_render_work: () => {state.calls.push('render'); return state.report;},
         };
         const mount = {}, currentChassis = chassis, currentMount = mount;
+        const liveSession = {publishRouteStage() {state.publications++;}};
         const frameScheduler = {suspended: false};
         const nativePool = {
             sampleFrameInputs() {throw Error('continuation published application input');},
@@ -62,8 +63,10 @@ test('finishing visible drawing releases ticks while offscreen work remains queu
     const h = harness();
     assert.equal(h.run(true).holdsTick, true);
     h.state.report = {pending:true, visible_pending:false};
+    assert.equal(h.state.publications, 0, 'a pending visible draw must keep the HTML preview');
     const result = h.run(false);
     assert.equal(result.holdsTick, false);
+    assert.equal(h.state.publications, 1, 'the first visible frame can replace the preview');
     assert.equal(result.report.pending, true, 'the render pump still owns optional work');
     h.state.remaining = 0;
     assert.equal(h.run(false).holdsTick, false, 'an exhausted warm continuation cannot freeze ticks');
@@ -236,7 +239,9 @@ test('a held revision settles drawing feedback and waits for its fence before ad
         let admission;
         let ordinaryRenderPending = true, retainOnInterruption = false, frameInProgress = false, renderEpoch = 0;
         const sharedWorkBudget = {remaining: 3, run: (cap, work) => work(cap)};
-        const frameScheduler = {}, mountYieldEnabled = false, liveSession = {options: {}, didMount() {calls.push('mounted');}};
+        const frameScheduler = {}, mountYieldEnabled = false, liveSession = {
+            options: {}, didMount() {calls.push('mounted');}, publishRouteStage() {calls.push('published');},
+        };
         const currentMount = {}, currentChassis = {
             render_work_is_settled: () => false,
             settle_render_feedback() {calls.push('settle'); return ['pose'];},
@@ -286,5 +291,5 @@ test('a held revision settles drawing feedback and waits for its fence before ad
     calls.length = 0;
     presentation.ready = true;
     run();
-    assert.deepEqual(calls, ['observe', 'mounted', 'ordinary frame']);
+    assert.deepEqual(calls, ['observe', 'published', 'mounted', 'ordinary frame']);
 });

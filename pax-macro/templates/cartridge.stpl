@@ -13,7 +13,7 @@
     pub async fn init_web(host: JsValue) -> Result<JsValue, JsValue> {
         let mount = <%= engine_import_path %>::pax_chassis_web::web_mount_callback(&host)?;
         let yield_mount = <%= engine_import_path %>::pax_chassis_web::web_yield_mount(&host)?;
-        <% if catalog && loader.is_none() { %>
+        <% if catalog { %>
         let requested_entry = <%= engine_import_path %>::pax_chassis_web::web_runnable_entry(&host)?;
         let entry = __pax_select_entry(&requested_entry).map_err(|error| JsValue::from_str(&error))?;
         <% } %>
@@ -21,7 +21,9 @@
         <%= engine_import_path %>::pax_chassis_web::init_console_logging();
         let prepared_renderer = <%= engine_import_path %>::pax_chassis_web::web_render_contexts::prepare_renderer().await?;
         <% if loader.is_some() { %>
-        let prepared_renderer = prepared_renderer.hold_presentation();
+        let prepared_renderer = if __pax_screen_for(entry).is_some() {
+            prepared_renderer.hold_presentation()
+        } else { prepared_renderer };
         let chassis = __pax_prepare_application(host, yield_mount, prepared_renderer).await
             .map_err(|error| JsValue::from_str(&format!("application module loading failed: {error:?}")))??;
         <% } else { %>
@@ -54,15 +56,30 @@
         <%= engine_import_path %>::pax_chassis_web::mount_web_chassis(chassis, mount).await
     }
 
-    <% if let Some(loader_path) = &loader { %>
+    <% if let Some(screens) = &loader { %>
+    fn __pax_screen_for(entry: &str) -> Option<&'static str> {
+        match entry {
+            <% for (entry, path) in screens { %>
+            "<%= entry %>" => Some("<%= path %>"),
+            <% } %>
+            _ => None,
+        }
+    }
+    #[wasm_bindgen(js_name = <%= format!("{}_has_loader", web_entrypoint) %>)]
+    pub fn pax_has_loading_screen(requested: &str) -> Result<bool, JsValue> {
+        let entry = __pax_select_entry(requested).map_err(|error| JsValue::from_str(&error))?;
+        Ok(__pax_screen_for(entry).is_some())
+    }
+
     mod __pax_loader {
         use super::*;
         <%= loader_snippet %>
-        pub(super) fn traverser() -> Box<dyn <%= engine_import_path %>::pax_runtime::DefinitionToInstanceTraverser> {
+        pub(super) fn traverser(screen: &str) -> Box<dyn <%= engine_import_path %>::pax_runtime::DefinitionToInstanceTraverser> {
+            let manifest = super::__pax_root_manifest(init_manifest(), screen);
             <% if build_config.designtime { %>
-            __pax_generated_cartridge::init_offline_definition_to_instance_traverser(init_manifest())
+            __pax_generated_cartridge::init_offline_definition_to_instance_traverser(manifest)
             <% } else { %>
-            init_definition_to_instance_traverser(init_manifest())
+            init_definition_to_instance_traverser(manifest)
             <% } %>
         }
     }
@@ -77,11 +94,22 @@
             <%= engine_import_path %>::pax_chassis_web::application_target(), Default::default(),
         ).map_err(|e| JsValue::from_str(&e.to_string()))?;
         let entered = application.enter();
-        let root: <%= loader_path %> = application.initialize(|_| Ok(Default::default()))
-            .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        let root = std::rc::Rc::new(std::cell::RefCell::new(<%= engine_import_path %>::api::pax_value::ToFromPaxAny::to_pax_any(root)));
+        let requested = <%= engine_import_path %>::pax_chassis_web::web_runnable_entry(&host)?;
+        let entry = __pax_select_entry(&requested).map_err(|e| JsValue::from_str(&e))?;
+        let screen = __pax_screen_for(entry).ok_or_else(||JsValue::from_str("No application loader for this entry"))?;
+        let root = match entry {
+            <% for (entry, path) in screens { %>
+            "<%= entry %>" => {
+                let value: <%= path %> = application.initialize(|_| Ok(Default::default()))
+                    .map_err(|e| JsValue::from_str(&e.to_string()))?;
+                <%= engine_import_path %>::api::pax_value::ToFromPaxAny::to_pax_any(value)
+            }
+            <% } %>
+            _ => unreachable!(),
+        };
+        let root = std::rc::Rc::new(std::cell::RefCell::new(root));
         application.retain_root(root.clone());
-        let traverser = __pax_loader::traverser();
+        let traverser = __pax_loader::traverser(screen);
         let yield_mount = <%= engine_import_path %>::pax_chassis_web::web_yield_mount(&host)?;
         let chassis = <%= engine_import_path %>::pax_chassis_web::PaxChassisWeb::<% if build_config.designtime { %>new_designtime<% } else { %>new<% } %>(traverser, root, yield_mount, prepared.hold_presentation().loading());
         drop(entered);

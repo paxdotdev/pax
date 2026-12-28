@@ -1,4 +1,4 @@
-use super::{check_bytes, module_bytes, modules, ADAPTER, APPLICATION};
+use super::{check_bytes, module_bytes, modules, ADAPTER, APPLICATION, GRAPH};
 use color_eyre::eyre::{ensure, Result, WrapErr};
 use reqwest::blocking::Client;
 use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_TYPE, VARY};
@@ -26,9 +26,10 @@ fn directory_url(input: &str) -> Result<Url> {
 
 pub(super) fn run(dir: &Path, base: &str, require_br: bool) -> Result<()> {
     let base = directory_url(base)?;
-    // The standalone verifier may only have an exported directory. Either
-    // member of the standard loader pair means both must be present.
-    let split = dir.join(ADAPTER).try_exists()? || dir.join(APPLICATION).try_exists()?;
+    // The verifier also accepts an exported directory from an earlier release.
+    let split = dir.join(ADAPTER).try_exists()?
+        || dir.join(APPLICATION).try_exists()?
+        || dir.join(GRAPH).try_exists()?;
     let names = modules(dir, split)?;
     // Keep the wire headers and body even if a transitive dependency enables
     // a reqwest compression feature. A redirect could hide a bad release URL.
@@ -39,7 +40,7 @@ pub(super) fn run(dir: &Path, base: &str, require_br: bool) -> Result<()> {
         .redirect(redirect::Policy::none())
         .build()?;
     let mut failures = 0;
-    for &name in names {
+    for name in &names {
         let url = base.join(name)?;
         let expected = module_bytes(&dir.join(name))?;
         println!("{url}");

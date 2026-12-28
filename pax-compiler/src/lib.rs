@@ -24,6 +24,8 @@ use pax_codegen::project_layout;
 pub mod project_metadata;
 mod route_metadata;
 mod static_document;
+#[doc(hidden)]
+pub mod web_modules;
 pub use pax_codegen::static_analysis;
 pub use pax_codegen::svg_import;
 
@@ -172,7 +174,7 @@ pub(crate) struct BuildTimings {
     phases: Vec<BuildTimingPhase>,
     // Same-build measurements from candidate selection. Never carried over
     // to the next cartridge or read from a previous build directory.
-    web_wasm: std::collections::BTreeMap<&'static str, building::web::WasmSize>,
+    web_wasm: std::collections::BTreeMap<String, building::web::WasmSize>,
 }
 
 struct BuildTimingPhase {
@@ -236,7 +238,7 @@ pub(crate) struct PreparedCartridgeSources {
     pub userland_manifest: PaxManifest,
     pub assets_dirs: Vec<String>,
     pub project_metadata: PaxProjectMetadata,
-    has_web_loader: bool,
+    has_split_modules: bool,
 }
 
 /// For the specified file path or current working directory, first compile Pax project,
@@ -342,7 +344,7 @@ pub fn perform_build_with_web_output(
             prepared.project_metadata.manifest_dir(),
             &mut timings,
         )?;
-        package_web(&output, prepared.has_web_loader)?;
+        package_web(&output, prepared.has_split_modules)?;
         Some(output)
     } else {
         build_project_with_cartridge(
@@ -463,11 +465,12 @@ fn prepare_cartridge_sources_with_timings(
         }
     }
     println!("{} 🔎 Loaded compiler-selected manifest", *PAX_BADGE);
-    let loader_manifest: Option<PaxManifest> = if ctx.target == RunTarget::Web
-        && project_metadata::load_project_metadata(&layout.cartridge_dir)?
-            .loader()
-            .is_some()
-    {
+    let delivery = if ctx.target == RunTarget::Web {
+        building::web::delivery(&pax_dir)?
+    } else {
+        Default::default()
+    };
+    let loader_manifest: Option<PaxManifest> = if delivery.application {
         Some(serde_json::from_slice(&fs::read(
             pax_dir.join("manifest-loader-web.json"),
         )?)?)
@@ -476,6 +479,7 @@ fn prepare_cartridge_sources_with_timings(
     };
 
     if ctx.target == RunTarget::Web {
+        project_metadata::apply_web_delivery(&pax_dir, &delivery)?;
         timings.record("web route metadata", || {
             route_metadata::prepare_web_route_metadata(
                 &pax_dir,
@@ -497,7 +501,7 @@ fn prepare_cartridge_sources_with_timings(
         fs::write(path, serde_json::to_vec(&fonts)?)?;
     }
 
-    let has_web_loader = loader_manifest.is_some();
+    let has_split_modules = delivery.is_split();
     let mut merged_manifest = userland_manifest.clone();
     if let Some(loader) = loader_manifest {
         merged_manifest.assets_dirs.extend(loader.assets_dirs);
@@ -521,7 +525,7 @@ fn prepare_cartridge_sources_with_timings(
         userland_manifest,
         assets_dirs: merged_manifest.assets_dirs,
         project_metadata,
-        has_web_loader,
+        has_split_modules,
     })
 }
 

@@ -1,3 +1,7 @@
+mod split;
+pub(crate) use split::{PendingSplit, SplitBody};
+pub use split::{SplitFragment, SplitFuture, SplitProgram, SplitSite, SplitTransport};
+
 use_RefCell!();
 use crate::api::NodeContext;
 use crate::{
@@ -730,6 +734,8 @@ fn resolve_property_columns_for_node(
 /// Inline definitions can be shared when no other layer contributes.
 /// Each resolution uses the current selectors and preserves node-local bindings.
 pub struct TemplatePropertyPlan {
+    pub(crate) split: Option<Rc<SplitBody>>,
+
     node: TemplateNodeDefinition,
     base_defined_properties: BTreeMap<String, ValueDefinition>,
     component_settings: Option<PreparedRuntimeSettings>,
@@ -793,6 +799,7 @@ impl TemplatePropertyPlan {
             });
         let timelines = TimelineSelectors::new(&node, timelines, component_settings.as_ref());
         Self {
+            split: None,
             defaults: Vec::new(),
             inline_columns: OnceCell::new(),
             node,
@@ -803,6 +810,15 @@ impl TemplatePropertyPlan {
             #[cfg(test)]
             resolutions: std::cell::Cell::new(0),
         }
+    }
+
+    pub(crate) fn splits_subtree(&self) -> bool {
+        self.node.splits_subtree()
+    }
+
+    fn with_split(mut self, body: Option<Rc<SplitBody>>) -> Self {
+        self.split = body;
+        self
     }
 
     fn with_defaults(mut self, defaults: &[pax_manifest::defaults::PropertyDefault]) -> Self {
@@ -1553,6 +1569,12 @@ impl TemplatePlans {
 }
 
 pub trait DefinitionToInstanceTraverser {
+    /// Generated Web programs can install disjoint parts of their definition graph.
+    #[doc(hidden)]
+    fn split_program(&self) -> Option<&Rc<SplitProgram>> {
+        None
+    }
+
     /// Generated traversers opt in. Custom recursive builders stay uncached by default.
     /// Opting in requires a private cache per traverser and a stable manifest
     /// for the lifetime of each immutable borrow, including recursive calls.
@@ -2129,6 +2151,17 @@ pub trait DefinitionToInstanceTraverser {
         containing_component_type_id: &pax_manifest::TypeId,
         node_id: &pax_manifest::TemplateNodeId,
     ) -> Vec<std::rc::Rc<dyn crate::rendering::InstanceNode>> {
+        self.build_selected_children(containing_component_type_id, node_id, None)
+    }
+
+    /// All children, only loader declarations, or only projected content.
+    #[doc(hidden)]
+    fn build_selected_children(
+        &self,
+        containing_component_type_id: &pax_manifest::TypeId,
+        node_id: &pax_manifest::TemplateNodeId,
+        loader: Option<bool>,
+    ) -> Vec<Rc<dyn crate::rendering::InstanceNode>> {
         let manifest = self.get_manifest();
         let containing_component = manifest
             .components
@@ -2140,6 +2173,9 @@ pub trait DefinitionToInstanceTraverser {
         let mut children_instances = Vec::new();
         for child_id in &children.unwrap_or_default() {
             let child = containing_template.get_node(&child_id).unwrap();
+            if loader.is_some_and(|include| include != child.type_id.is_loader_declaration()) {
+                continue;
+            }
             match child.type_id.get_pax_type() {
                 pax_manifest::PaxType::If
                 | pax_manifest::PaxType::Router
@@ -2181,6 +2217,11 @@ pub trait DefinitionToInstanceTraverser {
         let containing_component_descriptor = self
             .get_component_descriptor(containing_component_type_id)
             .unwrap();
+
+        let split = self
+            .split_program()
+            .filter(|_| node.splits_subtree())
+            .and_then(|program| program.boundary(containing_component_type_id, node_id));
 
         // A projected-height route distinguishes the caller, its slot
         // bridges and the supplied content by definition identity. Keep
@@ -2224,9 +2265,12 @@ pub trait DefinitionToInstanceTraverser {
             args.handler_registry = Some(updated_registry);
 
             // update children from tnd
-            args.children = Some(RefCell::new(
-                self.build_children(containing_component_type_id, node_id),
-            ));
+            let children = if split.is_some() {
+                self.build_selected_children(containing_component_type_id, node_id, Some(true))
+            } else {
+                self.build_children(containing_component_type_id, node_id)
+            };
+            args.children = Some(RefCell::new(children));
 
             // update id
             args.template_node_identifier =
@@ -2280,7 +2324,8 @@ pub trait DefinitionToInstanceTraverser {
                     settings,
                     &containing_component.timelines,
                 )
-                .with_defaults(&component.defaults),
+                .with_defaults(&component.defaults)
+                .with_split(split),
             );
             if let Some(plans) = &plans {
                 plans

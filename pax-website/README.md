@@ -6,14 +6,10 @@ example or a publishable crate. The monorepo explicitly excludes it from its
 Cargo workspace so the site's standalone profiles remain effective: development
 dependencies use optimization level 1; the website application uses level 0.
 
-Web previews enable the experimental loading screen. Install the qualified
-Wasm splitter and matching wasm-bindgen CLI described in
-[loading-context components](../pax-docs/book/src/components-composition.md#loading-context-components-experimental)
-before running; both the bootstrap and application Wasm are emitted by the same build.
-The website sets `loader_exit = "first_viewport"` under `[package.metadata.pax.web]`.
-On a direct WebGPU load of `/`, the loader can stay opaque for up to 1,280 ms
-after the hero is ready so nearby sections can mount. The hero can animate
-during the fade while lower sections continue mounting.
+[The root Router](src/lib.pax) selects `LoaderPax` for both direct links and
+in-app navigation. Web releases load the selected page and shared modules
+on demand. Install the [Web splitter tools](../pax-docs/book/src/components-composition.md#web-splitter-tools)
+before building a release. Debug previews keep page code together.
 
 ## Local development
 
@@ -35,14 +31,14 @@ cargo run -p pax-cli -- run --path pax-website --target web --libdev
 
 Keep this debug session running for visual iteration: `.pax` edits hot-reload
 by default (`--hot-reload=pax`), including changes to existing layout and effect
-components. On restart, managed previews can reuse both Wasm files after editing
+components. On restart, managed previews can reuse the Wasm after editing
 an application template such as `src/not_found_page.pax`. Editing the hero
 also changes the text embedded in its source viewer, so that edit rebuilds. Edits
 to `public/ai.md` refresh both versions of the guide. Shipping release builds
 disable hot reload.
 
 For an optimized Web build ready for packaging, keep the originals and
-generate Brotli and gzip variants of both Wasm modules.
+generate Brotli and gzip variants of every Wasm module.
 
 ```sh
 ./pax-website/pax build --target web --release --precompress
@@ -53,6 +49,12 @@ generate Brotli and gzip variants of both Wasm modules.
 After the release build above, run from the monorepo root with the repository's
 Node version active. Both website packagers use Node to check the compressed
 bytes against the originals. Set `PAX_CLI` to the built CLI for verification.
+For a live upload, set `PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID` from the
+private `pax-infra` staging configuration. `PAX_STAGING_S3_BUCKET` defaults
+to the public staging hostname. The publisher checks the alias and S3
+website origin before writing. A dry run needs neither setting. The PR
+preview workflow reads the same ID from a GitHub Actions secret and the
+optional bucket override from a repository variable.
 
 ```sh
 export PAX_CLI="$PWD/target/debug/pax-cli"
@@ -63,15 +65,16 @@ export PAX_CLI="$PWD/target/debug/pax-cli"
 Both commands use the existing `pax-website/.pax/build/release/web/` directory;
 neither rebuilds the site. To promote a release built in another checkout, pass
 `--web-dir /path/to/release/web`. The target is the **root** of
-`s3://staging.pax.dev/`, not the retired website's `/www` prefix. The blog,
-including any local draft preview under `blog/`, is not published by this command.
+the staging website bucket. The command excludes the blog, including any
+local draft preview under `blog/`.
 
 Every generated Pax route links its stylesheet, script and cartridge to the same
 `/_pax/releases/v2/<content-hash>/` directory. Keep the stylesheet link after the
 inline loader and reader article, just before the interface script. The logo
 and bar can then paint while the stylesheet downloads, and the live app
 starts with the versioned styles. The publisher uploads that runtime
-first, including both Wasm modules, their compressed variants and JS imports.
+first, including `pax-modules.json`, all Wasm modules, their compressed
+variants and JS imports.
 It runs `pax-cli web verify --require-br` against that HTTPS prefix before
 uploading site content and revalidatable route HTML (homepage
 last), and waits for CloudFront to invalidate the mutable paths and index aliases.
@@ -106,9 +109,28 @@ export PAX_CLI="$PWD/target/debug/pax-cli"
 node --test pax-website/tests/wasm-delivery.test.cjs pax-website/tests/loader-paint-smoke.cjs
 ```
 
-The website owns delivery for both staging and production. During an
-authorized hosting change, use the existing website origin and add a
-CloudFront behavior for `/_pax/releases/v2/*.wasm` ahead of broader rules.
+To compare a deep link with an in-app visit, serve this package locally,
+set `PAX_SITE_URL` to its root URL and run the following test. It holds
+Oscilloscope's module on both paths, checks the logo and bar, then releases
+the request and checks for live controls and module reuse. A second test
+changes the URL to Paxflix while the bootstrap downloads and verifies that
+the Router opens the latest destination.
+
+```sh
+node --test pax-website/tests/route-loader-smoke.cjs
+```
+
+Before publishing a split build, check the Wasm behavior on both staging
+and production. Its function must recognize page modules such as
+`split_pax_0.wasm` and shared files such as `chunk_11.wasm`. An older
+function that matches only the bootstrap and application will serve those
+files without compression.
+
+Manage CloudFront in the private `pax-infra` repository. Each environment
+pins its own copy of [wasm.js](infra/wasm.js). Changing this file alone
+does not deploy it. Test the staging copy before promoting it to production.
+Use the existing website origin for `/_pax/releases/v2/*.wasm` and keep
+the behavior ahead of broader rules.
 Retain the existing viewer and security settings. Disable automatic compression
 and the cache policy's gzip and Brotli normalization for this behavior.
 Associate [wasm.js](infra/wasm.js) as a CloudFront Function (JavaScript
@@ -116,14 +138,18 @@ runtime 2.0) on **viewer request** and **viewer response**. Leave legacy
 releases, the blog and all other paths on their existing behaviors.
 
 The request function selects the original, `.br` or `.gz` object before cache
-lookup. All six objects use `application/wasm` and immutable caching.
+lookup. All three representations of each module use `application/wasm` and
+immutable caching.
 The publisher sets `Content-Encoding` only on encoded objects. The response
 function adds `Vary: Accept-Encoding` for downstream caches. The browser
 always requests the original `.wasm` URL.
 
-For an authorized production runtime upload, add `--publish` to
-`publish_runtime.py`. This writes only the hashed runtime under
-`s3://www.pax.dev/_pax/releases/v2/` with the `pax` profile and verifies
+For an authorized production runtime upload, set
+`PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID` from the private production
+configuration and add `--publish` to `publish_runtime.py`.
+`PAX_WEBSITE_S3_BUCKET` defaults to the public website hostname.
+The publisher checks the alias and origin, writes only the hashed runtime
+under `/_pax/releases/v2/` with the `pax` profile and verifies
 the versioned HTTPS URLs using the same check as staging. Stop on failure
 and keep the existing HTML in place. The separate site promotion must
 exclude `_pax/*` and `blog/*` from root copies, preserve old releases,
@@ -430,36 +456,26 @@ limitation in PAX-1041.
 
 The HTML background uses `package.metadata.pax.web.background_color` to match
 the loader's black backdrop, including under translucent mobile browser chrome.
-Once the loader clears, the document follows the site's charcoal or ivory
-background so collapsing Safari's toolbar doesn't expose a different color
-below the fixed canvas.
+The document stays black through the Router's handoff on direct visits and
+later navigations, even with a saved light theme. Once the document outlet
+reports `active`, the background follows the site's charcoal or ivory canvas.
+This keeps Safari's collapsing toolbar from exposing a strip of another color.
 
-On the generated Web page, the inline Pax logo and bar appear while the
-bootstrap module loads. The built-in loader takes over at 15% when its first
-frame is ready. The website enables `package.metadata.pax.loader` and sets
-`loader_exit = "first_viewport"`. The main application prepares its initial
-viewport behind the opaque loading screen. Required content, native measurements,
-and visible surface submissions must be ready before the 250 ms fade.
-On WebGPU the hero's clock advances during the fade, and remaining
-sections mount between foreground frames. Ordinary URLs share scroll priority
-across mounts and optional tiles, including the measurements needed to place a
-visible section. Existing preview links can drop `pax_mount_policy` and
-`pax_early_height`. Other renderers hold the prepared
-hero pose until mounting completes.
+The inline Pax logo and bar can paint on a literal page URL while the
+bootstrap loads. The live `LoaderPax` takes over when its first frame is
+ready. `<Router split=true preflight=120ms>` keeps the real website root,
+state and loader available while the browser fetches the matched page.
+For instance, opening `/oscilloscope/` skips the Home and Paxflix modules.
+Modules shared across demos install once per runtime. The source drawer
+uses the current page's source.
 
-On a direct WebGPU load of `/`, `loader_prep_by_route` in `Cargo.toml` gives
-nearby sections up to 1,280 ms to mount before the fade starts. The main
-animation clock stays at zero during this work, so it doesn't consume the
-logo's layout settling interval or unfurl. Preparation
-can finish early, and a single unit of work can overrun the deadline.
-A direct load of `/paxflix` has its own 640 ms budget.
-On iPhone Safari, spare capacity during the hold can prepare up to
-two more full-width page tiles before the first swipe.
-During the fade, desktop Chrome can spend up to 4 ms of the shared refresh
-budget on mounting even when tiles are waiting for their first draw.
-Input opens when the fade ends. Routes without an override use the Web loader's
-default of up to 200 ms of nearby preparation after the fade.
-See the [loading screen guide](../pax-docs/book/src/components-composition.md#loading-context-components-experimental).
+The `/` route allows up to 1,280 ms of nearby preflight after the visible
+layout is ready. Paxflix allows 640 ms. Other routes inherit up to 120 ms.
+These are ceilings on useful work for every visit. Preparation can finish
+early and a single step can overrun the allowance. Controls in the new
+page start accepting input after the 250 ms exit. Keep any future change
+to these settings in the [Router template](src/lib.pax).
+See [loading a route](../pax-docs/book/src/routing.md#preparing-a-destination).
 
 The single-threaded Web build of the full site grows its Wasm heap in
 1 MiB increments. This reduces repeated memory growth while the loader and
@@ -478,13 +494,13 @@ internal queue threshold and drains a batch before mounting more content, reduci
 the backlog inherited by late feedback. This is a soft limit: a single subtree or
 resize can still enqueue enough work to delay presentation across several slices.
 
-A configured loader always uses incremental preparation. To compare synchronous
-startup, disable the loader, set `yield_mount = false` under
-`[package.metadata.pax.web]`, and rebuild. Without the loader,
-yielded startup can reveal the initial viewport and progressively present the
-remainder, with native text appearing before artwork. Keep the loader setting,
-startup mode, and viewport dimensions the same when comparing measurements;
-the standalone Paxflix desktop route mounts the full 84-shelf catalogue.
+To compare synchronous initial mounting, remove `<LoaderPax/>`, change the
+Router to `split=false`, set `yield_mount = false` under
+`[package.metadata.pax.web]`, and rebuild. Changing only `yield_mount` leaves
+route preparation and on-demand downloads in place. With yielded startup
+and no indicator, native text can appear before artwork. Keep these settings
+and viewport dimensions the same when comparing measurements. The
+standalone Paxflix desktop route mounts the full 84-shelf catalogue.
 The homepage uses a recording and mounts no Paxflix shelves.
 Opening an example's route mounts a
 single example without the homepage. See
@@ -684,7 +700,7 @@ scroll-driven positioning around it. The static blog's separate
 `pax-website-blog/header` runnable imports this exact component through a local Cargo
 dependency on the website; there is no copied Pax header or separate component
 library. Its dependency disables the default `app` feature, excluding the website
-runnable, split-Wasm loader, non-header modules, optional demo dependencies, and
+runnable, route loader, non-header modules, optional demo dependencies, and
 `pax-kit/shaders`. Default website builds still enable all of those. Keep
 header-only dependencies in `SiteHeader`, `NavLogo`, and `SiteTheme`; new
 website-only modules and dependencies belong behind `app`. Rebuild both bundles after
@@ -930,13 +946,13 @@ visible stage area at the same display scale. Transparent clears are
 counted separately. Submissions can include offscreen neighbors and
 do not imply a displayed frame.
 
-The generated `/paxflix/index.html` is a standalone document entry into the
-website's demo route. Direct links use the Web startup loader. From the
-carousel, Paxflix and Oscilloscope open in the same document with the
-Router's `LoaderPax` and up to 120 ms of nearby preflight. Input on the
-old screen stops during preparation. Browser Back before handoff cancels
-the pending route and restores the old screen. After handoff each new
-demo session starts fresh. Both demos still ship in the website Wasm.
+The generated `/paxflix/index.html` is a document entry into the website's
+demo route. A direct link and a carousel visit use the same `LoaderPax`
+and destination module. From the carousel, Paxflix and Oscilloscope open
+in the same document. Input on the old screen stops during preparation.
+Browser Back before handoff cancels the pending route and restores the old
+screen. After handoff each new demo session starts fresh.
+
 The full-window demo sets `disable_card_entrances=true`. Each card shows
 its poster at full opacity and its captions in their final positions from the first draw.
 This embed leaves pointer lighting to its host with
@@ -946,13 +962,9 @@ the surrounding artwork. On this route, desktop Firefox with WebGPU
 waits for 100 ms of continuous hover before showing the badge and outline.
 Cards remain clickable immediately.
 
-On a direct WebGPU load of `/paxflix/`, the `loader_prep_by_route` entry in
-`Cargo.toml` allows up to 640 ms for mounting before the loader starts to
-fade. While the loader is opaque, desktop Chrome can spend up to 40 ms per
-batch preparing the first columns of upcoming shelves. The mounting budget
-per batch is 28 ms on iPhone Safari and 15 ms on other WebGPU browsers.
-Input opens at the end of the fade with no additional hold. Posters can
-still arrive late if scrolling outruns mounting or drawing.
+The Paxflix route can use its 640 ms preflight allowance for nearby shelves
+before the loader starts to fade. Posters can still arrive late if scrolling
+outruns mounting or drawing.
 
 ### Benchmarking first poster exposure
 
@@ -1105,15 +1117,17 @@ uv run --python 3.13 pax-website/tools/benchmark_paxflix_scroll.py http://127.0.
 ```
 
 With `--start reveal`, the recorder sets up the screencast as the loader
-begins its exit. If the overlay has already hidden, setup starts immediately.
-The recorder waits for the overlay to hide before moving the optional pointer,
-measuring the live shelves and dispatching the first wheel. It samples the wall
+begins its exit. If the page is already active, setup starts immediately.
+The recorder waits for the Router to mark `#mount > .pax-mount` as
+`data-pax-loading=active` (or the standalone app overlay to hide on older
+builds) before moving the optional pointer, measuring the live shelves
+and dispatching the first wheel. It samples the wall
 clock and page clock together at gesture start and discards frames timestamped
 before the handoff. `run.json` records that count in `reveal.beforeOverlayFrames`.
 A frame captured under the loader cannot establish the initial scroll position.
 
 In `report.json`, `coverage.reveal.firstWheelAfterRevealMs` measures the delay
-from observing the hidden overlay to dispatching the first wheel, including
+from observing the handoff to dispatching the first wheel, including
 any remaining setup. `mountedShelves` counts the shelf hosts measured just
 before dispatch. Compare runs with similar delays and mount counts. This
 timing does not measure presentation.
@@ -1128,8 +1142,9 @@ changed geometry invalidates the run.
 The default `--start shelves` can still overlap card mounting. To isolate
 scrolling after mounting, use `--start drained` with either compound or
 sustained gesture. The driver waits for the full-window app's mount promise
-and empty background mount queues. It checks that the counts stay unchanged
-through screencast setup and saves both samples in `coverage.mounts`. This
+and checks both the startup queues and any deferred mount groups for
+unfinished work. It checks that the counts stay unchanged through screencast
+setup and saves both samples in `coverage.mounts`. This
 does not guarantee that offscreen tiles have finished drawing.
 
 ```sh
@@ -1634,13 +1649,13 @@ The hero exit is scroll-driven, separate from the timed logo reveal. Its
 hand-tuned tracks use the CLI/AI snippet as a landmark: the headline and copy
 fade first, the neighboring buttons finish together, and the snippet finishes
 with about 40px left on-screen. The logo also counts the upward travel of its nav handoff.
-On return, each rendered frame closes part of the distance to the latest scroll
-sample (34ms time constant), even between input reports. Large jumps retain the
-speed limit of one full return per 400ms. There is no prediction or queued
-animation. Native scrolling and fine outward scrubbing remain direct.
-Larger outward steps, such as discrete wheel notches, ease the painted
-pose over a few frames. Offscreen poses settle immediately. Reduced motion
-leaves the foreground at rest.
+The hero, section copy and both watercolor washes use the same
+[90 ms display filter](src/scroll_story.rs). Native scroll offsets, layout
+and trigger thresholds stay exact. Each observed step blends in over the
+same window, including during reversal. The hero limits a full return to
+at least 400 ms. Fine outward steps remain direct and a coarse wheel notch
+moves the first 20 playhead units immediately. Offscreen departures settle
+immediately. Reduced motion leaves the foreground at rest.
 
 The language introduction and “One codebase, many devices” share a
 [staggered fade](src/copy_fade.rs) at both viewport edges. Each section

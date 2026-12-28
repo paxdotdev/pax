@@ -12,6 +12,7 @@ mod shared_graph;
 mod shared_property;
 #[cfg(test)]
 mod shared_tests;
+mod smooth;
 #[cfg(test)]
 mod tests;
 #[doc(hidden)]

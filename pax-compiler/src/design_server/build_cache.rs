@@ -181,6 +181,13 @@ pub(super) fn cargo_dependencies(ctx: &RunContext) -> Result<BTreeSet<PathBuf>> 
     for file in depfiles {
         dependencies.extend(read_depfile(&file)?);
     }
+    // Only the compiler can tell whether the preview used the split tools.
+    // A delivery file before compilation could describe a prior release.
+    if ctx.target == crate::RunTarget::Web
+        && crate::building::web::delivery(&ctx.project_path.join(".pax"))?.application
+    {
+        dependencies.extend(crate::building::web::split_tool_paths()?);
+    }
     Ok(dependencies)
 }
 
@@ -265,11 +272,8 @@ pub(super) fn reloadable_templates(
         }
     }
     if ctx.target == crate::RunTarget::Web {
-        if crate::project_metadata::load_project_metadata(
-            &crate::project_layout::ProjectLayout::resolve(&ctx.project_path)?.cartridge_dir,
-        )?
-        .loader()
-        .is_some()
+        if crate::building::web::delivery(&ctx.project_path.join(".pax"))
+            .is_ok_and(|p| p.application)
         {
             let loader: pax_manifest::PaxManifest = serde_json::from_slice(&fs::read(
                 ctx.project_path.join(".pax/manifest-loader-web.json"),
@@ -490,15 +494,6 @@ pub(super) fn inputs(ctx: &RunContext, variant: &str) -> Result<Inputs> {
     version(&mut hash, "rustc", &["-vV"])?;
     version(&mut hash, "cargo", &["-V"])?;
     if variant == "web" {
-        if crate::project_metadata::load_project_metadata(&layout.cartridge_dir)?
-            .loader()
-            .is_some()
-        {
-            for path in crate::building::web::split_tool_paths()? {
-                field(&mut hash, path.as_os_str().as_encoded_bytes());
-                hash_file(&mut hash, &path)?;
-            }
-        }
         version(&mut hash, "wasm-pack", &["--version"])?;
         version(&mut hash, "node", &["--version"])?;
     } else {

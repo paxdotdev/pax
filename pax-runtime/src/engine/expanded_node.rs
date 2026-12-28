@@ -1869,7 +1869,7 @@ impl ExpandedNode {
     ) -> Vec<Rc<ExpandedNode>> {
         let mut children = context.placed_children_with(
             self,
-            self.mounted_presentation_candidates(),
+            self.mounted_presentation_candidates(context),
             Self::mounted_presentation_children,
         );
         context.deferred.project_loaders(&mut children);
@@ -1878,17 +1878,23 @@ impl ExpandedNode {
         children
     }
 
-    fn mounted_presentation_candidates(&self) -> Vec<Rc<ExpandedNode>> {
+    fn mounted_presentation_candidates(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
         borrow!(self.mounted_children)
             .iter()
-            .filter(|child| child.attached.get() > 0)
+            // A split owner has a position before it has code. Keep that
+            // position until project_loaders inserts its attached indicator.
+            // Presentation filters out the preparing owner itself below.
+            .filter(|child| {
+                child.attached.get() > 0
+                    || (child.is_preparing() && context.deferred.has_indicator(child.id))
+            })
             .cloned()
             .collect()
     }
 
     fn placed_children(&self, context: &RuntimeContext) -> Vec<Rc<ExpandedNode>> {
         let children = if context.startup.borrow().is_active() {
-            self.mounted_presentation_candidates()
+            self.mounted_presentation_candidates(context)
         } else {
             self.children.get()
         };
@@ -2965,18 +2971,10 @@ impl ExpandedNode {
         // A loader occupies its owner's bounds without entering the owner's
         // content, input or native staging tree. Ordinary children use their
         // presentation parent for both geometry and attachment.
-        let render_parent = if self
-            .instance_node
-            .borrow()
-            .base()
-            .template_node_type_id
-            .as_ref()
-            .is_some_and(|ty| ty.is_loader_declaration() && self.stack.loader().is_some())
-        {
-            self.template_parent.upgrade()
-        } else {
-            borrow!(self.render_parent).upgrade()
-        };
+        let render_parent = ctx
+            .deferred
+            .indicator_owner(self)
+            .or_else(|| borrow!(self.render_parent).upgrade());
         #[cfg(feature = "3d")]
         self.bind_opaque_mesh_content();
         let is_overlay = self.instance_node.borrow().is_overlay();

@@ -1,3 +1,11 @@
+# Local Terraform inputs, state and saved plans can include credentials.
+.terraform/
+*.tfstate*
+*.tfplan*
+*.tfvars
+*.tfvars.json
+backend.hcl
+
 node_modules
 __pycache__/
 pax-compiler/files/interfaces/web/public/pax-interface-web.js

@@ -212,11 +212,9 @@ Neither this helper nor `build` uploads anything or invokes AWS/Terraform.
 
 ## Hosting and checks
 
-[Hosting and publication coordination](infra/README.md) describes the selected
-shared-bucket plan, the existing website publisher, and the PAX-869 handoff.
-Terraform is deferred; the earlier private-origin draft is superseded. The
-publication commands are not implemented by `blog.py`; running a local build
-does not deploy anything.
+[Hosting and publication coordination](infra/README.md) explains how the blog and
+website share an origin. The private website infrastructure repository manages
+the distribution. Running `blog.py` builds or previews content locally only.
 
 Keep `pax-website-blog/` independent of the Rust workspace. The website lives beside it
 at root-level [`pax-website/`](../pax-website/README.md), explicitly excluded from

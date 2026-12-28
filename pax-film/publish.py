@@ -3,6 +3,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import tempfile
@@ -11,7 +12,6 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parent / ".pax/build/release/web"
 SITE = "www.pax.dev"
 PREFIX = "apps/rust"
-DISTRIBUTION = "EYKZZ3KH242XU"
 RUNTIME = {"pax-interface-web.js", "pax-interface-web.css", "pax-cartridge.js",
            "pax-cartridge_bg.wasm", "pax-web-config.json", "pax-fonts.json", "route-metadata.json"}
 SCREENS = {"art", "redo", "calculator", "scope"}
@@ -87,17 +87,21 @@ def aws(*args):
 
 
 def publish(directory, version):
-    cfg = json.loads(aws("cloudfront", "get-distribution-config", "--id", DISTRIBUTION,
+    distribution = os.environ.get("PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID", "").strip()
+    if not distribution:
+        raise ValueError("Set PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID before publishing")
+    bucket = os.environ.get("PAX_WEBSITE_S3_BUCKET", SITE)
+    cfg = json.loads(aws("cloudfront", "get-distribution-config", "--id", distribution,
                          "--output", "json"))["DistributionConfig"]
     origins = cfg["Origins"]["Items"]
     if (SITE not in cfg["Aliases"]["Items"] or len(origins) != 1 or origins[0]["OriginPath"]
-            or origins[0]["DomainName"] != f"{SITE}.s3-website-us-west-2.amazonaws.com"):
+            or origins[0]["DomainName"] != f"{bucket}.s3-website-us-west-2.amazonaws.com"):
         raise ValueError("Check production origin before publishing")
     # Upload only the vetted snapshot. Keep previous versions available to open tabs.
     app = directory / PREFIX
     immutable = "public, max-age=31536000, immutable"
     mutable = "public, max-age=0, must-revalidate"
-    dest = f"s3://{SITE}/{PREFIX}"
+    dest = f"s3://{bucket}/{PREFIX}"
     cp = ["s3", "cp", "--acl", "public-read", "--no-follow-symlinks", "--only-show-errors"]
     aws(*cp, app / version, f"{dest}/{version}/", "--recursive", "--exclude", "*.wasm",
         "--cache-control", immutable)
@@ -109,11 +113,11 @@ def publish(directory, version):
     # S3 website hosting resolves both the slash form and the directory index.
     aws(*cp, app / "index.html", f"{dest}/index.html", "--content-type", "text/html; charset=utf-8",
         "--cache-control", mutable)
-    result = aws("cloudfront", "create-invalidation", "--distribution-id", DISTRIBUTION,
+    result = aws("cloudfront", "create-invalidation", "--distribution-id", distribution,
                  "--paths", f"/{PREFIX}", f"/{PREFIX}/", f"/{PREFIX}/index.html",
                  "--query", "Invalidation.Id", "--output", "text")
     print("Invalidating the Rust app entry", result.strip(), flush=True)
-    aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", DISTRIBUTION,
+    aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", distribution,
         "--id", result.strip())
 
 

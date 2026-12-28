@@ -26,6 +26,7 @@ pub struct TemplateArgsCodegenCartridgeSnippet {
 
     // List of relevant component information for codegen (e.g handlers)
     pub components: Vec<ComponentInfo>,
+    pub delivery: Option<crate::split::Delivery>,
 
     // Information about known common properties
     pub common_properties: Vec<CommonProperty>,
@@ -62,6 +63,12 @@ pub fn press_template_codegen_cartridge_snippet(
             .unwrap(),
     )
     .expect("Failed to add macros.tera");
+
+    tera.add_raw_template(
+        "split.tera",
+        include_str!("../../templates/cartridge_generation/split.tera"),
+    )
+    .expect("Failed to add split.tera");
 
     tera.add_raw_template(
         CARTRIDGE_TEMPLATE,
@@ -188,6 +195,7 @@ mod tests {
 
     fn cartridge_args(is_designtime: bool) -> TemplateArgsCodegenCartridgeSnippet {
         TemplateArgsCodegenCartridgeSnippet {
+            delivery: None,
             cartridge_struct_id: "TestCartridge".to_string(),
             definition_to_instance_traverser_struct_id: "TestTraverser".to_string(),
             components: Vec::new(),

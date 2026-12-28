@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,14 @@ class StagingRelease(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
+        env = patch.dict(os.environ, {
+            "PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID": "test-staging",
+            "PAX_STAGING_S3_BUCKET": "staging-assets",
+            "PAX_WEBSITE_S3_BUCKET": "production-assets",
+            "PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID": "test-website",
+        })
+        env.start()
+        self.addCleanup(env.stop)
         self.web = self.base / "web"
         self.html = ('<html><head><base href="/"></head><body>'
                      '<div id="mount"><div data-pax-default-loader role="status"></div></div>'
@@ -56,7 +65,48 @@ class StagingRelease(unittest.TestCase):
                 fs.writeFileSync(file + '.gz', z.gzipSync(bytes, {level: Number(process.argv[1])}));
                 fs.writeFileSync(file + '.br', z.brotliCompressSync(bytes));
             }
-        """, str(level), *(self.web / name for name in delivery.MODULES)], check=True)
+        """, str(level), *(self.web / name for name in delivery.delivery_files(self.web)[0])], check=True)
+
+    def test_route_modules_share_one_verified_release_prefix(self):
+        for suffix in ("", ".br", ".gz"):
+            (self.web / ("split_application.wasm" + suffix)).unlink()
+        graph = {"pax_0": ["split_pax_0.wasm", 8, ["__chunk_2"]],
+                 "pax_1": ["split_pax_1.wasm", 8, ["__chunk_2"]],
+                 "__chunk_2": ["chunk_2.wasm", 8, []]}
+        for name, _, _ in graph.values():
+            self.write(name, "wasmdata")
+        self.write(delivery.GRAPH, json.dumps(graph))
+        self.compress()
+        work, prefix, _, public = self.prepare()
+        files = {obj["name"]: obj for obj in delivery.runtime_objects(work / "runtime")}
+        for name, _, _ in graph.values():
+            self.assertNotIn(name, public)
+            self.assertEqual(files[name + ".br"]["contentEncoding"], "br")
+            self.assertEqual(files[name + ".gz"]["contentType"], "application/wasm")
+        self.write("chunk_2.wasm", "newbytes")
+        self.compress()
+        self.assertNotEqual(prefix, self.prepare()[1])
+        graph["pax_1"][0] = "../outside.wasm"
+        self.write(delivery.GRAPH, json.dumps(graph))
+        with self.assertRaisesRegex(ValueError, "Invalid module"):
+            self.prepare()
+
+    def test_rejects_malformed_or_duplicate_dependencies_before_staging(self):
+        self.write("split_pax_0.wasm", "wasmdata")
+        self.write("chunk_2.wasm", "wasmdata")
+        for row in [
+            None,
+            ["split_pax_0.wasm", True, []],
+            ["split_pax_0.wasm", 8, ["__chunk_2", "__chunk_2"]],
+            ["split_pax_0.wasm", 8, [None]],
+            ["split_pax_0.wasm", 8, ["pax_0"]],
+            ["split_pax_0.wasm", 8, ["__chunk_3"]],
+        ]:
+            with self.subTest(row=row):
+                graph = {"pax_0": row, "__chunk_2": ["chunk_2.wasm", 8, []]}
+                self.write(delivery.GRAPH, json.dumps(graph))
+                with self.assertRaisesRegex(ValueError, "module|dependency"):
+                    delivery.delivery_files(self.web)
 
     def test_cache_key_and_all_route_entries(self):
         work, prefix, entries, public = self.prepare()
@@ -161,24 +211,39 @@ class StagingRelease(unittest.TestCase):
         self.assertEqual({o["name"]: o["contentEncoding"] for o in plan["objects"] if "contentEncoding" in o},
                          delivery.ENCODINGS)
         calls, transport = self.publisher()
+        with transport, self.assertRaisesRegex(ValueError, "alias or origin"):
+            delivery.production(output, publish=True)
+        self.assertFalse(any("cp" in args for args in calls))
+        calls, transport = self.publisher(alias="www.pax.dev", origin="production-assets.s3-website-us-west-2.amazonaws.com")
         with transport:
             delivery.production(output, publish=True)
+        config, = [args for args in calls if "get-distribution-config" in args]
+        self.assertIn("test-website", config)
         destinations = [args[args.index("cp") + 2] for args in calls if "cp" in args]
-        self.assertEqual(destinations, [f"s3://www.pax.dev{prefix}{o['name']}" for o in plan["objects"]])
+        self.assertEqual(destinations, [f"s3://production-assets{prefix}{o['name']}" for o in plan["objects"]])
         self.assertEqual(calls[-1][-3:], ["--base-url", f"https://www.pax.dev{prefix}", "--require-br"])
         (output / prefix.strip("/") / "pax-interface-web.js").write_text("changed")
         with self.assertRaisesRegex(ValueError, "release hash"):
             delivery.production(output)
 
-    def publisher(self, fail_on=None, origin_path=""):
+    def test_missing_distribution_stops_before_aws(self):
+        prepared = self.prepare()
+        calls, transport = self.publisher()
+        with transport, patch.dict(os.environ, {"PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID": ""}):
+            with self.assertRaisesRegex(ValueError, "PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID"):
+                deploy.publish(*prepared)
+        self.assertEqual(calls, [])
+
+    def publisher(self, fail_on=None, origin_path="", alias=deploy.HOST,
+                  origin="staging-assets.s3-website-us-east-1.amazonaws.com"):
         calls = []
 
         def run(args, **kwargs):
             calls.append(args)
             if fail_on and fail_on in args:
                 raise subprocess.CalledProcessError(1, args)
-            response = {"DistributionConfig": {"Aliases": {"Items": [deploy.BUCKET]}, "Origins": {"Items": [{
-                "DomainName": f"{deploy.BUCKET}.s3-website-us-east-1.amazonaws.com", "OriginPath": origin_path}]}}}
+            response = {"DistributionConfig": {"Aliases": {"Items": [alias]}, "Origins": {"Items": [{
+                "DomainName": origin, "OriginPath": origin_path}]}}}
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(response) if "get-distribution-config" in args else "id")
         return calls, patch.object(deploy.subprocess, "run", side_effect=run)
 
@@ -193,19 +258,20 @@ class StagingRelease(unittest.TestCase):
         self.assertEqual(uploads[:len(runtime)], runtime)
         self.assertIn("application/wasm", next(u for u in runtime if u[0].endswith("split_application.wasm")))
         for name in (*delivery.MODULES, *delivery.ENCODINGS):
-            obj, = [u for u in runtime if u[0] == f"s3://{deploy.BUCKET}{prepared[1]}{name}"]
+            obj, = [u for u in runtime if u[0] == f"s3://staging-assets{prepared[1]}{name}"]
             self.assertEqual(obj[obj.index("--content-type") + 1], "application/wasm")
             if name in delivery.ENCODINGS:
                 self.assertEqual(obj[obj.index("--content-encoding") + 1], delivery.ENCODINGS[name])
             else:
                 self.assertNotIn("--content-encoding", obj)
         verify, = [i for i, args in enumerate(calls) if "--require-br" in args]
-        self.assertEqual(calls[verify][-2], f"https://{deploy.BUCKET}{prepared[1]}")
+        self.assertEqual(calls[verify][-2], f"https://{deploy.HOST}{prepared[1]}")
         self.assertLess(verify, next(i for i, args in enumerate(calls) if deploy.MUTABLE in args))
-        self.assertEqual(uploads[-1][0], f"s3://{deploy.BUCKET}/index.html")
+        self.assertEqual(uploads[-1][0], "s3://staging-assets/index.html")
         self.assertIn(deploy.MUTABLE, uploads[-1])
         self.assertFalse(any("--delete" in args for args in calls))
         invalidation = next(args for args in calls if "create-invalidation" in args)
+        self.assertEqual(invalidation[invalidation.index("--distribution-id") + 1], "test-staging")
         self.assertEqual(set(invalidation[invalidation.index("--paths") + 1:invalidation.index("--query")]),
                          {"/", "/index.html", "/future/demo", "/future/demo/", "/future/demo/index.html",
                           "/ai", "/ai/", "/ai/index.html", "/route-metadata.json"})
@@ -214,6 +280,7 @@ class StagingRelease(unittest.TestCase):
     def test_no_promotion_after_origin_mismatch_or_upload_failure(self):
         prepared = self.prepare()
         for options, error in (({"origin_path": "/www"}, ValueError),
+                               ({"alias": "www.pax.dev"}, ValueError),
                                ({"fail_on": "application/wasm"}, subprocess.CalledProcessError),
                                ({"fail_on": "--require-br"}, subprocess.CalledProcessError)):
             calls, transport = self.publisher(**options)

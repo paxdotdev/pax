@@ -1,6 +1,6 @@
 #[path = "web_loading.rs"]
 mod loading;
-pub(crate) use loading::split_tool_paths;
+pub(crate) use loading::{delivery, split_tool_paths};
 use crate::building::web_public::{
     existing_project_public_dir, materialize_public_dir, project_public_dir, validate_public_dir,
 };
@@ -12,6 +12,7 @@ use crate::helpers::{
     configure_pax_build_env, pax_project_feature_args, wait_with_output, ASSETS_DIR_NAME,
     BUILD_DIR_NAME, DIR_IGNORE_LIST_WEB, INTERFACE_DIR_NAME, PAX_BADGE,
 };
+use crate::web_modules;
 use crate::{
     copy_dir_recursively, prepare_cartridge_sources, BuildTimings, RunContext,
     RunLifecycleNotifier, RunTarget,
@@ -39,7 +40,7 @@ pub(crate) struct WasmSize {
 }
 
 struct BundleStat {
-    filename: &'static str,
+    filename: String,
     raw_size: u64,
     gzip_size: Option<u64>,
 }
@@ -67,7 +68,7 @@ fn format_bytes(bytes: u64) -> String {
 
 fn collect_bundle_stat(
     build_dest: &Path,
-    filename: &'static str,
+    filename: &str,
     measured: Option<WasmSize>,
     profiling: bool,
 ) -> eyre::Result<Option<BundleStat>> {
@@ -85,7 +86,7 @@ fn collect_bundle_stat(
         None => None,
     };
     Ok(Some(BundleStat {
-        filename,
+        filename: filename.to_string(),
         raw_size,
         gzip_size,
     }))
@@ -99,31 +100,66 @@ fn web_bundle_report_label(build_mode_name: &str) -> Option<&'static str> {
     }
 }
 
+// The optimizer is optional. Use the emitted graph for membership and
+// reuse optimizer measurements only for the gzip column.
+fn bundle_files(dir: &Path) -> eyre::Result<(Vec<String>, web_modules::Modules)> {
+    let mut files = vec![web_modules::BOOTSTRAP.to_owned()];
+    let modules = if dir.join(web_modules::GRAPH).try_exists()? {
+        let modules = web_modules::read(dir)?;
+        files.extend(modules.values().map(|(file, _, _)| file.clone()));
+        modules
+    } else {
+        files.push(web_modules::APPLICATION.to_owned());
+        Default::default()
+    };
+    files.extend(
+        [
+            "pax-cartridge.js",
+            "pax-interface-web.js",
+            web_modules::ADAPTER,
+            "pax-split-loader.js",
+        ]
+        .map(str::to_owned),
+    );
+    Ok((files, modules))
+}
+
+fn entry_wasm<'a>(modules: &'a web_modules::Modules, site: &str) -> Option<Vec<&'a str>> {
+    let (entry, _, deps) = modules.get(site)?;
+    let mut files = vec![web_modules::BOOTSTRAP, entry.as_str()];
+    for dep in deps {
+        files.push(modules.get(dep)?.0.as_str());
+    }
+    Some(files)
+}
+
 fn print_web_bundle_stats(
+    pax_dir: &Path,
     build_dest: &Path,
     label: &str,
     profiling: bool,
-    measured: &std::collections::BTreeMap<&'static str, WasmSize>,
+    measured: &std::collections::BTreeMap<String, WasmSize>,
 ) {
-    let stats_result = [
-        "pax-cartridge_bg.wasm",
-        "split_application.wasm",
-        "pax-cartridge.js",
-        "pax-interface-web.js",
-        "__wasm_split.js",
-        "pax-split-loader.js",
-    ]
-    .into_iter()
-    .filter_map(|filename| {
-        collect_bundle_stat(
-            build_dest,
-            filename,
-            measured.get(filename).copied(),
-            profiling,
-        )
-        .transpose()
-    })
-    .collect::<Result<Vec<_>, _>>();
+    let (files, modules) = match bundle_files(build_dest) {
+        Ok(files) => files,
+        Err(err) => {
+            eprintln!("{} 📦 Failed to list web bundle files: {}", *PAX_BADGE, err);
+            return;
+        }
+    };
+    let stats_result = files
+        .iter()
+        .map(String::as_str)
+        .filter_map(|filename| {
+            collect_bundle_stat(
+                build_dest,
+                filename,
+                measured.get(filename).copied(),
+                profiling,
+            )
+            .transpose()
+        })
+        .collect::<Result<Vec<_>, _>>();
 
     let stats = match stats_result {
         Ok(stats) => stats,
@@ -152,7 +188,7 @@ fn print_web_bundle_stats(
         );
     };
     for stat in &stats {
-        row(stat.filename, stat.raw_size, stat.gzip_size);
+        row(&stat.filename, stat.raw_size, stat.gzip_size);
     }
     let sum = |files: Vec<&BundleStat>, name: &str| {
         row(
@@ -169,6 +205,22 @@ fn print_web_bundle_stats(
         sum(wasm, "Wasm total");
     }
     sum(stats.iter().collect(), "listed files");
+
+    // Each row is an alternative cold visit. Count shared providers once
+    // and exclude independent requests initiated later by page content.
+    if !modules.is_empty() {
+        if let Ok(plan) = delivery(pax_dir) {
+            for (path, site) in loading::route_hints(&plan) {
+                if let Some(files) = entry_wasm(&modules, &site) {
+                    let subset = stats
+                        .iter()
+                        .filter(|stat| files.contains(&stat.filename.as_str()))
+                        .collect();
+                    sum(subset, &format!("Entry Wasm {path}"));
+                }
+            }
+        }
+    }
 }
 
 fn web_cargo_features(ctx: &RunContext) -> String {
@@ -194,11 +246,10 @@ fn apply_release_size_profile(cmd: &mut Command, preserve_wasm_names: bool) {
 }
 
 fn configure_web_rasterization(cmd: &mut Command) {
-    // wasm-pack supplies --target, so these flags affect Wasm, never host build
-    // scripts. Cargo merges existing build.rustflags; explicit target flags or
-    // RUSTFLAGS retain their normal precedence over this default.
+    // Both commands target Wasm. Merge with the project's build.rustflags.
+    // More specific target flags still have their normal Cargo precedence.
     cmd.arg("--config")
-        .arg("build.rustflags=[\"-Ctarget-feature=+simd128\"]");
+        .arg(r#"build.rustflags=["-C","target-feature=+simd128","-C","link-arg=--emit-relocs"]"#);
     // Software rasterization needs vectorization and loop optimization even in
     // development. Keep the rest of the release cartridge optimized for size.
     for profile in ["dev", "release"] {
@@ -547,22 +598,19 @@ pub(crate) fn compile_web_cartridge(
 
     let interface_path = pax_dir.join(INTERFACE_DIR_NAME).join("web");
 
-    if crate::project_metadata::load_project_metadata(&layout.cartridge_dir)?
-        .loader()
-        .is_some()
-    {
-        loading::compile(
-            ctx,
-            pax_dir,
-            &layout,
-            &interface_path,
-            &process_child_ids,
-            timings,
-        )?;
+    if loading::compile(
+        &cartridge_ctx,
+        pax_dir,
+        &layout,
+        &interface_path,
+        &process_child_ids,
+        timings,
+    )? {
         return Ok((interface_path, build_mode_name));
     }
 
-    // wasm-pack build
+    // Use wasm-pack's version selection and normal output for an ordinary
+    // cartridge. Its cargo command must reuse exactly the same build units.
     let mut cmd = Command::new("wasm-pack");
     cmd.current_dir(&layout.cartridge_dir)
         .arg("build")
@@ -591,14 +639,13 @@ pub(crate) fn compile_web_cartridge(
     if is_profiling {
         cmd.arg("--profiling");
         cmd.arg("--no-opt");
-        apply_release_size_profile(&mut cmd, true);
     } else if is_release {
         cmd.arg("--release");
         cmd.arg("--no-opt");
-        apply_release_size_profile(&mut cmd, false);
     } else {
         cmd.arg("--dev");
     }
+    loading::configure(&mut cmd, &cartridge_ctx);
     // wasm-pack forwards trailing Cargo switches verbatim. Put its own profile
     // flags first so --dev/--profiling never reach `cargo build` as Cargo flags.
     cmd.arg(format!("--features={}", web_cargo_features(&cartridge_ctx)));
@@ -621,6 +668,7 @@ pub(crate) fn compile_web_cartridge(
     if !output.status.success() {
         return Err(eyre!("failed to compile project with wasm-pack"));
     }
+    loading::strip_link_metadata(&interface_path.join("pax-cartridge_bg.wasm"))?;
     expose_selected_web_entrypoint(&interface_path, &layout.web_entrypoint)?;
 
     if is_release {
@@ -628,7 +676,7 @@ pub(crate) fn compile_web_cartridge(
         if let Some(size) = timings.record("wasm-opt", || {
             optimize_web_wasm(&interface_path.join(name), &process_child_ids, is_profiling)
         })? {
-            timings.web_wasm.insert(name, size);
+            timings.web_wasm.insert(name.into(), size);
         }
     }
 
@@ -693,6 +741,7 @@ fn materialize_web_build_dir(
         let measured = std::mem::take(&mut timings.web_wasm);
         timings.record("bundle stats", || {
             print_web_bundle_stats(
+                pax_dir,
                 &build_dest,
                 label,
                 build_mode_name == "profiling",
@@ -1011,6 +1060,27 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dest.join("pax-cartridge_bg.wasm")).unwrap(),
             "second"
+        );
+    }
+
+    #[test]
+    fn route_stats_use_the_emitted_graph_even_without_optimizer_measurements() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let graph = serde_json::json!({
+            "__chunk_2": ["chunk_2.wasm", 8, []],
+            "pax_0": ["split_pax_0.wasm", 8, ["__chunk_2"]],
+            "pax_1": ["split_pax_1.wasm", 8, ["__chunk_2"]],
+        });
+        fs::write(root.join(crate::web_modules::GRAPH), graph.to_string()).unwrap();
+        for file in ["chunk_2.wasm", "split_pax_0.wasm", "split_pax_1.wasm"] {
+            fs::write(root.join(file), [0; 8]).unwrap();
+        }
+        let (files, modules) = super::bundle_files(root).unwrap();
+        assert_eq!(files.iter().filter(|f| f.ends_with(".wasm")).count(), 4);
+        assert_eq!(
+            super::entry_wasm(&modules, "pax_1").unwrap(),
+            ["pax-cartridge_bg.wasm", "split_pax_1.wasm", "chunk_2.wasm"]
         );
     }
 

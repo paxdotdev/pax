@@ -4,9 +4,4 @@
 /preview/
 /static/_pax/
 /header/.pax/
-/infra/.terraform/
-/infra/*.tfstate*
-/infra/*.tfplan
-/infra/*.tfvars
-!/infra/example.tfvars
 

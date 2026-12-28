@@ -4200,8 +4200,9 @@ export class NativeElementPool {
         await this.imageLoader?.request(patch.path ?? "", patch.id!);
     }
 
-    navigate(patch: NavigationPatch) {
+    navigate(patch: NavigationPatch, onRouteChange: () => void) {
         navigateBrowser(patch.url, patch.target, url => {
+            onRouteChange();
             this.chassis?.interrupt({ "RouteChange": serializeRouteLocation(url) }, []);
         });
     }
