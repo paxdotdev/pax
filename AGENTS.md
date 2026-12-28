@@ -86,9 +86,9 @@ workflows, supported capabilities and fixes that change observable behavior.
   instructive, embed a suitable [fixture](examples/fixtures/README.md) with
   [`<pax-example>`](pax-docs/scripts/README.md#local-preflight) and verify it
   in the article. Keep prose sufficient on its own. Skip redundant media.
-- Before cleanup, verify and save reusable captures outside disposable build
-  directories. Link them from the issue or release handoff for the changelog
-  and docs, with alt text, example, reproduction steps, revision, target,
+- Save reusable captures in a durable location before handoff. Verify the
+  saved copy and link it from the issue or release handoff for the changelog
+  and docs. Include alt text, example, reproduction steps, revision, target,
   renderer, build mode and viewport.
 - Keep public Rust `///` comments accurate and regenerate affected API
   reference output through the repository's docs tooling when needed. Edit
@@ -378,25 +378,42 @@ drafts, agent journals and raw findings out of source control. Reserve
 
 ## Disk space and cleanup
 
+- **Treat `~/.codex/visualizations/` as disposable scratch space.** Anything
+  there may be deleted without notice or backup. Use your task's directory
+  only for regenerable output such as preview frames, traces and test renders.
+  Keep source, prototypes and running projects in a worktree. Never depend on
+  this directory for a live preview, a patch, a deliverable or review evidence.
+  Save anything worth keeping in its intended home (the project, Linear or
+  an agreed archive) and verify it there before sharing a durable link.
 - **During work**, monitor free space and this worktree's build footprint.
   Reuse Rust caches across tickets when another build is likely. Prune redundant
-  profiles, traces, frame sequences and recordings as you go. Check this task's
-  temporary paths and `~/.codex/visualizations/` separately. Preserve verified
-  deliverables, unique sources, patches and evidence needed for review.
+  profiles, traces, frame sequences and recordings as you go, including your
+  own visualization output. Limit cleanup to your task's files.
 - **When moving from a fixture or example to the main project**, save any
   useful captures first. If the example has proved the feature and won't be
   rebuilt soon, remove only its own ignored `target/` directory. Verify the
   actual build path and ownership: many fixtures use the workspace target.
   If there's no dedicated target, skip this step. Keep the shared workspace
   and main project caches. Never clean a running build or preview.
-- **When retiring a worktree**, after review and any
-  [release handoff](scripts/RELEASING.md#partial-failure-and-recovery), run
-  `scripts/clean-temp-files.sh --dry-run` from that checkout's root. Review
-  the list before running `scripts/clean-temp-files.sh`. It removes ignored
-  `target/` and `.pax/` directories throughout the checkout. Remove remaining
-  disposable captures and traces for this task only. Never sweep shared
-  directories or another channel's files. Ask Zack if ownership or value is
-  unclear.
+
+### Pre-archive cleanup
+
+After review and any [release handoff](scripts/RELEASING.md#partial-failure-and-recovery),
+clean up both the checkout and the scratch files created outside it:
+
+1. Identify this task's exact paths under `/private/tmp`, `/tmp`, `$TMPDIR`,
+   `~/.codex/visualizations/` and any other scratch or custom build locations.
+   Check for running processes, registered worktrees and references from
+   other tasks' scripts. An idle benchmark may still need a baseline.
+2. Preserve unique work and review evidence. If another task depends on a
+   temporary file, coordinate a durable handoff and verify the replacement
+   before removing the original. Leave uncertain paths alone and ask Zack.
+3. When retiring the worktree, run `scripts/clean-temp-files.sh --dry-run`
+   from its root. Review the list before running `scripts/clean-temp-files.sh`
+   to remove ignored `target/` and `.pax/` directories in that checkout.
+4. Separately remove this task's disposable builds, staging copies, logs,
+   captures and traces outside the checkout. Never sweep a shared directory
+   or another channel's files. Report any retained dependencies at handoff.
 
 ## Comments
 
