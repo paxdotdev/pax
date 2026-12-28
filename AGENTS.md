@@ -14,6 +14,37 @@ To offer a high-bandwidth, language-first way to create user interfaces for any 
 
 Pax is intended to give machines and humans both a more creative medium, to expand the boundaries of how humans and computers can interact.
 
+## Work channels
+
+Adopt this workflow at the first release after 0.39.4, whether it is another
+0.39.x or 0.40.0. At that handoff, agree with Zack which existing tasks to
+carry forward. Don't reassign running tasks in anticipation of the change.
+
+Run at most five active Pax channels on this workstation: 🟣 purple, 🔵 blue,
+🟢 green, 🟠 orange and 🔴 red. Each has one standalone Codex Task and one
+dedicated Git worktree. Start new worktrees from local `main` unless Zack
+specifies another base. Reuse the task and checkout across assignments.
+A channel can take one Linear issue, a parent and subtasks, a queue of
+issues, or work without a ticket. A new ticket doesn't open a new channel.
+
+- **Claim a color.** “You are the red channel” is enough to claim 🔴. Before
+  starting a channel, check open Pax titles with `list_threads` and match
+  them to `git worktree list`. A task waiting for review still owns its color.
+  If Zack names no color, choose a free one. If his choice is taken, identify
+  the owner and ask whether to use that task or another free color. If all
+  five are taken or ownership is unclear, ask before proceeding. Don't start
+  a sixth channel or substitute a subagent.
+- **Maintain your own Codex title.** Use `set_thread_title` at assignment and
+  whenever the focus changes. Put the color and a short, recognizable theme
+  first: `🟣 Perf | PAX-1141 Scroll Reversals`. The suffix is optional. Show
+  only the current issue when space allows, or just `🟣 Perf`. Keep the color
+  for the channel's lifetime. Refresh the theme when it drifts. Check it at
+  handoffs and periodically during long tasks. If renaming is unavailable,
+  give Zack the intended title.
+- **Switch work deliberately.** Check the branch, unmerged commits and local
+  changes before switching issues. If unrelated work would land in the same
+  merge, pause and coordinate the handoff with Zack.
+
 ## Pax Primer and Repo Map
 
 Start with the local docs before inventing patterns.  The most useful entry points are:
@@ -34,11 +65,9 @@ source. The current architecture guide and PNG above provide its architectural r
 
 ## Keeping documentation current
 
-Documentation is part of a library change. Changes to public APIs, Pax/PAXEL
-syntax, defaults, observable behavior, CLI workflows, or supported capabilities
-must include the corresponding documentation updates in the same task. This
-includes bug fixes that change what builders should expect and new features
-that need an explanation of how to use them.
+Review the docs for every user-facing change and include needed updates in
+the same merge. This covers public APIs, Pax/PAXEL syntax, defaults, CLI
+workflows, supported capabilities and fixes that change observable behavior.
 
 - Before implementation, identify the affected human-facing articles through
   `pax-docs/book/src/SUMMARY.md`, relevant public API comments, and examples in
@@ -51,6 +80,16 @@ that need an explanation of how to use them.
   article and deliberate “read more” links over repeating explanations. For
   a new chapter or substantial restructuring, review the outline with Zack
   before drafting prose; routine factual corrections can proceed directly.
+- Add a visual when it explains something better than prose alone. Capture a
+  still for appearance or a short silent clip with a poster for motion, ideally
+  from an existing example or harness. When trying the interaction is more
+  instructive, embed a suitable [fixture](examples/fixtures/README.md) with
+  [`<pax-example>`](pax-docs/scripts/README.md#local-preflight) and verify it
+  in the article. Keep prose sufficient on its own. Skip redundant media.
+- Before cleanup, verify and save reusable captures outside disposable build
+  directories. Link them from the issue or release handoff for the changelog
+  and docs, with alt text, example, reproduction steps, revision, target,
+  renderer, build mode and viewport.
 - Keep public Rust `///` comments accurate and regenerate affected API
   reference output through the repository's docs tooling when needed. Edit
   the source comments rather than hand-editing generated API pages. Generated
@@ -219,9 +258,11 @@ Start each project's development preview with `pax-cli run --bg` from its
 directory (Web by default). For another managed target, add `--target`, for
 example `pax-cli run --bg --target macos`. When testing framework changes,
 use this checkout's CLI, e.g. `target/debug/pax-cli run --bg --path examples/fixtures/increment`
-from the monorepo root. Keep the same preview running across edits and leave
-it available for review. Use `pax-cli stop` from the project when finished
-with the session.
+from the monorepo root. For design iteration, add `--hot-reload=pax` to
+override any project or environment setting. Keep the same server and app
+running across compatible `.pax` edits to avoid Rust rebuilds. Leave the
+preview available for review, then use `pax-cli stop` from the project when
+finished with the session.
 
 Pax Process Host manages Web and local desktop previews on macOS, Linux and
 Windows, plus Apple mobile previews on macOS. A flagless run uses the same
@@ -282,31 +323,28 @@ Check `pax-cli dev --help` for a full rundown.
 Use these tools liberally to progress your tasks with your own "eyes" and "fingertips".
 
 
-## Design exploration and documentation
+## Linear and design review
 
-Keep design exploration, research notes, draft specifications, implementation plans, and intermediate visual-design writeups in the relevant Linear ticket, not in `pax-docs/` or elsewhere in the repository. Use comments for iterations and discussion, and the ticket description for the current agreed scope and approved design. Preserve the discussion history and make approval checkpoints explicit.
+For substantial work, clarify requirements and design with Zack and get any
+required approval before implementation. Without a ticket, keep the discussion
+and handoff in chat. Don't create an issue just to name a channel.
 
-Repository documentation should be polished, maintained guidance for users and contributors about the actual system. Intermediate, often AI-generated design artifacts can distract visitors or be mistaken for authoritative documentation. Once a design is implemented, distill its lasting concepts, behavior, and rationale into the appropriate guides or API documentation rather than copying the exploratory record into the codebase.
+For each assigned issue, including subtasks:
 
-If there is no relevant ticket or Linear is unavailable, keep the discussion in chat and ask where to record it; do not default to creating a repository design document.
+1. Read the description, comments, status, labels, project and relations before
+   editing. Treat the issue as the contract, resolving ambiguity against the
+   current architecture and these instructions.
+2. Mark the issue In Progress when work starts and In Review when ready.
+   Leave queued issues unchanged. Zack manages other states. Don't close,
+   cancel or materially rescope an issue without his explicit request.
+3. Keep proposals, research and iterations in issue comments. Preserve history
+   and approval checkpoints. The description holds the agreed scope and design.
+   Post a concise update when asked or when a meaningful blocker isn't visible
+   from the branch or PR. Reference the issue key in commits and PR descriptions.
 
-Do not keep agent diaries, progress/status journals, or raw findings logs in the
-repository. These intermediate records belong in the relevant Linear discussion
-or chat, not in source control. The rolling Pain Points ticket above is for
-concise findings only; keep design exploration and implementation discussion on
-the task that owns the work.
-
-## Linear Workflow
-
-When a task starts from Linear:
-
-1. Read the issue description, comments, status, labels, project, and linked relations before changing code.
-2. Format the chat summary as "PAX-123 - Short(ened) ticket name"
-3. Treat the issue text as the task contract, but resolve ambiguity against the repo's current architecture and these instructions. 
-4. For any ticket of substantial scope, before commencing work, take some cycles to clarify design and requirements. Collaboration in this stage is very high leverage. Record this exploration in Linear as described above, and obtain any required design approval before implementation.
-5. Reference the issue key in commit messages and PR descriptions when publishing work.
-6. Leave a concise Linear update when asked to, or when the work has a meaningful blocker that is not visible from the branch/PR.
-7. Please update ticket status to In Progress and In Review, to reflect current status.  The user will manage other states (such as closed.)  Do not close, cancel, or materially re-scope an issue unless the user explicitly asks.
+If Linear is unavailable, keep notes in chat and flag pending updates. Keep
+drafts, agent journals and raw findings out of source control. Reserve
+`pax-docs/` for maintained guidance about the implemented system.
 
 ## Git and Commit Practice
 
@@ -326,32 +364,39 @@ When a task starts from Linear:
  ```
 
 - Follow the squash convention above when the user requests a squash.
-- Include generated files only when they are required source artifacts for this repo. Remove build output, caches, screenshots, and throwaway experiment files before final status.
+- Include generated files only when they are required source artifacts or
+  intentional docs assets. Keep caches, raw captures and build output out of Git.
 - The User will occasional direct you to resolve a merge conflict.  When resolving conflicts, refer to your context for knowledge of intentional changes on the working branch.  Be sure to respect the changes made by the incoming branch, and splice logic to maintain both sets of intended changes (surfacing problematic areas for manual testing, if necessary). Don't allow work to be lost during merges, as this can be perniciously difficult to track down.
 
-## Cleanup
-
-Before commits, the user may ask for a cleanup pass.  Follow this protocol at those times:
+## Merge preparation
 
 - Remove vestigial experiments, commented-out code, debug logging, temporary assets, and unused imports.
-- Keep tests, examples, and docs aligned with behavior changes.
+- Check the final diff against tests, examples and the
+  [documentation checklist](#keeping-documentation-current) before handoff.
 - If a partial implementation must stay, make the boundary explicit with a short comment or follow-up issue reference.
 - Choose the narrowest check that verifies the change. Follow the [Rust test guidance](#running-rust-tests) for package checks and include broader validation for shared compiler/runtime changes.
-- Before cleaning up a worktree for a visible change, capture the feature in
-  a working example on the relevant target. Use a still for appearance or a
-  short, silent clip with a poster for motion or interaction. Save the final
-  media where the changelog and docs can reuse it, and link it from the owning
-  Linear issue or release handoff. Include alt text, the example and steps to
-  reproduce, revision, target, renderer, build mode and viewport. Verify the
-  saved files before deleting builds or intermediate captures.
-- When we're ready to merge and close out the ticket, run `scripts/clean-temp-files.sh` from the monorepo root to remove generated temp directories (`target`, `examples/**/target`, and relevant `.pax` dirs). These cost gigabytes per worktree and are best to remove when we are about to wrap up work on a branch, as this workstation's 1TB drive fills up surprisingly quickly.
-- Check this task's output under `~/.codex/visualizations/` separately. During
-  long capture or benchmark runs, keep representative frames and summaries
-  and prune superseded frame sequences, traces, and duplicate builds as you go.
-  At close-out, remove remaining disposable output after verifying the exact
-  paths belong to this task. Preserve deliverables, unique source or patches,
-  and evidence still needed for review or handoff. Ask Zack before removing
-  anything of uncertain value. Never sweep the shared directory or other tasks.
+
+## Disk space and cleanup
+
+- **During work**, monitor free space and this worktree's build footprint.
+  Reuse Rust caches across tickets when another build is likely. Prune redundant
+  profiles, traces, frame sequences and recordings as you go. Check this task's
+  temporary paths and `~/.codex/visualizations/` separately. Preserve verified
+  deliverables, unique sources, patches and evidence needed for review.
+- **When moving from a fixture or example to the main project**, save any
+  useful captures first. If the example has proved the feature and won't be
+  rebuilt soon, remove only its own ignored `target/` directory. Verify the
+  actual build path and ownership: many fixtures use the workspace target.
+  If there's no dedicated target, skip this step. Keep the shared workspace
+  and main project caches. Never clean a running build or preview.
+- **When retiring a worktree**, after review and any
+  [release handoff](scripts/RELEASING.md#partial-failure-and-recovery), run
+  `scripts/clean-temp-files.sh --dry-run` from that checkout's root. Review
+  the list before running `scripts/clean-temp-files.sh`. It removes ignored
+  `target/` and `.pax/` directories throughout the checkout. Remove remaining
+  disposable captures and traces for this task only. Never sweep shared
+  directories or another channel's files. Ask Zack if ownership or value is
+  unclear.
 
 ## Comments
 
