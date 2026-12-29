@@ -5,7 +5,7 @@ import shutil
 import subprocess
 import tempfile
 
-from deploy_staging import WEBSITE, prepare
+from deploy_website import WEBSITE, prepare
 
 
 def assemble(web, destination):

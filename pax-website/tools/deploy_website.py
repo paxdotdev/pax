@@ -1,19 +1,21 @@
-"""Publish a prepared Pax website release to the staging root, never the blog or production."""
+"""Build and publish the Pax website, or validate a prepared release offline."""
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from urllib.parse import quote
 from urllib.request import urlopen
 
-from publish_runtime import delivery_files, publish_runtime, runtime_prefix, website_target
+from publish_runtime import PRODUCTION, STAGING, delivery_files, publish_runtime, runtime_prefix, website_target
 
 WEBSITE = Path(__file__).resolve().parents[1]
-HOST = "staging.pax.dev"
+SITES = {site.name: site for site in (STAGING, PRODUCTION)}
 MUTABLE = "public, max-age=0, must-revalidate"
 RESERVED = {"www", "build", "288", "_pax"}
 
@@ -60,8 +62,11 @@ def prepare(web, work):
     for source in sorted(web.rglob("*")):
         key = source.relative_to(web)
         top = key.parts[0]
-        if top in {"blog", "site-analytics"} or any(part.startswith(".") for part in key.parts):
-            continue  # Exclude separate blog and obsolete generated preferences from older checkouts.
+        # The blog and the Rust film have their own publishers on this origin.
+        if top in {"blog", "site-analytics"} or key.parts[:2] == ("apps", "rust"):
+            continue
+        if any(part.startswith(".") for part in key.parts):
+            continue
         if source.is_symlink() or top in RESERVED or top == "__reloads__":
             raise ValueError(f"Unexpected path in website release: {key}")
         if not source.is_file() or source.name.endswith((".d.ts", ".map")) or source.name == "package.json":
@@ -108,11 +113,11 @@ def prepare(web, work):
     return prefix, entries, public
 
 
-def publish(work, prefix, entries, public):
-    bucket, distribution = website_target("STAGING", HOST, "us-east-1")
+def publish(site, work, prefix, entries, public):
+    bucket, distribution = website_target(site)
 
     def aws(*args, capture=False):
-        return subprocess.run(["aws", "--profile", "pax", "--region", "us-east-1", *map(str, args)],
+        return subprocess.run(["aws", "--profile", "pax", "--region", site.region, *map(str, args)],
                               check=True, text=True, stdout=subprocess.PIPE if capture else None).stdout
 
     def upload(source, key, cache, *options):
@@ -121,7 +126,7 @@ def publish(work, prefix, entries, public):
 
     # Old HTML must continue to work during and after a cut. Never sync --delete
     # at the bucket root, or overwrite the old unversioned runtime used by older tabs.
-    publish_runtime(work / "runtime", prefix, bucket, "us-east-1", HOST)
+    publish_runtime(work / "runtime", prefix, bucket, site)
     upload(work / "public", "", MUTABLE, "--recursive")
     for key in sorted(entries, key=lambda key: (key == "index.html", key)):
         upload(work / "entries" / key, key, MUTABLE, "--content-type", "text/html; charset=utf-8")
@@ -134,13 +139,13 @@ def publish(work, prefix, entries, public):
             paths.update((directory, directory.rstrip("/") or "/"))
     invalidation = aws("cloudfront", "create-invalidation", "--distribution-id", distribution,
                        "--paths", *sorted(paths), "--query", "Invalidation.Id", "--output", "text", capture=True).strip()
-    print(f"Waiting for staging invalidation {invalidation}…", flush=True)
+    print(f"Waiting for {site.name} invalidation {invalidation}…", flush=True)
     aws("cloudfront", "wait", "invalidation-completed", "--distribution-id", distribution, "--id", invalidation)
 
 
-def verify_staging_blog():
+def verify_blog(site):
     """Check the independently published blog through CloudFront, not the build tree."""
-    origin = f"https://{HOST}/blog/"
+    origin = f"https://{site.hostname}/blog/"
     with urlopen(origin, timeout=15) as response:
         html = response.read()
         if (response.headers.get_content_type() != "text/html"
@@ -154,29 +159,73 @@ def verify_staging_blog():
             raise ValueError(f"{origin}: expected a Wasm header cartridge")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--web-dir", type=Path, default=WEBSITE / ".pax/build/release/web",
-                        help="prepared release web output (default: this website's release build)")
+def matching_bindgen():
+    # Different worktrees can resolve different schemas. Check the executable
+    # itself rather than inferring compatibility from a wasm-pack cache name.
+    tree = subprocess.check_output([
+        "cargo", "tree", "--manifest-path", WEBSITE / "Cargo.toml", "--target", "wasm32-unknown-unknown",
+        "--depth", "1", "--edges", "normal", "--prefix", "none",
+    ], text=True)
+    match = re.search(r"^wasm-bindgen v(\S+)", tree, re.MULTILINE)
+    if not match:
+        raise ValueError("Cannot determine the website's wasm-bindgen version. Set PAX_WASM_BINDGEN.")
+    version = match[1]
+    home = Path.home()
+    candidates = [shutil.which("wasm-bindgen")]
+    for root in (home / "Library/Caches", home / ".cache", home):
+        candidates.append(root / ".wasm-pack" / f"wasm-bindgen-cargo-install-{version}" / "wasm-bindgen")
+    for path in candidates:
+        if path and os.access(path, os.X_OK):
+            result = subprocess.run([path, "--version"], text=True, capture_output=True)
+            if result.returncode == 0 and result.stdout.strip() == f"wasm-bindgen {version}":
+                return str(path)
+    raise ValueError(f"Install wasm-bindgen-cli {version} or set PAX_WASM_BINDGEN to its executable.")
+
+
+def build_release():
+    env = dict(os.environ, PAX_WORKSPACE_ROOT=str(WEBSITE.parent))
+    if not env.get("PAX_WASM_BINDGEN"):
+        env["PAX_WASM_BINDGEN"] = matching_bindgen()
+    subprocess.run([
+        env.get("PAX_CLI", "pax-cli"), "build", "--target", "web", "--release", "--precompress",
+        f"--path={WEBSITE}", "--libdev",
+    ], env=env, check=True)
+
+
+def main(site, argv=None):
+    prog = "deploy.prod.sh" if site == PRODUCTION else "deploy.staging.sh"
+    parser = argparse.ArgumentParser(
+        prog=prog, allow_abbrev=False,
+        description=f"Build and publish to {site.hostname} or validate a prepared release offline.",
+    )
+    parser.add_argument("--web-dir", type=Path, help="use an existing release directory and skip the build")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="prepare and validate offline (default)")
-    mode.add_argument("--publish", action="store_true", help="upload to staging and invalidate its mutable URLs")
-    args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix="pax-staging-") as temp:
+    mode.add_argument("--dry-run", action="store_true", help="validate an existing release offline (default)")
+    mode.add_argument("--publish", action="store_true",
+                      help=f"build a precompressed Web release unless --web-dir is set, then publish to {site.hostname}")
+    args = parser.parse_args(argv)
+    if args.web_dir is None:
+        if args.publish:
+            build_release()
+        args.web_dir = WEBSITE / ".pax/build/release/web"
+    with tempfile.TemporaryDirectory(prefix=f"pax-{site.name}-") as temp:
         work = Path(temp)
         prefix, entries, public = prepare(args.web_dir, work)
-        print(f"Staging runtime: {prefix}\nPax entries: {', '.join(entries)}", flush=True)
+        print(f"{site.name.capitalize()} runtime: {prefix}\nPax entries: {', '.join(entries)}", flush=True)
         if args.publish:
-            publish(work, prefix, entries, public)
-            print("Website published. Checking the existing staging blog…", flush=True)
-            verify_staging_blog()
-            print("Staging blog index, bootstrap and header Wasm are reachable.")
+            publish(site, work, prefix, entries, public)
+            print(f"Website published. Checking the existing blog on {site.hostname}…", flush=True)
+            verify_blog(site)
+            print("Blog index, bootstrap and header Wasm are reachable.")
         else:
             print("Dry run complete. No AWS calls were made.")
 
 
 if __name__ == "__main__":
+    # The public launchers fix the destination before any user-supplied flags.
+    if len(sys.argv) < 2 or sys.argv[1] not in SITES:
+        raise SystemExit("Use deploy.staging.sh or deploy.prod.sh.")
     try:
-        main()
+        main(SITES[sys.argv[1]], sys.argv[2:])
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(str(error))

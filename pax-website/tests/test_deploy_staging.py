@@ -7,15 +7,170 @@ import tempfile
 import unittest
 from pathlib import Path
 from email.message import Message
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-import deploy_staging as deploy
+import deploy_website as deploy
 import publish_runtime as delivery
 from prepare_production import assemble
 
 
-class StagingRelease(unittest.TestCase):
+class WebsiteLauncher(unittest.TestCase):
+    # The copied launcher runs a reporting stub instead of the AWS publisher.
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="website launcher ")
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.root = self.base / "linked checkout" / "pax"
+        self.website = self.root / "pax-website"
+        (self.website / "tools").mkdir(parents=True)
+        for name in ("deploy.staging.sh", "deploy.prod.sh", "tools/deploy.sh"):
+            path = self.website / name
+            path.write_bytes((deploy.WEBSITE / name).read_bytes())
+            path.chmod(0o755)
+        (self.website / "tools/deploy_website.py").write_text(
+            'import json, os, sys\n'
+            'env = {"production": "WEBSITE", "staging": "STAGING"}[sys.argv[1]]\n'
+            'print(json.dumps([sys.argv[2:], os.getenv("PAX_CLI"), '
+            'os.getenv(f"PAX_{env}_CLOUDFRONT_DISTRIBUTION_ID"), os.getcwd(), sys.argv[1]]))\n'
+        )
+        self.bin = self.base / "bin"
+        self.bin.mkdir()
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("PAX_")}
+        self.env["PATH"] = str(self.bin) + os.pathsep + self.env["PATH"]
+        for name in ("cargo", "git", "aws", "terraform", "pax-cli"):
+            self.executable(self.bin / name, "exit 99")
+
+    def executable(self, path, body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/bash\nset -eu\n" + body + "\n")
+        path.chmod(0o755)
+
+    def launch(self, *args, success=True, script="deploy.staging.sh"):
+        result = subprocess.run([self.website / script, *args], env=self.env, cwd=self.base, capture_output=True, text=True)
+        if not success:
+            self.assertNotEqual(result.returncode, 0)
+            return result.stderr
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_offline_modes_skip_deployment_tools(self):
+        for args in ([], ["--dry-run"], ["--help"], ["--publish", "--help"]):
+            self.assertEqual(self.launch(*args), [args, None, None, str(self.base), "staging"])
+            self.assertEqual(self.launch(*args, script="deploy.prod.sh"),
+                             [args, None, None, str(self.base), "production"])
+
+    def test_linked_worktree_uses_local_cli_and_main_checkout_sibling(self):
+        self.env["MAIN"] = str(self.base / "primary" / "pax")
+        self.env["WORKTREE"] = str(self.root)
+        self.executable(self.bin / "git", '''test "$2" = "$WORKTREE"
+echo "$MAIN/.git"''')
+        self.executable(self.bin / "cargo", '''test "$PWD" = "$WORKTREE"
+mkdir -p target/debug
+cp "$WORKTREE/verifier" target/debug/pax-cli''')
+        self.executable(self.root / "verifier", 'test "$*" = "web verify --help"\necho --require-br')
+        self.executable(self.base / "primary/pax-infra/with-site", '''test "$1" = staging
+shift
+export PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID=staging
+exec "$@"''')
+        args = ["--web-dir", "other build", "--publish"]
+        self.assertEqual(self.launch(*args), [
+            args, str(self.root / "target/debug/pax-cli"), "staging", str(self.base), "staging"])
+
+    def test_production_ignores_staging_settings_and_selects_production_helper(self):
+        infra = self.base / "custom infra"
+        self.env.update(PAX_CLI="pax-cli", PAX_INFRA_DIR=str(infra),
+                        PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID="wrong-site")
+        self.executable(self.bin / "pax-cli", "echo --require-br")
+        self.assertIn("PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID",
+                      self.launch("--publish", script="deploy.prod.sh", success=False))
+        self.executable(infra / "with-site", 'test "$1" = production\nshift\n'
+                        'export PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID=from-infra\nexec "$@"')
+        self.assertEqual(self.launch("--publish", script="deploy.prod.sh"),
+                         [["--publish"], "pax-cli", "from-infra", str(self.base), "production"])
+        self.env["PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID"] = "explicit"
+        self.assertEqual(self.launch("--publish", script="deploy.prod.sh")[2], "explicit")
+
+    def test_explicit_settings_and_incompatible_cli(self):
+        cli = self.base / "custom cli"
+        self.env.update(PAX_CLI=str(cli), PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID="explicit")
+        self.executable(cli, "echo --require-br")
+        self.assertEqual(self.launch("--publish")[1:3], [str(cli), "explicit"])
+        self.executable(cli, "echo 'old cli'")
+        self.assertIn("web verify --require-br", self.launch("--publish", success=False))
+
+    def test_infra_override_and_missing_helper(self):
+        infra = self.base / "custom infra"
+        self.env.update(PAX_CLI="pax-cli", PAX_INFRA_DIR=str(infra))
+        self.assertIn("PAX_INFRA_DIR", self.launch("--publish", success=False))
+        self.executable(self.bin / "pax-cli", "echo --require-br")
+        self.executable(infra / "with-site",
+                        'shift\nexport PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID=custom\nexec "$@"')
+        self.assertEqual(self.launch("--publish")[2], "custom")
+
+    def test_bindgen_matches_the_website_even_with_a_stale_global_install(self):
+        self.executable(self.bin / "cargo", 'test "$1" = tree\necho "wasm-bindgen v0.2.130"')
+        self.executable(self.bin / "wasm-bindgen", 'echo "wasm-bindgen 0.2.126"')
+        cached = self.base / "Library/Caches/.wasm-pack/wasm-bindgen-cargo-install-0.2.130/wasm-bindgen"
+        with patch.dict(os.environ, PATH=self.env["PATH"], HOME=str(self.base)):
+            self.executable(cached, 'echo "wasm-bindgen 0.2.125"')
+            with self.assertRaisesRegex(ValueError, "wasm-bindgen-cli 0.2.130"):
+                deploy.matching_bindgen()
+            self.executable(cached, 'echo "wasm-bindgen 0.2.130"')
+            self.assertEqual(deploy.matching_bindgen(), str(cached))
+            self.executable(self.bin / "wasm-bindgen", 'echo "wasm-bindgen 0.2.130"')
+            self.assertEqual(deploy.matching_bindgen(), str(self.bin / "wasm-bindgen"))
+
+
+class WebsiteBuild(unittest.TestCase):
+    def test_publish_builds_before_packaging_with_the_selected_tools(self):
+        steps = Mock()
+        steps.prepare.return_value = ("/test/", [], [])
+        with patch.object(sys, "argv", ["deploy", "--publish"]), \
+                patch.dict(os.environ, PAX_CLI="custom cli", PAX_WASM_BINDGEN="custom bindgen"), \
+                patch.object(deploy, "matching_bindgen") as discover, \
+                patch.object(subprocess, "run", steps.build), \
+                patch.object(deploy, "prepare", steps.prepare), \
+                patch.object(deploy, "publish", steps.publish), patch.object(deploy, "verify_blog") as check:
+            deploy.main(deploy.PRODUCTION)
+        check.assert_called_once_with(deploy.PRODUCTION)
+        self.assertEqual(steps.publish.call_args.args[0], deploy.PRODUCTION)
+        self.assertEqual([step[0] for step in steps.mock_calls], ["build", "prepare", "publish"])
+        discover.assert_not_called()
+        self.assertEqual(steps.build.call_args.args[0], [
+            "custom cli", "build", "--target", "web", "--release", "--precompress",
+            f"--path={deploy.WEBSITE}", "--libdev",
+        ])
+        self.assertTrue(steps.build.call_args.kwargs["check"])
+        self.assertEqual(steps.build.call_args.kwargs["env"]["PAX_WASM_BINDGEN"], "custom bindgen")
+        self.assertEqual(steps.build.call_args.kwargs["env"]["PAX_WORKSPACE_ROOT"], str(deploy.WEBSITE.parent))
+        self.assertEqual(steps.prepare.call_args.args[0], deploy.WEBSITE / ".pax/build/release/web")
+
+    def test_failed_build_never_promotes_previous_output(self):
+        with patch.object(sys, "argv", ["deploy", "--publish"]), \
+                patch.object(deploy, "build_release", side_effect=subprocess.CalledProcessError(1, "build")), \
+                patch.object(deploy, "prepare") as prepare, patch.object(deploy, "publish") as publish, \
+                self.assertRaises(subprocess.CalledProcessError):
+            deploy.main(deploy.PRODUCTION)
+        prepare.assert_not_called()
+        publish.assert_not_called()
+
+    def test_dry_run_and_explicit_web_dir_never_rebuild(self):
+        for args in ([], ["--dry-run"], ["--publish", "--web-dir", "other build"],
+                     ["--web-dir=other build", "--publish"]):
+            with self.subTest(args=args), patch.object(sys, "argv", ["deploy", *args]), \
+                    patch.object(deploy, "build_release") as build, \
+                    patch.object(deploy, "prepare", return_value=("/test/", [], [])) as prepare, \
+                    patch.object(deploy, "publish") as publish, patch.object(deploy, "verify_blog"):
+                deploy.main(deploy.STAGING)
+                build.assert_not_called()
+                self.assertEqual(publish.called, "--publish" in args)
+                expected = Path("other build") if publish.called else deploy.WEBSITE / ".pax/build/release/web"
+                self.assertEqual(prepare.call_args.args[0], expected)
+
+
+class WebsiteRelease(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -231,10 +386,10 @@ class StagingRelease(unittest.TestCase):
         calls, transport = self.publisher()
         with transport, patch.dict(os.environ, {"PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID": ""}):
             with self.assertRaisesRegex(ValueError, "PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID"):
-                deploy.publish(*prepared)
+                deploy.publish(deploy.STAGING, *prepared)
         self.assertEqual(calls, [])
 
-    def publisher(self, fail_on=None, origin_path="", alias=deploy.HOST,
+    def publisher(self, fail_on=None, origin_path="", alias=deploy.STAGING.hostname,
                   origin="staging-assets.s3-website-us-east-1.amazonaws.com"):
         calls = []
 
@@ -251,7 +406,7 @@ class StagingRelease(unittest.TestCase):
         prepared = self.prepare()
         calls, transport = self.publisher()
         with transport:
-            deploy.publish(*prepared)
+            deploy.publish(deploy.STAGING, *prepared)
         uploads = [args[args.index("cp") + 2:] for args in calls if "cp" in args]
         runtime = [u for u in uploads if delivery.IMMUTABLE in u]
         self.assertTrue(all(prepared[1] in u[0] for u in runtime))
@@ -265,7 +420,7 @@ class StagingRelease(unittest.TestCase):
             else:
                 self.assertNotIn("--content-encoding", obj)
         verify, = [i for i, args in enumerate(calls) if "--require-br" in args]
-        self.assertEqual(calls[verify][-2], f"https://{deploy.HOST}{prepared[1]}")
+        self.assertEqual(calls[verify][-2], f"https://{deploy.STAGING.hostname}{prepared[1]}")
         self.assertLess(verify, next(i for i, args in enumerate(calls) if deploy.MUTABLE in args))
         self.assertEqual(uploads[-1][0], "s3://staging-assets/index.html")
         self.assertIn(deploy.MUTABLE, uploads[-1])
@@ -277,6 +432,47 @@ class StagingRelease(unittest.TestCase):
                           "/ai", "/ai/", "/ai/index.html", "/route-metadata.json"})
         self.assertIn("invalidation-completed", calls[-1])
 
+    def test_production_uses_only_its_own_origin_and_promotes_homepage_last(self):
+        self.write("apps/rust/index.html", "Independently published")
+        prepared = self.prepare()
+        work, prefix, _, public = prepared
+        self.assertFalse((work / "public/blog").exists())
+        self.assertFalse((work / "public/apps/rust").exists())
+        self.assertNotIn("apps/rust/index.html", public)
+        calls, transport = self.publisher(alias="www.pax.dev", origin="production-assets.s3-website-us-west-2.amazonaws.com")
+        with transport, patch.dict(os.environ, {"PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID": ""}):
+            deploy.publish(deploy.PRODUCTION, *prepared)
+        for args in calls:
+            if args[0] == "aws":
+                self.assertEqual(args[args.index("--region") + 1], "us-west-2")
+                if "cloudfront" in args:
+                    self.assertIn("test-website", args)
+            self.assertNotIn("--delete", args)
+            self.assertNotIn("staging.pax.dev", " ".join(args))
+        verify, = [i for i, args in enumerate(calls) if "--require-br" in args]
+        self.assertEqual(calls[verify][-2], f"https://www.pax.dev{prefix}")
+        self.assertLess(verify, next(i for i, args in enumerate(calls) if deploy.MUTABLE in args))
+        destinations = [args[args.index("cp") + 2] for args in calls if "cp" in args]
+        self.assertTrue(all(key.startswith("s3://production-assets/") for key in destinations))
+        self.assertEqual(destinations[-2:], ["s3://production-assets/future/demo/index.html",
+                                            "s3://production-assets/index.html"])
+        invalidation = next(args for args in calls if "create-invalidation" in args)
+        self.assertIn("/", invalidation)
+        self.assertFalse(any(path.startswith(("/apps/", "/blog", "/_pax/", "/*")) for path in invalidation))
+        self.assertIn("invalidation-completed", calls[-1])
+
+    def test_production_rejects_staging_and_stops_on_verification_failure(self):
+        prepared = self.prepare()
+        for options, error in (({}, ValueError), (
+                {"alias": "www.pax.dev", "origin": "production-assets.s3-website-us-west-2.amazonaws.com",
+                 "fail_on": "--require-br"}, subprocess.CalledProcessError)):
+            calls, transport = self.publisher(**options)
+            with transport, self.assertRaises(error):
+                deploy.publish(deploy.PRODUCTION, *prepared)
+            self.assertFalse(any(deploy.MUTABLE in args or "create-invalidation" in args for args in calls))
+            if error is ValueError:
+                self.assertFalse(any("cp" in args for args in calls))
+
     def test_no_promotion_after_origin_mismatch_or_upload_failure(self):
         prepared = self.prepare()
         for options, error in (({"origin_path": "/www"}, ValueError),
@@ -285,7 +481,7 @@ class StagingRelease(unittest.TestCase):
                                ({"fail_on": "--require-br"}, subprocess.CalledProcessError)):
             calls, transport = self.publisher(**options)
             with transport, self.assertRaises(error):
-                deploy.publish(*prepared)
+                deploy.publish(deploy.STAGING, *prepared)
             self.assertFalse(any(deploy.MUTABLE in args or "create-invalidation" in args for args in calls))
 
     def test_blog_smoke_rejects_website_fallback_or_invalid_cartridge(self):
@@ -297,22 +493,29 @@ class StagingRelease(unittest.TestCase):
 
         with patch.object(deploy, "urlopen", return_value=response("text/html", b"Pax website")):
             with self.assertRaisesRegex(ValueError, "blog index"):
-                deploy.verify_staging_blog()
+                deploy.verify_blog(deploy.STAGING)
         with patch.object(deploy, "urlopen", side_effect=[
             response("text/html", b'<div data-pax-header-mount></div><script src="pax-header.js"></script>'),
             response("text/javascript", b""),
             response("application/wasm", b"<html>"),
         ]):
             with self.assertRaisesRegex(ValueError, "Wasm header cartridge"):
-                deploy.verify_staging_blog()
+                deploy.verify_blog(deploy.STAGING)
+
+    def test_abbreviation_cannot_bypass_launcher_preflight(self):
+        with patch.object(sys, "argv", ["deploy", "--pub"]), patch.object(sys, "stderr", io.StringIO()), \
+                patch.object(deploy, "prepare") as prepare, self.assertRaises(SystemExit) as error:
+            deploy.main(deploy.STAGING)
+        self.assertEqual(error.exception.code, 2)
+        prepare.assert_not_called()
 
     def test_blog_check_runs_after_publish_not_during_dry_run(self):
         calls = []
         for mode in ("--dry-run", "--publish"):
             with patch.object(sys, "argv", ["deploy", "--web-dir", str(self.web), mode]), \
                     patch.object(deploy, "publish", side_effect=lambda *_: calls.append("publish")), \
-                    patch.object(deploy, "verify_staging_blog", side_effect=lambda: calls.append("check")):
-                deploy.main()
+                    patch.object(deploy, "verify_blog", side_effect=lambda site: calls.append("check")):
+                deploy.main(deploy.STAGING)
             self.assertEqual(calls, ["publish", "check"] if mode == "--publish" else [])
 
 

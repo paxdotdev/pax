@@ -6,6 +6,7 @@ import os
 import re
 from pathlib import Path
 import subprocess
+from typing import NamedTuple
 
 
 ROOT = "/_pax/releases/v2/"
@@ -99,29 +100,40 @@ def runtime_objects(runtime):
         yield obj
 
 
-def website_target(environment, hostname, region):
+class Site(NamedTuple):
+    name: str
+    environment: str
+    hostname: str
+    region: str
+
+
+STAGING = Site("staging", "STAGING", "staging.pax.dev", "us-east-1")
+PRODUCTION = Site("production", "WEBSITE", "www.pax.dev", "us-west-2")
+
+
+def website_target(site):
     """Resolve the deployment identifiers only during an authorized upload."""
-    key = f"PAX_{environment}_CLOUDFRONT_DISTRIBUTION_ID"
+    key = f"PAX_{site.environment}_CLOUDFRONT_DISTRIBUTION_ID"
     distribution = os.environ.get(key, "").strip()
     if not distribution:
         raise ValueError(f"Set {key} before publishing")
-    bucket = os.environ.get(f"PAX_{environment}_S3_BUCKET", hostname)
+    bucket = os.environ.get(f"PAX_{site.environment}_S3_BUCKET", site.hostname)
     result = subprocess.run([
-        "aws", "--profile", "pax", "--region", region, "cloudfront", "get-distribution-config",
+        "aws", "--profile", "pax", "--region", site.region, "cloudfront", "get-distribution-config",
         "--id", distribution, "--output", "json",
     ], check=True, text=True, stdout=subprocess.PIPE)
     cfg = json.loads(result.stdout)["DistributionConfig"]
     origins = cfg["Origins"]["Items"]
-    if (hostname not in cfg["Aliases"]["Items"] or len(origins) != 1 or origins[0]["OriginPath"]
-            or origins[0]["DomainName"] != f"{bucket}.s3-website-{region}.amazonaws.com"):
-        raise ValueError(f"{hostname} alias or origin changed, refusing to publish")
+    if (site.hostname not in cfg["Aliases"]["Items"] or len(origins) != 1 or origins[0]["OriginPath"]
+            or origins[0]["DomainName"] != f"{bucket}.s3-website-{site.region}.amazonaws.com"):
+        raise ValueError(f"{site.hostname} alias or origin changed, refusing to publish")
     return bucket, distribution
 
 
-def publish_runtime(runtime, prefix, bucket, region, hostname):
+def publish_runtime(runtime, prefix, bucket, site):
     for obj in runtime_objects(runtime):
         name = obj["name"]
-        args = ["aws", "--profile", "pax", "--region", region, "s3", "cp", str(runtime / name),
+        args = ["aws", "--profile", "pax", "--region", site.region, "s3", "cp", str(runtime / name),
                 f"s3://{bucket}{prefix}{name}", "--acl", "public-read", "--cache-control", obj["cacheControl"],
                 "--no-follow-symlinks", "--only-show-errors"]
         if "contentType" in obj:
@@ -131,7 +143,7 @@ def publish_runtime(runtime, prefix, bucket, region, hostname):
         subprocess.run(args, check=True)
     # Verify the real cache and negotiation before any route can point here.
     subprocess.run([os.environ.get("PAX_CLI", "pax-cli"), "web", "verify", "--dir", str(runtime),
-                    "--base-url", f"https://{hostname}{prefix}", "--require-br"], check=True)
+                    "--base-url", f"https://{site.hostname}{prefix}", "--require-br"], check=True)
 
 
 def production(package, publish=False):
@@ -144,9 +156,8 @@ def production(package, publish=False):
     if runtime != package / prefix.strip("/"):
         raise ValueError("Runtime contents do not match the packaged release hash")
     if publish:
-        hostname = "www.pax.dev"
-        bucket, _ = website_target("WEBSITE", hostname, "us-west-2")
-        publish_runtime(runtime, prefix, bucket, "us-west-2", hostname)
+        bucket, _ = website_target(PRODUCTION)
+        publish_runtime(runtime, prefix, bucket, PRODUCTION)
     return {"prefix": prefix, "objects": list(runtime_objects(runtime))}
 
 

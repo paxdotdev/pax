@@ -46,58 +46,93 @@ generate Brotli and gzip variants of every Wasm module.
 
 ### Publish the website to staging
 
-After the release build above, run from the monorepo root with the repository's
-Node version active. Both website packagers use Node to check the compressed
-bytes against the originals. Set `PAX_CLI` to the built CLI for verification.
-For a live upload, set `PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID` from the
-private `pax-infra` staging configuration. `PAX_STAGING_S3_BUCKET` defaults
-to the public staging hostname. The publisher checks the alias and S3
-website origin before writing. A dry run needs neither setting. The PR
-preview workflow reads the same ID from a GitHub Actions secret and the
-optional bucket override from a repository variable.
+From the root of a Pax checkout or linked worktree with the repository's
+Node version active, build and publish to **staging.pax.dev** in one command.
 
 ```sh
-export PAX_CLI="$PWD/target/debug/pax-cli"
-./pax-website/deploy.staging.sh --dry-run  # offline: validate and print the runtime URL and routes
-./pax-website/deploy.staging.sh --publish  # requires the AWS CLI and the pax profile
+./pax-website/deploy.staging.sh --publish
 ```
 
-Both commands use the existing `pax-website/.pax/build/release/web/` directory;
-neither rebuilds the site. To promote a release built in another checkout, pass
-`--web-dir /path/to/release/web`. The target is the **root** of
-the staging website bucket. The command excludes the blog, including any
-local draft preview under `blog/`.
+### Publish the website to production
 
-Every generated Pax route links its stylesheet, script and cartridge to the same
-`/_pax/releases/v2/<content-hash>/` directory. Keep the stylesheet link after the
-inline loader and reader article, just before the interface script. The logo
-and bar can then paint while the stylesheet downloads, and the live app
-starts with the versioned styles. The publisher uploads that runtime
-first, including `pax-modules.json`, all Wasm modules, their compressed
-variants and JS imports.
-It runs `pax-cli web verify --require-br` against that HTTPS prefix before
-uploading site content and revalidatable route HTML (homepage
-last), and waits for CloudFront to invalidate the mutable paths and index aliases.
-After invalidation it checks the existing staging blog index, header script and
-Wasm over HTTPS. This check does not upload blog files or run during a dry run.
-To smoke-test an upgrade, reload an existing staging tab normally and check
-that the hero actually paints; a fresh tab or hero text in the DOM alone can
-miss a stale stylesheet.
+To build the current checkout and publish directly to **www.pax.dev**, run
+the production launcher from the same location.
+
+```sh
+./pax-website/deploy.prod.sh --publish
+```
+
+Production runs its own release build using the worktree's Cargo cache.
+It never reads staging state or checks for a staging deployment.
+
+### How both launchers work
+
+With no arguments or `--dry-run`, either launcher validates the existing
+`pax-website/.pax/build/release/web/` offline. To select an existing build
+explicitly, use `--web-dir`. With `--publish`, this option skips the website
+build and deploys the selected files.
+
+```sh
+./pax-website/deploy.prod.sh --dry-run
+./pax-website/deploy.staging.sh --publish --web-dir /path/to/release/web
+```
+
+A normal `--publish` builds the checkout's `pax-cli`, checks for Brotli
+verification support and uses that CLI to build a Web release with
+`--precompress`. A failed build stops the deployment. The launcher honors
+`PAX_WASM_BINDGEN` or looks for the website's resolved version on `PATH` and
+in versioned wasm-pack installation directories. Node checks the compressed
+files against the originals before any upload.
+
+Keep the private `pax-infra` checkout beside the **main** Pax checkout.
+All linked worktrees share that location. Initialize Terraform and make the
+selected site's state available to `pax-infra/with-site`. Configure the AWS
+CLI's `pax` profile. Set `PAX_INFRA_DIR` for another infrastructure checkout
+or `PAX_CLI` for a compatible CLI to use for both building and verification.
+
+Setting the selected distribution ID bypasses infrastructure discovery.
+Each bucket defaults to its site's hostname. The publisher checks that the
+distribution serves the expected hostname from the selected S3 website
+origin before writing.
+
+| Launcher | Private helper argument | Distribution ID | Optional bucket |
+| --- | --- | --- | --- |
+| `deploy.staging.sh` | `staging` | `PAX_STAGING_CLOUDFRONT_DISTRIBUTION_ID` | `PAX_STAGING_S3_BUCKET` |
+| `deploy.prod.sh` | `production` | `PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID` | `PAX_WEBSITE_S3_BUCKET` |
+
+Each Pax route links its stylesheet, script and cartridge to the same
+`/_pax/releases/v2/<content-hash>/` directory. The publisher uploads this
+runtime first, including `pax-modules.json`, the Wasm modules, their
+compressed variants and JS imports. It runs `pax-cli web verify --require-br`
+against that HTTPS prefix before uploading public assets and route HTML.
+A failed verification leaves the existing pages in place.
+
+The homepage goes last. The publisher waits for CloudFront to invalidate
+mutable paths and directory aliases, then checks the selected site's
+existing blog index, header script and Wasm over HTTPS. A blog check failure
+occurs after the website is live. Neither launcher deletes old releases or
+uploads the independently published `blog/` and `apps/rust/` trees.
+
+Keep the stylesheet link after the inline loader and reader article, just
+before the interface script. This lets the logo and bar paint while the
+stylesheet downloads. To test an upgrade, reload an existing tab normally
+and check that the hero paints. A fresh tab or hero text in the DOM alone
+can miss a stale stylesheet.
 
 ### Production package and Wasm delivery
 
-To prepare production website files **without deploying**, build the release
-above and run the following with a new output directory:
+To inspect an existing release **without deploying**, choose a new output
+directory and run these commands. Pass `--web-dir /path/to/release/web` to
+`prepare_production.py` to select output from a different directory.
 
 ```sh
 python3 pax-website/tools/prepare_production.py /path/to/new-website-package
 python3 pax-website/tools/publish_runtime.py /path/to/new-website-package
 ```
 
-The second command prints the upload plan offline. The release hash covers
-the original files, their variants and all runtime import paths. Missing,
-stale or corrupt variants fail packaging. Build a fresh directory for each
-release and leave older URLs intact.
+The second command prints the runtime upload plan offline. The release hash
+covers the runtime files, their variants and import paths. It excludes HTML
+and public assets. Missing, stale or corrupt variants fail packaging.
 
 With Playwright and Chrome available, check the packaged exports, both edge
 events, the five HTTP requests per module and the early paint on the homepage
@@ -120,11 +155,10 @@ the Router opens the latest destination.
 node --test pax-website/tests/route-loader-smoke.cjs
 ```
 
-Before publishing a split build, check the Wasm behavior on both staging
-and production. Its function must recognize page modules such as
-`split_pax_0.wasm` and shared files such as `chunk_11.wasm`. An older
-function that matches only the bootstrap and application will serve those
-files without compression.
+For split builds, the target's CloudFront function must recognize page
+modules such as `split_pax_0.wasm` and shared files such as `chunk_11.wasm`.
+An older function that matches only the bootstrap and application will
+serve those files without compression.
 
 Manage CloudFront in the private `pax-infra` repository. Each environment
 pins its own copy of [wasm.js](infra/wasm.js). Changing this file alone
@@ -144,17 +178,11 @@ The publisher sets `Content-Encoding` only on encoded objects. The response
 function adds `Vary: Accept-Encoding` for downstream caches. The browser
 always requests the original `.wasm` URL.
 
-For an authorized production runtime upload, set
-`PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID` from the private production
-configuration and add `--publish` to `publish_runtime.py`.
-`PAX_WEBSITE_S3_BUCKET` defaults to the public website hostname.
-The publisher checks the alias and origin, writes only the hashed runtime
-under `/_pax/releases/v2/` with the `pax` profile and verifies
-the versioned HTTPS URLs using the same check as staging. Stop on failure
-and keep the existing HTML in place. The separate site promotion must
-exclude `_pax/*` and `blog/*` from root copies, preserve old releases,
-and promote the matching entry documents last. A recursive copy over the
-runtime can lose the encoding metadata.
+For a runtime-only production upload, `publish_runtime.py --publish` uses
+`PAX_WEBSITE_CLOUDFRONT_DISTRIBUTION_ID` and the optional
+`PAX_WEBSITE_S3_BUCKET`. It uploads and verifies only the immutable runtime.
+Use `deploy.prod.sh --publish` for the complete website. Avoid a recursive
+copy of the full package, which can overwrite Wasm encoding metadata.
 
 ### Website and blog analytics
 
