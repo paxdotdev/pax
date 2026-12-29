@@ -15,7 +15,7 @@
 if @gpu {
     <Frame width=100% height=100% corner_radius=11 _raycastable=false>
         <LiquidGlass width=100% height=100%
-            variant=LiquidGlassVariant::Clear tint={SiteTheme::charcoal_glass(true)}>
+            variant=LiquidGlassVariant::Clear tint={SiteTheme::panel_glass(self.light_mode, true)}>
             <Group width=100% height=100% corner_radius=11 _raycastable=false/>
         </LiquidGlass>
     </Frame>

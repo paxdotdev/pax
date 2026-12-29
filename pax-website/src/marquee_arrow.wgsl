@@ -31,7 +31,15 @@ fn spill(delta: vec2<f32>, strength: f32) -> f32 {
     return k * k * k * strength;
 }
 
-fn bulb(q: vec2<f32>, r: f32, hot: f32, aa: f32) -> vec3<f32> {
+fn film(color: vec3<f32>, opacity: f32) -> vec4<f32> {
+    return vec4<f32>(color * opacity, opacity);
+}
+
+fn over(front: vec4<f32>, back: vec4<f32>) -> vec4<f32> {
+    return front + back * (1. - front.a);
+}
+
+fn bulb(q: vec2<f32>, r: f32, hot: f32, aa: f32) -> vec4<f32> {
     let brass = vec3<f32>(1., 0.71, 0.42);
     let amber = vec3<f32>(1., 0.39, 0.055);
     let key = dot(q, vec2<f32>(-0.52, -0.85));
@@ -55,13 +63,33 @@ fn bulb(q: vec2<f32>, r: f32, hot: f32, aa: f32) -> vec3<f32> {
     let loop_y = 0.12 - 0.23 * (1. - abs(abs(q.x) * 8. - 1.));
     let wire = max(abs(q.y - loop_y) * 0.5, abs(q.x) - 0.25);
     let filament = 1. - smoothstep(0.026, 0.057 + aa, min(stem, wire));
-    let cold = mix(room, brass * 0.52, filament);
     let center = 1. - smoothstep(0.14, 0.91, r);
+    let rim = smoothstep(0.80 - aa, 0.80 + aa, r);
+    if parameters.daylight > 0.5 {
+        // Leave the paper visible through the globe. A fine nickel seat,
+        // tungsten loop and opposing reflections describe the unlit lamp.
+        var cold = vec4<f32>(0.);
+        if parameters.overlay < 0.5 {
+            let tint = film(vec3<f32>(0.42, 0.52, 0.58), 0.065 + 0.24 * edge - 0.05 * key);
+            let tungsten = film(vec3<f32>(0.40, 0.29, 0.19), 0.73 * filament);
+            let shine = saturate(0.84 * arch + glint + 0.61 * bounce);
+            let globe = over(film(vec3<f32>(1.), shine), over(tungsten, tint));
+            let seat = film(mix(vec3<f32>(0.38, 0.34, 0.30), vec3<f32>(1., 0.96, 0.86),
+                lip * (0.68 + 0.31 * key)), 0.48 + 0.2 * lip);
+            cold = mix(globe, seat, rim);
+        }
+        let core = vec3<f32>(1., 0.54, 0.04) + vec3<f32>(0.6, 0.59, 0.86) * center
+            + vec3<f32>(0.33 * filament) + reflection;
+        let lit = mix(core, amber * (0.71 + 0.29 * lip) + brass * (metal * lip), rim);
+        return mix(cold, vec4<f32>(saturate(lit), 1.), hot);
+    }
+
+    let cold = mix(room, brass * 0.52, filament);
     let light = vec3<f32>(1.32, 0.56, 0.05) * hot
         + vec3<f32>(0.6, 0.48, 0.75) * center * hot * hot
         + vec3<f32>(hot * (0.30 * filament + 0.11 * center));
     let glass = cold * (1. - hot) + light + reflection;
-    return mix(glass, socket_ring, smoothstep(0.80 - aa, 0.80 + aa, r));
+    return vec4<f32>(saturate(mix(glass, socket_ring, rim)), 1.);
 }
 
 fn effect(p: vec2<f32>) -> vec4<f32> {
@@ -88,9 +116,16 @@ fn effect(p: vec2<f32>) -> vec4<f32> {
     let q = select(delta, delta.yx, vertical) / 0.445;
     let r = length(q);
     let aa = 0.6 * input0_pixel_size().x / (pitch * 0.445);
-    let shade = 0.4 * (1. - smoothstep(0.84, 1.18, length(q - vec2<f32>(0., 0.08))));
-    let base = halo + vec4<f32>(0., 0., 0., shade * (1. - halo.a));
+    // At rest the blind already carries the transparent glass. Only add
+    // the chase above it, so the cold sockets don't darken twice.
+    let chase_only = parameters.daylight > 0.5 && parameters.overlay > 0.5;
+    if chase_only && hot == 0. { return halo; }
+    let shadow = select(0.4, 0.16, parameters.daylight > 0.5);
+    let contact = length(q - vec2<f32>(0., 0.08));
+    let shade = shadow * (1. - smoothstep(0.84, 1.18, contact))
+        * select(1., smoothstep(0.68, 0.95, contact), parameters.daylight > 0.5);
+    let base = over(halo, vec4<f32>(0., 0., 0., select(shade, 0., chase_only)));
     if r > 1. + aa { return base; }
     let face = bulb(q, r, hot, aa);
-    return mix(vec4<f32>(saturate(face), 1.), base, smoothstep(1. - aa, 1. + aa, r));
+    return over(face * (1. - smoothstep(1. - aa, 1. + aa, r)), base);
 }

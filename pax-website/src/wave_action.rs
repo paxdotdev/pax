@@ -1,7 +1,7 @@
 use crate::SiteTheme;
 use pax_kit::*;
 
-/// A link or native button with a solid white or dark glass face.
+/// A link or native button with a solid white or theme-tinted glass face.
 /// The native button's click bubbles to the caller.
 #[pax]
 #[file("wave_action.pax")]
@@ -9,7 +9,8 @@ pub struct WaveAction {
     pub url: Property<String>,
     pub button_label: Property<String>,
     pub button_style: Property<TextStyle>,
-    pub dark_face: Property<bool>,
+    pub light_mode: Property<bool>,
+    pub glass_face: Property<bool>,
     // While drawing a new button there is no interactive target yet.
     pub face_only: Property<bool>,
     pub face_inset: Property<f64>,

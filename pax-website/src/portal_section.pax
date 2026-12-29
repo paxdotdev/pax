@@ -89,7 +89,7 @@
                     }
                     // Mount the face only when the button starts drawing.
                     if self.body_ready {
-                        <WaveAction width=100% height=100% face_radius={25.3 * self.button_draw} dark_face=false face_only={!self.button_ready}
+                        <WaveAction width=100% height=100% face_radius={25.3 * self.button_draw} face_only={!self.button_ready}
                             button_label="GET NOTIFIED" button_style={
                                 font: Font::Web("Manrope", "/assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
                                 font_size: 14.95px

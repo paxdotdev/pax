@@ -55,7 +55,7 @@
                 FontStyle::Normal,
                 FontWeight::SemiBold)
             font_size: 12px
-            fill: {SiteTheme::muted(self.light_mode)}
+            fill: {SiteTheme::secondary_ink(self.light_mode, @gpu && self.light_mode)}
             align_vertical: TextAlignVertical::Center
             align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left
@@ -83,7 +83,7 @@
                 FontStyle::Normal,
                 FontWeight::Normal)
             font_size: 16.8px
-            fill: {SiteTheme::muted(self.light_mode)}
+            fill: {SiteTheme::secondary_ink(self.light_mode, @gpu && self.light_mode)}
             align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left
             align_multiline: TextAlignHorizontal::Left

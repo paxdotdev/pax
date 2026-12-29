@@ -45,7 +45,7 @@
             // Both the portal and the example draw the bubble on the canvas.
             <Frame width=100% height=100% corner_radius=15 _raycastable=false>
                 <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
-                    tint={self.light_mode ? Some(rgba(219,218,215,138)) : Some(rgba(40,40,41,166))}>
+                    tint={self.light_mode ? Some(rgba(252,249,242,212)) : Some(rgba(40,40,41,166))}>
                     <Group width=100% height=100% corner_radius=15 _raycastable=false/>
                 </LiquidGlass>
             </Frame>

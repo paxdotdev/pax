@@ -18,11 +18,11 @@
     <Group y=50% width=100% height={100% - (self.face_inset)px} _raycastable=false>
         if !SiteTheme::action_effects(@gpu) {
             <Rectangle width=100% height=100% corner_radius={self.face_radius} stroke={self.face_strokes}
-                fill={SiteTheme::cta_fill(self.fallback_fill ?? SiteTheme::action_face(self.dark_face))}/>
+                fill={SiteTheme::cta_fill(self.fallback_fill ?? SiteTheme::action_face(self.glass_face))}/>
         } else {
-            if self.dark_face {
+            if self.glass_face {
                 <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
-                    tint={SiteTheme::dark_action_tint(self.strength)}>
+                    tint={SiteTheme::action_tint(self.light_mode, self.strength)}>
                     <Group width=100% height=100% corner_radius={self.face_radius} _raycastable=false/>
                 </LiquidGlass>
             } else {

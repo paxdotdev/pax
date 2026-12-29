@@ -3,6 +3,39 @@ const assert = require('node:assert/strict');
 const {test} = require('node:test');
 const {chromium} = require('playwright');
 
+// Enter with motion already enabled. Replaying after reduced motion has
+// mounted the whole section misses the initial empty-group measurement.
+test('the two-line Portal draft stays centered during the first visit', async () => {
+    const browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-webgpu']});
+    try {
+        const page = await browser.newPage({
+            viewport: {width: 390, height: 844}, hasTouch: true, reducedMotion: 'no-preference',
+        });
+        await page.goto(new URL('/?pax_renderer=gpu', process.env.PAX_SITE_URL).href, {waitUntil: 'domcontentloaded'});
+        await page.waitForFunction(() => document.querySelector('.pax-loading-overlay')?.hidden
+            || document.querySelector('[data-pax-loading="active"]'), null, {timeout: 90000});
+        const title = page.locator('.native-leaf').filter({hasText: /^Coming soon: Pax Portal$/}).first();
+        for (let i = 0; i < 26; i++) {
+            const box = await title.count() ? await title.boundingBox() : null;
+            if (box && box.y > 80 && box.y < 650) break;
+            await page.evaluate(dy => scrollBy(0, dy), box ? box.y - 220 : 610);
+            await page.waitForTimeout(140);
+        }
+        // A collapsed selection places the left edge of the growing title
+        // at the viewport center, directly under the pile of handles.
+        const center = await page.waitForFunction(() => {
+            for (const node of document.querySelectorAll('.native-leaf')) {
+                if (!/^Coming soon:/.test(node.textContent) || node.textContent === 'Coming soon: Pax Portal') continue;
+                const box = node.getBoundingClientRect();
+                if (box.width > 180 && box.height > 80 && node.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) {
+                    return box.x + box.width / 2;
+                }
+            }
+        }, null, {timeout: 6500});
+        assert.ok(Math.abs(await center.jsonValue() - 195) < 2, 'selection must grow equally on both sides');
+    } finally { await browser.close(); }
+});
+
 test('Portal prompts leave a stable, tappable button and respect reduced motion', async () => {
     const browser = await chromium.launch({channel: 'chrome', args: ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader']});
     try {

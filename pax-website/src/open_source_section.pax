@@ -11,7 +11,7 @@ if self.animated {
 <Mask width=100% height=100%>
     <LetterCard id=letter_card x=50% y={self.animated ? (self.sheet.card_y)px : 50%} anchor_y=50%
         width={(self.panel_width * 0.91)px} height={(self.panel_height)px}
-        light_mode={@gpu ? false : self.light_mode} content_height=bind:self.panel_height/>
+        light_mode={self.light_mode} content_height=bind:self.panel_height/>
     if self.animated {
         <Path width=100% height=100% fill=BLACK elements={self.sheet.opening}/>
     } else {

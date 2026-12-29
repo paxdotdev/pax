@@ -1,7 +1,7 @@
 use crate::{SiteTheme, WaveAction};
 use pax_kit::*;
 
-/// Hero and footer links swap the solid white and dark glass faces with the panel theme.
+/// Hero and footer links swap the solid white and tinted glass faces with the panel theme.
 #[pax]
 #[file("glass_action.pax")]
 pub struct GlassAction {

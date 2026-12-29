@@ -63,7 +63,7 @@ impl RuntimeSection {
             .replace_with(LocalProperty::computed_with_cutoff(
                 move || {
                     let heading = measured.get().map_or(0., |(_, h)| h);
-                    // The compact stage starts inside the padded card.
+                    // Match the stack's top padding and leave 18px below the heading.
                     20. + heading + 18.
                 },
                 &deps,

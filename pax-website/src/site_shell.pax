@@ -24,13 +24,13 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
                     scroll_width=100% scroll_height=100%>
                     <Frame y={@web && @gpu ? 0px : ((self.nav_reveal - 1) * self.island_height)px} width=100% height=100% corner_radius=26>
                         <SiteHeader glass_backing={@web && @gpu} updates_open=bind:self.updates_open menu_open=bind:self.menu_open
-                            light_mode={@web && @gpu ? false : self.light_mode} width=100% height=100% show_logo={!self.has_hero}
+                            light_mode={self.light_mode} width=100% height=100% show_logo={!self.has_hero}
                             controls_visible={!self.hide_nav && self.nav_reveal > 0.001}
                             prepare_links={self.has_hero && !self.hide_nav} font_url="/assets/fonts/Manrope.ttf">
                             if self.has_hero {
                                 <Group x={50% - ((1 - self.nav_logo_entry) * 110)px} y=50% anchor=50% width=100% height=100%
                                     scale={(135 - 35 * self.nav_logo_entry)%} rotate={(16 * (1 - self.nav_logo_entry))deg}>
-                                    <SiteLogo id=nav_portal_logo light_mode={@web && @gpu ? false : self.light_mode} width=100% height=100% progress=1
+                                    <SiteLogo id=nav_portal_logo light_mode={self.light_mode} width=100% height=100% progress=1
                                         radiance_enabled=true light_x={self.nav_light_x} light_y={self.nav_light_y} brightness=1.7
                                         _raycastable=false/>
                                 </Group>
@@ -43,7 +43,7 @@ if self.has_hero && !self.hide_nav && self.nav_logo_entry > 0.0 && @gpu {
                 if @web && @gpu {
                     <Scroller width=100% height=100% scroll_width=100% scroll_height=100% _raycastable=false>
                         <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
-                            tint={SiteTheme::nav_glass()}>
+                            tint={SiteTheme::nav_glass(self.light_mode)}>
                             <Group width=100% height=100% corner_radius=26 _raycastable=false/>
                         </LiquidGlass>
                     </Scroller>

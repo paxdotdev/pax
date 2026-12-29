@@ -96,7 +96,7 @@ pax-cli run"}</Text>
         if @gpu {
             <Frame width=100% height=100% layout_role=LayoutRole::Breakout corner_radius=12 _raycastable=false>
                 <LiquidGlass width=100% height=100% variant=LiquidGlassVariant::Clear
-                    tint={self.light_mode ? Some(rgba(218,216,210,146)) : SiteTheme::charcoal_glass(true)}>
+                    tint={self.light_mode ? Some(rgba(192,191,187,220)) : SiteTheme::panel_glass(false, true)}>
                     <Group width=100% height=100% corner_radius=12 _raycastable=false/>
                 </LiquidGlass>
             </Frame>

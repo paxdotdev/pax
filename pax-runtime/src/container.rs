@@ -503,7 +503,10 @@ fn install_content_measurement_effect<F>(
 ) where
     F: Fn(&Rc<ExpandedNode>, &NodeContext) + Clone + 'static,
 {
-    let mut rebind_deps = vec![ctx.received_children.untyped()];
+    // Each NodeContext owns a distinct computed membership list. Keep the
+    // subscribed one alive even when the initial context was temporary.
+    let received_children = ctx.received_children.clone();
+    let mut rebind_deps = vec![received_children.untyped()];
     if let Some(policy) = &measure_intrinsic {
         rebind_deps.push(policy.untyped());
     }
@@ -535,6 +538,9 @@ fn install_content_measurement_effect<F>(
                 let Some(node) = weak_node.upgrade() else {
                     return;
                 };
+                // Refresh the cutoff on this subscription before rebuilding
+                // the hull listeners, including after a sliced mount.
+                received_children.read(|_| ());
                 rebind_content_measurement_effect(
                     &node,
                     &runtime_context,
@@ -545,9 +551,6 @@ fn install_content_measurement_effect<F>(
                     effect.clone(),
                 );
             },
-            // Rebinding reads the received-child list itself. Depending on its
-            // unit-valued notifier without reading that notifier leaves it
-            // dirty, which can suppress invalidation on subsequent changes.
             &rebind_deps,
             &rebind_name,
         ));
@@ -1033,6 +1036,49 @@ mod tests {
         assert_eq!(hull.get().x_range(), None);
         new_x.set(px(0));
         assert_eq!(hull.get().x_range(), Some((0.0, 21.0)));
+    }
+
+    #[test]
+    fn autosize_tracks_children_attached_after_the_first_measurement() {
+        let parent = TestDirectNode::instantiate(direct_node_args(Vec::new()));
+        let root_component =
+            ComponentInstance::instantiate(component_args(Some(vec![parent]), None));
+        let context = Rc::new(crate::test_support::runtime_context(test_globals()));
+        let root = ExpandedNode::initialize_root(root_component, &context);
+        root.recurse_update(&context);
+        let parent = root.children.get()[0].clone();
+        super::bind_primitive_content_autosize(
+            &parent,
+            &context,
+            "test autosize",
+            LocalProperty::new(true),
+            LocalProperty::default(),
+            LocalProperty::default(),
+        );
+        context.drain_node_effects();
+        assert_eq!(parent.measured_size.get(), Some((0.0, 0.0)));
+
+        // Sliced expansion may attach children after an empty measurement.
+        // Replacing the child keeps the count constant but changes the hull source.
+        for width in [27.0, 80.0] {
+            let child: Rc<dyn InstanceNode> =
+                TestDirectNode::instantiate(direct_node_args(Vec::new()));
+            let children = parent.generate_children(
+                [(child, Rc::clone(&parent.stack))],
+                &context,
+                &parent.parent_frame,
+                true,
+            );
+            let child = children[0].clone();
+            parent.children.set(children);
+            child.set_measured_size(width, 46.0);
+            context.drain_node_effects();
+            assert_eq!(parent.measured_size.get(), Some((width, 46.0)));
+
+            child.set_measured_size(width + 10.0, 46.0);
+            context.drain_node_effects();
+            assert_eq!(parent.measured_size.get(), Some((width + 10.0, 46.0)));
+        }
     }
 
     #[test]

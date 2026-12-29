@@ -1,5 +1,5 @@
 <Group width=100% height=100%>
-    <ImportSettings><SiteTheme light_mode={@gpu ? false : self.light_mode} on_glass={@gpu}/></ImportSettings>
+    <ImportSettings><SiteTheme light_mode={self.light_mode} on_glass={@gpu && !self.compact}/></ImportSettings>
     <Group width=100% autosize=true autosize_x=false autosize_y=true y={self.compact ? 80px : 50%}>
         <Stacker id=runtime_content autosize=true gutter={self.compact ? (self.stage_height + 42)px : 24px}
             x={self.compact ? 24px : 6%} anchor_x=0% width={self.compact ? 100% - 48px : 33%}
@@ -15,8 +15,6 @@
                 <Text class={self.compact || @viewport.width >= 1080 ? "editorial_lead" : "editorial_body"} width=100%>Pax renders on the GPU by default, with fallbacks and customizable presentation logic for CPU rendering targets.</Text>
             </Stacker>
         </Stacker>
-        // On desktop the card sits over the taper. On phones the rail passes
-        // in front of the card through the gap between the heading and body.
         ///@reader.ignore
         if !self.compact {
             // A stationary pane lets Web composite the glass over the native fade.
@@ -30,11 +28,6 @@
             x=100% y={self.compact ? (self.stage_top)px : 50%} anchor_y={self.compact ? 0% : 50%}
             width={self.compact ? 100% : 75%} height={(self.stage_height)px}
             layout_role=LayoutRole::Breakout suspended={self.compact && self.cube_showing}/>
-        ///@reader.ignore
-        if self.compact {
-            <CharcoalPanel light_mode={self.light_mode} x=8px width={100% - 16px} height=100%
-                layout_role=LayoutRole::Breakout _raycastable=false/>
-        }
     </Group>
     <Rectangle x=50% y={100% - 1px} width={self.compact ? 100% - 48px : 88%} height=1px
         fill={paint: {SiteTheme::rule(self.light_mode)}, material: {Material::unlit()}}/>
@@ -46,7 +39,7 @@
         style: TextStyle {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
             font_size: {(@viewport.width * 0.044)px}
-            fill: {SiteTheme::paper(@gpu ? false : self.light_mode)}
+            fill: {SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top
             align_horizontal: TextAlignHorizontal::Left
         }

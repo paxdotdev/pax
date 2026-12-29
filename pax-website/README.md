@@ -327,7 +327,7 @@ the cloth and the buttons.
 A neutral strip light follows the logo's reveal and idle sweep across the hero.
 The 900px strip sits 340px above the stage with a 2300px falloff radius so
 several cloth folds catch it at once. The View Source tab is solid white
-in dark mode and dark glass in light mode.
+in dark mode and pale glass in light mode.
 The `.hero_sweep` settings bind the same artwork-space position and brightness
 to both components. The curtain maps that position onto its own width and height,
 while the logo uses it directly for its `Radiance` projection. The GPU cloth pass
@@ -402,15 +402,16 @@ on departure and drives the toolkit reveal.
 including reflow when the source drawer opens. The device ring turns on
 its own clock and never changes the measured chapter height.
 
-On GPU the hero swaps solid white and blue-black Liquid Glass buttons
-with the theme. Get Started in the dark navigation island, Read the guide
-on the setup panel and GET NOTIFIED stay white. An opaque gradient keeps
-the white face bright over moving artwork and shades the lower edge.
-Hovering or holding a touch darkens the white face and brightens the dark
-tint. The labels and GitHub icon pass pointer hits to the link in `WaveAction`.
+On GPU the hero and setup panel pair a solid white button with a glass
+button. Dark mode puts blue-black glass under GitHub. Light mode puts
+pale glass under the primary action and the navigation’s Get Started
+button, with dark labels and icons. GET NOTIFIED stays solid white.
+The solid face uses an opaque gradient with a shaded lower edge.
+Hovering or holding a touch darkens light faces and brightens dark ones.
+The labels and GitHub icon pass pointer hits to the link in `WaveAction`.
 CPU rendering and the embedded blog header keep the painted fallback.
 
-View Source uses the same white fill or dark `source_tab_glass_tint`.
+View Source uses the same white fill or pale `source_tab_glass_tint`.
 The pointed edge folds into a notch when the viewer opens. The native
 button owns the label, keyboard focus and activation.
 
@@ -424,8 +425,10 @@ light while the pointer light can still move.
 The GitHub icon's official source is
 recorded alongside the asset in `assets/branding/`.
 On the Web GPU path the navigation island, language and device cards,
-love letter and Get Started panel all use clear glass. The navigation island
-uses half the charcoal tint of the cards so more of the page shows through.
+love letter and Get Started panel all use clear glass. Light mode pairs
+a warm ivory tint with dark text, including the prompt and code snippets.
+In dark mode the navigation island uses half the charcoal tint of the cards
+so more of the page shows through.
 The cards compensate for the shader’s reserved share of transmitted light.
 The glass sits in an island-sized, non-scrolling pane above the page. The
 foreground pane keeps the logo and links out of the browser’s backdrop filter.
@@ -792,18 +795,18 @@ that separate snapshot with `python3 scripts/sync-docs-examples.py`.
 
 On desktop the [device carousel](src/device_carousel.pax) fills the right
 75% of the section. The text occupies a third of the width starting at the
-page gutter. Its [charcoal panel](src/charcoal_panel.pax) extends 2% of the
+page gutter. Its [glass panel](src/charcoal_panel.pax) extends 2% of the
 section width past the text on each side. The left and right fades cover 30% and 8.5% of the stage,
 respectively, in front of the full sweep of the laptop decks. The fades
 and step buttons stay fixed to the stage as the devices scroll. The fades
 use `LayoutRole::Breakout` to keep the gallery at the same scroll position
 when the carousel mounts and unmounts.
 
-On mobile the full-width stage sits between the heading and paragraphs,
-in front of a single inset card with no gradient bands. While the pink
-Demo button's example is open, the mobile
-stage keeps tracking proximity but releases its devices and video players
-even if they were already entering or leaving.
+On mobile the heading and paragraphs sit directly on the page background,
+with the full-width device stage between them. The text follows the page
+theme. While the pink Demo button's example is open, the mobile stage keeps
+tracking proximity but releases its devices and video players even if they
+were already entering or leaving.
 
 The devices descend in a randomly staggered order over 960 ms and rise
 out over 580 ms. Reversing partway retraces their motion. On mobile the
@@ -1544,7 +1547,10 @@ form a row on desktop and stack in portrait, with the arrow pointing down.
 With reduced motion or CPU rendering the card precedes the already-open
 demo and the arrow and button are omitted.
 
-The marquee draws all the glass bulbs and their glow in one shader pass.
+The marquee draws all the bulbs in a single shader pass per layer.
+In light mode the blind carries clear glass, fine metal rims and unlit
+filaments. The live layer adds the traveling glow. In dark mode the bulbs
+use smoked glass.
 The [chase](src/marquee_arrow.rs) lights the nine outline columns, one every 160 ms, holds
 the completed arrow for 840 ms, then lets the filaments cool together
 and rests dark for 640 ms. It stops ticking offscreen. At activation,
@@ -1754,7 +1760,7 @@ adapted from [Origami-Fun’s first seven folds](https://www.911memorial.org/sit
 retained vector node per side of the masked card. The swimming fish reuses
 the rear node, keeping its creases and color without a binding per face.
 The heading and body use selectable Manrope text over
-the same charcoal glass as the Get started panel.
+the same tinted glass as the Get started panel.
 
 Reduced motion, CPU rendering, smaller viewports and native targets show
 the complete card immediately. In every layout the acrostic stays

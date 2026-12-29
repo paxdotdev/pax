@@ -10,11 +10,11 @@
                 weight: 600
             }
             font_size: {self.open ? 23px : 13px}
-            fill: {self.chrome_light_mode ? WHITE : BLACK}
+            fill: {@gpu && self._glass_label != None ? (self._glass_label ?? BLACK) : (self.chrome_light_mode ? WHITE : BLACK)}
             align_vertical: TextAlignVertical::Center
             align_horizontal: TextAlignHorizontal::Center
         }>{self.open ? "×" : "VIEW SOURCE"}</Button>
-    if @gpu && self._glass_supported && self.source_tab_glass_tint != None {
+    if @gpu && self._glass_label != None {
         // Keep the lens on the preview canvas. An isolated tab Scroller
         // would leave the shader with no artwork behind the clip.
         <Mask width=100% height=100% _raycastable=false>

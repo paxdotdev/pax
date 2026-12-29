@@ -5,10 +5,11 @@ use pax_kit::*;
 const DARK_INK: &str = "11110F";
 const LIGHT_INK: &str = "FCF9F2";
 
-const CHARCOAL_ALPHA: i32 = 194;
+const PANEL_ALPHA: i32 = 194;
 
-fn charcoal_tint(alpha: i32) -> Option<Color> {
-    Some(Color::rgba(37.into(), 37.into(), 37.into(), alpha.into()))
+fn glass_tint(light: bool, alpha: i32) -> Option<Color> {
+    let [r, g, b] = if light { [252, 249, 242] } else { [37, 37, 37] };
+    Some(Color::rgba(r.into(), g.into(), b.into(), alpha.into()))
 }
 
 #[pax]
@@ -94,42 +95,52 @@ impl SiteTheme {
         }
     }
 
-    pub fn source_tab_face(dark_face: bool, gpu: bool) -> Option<Fill> {
-        if !Self::action_effects(gpu) {
-            return Some(Self::action_face(dark_face));
+    pub fn action_label(primary: bool, light: bool, gpu: bool) -> Color {
+        // The light theme's primary button still uses a black fallback without glass.
+        if !primary || (light && Self::action_effects(gpu)) {
+            Self::paper(light)
+        } else {
+            Self::ink(light)
         }
-        (!dark_face).then(|| Self::white_action(0.0))
     }
 
-    pub fn source_tab_tint(dark_face: bool) -> Option<Color> {
-        dark_face.then(|| Self::dark_action_tint(0.0))
+    pub fn source_tab_face(light: bool, gpu: bool) -> Option<Fill> {
+        if !Self::action_effects(gpu) {
+            return Some(Self::action_face(light));
+        }
+        (!light).then(|| Self::white_action(0.0))
     }
 
-    pub fn charcoal_glass(shader: bool) -> Option<Color> {
+    pub fn source_tab_tint(light: bool) -> Option<Color> {
+        light.then(|| Self::action_tint(true, 0.0))
+    }
+
+    pub fn panel_glass(light: bool, shader: bool) -> Option<Color> {
         // The shader reserves 20% of the face for transmitted light.
-        charcoal_tint(if shader { 242 } else { CHARCOAL_ALPHA })
+        glass_tint(light, if shader { 242 } else { PANEL_ALPHA })
     }
 
-    pub fn nav_glass() -> Option<Color> {
-        charcoal_tint(CHARCOAL_ALPHA / 2)
+    pub fn nav_glass(light: bool) -> Option<Color> {
+        // Keep the dark links legible even over the darkest artwork.
+        glass_tint(light, if light { PANEL_ALPHA } else { PANEL_ALPHA / 2 })
     }
 
     pub fn secondary_ink(light: bool, glass: bool) -> Color {
         if glass {
-            Color::from_hex("E5E5E2")
+            Color::from_hex(if light { "343430" } else { "E5E5E2" })
         } else {
             Self::muted(light)
         }
     }
 
-    pub fn dark_action_tint(strength: f64) -> Color {
+    pub fn action_tint(light: bool, strength: f64) -> Color {
         let shift = 24.0 * strength.clamp(0.0, 1.0);
-        Color::rgba(
-            (14.0 + shift).into(),
-            (18.0 + shift).into(),
-            (28.0 + shift).into(),
-            242.into(),
-        )
+        let [r, g, b] = if light {
+            [255.0 - shift, 254.0 - shift, 250.0 - shift]
+        } else {
+            [14.0 + shift, 18.0 + shift, 28.0 + shift]
+        };
+        Color::rgba(r.into(), g.into(), b.into(), 242.into())
     }
 
     pub fn cta_fill(surface: Fill) -> Fill {
@@ -321,6 +332,33 @@ mod tests {
             let cta = SiteTheme::cta_fill(source.clone());
             assert!((cta.opacity.get().to_float_0_1() - 1.0).abs() < 1e-6);
             assert_eq!(source.opacity.get(), original);
+        }
+    }
+
+    #[cfg(feature = "app")]
+    #[test]
+    fn action_labels_follow_the_face_on_glass_and_fallbacks() {
+        assert_eq!(
+            SiteTheme::action_label(true, true, false),
+            SiteTheme::ink(true)
+        );
+        assert_eq!(
+            SiteTheme::action_label(true, false, true),
+            SiteTheme::ink(false)
+        );
+        assert_eq!(
+            SiteTheme::source_tab_tint(true),
+            Some(SiteTheme::action_tint(true, 0.))
+        );
+        assert_eq!(SiteTheme::source_tab_tint(false), None);
+        for light in [false, true] {
+            let ink = SiteTheme::action_label(light, light, true);
+            assert_eq!(ink, SiteTheme::paper(light));
+            let label = luminance(ink);
+            for strength in [0., 1.] {
+                let face = luminance(SiteTheme::action_tint(light, strength));
+                assert!((face.max(label) + 0.05) / (face.min(label) + 0.05) >= 4.5);
+            }
         }
     }
 

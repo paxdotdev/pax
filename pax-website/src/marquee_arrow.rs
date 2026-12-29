@@ -11,6 +11,8 @@ pub struct MarqueeArrow {
     pub columns: Property<f64>,
     pub outage: Property<f64>,
     pub vertical: Property<bool>,
+    pub light_mode: Property<bool>,
+    pub overlay: Property<bool>,
 }
 
 static LAMPS: ShaderProgram = ShaderProgram {
@@ -29,6 +31,14 @@ static LAMPS: ShaderProgram = ShaderProgram {
             },
             ShaderParameter {
                 name: "vertical",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "daylight",
+                ty: ShaderParameterType::Float,
+            },
+            ShaderParameter {
+                name: "overlay",
                 ty: ShaderParameterType::Float,
             },
         ],
@@ -75,6 +85,8 @@ impl InstanceNode for MarqueeArrowInstance {
                 ShaderValue::Float(arrow.columns.get() as f32),
                 ShaderValue::Float(arrow.outage.get() as f32),
                 ShaderValue::Float(u8::from(arrow.vertical.get()) as f32),
+                ShaderValue::Float(u8::from(arrow.light_mode.get()) as f32),
+                ShaderValue::Float(u8::from(arrow.overlay.get()) as f32),
             ]
         });
         Some(ShaderEffect {

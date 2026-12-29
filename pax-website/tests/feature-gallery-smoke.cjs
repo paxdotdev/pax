@@ -21,9 +21,11 @@ async function enterGallery(page) {
     const box = await heading.boundingBox();
     assert(box && Math.abs(box.y - 50) < 80, 'toolkit header is visible');
     await page.mouse.move(page.viewportSize().width / 2, 480);
-    // During a staged mount the native heading can appear before the scroller.
+    // Staged panes already have measurable DOM while still hidden and inert.
+    // Start at the first interactive frame, without waiting for any lenses.
     return page.waitForFunction(() => [...document.querySelectorAll('.scroller-container')]
-        .find(e => e.clientHeight > 240 && e.scrollWidth > e.clientWidth * 10));
+        .find(e => e.clientHeight > 240 && e.scrollWidth > e.clientWidth * 10
+            && !e.closest('[inert]') && e.checkVisibility({checkVisibilityCSS: true})));
 }
 
 async function showCard(page, rail, title) {
@@ -164,7 +166,7 @@ test('coalesced swipes have cards in place before scroll feedback', async () => 
         // Check the backings as soon as the first card is available,
         // including positions whose foreground is still queued to mount.
         if (gpu) {
-            await text(page, /^Perspective and animatable cameras$/).waitFor({state: 'attached'});
+            await text(page, /^Perspective and animatable cameras$/).waitFor({state: 'visible'});
             // The opaque watercolor covers root canvas paint. The browser must
             // sample it behind the fixed links, without filtering the links too.
             const follow = page.getByRole('button', {name: 'Follow', exact: true});

@@ -63,7 +63,7 @@
                     scale_y={self.compact ? (100 * self.pose.panel_scale)% : 100%}>
                     // Keep the chase outside the full-sheet capture while the blind is still.
                     if !self.showing {
-                        <MarqueeArrow class="arrow" columns={self.lit_columns} vertical={self.compact}/>
+                        <MarqueeArrow class="arrow" overlay=true columns={self.lit_columns} vertical={self.compact}/>
                     }
                     if self.pose.bar_opacity > 0 && self.recovery == 0 {
                         <Rectangle class="closed_blind"/>
@@ -131,6 +131,7 @@
         width: {(self.invitation.button_size)px} height: {(self.invitation.button_size)px}
     }
     .arrow {
+        light_mode: {self.light_mode}
         x: {(self.invitation.arrow_x)px} y: {(self.invitation.arrow_y)px} anchor: 50%
         width: {(self.invitation.arrow_length * (self.compact ? 0.8 : 1))px}
         height: {(self.invitation.arrow_length * (self.compact ? 1 : 0.8))px}
@@ -138,7 +139,7 @@
     }
     .print_ink {
         smoothing: PathSmoothing::None _raycastable: false
-        fill: {paint: {SiteTheme::paper(false)}, material: {Material::unlit()}}
+        fill: {paint: {SiteTheme::paper(self.light_mode)}, material: {Material::unlit()}}
     }
     .headline {
         x: 50% width: {(self.invitation.column)px}
@@ -151,7 +152,7 @@
     #language_title {
         style: {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::ExtraBold)
-            font_size: {(self.invitation.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(@gpu ? false : self.light_mode)}
+            font_size: {(self.invitation.title_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
         }
@@ -159,7 +160,7 @@
     #language_subtitle {
         style: {
             font: Font::Web("Manrope", "assets/fonts/Manrope.ttf", FontStyle::Normal, FontWeight::Bold)
-            font_size: {(self.invitation.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(@gpu ? false : self.light_mode)}
+            font_size: {(self.invitation.subtitle_size)px} fill: {self.animate ? TRANSPARENT : SiteTheme::paper(self.light_mode)}
             align_vertical: TextAlignVertical::Top align_horizontal: TextAlignHorizontal::Center
             align_multiline: TextAlignHorizontal::Center
         }

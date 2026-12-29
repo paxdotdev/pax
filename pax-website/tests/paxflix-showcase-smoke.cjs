@@ -360,6 +360,13 @@ for (const [renderer, reducedMotion, width] of [
                 assert(heading.y + heading.height <= stage.top && stage.bottom <= body.y,
                     'mobile stage sits between the heading and the paragraphs');
                 assert(stage.top <= box.y && box.y + box.height <= stage.bottom);
+                const glassBehindCopy = await page.locator('[data-pax-compositor]').evaluateAll(
+                    (nodes, blocks) => nodes.some(el => {
+                        const panel = el.getBoundingClientRect();
+                        return blocks.some(b => panel.left <= b.x && panel.right >= b.x + b.width
+                            && panel.top <= b.y && panel.bottom >= b.y + b.height);
+                    }), [heading, body]);
+                assert(!glassBehindCopy, 'mobile copy sits directly on the page background');
             } else {
                 for (const block of [heading, body]) {
                     assert(Math.abs(block.x - width * 0.06) < 2, 'copy follows the site gutter');

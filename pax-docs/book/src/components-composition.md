@@ -343,8 +343,9 @@ GPU renderer, the clear glass replaces the rim and textures. Supply
 to let the preview show through.
 The pointed edge clips the lens. On Web it samples earlier artwork on the
 same canvas. The native button keeps its label and keyboard behavior.
-Choose a tint with enough contrast for the black label in dark chrome or
-the white label in light chrome. CPU and shader-free builds use the
+The glass tab chooses black or white lettering for contrast with its tint,
+independently of the drawer theme. Check translucent tints over the lightest
+and darkest parts of your preview. CPU and shader-free builds use the
 painted tab. Omit the tint to keep the existing tab style.
 
 To show source full-screen, place `ExampleSourceViewer` above and outside the

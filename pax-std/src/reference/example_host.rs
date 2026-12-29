@@ -649,16 +649,42 @@ pub struct ExampleSourceToggle {
     pub source_tab_glass_tint: Property<Option<Color>>,
     /// Two-way bind to the owning source viewer's open state.
     pub open: Property<bool>,
-    // Keep the painted tab in builds without shader support, even on GPU.
-    pub _glass_supported: Property<bool>,
+    // None selects the painted tab, including in builds without shader support.
+    pub _glass_label: Property<Option<Color>>,
     // Animate a scalar, not PathElement commands (which interpolate discretely).
     pub _open_progress: Property<f64>,
     pub _target_open: Property<bool>,
 }
 
+// Choose the higher-contrast label against the tint. The preview behind a
+// translucent tab can change independently of the drawer's chrome.
+fn glass_tab_label(tint: Color) -> Color {
+    let [r, g, b, _] = tint.to_rgba_0_1();
+    let linear = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    if (luminance + 0.05).powi(2) >= 0.05 * 1.05 {
+        Color::BLACK
+    } else {
+        Color::WHITE
+    }
+}
+
 impl ExampleSourceToggle {
     pub fn on_mount(&mut self, _ctx: &NodeContext) {
-        self._glass_supported.set(cfg!(feature = "shaders"));
+        if cfg!(feature = "shaders") {
+            let tint = self.source_tab_glass_tint.local();
+            let deps = [tint.untyped()];
+            self._glass_label.replace_with(LocalProperty::computed(
+                move || tint.get().map(glass_tab_label),
+                &deps,
+            ));
+        }
         // A separately mounted mobile viewer also folds its tip inward on entry.
         self.sync_open_state();
     }
@@ -903,6 +929,14 @@ mod tests {
     #[test]
     fn compact_drawer_replaces_preview_at_narrow_widths() {
         assert_eq!(clamped_drawer_layout(390.0, 430.0), Some((true, 390.0)));
+    }
+
+    #[test]
+    fn glass_labels_follow_the_tint_independently_of_drawer_chrome() {
+        assert_eq!(glass_tab_label(Color::from_hex("FFFEFA")), Color::BLACK);
+        assert_eq!(glass_tab_label(Color::from_hex("0E121C")), Color::WHITE);
+        assert_eq!(glass_tab_label(Color::from_hex("00FF00")), Color::BLACK);
+        assert_eq!(glass_tab_label(Color::from_hex("0000FF")), Color::WHITE);
     }
 
     #[test]
